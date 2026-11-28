@@ -117,7 +117,10 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const REQUEST_FAILED: i64 = -32803;
 
 /// Anfragen des Servers, die Paneldeck in 3.3.0 immer ablehnt: sie würden Dateien ändern, Programme ausführen oder
-/// Dateien/Links öffnen (Entscheidung zu #367).
+/// Dateien/Links öffnen (Entscheidung zu #367). Bleibt in 3.4.0 so (#397): Bearbeitungen gibt es nur als Antwort auf
+/// eigene Anfragen (Umbenennen, Code-Aktionen), geprüft von [`super::edit::plan`].
+// TODO(#397, Interview): `workspace/applyEdit` vom Server (z. B. nach einem Befehl einer Code-Aktion) zulassen – nur mit
+// Bestätigung in der Oberfläche und über denselben Plan (Wurzel, Versionen, keine Datei-Operationen)? Bis dahin abgelehnt.
 pub const REFUSED_SERVER_REQUESTS: &[&str] = &["workspace/applyEdit", "window/showDocument", "workspace/executeCommand"];
 
 /// Antwort auf eine Anfrage des Servers: harmlose bekommen eine leere Antwort, verweigerte und unbekannte einen Fehler.
@@ -141,7 +144,7 @@ pub fn answer_server_request(id: &Value, method: &str, params: &Value) -> Value 
 // ------------------------------------------------------------------------------------------------ Typen
 
 /// Position (Zeile, Zeichen in der ausgehandelten Kodierung; UTF-16 als Standard).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Pos {
     pub line: u32,
     pub character: u32,
@@ -248,6 +251,9 @@ pub struct Diagnostic {
     pub unnecessary: bool,
     /// Tag 2: veraltet (durchgestrichen).
     pub deprecated: bool,
+    /// Die Diagnose, wie der Server sie schickte (gekürzt: Meldung, `data` bis 64 KB), für den Kontext von
+    /// `textDocument/codeAction` (#397) – Server erkennen ihre Diagnosen daran wieder.
+    pub wire: Value,
 }
 
 /// Höchstlänge einer Diagnose-Meldung, die gespeichert wird.
@@ -265,7 +271,21 @@ impl Diagnostic {
             message.truncate(cut);
             message.push('…');
         }
+        let mut wire = serde_json::Map::new();
+        for k in ["range", "severity", "code", "tags"] {
+            if let Some(x) = v.get(k) {
+                wire.insert(k.into(), x.clone());
+            }
+        }
+        if let Some(s) = v.get("source").and_then(Value::as_str).filter(|s| s.len() <= 1000) {
+            wire.insert("source".into(), Value::from(s));
+        }
+        wire.insert("message".into(), Value::from(message.clone()));
+        if let Some(d) = v.get("data").filter(|d| serde_json::to_vec(d).is_ok_and(|b| b.len() <= 64 * 1024)) {
+            wire.insert("data".into(), d.clone());
+        }
         Some(Diagnostic {
+            wire: Value::Object(wire),
             range: Span::parse(v.get("range")?)?,
             severity: Severity::from_num(v.get("severity").and_then(Value::as_i64).unwrap_or(1)),
             message,
@@ -423,6 +443,65 @@ pub struct Caps {
     pub save_text: bool,
     /// Diagnosen werden abgeholt (`textDocument/diagnostic`, LSP 3.17) statt nur gemeldet (z. B. tsgo).
     pub pull_diagnostics: bool,
+    // Ab 3.4.0 (#397):
+    pub hover: bool,
+    pub signature_help: bool,
+    /// Zeichen, die die Signaturhilfe öffnen bzw. (bei offener Hilfe) neu fragen lassen.
+    pub signature_triggers: Vec<String>,
+    pub signature_retriggers: Vec<String>,
+    pub definition: bool,
+    pub declaration: bool,
+    pub type_definition: bool,
+    pub implementation: bool,
+    pub references: bool,
+    pub rename: bool,
+    /// `textDocument/prepareRename` (Bereich und Vorschlag vor dem Umbenennen).
+    pub prepare_rename: bool,
+    pub code_action: bool,
+    /// Arten der Code-Aktionen, die der Server nennt (leer = unbekannt).
+    pub code_action_kinds: Vec<String>,
+    /// `codeAction/resolve`: Bearbeitung erst auf Nachfrage.
+    pub code_action_resolve: bool,
+    pub formatting: bool,
+    pub range_formatting: bool,
+    pub document_symbol: bool,
+}
+
+impl Caps {
+    /// Kann der Server diese Anfrage (#397)?
+    pub fn supports(&self, kind: super::features::FeatureKind) -> bool {
+        use super::features::FeatureKind as K;
+        match kind {
+            K::Hover => self.hover,
+            K::SignatureHelp => self.signature_help,
+            K::Definition => self.definition,
+            K::Declaration => self.declaration,
+            K::TypeDefinition => self.type_definition,
+            K::Implementation => self.implementation,
+            K::References => self.references,
+            K::PrepareRename => self.prepare_rename,
+            K::Rename => self.rename,
+            K::CodeAction => self.code_action,
+            K::CodeActionResolve => self.code_action_resolve,
+            K::Formatting => self.formatting,
+            K::RangeFormatting => self.range_formatting,
+            K::DocumentSymbol => self.document_symbol,
+        }
+    }
+}
+
+/// Fähigkeit angeboten: `true` oder ein Objekt mit Optionen (`false`, `null`, fehlt = nein).
+fn provided(c: &Value, key: &str) -> bool {
+    match c.get(key) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Object(_)) => true,
+        _ => false,
+    }
+}
+
+/// Liste einzelner Zeichen (Auslösezeichen).
+fn char_list(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|s| s.chars().count() == 1).map(str::to_string).take(32).collect()).unwrap_or_default()
 }
 
 pub fn parse_caps(init_result: &Value) -> Caps {
@@ -435,6 +514,9 @@ pub fn parse_caps(init_result: &Value) -> Caps {
     };
     let save_text = sync.and_then(|s| s.get("save")).and_then(|s| s.get("includeText")).and_then(Value::as_bool).unwrap_or(false);
     let comp = c.get("completionProvider");
+    let sig = c.get("signatureHelpProvider");
+    let ren = c.get("renameProvider");
+    let ca = c.get("codeActionProvider");
     Caps {
         sync_kind,
         completion: comp.is_some_and(|v| !v.is_null()),
@@ -442,11 +524,30 @@ pub fn parse_caps(init_result: &Value) -> Caps {
         encoding: c.get("positionEncoding").and_then(Value::as_str).map(Encoding::from_id).unwrap_or_default(),
         save_text,
         pull_diagnostics: c.get("diagnosticProvider").is_some_and(|v| !v.is_null()),
+        hover: provided(&c, "hoverProvider"),
+        signature_help: provided(&c, "signatureHelpProvider"),
+        signature_triggers: char_list(sig.and_then(|s| s.get("triggerCharacters"))),
+        signature_retriggers: char_list(sig.and_then(|s| s.get("retriggerCharacters"))),
+        definition: provided(&c, "definitionProvider"),
+        declaration: provided(&c, "declarationProvider"),
+        type_definition: provided(&c, "typeDefinitionProvider"),
+        implementation: provided(&c, "implementationProvider"),
+        references: provided(&c, "referencesProvider"),
+        rename: provided(&c, "renameProvider"),
+        prepare_rename: ren.and_then(|r| r.get("prepareProvider")).and_then(Value::as_bool) == Some(true),
+        code_action: provided(&c, "codeActionProvider"),
+        code_action_kinds: ca.and_then(|a| a.get("codeActionKinds")).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|s| s.len() <= 100).map(str::to_string).take(64).collect()).unwrap_or_default(),
+        code_action_resolve: ca.and_then(|a| a.get("resolveProvider")).and_then(Value::as_bool) == Some(true),
+        formatting: provided(&c, "documentFormattingProvider"),
+        range_formatting: provided(&c, "documentRangeFormattingProvider"),
+        document_symbol: provided(&c, "documentSymbolProvider"),
     }
 }
 
-/// Parameter für `initialize`: was Paneldeck kann (nur Vervollständigen, Diagnosen, Fortschritt; keine Bearbeitungen
-/// durch den Server, keine Befehle).
+/// Parameter für `initialize`: was Paneldeck kann – Vervollständigen, Diagnosen, Fortschritt (3.3.0), dazu (#397, 3.4.0)
+/// Hover, Signaturhilfe, Gehe zu, Verweise, Umbenennen, Code-Aktionen, Formatieren, Gliederung. Bearbeitungen kommen nur
+/// als Antwort auf eigene Anfragen (`documentChanges` mit Versionen, ohne Datei-Operationen, alles oder nichts); der
+/// Server darf nichts von sich aus ändern (`applyEdit: false`), Befehle führt Paneldeck nicht aus.
 pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
     json!({
         "processId": pid,
@@ -455,7 +556,13 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
         "workspaceFolders": [{"uri": root_uri, "name": root_name}],
         "capabilities": {
             "general": {"positionEncodings": ["utf-16"]},
-            "workspace": {"applyEdit": false, "workspaceFolders": false, "configuration": true, "didChangeConfiguration": {"dynamicRegistration": false}},
+            "workspace": {
+                "applyEdit": false,
+                "workspaceEdit": {"documentChanges": true, "resourceOperations": [], "failureHandling": "abort", "normalizesLineEndings": true},
+                "workspaceFolders": false,
+                "configuration": true,
+                "didChangeConfiguration": {"dynamicRegistration": false}
+            },
             "window": {"workDoneProgress": true, "showDocument": {"support": false}},
             "textDocument": {
                 "synchronization": {"didSave": true, "willSave": false, "willSaveWaitUntil": false, "dynamicRegistration": false},
@@ -466,7 +573,27 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                     "completionItemKind": {"valueSet": (1..=25).collect::<Vec<i32>>()}
                 },
                 "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
-                "publishDiagnostics": {"relatedInformation": false, "versionSupport": true, "tagSupport": {"valueSet": [1, 2]}, "codeDescriptionSupport": false, "dataSupport": false}
+                "publishDiagnostics": {"relatedInformation": false, "versionSupport": true, "tagSupport": {"valueSet": [1, 2]}, "codeDescriptionSupport": false, "dataSupport": true},
+                "hover": {"dynamicRegistration": false, "contentFormat": ["markdown", "plaintext"]},
+                "signatureHelp": {"dynamicRegistration": false, "contextSupport": true, "signatureInformation": {"documentationFormat": ["markdown", "plaintext"], "parameterInformation": {"labelOffsetSupport": true}, "activeParameterSupport": true}},
+                "definition": {"dynamicRegistration": false, "linkSupport": true},
+                "declaration": {"dynamicRegistration": false, "linkSupport": true},
+                "typeDefinition": {"dynamicRegistration": false, "linkSupport": true},
+                "implementation": {"dynamicRegistration": false, "linkSupport": true},
+                "references": {"dynamicRegistration": false},
+                "documentSymbol": {"dynamicRegistration": false, "hierarchicalDocumentSymbolSupport": true, "symbolKind": {"valueSet": (1..=26).collect::<Vec<i32>>()}, "tagSupport": {"valueSet": [1]}, "labelSupport": false},
+                "codeAction": {
+                    "dynamicRegistration": false,
+                    "codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]}},
+                    "isPreferredSupport": true,
+                    "disabledSupport": true,
+                    "dataSupport": true,
+                    "resolveSupport": {"properties": ["edit"]},
+                    "honorsChangeAnnotations": false
+                },
+                "formatting": {"dynamicRegistration": false},
+                "rangeFormatting": {"dynamicRegistration": false},
+                "rename": {"dynamicRegistration": false, "prepareSupport": true, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false}
             }
         },
         "trace": "off"
@@ -636,5 +763,40 @@ mod tests {
         assert_eq!(uri_to_path("https://x/y", true), None);
         assert_eq!(uri_key("file:///c%3A/Work/a.rs"), uri_key("file:///C:/Work/a.rs"));
         assert_ne!(uri_key("file:///c:/work/a.rs"), uri_key("file:///c:/work/b.rs"));
+    }
+
+    /// #397: Fähigkeiten des Servers (`true` oder Optionen; `false`/`null` = nein) und was Paneldeck anbietet.
+    #[test]
+    fn feature_capabilities_are_parsed_and_advertised() {
+        use super::super::features::FeatureKind;
+        let c = parse_caps(&json!({"capabilities": {
+            "hoverProvider": true, "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [")", "ab"]},
+            "definitionProvider": {"workDoneProgress": false}, "declarationProvider": false, "typeDefinitionProvider": null, "implementationProvider": {"id": "x"},
+            "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor"], "resolveProvider": true},
+            "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"}
+        }}));
+        assert!(c.hover && c.signature_help && c.definition && !c.declaration && !c.type_definition && c.implementation && c.references);
+        assert_eq!((c.signature_triggers.clone(), c.signature_retriggers.clone()), (vec!["(".to_string(), ",".to_string()], vec![")".to_string()]));
+        assert!(c.rename && c.prepare_rename && c.code_action && c.code_action_resolve && c.formatting && c.range_formatting && c.document_symbol);
+        assert_eq!(c.code_action_kinds, vec!["quickfix".to_string(), "refactor".to_string()]);
+        let plain = parse_caps(&json!({"capabilities": {"renameProvider": true, "codeActionProvider": true}}));
+        assert!(plain.rename && !plain.prepare_rename && plain.code_action && !plain.code_action_resolve);
+        let none = parse_caps(&json!({"capabilities": {}}));
+        assert!(FeatureKind::ALL.iter().all(|k| !none.supports(*k)));
+        assert!(FeatureKind::ALL.iter().filter(|k| **k != FeatureKind::Declaration && **k != FeatureKind::TypeDefinition).all(|k| c.supports(*k)));
+        // Angeboten: Versionen und Abbruch bei Fehlern, keine Datei-Operationen, nie Bearbeitungen vom Server
+        let p = initialize_params(1, "file:///c:/p", "p");
+        let w = &p["capabilities"]["workspace"];
+        assert_eq!((w["applyEdit"].clone(), w["workspaceEdit"]["documentChanges"].clone(), w["workspaceEdit"]["resourceOperations"].clone(), w["workspaceEdit"]["failureHandling"].clone()), (json!(false), json!(true), json!([]), json!("abort")));
+        let t = &p["capabilities"]["textDocument"];
+        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename"] {
+            assert!(t[k].is_object(), "{k}");
+        }
+        assert_eq!(t["rename"]["prepareSupport"], json!(true));
+        assert_eq!(t["documentSymbol"]["hierarchicalDocumentSymbolSupport"], json!(true));
+        assert_eq!(t["codeAction"]["resolveSupport"]["properties"], json!(["edit"]));
+        // Diagnose für den Kontext der Code-Aktionen: wie geschickt, Code als Zahl, `data` bleibt
+        let d = Diagnostic::parse(&json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "message": "m", "code": 2322, "data": {"fix": 1}, "relatedInformation": [1]})).unwrap();
+        assert_eq!((d.wire["code"].clone(), d.wire["data"].clone(), d.wire.get("relatedInformation").is_none()), (json!(2322), json!({"fix": 1}), true));
     }
 }

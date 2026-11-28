@@ -3,13 +3,17 @@
 //! Kein egui – die Oberfläche (`app::editor_ui::smart`) fragt [`Servers::tick`] je Bild ab.
 //!
 //! Aufbau: [`proto`] (Rahmen, JSON-RPC, die nötigen LSP-Typen), [`client`] (ein Server: Prozess, Fäden, Dokumente),
-//! [`servers`] (eingebaute Liste, PATH-Suche), [`trust`] (`trust.json`), hier die Einstellungen ([`SmartSettings`],
-//! `settings.json` → `editor.smart`) und die Verwaltung aller Server ([`Servers`]).
+//! [`servers`] (eingebaute Liste, PATH-Suche), [`trust`] (`trust.json`), [`features`] (Anfragen und Ergebnisse ab
+//! 3.4.0), [`edit`] (Bearbeitungen des Servers prüfen und im Puffer anwenden), hier die Einstellungen
+//! ([`SmartSettings`], `settings.json` → `editor.smart`) und die Verwaltung aller Server ([`Servers`]).
 //!
-//! Nicht in 3.3.0 (Folge-Issue für 3.4.0): Hover, Signaturhilfe, Gehe zu Definition/Verweisen, Umbenennen, Formatieren
-//! über den Server, Gliederung, Quick-Fixes, KI-Vervollständigung, MCP `get_diagnostics`/`fix_all`.
+//! 3.4.0 (#397), erst die Protokoll-Schicht: Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/Implementierung,
+//! Verweise, Umbenennen, Code-Aktionen, Formatieren über den Server, Gliederung. Die Oberfläche folgt nach dem Interview.
+//! Weiterhin nicht: KI-Vervollständigung, MCP `get_diagnostics`/`fix_all`, Befehle des Servers ausführen.
 
 pub mod client;
+pub mod edit;
+pub mod features;
 pub mod proto;
 pub mod servers;
 pub mod trust;
@@ -153,6 +157,7 @@ impl SmartSettings {
             max_diagnostics: self.max_diagnostics as usize,
             trace: self.trace,
             init_timeout: client::INIT_TIMEOUT,
+            request_timeout: client::REQUEST_TIMEOUT.max(Duration::from_millis(self.completion_timeout_ms as u64)),
         }
     }
 
@@ -283,7 +288,9 @@ impl Servers {
         let lsp_root = e.launch.lsp_root.clone().map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
         let cwd = if e.launch.lsp_root.is_some() { std::env::temp_dir() } else { root.to_path_buf() };
         match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), settings.init_options.get(lang).cloned()) {
-            Ok(c) => {
+            Ok(mut c) => {
+                // Grenze für Bearbeitungen des Servers (#397): seine Projektwurzel, unter WSL als Linux-Pfad.
+                c.scope = Some(edit::EditScope::for_server(&e.root, &e.launch));
                 e.client = Some(c);
                 Ensure::Running(key)
             }

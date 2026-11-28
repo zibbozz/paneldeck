@@ -393,6 +393,8 @@ impl EditorUi {
                         self.smart.popup = None;
                     }
                 }
+                // #397: Hover, Gehe zu, Umbenennen … – die Oberfläche folgt (Protokoll-Schicht schon in `crate::lsp`).
+                client::Reply::Feature { .. } => {}
             }
         }
         // Von selbst fragen, wenn die Pause um ist
