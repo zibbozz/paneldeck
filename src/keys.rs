@@ -87,6 +87,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_hover_alt", ""),
     ("ed_signature", "Ctrl+Shift+Space"),
     ("ed_signature_alt", ""),
+    // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
+    ("ed_ai_complete", ""),
 ];
 
 /// Kürzel, die im Editor eine andere Belegung des Terminal Hub überdecken dürfen (#394: Strg+Umschalt+D markiert im
@@ -168,6 +170,7 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_hover_alt" => ("Editor: Information am Cursor (zweite Belegung)", "Editor: information at the cursor (alternative)"),
         "ed_signature" => ("Editor: Signaturhilfe (Smart-Modus)", "Editor: signature help (smart mode)"),
         "ed_signature_alt" => ("Editor: Signaturhilfe (zweite Belegung)", "Editor: signature help (alternative)"),
+        "ed_ai_complete" => ("Editor: KI-Vorschlag anfragen", "Editor: request AI suggestion"),
         _ => ("?", "?"),
     };
     if de { d } else { e }
