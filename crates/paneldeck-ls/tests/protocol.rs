@@ -174,3 +174,59 @@ fn batch_over_the_wire() {
     assert_eq!(d["params"]["diagnostics"], json!([]));
     ls.shutdown();
 }
+
+#[test]
+fn every_language_starts_and_answers() {
+    for (cmd, lang, text) in [
+        ("ini", "ini", "[a]\nk=v\n"),
+        ("makefile", "makefile", "all:\n\techo hi\n"),
+        ("innosetup", "innosetup", "[Setup]\nAppName=x\n"),
+        ("vbscript", "vb", "Sub A()\nEnd Sub\n"),
+        ("vbnet", "vb", "Module M\nEnd Module\n"),
+        ("vb", "vb", "Sub A()\nEnd Sub\n"),
+        ("autoit", "autoit", "Func A()\nEndFunc\n"),
+        ("pascal", "pascal", "program P;\nbegin\nend.\n"),
+        ("delphi", "pascal", "program P;\nbegin\nend.\n"),
+    ] {
+        let mut ls = Ls::start(&[cmd], json!({}));
+        let uri = format!("file:///C:/proj/x.{lang}");
+        let d = ls.open(&uri, lang, text);
+        assert_eq!(d["params"]["diagnostics"], json!([]), "{cmd}: {d}");
+        let sy = ls.request("textDocument/documentSymbol", json!({"textDocument": {"uri": uri}}));
+        assert!(!sy["result"].as_array().unwrap().is_empty(), "{cmd}: {sy}");
+        ls.shutdown();
+    }
+}
+
+#[test]
+fn ini_formatting_and_makefile_lens_over_the_wire() {
+    let mut ls = Ls::start(&["ini"], json!({}));
+    assert_eq!(ls.caps()["documentFormattingProvider"], true);
+    let uri = "file:///C:/proj/a.ini";
+    ls.open(uri, "ini", "[a]\nx=1\nlang=2\n");
+    let f = ls.request("textDocument/formatting", json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}));
+    let edits = f["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1, "{f}");
+    assert_eq!(edits[0]["newText"], "x    = 1\nlang = 2\n");
+    ls.shutdown();
+    let mut ls = Ls::start(&["makefile"], json!({"lang": "de"}));
+    let uri = "file:///C:/proj/Makefile";
+    ls.open(uri, "makefile", "build:\n\tcargo build\n");
+    let l = ls.request("textDocument/codeLens", json!({"textDocument": {"uri": uri}}));
+    assert_eq!(l["result"][0]["command"]["command"], "paneldeck.runMakeTarget");
+    assert_eq!(l["result"][0]["command"]["title"], "▶ Ausführen");
+    assert_eq!(l["result"][0]["command"]["arguments"][0]["target"], "build");
+    ls.shutdown();
+}
+
+#[test]
+fn style_checks_are_off_unless_switched_on() {
+    let text = "echo hi\r\n";
+    let mut ls = Ls::start(&["batch"], json!({}));
+    assert_eq!(ls.open("file:///C:/proj/a.bat", "batch", text)["params"]["diagnostics"], json!([]));
+    ls.shutdown();
+    let mut ls = Ls::start(&["batch"], json!({"style": true}));
+    let d = ls.open("file:///C:/proj/a.bat", "batch", text);
+    assert_eq!(d["params"]["diagnostics"][0]["code"], "echo-off");
+    ls.shutdown();
+}

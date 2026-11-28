@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Symbolart (Zahlen wie `SymbolKind` im LSP).
+#[allow(dead_code)]
 pub mod sym {
     pub const FILE: u32 = 1;
     pub const MODULE: u32 = 2;
@@ -31,6 +32,7 @@ pub mod sym {
 }
 
 /// Art eines Vervollständigungs-Eintrags (`CompletionItemKind`).
+#[allow(dead_code)]
 pub mod item {
     pub const TEXT: u32 = 1;
     pub const METHOD: u32 = 2;
@@ -156,6 +158,8 @@ pub struct Analysis {
     pub includes: Vec<PathBuf>,
     /// Beschreibung je Schlüssel einer Definition (für den Hover, z. B. die Kopfzeile einer Funktion).
     pub def_detail: HashMap<String, String>,
+    /// Paare (Deklaration, Implementierung), z. B. Methoden in Pascal: Definition springt jeweils zum anderen Teil.
+    pub pairs: Vec<(Span, Span)>,
 }
 
 impl Analysis {
@@ -369,6 +373,14 @@ pub fn location(doc: &Doc, sp: Span, enc: Encoding) -> Value {
 
 /// Definition: Vorkommen unter dem Cursor → Definitionen in der Datei, sonst in eingebundenen Dateien.
 pub fn definition(lang: &dyn Language, doc: &Doc, an: &Analysis, off: usize, cx: &Cx, enc: Encoding) -> Value {
+    for (d, i) in &an.pairs {
+        if d.contains(off) {
+            return json!([location(doc, *i, enc)]);
+        }
+        if i.contains(off) {
+            return json!([location(doc, *d, enc)]);
+        }
+    }
     let Some(o) = an.occ_at(off) else { return Value::Null };
     let local: Vec<Value> = an.defs(&o.key).map(|d| location(doc, d.span, enc)).collect();
     if !local.is_empty() {
