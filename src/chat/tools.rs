@@ -117,6 +117,8 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "delete_ticket",
     "update_comment",
     "delete_comment",
+    // llama.cpp (#404): Modelle laden
+    "load_model",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?

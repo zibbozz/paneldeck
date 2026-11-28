@@ -491,6 +491,16 @@ impl App {
     pub(in crate::app) fn mcp_procs_scoped(&mut self, ctx: &egui::Context, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> Result<Value, (String, String)> {
         let (m, who) = self.access_for(caller, how);
         let need = mcp::tool_level(tool).unwrap_or(McpLevel::Control);
+        // llama.cpp-Server, die Paneldeck selbst startet (#404): gehören zu „Allgemein“ (wie die Modelle).
+        if tool != "list_processes" && args.get("process").filter(|v| !v.is_null()).and_then(crate::app::llama_ui::llama_no).is_some() {
+            if m.general(who) == McpLevel::Off {
+                return Err(proc_not_found(&[], "", false));
+            }
+            acc::gate(m.general(who), need)?;
+            if let Some(r) = self.mcp_llama_proc(tool, args, caller, how) {
+                return r;
+            }
+        }
         // Nur sichtbare Prozesse (#386): unsichtbare gelten als unbekannt, Fehlerlisten nennen nur sichtbare.
         let visible_defs: Vec<procs::ProcDef> = self.procs.defs.iter().filter(|d| self.process_level(&m, who, d.project) > McpLevel::Off).cloned().collect();
         let level_of = |id: u64| self.procs.defs.iter().find(|d| d.id == id).map(|d| self.process_level(&m, who, d.project)).unwrap_or(McpLevel::Off);
@@ -528,6 +538,11 @@ impl App {
             }
             let defs: Vec<procs::ProcDef> = self.procs.defs.iter().filter(|d| visible.contains(&d.id)).cloned().collect();
             v["groups"] = json!(procs::groups(&defs));
+            if m.general(who) > McpLevel::Off {
+                if let Some(list) = v.get_mut("processes").and_then(|l| l.as_array_mut()) {
+                    list.extend(crate::llm::llamacpp::manager::manager().snapshot().iter().map(App::llama_proc_json));
+                }
+            }
         }
         Ok(v)
     }

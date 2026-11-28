@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn every_tool_is_classified_and_unknown_tools_fall_into_general() {
         use serde_json::json;
-        let general: &[&str] = &["get_usage", "search_history", "list_models", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions"];
+        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions"];
         for def in crate::mcp::tools() {
             let n = def.name;
             let explicit = SESSION_TOOLS.contains(&n)

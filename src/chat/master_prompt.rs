@@ -200,6 +200,15 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[("{}", "all servers and models")],
     },
     ToolDoc {
+        name: "load_model",
+        purpose: "Loads a model of a llama.cpp server that Paneldeck starts itself (kind llamacpp in list_models) with the settings the user chose; the user sees a notice.",
+        usage: &[
+            "Only models the user added. Returns at once with `state`; check it with list_models. When the limit of loaded models is reached, the least recently used one is unloaded (never one that is answering; then the load waits, `queued` = true).",
+            "`memory_warning`: by estimate it does not fit into memory – tell the user; load anyway only if the user wants it (`ignore_memory_warning` = true).",
+        ],
+        examples: &[(r#"{"model": "Llama-3.1-8B-Instruct-Q4_K_M"}"#, "load that model")],
+    },
+    ToolDoc {
         name: "cleanup_sizes",
         purpose: "Read-only overview of how much space Paneldeck's data uses per area, as in its Clean up window (Settings → Data & backup → Care & clean-up → Clean up).",
         usage: &["There is no tool to delete anything: only the user can clean up, in the Clean up window."],
@@ -1129,7 +1138,8 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("timeout", "It took too long (a query over its 2 s limit, the WSL folder check, a wait). Simplify or narrow it, or try later."),
     ("internal", "An internal error in Paneldeck. Do not loop; tell the user."),
     ("admin_profile", "Administrator profiles cannot be used by agents. Pick another shell or profile."),
-    ("spawn_failed", "The session could not be started (e.g. the shell or folder is missing). Tell the user the message."),
+    ("spawn_failed", "The session could not be started (e.g. the shell or folder is missing), or a llama.cpp model is not set up to start (load_model). Tell the user the message."),
+    ("memory_warning", "load_model: by estimate the model does not fit into free memory. Tell the user; load anyway only if the user wants it (ignore_memory_warning = true)."),
     ("session_not_running", "The session is not running (e.g. an administrator session). Choose a running session."),
     ("session_exited", "The process of this session has ended. Use another session or create one."),
     ("session_closed", "The session was closed while the call ran."),
@@ -1202,7 +1212,9 @@ pub const ERRORS: &[(&str, &str)] = &[
 fn error_scope(code: &str) -> &'static [&'static str] {
     match code {
         "denied" => &["@control"],
-        "admin_profile" | "spawn_failed" => &["create_session", "run_command"],
+        "admin_profile" => &["create_session", "run_command"],
+        "spawn_failed" => &["create_session", "run_command", "load_model"],
+        "memory_warning" => &["load_model"],
         "not_claude" | "claude_mode_off" | "status_unavailable" => &["queue_prompt", "wait_for_status"],
         "claude_session" | "no_shell_integration" | "fullscreen_program" => &["run_command"],
         "no_model" => &["create_session", "send_chat_message"],
@@ -1493,7 +1505,7 @@ fn short_purpose(name: &str) -> &'static str {
 const ERROR_GROUPS: &[(&str, &[&str])] = &[
     ("Fix the arguments and call again (the message names the field and shows a correct example)", &["bad_args", "unknown_tool", "invalid_value", "required_missing", "transition_needs_fields", "invalid_query", "too_large"]),
     ("Look the id or name up with a list tool", &["not_found"]),
-    ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable"]),
+    ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning"]),
     ("Wait or try later; never answer an approval yourself", &["permission_pending", "busy", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled"]),
     ("Wrong kind of session or session not running", &["not_a_terminal", "not_a_chat", "not_claude", "claude_session", "no_shell_integration", "fullscreen_program", "session_not_running", "session_exited", "session_closed", "spawn_failed"]),
     ("No screenshot possible", &["window_hidden", "not_visible", "screenshot_timeout", "empty_image"]),
@@ -2032,6 +2044,12 @@ mod tests {
         }
     }
 
+    /// Gehört der Code nur zu Werkzeugen, die für Chats standardmäßig aus sind?
+    fn only_default_off(code: &str) -> bool {
+        let s = error_scope(code);
+        !s.is_empty() && s.iter().all(|t| crate::chat::tools::default_off(t))
+    }
+
     #[test]
     fn the_error_section_only_lists_codes_the_tools_can_return() {
         let code = |p: &str, c: &str| p.contains(&format!("- `{c}`: "));
@@ -2040,8 +2058,16 @@ mod tests {
         assert!(!code(&read, "denied") && !code(&read, "required_missing") && !code(&read, "claude_session") && !code(&read, "admin_profile"));
         let full = render(&policy(McpLevel::Control, true), "m");
         for (c, _) in ERRORS {
+            // Codes nur standardmäßig ausgeschalteter Werkzeuge (`load_model`, #404) erst, wenn sie angehakt sind.
+            if only_default_off(c) {
+                assert!(!code(&full, c), "{c} ohne angehaktes Werkzeug");
+                continue;
+            }
             assert!(code(&full, c), "Steuern + Expertenmodus: alle Codes, fehlt {c}");
         }
+        let mut on = policy(McpLevel::Control, true);
+        on.cfg.enabled_tools = vec!["load_model".into()];
+        assert!(code(&render(&on, "m"), "memory_warning"), "mit angehaktem load_model");
         // ohne Screenshot-Werkzeug keine Screenshot-Codes
         let mut pol = policy(McpLevel::Control, false);
         pol.cfg.disabled_tools = vec!["screenshot".into()];
@@ -2257,8 +2283,9 @@ mod tests {
                 continue;
             }
             assert_eq!(ERROR_GROUPS.iter().filter(|(_, cs)| cs.contains(code)).count(), 1, "{code}: genau eine Gruppe");
-            // `project_locked` (#386) fehlt in der Kurzfassung bewusst (Platz; die Meldung erklärt sich selbst).
-            assert!(*code == "project_locked" || c.contains(&format!("`{code}`")), "{code}");
+            // `project_locked` (#386) fehlt in der Kurzfassung bewusst (Platz; die Meldung erklärt sich selbst); Codes nur
+            // standardmäßig ausgeschalteter Werkzeuge (#404) kommen erst mit dem angehakten Werkzeug.
+            assert!(*code == "project_locked" || only_default_off(code) || c.contains(&format!("`{code}`")), "{code}");
         }
         assert!(c.contains("- File, git and web tools: the message says what is wrong"));
         assert!(AGENT_ERRORS.iter().all(|a| ERRORS.iter().any(|(c, _)| c == a)), "jeder Agenten-Code ist dokumentiert");
