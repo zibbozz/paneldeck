@@ -280,10 +280,6 @@ impl Cx<'_> {
 /// Eine Sprache von `paneldeck-ls`.
 pub trait Language: Send + Sync {
     fn id(&self) -> &'static str;
-    /// Groß-/Kleinschreibung egal (Batch, INI, VB, Pascal, AutoIt, Inno Setup).
-    fn case_insensitive(&self) -> bool {
-        true
-    }
     fn is_word(&self, c: char) -> bool {
         crate::text::ident_char(c)
     }

@@ -145,7 +145,6 @@ pub fn find_unit(name: &str, dir: Option<&Path>, root: Option<&Path>) -> Option<
 }
 
 struct Routine {
-    name: String,
     locals: HashSet<String>,
 }
 
@@ -441,7 +440,7 @@ impl Language for Pascal {
                         push_sym(Sym::new(name.clone(), sym::FUNCTION, Span::new(s, header_end), nsp).detail(header), &mut stack, &mut section, &mut top);
                     }
                     if body_expected {
-                        routines.push(Routine { name: name.to_lowercase(), locals: params.iter().map(|(a1, b1)| low(*a1, *b1)).collect() });
+                        routines.push(Routine { locals: params.iter().map(|(a1, b1)| low(*a1, *b1)).collect() });
                         cur_routine = Some(routines.len() - 1);
                         routine_pending_body = true;
                         for (ps, pe) in &params {

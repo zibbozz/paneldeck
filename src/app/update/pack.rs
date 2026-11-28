@@ -83,7 +83,7 @@ mod tests {
         let zip = super::super::zip::tests::make_zip(&[("paneldeck-9.1.0/paneldeck.exe", b"MZ", false), ("paneldeck-9.1.0/langpack/tools/x/tool.json", b"{}", true), ("paneldeck-9.1.0/langpack/pack.json", b"{}", true)]);
         let h = super::super::sha256::digest(&zip);
         let name = langpack_zip_name(&v);
-        let rel = Release { tag: "v9.1.0".into(), version: v.clone(), assets: vec![Asset { name: name.clone(), url: "https://github.com/x".into(), size: zip.len() as u64 }] };
+        let rel = Release { tag: "v9.1.0".into(), version: v.clone(), assets: vec![Asset { name: name.clone(), url: format!("{}v9.1.0/{name}", super::super::release::DOWNLOAD_PREFIX), size: zip.len() as u64 }] };
         let sums = vec![(h, name)];
         assert!(needed(&exe, &rel, &sums).is_none(), "ohne installiertes Paket nichts laden");
         std::fs::create_dir_all(d.join("app").join("langpack").join("tools").join("alt")).unwrap();

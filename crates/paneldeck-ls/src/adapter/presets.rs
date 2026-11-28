@@ -63,6 +63,7 @@ pub fn get(name: &str) -> Option<Preset> {
 }
 
 /// Alle Vorgaben (für Tests und die Doku).
+#[cfg(test)]
 pub const NAMES: &[&str] = &["ruff", "ruff-format", "shellcheck", "shfmt", "biome", "prettier", "phpstan", "phpcs", "php-cs-fixer", "mago", "mago-fmt", "sqruff", "sqruff-fix", "stylelint", "htmlhint", "iscc", "makensis", "au3check", "checkmake", "pasfmt", "tidy"];
 
 #[cfg(test)]

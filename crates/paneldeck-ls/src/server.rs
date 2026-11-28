@@ -81,7 +81,10 @@ pub fn run(lang: Box<dyn Language>, adapter_only: bool) -> Result<(), String> {
     let root = params["rootUri"].as_str().and_then(uri::uri_to_path).or_else(|| params.pointer("/workspaceFolders/0/uri").and_then(Value::as_str).and_then(uri::uri_to_path));
     let opts = Options::from_value(&init);
     let (tx, rx) = crossbeam_channel::unbounded::<Event>();
-    let adapter = Adapter::from_options(&init["tools"], root.clone(), ui);
+    let mut adapter = Adapter::from_options(&init["tools"], root.clone(), ui);
+    if let Some(ms) = init["typing_pause_ms"].as_u64() {
+        adapter.set_pause(ms);
+    }
     let mut allowed: Vec<PathBuf> = root.iter().cloned().collect();
     if lang.id() == "autoit"
         && let Some(d) = crate::lang::autoit::install_dir(&opts)

@@ -100,10 +100,6 @@ impl Language for Makefile {
         "makefile"
     }
 
-    fn case_insensitive(&self) -> bool {
-        false
-    }
-
     fn is_word(&self, c: char) -> bool {
         c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/')
     }
