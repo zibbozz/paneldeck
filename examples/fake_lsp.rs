@@ -1,8 +1,12 @@
 //! Ersatz-Language-Server für die Tests des Smart-Modus (#367): spricht LSP über stdin/stdout, meldet eine Diagnose je
 //! geöffnetem bzw. geändertem Dokument (an Zeile 1), vervollständigt mit zwei festen Vorschlägen und versucht einmal,
-//! eine Datei zu ändern (`workspace/applyEdit` – Paneldeck muss das ablehnen). Kein Teil der veröffentlichten Programme,
-//! keine Kommandozeilen-Option von Paneldeck; `cargo test` baut ihn als Beispiel.
+//! eine Datei zu ändern (`workspace/applyEdit` – Paneldeck muss das ablehnen). Ab 3.4.0 (#397) auch Umbenennen (mit
+//! `prepareRename`; ein neuer Name, der mit `multi` beginnt, ändert zusätzlich `other.rs` im selben Ordner), Code-Aktionen
+//! (ein Quick-Fix, ein Befehl, einer über `codeAction/resolve`) und Formatieren (fügt `// formatted` oben ein; Dateien
+//! mit `slow` im Namen bekommen nie eine Antwort). Kein Teil der veröffentlichten Programme, keine Kommandozeilen-Option
+//! von Paneldeck; `cargo test` baut ihn als Beispiel.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 
 fn read(r: &mut impl BufRead) -> Option<String> {
@@ -45,21 +49,50 @@ fn main() {
     let stdin = std::io::stdin();
     let mut r = BufReader::new(stdin.lock());
     let mut out = std::io::stdout();
+    let mut versions: HashMap<String, String> = HashMap::new();
+    let mut last_uri = String::new();
+    let rng = |l0: u32, c0: u32, l1: u32, c1: u32| format!(r#"{{"start":{{"line":{l0},"character":{c0}}},"end":{{"line":{l1},"character":{c1}}}}}"#);
     while let Some(msg) = read(&mut r) {
         let method = field(&msg, "method").unwrap_or("");
         let id = field(&msg, "id").unwrap_or("0").to_string();
         match method {
             "initialize" => {
-                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"completionProvider":{{"triggerCharacters":["."]}}}}}}}}"#));
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"completionProvider":{{"triggerCharacters":["."]}},"renameProvider":{{"prepareProvider":true}},"codeActionProvider":{{"resolveProvider":true}},"documentFormattingProvider":true,"documentRangeFormattingProvider":true}}}}}}"#));
                 write(&mut out, r#"{"jsonrpc":"2.0","id":"x1","method":"workspace/applyEdit","params":{"edit":{}}}"#);
             }
             "textDocument/didOpen" | "textDocument/didChange" => {
                 let uri = field(&msg, "uri").unwrap_or("");
                 let version = field(&msg, "version").unwrap_or("1");
+                versions.insert(uri.to_string(), version.to_string());
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","version":{version},"diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":3}}}},"severity":1,"message":"fake error","source":"fake"}}]}}}}"#));
             }
             "textDocument/completion" => {
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"label":"println","kind":3,"insertTextFormat":2,"insertText":"println!(\"$1\")$0"}},{{"label":"print","kind":3}}]}}"#));
+            }
+            "textDocument/prepareRename" => write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"range":{},"placeholder":"fn"}}}}"#, rng(0, 0, 0, 2))),
+            "textDocument/rename" => {
+                let uri = field(&msg, "uri").unwrap_or("").to_string();
+                let name = field(&msg, "newName").unwrap_or("x").to_string();
+                let v = versions.get(&uri).cloned().unwrap_or_else(|| "null".into());
+                let mut parts = vec![format!(r#"{{"textDocument":{{"uri":"{uri}","version":{v}}},"edits":[{{"range":{},"newText":"{name}"}}]}}"#, rng(0, 0, 0, 2))];
+                if name.starts_with("multi") {
+                    let other = format!("{}/other.rs", uri.rsplit_once('/').map(|x| x.0).unwrap_or(""));
+                    parts.push(format!(r#"{{"textDocument":{{"uri":"{other}","version":null}},"edits":[{{"range":{},"newText":"{name}"}}]}}"#, rng(0, 0, 0, 2)));
+                }
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"documentChanges":[{}]}}}}"#, parts.join(",")));
+            }
+            "textDocument/codeAction" => {
+                let uri = field(&msg, "uri").unwrap_or("").to_string();
+                last_uri = uri.clone();
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"title":"Fix it","kind":"quickfix","isPreferred":true,"edit":{{"changes":{{"{uri}":[{{"range":{},"newText":"// "}}]}}}}}},{{"title":"Run","kind":"quickfix","command":{{"title":"Run","command":"x.run"}}}},{{"title":"Lazy","kind":"quickfix","data":7}}]}}"#, rng(0, 0, 0, 0)));
+            }
+            "codeAction/resolve" => {
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"title":"Lazy","kind":"quickfix","edit":{{"changes":{{"{last_uri}":[{{"range":{},"newText":"/* lazy */ "}}]}}}}}}}}"#, rng(0, 0, 0, 0)));
+            }
+            "textDocument/formatting" | "textDocument/rangeFormatting" => {
+                if !field(&msg, "uri").unwrap_or("").contains("slow") {
+                    write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"range":{},"newText":"// formatted\n"}}]}}"#, rng(0, 0, 0, 0)));
+                }
             }
             "shutdown" => write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":null}}"#)),
             "exit" => return,

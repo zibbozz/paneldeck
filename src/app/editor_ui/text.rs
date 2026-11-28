@@ -313,6 +313,32 @@ pub(super) struct TextCx<'a> {
     pub popup_line: Option<usize>,
     /// Diagnosen des Smart-Modus (#367): Wellenlinien und Meldung beim Überfahren.
     pub diags: Option<&'a [super::smart::Shown]>,
+    /// Glühbirne der Quick-Fixes auf der Cursorzeile (#397; `Some(true)` = ein Quick-Fix ist anwendbar).
+    pub bulb: Option<bool>,
+    /// Einträge des Smart-Modus im Kontextmenü (#397; `None` = nicht im Smart-Modus).
+    pub smart_menu: Option<&'a SmartMenu>,
+}
+
+/// Einträge des Smart-Modus im Kontextmenü (#397): Umbenennen, Quick-Fix, die Code-Aktionen der Cursorzeile.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SmartMenu {
+    /// (Titel, Grund für ausgegraut).
+    pub fixes: Vec<(String, Option<String>)>,
+    /// Code-Aktionen werden noch geladen.
+    pub waiting: bool,
+    pub rename_key: String,
+    pub fix_key: String,
+    /// „In allen Dateien rückgängig“ (nach einer Änderung über mehrere Dateien).
+    pub undo_multi: bool,
+}
+
+/// Gewählter Eintrag des Smart-Modus im Kontextmenü.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SmartPick {
+    Rename,
+    QuickFix,
+    Fix(usize),
+    UndoMulti,
 }
 
 /// Ergebnis eines Bildes.
@@ -336,6 +362,12 @@ pub(super) struct TextOut {
     pub pointer_char: Option<(usize, Pos2)>,
     /// Oberkante des Hauptcursors (#397: Signaturhilfe über der Zeile).
     pub caret_top: Option<Pos2>,
+    /// Klick auf die Glühbirne (#397): Unterkante links der Glühbirne (Anker des Menüs).
+    pub bulb_click: Option<Pos2>,
+    /// Eintrag des Smart-Modus im Kontextmenü (#397).
+    pub smart_pick: Option<SmartPick>,
+    /// Kontextmenü geöffnet (Rechtsklick; #397: Code-Aktionen holen).
+    pub context_opened: bool,
 }
 
 /// Eine sichtbare Bildschirmzeile.
@@ -445,7 +477,19 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     // ---- sichtbare Zeilen ----
     let rows = visible_rows(doc, view, &geo);
     out.strip_click = strip_click(ui, &resp, &geo, &rows, cx);
-    if out.strip_click.is_none() {
+    // Glühbirne der Quick-Fixes (#397) links im Rand der Cursorzeile; ein Klick darauf öffnet das Menü.
+    let bulb = cx.bulb.and_then(|full| {
+        let line = doc.char_to_line(view.sels.as_ref()?.primary().head.min(doc.len_chars()));
+        let r = rows.iter().find(|r| r.line == line && r.first)?;
+        Some((Rect::from_min_size(Pos2::new(geo.gutter.left() + 1.0, r.y), Vec2::new((geo.cw * 1.4).max(9.0), geo.row_h)), full))
+    });
+    if let Some((b, _)) = bulb {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed && resp.hovered() && pos.is_some_and(|p| b.expand(1.0).contains(p)) {
+            out.bulb_click = Some(b.left_bottom());
+        }
+    }
+    if out.strip_click.is_none() && out.bulb_click.is_none() {
         let full;
         (edited, full) = {
             let (e, f) = mouse(ui, &resp, doc, view, &geo, &rows, cx);
@@ -468,6 +512,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     }
     hbar_clamp(doc, view, tab, hbar.as_mut()); // nach dem Rollen beim Ziehen
     paint(ui, rect, doc, view, &geo, &rows, cx, focused, hl.as_deref());
+    if let Some((b, full)) = bulb {
+        super::smart_edit_ui::paint_bulb(ui.painter(), b, full);
+        if ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| b.contains(p)) {
+            let key = cx.smart_menu.map(|m| m.fix_key.clone()).filter(|k| !k.is_empty()).map(|k| format!(" ({k})")).unwrap_or_default();
+            resp.clone().on_hover_text(format!("{}{key}", cx.lang.t("Quick-Fixes", "Quick fixes")));
+        }
+    }
     // Smart-Modus (#367): Wellenlinien der Diagnosen, Meldung beim Überfahren.
     let scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
     if let Some(list) = cx.diags.filter(|l| !l.is_empty()) {
@@ -547,7 +598,38 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             menu_op = Some(Op::Redo);
             ui.close();
         }
+        // Smart-Modus (#397): Umbenennen, Quick-Fix und die Code-Aktionen der Cursorzeile.
+        if let Some(m) = cx.smart_menu {
+            ui.separator();
+            if ui.add(egui::Button::new(l.t("Symbol umbenennen …", "Rename symbol …")).shortcut_text(m.rename_key.as_str())).clicked() {
+                out.smart_pick = Some(SmartPick::Rename);
+                ui.close();
+            }
+            if ui.add(egui::Button::new(l.t("Quick-Fix …", "Quick fix …")).shortcut_text(m.fix_key.as_str())).clicked() {
+                out.smart_pick = Some(SmartPick::QuickFix);
+                ui.close();
+            }
+            if m.waiting {
+                ui.label(egui::RichText::new(l.t("Code-Aktionen werden geladen …", "Loading code actions …")).small().color(style::dim(ui)));
+            }
+            for (i, (title, why)) in m.fixes.iter().enumerate().take(30) {
+                let b = ui.add_enabled(why.is_none(), egui::Button::new(format!("· {title}")));
+                let b = match why {
+                    Some(w) => b.on_disabled_hover_text(w.as_str()),
+                    None => b,
+                };
+                if b.clicked() {
+                    out.smart_pick = Some(SmartPick::Fix(i));
+                    ui.close();
+                }
+            }
+            if m.undo_multi && ui.button(l.t("In allen Dateien rückgängig", "Undo in all files")).clicked() {
+                out.smart_pick = Some(SmartPick::UndoMulti);
+                ui.close();
+            }
+        }
     });
+    out.context_opened = resp.secondary_clicked();
     if let Some(op) = menu_op {
         if let Some(sels) = view.sels.as_mut() {
             match op {

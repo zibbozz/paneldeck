@@ -474,6 +474,14 @@ fn build() -> Vec<Item> {
             })),
         }),
         it(EditorSmart, "smart_signature", ("Signaturhilfe von selbst", "Signature help automatically"), ("Nach den Auslösezeichen des Servers, z. B. „(“; Strg+Umschalt+Leertaste geht immer", "After the server's trigger characters, e.g. “(”; Ctrl+Shift+Space always works"), &["signature", "signatur", "parameter", "argumente", "arguments", "lsp"], f!(editor.smart.signature_auto)),
+        it(EditorSmart, "smart_quick_fix", ("Glühbirne der Quick-Fixes", "Quick-fix light bulb"), ("Am Rand der Cursorzeile, wenn der Server dort einen Quick-Fix hat; Code-Aktionen nach dieser Ruhe des Cursors. Strg+. geht immer", "In the gutter of the cursor line when the server has a quick fix there; code actions after the cursor rests this long. Ctrl+. always works"), &["quick fix", "quick-fix", "glühbirne", "light bulb", "code action", "code-aktion", "lsp", "ms"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.quick_fix_bulb != d.editor.smart.quick_fix_bulb || s.editor.smart.code_action_delay_ms != d.editor.smart.code_action_delay_ms),
+            reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                s.editor.smart.quick_fix_bulb = d.editor.smart.quick_fix_bulb;
+                s.editor.smart.code_action_delay_ms = d.editor.smart.code_action_delay_ms;
+            })),
+        }),
+        it(EditorSmart, "smart_format_wait", ("Beim Speichern auf den Server warten", "Wait for the server on save"), ("Höchstens so lange formatiert der Sprachserver bei der Aktion „Formatieren“; ist er langsamer, wird unformatiert gespeichert", "At most this long the language server formats for the “Format” action; if it is slower, the file is saved unformatted"), &["format on save", "beim speichern formatieren", "formatieren", "format", "timeout", "zeitgrenze", "ms", "lsp"], f!(editor.smart.format_save_wait_ms)),
         it(EditorSmart, "smart_trace", ("Nachrichten mitschneiden", "Trace messages"), ("Im Protokoll des Servers (nur im Speicher)", "In the server's log (in memory only)"), &["trace", "log", "protokoll", "lsp"], f!(editor.smart.trace)),
         it(EditorSmart, "smart_max_servers", ("Höchstens Server", "At most servers"), ("Der am längsten unbenutzte endet", "The one unused for the longest ends"), &["server", "limit", "grenze"], f!(editor.smart.max_servers)),
         it(EditorSmart, "smart_completion_timeout", ("Zeitgrenze Vervollständigen", "Completion timeout"), NO, &["timeout", "zeitlimit", "ms"], f!(editor.smart.completion_timeout_ms)),
@@ -509,6 +517,17 @@ fn build() -> Vec<Item> {
                     s.editor.smart.own_paths = d.editor.smart.own_paths.clone();
                     s.editor.smart.own_args = d.editor.smart.own_args.clone();
                 })),
+            },
+        ),
+        it(
+            EditorSmart,
+            "smart_formatters",
+            ("Formatierer je Sprache", "Formatter per language"),
+            ("Automatisch (Sprachserver, JSON/XML eingebaut), Sprachserver oder eingebaut", "Automatic (language server, JSON/XML built-in), language server or built-in"),
+            &["formatter", "formatierer", "formatieren", "format", "json", "xml", "server", "lsp"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.formatter != d.editor.smart.formatter),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| s.editor.smart.formatter = d.editor.smart.formatter.clone())),
             },
         ),
         it(EditorSmart, "smart_trust", ("Vertrauenswürdige Ordner", "Trusted folders"), ("Entziehen beendet die Server dort sofort", "Revoking stops the servers there at once"), &["trust", "vertrauen", "ordner", "folder", "sicherheit", "security"], Def::None),

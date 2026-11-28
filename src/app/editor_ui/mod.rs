@@ -31,6 +31,10 @@ mod marks;
 mod panes;
 mod persist;
 pub(crate) mod smart;
+mod smart_edit;
+#[cfg(test)]
+mod smart_edit_tests;
+mod smart_edit_ui;
 mod smart_info;
 mod smart_nav;
 mod smart_ui;
@@ -84,6 +88,25 @@ pub(crate) struct EditorPrefs {
     pub smart_hover: Option<std::time::Duration>,
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
     pub smart_signature: bool,
+    /// Quick-Fixes (#397): Glühbirne am Rand nach dieser Ruhe des Cursors (`None` = aus; Strg+. geht immer).
+    pub smart_bulb: Option<std::time::Duration>,
+    /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
+    pub smart_format: SmartFormatPrefs,
+}
+
+/// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SmartFormatPrefs {
+    /// Beim Speichern höchstens so lange auf den Server warten (danach unformatiert speichern, Hinweis).
+    pub save_wait: std::time::Duration,
+    /// Formatierer je Sprache (fehlt = automatisch).
+    pub formatter: BTreeMap<String, crate::lsp::formatting::Formatter>,
+}
+
+impl Default for SmartFormatPrefs {
+    fn default() -> Self {
+        SmartFormatPrefs { save_wait: std::time::Duration::from_millis(1000), formatter: BTreeMap::new() }
+    }
 }
 
 /// Schalter der mehreren Cursor (#394, *Einstellungen → Editor*): Kürzel und Befehle, Alt+Klick, mittlere Maustaste.
@@ -95,7 +118,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 19] = [
+pub(crate) const MENU_KEYS: [&str; 21] = [
     "split_r",
     "split_d",
     "palette",
@@ -115,6 +138,8 @@ pub(crate) const MENU_KEYS: [&str; 19] = [
     "ed_problems",
     "ed_next_problem",
     "ed_prev_problem",
+    "ed_rename",
+    "ed_quick_fix",
 ];
 
 impl Default for EditorPrefs {
@@ -136,6 +161,8 @@ impl Default for EditorPrefs {
             smart_auto: true,
             smart_hover: Some(std::time::Duration::from_millis(300)),
             smart_signature: true,
+            smart_bulb: Some(std::time::Duration::from_millis(250)),
+            smart_format: SmartFormatPrefs::default(),
         }
     }
 }

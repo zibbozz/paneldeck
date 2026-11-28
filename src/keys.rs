@@ -87,6 +87,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_hover_alt", ""),
     ("ed_signature", "Ctrl+Shift+Space"),
     ("ed_signature_alt", ""),
+    // Umbenennen und Quick-Fixes (#397), je mit leerer zweiter Belegung.
+    ("ed_rename", "F2"),
+    ("ed_rename_alt", ""),
+    ("ed_quick_fix", "Ctrl+Period"),
+    ("ed_quick_fix_alt", ""),
 ];
 
 /// Kürzel, die im Editor eine andere Belegung des Terminal Hub überdecken dürfen (#394: Strg+Umschalt+D markiert im
@@ -168,6 +173,10 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_hover_alt" => ("Editor: Information am Cursor (zweite Belegung)", "Editor: information at the cursor (alternative)"),
         "ed_signature" => ("Editor: Signaturhilfe (Smart-Modus)", "Editor: signature help (smart mode)"),
         "ed_signature_alt" => ("Editor: Signaturhilfe (zweite Belegung)", "Editor: signature help (alternative)"),
+        "ed_rename" => ("Editor: Symbol umbenennen (Smart-Modus)", "Editor: rename symbol (smart mode)"),
+        "ed_rename_alt" => ("Editor: Symbol umbenennen (zweite Belegung)", "Editor: rename symbol (alternative)"),
+        "ed_quick_fix" => ("Editor: Quick-Fix (Smart-Modus)", "Editor: quick fix (smart mode)"),
+        "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
         _ => ("?", "?"),
     };
     if de { d } else { e }

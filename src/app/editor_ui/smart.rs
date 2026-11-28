@@ -116,6 +116,8 @@ pub(crate) struct SmartUi {
     pub nav: super::smart_nav::Nav,
     /// Hover und Signaturhilfe (#397).
     pub info: super::smart_info::Info,
+    /// Umbenennen, Quick-Fixes, Formatieren über den Server, Vorschau der Änderungen (#397).
+    pub edit: super::smart_edit::EditState,
     /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
     pub last_caret: HashMap<u64, eframe::egui::Pos2>,
     /// Ersatz für die Server-Suche (Tests).
@@ -383,7 +385,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) || self.info_reply(&r) {
+            if self.nav_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) {
                 continue;
             }
             match r {
@@ -407,6 +409,7 @@ impl EditorUi {
             }
         }
         busy |= self.nav_tick();
+        busy |= self.edit_tick(prefs, now);
         self.signature_tick();
         busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
         // Von selbst fragen, wenn die Pause um ist
@@ -508,6 +511,37 @@ impl EditorUi {
     /// Kodierung der Spalten des Servers eines Dokuments im Smart-Modus.
     pub(super) fn smart_doc_encoding(&self, doc: u64) -> Option<proto::Encoding> {
         self.smart.docs.get(&doc).map(|d| d.encoding)
+    }
+
+    /// Server, Adresse, Kodierung und zuletzt an den Server gesendeter Stand (`revision`) eines Dokuments im
+    /// Smart-Modus (#397).
+    pub(super) fn smart_doc_info(&self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding, u64)> {
+        self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.encoding, d.sent_rev))
+    }
+
+    /// Dokument, das beim Server `key` unter `uri` offen ist (#397: Ziele einer Bearbeitung).
+    pub(super) fn smart_doc_by_uri(&self, key: &lsp::Key, uri: &str) -> Option<u64> {
+        self.smart.docs.iter().find(|(_, d)| d.key == *key && d.uri == uri).map(|(id, _)| *id)
+    }
+
+    /// Den Text eines Dokuments sofort an seinen Server senden, falls der noch einen älteren Stand hat (vor Anfragen
+    /// außerhalb des Bildtakts: Formatieren beim Speichern, später MCP). Liefert Server, Adresse und Kodierung.
+    pub(crate) fn smart_sync(&mut self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding)> {
+        let (key, uri, sent) = self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.sent_rev))?;
+        let (rev, text) = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| (d.revision(), d.text()))?;
+        let c = self.smart.servers.client(&key)?;
+        if sent != rev {
+            c.change(&uri, &text)?;
+            let enc = c.caps.encoding;
+            if let Some(d) = self.smart.docs.get_mut(&doc) {
+                d.sent_rev = rev;
+                d.edited_at = Instant::now();
+                d.encoding = enc;
+            }
+            self.smart.shown.remove(&doc);
+        }
+        let enc = self.smart.docs.get(&doc).map(|d| d.encoding)?;
+        Some((key, uri, enc))
     }
 
     /// Vervollständigung anfragen (Strg+Leertaste bzw. nach Auslösezeichen/Pause). `trigger` = Auslösezeichen.
