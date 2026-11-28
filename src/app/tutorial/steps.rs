@@ -1097,6 +1097,19 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        id: "chat.llamacpp",
+        since: "3.4.0",
+        spot: Some(Spot::ModelsServers),
+        title: tx("Lokale Modelle mit llama.cpp", "Local models with llama.cpp"),
+        body: tx(
+            "Neu: Paneldeck kann llama.cpp selbst starten. Lege einen Server vom Typ „llama.cpp“ an, wähle deine Modellordner und füge die gefundenen GGUF-Modelle hinzu – ein Modell lädt im Hintergrund, sobald ein Chat damit offen ist, und entlädt sich nach 10 Minuten ohne Anfrage. Jede Option von llama-server hat ein eigenes Feld mit „?“. Ollama funktioniert wie bisher.",
+            "New: Paneldeck can start llama.cpp itself. Add a server of the type “llama.cpp”, choose your model folders and add the GGUF models found there – a model loads in the background as soon as a chat with it is open and unloads after 10 minutes without requests. Every option of llama-server has its own field with “?”. Ollama works as before.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.levels",
         since: "2.2.0",
         spot: Some(Spot::ModelsServers),

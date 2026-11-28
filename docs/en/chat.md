@@ -19,13 +19,64 @@ Nothing goes to a cloud service: Paneldeck only connects to servers you set up, 
 
 To use Ollama on another computer in your network, start it there with `OLLAMA_HOST=0.0.0.0` and enter its address, e.g. `http://192.168.1.20:11434`.
 
+### llama.cpp, started by Paneldeck (since 3.4.0)
+Paneldeck can start [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` itself: one process per loaded model, without a window, ending with Paneldeck at the latest. You do not need a terminal, and models are switched without typing commands.
+
+1. **Get llama-server.** Either check the component **llama.cpp** in the full installer (`Paneldeck-Setup-<version>-full.exe`, unchecked by default) or use the portable ZIP with llama.cpp (`paneldeck-<version>-windows-x64-llamacpp.zip`) – both contain the official CPU and Vulkan builds of a pinned llama.cpp build in the folder `llamacpp\`. Or install llama.cpp yourself (`winget install llama.cpp`, on Linux/macOS `brew install llama.cpp`) or enter your own path. Order: **own path > bundled component > PATH** (also the WinGet links folder, Homebrew and `~/.local/bin`). Paneldeck checks what the program can do with `--help` (not by its build number) and says so when a version is too old. On Linux and macOS (experimental) Paneldeck uses your own installation; the component is bundled on Windows only.
+2. *Settings → Models → Servers & models → + Add server*, type **llama.cpp (started by Paneldeck)** – or click **Add** next to the suggestion "llama.cpp on this computer" when no server is set up yet. There is no address: Paneldeck chooses `127.0.0.1` and a port per model.
+3. **Model folders:** add the folders with your GGUF files (**+ Folder …**). Only these folders and their subfolders are searched – when the page opens and with **Scan again**. Folders of other programs (LM Studio, Hugging Face cache, Jan, GPT4All) are never searched on their own; add them yourself if you want. Ollama models stay with the server type Ollama. Found models are **suggestions** – nothing is added without a click on **Add**. Projectors (`mmproj-….gguf`) never show up as chat models, and a split model (`…-00001-of-00003.gguf`) only with its first part.
+4. Start a chat with the model. As soon as a chat with it is shown (or the model is chosen in *New chat*), it **loads in the background**; a message sent before that waits with "Model is loading … 12 s".
+
+Everything shown about a model comes **only from the GGUF file itself** (never from the internet): a short line such as `8B · Q4_K_M · 4.9 GB · max. 128K · images` (tooltip: the file), and **Details from the GGUF file** with architecture, name, parameters, quantization, trained context length, layers, heads, chat template (with or without tools), licence, recommended sampling, split parts, GGUF version, folder and file. Below it an **estimate of the memory** the model needs with the current settings and the free RAM (the line turns yellow when it may not fit).
+
+**Loading and unloading**
+- **One model at a time** by default (*Loaded at once*, up to 4): another model unloads the one unused for the longest time, **once its running answers are finished** – a model that is answering is never unloaded; the new one waits meanwhile ("The model waits until another one has finished its answer …").
+- **Idle:** a model is unloaded after **10 minutes** without requests (*Unload after*; 0 = never). Each model can have its own time or "never".
+- **Load**, **Unload** and **Restart** are at each model; settings you change while it runs apply after **Restart** (Paneldeck says so).
+- **Memory: warn, never block.** If the model does not fit by estimate (file size, context, free memory), it is not preloaded; the chat shows the warning with **Load anyway** and **Use a smaller context (16K)** (the largest context that fits by estimate; it is set as the model's context length).
+- **Crashes:** a clear message with the last lines of the server output and **Restart** / **Start with CPU** (once without the graphics card; the model's setting stays). Paneldeck never restarts a crashed server on its own. Typical causes: too little memory, a Vulkan driver problem, an architecture the llama.cpp version does not know yet, or a missing DLL (the message then names the *Microsoft Visual C++ Redistributable (x64)* or, for CUDA, the CUDA DLLs).
+- The servers are also listed in the sidebar section **Processes** (as `llama.cpp: <model>`): status, the whole output (it is the server log), **Stop**, **Restart**, **Start with CPU**.
+
+**Settings per model (fixed fields only)** – there is no free argument field. Each field has a **?** that explains what it changes:
+
+| Field | Default |
+|---|---|
+| **Backend** | *Auto* (Vulkan when `--list-devices` reports a Vulkan device, otherwise CPU), *CPU*, *Vulkan*, *CUDA* |
+| **GPU layers** (`-ngl`) | `0` (number, *auto* or *all*) |
+| **Flash attention** (`-fa`) | *off* (*on*, *auto*) |
+| **--fit** | *on* |
+| **Context length** (`-c`) | **32K** (at most the model's trained length, shown next to it as *model max.*); slider and number field as for other models |
+| **Parallel slots** (`-np`) | `1` (slots share the context) |
+| **KV cache K/V** (`-ctk`/`-ctv`) | not passed (f16); f16, q8_0, q4_0 … |
+| **-nkvo** | not passed |
+| **Images** (`--mmproj`) | none; a projector `mmproj-*.gguf` in the same folder is suggested ("Found … – use it?"), only a click sets it |
+| **Max tokens per answer** (`-n`) | not passed (unlimited); slider and number field |
+| **Temperature, top-p, top-k, min-p, repeat penalty** | **not passed**; shown in grey: the value that applies and where it comes from (the model's GGUF recommendation, otherwise the llama.cpp default) |
+| **Jinja** (`--jinja`) | **off**: without Jinja the model cannot use tools, so it cannot control Paneldeck (the model's tools are then off, its row says why) |
+| **Chat template** | from the file (or a built-in template of llama.cpp) |
+| **Thinking** (`--reasoning-budget`) | not passed (unlimited, off, a number) |
+| **Threads** (`-t`), **Batch** (`-b`, `-ub`) | chosen by llama.cpp |
+| **Unload after** | like the server |
+| **Address** (`--host`) | `127.0.0.1` = only this PC (not even your LAN). `0.0.0.0` = **everyone** who can reach this PC; red warning and a confirmation, an API key is recommended |
+| **Port** (`--port`) | llama.cpp's default **9931**; when it is taken, the next free port is used and shown – with *exactly this port* that is an error instead |
+| **Alias** (`-a`) | empty |
+| **API key** | empty; stored encrypted and passed through the environment (`LLAMA_API_KEY`), never on the command line |
+
+Paneldeck always adds `--offline`, `--no-webui`, `--log-colors off` and `--no-slots`, and never passes options that open files, tools or the network to the model or the API (`--tools`, `--agent`, `--mcp-*`, `--media-path`, `-hf` and model URLs, `--props`, `--lora`, `--slot-save-path`, `--connect`, `--rpc` …). Variables such as `LLAMA_ARG_*`, `LLAMA_API_KEY` and `HF_TOKEN` are removed from the server's environment. The server's working folder is Paneldeck's data folder, never a project folder.
+
+**CUDA** builds are supported but not shipped and not officially supported: unpack a llama.cpp CUDA build **including the CUDA runtime DLLs** into `llamacpp\cuda13` or `llamacpp\cuda12` next to `paneldeck.exe` (*Open CUDA folder* creates and opens it) and choose *CUDA* as backend. These folders are kept on updates.
+
+**Agents** see the models in `list_models` (kind `llamacpp` with `state`, size, parameters, quantization, maximum and current context, images and Jinja – never paths, ports or keys), see, stop and restart the servers with the process tools, and can load an added model with `load_model` (level *Control*): you get a notice "Agent … loaded the model …", the same limits apply, and they can never change the start arguments. See the [agent interface](agent-interface.md).
+
+**Your existing *OpenAI-compatible* llama.cpp entry** stays unchanged. If you have one on this computer, the page shows a one-time hint "Paneldeck can now start llama.cpp itself" with **Set up llama.cpp** (adds a new server; nothing is converted).
+
 ### LM Studio, llama.cpp server, vLLM (OpenAI-compatible)
 These servers speak the OpenAI API (`/v1/models`, `/v1/chat/completions`). Add them with **+ Add server** and the type *OpenAI-compatible (LM Studio, llama.cpp, vLLM)*. The address may be given with or without `/v1`:
 
 | Server | Typical address |
 |---|---|
 | LM Studio (start the server in its *Developer* tab) | `http://localhost:1234/v1` |
-| llama.cpp `llama-server` (tool calling needs `--jinja`) | `http://localhost:8080` |
+| llama.cpp `llama-server` you start yourself (default port 9931 in current builds, 8080 in older ones; tool calling needs Jinja – on by default in current builds, `--jinja` in older ones) | `http://localhost:9931` |
 | vLLM on another machine | `http://192.168.1.30:8000/v1` |
 
 OpenAI-compatible servers do not report whether a model supports tools or how large its context is – set both per model if needed (see below).
@@ -33,7 +84,7 @@ OpenAI-compatible servers do not report whether a model supports tools or how la
 ## Settings → Models → Servers & models
 The tab lists your servers with their models.
 
-- **+ Add server:** type (*Ollama* or *OpenAI-compatible*), name, address, optional **API key** and **Timeout** (waiting time for data, including the first token; 0 = default 300 s). An address outside the [allowed networks](#allowed-addresses-and-security) is shown in red ("Address not allowed") and cannot be saved.
+- **+ Add server:** type (*Ollama*, *OpenAI-compatible* or, since 3.4.0, *llama.cpp (started by Paneldeck)*, see [above](#llamacpp-started-by-paneldeck-since-340)), name, address, optional **API key** and **Timeout** (waiting time for data, including the first token; 0 = default 300 s). An address outside the [allowed networks](#allowed-addresses-and-security) is shown in red ("Address not allowed") and cannot be saved.
 - **Connect** fetches the model list. Each model shows whether it can use tools (*tools ✓*, *no tools*, or *tools ?* when the server does not say) and its context length. If the server is not running you get "Could not connect to the server … (Ollama: port 11434)".
 - **Edit** / **Remove …** a server. Chats of a removed server stop answering (they show a notice); add the server again to continue them.
 
@@ -305,6 +356,7 @@ Everything else is rejected, for example **public addresses** (`8.8.8.8`, `2001:
 - **Not shown:** "thinking" output of reasoning models is not displayed separately.
 
 ## Troubleshooting
+- **llama.cpp: "llama-server not found":** install the component *llama.cpp* (full installer or ZIP with llama.cpp), install llama.cpp yourself (`winget install llama.cpp`, `brew install llama.cpp`) or enter its path in the server settings. **"This llama.cpp version is too old …":** install a newer llama.cpp. **"Port … is in use (set to: exactly this port)":** another program uses the port – choose another one or uncheck *exactly this port*. **The model crashes with Vulkan:** update the graphics driver or use **Start with CPU** (permanently: *Backend* = *CPU*).
 - **"Could not connect to the server … (Ollama: port 11434)":** Ollama (or the other server) is not running, or address/port are wrong. Start Ollama (tray icon) and click *Connect* again.
 - **The chat only shows "Waiting for the model …" and `ollama ps` lists nothing:** the model is still loading – Ollama lists a model in `ollama ps` only once it has loaded, and the first load can take minutes (especially on the CPU). Wait, or look at the Ollama log. If an Ollama also runs in WSL, `localhost:11434` may be that one (the port is then held by `wslrelay`): `ollama ps` on Windows and in WSL ask different servers. Run only one Ollama, and keep it up to date – new models need a current version.
 - **"Not found – check the address, the server type and the model name (HTTP 404)":** the model was deleted or renamed on the server, or the server type is wrong. *Settings → Models → Servers & models → Connect* shows the current models; for Ollama, `ollama pull <model>` downloads it again.

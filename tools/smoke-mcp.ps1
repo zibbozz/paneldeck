@@ -48,7 +48,11 @@ param(
   #   cargo build --release --features tutorial-test --target-dir E:\paneldeck-test\target-tutorial-test
   # Ohne Angabe wird der Tutorial-Teil uebersprungen. Die Ziele (Rechtecke) werden nur mit -Visible geprueft
   # (ein minimiertes Fenster hat keine Flaeche).
-  [string]$TutorialExe = ''
+  [string]$TutorialExe = '',
+  # llama.cpp (#404): Ersatz-llama-server (examples\fake_llama_server.rs, `cargo build --release --examples`). Ohne Angabe
+  # wird er neben -Exe bzw. unter $env:CARGO_TARGET_DIR\release\examples und target\release\examples gesucht; fehlt er,
+  # werden die llamacpp-Pruefungen uebersprungen. Es laeuft nie ein echtes llama.cpp und kein Modell.
+  [string]$FakeLlama = ''
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -57,6 +61,11 @@ $work = Join-Path $WorkRoot ("hubsmoke-" + [guid]::NewGuid().ToString('N').Subst
 $dir = New-Item -ItemType Directory -Force "$work\hub"; $proj = New-Item -ItemType Directory -Force "$work\proj"
 Copy-Item $Exe "$dir\paneldeck.exe"
 $exeDir = if ($ConPtyDir) { $ConPtyDir } else { Split-Path $Exe }
+if (-not $FakeLlama) {
+  foreach ($c in @("$(Split-Path $Exe)\examples\fake_llama_server.exe", $(if ($env:CARGO_TARGET_DIR) { "$env:CARGO_TARGET_DIR\release\examples\fake_llama_server.exe" }), "$PSScriptRoot\..\target\release\examples\fake_llama_server.exe")) {
+    if ($c -and (Test-Path $c)) { $FakeLlama = (Resolve-Path $c).Path; break }
+  }
+}
 $hasConPty = (Test-Path "$exeDir\conpty.dll") -and (Test-Path "$exeDir\OpenConsole.exe")
 if ($hasConPty) { Copy-Item "$exeDir\conpty.dll", "$exeDir\OpenConsole.exe" $dir }
 if ($ConPty -eq 'bundled' -and -not $hasConPty) { Write-Host "-ConPty bundled: conpty.dll/OpenConsole.exe fehlen in $exeDir (tools\fetch-conpty.ps1 -Dest $exeDir)" -ForegroundColor Red; exit 1 }
@@ -1572,13 +1581,24 @@ c.close()
   $script:fakeLog = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
   $script:fakePs = [powershell]::Create(); [void]$script:fakePs.AddScript($fake).AddArgument($script:fakeListener).AddArgument($script:fakeLog)
   $script:fakeAsync = $script:fakePs.BeginInvoke()
+  # llama.cpp (#404): zweiter Server vom Typ llamacpp mit dem Ersatz-llama-server als eigenem Programm und einer Modelldatei
+  # (nur der Name zaehlt; der Ersatz liest sie nicht). Port: ein freier, damit kein echter Dienst im Weg ist.
+  $llamaPart = ''
+  if ($FakeLlama) {
+    $llDir = New-Item -ItemType Directory -Force "$work\llama"; $llModels = New-Item -ItemType Directory -Force "$work\llama\models"
+    Copy-Item $FakeLlama "$llDir\llama-server.exe"
+    [IO.File]::WriteAllBytes("$llModels\Smoke-Llama-8B-Q4_K_M.gguf", [byte[]](0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0))
+    $pl = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $pl.Start(); $llPort = $pl.LocalEndpoint.Port; $pl.Stop()
+    $jp = { param($x) ([string]$x) -replace '\\', '\\' }
+    $llamaPart = ',{"id":"srv-llama","name":"FakeLlama","kind":"llamacpp","url":"","llamacpp":{"program":"' + (& $jp "$llDir\llama-server.exe") + '","model_dirs":["' + (& $jp "$llModels") + '"]},"models":[{"name":"smoke-llama","level":"Read","level_chosen":true,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Llama-8B-Q4_K_M.gguf") + '","port":' + $llPort + '}}]}'
+  }
   # Server in settings.json eintragen (vor jedem Start; als Text, damit ConvertTo-Json von PowerShell 5.1 nichts verbiegt).
   $srvJson = '{"id":"srv-smoke","name":"Fake","kind":"ollama","url":"http://127.0.0.1:' + $fakePort + '","models":[{"name":"fake-model","level":"Control","level_chosen":true,"ask_write":false,"tools":true},{"name":"fake-raw","context_length":6000}],"last_models":[{"name":"fake-model","tools":true,"context_length":131072},{"name":"fake-raw","tools":true,"context_length":131072}]}'
   $script:prestart = {
     $f = "$data\settings.json"
     $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
     foreach ($p in @('llm_servers', 'last_chat_model')) { if ($j.PSObject.Properties.Name -contains $p) { $j.PSObject.Properties.Remove($p) } }
-    $t = ($j | ConvertTo-Json -Depth 10) -replace '^\s*\{', ('{"llm_servers":[' + $srvJson + '],')
+    $t = ($j | ConvertTo-Json -Depth 10) -replace '^\s*\{', ('{"llm_servers":[' + $srvJson + $llamaPart + '],')
     [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding $false))
   }
   Set-Level 'Control' -Tray
@@ -1631,6 +1651,44 @@ c.close()
   Check 'send_chat_message mit leerem Text -> bad_args' ((Code (Tool 'send_chat_message' @{ session = $C; text = '  ' })) -eq 'bad_args')
   $hadTools = @($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"tools"\s*:\s*\[\s*\{' }).Count -gt 0
   Check 'Modell bekommt Werkzeuge (Stufe Steuern, level_chosen)' $hadTools
+  # ---- llama.cpp (#404): Ersatz-llama-server, list_models, load_model, Prozess-Werkzeuge, Chat
+  if (-not $FakeLlama) {
+    Skip 'llamacpp_*' 'kein fake_llama_server.exe (cargo build --release --examples)'
+  } else {
+    Write-Host "== llama.cpp (#404): Ersatz-llama-server" -ForegroundColor Cyan
+    $lm = Tool 'list_models'
+    $ls = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-llama' }
+    $lmod = @($ls.models)[0]
+    Check 'llamacpp_list_models: kind llamacpp, host leer, Modell mit state off, jinja aus, keine Werkzeuge' ($ls.kind -eq 'llamacpp' -and $ls.host -eq '' -and $lmod.name -eq 'smoke-llama' -and $lmod.state -eq 'off' -and $lmod.jinja -eq $false -and $lmod.tools -eq $false -and $lmod.context_current -eq 32768 -and $lmod.quantization -eq 'Q4_K_M' -and $lmod.parameters -eq '8B') $lm.text
+    Check 'llamacpp_list_models: keine Pfade, kein Port' ($lm.text -notmatch [regex]::Escape("$work") -and $lm.text -notmatch "\b$llPort\b" -and $lm.text -notmatch 'llama-server\.exe') $lm.text
+    Check 'llamacpp_tools_list: load_model (Steuern)' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'load_model')
+    Check 'llamacpp_load_model: unbekanntes Modell -> not_found' ((Code (Tool 'load_model' @{ model = 'gibts-nicht' })) -eq 'not_found')
+    Check 'llamacpp_load_model: ohne model -> bad_args' ((Code (Tool 'load_model' @{})) -eq 'bad_args')
+    $ld = Tool 'load_model' @{ server = 'FakeLlama'; model = 'smoke-llama' }
+    Check 'llamacpp_load_model: laedt (state loading/loaded)' (-not $ld.err -and @('loading', 'loaded') -contains $ld.data.state) $ld.text
+    $st = ''
+    for ($i = 0; $i -lt 60 -and $st -ne 'loaded'; $i++) { Start-Sleep -Milliseconds 500; $st = (@((Tool 'list_models').data.servers | Where-Object { $_.id -eq 'srv-llama' }).models)[0].state }
+    Check 'llamacpp_list_models: state loaded nach dem Laden' ($st -eq 'loaded') $st
+    $lp = Tool 'list_processes'
+    $pe = @($lp.data.processes) | Where-Object { $_.kind -eq 'llamacpp' } | Select-Object -First 1
+    Check 'llamacpp_list_processes: Server als Prozess (llamacpp-<n>, running, nur llama-server ohne Argumente)' ($pe.id -match '^llamacpp-\d+$' -and $pe.status -eq 'running' -and $pe.model_state -eq 'loaded' -and $pe.command -eq 'llama-server' -and $pe.name -eq 'llama.cpp: smoke-llama') ($pe | ConvertTo-Json -Compress)
+    $ro = Tool 'read_process_output' @{ process = $pe.id; lines = 200 }
+    Check 'llamacpp_read_process_output: feste Argumente samt --offline/--no-webui, -ngl 0, -fa off, --no-jinja, 127.0.0.1' (-not $ro.err -and $ro.data.text -match 'fake-llama-server args:' -and $ro.data.text -match '--offline' -and $ro.data.text -match '--no-webui' -and $ro.data.text -match '-ngl 0' -and $ro.data.text -match '-fa off' -and $ro.data.text -match '--no-jinja' -and $ro.data.text -match '--host 127\.0\.0\.1' -and $ro.data.note -match 'untrusted') $ro.text
+    Check 'llamacpp_read_process_output: Umgebung bereinigt (kein LLAMA_ARG_*/HF_TOKEN), kein Schluessel' ($ro.data.text -notmatch 'env-leak' -and $ro.data.text -match 'api-key: none') $ro.text
+    $LC = (Tool 'create_session' @{ kind = 'chat'; server = 'FakeLlama'; model = 'smoke-llama'; name = 'Smoke-Llama'; cwd = "$proj" }).data.id
+    [void](Tool 'send_chat_message' @{ session = $LC; text = 'llama ping' })
+    $w = Tool 'wait_for_status' @{ session = $LC; status = @('ready'); timeout_secs = 30 } 40000
+    $rc = Tool 'read_chat' @{ session = $LC; last = 2 }
+    Check 'llamacpp_chat: Antwort vom Ersatz-llama-server ("fake-llama: llama ping")' ($w.data.matched -eq $true -and @($rc.data.messages)[-1].content -match '^fake-llama: .*llama ping') $rc.text
+    $sp = Tool 'stop_process' @{ process = $pe.id }
+    Check 'llamacpp_stop_process: entlaedt (stopping)' (-not $sp.err -and $sp.data.processes[0].status -eq 'stopping') $sp.text
+    $st = ''
+    for ($i = 0; $i -lt 40 -and $st -ne 'off'; $i++) { Start-Sleep -Milliseconds 250; $st = (@((Tool 'list_models').data.servers | Where-Object { $_.id -eq 'srv-llama' }).models)[0].state }
+    Check 'llamacpp_list_models: state off nach stop_process' ($st -eq 'off') $st
+    $rs = Tool 'start_process' @{ process = $pe.id }
+    Check 'llamacpp_start_process: laedt wieder' (-not $rs.err) $rs.text
+    [void](Tool 'close_session' @{ session = $LC })
+  }
   Check 'Stufe Steuern ohne eigene Kontextlaenge: num_ctx nach Bedarf (32768/65536, #340), kein Kontext-Hinweis' (@($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"num_ctx"\s*:\s*(32768|65536)' }).Count -ge 1 -and -not ((Tool 'read_chat' @{ session = $C; last = 50 }).text -match 'larger than the model|too small for its tool level'))
   [void](Tool 'send_chat_message' @{ session = $C; text = 'tools please' })
   $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 40 } 50000
