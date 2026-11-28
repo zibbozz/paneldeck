@@ -643,6 +643,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.ai",
+        since: "3.4.0",
+        spot: Some(Spot::EditorStatus),
+        title: tx("KI-Vervollständigung", "AI completion"),
+        body: tx(
+            "Standardmäßig aus: Einstellungen → Editor → KI-Vervollständigung wählt einen deiner LLM-Server und ein Modell (FIM-fähige sind markiert, „Testen“ prüft es). Dann schlägt der Editor nach einer kurzen Tipp-Pause grauen Text hinter dem Cursor vor – in jedem Modus. Tab übernimmt alles, Strg+→ Wort für Wort, Esc verwirft; von Hand fragt das Kürzel „Editor: KI-Vorschlag anfragen“ (jetzt: {key:ed_ai_complete}). Gesendet wird nur ein Ausschnitt der aktuellen Datei an diesen Server; .env, Schlüssel und von .gitignore Ausgeschlossenes nie. Der Chip „KI“ in der Statusleiste zeigt Modell, Antwortzeit und Anfragen heute.",
+            "Off by default: Settings → Editor → AI completion picks one of your LLM servers and a model (FIM-capable ones are marked, “Test” checks it). The editor then suggests grey text after the cursor after a short typing pause – in every mode. Tab accepts everything, Ctrl+→ word by word, Esc discards; the shortcut “Editor: request AI suggestion” (now: {key:ed_ai_complete}) asks manually. Only an excerpt of the current file is sent to that server; never .env, keys or what .gitignore excludes. The “AI” chip in the status bar shows the model, response time and requests today.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.selection_menu",
         since: "3.3.0",
         spot: Some(Spot::EditorMenuBar),
@@ -1499,7 +1512,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.3.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.4.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

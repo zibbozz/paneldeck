@@ -100,6 +100,7 @@ pages! {
     EditorSearchFormat = "editor.search_format", Editor, "Suche & Formatieren", "Search & formatting", ["editor"];
     EditorSyntax = "editor.syntax", Editor, "Sprachen & Syntax", "Languages & syntax", ["editor", "syntax"];
     EditorSmart = "editor.smart", Editor, "Smart-Modus", "Smart mode", ["editor", "lsp", "sprachserver", "language server"];
+    EditorAi = "editor.ai", Editor, "KI-Vervollständigung", "AI completion", ["editor", "ki", "ai", "llm", "fim", "copilot", "inline", "ollama"];
     EditorDiff = "editor.diff", Editor, "Vergleich", "Comparison", ["editor", "diff", "compare"];
     EditorOnSave = "editor.on_save", Editor, "Aktionen beim Speichern", "Actions on save", ["editor", "save actions", "speichern"];
     Shortcuts = "shortcuts", Shortcuts, "Tastenkürzel", "Shortcuts", ["keys", "tasten", "hotkey", "keyboard"];

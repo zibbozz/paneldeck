@@ -512,6 +512,61 @@ fn build() -> Vec<Item> {
             },
         ),
         it(EditorSmart, "smart_trust", ("Vertrauenswürdige Ordner", "Trusted folders"), ("Entziehen beendet die Server dort sofort", "Revoking stops the servers there at once"), &["trust", "vertrauen", "ordner", "folder", "sicherheit", "security"], Def::None),
+        // ---- Editor › KI-Vervollständigung (#397)
+        it(EditorAi, "ai_enabled", ("KI-Vervollständigung", "AI completion"), ("Vorschläge nach einer Tipp-Pause; Standard aus", "Suggestions after a typing pause; off by default"), &["ki", "ai", "inline", "ghost", "geistertext", "copilot", "vervollständigen", "completion", "llm"], f!(editor.ai.enabled)),
+        it(EditorAi, "ai_server", ("Server", "Server"), ("Aus Modelle → Server & Modelle; einer für alle Dateien", "From Models → Servers & models; one for all files"), &["server", "ollama", "lm studio", "llama.cpp", "vllm", "llm"], f!(editor.ai.server)),
+        it(EditorAi, "ai_model", ("Modell", "Model"), ("FIM-fähige Modelle sind markiert; andere gehen mit Warnung", "FIM-capable models are marked; others work with a warning"), &["modell", "model", "fim", "fill in the middle", "coder", "insert"], f!(editor.ai.model)),
+        it(EditorAi, "ai_api", ("Endpunkt", "Endpoint"), ("Ollama /api/generate, OpenAI /v1/completions oder llama.cpp /infill", "Ollama /api/generate, OpenAI /v1/completions or llama.cpp /infill"), &["endpoint", "endpunkt", "api", "infill", "completions", "generate", "suffix"], f!(editor.ai.api)),
+        it(EditorAi, "ai_test", ("FIM testen", "Test FIM"), ("Schickt eine kleine Lücke an den Server", "Sends a small gap to the server"), &["test", "testen", "prüfen", "check", "fim"], Def::None),
+        it(EditorAi, "ai_delay", ("Tipp-Pause", "Typing pause"), ("So lange nach dem letzten Tastendruck wird gefragt (100–2000 ms)", "The request goes out this long after the last key press (100–2000 ms)"), &["pause", "verzögerung", "delay", "ms", "tippen", "typing"], f!(editor.ai.delay_ms)),
+        it(
+            EditorAi,
+            "ai_context",
+            ("Kontext in Tokens", "Context in tokens"),
+            ("Nur die aktuelle Datei, vor und nach dem Cursor; höchstens die Kontextlänge des Modells", "Only the current file, before and after the cursor; at most the model's context length"),
+            &["kontext", "context", "tokens", "davor", "danach", "before", "after"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.before_tokens != d.editor.ai.before_tokens || s.editor.ai.after_tokens != d.editor.ai.after_tokens),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.before_tokens = d.editor.ai.before_tokens;
+                    s.editor.ai.after_tokens = d.editor.ai.after_tokens;
+                })),
+            },
+        ),
+        it(
+            EditorAi,
+            "ai_limits",
+            ("Länge eines Vorschlags", "Length of a suggestion"),
+            ("Höchstens so viele Zeilen und Tokens", "At most this many lines and tokens"),
+            &["zeilen", "lines", "tokens", "leerzeile", "empty line", "länge", "length"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| {
+                    let (a, b) = (&s.editor.ai, &d.editor.ai);
+                    (a.max_lines, a.max_tokens, a.stop_at_empty_line) != (b.max_lines, b.max_tokens, b.stop_at_empty_line)
+                }),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.max_lines = d.editor.ai.max_lines;
+                    s.editor.ai.max_tokens = d.editor.ai.max_tokens;
+                    s.editor.ai.stop_at_empty_line = d.editor.ai.stop_at_empty_line;
+                })),
+            },
+        ),
+        it(EditorAi, "ai_shortcut", ("Von Hand anfragen", "Request manually"), ("Kürzel „Editor: KI-Vorschlag anfragen“ (Standard: keins), auch mitten in der Zeile", "Shortcut “Editor: request AI suggestion” (default: none), also in the middle of a line"), &["kürzel", "shortcut", "taste", "key", "manuell", "manual"], Def::None),
+        it(
+            EditorAi,
+            "ai_exclude",
+            ("Ausgeschlossene Dateien", "Excluded files"),
+            ("Standard: .env, .env.*, *.pem, *.key, id_* und was .gitignore ausschließt", "Default: .env, .env.*, *.pem, *.key, id_* and what .gitignore excludes"),
+            &["ausschluss", "exclude", "gitignore", "env", "pem", "key", "geheim", "secret", "datenschutz", "privacy"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.exclude != d.editor.ai.exclude || s.editor.ai.exclude_gitignored != d.editor.ai.exclude_gitignored),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.exclude = d.editor.ai.exclude.clone();
+                    s.editor.ai.exclude_gitignored = d.editor.ai.exclude_gitignored;
+                })),
+            },
+        ),
+        it(EditorAi, "ai_hint_hosts", ("Bestätigte Server", "Confirmed servers"), ("Server außerhalb dieses Rechners, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist", "Servers outside this computer for which the hint “file content goes to …” was confirmed"), &["hinweis", "hint", "host", "netzwerk", "network", "lan", "datenschutz", "privacy"], f!(editor.ai.hint_hosts)),
         // ---- Editor › Vergleich
         it(EditorDiff, "change_markers", ("Änderungsmarken am Rand", "Change markers in the gutter"), ("Hinzugefügte, geänderte und entfernte Zeilen; nicht in großen Dateien", "Added, modified and removed lines; not in large files"), &["gutter", "rand", "marken", "markers", "git", "diff"], f!(editor.change_markers)),
         it(EditorDiff, "marker_base", ("Grundlage der Marken", "Markers compare with"), ("git: nicht gestagt und gestagt in eigenen Farben; außerhalb eines Repositorys die gespeicherte Datei", "git: unstaged and staged in their own colours; outside a repository the saved file"), &["git", "head", "index", "staged"], f!(editor.marker_base)),

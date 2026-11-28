@@ -144,6 +144,13 @@ pub(super) enum Cmd {
     /// Hover am Cursor der Gruppe (#397) bzw. Signaturhilfe.
     HoverAtCursor(u64),
     Signature(u64),
+    /// KI-Vervollständigung (#397): Vorschlag der Gruppe übernehmen (`true` = alles, sonst das nächste Wort), von Hand
+    /// anfragen, Server nach dem Hinweis erlauben, ausschalten, Einstellungen öffnen.
+    AiAccept(u64, bool),
+    AiRequest(u64),
+    AiAllowHost(String),
+    AiOff,
+    AiSettings,
 }
 
 impl super::super::App {
@@ -251,7 +258,28 @@ impl super::super::App {
         let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
         let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
         let problems_key = self.binding("ed_problems");
+        // KI-Vervollständigung (#397): Tab, Strg+→ und Esc gehören einem Vorschlag; das Kürzel fragt von Hand.
+        let ai_ghost = text_tab && !popup && self.ed.ai_has_ghost(g) && self.editor_text_focused(ctx);
+        let ai_key = if text_tab { self.binding("ed_ai_complete") } else { None };
         ctx.input_mut(|i| {
+            if ai_ghost {
+                if super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false) {
+                    cmds.push(Cmd::AiAccept(g, true));
+                } else if super::super::consume_key_exact(i, Modifiers::CTRL, Key::ArrowRight, false) {
+                    cmds.push(Cmd::AiAccept(g, false));
+                } else if super::super::consume_key_exact(i, Modifiers::NONE, Key::Escape, false) {
+                    self.ed.ai_discard();
+                }
+            }
+            if let Some((m, k)) = ai_key
+                && super::super::consume_key_exact(i, m, k, false)
+            {
+                cmds.push(Cmd::AiRequest(g));
+            }
+            // Die nächste Taste bricht eine laufende KI-Anfrage ab.
+            if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Paste(_))) {
+                self.ed.ai_key_pressed();
+            }
             let mut take0 = |m: Modifiers, k: Key| super::super::consume_key_exact(i, m, k, false);
             if popup {
                 if take0(Modifiers::NONE, Key::ArrowDown) {
@@ -731,6 +759,25 @@ impl super::super::App {
             Cmd::ToggleReferences => self.ed.smart.nav.refs_open = !self.ed.smart.nav.refs_open,
             Cmd::ReferenceOpen(i) => self.ed.reference_open(i),
             Cmd::PeekOpen => self.ed.peek_open(),
+            Cmd::AiAccept(g, all) => {
+                self.ed.ai_accept(g, all);
+            }
+            Cmd::AiRequest(g) => {
+                if let Some(h) = self.ed.ai_request_now(g) {
+                    self.ed.set_hint(h.to_string());
+                }
+            }
+            Cmd::AiAllowHost(origin) => {
+                self.settings.editor.ai.acknowledge(&origin);
+                self.ed.ai.hint = None;
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
+            Cmd::AiOff => {
+                self.settings.editor.ai.enabled = false;
+                self.ed.ai.hint = None;
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
+            Cmd::AiSettings => self.open_settings(super::super::settings_nav::Page::EditorAi),
             Cmd::HoverAtCursor(g) => {
                 let caret = self.ed.smart.last_caret.get(&g).copied();
                 if let Some(h) = self.ed.hover_at_cursor(g, caret) {
@@ -1405,6 +1452,12 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         }
         _ => {}
     }
+    // KI-Vervollständigung (#397): einmaliger Hinweis für einen Server außerhalb dieses Rechners (nicht modal).
+    if focused && let Some((origin, host)) = ed.ai.hint.clone() {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
+        super::ai_inline::hint_bar(ui, r, &origin, &host, cx.lang, cmds);
+        body.min.y += INFO_H;
+    }
     // Suchleiste (nur in der fokussierten Gruppe)
     if focused && ed.find.visible {
         let h = ed.find.height();
@@ -1430,6 +1483,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let generation = ed.generation;
     let popup_line = ed.mark_popup.as_ref().filter(|p| p.group == g && p.doc == doc_id).map(|p| p.line);
     let diags = ed.smart.shown.get(&doc_id).cloned();
+    let ghost = ed.ai_ghost_for(g, doc_id);
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -1438,12 +1492,14 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let marks = d.marks.result.clone().filter(|_| cx.prefs.markers);
     let base_git = d.marks.base.as_ref().is_some_and(|b| b.is_git());
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
-    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref() };
+    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())) };
     let out = text::show(ui, body, d, view, &tcx);
     // Smart-Modus (#367): Vervollständigen nach der Eingabe, Popup am Cursor.
     if out.edited {
         ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
         ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature);
+        // KI-Vervollständigung (#397): Weitertippen behält einen passenden Vorschlag, sonst nach der Pause neu.
+        ed.ai_after_edit(doc_id, g);
     }
     // Hover (#397): Ruhe der Maus über dem Text; Popup unter der Maus bzw. dem Cursor.
     if let Some(c) = out.caret {
@@ -2196,6 +2252,7 @@ fn status_bar(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, prefs: &super::EditorP
             language_picker(ui, ed, id, &syn, lang, cmds);
             mode_picker(ui, ed, id, &syn, prefs, lang, cmds);
             super::smart_ui::status_chip(ui, ed, id, lang, cmds);
+            super::ai_inline::status_chip(ui, ed, id, lang, cmds);
             ui.add_space(style::S2);
             let eol = ui.add(egui::Button::new(RichText::new(if s.crlf { "CRLF" } else { "LF" }).small()).frame(false)).on_hover_text(lang.t("Zeilenende ändern", "Change line endings"));
             egui::Popup::menu(&eol).show(|ui| {
