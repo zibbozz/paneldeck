@@ -9,7 +9,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ## [3.4.0] - WIP
 
-## [3.3.1] - WIP
+## [3.3.1] - 2026-11-29
 
 ### Fixed
 
@@ -641,8 +641,8 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...HEAD
-[3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...HEAD
+[3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...HEAD
+[3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/zibbozz/paneldeck/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/zibbozz/paneldeck/compare/v3.0.0...v3.1.0
