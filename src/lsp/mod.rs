@@ -4,16 +4,19 @@
 //!
 //! Aufbau: [`proto`] (Rahmen, JSON-RPC, die nötigen LSP-Typen), [`client`] (ein Server: Prozess, Fäden, Dokumente),
 //! [`servers`] (eingebaute Liste, PATH-Suche), [`trust`] (`trust.json`), [`features`] (Anfragen und Ergebnisse ab
-//! 3.4.0), [`edit`] (Bearbeitungen des Servers prüfen und im Puffer anwenden), hier die Einstellungen
+//! 3.4.0), [`edit`] (Bearbeitungen des Servers prüfen und im Puffer anwenden), [`formatting`] (wer formatiert, Warten
+//! mit Frist), hier die Einstellungen
 //! ([`SmartSettings`], `settings.json` → `editor.smart`) und die Verwaltung aller Server ([`Servers`]).
 //!
 //! 3.4.0 (#397), erst die Protokoll-Schicht: Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/Implementierung,
-//! Verweise, Umbenennen, Code-Aktionen, Formatieren über den Server, Gliederung. Die Oberfläche folgt nach dem Interview.
+//! Verweise, Umbenennen, Code-Aktionen, Formatieren über den Server, Gliederung. Oberfläche: Navigation, Hover,
+//! Signaturhilfe, Umbenennen, Quick-Fixes, Formatieren (`app::editor_ui::smart_nav`/`smart_info`/`smart_edit`).
 //! Weiterhin nicht: KI-Vervollständigung, MCP `get_diagnostics`/`fix_all`, Befehle des Servers ausführen.
 
 pub mod client;
 pub mod edit;
 pub mod features;
+pub mod formatting;
 pub mod proto;
 pub mod servers;
 pub mod trust;
@@ -66,6 +69,15 @@ pub struct SmartSettings {
     pub own_paths: BTreeMap<String, PathBuf>,
     /// Abgewählte eingebaute Server je Sprache (Kennungen aus [`servers::known`]).
     pub disabled: BTreeMap<String, Vec<String>>,
+    /// Glühbirne der Quick-Fixes am Rand (#397), Standard an …
+    pub quick_fix_bulb: bool,
+    /// … Code-Aktionen nach so vielen ms Ruhe des Cursors, Standard 250.
+    pub code_action_delay_ms: u32,
+    /// Beim Speichern höchstens so lange auf das Formatieren des Servers warten (ms), Standard 1000; danach wird
+    /// unformatiert gespeichert (Hinweis).
+    pub format_save_wait_ms: u32,
+    /// Formatierer je Sprache (`auto` = Server, außer JSON/XML; `server`; `builtin`). Fehlt = `auto`.
+    pub formatter: BTreeMap<String, formatting::Formatter>,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -78,6 +90,8 @@ pub const TYPING_PAUSE_RANGE: (u32, u32) = (50, 10_000);
 pub const CRASH_MAX_RANGE: (u32, u32) = (1, 100);
 pub const CRASH_WINDOW_RANGE: (u32, u32) = (1, 1440);
 pub const HOVER_DELAY_RANGE: (u32, u32) = (100, 3000);
+pub const CODE_ACTION_DELAY_RANGE: (u32, u32) = (100, 3000);
+pub const FORMAT_SAVE_WAIT_RANGE: (u32, u32) = (100, 10_000);
 
 impl Default for SmartSettings {
     fn default() -> Self {
@@ -100,6 +114,10 @@ impl Default for SmartSettings {
             init_options: BTreeMap::new(),
             own_paths: BTreeMap::new(),
             disabled: BTreeMap::new(),
+            quick_fix_bulb: true,
+            code_action_delay_ms: 250,
+            format_save_wait_ms: 1000,
+            formatter: BTreeMap::new(),
         }
     }
 }
@@ -140,6 +158,15 @@ impl SmartSettings {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), v.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).take(50).collect()))).take(200).collect())
                 .unwrap_or_default(),
+            quick_fix_bulb: o.get("quick_fix_bulb").and_then(Value::as_bool) != Some(false),
+            code_action_delay_ms: num("code_action_delay_ms", d.code_action_delay_ms, CODE_ACTION_DELAY_RANGE),
+            format_save_wait_ms: num("format_save_wait_ms", d.format_save_wait_ms, FORMAT_SAVE_WAIT_RANGE),
+            // `auto` wird nicht gespeichert (fehlt = `auto`); unbekannte Werte fallen weg.
+            formatter: o
+                .get("formatter")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -163,6 +190,10 @@ impl SmartSettings {
             "init_options": self.init_options.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>(),
             "own_paths": self.own_paths.iter().map(|(k, v)| (k.clone(), Value::String(v.to_string_lossy().to_string()))).collect::<serde_json::Map<_, _>>(),
             "disabled": self.disabled.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<_, _>>(),
+            "quick_fix_bulb": self.quick_fix_bulb,
+            "code_action_delay_ms": self.code_action_delay_ms,
+            "format_save_wait_ms": self.format_save_wait_ms,
+            "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
         })
     }
 
@@ -187,6 +218,11 @@ impl SmartSettings {
 
     pub fn idle(&self) -> Duration {
         Duration::from_secs(self.idle_minutes as u64 * 60)
+    }
+
+    /// Formatierer einer Sprache (fehlt = `auto`).
+    pub fn formatter_for(&self, lang: &str) -> formatting::Formatter {
+        self.formatter.get(lang).copied().unwrap_or_default()
     }
 
     pub fn crash_window(&self) -> Duration {
@@ -444,6 +480,13 @@ mod tests {
         let h = SmartSettings::from_value(Some(&json!({"hover": false, "hover_delay_ms": 5, "signature_auto": false})));
         assert!(!h.hover && !h.signature_auto && h.hover_delay_ms == HOVER_DELAY_RANGE.0);
         assert_eq!(SmartSettings::from_value(Some(&h.to_value())), h);
+        // #397: Glühbirne an, Code-Aktionen nach 250 ms, beim Speichern höchstens 1 s warten, Formatierer je Sprache
+        assert!(d.quick_fix_bulb && d.code_action_delay_ms == 250 && d.format_save_wait_ms == 1000 && d.formatter.is_empty());
+        let f = SmartSettings::from_value(Some(&json!({"quick_fix_bulb": false, "code_action_delay_ms": 1, "format_save_wait_ms": 999_999, "formatter": {"json": "server", "rust": "builtin", "go": "auto", "xml": "prettier", "c": 3}})));
+        assert!(!f.quick_fix_bulb && f.code_action_delay_ms == CODE_ACTION_DELAY_RANGE.0 && f.format_save_wait_ms == FORMAT_SAVE_WAIT_RANGE.1);
+        assert_eq!(f.formatter.len(), 2, "auto und unbekannte Werte fallen weg: {:?}", f.formatter);
+        assert_eq!((f.formatter_for("json"), f.formatter_for("rust"), f.formatter_for("go")), (formatting::Formatter::Server, formatting::Formatter::Builtin, formatting::Formatter::Auto));
+        assert_eq!(SmartSettings::from_value(Some(&f.to_value())), f);
     }
 
     #[test]

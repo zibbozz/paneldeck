@@ -660,6 +660,29 @@ impl Client {
         std::mem::take(&mut self.replies)
     }
 
+    /// Nur das Ergebnis mit diesem `ticket` abholen (die übrigen bleiben für [`Client::take_replies`]).
+    pub fn take_reply(&mut self, ticket: u64) -> Option<Reply> {
+        let i = self.replies.iter().position(|r| matches!(r, Reply::Feature { ticket: t, .. } | Reply::Failed { ticket: t, .. } | Reply::Completions { ticket: t, .. } if *t == ticket))?;
+        Some(self.replies.remove(i))
+    }
+
+    /// Auf das Ergebnis mit diesem `ticket` warten (höchstens `timeout`; danach wird die Anfrage abgebrochen und es
+    /// kommt `None`). Hält den aufrufenden Faden an – nur für kurze Fristen (Formatieren beim Speichern, #397).
+    pub fn wait_reply(&mut self, ticket: u64, timeout: Duration) -> Option<Reply> {
+        let until = Instant::now() + timeout;
+        loop {
+            self.poll();
+            if let Some(r) = self.take_reply(ticket) {
+                return Some(r);
+            }
+            if Instant::now() >= until {
+                self.cancel_ticket(ticket);
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Je Bild: Nachrichten verarbeiten, Zeitgrenzen prüfen. Liefert, ob sich etwas getan hat.
     pub fn poll(&mut self) -> bool {
         let mut any = false;
