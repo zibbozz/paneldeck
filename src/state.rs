@@ -330,6 +330,10 @@ pub struct Settings {
     /// in der Seitenleiste).
     #[serde(deserialize_with = "lenient_false")]
     pub tutorial_whats_new: bool,
+    /// llama.cpp (#404, seit 3.4.0): der einmalige Hinweis „Paneldeck kann llama.cpp jetzt selbst starten“ für bestehende
+    /// OpenAI-kompatible llama.cpp-Einträge wurde erledigt. Nur geschrieben, wenn wahr.
+    #[serde(deserialize_with = "lenient_false", skip_serializing_if = "std::ops::Not::not")]
+    pub llamacpp_hint_dismissed: bool,
     /// Reiter „Zeit“ (seit 3.2.0, #164): Klang/Toast je Art, Blinken, Lautstärke, Klingeldauer, Zeiterfassung an Tickets,
     /// Sekunden der Weltuhren (`time::settings`). Fehlt in älteren Dateien (dann die Standards); Unlesbares je Wert der Standard.
     #[serde(deserialize_with = "crate::time::settings::TimeSettings::lenient", skip_serializing_if = "crate::time::settings::TimeSettings::is_default")]
@@ -463,6 +467,7 @@ impl Default for Settings {
             chat_compact: Default::default(),
             editor: Default::default(),
             tutorial_whats_new: false,
+            llamacpp_hint_dismissed: false,
             time: Default::default(),
         }
     }

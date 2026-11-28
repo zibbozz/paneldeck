@@ -37,6 +37,67 @@ pub(super) struct ChatOut {
     pub image: Option<super::chat_images_ui::ImageReq>,
     /// Antwort auf die Fragen des Modells (`ask_user`, #356): schon an den Aufruf geschickt (`ChatState::answer_ask`).
     pub ask: Option<crate::chat::ask::AskReply>,
+    /// Knopf im Hinweis zu llama.cpp (#404).
+    pub llama: Option<LlamaAct>,
+}
+
+/// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LlamaAct {
+    Restart,
+    StartCpu,
+    LoadAnyway,
+    /// Kleineren Kontext (Wert aus der Schätzung) einstellen und laden.
+    SmallerContext(u32),
+}
+
+/// Hinweis zu llama.cpp oben im Chat: Laden, Fehler mit den letzten Zeilen, Speicher-Warnung – mit Knöpfen.
+fn llama_banner(ui: &mut Ui, text: &str, alarm: bool, phase: &crate::llm::llamacpp::manager::Phase, lang: Lang, out: &mut ChatOut) {
+    use crate::llm::llamacpp::manager::Phase;
+    let fill = if alarm { crate::style::ui().chat_approval_bg } else { ui.visuals().faint_bg_color };
+    egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(8)).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let (head, lines) = text.split_once("\n\n").unwrap_or((text, ""));
+        ui.horizontal_wrapped(|ui| {
+            if !alarm {
+                ui.spinner();
+            }
+            ui.label(if alarm { RichText::new(head).color(crate::style::ui().warning) } else { RichText::new(head).small().color(style::dim(ui)) });
+        });
+        if !lines.is_empty() {
+            ui.add(egui::Label::new(RichText::new(lines).small().monospace()).wrap());
+        }
+        if !alarm {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            return;
+        }
+        ui.horizontal_wrapped(|ui| match phase {
+            Phase::Crashed | Phase::Failed => {
+                if ui.button(lang.t("Neu starten", "Restart")).clicked() {
+                    out.llama = Some(LlamaAct::Restart);
+                }
+                if ui.button(lang.t("Mit CPU starten", "Start with CPU")).on_hover_text(lang.t("Einmal ohne Grafikkarte starten (die Einstellung des Modells bleibt).", "Start once without the graphics card (the model's setting stays).")).clicked() {
+                    out.llama = Some(LlamaAct::StartCpu);
+                }
+            }
+            Phase::MemoryWarning(n) => {
+                if ui.button(lang.t("Trotzdem laden", "Load anyway")).clicked() {
+                    out.llama = Some(LlamaAct::LoadAnyway);
+                }
+                if let Some(c) = n.smaller_ctx {
+                    let k = crate::llm::config::context_short(c).unwrap_or_else(|| c.to_string());
+                    let label = match lang {
+                        Lang::De => format!("Kleineren Kontext nehmen ({k})"),
+                        Lang::En => format!("Use a smaller context ({k})"),
+                    };
+                    if ui.button(label).on_hover_text(lang.t("Stellt die Kontextlänge des Modells dauerhaft auf diesen Wert und lädt es.", "Sets the model's context length to this value permanently and loads it.")).clicked() {
+                        out.llama = Some(LlamaAct::SmallerContext(c));
+                    }
+                }
+            }
+            _ => {}
+        });
+    });
 }
 
 /// Höhe der Kopfzeile (Füllstand des Kontexts, dauerhafte Freigaben).
@@ -179,9 +240,22 @@ const WAIT_LOAD_HINT_SECS: u64 = 10;
 /// Text unter einer noch leeren Antwort: „Denkt nach …“ bei Denk-Ausgabe, sonst ab [`WAIT_SHOW_SECS`] die Wartezeit
 /// (das erste Token kann dauern, z. B. während Ollama das Modell lädt), ab [`WAIT_LOAD_HINT_SECS`] mit Hinweis aufs
 /// Laden, davor „…“ (#299).
+#[cfg(test)]
 pub(super) fn waiting_text(thinking: bool, waited: Option<std::time::Duration>, lang: Lang) -> String {
+    waiting_text_with(thinking, false, waited, lang)
+}
+
+/// Wie [`waiting_text`]; `loading` = llama.cpp lädt das Modell noch (#404): „Modell wird geladen … 12 s“.
+pub(super) fn waiting_text_with(thinking: bool, loading: bool, waited: Option<std::time::Duration>, lang: Lang) -> String {
     if thinking {
         return lang.t("Denkt nach …", "Thinking …").to_string();
+    }
+    if loading {
+        let s = waited.map(|d| d.as_secs()).unwrap_or(0);
+        return match lang {
+            Lang::De => format!("Modell wird geladen … {s} s"),
+            Lang::En => format!("Model is loading … {s} s"),
+        };
     }
     match waited.map(|d| d.as_secs()) {
         Some(s) if s >= WAIT_LOAD_HINT_SECS => match lang {
@@ -203,7 +277,7 @@ fn pending_has(calls: &[crate::chat::session::PendingCall], id: &str) -> bool {
 
 fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: Lang, out: &mut ChatOut) {
     let streaming = chat.busy();
-    let waiting = waiting_text(chat.thinking, chat.turn_started.filter(|_| chat.streaming()).map(|t| t.elapsed()), lang);
+    let waiting = waiting_text_with(chat.thinking, chat.model_loading, chat.turn_started.filter(|_| chat.streaming()).map(|t| t.elapsed()), lang);
     let still_empty = chat.messages().last().is_some_and(|m| m.role == Role::Assistant && m.content.is_empty() && m.tool_calls.is_empty());
     if chat.streaming() && !chat.thinking && still_empty {
         // Wartezeit sekündlich nachführen (auch ohne neue Daten) – nur solange die Antwort noch leer ist.
@@ -227,7 +301,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
     }
     let show_id = Id::new(("chat_show_original", session));
     let show_original = ui.data(|d| d.get_temp::<bool>(show_id)).unwrap_or(false);
-    let ChatState { file, ui: cache, warning, follow, notice, usage, compact, ask, .. } = chat;
+    let ChatState { file, ui: cache, warning, follow, notice, usage, compact, ask, llama_banner: llama, .. } = chat;
     let msgs = &file.messages;
     let n = msgs.len();
     // Zwischenspeicher nur für Geändertes erneuern (nicht jedes Bild den ganzen Verlauf).
@@ -284,6 +358,10 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new(n).small().color(style::dim(ui)));
             });
+            ui.add_space(S1);
+        }
+        if let Some((text, alarm, phase)) = llama.as_ref() {
+            llama_banner(ui, text, *alarm, phase, lang, out);
             ui.add_space(S1);
         }
         if let Some(w) = warning.clone() {

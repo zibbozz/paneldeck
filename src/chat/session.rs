@@ -160,6 +160,11 @@ pub struct ChatState {
     pub context_warned: bool,
     /// Die laufende Antwort hat bisher nur Denk-Ausgabe geliefert (`TurnEvent::Thinking`; #299).
     pub thinking: bool,
+    /// llama.cpp (#404): das Modell wird für die laufende Anfrage noch geladen (`TurnEvent::Loading`).
+    pub model_loading: bool,
+    /// llama.cpp (#404): Hinweis oben im Chat (Laden, Absturz, Speicher-Warnung) und ob es eine Warnung ist; setzt die
+    /// App je Bild aus dem Zustand des Servers.
+    pub llama_banner: Option<(String, bool, crate::llm::llamacpp::manager::Phase)>,
     /// Beginn der laufenden Anfrage (für „Warte auf das Modell … N s“ solange nichts ankommt; #299).
     pub turn_started: Option<std::time::Instant>,
     /// Die eben fertige Antwort hat Text, aber keine Werkzeugaufrufe: Der nächste [`ChatState::tool_step`] sucht darin
@@ -305,6 +310,8 @@ impl ChatState {
             origin_sessions: Vec::new(),
             context_warned: false,
             thinking: false,
+            model_loading: false,
+            llama_banner: None,
             turn_started: None,
             text_check: false,
             fail_streak: None,
@@ -749,6 +756,7 @@ impl ChatState {
         self.file.context_start = None;
         self.usage = None;
         self.thinking = false;
+        self.model_loading = false;
         self.text_check = false;
         self.turn_started = Some(std::time::Instant::now());
         let handle = backend.start(meta, &self.file.messages, cx, repaint);
@@ -1344,6 +1352,13 @@ impl ChatState {
                     }
                 }
                 TurnEvent::Thinking => self.thinking = true,
+                // Nach dem Laden beginnt die Wartezeit auf die Antwort neu.
+                TurnEvent::Loading(l) => {
+                    if self.model_loading && !l {
+                        self.turn_started = Some(std::time::Instant::now());
+                    }
+                    self.model_loading = l;
+                }
                 TurnEvent::VisionRejected => self.img.rejected = true,
                 TurnEvent::ToolCall(mut c) => {
                     // Kennungen müssen im ganzen Chat eindeutig sein (Ollama vergibt je Antwort `call_0`, `call_1` …).

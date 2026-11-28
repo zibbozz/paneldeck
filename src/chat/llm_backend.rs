@@ -61,6 +61,24 @@ pub struct Prepared {
     /// Ob das Modell Bilder lesen kann, ist unbekannt (nicht erkannt, keine Wahl des Nutzers): Nur dann darf eine
     /// Ablehnung „keine Bilder“ für das Modell lehren (#357, `TurnEvent::VisionRejected`).
     pub learn_vision: bool,
+    /// llama.cpp (#404): Paneldeck startet den Server selbst; Adresse und Schlüssel kommen erst, wenn er bereit ist.
+    pub managed: Option<crate::llm::llamacpp::manager::LaunchSpec>,
+}
+
+/// Endpunkt eines Servers: llama.cpp bekommt einen Platzhalter (die Adresse vergibt Paneldeck beim Laden, #404).
+fn server_endpoint(server: &crate::llm::config::LlmServer, lang: Lang, with_key: bool) -> Result<Endpoint, String> {
+    if server.kind == llm::ServerKind::LlamaCpp {
+        return Ok(Endpoint::new(llm::ServerKind::OpenAi, "http://127.0.0.1:1"));
+    }
+    if with_key { server.endpoint(lang) } else { Ok(Endpoint::new(server.kind, &server.url)) }
+}
+
+/// Startangaben für llama.cpp (nur beim Senden; entschlüsselt den Schlüssel des Modells).
+fn managed_spec(server: &crate::llm::config::LlmServer, model: &str, lang: Lang, with_key: bool) -> Result<Option<crate::llm::llamacpp::manager::LaunchSpec>, String> {
+    if server.kind != llm::ServerKind::LlamaCpp || !with_key {
+        return Ok(None);
+    }
+    crate::llm::llamacpp::spec_for(server, model, lang).map(Some)
 }
 
 /// Höchstlänge von Projektname und Ordner in der Kontextzeile (Zeichen).
@@ -85,6 +103,13 @@ fn unknown_server(lang: Lang) -> String {
 /// Hinweis oben im Chat: Modell ohne Werkzeuge bzw. Server fehlt. `None` = nichts zu melden.
 pub fn chat_notice(servers: &[crate::llm::config::LlmServer], meta: &ChatMeta, lang: Lang) -> Option<String> {
     let Some(s) = servers.iter().find(|s| s.id == meta.server) else { return Some(unknown_server(lang)) };
+    // llama.cpp ohne Jinja (#404): keine Werkzeuge – sagen, wo es sich einschalten lässt.
+    if s.llama_without_jinja(&meta.model) {
+        return Some(lang.t(
+            "Jinja ist für dieses llama.cpp-Modell aus: Es kann keine Werkzeuge nutzen und Paneldeck nicht steuern – nur Chat (einschalten unter Einstellungen → Modelle → Server & Modelle → llama-server).",
+            "Jinja is off for this llama.cpp model: it cannot use tools and cannot control Paneldeck – chat only (turn it on under Settings → Models → Servers & models → llama-server).",
+        ).to_string());
+    }
     if s.tools_supported(&meta.model) == Some(false) {
         return Some(lang.t("Dieses Modell kann keine Werkzeuge nutzen – nur Chat.", "This model cannot use tools – chat only.").to_string());
     }
@@ -349,7 +374,8 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         return Err(lang.t("Dieser Chat hat kein Modell – bitte einen neuen Chat beginnen.", "This chat has no model – please start a new chat.").into());
     }
     let cfg = server.model_cfg(model);
-    let endpoint = if with_key { server.endpoint(lang)? } else { Endpoint::new(server.kind, &server.url) };
+    let endpoint = server_endpoint(server, lang, with_key)?;
+    let managed = managed_spec(server, model, lang, with_key)?;
     // Über `more_tools` nachgeladene Werkzeuge (#393) listet die Kurzfassung mit – nur, soweit die Regeln sie erlauben.
     // Stufe des Projekts (#386, Review 3.2.0): ein gesperrtes oder nur lesbares Projekt bekommt weder Schemas noch Doku
     // verbotener Werkzeuge, und der Prompt nennt die wirksame Stufe.
@@ -430,7 +456,7 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         dropped: context_start.is_some(),
         scale,
     };
-    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision })
+    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed })
 }
 
 /// Zusammenfassungs-Anfrage beim Kompaktieren (#359): dasselbe Modell und dieselbe Kontextlänge wie der Chat (Ollama lädt
@@ -444,7 +470,8 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         return Err(lang.t("Dieser Chat hat kein Modell – bitte einen neuen Chat beginnen.", "This chat has no model – please start a new chat.").into());
     }
     let cfg = server.model_cfg(model);
-    let endpoint = server.endpoint(lang)?;
+    let endpoint = server_endpoint(server, lang, true)?;
+    let managed = managed_spec(server, model, lang, true)?;
     let messages = vec![ChatMessage::new(Role::System, req.system.clone()), ChatMessage::new(Role::User, req.user.clone())];
     let prompt_estimate = messages.iter().map(llm::tokens::message_tokens).sum();
     let ollama = server.kind == llm::ServerKind::Ollama;
@@ -457,7 +484,40 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         num_predict: ollama.then_some(req.max_answer),
         max_tokens: (!ollama).then_some(req.max_answer),
     };
-    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false })
+    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed })
+}
+
+/// llama.cpp (#404): Server laden bzw. auf ihn warten, dann Adresse und Schlüssel in den Endpunkt. `Err` = Text für
+/// den Nutzer (`None` = abgebrochen, niemand wartet mehr). Der Wächter hält das Modell als „antwortet“ fest.
+pub fn ensure_managed(spec: crate::llm::llamacpp::manager::LaunchSpec, ep: &mut Endpoint, cancel: &AtomicBool, lang: Lang, mut loading: impl FnMut(bool)) -> Result<crate::llm::llamacpp::manager::UseGuard, Option<String>> {
+    use crate::llm::llamacpp::manager::{self as lm, Phase, WaitError, Why};
+    let m = lm::manager();
+    let key = spec.key.clone();
+    let phase = m.request(spec, Why::Chat, false);
+    let guard = m.begin_use(&key);
+    let waits = phase != Phase::Ready;
+    if waits {
+        loading(true);
+    }
+    let r = m.wait_ready(&key, cancel, lang);
+    if waits {
+        loading(false);
+    }
+    match r {
+        Ok(r) => {
+            ep.kind = llm::ServerKind::OpenAi;
+            ep.base_url = format!("http://127.0.0.1:{}", r.port);
+            ep.api_key = r.api_key;
+            Ok(guard)
+        }
+        Err(WaitError::Cancelled) => Err(None),
+        Err(WaitError::Failed(t)) => Err(Some(t)),
+        Err(WaitError::Memory(n)) => Err(Some(format!(
+            "{} {}",
+            n.text(lang),
+            lang.t("Oben im Chat: „Trotzdem laden“ oder „Kleineren Kontext nehmen“, dann erneut senden.", "At the top of the chat: “Load anyway” or “Use a smaller context”, then send again.")
+        ))),
+    }
 }
 
 /// Hinweis: die eigene Kontextlänge reicht nicht für die Werkzeug-Stufe des Modells.
@@ -531,6 +591,15 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
     if let Some(n) = &p.context_notice {
         send(TurnEvent::ContextNotice(n.clone()));
     }
+    // llama.cpp (#404): Server laden bzw. auf ihn warten („Modell wird geladen …“); er bleibt während der Antwort belegt.
+    let _in_use = match p.managed.take() {
+        Some(spec) => match ensure_managed(spec, &mut p.endpoint, &cancel, lang, |l| send(TurnEvent::Loading(l))) {
+            Ok(g) => Some(g),
+            Err(None) => return,
+            Err(Some(t)) => return send(TurnEvent::Error(t)),
+        },
+        None => None,
+    };
     let mut ended = false;
     let with_tools = !p.request.tools.is_empty();
     // Was kam an? Eine Antwort ohne Text und ohne Werkzeugaufruf wäre im Chat unsichtbar (#299).
@@ -1582,7 +1651,7 @@ mod tests {
                             assert!(sent.get("max_tokens").is_none());
                             sent["options"]["num_predict"].as_u64().unwrap()
                         }
-                        ServerKind::OpenAi => {
+                        ServerKind::OpenAi | ServerKind::LlamaCpp => {
                             assert!(sent.get("options").is_none());
                             sent["max_tokens"].as_u64().unwrap()
                         }
