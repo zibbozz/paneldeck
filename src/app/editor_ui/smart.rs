@@ -900,9 +900,10 @@ mod tests {
         ed.smart_tick(&prefs, &settings, &data);
         assert_eq!(ed.smart.state_of(id), State::Off, "Syntax- bzw. Text-Modus: kein Server");
         ed.set_doc_mode(id, Some(Mode::Smart));
-        // Wurzel wird im Hintergrund ermittelt
+        // Wurzel wird im Hintergrund ermittelt – in der aufgelösten Form (macOS: /var → /private/var).
+        let root = lsp::trust::normalize(&proj);
         let t0 = Instant::now();
-        while ed.smart.state_of(id) != State::NeedsTrust(proj.clone()) {
+        while ed.smart.state_of(id) != State::NeedsTrust(root.clone()) {
             ed.smart_tick(&prefs, &settings, &data);
             assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", ed.smart.state_of(id));
             std::thread::sleep(Duration::from_millis(10));
