@@ -141,6 +141,9 @@ pub(super) enum Cmd {
     /// Ziel der Vorschau als Reiter öffnen bzw. die Vorschau schließen.
     PeekOpen,
     PeekClose,
+    /// Hover am Cursor der Gruppe (#397) bzw. Signaturhilfe.
+    HoverAtCursor(u64),
+    Signature(u64),
 }
 
 impl super::super::App {
@@ -243,7 +246,7 @@ impl super::super::App {
         let snippet = self.ed.smart.snippet.as_ref().is_some_and(|s| s.group == g);
         let mut smart_ids: Vec<&str> = vec!["ed_back", "ed_back_alt", "ed_forward", "ed_forward_alt"];
         if text_tab {
-            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt"]);
+            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt"]);
         }
         let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
         let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
@@ -272,6 +275,12 @@ impl super::super::App {
                 }
             } else if peek && take0(Modifiers::NONE, Key::Escape) {
                 cmds.push(Cmd::PeekClose);
+            } else if self.ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g) && take0(Modifiers::NONE, Key::Escape) {
+                self.ed.smart.info.sig = None;
+            }
+            // Jede Taste schließt das Hover-Popup (#397).
+            if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) {
+                self.ed.info_close_hover();
             }
             // Maus-Seitentasten: zurück/vor (#397, fest).
             if i.pointer.button_pressed(egui::PointerButton::Extra1) {
@@ -292,6 +301,8 @@ impl super::super::App {
                         "ed_peek" | "ed_peek_alt" => cmds.push(Cmd::Goto(g, true)),
                         "ed_references" | "ed_references_alt" => cmds.push(Cmd::References(g)),
                         "ed_back" | "ed_back_alt" => cmds.push(Cmd::NavStep(true)),
+                        "ed_hover" | "ed_hover_alt" => cmds.push(Cmd::HoverAtCursor(g)),
+                        "ed_signature" | "ed_signature_alt" => cmds.push(Cmd::Signature(g)),
                         _ => cmds.push(Cmd::NavStep(false)),
                     }
                 }
@@ -720,6 +731,18 @@ impl super::super::App {
             Cmd::ToggleReferences => self.ed.smart.nav.refs_open = !self.ed.smart.nav.refs_open,
             Cmd::ReferenceOpen(i) => self.ed.reference_open(i),
             Cmd::PeekOpen => self.ed.peek_open(),
+            Cmd::HoverAtCursor(g) => {
+                let caret = self.ed.smart.last_caret.get(&g).copied();
+                if let Some(h) = self.ed.hover_at_cursor(g, caret) {
+                    self.ed.set_hint(h.to_string());
+                }
+            }
+            Cmd::Signature(g) => {
+                let doc = self.ed.panes.groups.get(&g).and_then(|grp| grp.active_tab()).map(|t| t.doc);
+                if !doc.is_some_and(|d| self.ed.signature_request(d, g, None, false)) {
+                    self.ed.set_hint(lang.t("Signaturhilfe gibt es im Smart-Modus, wenn der Server sie kann.", "Signature help works in smart mode when the server supports it.").to_string());
+                }
+            }
             Cmd::PeekClose => {
                 self.ed.smart.nav.peek = None;
                 self.ed.want_focus = true;
@@ -1420,6 +1443,24 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     // Smart-Modus (#367): Vervollständigen nach der Eingabe, Popup am Cursor.
     if out.edited {
         ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
+        ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature);
+    }
+    // Hover (#397): Ruhe der Maus über dem Text; Popup unter der Maus bzw. dem Cursor.
+    if let Some(c) = out.caret {
+        ed.smart.last_caret.insert(g, c);
+    }
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    if ed.hover_pointer(doc_id, g, out.pointer_char, pointer, cx.prefs.smart_hover) {
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
+    }
+    if ed.smart.info.hover.as_ref().is_some_and(|h| h.group == g && h.doc == doc_id) {
+        super::smart_ui::hover_popup(ui, ed, cx.lang);
+    }
+    // Signaturhilfe über der Cursorzeile (verdeckt das Popup der Vervollständigung nicht).
+    if let Some(top) = out.caret_top
+        && ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g && s.doc == doc_id && s.help.is_some())
+    {
+        super::smart_ui::signature_popup(ui, top, ed, cx.lang);
     }
     if let Some(at) = out.caret
         && ed.smart.popup.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)

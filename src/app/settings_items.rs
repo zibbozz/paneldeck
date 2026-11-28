@@ -466,6 +466,14 @@ fn build() -> Vec<Item> {
         .risky(),
         // ---- Editor › Smart-Modus
         it(EditorSmart, "smart_auto_complete", ("Vervollständigen von selbst", "Complete automatically"), ("Nach Auslösezeichen und 2 Wortzeichen; Strg+Leertaste geht immer", "After trigger characters and 2 word characters; Ctrl+Space always works"), &["completion", "vervollständigen", "autocomplete", "lsp"], f!(editor.smart.auto_complete)),
+        it(EditorSmart, "smart_hover", ("Hover nach Ruhe der Maus", "Hover after the mouse rests"), ("Diagnose und Dokumentation in einem Popup; das Kürzel geht immer", "Diagnostic and documentation in one popup; the shortcut always works"), &["hover", "tooltip", "dokumentation", "documentation", "maus", "mouse", "ms", "lsp"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.hover != d.editor.smart.hover || s.editor.smart.hover_delay_ms != d.editor.smart.hover_delay_ms),
+            reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                s.editor.smart.hover = d.editor.smart.hover;
+                s.editor.smart.hover_delay_ms = d.editor.smart.hover_delay_ms;
+            })),
+        }),
+        it(EditorSmart, "smart_signature", ("Signaturhilfe von selbst", "Signature help automatically"), ("Nach den Auslösezeichen des Servers, z. B. „(“; Strg+Umschalt+Leertaste geht immer", "After the server's trigger characters, e.g. “(”; Ctrl+Shift+Space always works"), &["signature", "signatur", "parameter", "argumente", "arguments", "lsp"], f!(editor.smart.signature_auto)),
         it(EditorSmart, "smart_trace", ("Nachrichten mitschneiden", "Trace messages"), ("Im Protokoll des Servers (nur im Speicher)", "In the server's log (in memory only)"), &["trace", "log", "protokoll", "lsp"], f!(editor.smart.trace)),
         it(EditorSmart, "smart_max_servers", ("Höchstens Server", "At most servers"), ("Der am längsten unbenutzte endet", "The one unused for the longest ends"), &["server", "limit", "grenze"], f!(editor.smart.max_servers)),
         it(EditorSmart, "smart_completion_timeout", ("Zeitgrenze Vervollständigen", "Completion timeout"), NO, &["timeout", "zeitlimit", "ms"], f!(editor.smart.completion_timeout_ms)),

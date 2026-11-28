@@ -114,6 +114,10 @@ pub(crate) struct SmartUi {
     pub(super) log_cache: Option<(lsp::Key, u64, String)>,
     /// Navigation (#397): Verlauf, Vorschau, Verweisliste.
     pub nav: super::smart_nav::Nav,
+    /// Hover und Signaturhilfe (#397).
+    pub info: super::smart_info::Info,
+    /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
+    pub last_caret: HashMap<u64, eframe::egui::Pos2>,
     /// Ersatz für die Server-Suche (Tests).
     #[cfg(test)]
     pub test_resolve: Option<servers::Launch>,
@@ -379,7 +383,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) {
+            if self.nav_reply(&r) || self.info_reply(&r) {
                 continue;
             }
             match r {
@@ -403,6 +407,8 @@ impl EditorUi {
             }
         }
         busy |= self.nav_tick();
+        self.signature_tick();
+        busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
         // Von selbst fragen, wenn die Pause um ist
         if let Some((doc, g, due)) = self.smart.auto {
             if now >= due {
@@ -479,6 +485,24 @@ impl EditorUi {
     pub(super) fn smart_ticket(&mut self) -> u64 {
         self.smart.ticket += 1;
         self.smart.ticket
+    }
+
+    /// Server, Adresse und LSP-Position des Zeichens `c` eines Dokuments im Smart-Modus.
+    pub(super) fn smart_lsp_pos(&self, doc: u64, c: usize) -> Option<(lsp::Key, String, proto::Pos)> {
+        let d = self.smart.docs.get(&doc)?;
+        let docm = self.docs.get(&doc)?.doc.as_ref()?;
+        let c = c.min(docm.len_chars());
+        let lc = crate::editor::text::pos_to_linecol(docm.rope(), c);
+        let line = docm.line_string(lc.line);
+        let line = line.trim_end_matches(['\n', '\r']);
+        Some((d.key.clone(), d.uri.clone(), proto::Pos { line: lc.line as u32, character: d.encoding.column_of(line, lc.col) }))
+    }
+
+    /// Auslösezeichen der Signaturhilfe des Servers eines Dokuments: (öffnen, neu fragen).
+    pub(super) fn smart_signature_triggers(&self, doc: u64) -> (Vec<char>, Vec<char>) {
+        let caps = self.smart.docs.get(&doc).and_then(|x| self.smart.servers.entries.get(&x.key)).and_then(|en| en.client.as_ref()).map(|c| &c.caps);
+        let chars = |v: &Vec<String>| v.iter().filter_map(|t| t.chars().next()).collect::<Vec<char>>();
+        caps.filter(|c| c.signature_help).map(|c| (chars(&c.signature_triggers), chars(&c.signature_retriggers))).unwrap_or_default()
     }
 
     /// Kodierung der Spalten des Servers eines Dokuments im Smart-Modus.
@@ -694,7 +718,7 @@ fn word_start(d: &crate::editor::Document, head: usize) -> usize {
 }
 
 /// LSP-Bereich → Zeichenbereich im Dokument (in seinen Grenzen).
-fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, enc: proto::Encoding) -> Range<usize> {
+pub(super) fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, enc: proto::Encoding) -> Range<usize> {
     let at = |p: proto::Pos| {
         let n = doc.len_lines();
         let line = (p.line as usize).min(n.saturating_sub(1));

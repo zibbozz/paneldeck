@@ -332,6 +332,10 @@ pub(super) struct TextOut {
     pub hint: Option<String>,
     /// Strg+Klick in den Text (#397: Gehe zu Definition; der Cursor steht schon an der Stelle).
     pub ctrl_click: bool,
+    /// Zeichen unter der Maus und der Punkt (#397: Hover), solange die Maus über dem Text ist.
+    pub pointer_char: Option<(usize, Pos2)>,
+    /// Oberkante des Hauptcursors (#397: Signaturhilfe über der Zeile).
+    pub caret_top: Option<Pos2>,
 }
 
 /// Eine sichtbare Bildschirmzeile.
@@ -486,7 +490,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
                 hover = Some(&dgn.message);
             }
         }
-        if let Some(m) = hover {
+        // Mit Hover (#397) zeigt das gemeinsame Popup die Diagnose; sonst wie bisher als Tooltip.
+        if let Some(m) = hover
+            && cx.prefs.smart_hover.is_none()
+        {
             resp.clone().on_hover_text(m);
         }
     }
@@ -494,6 +501,12 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         && let Some(cp) = caret_pos(doc, &geo, &rows, s.primary().head, scroll)
     {
         out.caret = Some(cp + Vec2::new(0.0, geo.row_h));
+        out.caret_top = Some(cp);
+    }
+    if let Some(pp) = ui.input(|i| i.pointer.hover_pos()).filter(|p| geo.text.contains(*p))
+        && resp.hovered()
+    {
+        out.pointer_char = Some((pos_at(doc, view, &geo, &rows, pp).0, pp));
     }
     if let Some(line) = cx.popup_line
         && let Some(r) = rows.iter().rfind(|r| r.line == line)

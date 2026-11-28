@@ -43,6 +43,12 @@ pub struct SmartSettings {
     pub auto_complete: bool,
     /// Mitschnitt der Nachrichten im Protokoll (nur im Speicher), Standard aus.
     pub trace: bool,
+    /// Hover nach einer Ruhe der Maus (#397), Standard an …
+    pub hover: bool,
+    /// … nach so vielen ms, Standard 300.
+    pub hover_delay_ms: u32,
+    /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397), Standard an.
+    pub signature_auto: bool,
     /// Ein Server ohne offenes Dokument endet nach so vielen Minuten, Standard 10 (Grenze aus dem Issue).
     pub idle_minutes: u32,
     /// Tipp-Pause, nach der Diagnosen wieder gezeigt werden (ms), Standard 500.
@@ -71,6 +77,7 @@ pub const IDLE_MINUTES_RANGE: (u32, u32) = (1, 1440);
 pub const TYPING_PAUSE_RANGE: (u32, u32) = (50, 10_000);
 pub const CRASH_MAX_RANGE: (u32, u32) = (1, 100);
 pub const CRASH_WINDOW_RANGE: (u32, u32) = (1, 1440);
+pub const HOVER_DELAY_RANGE: (u32, u32) = (100, 3000);
 
 impl Default for SmartSettings {
     fn default() -> Self {
@@ -82,6 +89,9 @@ impl Default for SmartSettings {
             max_file_mb: 5,
             auto_complete: true,
             trace: false,
+            hover: true,
+            hover_delay_ms: 300,
+            signature_auto: true,
             idle_minutes: 10,
             typing_pause_ms: 500,
             crash_max: 3,
@@ -107,6 +117,9 @@ impl SmartSettings {
             max_file_mb: num("max_file_mb", d.max_file_mb, MAX_FILE_MB_RANGE),
             auto_complete: o.get("auto_complete").and_then(Value::as_bool) != Some(false),
             trace: o.get("trace").and_then(Value::as_bool) == Some(true),
+            hover: o.get("hover").and_then(Value::as_bool) != Some(false),
+            hover_delay_ms: num("hover_delay_ms", d.hover_delay_ms, HOVER_DELAY_RANGE),
+            signature_auto: o.get("signature_auto").and_then(Value::as_bool) != Some(false),
             idle_minutes: num("idle_minutes", d.idle_minutes, IDLE_MINUTES_RANGE),
             typing_pause_ms: num("typing_pause_ms", d.typing_pause_ms, TYPING_PAUSE_RANGE),
             crash_max: num("crash_max", d.crash_max, CRASH_MAX_RANGE),
@@ -139,6 +152,9 @@ impl SmartSettings {
             "max_file_mb": self.max_file_mb,
             "auto_complete": self.auto_complete,
             "trace": self.trace,
+            "hover": self.hover,
+            "hover_delay_ms": self.hover_delay_ms,
+            "signature_auto": self.signature_auto,
             "idle_minutes": self.idle_minutes,
             "typing_pause_ms": self.typing_pause_ms,
             "crash_max": self.crash_max,
@@ -423,6 +439,11 @@ mod tests {
         assert_eq!((t.idle_minutes, t.typing_pause_ms, t.crash_max, t.crash_window_minutes), (1, TYPING_PAUSE_RANGE.1, 2, 7));
         assert_eq!(t.own_args["c"], vec!["--log=error".to_string()]);
         assert_eq!(SmartSettings::from_value(Some(&t.to_value())), t);
+        // #397: Hover und Signaturhilfe standardmäßig an, Ruhezeit begrenzt
+        assert!(d.hover && d.signature_auto && d.hover_delay_ms == 300);
+        let h = SmartSettings::from_value(Some(&json!({"hover": false, "hover_delay_ms": 5, "signature_auto": false})));
+        assert!(!h.hover && !h.signature_auto && h.hover_delay_ms == HOVER_DELAY_RANGE.0);
+        assert_eq!(SmartSettings::from_value(Some(&h.to_value())), h);
     }
 
     #[test]

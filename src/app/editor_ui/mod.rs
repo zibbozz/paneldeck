@@ -31,6 +31,7 @@ mod marks;
 mod panes;
 mod persist;
 pub(crate) mod smart;
+mod smart_info;
 mod smart_nav;
 mod smart_ui;
 mod text;
@@ -79,6 +80,10 @@ pub(crate) struct EditorPrefs {
     pub multi: MultiPrefs,
     /// Smart-Modus (#367): Vervollständigung öffnet sich von selbst.
     pub smart_auto: bool,
+    /// Hover nach dieser Ruhe der Maus (#397; `None` = aus).
+    pub smart_hover: Option<std::time::Duration>,
+    /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
+    pub smart_signature: bool,
 }
 
 /// Schalter der mehreren Cursor (#394, *Einstellungen → Editor*): Kürzel und Befehle, Alt+Klick, mittlere Maustaste.
@@ -129,6 +134,8 @@ impl Default for EditorPrefs {
             diff_ignore_ws: false,
             multi: MultiPrefs::default(),
             smart_auto: true,
+            smart_hover: Some(std::time::Duration::from_millis(300)),
+            smart_signature: true,
         }
     }
 }

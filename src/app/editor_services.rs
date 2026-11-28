@@ -341,6 +341,14 @@ impl App {
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });
+        // Hover und Signaturhilfe (#397)
+        srow(ui, cx, "smart_hover", |ui| {
+            style::toggle(ui, &mut s.hover);
+            ui.add_enabled(s.hover, egui::DragValue::new(&mut s.hover_delay_ms).range(lsp::HOVER_DELAY_RANGE.0..=lsp::HOVER_DELAY_RANGE.1).suffix(" ms"));
+        });
+        srow(ui, cx, "smart_signature", |ui| {
+            style::toggle(ui, &mut s.signature_auto);
+        });
         let num = |ui: &mut Ui, v: &mut u32, (lo, hi): (u32, u32), suffix: &str| {
             ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(suffix.to_string()));
         };
@@ -707,6 +715,8 @@ impl App {
             diff_ignore_ws: e.diff_ignore_whitespace,
             multi: super::editor_ui::MultiPrefs { on: e.multi_cursor, alt_click: e.multi_cursor_alt_click, middle: e.multi_cursor_middle },
             smart_auto: e.smart.auto_complete,
+            smart_hover: e.smart.hover.then(|| std::time::Duration::from_millis(e.smart.hover_delay_ms as u64)),
+            smart_signature: e.smart.signature_auto,
         }
     }
 

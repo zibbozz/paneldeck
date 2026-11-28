@@ -82,6 +82,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_back_alt", ""),
     ("ed_forward", "Alt+Right"),
     ("ed_forward_alt", ""),
+    // Hover am Cursor und Signaturhilfe (#397), je mit leerer zweiter Belegung.
+    ("ed_hover", "Ctrl+Q"),
+    ("ed_hover_alt", ""),
+    ("ed_signature", "Ctrl+Shift+Space"),
+    ("ed_signature_alt", ""),
 ];
 
 /// Kürzel, die im Editor eine andere Belegung des Terminal Hub überdecken dürfen (#394: Strg+Umschalt+D markiert im
@@ -159,6 +164,10 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_back_alt" => ("Editor: zurück (zweite Belegung)", "Editor: go back (alternative)"),
         "ed_forward" => ("Editor: vor (Navigation)", "Editor: go forward (navigation)"),
         "ed_forward_alt" => ("Editor: vor (zweite Belegung)", "Editor: go forward (alternative)"),
+        "ed_hover" => ("Editor: Information am Cursor (Hover, Smart-Modus)", "Editor: information at the cursor (hover, smart mode)"),
+        "ed_hover_alt" => ("Editor: Information am Cursor (zweite Belegung)", "Editor: information at the cursor (alternative)"),
+        "ed_signature" => ("Editor: Signaturhilfe (Smart-Modus)", "Editor: signature help (smart mode)"),
+        "ed_signature_alt" => ("Editor: Signaturhilfe (zweite Belegung)", "Editor: signature help (alternative)"),
         _ => ("?", "?"),
     };
     if de { d } else { e }

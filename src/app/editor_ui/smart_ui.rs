@@ -8,6 +8,7 @@ use crate::lsp::proto::Severity;
 use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, Align2, Pos2, Rect, RichText, Sense, Ui, Vec2};
+use std::ops::Range;
 use std::path::Path;
 
 /// Hinweisleiste über dem Text: *Vertrauen* · *Übergeordneten Ordner vertrauen …* · *Jetzt nicht*. Bis dahin läuft der
@@ -348,6 +349,176 @@ pub(super) fn peek_popup(ui: &mut Ui, at: Pos2, width: f32, ed: &mut EditorUi, l
                     }
                 }
             }
+        });
+    });
+}
+
+/// Markdown eines Servers, schlicht: Überschriften fett, Codeblöcke (```) abgesetzt in Monospace auf der Farbe der
+/// Codeblöcke, `Code` im Text monospace, Absätze umbrochen. Kein HTML, keine Bilder, Links nur als Text.
+pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
+    let u = style::ui();
+    let mut in_code = false;
+    let mut code = String::new();
+    let mut para = String::new();
+    let mut shown = 0usize;
+    let flush_para = |ui: &mut Ui, para: &mut String| {
+        let t = std::mem::take(para);
+        let t = t.trim();
+        if t.is_empty() {
+            return;
+        }
+        let mut job = egui::text::LayoutJob::default();
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let mono = egui::TextStyle::Monospace.resolve(ui.style());
+        let color = ui.visuals().text_color();
+        for (i, part) in t.split('`').enumerate() {
+            let plain = part.replace("**", "").replace("\\_", "_").replace("\\*", "*");
+            if i % 2 == 1 {
+                job.append(&plain, 0.0, egui::TextFormat { font_id: mono.clone(), color, background: u.code_bg, ..Default::default() });
+            } else {
+                job.append(&plain, 0.0, egui::TextFormat { font_id: font.clone(), color, ..Default::default() });
+            }
+        }
+        ui.add(egui::Label::new(job).wrap());
+    };
+    for line in text.lines() {
+        if shown >= max_lines {
+            ui.label(RichText::new("…").color(style::dim(ui)));
+            return;
+        }
+        if line.trim_start().starts_with("```") {
+            if in_code {
+                egui::Frame::NONE.fill(u.code_bg).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(code.trim_end()).monospace()).wrap());
+                });
+                code.clear();
+            } else {
+                flush_para(ui, &mut para);
+            }
+            in_code = !in_code;
+            continue;
+        }
+        shown += 1;
+        if in_code {
+            code.push_str(line);
+            code.push('\n');
+        } else if let Some(h) = line.trim_start().strip_prefix('#') {
+            flush_para(ui, &mut para);
+            ui.label(RichText::new(h.trim_start_matches('#').trim()).strong());
+        } else if line.trim().is_empty() || line.trim() == "---" {
+            flush_para(ui, &mut para);
+        } else {
+            if !para.is_empty() {
+                para.push(' ');
+            }
+            para.push_str(line.trim());
+        }
+    }
+    if in_code && !code.is_empty() {
+        egui::Frame::NONE.fill(u.code_bg).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(code.trim_end()).monospace()).wrap());
+        });
+    }
+    flush_para(ui, &mut para);
+}
+
+/// Hover-Popup (#397): Diagnosen oben, darunter die Dokumentation des Servers.
+pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang) {
+    use crate::lsp::features::Content;
+    let Some(h) = ed.smart.info.hover.as_ref() else { return };
+    let id = style::salted(egui::Id::new(("ed_hover", h.group)));
+    let u = style::ui();
+    let r = egui::Area::new(id).order(egui::Order::Tooltip).fixed_pos(h.at + Vec2::new(0.0, 14.0)).constrain(true).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_max_width(560.0);
+            for (sev, msg) in &h.diags {
+                let (icon, c) = match sev {
+                    Severity::Error => ("✖", u.diag_error),
+                    Severity::Warning => ("⚠", u.diag_warning),
+                    Severity::Information => ("ℹ", u.diag_info),
+                    Severity::Hint => ("·", u.diag_hint),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(icon).color(c));
+                    let m: String = msg.chars().take(2000).collect();
+                    ui.add(egui::Label::new(m).wrap());
+                });
+            }
+            if !h.diags.is_empty() && (h.hover.is_some() || h.waiting) {
+                ui.separator();
+            }
+            if h.waiting && h.hover.is_none() {
+                ui.label(RichText::new(lang.t("Lädt …", "Loading …")).small().color(style::dim(ui)));
+            }
+            if let Some(x) = &h.hover {
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for c in &x.contents {
+                        match c {
+                            Content::Markdown(s) => markdown(ui, s, 200),
+                            Content::Plain(s) => {
+                                ui.add(egui::Label::new(s.chars().take(8000).collect::<String>()).wrap());
+                            }
+                            Content::Code { value, .. } => {
+                                egui::Frame::NONE.fill(u.code_bg).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
+                                    ui.add(egui::Label::new(RichText::new(value.chars().take(8000).collect::<String>()).monospace()).wrap());
+                                });
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    });
+    if let Some(h) = ed.smart.info.hover.as_mut() {
+        h.rect = Some(r.response.rect);
+    }
+}
+
+/// Signaturhilfe (#397) über der Cursorzeile (`top` = Oberkante des Cursors): aktiver Parameter hervorgehoben,
+/// darunter seine Dokumentation.
+pub(super) fn signature_popup(ui: &mut Ui, top: Pos2, ed: &mut EditorUi, lang: Lang) {
+    let Some(help) = ed.smart.info.sig.as_ref().and_then(|s| s.help.clone()) else { return };
+    let group = ed.smart.info.sig.as_ref().map(|s| s.group).unwrap_or(0);
+    let Some(sig) = help.signatures.get(help.active_signature) else { return };
+    let id = style::salted(egui::Id::new(("ed_signature", group)));
+    let active = help.active_parameter.and_then(|i| sig.parameters.get(i));
+    egui::Area::new(id).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(top - Vec2::new(0.0, 2.0)).constrain(true).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_max_width(620.0);
+            let mono = egui::TextStyle::Monospace.resolve(ui.style());
+            let color = ui.visuals().text_color();
+            let mut job = egui::text::LayoutJob::default();
+            let chars: Vec<char> = sig.label.chars().collect();
+            let hl = active.and_then(|p| p.range.clone()).filter(|r| r.end <= chars.len());
+            let parts: Vec<(Range<usize>, bool)> = match &hl {
+                Some(r) => vec![(0..r.start, false), (r.clone(), true), (r.end..chars.len(), false)],
+                None => vec![(0..chars.len(), false)],
+            };
+            for (r, on) in parts {
+                let s: String = chars[r].iter().collect();
+                let fmt = if on { egui::TextFormat { font_id: mono.clone(), color: style::accent(), underline: egui::Stroke::new(1.0_f32, style::accent()), ..Default::default() } } else { egui::TextFormat { font_id: mono.clone(), color, ..Default::default() } };
+                job.append(&s, 0.0, fmt);
+            }
+            ui.horizontal(|ui| {
+                if help.signatures.len() > 1 {
+                    ui.label(RichText::new(format!("{}/{}", help.active_signature + 1, help.signatures.len())).small().color(style::dim(ui)));
+                }
+                ui.add(egui::Label::new(job).wrap());
+            });
+            let doc = active.map(|p| &p.documentation).filter(|d| !d.is_empty()).or(Some(&sig.documentation)).filter(|d| !d.is_empty());
+            if let Some(d) = doc {
+                ui.separator();
+                for c in d.iter().take(3) {
+                    use crate::lsp::features::Content;
+                    match c {
+                        Content::Markdown(s) => markdown(ui, s, 12),
+                        Content::Plain(s) | Content::Code { value: s, .. } => {
+                            ui.label(RichText::new(s.chars().take(600).collect::<String>()).small());
+                        }
+                    }
+                }
+            }
+            let _ = lang;
         });
     });
 }
