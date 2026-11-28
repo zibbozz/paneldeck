@@ -9,6 +9,12 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ## [3.4.0] - WIP
 
+## [3.3.1] - WIP
+
+### Fixed
+
+- macOS: the packages for 3.3 are available again – 3.3.0 was released without them because a test failed only in the macOS release build (#403).
+
 ## [3.3.0] - 2026-11-28
 
 ### Added
@@ -636,6 +642,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - The executable contains no paths of the build machine.
 
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...HEAD
+[3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...HEAD
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/zibbozz/paneldeck/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/zibbozz/paneldeck/compare/v3.0.0...v3.1.0
