@@ -71,6 +71,13 @@ BrandingText "Paneldeck ${VERSION}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
+!ifdef LLAMACPP
+; Zweite Lizenzseite (Lizenzen der llama.cpp-Komponente) nur, wenn die Komponente angehakt ist (#404).
+!define MUI_PAGE_CUSTOMFUNCTION_PRE LlamaLicensePre
+!define MUI_PAGE_HEADER_TEXT "$(STR_LlamaLicTitle)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(STR_LlamaLicSub)"
+!insertmacro MUI_PAGE_LICENSE "${LLAMACPP}\LICENSES.txt"
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -95,6 +102,14 @@ LangString STR_CtxClaude ${LANG_ENGLISH} "Start with Claude in Paneldeck"
 LangString STR_CtxClaude ${LANG_GERMAN} "Mit Claude in Paneldeck starten"
 LangString STR_Uninst ${LANG_ENGLISH} "Uninstall Paneldeck"
 LangString STR_Uninst ${LANG_GERMAN} "Paneldeck deinstallieren"
+LangString NAME_Llama ${LANG_ENGLISH} "llama.cpp (local models, CPU and Vulkan)"
+LangString NAME_Llama ${LANG_GERMAN} "llama.cpp (lokale Modelle, CPU und Vulkan)"
+LangString DESC_Llama ${LANG_ENGLISH} "llama-server (CPU and Vulkan build) for chats with local GGUF models, which Paneldeck starts itself; in the folder llamacpp. Models are not included. Empty folders llamacpp\cuda12 and llamacpp\cuda13 take a CUDA build you unpack yourself."
+LangString DESC_Llama ${LANG_GERMAN} "llama-server (CPU- und Vulkan-Build) für Chats mit lokalen GGUF-Modellen, das Paneldeck selbst startet; im Ordner llamacpp. Modelle sind nicht enthalten. Leere Ordner llamacpp\cuda12 und llamacpp\cuda13 nehmen einen selbst ausgepackten CUDA-Build auf."
+LangString STR_LlamaLicTitle ${LANG_ENGLISH} "llama.cpp licenses"
+LangString STR_LlamaLicTitle ${LANG_GERMAN} "Lizenzen von llama.cpp"
+LangString STR_LlamaLicSub ${LANG_ENGLISH} "llama.cpp is a separate program under its own licenses."
+LangString STR_LlamaLicSub ${LANG_GERMAN} "llama.cpp ist ein eigenes Programm unter eigenen Lizenzen."
 
 Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
@@ -140,6 +155,31 @@ Section "$(NAME_Main)" SecMain
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck" "NoRepair" 1
 SectionEnd
 
+!ifdef LLAMACPP
+; llama.cpp (#404): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente. Die Builds werden
+; ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
+Section /o "$(NAME_Llama)" SecLlama
+  RMDir /r "$INSTDIR\llamacpp\cpu"
+  RMDir /r "$INSTDIR\llamacpp\vulkan"
+  SetOutPath "$INSTDIR\llamacpp\cpu"
+  File /r "${LLAMACPP}\cpu\*.*"
+  SetOutPath "$INSTDIR\llamacpp\vulkan"
+  File /r "${LLAMACPP}\vulkan\*.*"
+  SetOutPath "$INSTDIR\llamacpp"
+  File "${LLAMACPP}\llamacpp.json"
+  File "${LLAMACPP}\LICENSES.txt"
+  CreateDirectory "$INSTDIR\llamacpp\cuda12"
+  CreateDirectory "$INSTDIR\llamacpp\cuda13"
+  SetOutPath "$INSTDIR"
+SectionEnd
+
+Function LlamaLicensePre
+  ${IfNot} ${SectionIsSelected} ${SecLlama}
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section "$(NAME_Desktop)" SecDesktop
   CreateShortcut "$DESKTOP\Paneldeck.lnk" "$INSTDIR\paneldeck.exe"
 SectionEnd
@@ -176,6 +216,9 @@ LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: Open in Paneldeck / S
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} $(DESC_Desktop)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} $(DESC_Auto)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecContext} $(DESC_Ctx)
+!ifdef LLAMACPP
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecLlama} $(DESC_Llama)
+!endif
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Steht hinter den Sections, damit ${SecDesktop}/${SecContext} bekannt sind.
@@ -194,6 +237,13 @@ Function .onInit
     ${If} ${Errors}
       !insertmacro UnselectSection ${SecContext}
     ${EndIf}
+!ifdef LLAMACPP
+    ; installierte llama.cpp-Komponente beim stillen Update mitnehmen (#404)
+    ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\llama-server.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\llamacpp\vulkan\llama-server.exe"
+      !insertmacro SelectSection ${SecLlama}
+    ${EndIf}
+!endif
   ${EndIf}
 FunctionEnd
 
@@ -220,6 +270,15 @@ Section "Uninstall"
   Delete "$INSTDIR\licenses\LICENSE-ConPTY.txt"
   Delete "$INSTDIR\licenses\NOTICE-ConPTY.md"
   RMDir "$INSTDIR\licenses"
+  ; llama.cpp-Komponente (#404; auch wenn zuletzt der normale Installer lief). Selbst gefüllte CUDA-Ordner bleiben, wenn
+  ; darin etwas liegt (Dateien des Nutzers).
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan"
+  Delete "$INSTDIR\llamacpp\llamacpp.json"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt"
+  RMDir "$INSTDIR\llamacpp\cuda12"
+  RMDir "$INSTDIR\llamacpp\cuda13"
+  RMDir "$INSTDIR\llamacpp"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$SMPROGRAMS\Paneldeck\Paneldeck.lnk"
   Delete "$SMPROGRAMS\Paneldeck\Uninstall Paneldeck.lnk"

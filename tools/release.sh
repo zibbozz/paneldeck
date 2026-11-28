@@ -90,9 +90,27 @@ cp "$EXE_SRC" "dist/paneldeck-$V.exe"
 if [ "$IS_WIN" = 1 ] && grep -a -q -i 'vcruntime140' "dist/paneldeck-$V.exe"; then
   echo "Programmdatei braucht VCRUNTIME140.dll – die C-Laufzeit muss statisch eingebunden sein (+crt-static)"; exit 1
 fi
+# llama.cpp (#404): CPU- und Vulkan-Build eines gepinnten Builds (tools/llamacpp.json), geladen nur hier auf dem Build-Rechner in
+# den Cache (PANELDECK_LLAMACPP_CACHE), gegen sha256 und GitHub-Digest geprüft und vor dem ersten Ausführen von Defender
+# geprüft; die App selbst lädt nie etwas. Fehlt eine Lizenz, bricht `licenses --check` ab. SKIP_LLAMACPP=1 baut nur die
+# beiden kleinen Release-Dateien (Probelauf ohne Netz).
+LLAMA_DIR=""
+if [ "$IS_WIN" = 1 ] && [ "${SKIP_LLAMACPP:-0}" != 1 ]; then
+  PYTHONUTF8=1 "$PY" tools/llamacpp.py fetch --locked
+  PYTHONUTF8=1 "$PY" tools/llamacpp.py scan
+  rm -rf "dist/llamacpp-$V"
+  PYTHONUTF8=1 "$PY" tools/llamacpp.py build "dist/llamacpp-$V" --version "$V"
+  PYTHONUTF8=1 "$PY" tools/llamacpp.py licenses "dist/llamacpp-$V/llamacpp" --check
+  LLAMA_DIR="dist/llamacpp-$V/llamacpp"
+fi
 if [ -n "$MAKENSIS" ]; then
   "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
     -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
+  # Voll-Installer mit der Komponente „llama.cpp“ (standardmäßig nicht angehakt, zweite Lizenzseite nur dann)
+  if [ -n "$LLAMA_DIR" ]; then
+    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
+      -DLLAMACPP="$(abspath "$LLAMA_DIR")" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
+  fi
 else
   echo "Hinweis: makensis nicht gefunden – kein Installer (Windows: winget install NSIS.NSIS)"
 fi
@@ -120,6 +138,7 @@ if [ "$IS_WIN" = 1 ]; then
   echo "== Defender-Prüfung (tools/defender-scan.ps1)"
   DEF_FILES=("$(abspath "dist/paneldeck-$V.exe")")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V.exe")")
+  [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V-full.exe")")
   set +e
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/defender-scan.ps1 "${DEF_FILES[@]}"
   DEF_RC=$?
@@ -162,14 +181,14 @@ if [ "$NOGIT" = 0 ]; then
   git log --oneline -1 "v$V"
 fi
 
-tools/package.sh "$V"
+LLAMA_DIR="$LLAMA_DIR" tools/package.sh "$V"
 
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
 # Format wie `sha256sum` (`<hex>  <datei>`); der Asset-Name muss genau SHA256SUMS.txt sein, daher ein eigener Ordner je Version.
 SUMS_DIR="dist/sums-$V"
 mkdir -p "$SUMS_DIR"
 : > "$SUMS_DIR/SHA256SUMS.txt"
-for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip"; do
+for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-llamacpp.zip"; do
   [ -f "dist/$f" ] || continue
   printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
 done
@@ -234,6 +253,9 @@ if [ "$PUBLISH" = 1 ]; then
   ci_assets macos "$MACOS_DIR" SHA256SUMS-macos.txt "${MACOS_FILES[@]}"
   cat "$SUMS_DIR/SHA256SUMS.txt"
   ASSETS=("dist/paneldeck-$V-windows-x64.zip")
+  # llama.cpp (#404): ZIP mit llama.cpp und Voll-Installer
+  [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-llamacpp.zip")
+  [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V-full.exe")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V.exe")
   for f in "${LINUX_FILES[@]}"; do ASSETS+=("$LINUX_DIR/$f"); done
   for f in "${MACOS_FILES[@]}"; do ASSETS+=("$MACOS_DIR/$f"); done
