@@ -1,3 +1,9 @@
+# Workspace (#368): das Programm selbst und der eigene Language Server `paneldeck-ls` (kommt ins Sprachpaket).
+# `default-members`: `cargo build/test --release` bauen und testen beide.
+[workspace]
+members = [".", "crates/paneldeck-ls"]
+default-members = [".", "crates/paneldeck-ls"]
+
 [package]
 name = "paneldeck"
 version = "3.2.0"
