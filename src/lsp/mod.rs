@@ -10,6 +10,8 @@
 //! über den Server, Gliederung, Quick-Fixes, KI-Vervollständigung, MCP `get_diagnostics`/`fix_all`.
 
 pub mod client;
+pub mod langpack;
+pub mod langtools;
 pub mod proto;
 pub mod servers;
 pub mod trust;
@@ -56,6 +58,8 @@ pub struct SmartSettings {
     pub own_paths: BTreeMap<String, PathBuf>,
     /// Abgewählte eingebaute Server je Sprache (Kennungen aus [`servers::known`]).
     pub disabled: BTreeMap<String, Vec<String>>,
+    /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
+    pub langpack: langpack::PackSettings,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -86,6 +90,7 @@ impl Default for SmartSettings {
             init_options: BTreeMap::new(),
             own_paths: BTreeMap::new(),
             disabled: BTreeMap::new(),
+            langpack: langpack::PackSettings::default(),
         }
     }
 }
@@ -123,6 +128,7 @@ impl SmartSettings {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), v.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).take(50).collect()))).take(200).collect())
                 .unwrap_or_default(),
+            langpack: langpack::PackSettings::from_value(o.get("langpack")),
         }
     }
 
@@ -143,6 +149,7 @@ impl SmartSettings {
             "init_options": self.init_options.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>(),
             "own_paths": self.own_paths.iter().map(|(k, v)| (k.clone(), Value::String(v.to_string_lossy().to_string()))).collect::<serde_json::Map<_, _>>(),
             "disabled": self.disabled.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<_, _>>(),
+            "langpack": self.langpack.to_value(),
         })
     }
 
@@ -282,7 +289,19 @@ impl Servers {
         }
         let lsp_root = e.launch.lsp_root.clone().map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
         let cwd = if e.launch.lsp_root.is_some() { std::env::temp_dir() } else { root.to_path_buf() };
-        match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), settings.init_options.get(lang).cloned()) {
+        // paneldeck-ls (#368): Sprache der Texte, Stilprüfungen, Werkzeuge des Adapters; eigene init_options gehen darüber.
+        let init = match (e.server.as_str(), langpack::ls_options(), settings.init_options.get(lang).cloned()) {
+            (servers::PANELDECK_LS | servers::PANELDECK_LS_TOOLS, Some(base), own) => {
+                // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt
+                let mut base = langtools::for_root(base, root);
+                if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), own) {
+                    b.extend(o);
+                }
+                Some(base)
+            }
+            (_, _, own) => own,
+        };
+        match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), init) {
             Ok(c) => {
                 e.client = Some(c);
                 Ensure::Running(key)

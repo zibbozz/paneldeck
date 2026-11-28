@@ -520,6 +520,7 @@ impl App {
             Page::EditorSearchFormat => self.editor_search_format_page(ui, cx),
             Page::EditorSyntax => self.editor_languages_page(ui, cx),
             Page::EditorSmart => self.editor_smart_page(ui, cx),
+            Page::EditorPack => self.editor_langpack_page(ui, cx),
             Page::EditorDiff => self.editor_compare_page(ui, cx),
             Page::EditorOnSave => {
                 block(ui, cx, "save_actions", false, |ui| self.save_actions_settings_ui(ui));
@@ -550,6 +551,20 @@ impl App {
                 block(ui, cx, "licenses", false, |ui| {
                     egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 200.0).max(200.0)).id_salt("lic").show(ui, |ui| {
                         ui.label(RichText::new(include_str!("../../THIRD_PARTY.md")).small().monospace());
+                    });
+                });
+                // Sprachpaket (#368): Lizenzen der Werkzeuge (langpack\LICENSES.txt), nur wenn installiert
+                let pack = self.ed.smart.pack_now(std::time::Instant::now());
+                block(ui, cx, "licenses_langpack", false, |ui| {
+                    egui::CollapsingHeader::new(cx.lang.t("Sprachpaket", "Language pack")).id_salt("lic_pack").show(ui, |ui| match pack.as_ref().and_then(|p| p.licenses.clone()) {
+                        Some(text) => {
+                            egui::ScrollArea::vertical().max_height(400.0).id_salt("lic_pack_scroll").show(ui, |ui| {
+                                ui.label(RichText::new(text).small().monospace());
+                            });
+                        }
+                        None => {
+                            ui.label(RichText::new(cx.lang.t("Kein Sprachpaket installiert.", "No language pack installed.")).small());
+                        }
                     });
                 });
             }

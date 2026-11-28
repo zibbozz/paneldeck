@@ -812,6 +812,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.langpack",
+        since: "3.4.0",
+        spot: Some(Spot::EditorLangpack),
+        title: tx("Sprachpaket und Werkzeuge", "Language pack and tools"),
+        body: tx(
+            "Das Sprachpaket (Voll-Installer oder ZIP mit Sprachpaket) bringt Sprachserver, Formatierer und Linter mit – auch Paneldecks eigenen Server für Batch, INI, Makefile, Inno Setup, VB, AutoIt und Pascal. Hier stehen Version und Herkunft jedes Werkzeugs, ein eigener Pfad je Werkzeug, eigene Werkzeuge und der Regel-Browser je Projekt. Formatierer und Linter sind standardmäßig aus.",
+            "The language pack (full installer or ZIP with the language pack) brings language servers, formatters and linters – including Paneldeck's own server for Batch, INI, Makefile, Inno Setup, VB, AutoIt and Pascal. Here you see the version and origin of every tool, an own path per tool, own tools and the rule browser per project. Formatters and linters are off by default.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorPack)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.agents",
         since: "3.0.0",
         spot: Some(Spot::EditorAgentSwitches),
@@ -1499,7 +1512,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.3.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.4.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

@@ -90,9 +90,27 @@ cp "$EXE_SRC" "dist/paneldeck-$V.exe"
 if [ "$IS_WIN" = 1 ] && grep -a -q -i 'vcruntime140' "dist/paneldeck-$V.exe"; then
   echo "Programmdatei braucht VCRUNTIME140.dll – die C-Laufzeit muss statisch eingebunden sein (+crt-static)"; exit 1
 fi
+# Sprachpaket (#368): Werkzeuge gepinnt in tools/langpack.json, geladen nur hier auf dem Build-Rechner in den Cache
+# (PANELDECK_LANGPACK_CACHE), vor dem Ausführen von Defender geprüft; die App selbst lädt nie etwas. SKIP_LANGPACK=1 baut
+# nur die beiden kleinen Release-Dateien (Probelauf ohne Netz).
+LS_EXE="${EXE_SRC%paneldeck.exe}paneldeck-ls.exe"
+PACK_DIR=""
+if [ "$IS_WIN" = 1 ] && [ "${SKIP_LANGPACK:-0}" != 1 ]; then
+  PYTHONUTF8=1 "$PY" tools/langpack.py fetch --locked
+  PYTHONUTF8=1 "$PY" tools/langpack.py scan
+  rm -rf "dist/langpack-$V"
+  PYTHONUTF8=1 "$PY" tools/langpack.py build "dist/langpack-$V" --version "$V" --paneldeck-ls "$LS_EXE"
+  PYTHONUTF8=1 "$PY" tools/langpack.py licenses "dist/langpack-$V/langpack" --check
+  PACK_DIR="dist/langpack-$V/langpack"
+fi
 if [ -n "$MAKENSIS" ]; then
   "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
     -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
+  # Voll-Installer mit der Komponente „Sprachpaket“ (standardmäßig nicht angehakt, zweite Lizenzseite nur dann)
+  if [ -n "$PACK_DIR" ]; then
+    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
+      -DLANGPACK="$(abspath "$PACK_DIR")" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
+  fi
 else
   echo "Hinweis: makensis nicht gefunden – kein Installer (Windows: winget install NSIS.NSIS)"
 fi
@@ -120,6 +138,7 @@ if [ "$IS_WIN" = 1 ]; then
   echo "== Defender-Prüfung (tools/defender-scan.ps1)"
   DEF_FILES=("$(abspath "dist/paneldeck-$V.exe")")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V.exe")")
+  [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V-full.exe")")
   set +e
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/defender-scan.ps1 "${DEF_FILES[@]}"
   DEF_RC=$?
@@ -162,14 +181,14 @@ if [ "$NOGIT" = 0 ]; then
   git log --oneline -1 "v$V"
 fi
 
-tools/package.sh "$V"
+PACK_DIR="$PACK_DIR" tools/package.sh "$V"
 
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
 # Format wie `sha256sum` (`<hex>  <datei>`); der Asset-Name muss genau SHA256SUMS.txt sein, daher ein eigener Ordner je Version.
 SUMS_DIR="dist/sums-$V"
 mkdir -p "$SUMS_DIR"
 : > "$SUMS_DIR/SHA256SUMS.txt"
-for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip"; do
+for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-langpack.zip"; do
   [ -f "dist/$f" ] || continue
   printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
 done
@@ -234,6 +253,9 @@ if [ "$PUBLISH" = 1 ]; then
   ci_assets macos "$MACOS_DIR" SHA256SUMS-macos.txt "${MACOS_FILES[@]}"
   cat "$SUMS_DIR/SHA256SUMS.txt"
   ASSETS=("dist/paneldeck-$V-windows-x64.zip")
+  # Sprachpaket (#368): ZIP mit Sprachpaket und Voll-Installer
+  [ -f "dist/paneldeck-$V-windows-x64-langpack.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-langpack.zip")
+  [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V-full.exe")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V.exe")
   for f in "${LINUX_FILES[@]}"; do ASSETS+=("$LINUX_DIR/$f"); done
   for f in "${MACOS_FILES[@]}"; do ASSETS+=("$MACOS_DIR/$f"); done

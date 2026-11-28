@@ -115,6 +115,8 @@ spots! {
     EditorMenuBar = "editor.menu_bar",
     // Aktionen beim Speichern (#383, 3.2.0)
     EditorSaveActions = "settings.editor.save_actions",
+    // Sprachpaket, Formatierer/Linter, Regel-Browser (#368, 3.4.0)
+    EditorLangpack = "settings.editor.langpack",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

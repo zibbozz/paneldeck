@@ -24,3 +24,19 @@ import glob,os
 for f in sorted(glob.glob('docs/en/*.md') + glob.glob('docs/de/*.md')): z.write(f, d+f.replace(os.sep, '/'))   # Anleitungen (Bilder liegen online im Repository)
 z.close()" "$V"
 ls -la "dist/paneldeck-$V-windows-x64.zip"
+# Portables ZIP mit Sprachpaket (#368): dasselbe plus paneldeck-<v>/langpack/ (ZIP64 bei Bedarf, Python macht das selbst).
+if [ -n "${PACK_DIR:-}" ] && [ -d "$PACK_DIR/tools" ]; then
+  rm -f "dist/paneldeck-$V-windows-x64-langpack.zip"
+  "$PY" -c "
+import zipfile,sys,os
+v,pack=sys.argv[1],sys.argv[2]; d=f'paneldeck-{v}/'
+src=zipfile.ZipFile(f'dist/paneldeck-{v}-windows-x64.zip')
+z=zipfile.ZipFile(f'dist/paneldeck-{v}-windows-x64-langpack.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9,allowZip64=True)
+for i in src.infolist(): z.writestr(i, src.read(i.filename))
+for root,dirs,files in os.walk(pack):
+    dirs.sort()
+    for f in sorted(files):
+        p=os.path.join(root,f); z.write(p, d+'langpack/'+os.path.relpath(p,pack).replace(os.sep,'/'))
+z.close()" "$V" "$PACK_DIR"
+  ls -la "dist/paneldeck-$V-windows-x64-langpack.zip"
+fi

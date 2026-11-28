@@ -171,6 +171,7 @@ fn home(s: Spot) -> Home {
         TabEditor => Home::Settings(Page::EditorGeneral),
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
+        EditorLangpack => Home::Settings(Page::EditorPack),
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),

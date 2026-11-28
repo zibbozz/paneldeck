@@ -50,6 +50,14 @@ pub fn known(lang: &str) -> &'static [Known] {
     const PERL: &[Known] = &[k("perlnavigator", "perlnavigator", &["--stdio"])];
     const XML: &[Known] = &[k("lemminx", "lemminx", &[])];
     const SWIFT: &[Known] = &[k("sourcekit-lsp", "sourcekit-lsp", &[])];
+    // Eigener Server (#368, im Sprachpaket): ein Unterbefehl je Sprache. Pascal: pasls zuerst, sonst paneldeck-ls.
+    const BATCH: &[Known] = &[k(PANELDECK_LS, PANELDECK_LS, &["batch"])];
+    const INI: &[Known] = &[k(PANELDECK_LS, PANELDECK_LS, &["ini"])];
+    const MAKE: &[Known] = &[k(PANELDECK_LS, PANELDECK_LS, &["makefile"])];
+    const INNO: &[Known] = &[k(PANELDECK_LS, PANELDECK_LS, &["innosetup"])];
+    const VB: &[Known] = &[k(PANELDECK_LS, PANELDECK_LS, &["vb"])];
+    const AU3: &[Known] = &[k(PANELDECK_LS, PANELDECK_LS, &["autoit"])];
+    const PAS: &[Known] = &[k("pasls", "pasls", &[]), k(PANELDECK_LS, PANELDECK_LS, &["pascal"])];
     match lang {
         "rust" => RUST,
         "python" => PY,
@@ -75,8 +83,33 @@ pub fn known(lang: &str) -> &'static [Known] {
         "perl" => PERL,
         "xml" => XML,
         "swift" => SWIFT,
+        "batch" => BATCH,
+        "ini" => INI,
+        "makefile" => MAKE,
+        "innosetup" => INNO,
+        "vb" => VB,
+        "autoit" => AU3,
+        "pascal" => PAS,
         _ => &[],
     }
+}
+
+/// Kennung und Programmname des eigenen Servers (#368).
+pub const PANELDECK_LS: &str = "paneldeck-ls";
+/// Kennung des zusätzlichen Servers `paneldeck-ls tools` (nur der Adapter für Formatierer/Linter).
+pub const PANELDECK_LS_TOOLS: &str = "paneldeck-ls-tools";
+
+#[cfg_attr(test, allow(dead_code))]
+/// `paneldeck-ls tools` starten: aus dem Sprachpaket (eigener Pfad je Werkzeug zuerst), sonst aus dem PATH.
+pub fn tools_server(pack: Option<(&super::langpack::Pack, &std::collections::BTreeMap<String, PathBuf>)>, env: &Env) -> Option<Launch> {
+    if let Some((pack, tool_paths)) = pack
+        && let Some(t) = pack.tool(PANELDECK_LS)
+        && let Some((prog, _)) = pack.command(t, "", tool_paths.get(PANELDECK_LS).map(PathBuf::as_path), tool_paths)
+        && let Some(size) = (env.is_file)(&prog)
+    {
+        return Some(launch_for(&prog, "", vec!["tools".into()], env, size));
+    }
+    find(PANELDECK_LS, &["tools"], env)
 }
 
 /// Sprachen, die nur mit eigenem Pfad gehen (kein eingebauter Server).
@@ -222,6 +255,66 @@ pub fn resolve(lang: &str, own: Option<&Path>, own_args: &[String], disabled: &[
     known(lang).iter().filter(|k| !disabled.iter().any(|d| d == k.id)).find_map(|k| find(k.program, k.args, env).map(|l| (k.id.to_string(), l)))
 }
 
+/// Woher ein Server kommt (Anzeige in den Einstellungen).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Eigener Pfad je Sprache.
+    Own,
+    /// Server des Projekts (#397).
+    Project,
+    /// Aus dem Sprachpaket.
+    Pack,
+    /// Werkzeug des Sprachpakets mit eigenem Pfad je Werkzeug.
+    OwnTool,
+    Path,
+}
+
+impl Origin {
+    pub fn label(self, lang: crate::state::Lang) -> &'static str {
+        match self {
+            Origin::Own => lang.t("eigener Pfad", "own path"),
+            Origin::Project => lang.t("Projekt", "project"),
+            Origin::Pack => lang.t("Sprachpaket", "language pack"),
+            Origin::OwnTool => lang.t("eigener Pfad (Werkzeug)", "own path (tool)"),
+            Origin::Path => "PATH",
+        }
+    }
+}
+
+/// Server-Suche des Projekts (#397: projekt-eigene Server in vertrauenswürdigen Ordnern) – hier nur der Haken.
+pub type ProjectLookup<'a> = &'a dyn Fn(&str, &[String]) -> Option<(String, Launch)>;
+
+/// Server einer Sprache in der Reihenfolge (#368): eigener Pfad je Sprache > Projekt (#397) > Sprachpaket (je Werkzeug
+/// zuerst dessen eigener Pfad) > PATH. Abgewählte Server zählen nirgends.
+pub fn resolve_full(lang: &str, own: Option<&Path>, own_args: &[String], disabled: &[String], project: Option<ProjectLookup>, pack: Option<(&super::langpack::Pack, &std::collections::BTreeMap<String, PathBuf>)>, env: &Env) -> Option<(String, Launch, Origin)> {
+    if let Some(p) = own {
+        return resolve(lang, Some(p), own_args, disabled, env).map(|(id, l)| (id, l, Origin::Own));
+    }
+    if let Some(f) = project
+        && let Some((id, l)) = f(lang, disabled)
+    {
+        return Some((id, l, Origin::Project));
+    }
+    if let Some((pack, tool_paths)) = pack {
+        // eingebaute Reihenfolge zuerst, dann weitere Server des Pakets für die Sprache
+        let mut cands: Vec<&super::langpack::Tool> = known(lang).iter().filter_map(|k| pack.servers_for(lang).find(|t| t.name == k.id)).collect();
+        cands.extend(pack.servers_for(lang).filter(|t| !known(lang).iter().any(|k| k.id == t.name)));
+        for t in cands {
+            if disabled.iter().any(|d| d == &t.name) {
+                continue;
+            }
+            let own_tool = tool_paths.get(&t.name).map(PathBuf::as_path);
+            let Some((prog, args)) = pack.command(t, lang, own_tool, tool_paths) else { continue };
+            let Some(size) = (env.is_file)(&prog) else { continue };
+            let ext = prog.extension().map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase())).unwrap_or_default();
+            let mut l = launch_for(&prog, &ext, args, env, size);
+            l.found = own_tool.map(Path::to_path_buf).unwrap_or_else(|| t.main_file());
+            return Some((t.name.clone(), l, if own_tool.is_some() { Origin::OwnTool } else { Origin::Pack }));
+        }
+    }
+    resolve(lang, None, own_args, disabled, env).map(|(id, l)| (id, l, Origin::Path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +371,46 @@ mod tests {
     }
 
     #[test]
+    fn resolution_order_own_project_pack_path() {
+        use std::collections::BTreeMap;
+        let exe_name = if cfg!(windows) { "paneldeck-ls.exe" } else { "paneldeck-ls" };
+        let d = std::env::temp_dir().join(format!("pd-resolve-{}", std::process::id()));
+        let tdir = d.join("tools").join(PANELDECK_LS);
+        std::fs::create_dir_all(&tdir).unwrap();
+        let exe = tdir.join(exe_name);
+        std::fs::write(&exe, b"x").unwrap();
+        std::fs::write(tdir.join("tool.json"), serde_json::to_vec(&serde_json::json!({"format": 1, "name": PANELDECK_LS, "kind": "server", "languages": ["batch", "pascal"], "command": exe_name, "args": ["${language}"]})).unwrap()).unwrap();
+        let pack = super::super::langpack::Pack::load(&d);
+        let f = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+        let bin = std::env::temp_dir().join(format!("pd-resolve-path-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(exe_name), b"yy").unwrap();
+        let e = Env { path: vec![bin.clone()], exts: if cfg!(windows) { vec![".exe".into()] } else { vec![] }, project: None, system32: PathBuf::from("C:/Windows/System32"), rustup_size: None, is_file: &f };
+        let none: BTreeMap<String, PathBuf> = BTreeMap::new();
+        // Paket vor PATH, Argument = Sprache
+        let (id, l, o) = resolve_full("batch", None, &[], &[], None, Some((&pack, &none)), &e).unwrap();
+        assert_eq!((id.as_str(), o, l.program.clone(), l.args.clone()), (PANELDECK_LS, Origin::Pack, exe.clone(), vec!["batch".to_string()]));
+        // ohne Paket: PATH
+        let (_, l, o) = resolve_full("batch", None, &[], &[], None, None, &e).unwrap();
+        assert_eq!(o, Origin::Path);
+        assert_eq!(l.args, vec!["batch".to_string()]);
+        // Projekt vor Paket, eigener Pfad vor allem
+        let proj = |_: &str, _: &[String]| Some(("proj".to_string(), l.clone()));
+        assert_eq!(resolve_full("batch", None, &[], &[], Some(&proj), Some((&pack, &none)), &e).unwrap().2, Origin::Project);
+        assert_eq!(resolve_full("batch", Some(&exe), &[], &[], Some(&proj), Some((&pack, &none)), &e).unwrap().2, Origin::Own);
+        // abgewählt: weder Paket noch PATH; eigener Pfad je Werkzeug
+        assert!(resolve_full("batch", None, &[], &[PANELDECK_LS.to_string()], None, Some((&pack, &none)), &e).is_none());
+        let own_tool: BTreeMap<String, PathBuf> = [(PANELDECK_LS.to_string(), bin.join(exe_name))].into();
+        let (_, l, o) = resolve_full("batch", None, &[], &[], None, Some((&pack, &own_tool)), &e).unwrap();
+        assert_eq!((o, l.found.clone()), (Origin::OwnTool, own_tool[PANELDECK_LS].clone()));
+        // Pascal: pasls zuerst (nicht im Paket) -> paneldeck-ls aus dem Paket
+        assert_eq!(known("pascal")[0].id, "pasls");
+        assert_eq!(resolve_full("pascal", None, &[], &[], None, Some((&pack, &none)), &e).unwrap().1.args, vec!["pascal".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    #[test]
     fn cmd_arguments_cannot_start_a_second_command() {
         assert_eq!(cmd_quote("--stdio").as_deref(), Some("--stdio"));
         assert_eq!(cmd_quote("a b").as_deref(), Some("\"a b\""));
@@ -301,7 +434,7 @@ mod tests {
 
     #[test]
     fn every_language_with_a_server_is_a_known_language_id() {
-        for l in ["rust", "python", "typescript", "javascript", "tsx", "c", "cpp", "go", "lua", "csharp", "json", "html", "css", "scss", "less", "yaml", "toml", "shell", "latex", "php", "ruby", "cmake", "markdown", "dockerfile", "java", "kotlin", "perl", "xml", "swift"] {
+        for l in ["rust", "python", "typescript", "javascript", "tsx", "c", "cpp", "go", "lua", "csharp", "json", "html", "css", "scss", "less", "yaml", "toml", "shell", "latex", "php", "ruby", "cmake", "markdown", "dockerfile", "java", "kotlin", "perl", "xml", "swift", "batch", "ini", "makefile", "innosetup", "vb", "autoit", "pascal"] {
             assert!(crate::editor::syntax::languages::language(l).is_some(), "{l}");
             assert!(!known(l).is_empty(), "{l}");
         }

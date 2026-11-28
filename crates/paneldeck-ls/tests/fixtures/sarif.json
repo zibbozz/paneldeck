@@ -1,0 +1,4 @@
+{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "demo"}}, "results": [
+ {"ruleId": "no-unused", "level": "error", "message": {"text": "x is never used"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "file:///C:/proj/a.js"}, "region": {"startLine": 3, "startColumn": 5, "endLine": 3, "endColumn": 9}}}]},
+ {"ruleId": "style", "level": "note", "message": {"text": "consider const"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "a.js"}, "region": {"startLine": 1}}}]}
+]}]}

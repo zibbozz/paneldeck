@@ -71,6 +71,13 @@ BrandingText "Paneldeck ${VERSION}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
+!ifdef LANGPACK
+; Zweite Lizenzseite (Lizenzen der Werkzeuge des Sprachpakets) nur, wenn die Komponente angehakt ist (#368).
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PackLicensePre
+!define MUI_PAGE_HEADER_TEXT "$(STR_PackLicTitle)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(STR_PackLicSub)"
+!insertmacro MUI_PAGE_LICENSE "${LANGPACK}\LICENSES.txt"
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -95,6 +102,14 @@ LangString STR_CtxClaude ${LANG_ENGLISH} "Start with Claude in Paneldeck"
 LangString STR_CtxClaude ${LANG_GERMAN} "Mit Claude in Paneldeck starten"
 LangString STR_Uninst ${LANG_ENGLISH} "Uninstall Paneldeck"
 LangString STR_Uninst ${LANG_GERMAN} "Paneldeck deinstallieren"
+LangString NAME_Pack ${LANG_ENGLISH} "Language pack (language servers, formatters, linters)"
+LangString NAME_Pack ${LANG_GERMAN} "Sprachpaket (Sprachserver, Formatierer, Linter)"
+LangString DESC_Pack ${LANG_ENGLISH} "Language servers, formatters and linters for Smart mode in the editor (incl. Node.js and PHP), in the folder langpack. Can also be added later with this installer."
+LangString DESC_Pack ${LANG_GERMAN} "Sprachserver, Formatierer und Linter für den Smart-Modus des Editors (samt Node.js und PHP), im Ordner langpack. Lässt sich auch später mit diesem Installer nachinstallieren."
+LangString STR_PackLicTitle ${LANG_ENGLISH} "Language pack licenses"
+LangString STR_PackLicTitle ${LANG_GERMAN} "Lizenzen des Sprachpakets"
+LangString STR_PackLicSub ${LANG_ENGLISH} "The tools of the language pack are separate programs under their own licenses."
+LangString STR_PackLicSub ${LANG_GERMAN} "Die Werkzeuge des Sprachpakets sind eigene Programme unter ihren eigenen Lizenzen."
 
 Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
@@ -140,6 +155,23 @@ Section "$(NAME_Main)" SecMain
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck" "NoRepair" 1
 SectionEnd
 
+!ifdef LANGPACK
+; Sprachpaket (#368): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente.
+Section /o "$(NAME_Pack)" SecPack
+  ; altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen
+  RMDir /r "$INSTDIR\langpack"
+  SetOutPath "$INSTDIR\langpack"
+  File /r "${LANGPACK}\*.*"
+  SetOutPath "$INSTDIR"
+SectionEnd
+
+Function PackLicensePre
+  ${IfNot} ${SectionIsSelected} ${SecPack}
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section "$(NAME_Desktop)" SecDesktop
   CreateShortcut "$DESKTOP\Paneldeck.lnk" "$INSTDIR\paneldeck.exe"
 SectionEnd
@@ -176,6 +208,9 @@ LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: Open in Paneldeck / S
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} $(DESC_Desktop)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} $(DESC_Auto)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecContext} $(DESC_Ctx)
+!ifdef LANGPACK
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPack} $(DESC_Pack)
+!endif
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Steht hinter den Sections, damit ${SecDesktop}/${SecContext} bekannt sind.
@@ -194,6 +229,12 @@ Function .onInit
     ${If} ${Errors}
       !insertmacro UnselectSection ${SecContext}
     ${EndIf}
+!ifdef LANGPACK
+    ; installiertes Sprachpaket beim stillen Update mitnehmen
+    ${If} ${FileExists} "$INSTDIR\langpack\tools\*.*"
+      !insertmacro SelectSection ${SecPack}
+    ${EndIf}
+!endif
   ${EndIf}
 FunctionEnd
 
@@ -220,6 +261,8 @@ Section "Uninstall"
   Delete "$INSTDIR\licenses\LICENSE-ConPTY.txt"
   Delete "$INSTDIR\licenses\NOTICE-ConPTY.md"
   RMDir "$INSTDIR\licenses"
+  ; Sprachpaket (#368): der Ordner gehört Paneldeck
+  RMDir /r /REBOOTOK "$INSTDIR\langpack"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$SMPROGRAMS\Paneldeck\Paneldeck.lnk"
   Delete "$SMPROGRAMS\Paneldeck\Uninstall Paneldeck.lnk"

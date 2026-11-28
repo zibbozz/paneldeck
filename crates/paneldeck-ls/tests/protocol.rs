@@ -230,3 +230,48 @@ fn style_checks_are_off_unless_switched_on() {
     assert_eq!(d["params"]["diagnostics"][0]["code"], "echo-off");
     ls.shutdown();
 }
+
+/// Adapter über das Protokoll: `paneldeck-ls tools` mit einem unechten Linter und Formatierer (Windows: `cmd /c type`).
+#[cfg(windows)]
+#[test]
+fn adapter_tools_over_the_wire() {
+    let dir = std::env::temp_dir().join(format!("pdls-proto-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.php");
+    std::fs::write(&file, "<?php\necho 1;\n").unwrap();
+    let report = dir.join("report.xml");
+    std::fs::write(&report, format!("<checkstyle><file name=\"{}\"><error line=\"2\" column=\"1\" severity=\"warning\" message=\"echo found\" source=\"demo.echo\"/></file></checkstyle>", file.display())).unwrap();
+    let formatted = dir.join("formatted.txt");
+    std::fs::write(&formatted, "<?php\necho 2;\n").unwrap();
+    let cmd = std::env::var("ComSpec").unwrap();
+    let tools = json!([
+        {"name": "fakelint", "kind": "linter", "program": cmd, "prefix": ["/d", "/c", "type", report.to_string_lossy()], "languages": ["php"], "output": "checkstyle", "exit_ok": [0]},
+        {"name": "fakefmt", "kind": "formatter", "program": cmd, "prefix": ["/d", "/c", "type", formatted.to_string_lossy()], "languages": ["php"], "output": "text", "stdin": true, "exit_ok": [0]}
+    ]);
+    let mut ls = Ls::start(&["tools"], json!({"tools": tools}));
+    assert_eq!(ls.caps()["documentFormattingProvider"], true);
+    assert!(ls.caps().get("completionProvider").is_none(), "nur der Adapter");
+    let uri = paneldeck_uri(&file);
+    // erst die eigene (leere) Meldung, dann die des Linters
+    let _ = ls.open(&uri, "php", "<?php\necho 1;\n");
+    let d = ls.wait_note("textDocument/publishDiagnostics");
+    assert_eq!(d["params"]["diagnostics"][0]["source"], "fakelint", "{d}");
+    assert_eq!(d["params"]["diagnostics"][0]["message"], "echo found [demo.echo]");
+    let f = ls.request("textDocument/formatting", json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}));
+    assert_eq!(f["result"][0]["newText"].as_str().unwrap().replace("\r\n", "\n"), "echo 2;\n", "{f}");
+    ls.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn paneldeck_uri(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file:///");
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
+            b':' if out.len() <= 10 => out.push(':'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
