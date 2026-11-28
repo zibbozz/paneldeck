@@ -265,3 +265,89 @@ pub(super) fn servers_window(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang)
     }
     let _ = Align2::LEFT_TOP;
 }
+
+/// Verweisliste (#397, Umschalt+F12): unten wie die Problemliste; Klick springt hin (Datei bei Bedarf geöffnet).
+pub(super) fn references_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
+    let Some(l) = ed.smart.nav.refs.as_ref() else { return };
+    ui.horizontal(|ui| {
+        let head = if l.title.is_empty() { lang.t("Verweise", "References").to_string() } else { format!("{} „{}“", lang.t("Verweise auf", "References to"), l.title) };
+        ui.label(RichText::new(format!("{head} ({})", l.items.len())).strong());
+        if l.waiting {
+            ui.spinner();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("✕").on_hover_text(lang.t("Schließen", "Close")).clicked() {
+                cmds.push(Cmd::ToggleReferences);
+            }
+        });
+    });
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if l.items.is_empty() && !l.waiting {
+            ui.label(RichText::new(lang.t("Keine Verweise gefunden.", "No references found.")).small().color(style::dim(ui)));
+        }
+        for (i, it) in l.items.iter().enumerate().take(5000) {
+            let r = ui.horizontal(|ui| {
+                let place = format!("{}:{}", it.title, it.loc.range.start.line + 1);
+                ui.label(RichText::new(place).small().color(if it.loc.path.is_some() { style::accent() } else { style::dim(ui) }));
+                if !it.loc.inside_root {
+                    ui.label(RichText::new(lang.t("außerhalb des Projekts", "outside the project")).small().color(style::dim(ui)));
+                }
+                ui.label(RichText::new(it.preview.as_deref().unwrap_or("…")).small().monospace());
+            });
+            let hover = match &it.loc.path {
+                Some(p) => super::smart_nav::short_path(Some(p)),
+                None => format!("{} {}", lang.t("Nicht zu öffnen:", "Cannot be opened:"), it.loc.uri),
+            };
+            if ui.interact(r.response.rect, egui::Id::new(("ed_reference", i)), Sense::click()).on_hover_text(hover).clicked() && it.loc.path.is_some() {
+                cmds.push(Cmd::ReferenceOpen(i));
+            }
+        }
+    });
+}
+
+/// Vorschau einer Definition (#397, Alt+F12) unter der Cursorzeile: Ausschnitt der Datei, Zielzeile markiert;
+/// *Öffnen* springt hin, Esc bzw. ✕ schließt.
+pub(super) fn peek_popup(ui: &mut Ui, at: Pos2, width: f32, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
+    let Some(p) = ed.smart.nav.peek.as_ref() else { return };
+    let id = style::salted(egui::Id::new(("ed_peek", p.group)));
+    let mark = super::smart_nav::peek_mark(p);
+    egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at + Vec2::new(0.0, 2.0)).constrain(true).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_width(width.max(320.0));
+            ui.horizontal(|ui| {
+                let name = p.loc.path.as_ref().and_then(|x| x.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                ui.label(RichText::new(format!("{name}:{}", p.loc.selection.start.line + 1)).strong()).on_hover_text(super::smart_nav::short_path(p.loc.path.as_deref()));
+                if !p.loc.inside_root {
+                    ui.label(RichText::new(lang.t("außerhalb des Projekts", "outside the project")).small().color(style::dim(ui)));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("✕").on_hover_text(lang.t("Schließen (Esc)", "Close (Esc)")).clicked() {
+                        cmds.push(Cmd::PeekClose);
+                    }
+                    if ui.small_button(lang.t("Öffnen", "Open")).clicked() {
+                        cmds.push(Cmd::PeekOpen);
+                    }
+                });
+            });
+            ui.separator();
+            match &p.lines {
+                None => {
+                    ui.spinner();
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(format!("{} {e}", lang.t("Nicht lesbar:", "Cannot read:"))).small().color(style::dim(ui)));
+                }
+                Some(Ok((first, lines))) => {
+                    for (i, l) in lines.iter().enumerate() {
+                        let text = RichText::new(format!("{:>5}  {l}", first + i + 1)).monospace().small();
+                        if Some(i) == mark {
+                            ui.label(text.background_color(style::ui().selection_bg.gamma_multiply(0.6)));
+                        } else {
+                            ui.label(text);
+                        }
+                    }
+                }
+            }
+        });
+    });
+}

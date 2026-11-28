@@ -330,6 +330,8 @@ pub(super) struct TextOut {
     pub caret: Option<Pos2>,
     /// Hinweis für die Statuszeile (z. B. „Nur die ersten 10 000 Cursor.“, #394).
     pub hint: Option<String>,
+    /// Strg+Klick in den Text (#397: Gehe zu Definition; der Cursor steht schon an der Stelle).
+    pub ctrl_click: bool,
 }
 
 /// Eine sichtbare Bildschirmzeile.
@@ -448,6 +450,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         if full {
             out.hint = Some(cx.lang.t("Nur die ersten 10 000 Cursor.", "Only the first 10 000 cursors.").to_string());
         }
+        // Strg+Klick in den Text (#397): Gehe zu Definition (der Klick hat den Cursor schon gesetzt).
+        let (pressed, mods, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.interact_pos()));
+        out.ctrl_click = pressed && mods.ctrl && !mods.shift && !mods.alt && resp.hovered() && pos.is_some_and(|p| geo.text.contains(p));
     }
     let rows = if edited { visible_rows(doc, view, &geo) } else { rows };
     // Syntaxfarben der sichtbaren Zeilen (gemeinsam für alle Ansichten des Dokuments).

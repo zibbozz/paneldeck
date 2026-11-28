@@ -31,6 +31,7 @@ mod marks;
 mod panes;
 mod persist;
 pub(crate) mod smart;
+mod smart_nav;
 mod smart_ui;
 mod text;
 mod tree;

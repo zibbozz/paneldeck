@@ -112,6 +112,8 @@ pub(crate) struct SmartUi {
     ticket: u64,
     /// Zwischenspeicher des Protokolls im Fenster „Language Server“: (Server, Stand, Text).
     pub(super) log_cache: Option<(lsp::Key, u64, String)>,
+    /// Navigation (#397): Verlauf, Vorschau, Verweisliste.
+    pub nav: super::smart_nav::Nav,
     /// Ersatz für die Server-Suche (Tests).
     #[cfg(test)]
     pub test_resolve: Option<servers::Launch>,
@@ -377,6 +379,9 @@ impl EditorUi {
             }
         }
         for r in replies {
+            if self.nav_reply(&r) {
+                continue;
+            }
             match r {
                 client::Reply::Completions { ticket, items, incomplete } => {
                     if let Some(p) = self.smart.popup.as_mut()
@@ -397,6 +402,7 @@ impl EditorUi {
                 client::Reply::Feature { .. } => {}
             }
         }
+        busy |= self.nav_tick();
         // Von selbst fragen, wenn die Pause um ist
         if let Some((doc, g, due)) = self.smart.auto {
             if now >= due {
@@ -454,7 +460,7 @@ impl EditorUi {
     }
 
     /// Cursor (Zeile, Spalte in der Kodierung des Servers) und Adresse eines Dokuments der Gruppe `g`.
-    fn smart_pos(&mut self, doc: u64, g: u64) -> Option<(lsp::Key, String, proto::Pos, usize)> {
+    pub(super) fn smart_pos(&mut self, doc: u64, g: u64) -> Option<(lsp::Key, String, proto::Pos, usize)> {
         let d = self.smart.docs.get(&doc)?;
         let (key, uri, enc) = (d.key.clone(), d.uri.clone(), d.encoding);
         let idx = self.panes.groups.get(&g)?.active;
@@ -467,6 +473,17 @@ impl EditorUi {
         let line = docm.line_string(lc.line);
         let line = line.trim_end_matches(['\n', '\r']);
         Some((key, uri, proto::Pos { line: lc.line as u32, character: enc.column_of(line, lc.col) }, head))
+    }
+
+    /// Neues Ticket für eine Anfrage (Vervollständigen und #397 teilen die Zählung).
+    pub(super) fn smart_ticket(&mut self) -> u64 {
+        self.smart.ticket += 1;
+        self.smart.ticket
+    }
+
+    /// Kodierung der Spalten des Servers eines Dokuments im Smart-Modus.
+    pub(super) fn smart_doc_encoding(&self, doc: u64) -> Option<proto::Encoding> {
+        self.smart.docs.get(&doc).map(|d| d.encoding)
     }
 
     /// Vervollständigung anfragen (Strg+Leertaste bzw. nach Auslösezeichen/Pause). `trigger` = Auslösezeichen.

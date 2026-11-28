@@ -70,6 +70,18 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_problems", "Ctrl+Shift+M"),
     ("ed_next_problem", "F8"),
     ("ed_prev_problem", "Shift+F8"),
+    // Smart-Modus, Navigation (#397): Gehe zu Definition, Vorschau, Verweise, zurück/vor – je mit leerer zweiter
+    // Belegung (Strg+Klick und die Maus-Seitentasten sind fest).
+    ("ed_goto_definition", "F12"),
+    ("ed_goto_definition_alt", ""),
+    ("ed_peek", "Alt+F12"),
+    ("ed_peek_alt", ""),
+    ("ed_references", "Shift+F12"),
+    ("ed_references_alt", ""),
+    ("ed_back", "Alt+Left"),
+    ("ed_back_alt", ""),
+    ("ed_forward", "Alt+Right"),
+    ("ed_forward_alt", ""),
 ];
 
 /// Kürzel, die im Editor eine andere Belegung des Terminal Hub überdecken dürfen (#394: Strg+Umschalt+D markiert im
@@ -137,6 +149,16 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_problems" => ("Editor: Problemliste ein/aus", "Editor: toggle problem list"),
         "ed_next_problem" => ("Editor: nächstes Problem", "Editor: next problem"),
         "ed_prev_problem" => ("Editor: voriges Problem", "Editor: previous problem"),
+        "ed_goto_definition" => ("Editor: Gehe zu Definition (Smart-Modus)", "Editor: go to definition (smart mode)"),
+        "ed_goto_definition_alt" => ("Editor: Gehe zu Definition (zweite Belegung)", "Editor: go to definition (alternative)"),
+        "ed_peek" => ("Editor: Definition als Vorschau (Smart-Modus)", "Editor: peek definition (smart mode)"),
+        "ed_peek_alt" => ("Editor: Definition als Vorschau (zweite Belegung)", "Editor: peek definition (alternative)"),
+        "ed_references" => ("Editor: alle Verweise (Smart-Modus)", "Editor: find all references (smart mode)"),
+        "ed_references_alt" => ("Editor: alle Verweise (zweite Belegung)", "Editor: find all references (alternative)"),
+        "ed_back" => ("Editor: zurück (Navigation)", "Editor: go back (navigation)"),
+        "ed_back_alt" => ("Editor: zurück (zweite Belegung)", "Editor: go back (alternative)"),
+        "ed_forward" => ("Editor: vor (Navigation)", "Editor: go forward (navigation)"),
+        "ed_forward_alt" => ("Editor: vor (zweite Belegung)", "Editor: go forward (alternative)"),
         _ => ("?", "?"),
     };
     if de { d } else { e }

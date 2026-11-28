@@ -128,6 +128,19 @@ pub(super) enum Cmd {
     /// Marke in dieser Zeile im Vergleich öffnen.
     MarkToDiff(u64, usize),
     ClosePopup,
+    // ---- Navigation im Smart-Modus (#397)
+    /// Gehe zu Definition in der Gruppe (`true` = Vorschau im Text).
+    Goto(u64, bool),
+    /// Alle Verweise in der Liste unten.
+    References(u64),
+    /// Zurück (`true`) bzw. vor.
+    NavStep(bool),
+    ToggleReferences,
+    /// Eintrag der Verweisliste öffnen.
+    ReferenceOpen(usize),
+    /// Ziel der Vorschau als Reiter öffnen bzw. die Vorschau schließen.
+    PeekOpen,
+    PeekClose,
 }
 
 impl super::super::App {
@@ -228,11 +241,12 @@ impl super::super::App {
         // Smart-Modus (#367): Popup der Vervollständigung (Pfeile, Tab/Eingabe, Esc), Tab im Snippet, Kürzel.
         let popup = self.ed.smart.popup.as_ref().is_some_and(|p| !p.shown.is_empty() && p.group == g);
         let snippet = self.ed.smart.snippet.as_ref().is_some_and(|s| s.group == g);
-        let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = if text_tab {
-            vec![("ed_complete", self.binding("ed_complete")), ("ed_next_problem", self.binding("ed_next_problem")), ("ed_prev_problem", self.binding("ed_prev_problem"))]
-        } else {
-            Vec::new()
-        };
+        let mut smart_ids: Vec<&str> = vec!["ed_back", "ed_back_alt", "ed_forward", "ed_forward_alt"];
+        if text_tab {
+            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt"]);
+        }
+        let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
+        let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
         let problems_key = self.binding("ed_problems");
         ctx.input_mut(|i| {
             let mut take0 = |m: Modifiers, k: Key| super::super::consume_key_exact(i, m, k, false);
@@ -256,6 +270,15 @@ impl super::super::App {
                 if take0(Modifiers::NONE, Key::Escape) {
                     self.ed.smart.snippet = None;
                 }
+            } else if peek && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::PeekClose);
+            }
+            // Maus-Seitentasten: zurück/vor (#397, fest).
+            if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+                cmds.push(Cmd::NavStep(true));
+            }
+            if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+                cmds.push(Cmd::NavStep(false));
             }
             for (id, b) in &smart_binds {
                 if let Some((m, k)) = b
@@ -264,7 +287,12 @@ impl super::super::App {
                     match *id {
                         "ed_complete" => cmds.push(Cmd::Complete(g)),
                         "ed_next_problem" => cmds.push(Cmd::StepProblem(true)),
-                        _ => cmds.push(Cmd::StepProblem(false)),
+                        "ed_prev_problem" => cmds.push(Cmd::StepProblem(false)),
+                        "ed_goto_definition" | "ed_goto_definition_alt" => cmds.push(Cmd::Goto(g, false)),
+                        "ed_peek" | "ed_peek_alt" => cmds.push(Cmd::Goto(g, true)),
+                        "ed_references" | "ed_references_alt" => cmds.push(Cmd::References(g)),
+                        "ed_back" | "ed_back_alt" => cmds.push(Cmd::NavStep(true)),
+                        _ => cmds.push(Cmd::NavStep(false)),
                     }
                 }
             }
@@ -672,6 +700,28 @@ impl super::super::App {
             }
             Cmd::ClosePopup => {
                 self.ed.mark_popup = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::Goto(g, peek) => {
+                if let Some(h) = self.ed.smart_goto(g, crate::lsp::features::FeatureKind::Definition, peek, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::References(g) => {
+                if let Some(h) = self.ed.smart_references(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::NavStep(back) => {
+                if !self.ed.nav_step(back) {
+                    self.ed.set_hint(if back { lang.t("Kein Ort zurück.", "Nothing to go back to.") } else { lang.t("Kein Ort vor.", "Nothing to go forward to.") }.to_string());
+                }
+            }
+            Cmd::ToggleReferences => self.ed.smart.nav.refs_open = !self.ed.smart.nav.refs_open,
+            Cmd::ReferenceOpen(i) => self.ed.reference_open(i),
+            Cmd::PeekOpen => self.ed.peek_open(),
+            Cmd::PeekClose => {
+                self.ed.smart.nav.peek = None;
                 self.ed.want_focus = true;
             }
             Cmd::FocusGroup(g) => {
@@ -1151,6 +1201,10 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     if ed.smart.problems_open {
         egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(150.0).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
     }
+    // Verweisliste (#397) unten, wie die Problemliste.
+    if ed.smart.nav.refs_open && ed.smart.nav.refs.is_some() {
+        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(160.0).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+    }
     if ed.smart.window_open {
         super::smart_ui::servers_window(ctx, ed, lang);
     }
@@ -1371,6 +1425,16 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         && ed.smart.popup.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)
     {
         super::smart_ui::completion_popup(ui, at, ed, cx.lang, cmds);
+    }
+    // Strg+Klick (#397): Gehe zu Definition an der Stelle des Klicks (der Cursor steht schon dort).
+    if out.ctrl_click {
+        cmds.push(Cmd::Goto(g, false));
+    }
+    // Vorschau einer Definition (Alt+F12) unter der Cursorzeile.
+    if let Some(at) = out.caret
+        && ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)
+    {
+        super::smart_ui::peek_popup(ui, at, body.width().min(760.0), ed, cx.lang, cmds);
     }
     if let Some(h) = out.hint.clone() {
         cmds.push(Cmd::Hint(h));
