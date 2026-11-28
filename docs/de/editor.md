@@ -31,6 +31,17 @@ Der Reiter **Editor** ist ein einfacher Texteditor in Paneldeck, unabhängig von
 - **Signaturhilfe** *(seit 3.4.0)*: nach den Auslösezeichen des Servers (meist `(` und `,`) erscheint über der Zeile die Signatur der aufgerufenen Funktion, der aktuelle Parameter hervorgehoben; sie folgt dem Tippen und schließt, wenn der Cursor die Klammer verlässt. **Strg+Umschalt+Leertaste** öffnet sie immer; das selbsttätige Öffnen lässt sich abschalten.
 - **WSL-Dateien:** Der Server läuft in der Distribution (`wsl.exe -d <Distribution> --cd <Wurzel> --exec <Server>`, ohne Shell dazwischen) und wird im Linux-PATH der Distribution gesucht (Login-Shell, damit `~/.cargo/bin` u. Ä. zählen); für den Server sind die Pfade Linux-Pfade. Wurzel und Server werden im Hintergrund ermittelt. Ein WSL- oder Netzwerkordner gilt nur als genau dieser Ordner. Die Speicher-Spalte im Fenster *Language Server* bleibt bei WSL-Servern leer. Vergleichs-Reiter und unbenannte Tabs haben keinen Smart-Modus.
 
+## KI-Inline-Vervollständigung
+*(Seit 3.4.0, standardmäßig aus.)* Der Editor schlägt Code hinter dem Cursor als gedimmten grauen Text vor, von einem deiner eigenen [LLM-Server](chat.md) – im Text-, Syntax- und Smart-Modus (nicht im Vergleichs-Reiter).
+- **Einschalten** in *Einstellungen → Editor → KI-Vervollständigung*: **ein Server und ein Modell** für alle Dateien (die Server kommen aus *Einstellungen → Modelle → Server & Modelle*). FIM-fähige Modelle sind markiert (Ollama meldet die Fähigkeit `insert`, abzurufen mit **FIM prüfen**; bei OpenAI-kompatiblen Servern verrät es der Name, z. B. `qwen2.5-coder`, `starcoder2`, `deepseek-coder`, `codestral`). Andere Modelle gehen mit einer Warnung. **Testen** schickt eine kleine Lücke an den Server und zeigt, ob Fill-in-the-Middle klappt.
+- **Endpunkt:** *Automatisch* nimmt bei Ollama-Servern `/api/generate` (mit `prompt` und `suffix`) und bei OpenAI-kompatiblen Servern (LM Studio, vLLM, llama.cpp-Server) `/v1/completions` (mit `suffix`); llama.cpp `/infill` ist wählbar. Es gelten dieselben Verbindungsregeln wie für die Chats: nur dieser Rechner und private Netze, TLS-Zertifikate werden geprüft, kein Proxy.
+- **Wann:** nach einer Tipp-Pause von 300 ms (100–2000 ms), nur wenn kein Popup der Vervollständigung offen ist, kein Snippet läuft, nichts markiert ist und es einen Cursor gibt; von selbst nur, wenn im Rest der Zeile höchstens schließende Zeichen wie `)`, `]`, `;` stehen. Die nächste Taste bricht eine laufende Anfrage ab. Das Kürzel *Editor: KI-Vorschlag anfragen* (standardmäßig keins, *Einstellungen → Tastenkürzel*) fragt überall.
+- **Übernehmen:** **Tab** übernimmt den ganzen Vorschlag, **Strg+→** Wort für Wort, **Esc** verwirft ihn; wer tippt, was der Vorschlag sagt, behält den Rest. Jedes Übernehmen ist ein Rückgängig-Schritt.
+- **Was gesendet wird:** nur die aktuelle Datei – etwa 1500 Tokens vor dem Cursor und 500 danach (einstellbar), nie mehr als die Kontextlänge des Modells. Ein Vorschlag hat höchstens 8 Zeilen und 128 Tokens und endet an einer Leerzeile (alles einstellbar).
+- **Ausgeschlossene Dateien** senden nie etwas: standardmäßig `.env`, `.env.*`, `*.pem`, `*.key`, `id_*` und alles, was `.gitignore` ausschließt (auch verschachtelte `.gitignore`, `.git/info/exclude` und die globale Ausschlussdatei); die Liste ist änderbar (Syntax wie .gitignore). Die Statusleiste zeigt dann *KI –*.
+- **Server auf anderen Rechnern:** Vor der ersten Anfrage an einen Server, der nicht auf diesem Rechner läuft, sagt eine Leiste über dem Text, dass der Dateiinhalt an diesen Host geht; **Senden erlauben** bestätigt das einmal je Server (Schema, Host und Port), **KI-Vervollständigung aus** schaltet sie aus. Bestätigte Server stehen in den Einstellungen und lassen sich dort vergessen.
+- **Statusleiste:** Der Chip **KI** zeigt im Tooltip Modell, letzte Antwortzeit, Tokens je Vorschlag und Anfragen heute (*KI …* während einer Anfrage, *KI ⚠* nach einem Fehler); ein Klick öffnet die Einstellungen.
+
 ## Mehrere Cursor
 *(Seit 3.3.0; vorher waren Alt+Klick und Strg+D immer an.)* Wie in Sublime Text – alles ist **standardmäßig aus** und wird unter *Einstellungen → Editor → Allgemein* eingeschaltet:
 - **Mehrere Cursor** (Kürzel und Befehle): **Strg+D** nimmt das nächste Vorkommen der Auswahl dazu (mit leerem Cursor zuerst das Wort dort; reiner Text, nicht nur ganze Wörter), **Strg+Umschalt+D** markiert alle Vorkommen (nur im Editor-Reiter – im Terminal Hub teilt Strg+Umschalt+D weiter rechts), **Strg+U** nimmt die letzte Änderung der Cursor oder Auswahl zurück, ohne den Text zu ändern. Alle drei stehen im Menü *Auswahl* und in der Befehls-Palette und lassen sich unter *Einstellungen → Tastenkürzel* ändern oder entfernen.
@@ -216,6 +227,7 @@ Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien
 | Darstellung im Vergleich | Automatisch | nebeneinander, unter ~700 px untereinander |
 | Kontextzeilen | 3 | unveränderte Zeilen um jede Änderung im Vergleich |
 | Leerraum ignorieren | aus | Vorgabe für neue Vergleiche |
+| KI-Vervollständigung | aus | siehe [KI-Inline-Vervollständigung](#ki-inline-vervollständigung) (Seite *Editor → KI-Vervollständigung*) |
 | **Agenten** | alle aus | siehe [Agenten](#agenten) |
 
 Gespeichert in `settings.json` als `editor` ([Datenformat](data-and-backups.md#neue-felder-in-300), [neu in 3.1.0](data-and-backups.md#neue-felder-in-310), [neu in 3.2.0](data-and-backups.md#neue-felder-in-320); für Vergleich und Änderungsmarken: `change_markers`, `marker_base`, `diff_context`, `diff_ignore_whitespace`, `diff_layout`; seit 3.3.0 `multi_cursor`, `multi_cursor_alt_click`, `multi_cursor_middle`, `agent_selections`).
@@ -235,4 +247,4 @@ Agenten (Claude Code und andere über die [Agenten-Schnittstelle](agent-interfac
 - Diese Regeln gelten für den Textmodus und den späteren Hex-Modus gleichermaßen.
 
 ## Noch nicht
-Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) und KI-Vervollständigung kommen mit 3.3.0, das Sprachpaket mit 3.4.0, Ausführen von Dateien und Projekten mit 3.5.0, ein Hex-Modus mit 3.6.0.
+Sprachserver (Modus *Smart*) kamen mit 3.3.0 und die KI-Vervollständigung mit 3.4.0; noch offen: das Sprachpaket mit 3.4.0, Ausführen von Dateien und Projekten mit 3.5.0, ein Hex-Modus mit 3.6.0.

@@ -36,6 +36,7 @@ The tab lists your servers with their models.
 - **+ Add server:** type (*Ollama* or *OpenAI-compatible*), name, address, optional **API key** and **Timeout** (waiting time for data, including the first token; 0 = default 300 s). An address outside the [allowed networks](#allowed-addresses-and-security) is shown in red ("Address not allowed") and cannot be saved.
 - **Connect** fetches the model list. Each model shows whether it can use tools (*tools ✓*, *no tools*, or *tools ?* when the server does not say) and its context length. If the server is not running you get "Could not connect to the server … (Ollama: port 11434)".
 - **Edit** / **Remove …** a server. Chats of a removed server stop answering (they show a notice); add the server again to continue them.
+- The same servers serve the editor's [AI inline completion](editor.md#ai-inline-completion) *(since 3.4.0, off by default)*: one server and model chosen in *Settings → Editor → AI completion*.
 
 ### API key
 Some servers (e.g. a vLLM or LM Studio server started with a key) want an API key; it is sent as `Authorization: Bearer <key>`.
@@ -292,6 +293,7 @@ Everything else is rejected, for example **public addresses** (`8.8.8.8`, `2001:
 - Requests go only to the servers you set up – nothing leaves your computer or private network, and Paneldeck sends no telemetry.
 - The model receives what is in the chat: your messages (with their images, if the model can read images), the system prompt, the project name and folder, and the results of the tools it calls (e.g. terminal content, screenshots). With a server on another computer, this data travels through your network to that computer.
 - Histories and their images stay in the data folder (`chats/`) until you close the chat.
+- [AI inline completion](editor.md#ai-inline-completion) in the editor (off by default) sends an excerpt of the current file to the chosen server; excluded files (`.env`, keys, what `.gitignore` excludes) never, and a server on another computer only after a one-time confirmation.
 
 ## Limits
 - **Timeouts:** 10 s to connect, 30 s to send a request, **300 s** waiting for data by default – also for the first token, which can take minutes on a CPU. The waiting time can be set per server (*Timeout*, 5–3600 s).
