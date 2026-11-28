@@ -624,6 +624,12 @@ impl App {
             }
             let pid = self.active_project;
             let shown: Vec<u64> = self.procs.defs.iter().filter(|d| d.project == 0 || d.project == pid || self.procs.status(d.id).active()).map(|d| d.id).collect();
+            // llama.cpp-Server, die Paneldeck selbst gestartet hat (#404), stehen mit in der Liste.
+            let llama = !crate::llm::llamacpp::manager::manager().snapshot().is_empty();
+            if shown.is_empty() && llama {
+                self.llama_proc_rows(ui);
+                return;
+            }
             if shown.is_empty() {
                 ui.label(
                     RichText::new(lang.t(
@@ -667,6 +673,9 @@ impl App {
                     for id in members {
                         self.proc_row(ui, id);
                     }
+                }
+                if llama {
+                    self.llama_proc_rows(ui);
                 }
             });
         });
@@ -730,6 +739,7 @@ impl App {
         if resp.clicked() && !clicked_btn {
             self.procs.view = Some(id);
             self.procs.focus_view = true;
+            self.llama.view = None;
         }
         if resp.double_clicked() && !status.active() {
             self.procs.cmds.push(Cmd::Start(id));
@@ -753,6 +763,7 @@ impl App {
             }
             if ui.button(lang.t("Ausgabe zeigen", "Show output")).clicked() {
                 self.procs.view = Some(id);
+                self.llama.view = None;
                 ui.close();
             }
             ui.separator();

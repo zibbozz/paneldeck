@@ -66,6 +66,8 @@ mod palette_ui;
 mod osc52;
 mod link_ask;
 mod list_edit;
+mod llama_settings_ui;
+mod llama_ui;
 mod opts_tabs;
 mod vt_notify;
 mod panels;
@@ -514,6 +516,8 @@ enum Action {
     ChatCompact(u64),
     /// Bild in den Chat (#357): Strg+V oder Büroklammer.
     ChatImage(u64, chat_images_ui::ImageReq),
+    /// Knopf im Hinweis zu llama.cpp (#404).
+    ChatLlama(u64, chat_ui::LlamaAct),
     /// Tutorial (#143): Tour starten, fortsetzen, „Was ist neu“, Hinweis ausblenden.
     Tutorial(tutorial::Cmd),
     /// Umgebungsvariablen (#384): kopieren, einfügen, als .env kopieren, gesperrte entsperren und starten, bearbeiten.
@@ -1045,6 +1049,8 @@ pub struct App {
     chat_backend: std::sync::Arc<dyn ChatBackend>,
     /// Modelllisten der LLM-Server im Hintergrund abrufen („Verbinden“).
     llm_conn: models_ui::Connector,
+    /// llama.cpp (#404): Vorladen, Hinweise, Ausgabe im Hauptbereich.
+    llama: llama_ui::LlamaUi,
     /// Zustand der Seiten von Einstellungen → Modelle. Bewusst für alle Fenster gemeinsam (nicht in `view_fields!`): Er
     /// bearbeitet die globalen Einstellungen, und `dirty_since` steuert das verzögerte Speichern im Hauptdurchgang
     /// (`models_save_tick`) – je Fenster getauscht, bliebe eine Änderung in einem gerade nicht gezeichneten Fenster
@@ -1413,6 +1419,7 @@ impl App {
             updater: update::Updater::new(!crate::cli::get().no_update_check),
             chat_backend: std::sync::Arc::new(chatmod::LlmBackend::new()),
             llm_conn: Default::default(),
+            llama: Default::default(),
             models_ui: Default::default(),
             #[cfg(unix)]
             master_pw: Default::default(),
@@ -3113,7 +3120,7 @@ impl App {
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
                 // Ausgabe eines Prozesses der Prozessliste (#243) statt der Sitzungen.
-                if self.proc_pane(ui, rect, &theme, &font) {
+                if self.llama_pane(ui, rect, &theme, &font) || self.proc_pane(ui, rect, &theme, &font) {
                     return;
                 }
                 let Some(mut layout) = self.layout.take() else {
@@ -4681,6 +4688,7 @@ impl App {
             Action::ChatSend(id) | Action::ChatStop(id) | Action::ChatRegenerate(id) | Action::ChatEdit(id) | Action::ChatDecide(id, ..) | Action::ChatContinue(id) | Action::ChatRevoke(id, _) | Action::ChatLevel(id, _) | Action::ChatCompact(id) => self.chat_action(ctx, id, &a),
             Action::ChatPlan(id, act) => self.chat_plan_action(ctx, id, &act),
             Action::ChatImage(id, req) => self.chat_image(ctx, id, req),
+            Action::ChatLlama(id, act) => self.llama_chat_act(ctx, id, act),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
         }
     }
@@ -4752,6 +4760,7 @@ impl eframe::App for App {
         self.poll_mcp(ctx);
         self.editor_tick(ctx);
         self.poll_procs(ctx);
+        self.poll_llama(ctx);
         self.poll_save_actions(ctx);
         // Ordnerfelder ohne eigene Shell (Arbeitsordner der Planung) folgen der Standard-Shell (#392).
         folder_picker::set_default_target(folder_picker::Target::for_shell(self.shell_by_id(&self.effective_shell_id(None, self.active_project)).as_ref(), false));
@@ -4881,6 +4890,9 @@ impl eframe::App for App {
         self.ed.save(&self.dir);
         // Hilfsdateien der zsh/fish-Integration (#57) entfernen.
         crate::shellinit::remove_files(&self.dir);
+        // llama.cpp (#404): verwaltete Server enden mit Paneldeck (das Job Object beendet sie auch nach einem Absturz).
+        crate::llm::llamacpp::manager::manager().stop_all();
+        crate::llm::llamacpp::manager::manager().wait_all_stopped(std::time::Duration::from_secs(3));
     }
 }
 
@@ -5343,6 +5355,11 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         if let Some(req) = o.image {
             cx.actions.push(Action::ChatImage(id, req));
         }
+        if let Some(act) = o.llama {
+            cx.actions.push(Action::ChatLlama(id, act));
+        }
+        // llama.cpp (#404): sichtbare Chats laden ihr Modell vor.
+        llama_ui::mark_shown(ui.ctx(), id);
         if !cx.detached {
             edge_buttons(ui, id, body, cx, false);
         }
