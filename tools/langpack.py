@@ -66,15 +66,36 @@ def save(conf):
 
 def get(url, accept=None):
     allowed = ("https://api.github.com/", "https://github.com/", "https://objects.githubusercontent.com/", "https://release-assets.githubusercontent.com/",
-               "https://nodejs.org/", "https://windows.php.net/", "https://downloads.php.net/", REGISTRY + "/", "https://download.eclipse.org/")
+               "https://raw.githubusercontent.com/", "https://nodejs.org/", "https://windows.php.net/", "https://downloads.php.net/", REGISTRY + "/", "https://download.eclipse.org/")
     if not url.startswith(allowed):
         sys.exit(f"Quelle nicht erlaubt (nur offizielle Upstream-Quellen): {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": UA, **({"Accept": accept} if accept else {})})
+    headers = {"User-Agent": UA, **({"Accept": accept} if accept else {})}
+    if url.startswith("https://api.github.com/") and gh_token():
+        headers["Authorization"] = "Bearer " + gh_token()
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=120) as r:
         final = r.geturl()
         if not final.startswith(allowed):
             sys.exit(f"Weiterleitung auf eine nicht erlaubte Quelle: {final}")
         return r.read()
+
+
+_TOKEN = None
+
+
+def gh_token():
+    """Token von `gh` (falls angemeldet) gegen die Ratengrenze der GitHub-API; wird nie gespeichert oder ausgegeben."""
+    global _TOKEN
+    if _TOKEN is None:
+        _TOKEN = os.environ.get("GITHUB_TOKEN", "")
+        if not _TOKEN:
+            for gh in ("gh", r"C:\Program Files\GitHub CLI\gh.exe"):
+                try:
+                    _TOKEN = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=20).stdout.strip()
+                    break
+                except Exception:
+                    continue
+    return _TOKEN
 
 
 def get_json(url):
@@ -198,7 +219,54 @@ def fetch_one(t, conf):
         t["sha256"] = h
         print(f"{t['name']}: sha256 eingetragen {h}")
     t["verified"] = ", ".join(checked) if checked else "pinned sha256 only (no upstream checksum)"
+    fetch_license(t)
     print(f"{t['name']} {t['version']}: ok ({t['verified']}), {len(data) // 1024} KB")
+
+
+def license_dir(t):
+    return cache_dir() / t["name"] / t["version"] / "licenses"
+
+
+def fetch_license(t):
+    """Lizenztext aus dem Repository des Projekts zum Stand des Releases (für Archive ohne LICENSE), einmal je Version."""
+    if t["source"]["type"] == "github":
+        repo = t["source"]["repo"]
+    elif t["source"]["type"] == "npm" and t.get("source_url", "").startswith("https://github.com/"):
+        repo = t["source_url"][len("https://github.com/"):].strip("/")
+    else:
+        return
+    d = license_dir(t)
+    # weitere Lizenzdateien (z. B. LICENSE-MIT neben LICENSE-APACHE) direkt aus dem Repository zum Tag
+    for extra in t["source"].get("extra_licenses", []):
+        if (d / extra).is_file():
+            continue
+        for tag in (t["version"], "v" + t["version"]):
+            try:
+                data = get(f"https://raw.githubusercontent.com/{repo}/{tag}/{extra}")
+            except Exception:
+                continue
+            d.mkdir(parents=True, exist_ok=True)
+            (d / extra).write_bytes(data)
+            print(f"{t['name']}: Lizenz {extra}")
+            break
+    if any(f.name != "x" for f in d.iterdir()) if d.is_dir() else False:
+        return
+    info = None
+    pkg = t["source"].get("package", "")
+    for ref in (t["version"], "v" + t["version"], f"{pkg}@{t['version']}", None):
+        try:
+            info = get_json(f"https://api.github.com/repos/{repo}/license" + (f"?ref={ref}" if ref else ""))
+            if ref is None:
+                print(f"{t['name']}: Lizenz vom Standard-Branch (kein Tag zur Version gefunden)")
+            break
+        except Exception:
+            info = None
+    if not info:
+        print(f"{t['name']}: keine Lizenzdatei im Repository gefunden")
+        return
+    d.mkdir(parents=True, exist_ok=True)
+    (d / info["name"]).write_bytes(get(info["download_url"]))
+    print(f"{t['name']}: Lizenz {info['name']} ({info.get('license', {}).get('spdx_id', '?')})")
 
 
 def npm_install(t, conf, dest):
@@ -235,7 +303,7 @@ def extracted(t):
         with tarfile.open(p) as z:
             z.extractall(tmp, filter="data")
     else:
-        shutil.copy2(p, tmp / p.name)
+        shutil.copy2(p, tmp / pathlib.Path(t["command"]).name)  # einzelne Datei: Name wie in command (shfmt_v…_windows_amd64.exe → shfmt.exe)
     # ein einzelner oberster Ordner wird weggelassen (node-v24…/, lua-language-server/…)
     kids = list(tmp.iterdir())
     if len(kids) == 1 and kids[0].is_dir() and not t["source"]["type"] == "npm":
@@ -296,6 +364,10 @@ def build(out, version, ls_exe, only=None):
             for f in pkg.iterdir():
                 if f.is_file() and LICENSE_NAMES.match(f.name):
                     shutil.copy2(f, d / f.name)
+        # Lizenz aus dem Repository, wenn das Archiv keine an der Wurzel hat
+        if not any(LICENSE_NAMES.match(f.name) for f in d.iterdir() if f.is_file()) and t.get("version") and license_dir(t).is_dir():
+            for f in license_dir(t).iterdir():
+                shutil.copy2(f, d / f.name)
         if not any(LICENSE_NAMES.match(f.name) for f in d.iterdir() if f.is_file()):
             sys.exit(f"{t['name']}: keine LICENSE/NOTICE im Werkzeug-Ordner")
         if t["license_group"] in ("gpl", "epl"):

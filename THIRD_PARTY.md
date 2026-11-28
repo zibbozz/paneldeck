@@ -55,5 +55,47 @@ Die Lizenztexte der eingebetteten Schriften liegen unter `assets/fonts/`.
 
 Version und SHA-256 stehen in `tools/fetch-conpty.ps1`; der Lizenztext liegt als `licenses/LICENSE-ConPTY.txt` bei, die Hinweise zu Fremdcode in OpenConsole (NOTICE.md von microsoft/terminal, Tag v1.25.3131.0: u. a. {fmt}, wil, chromium/base/numerics, jsoncpp) als `licenses/NOTICE-ConPTY.md` (Quellen: `tools/license-extra/conpty-MIT.txt`, `conpty-NOTICE.md`); beides steht auch in `THIRD_PARTY_LICENSES.txt`. Quelltext: https://github.com/microsoft/terminal
 
+## Sprachpaket (optional, ab 3.4.0, #368)
+Nur im Voll-Installer (Komponente „Sprachpaket“) und im ZIP mit Sprachpaket, im Ordner `langpack\` neben `paneldeck.exe`. Jedes Werkzeug ist ein eigenes, unverändertes Programm in `langpack\tools\<name>\` mit seiner LICENSE/NOTICE; GPL-Programme werden nur als getrennte Programme mitgeliefert (nie in `paneldeck.exe` gelinkt), mit Lizenztext und Link zum Quelltext (`SOURCE.txt`), EPL-2.0 ebenso mit Hinweis und Quelle. Alle Lizenztexte stehen gesammelt in `langpack\LICENSES.txt` (erzeugt von `tools/langpack.py licenses`, geprüft in `release.sh`). Versionen, Download-Adressen und SHA-256 stehen in `tools/langpack.json`. jdtls und kotlin-language-server brauchen ein installiertes JDK (nicht im Paket).
+
+| Werkzeug | Art (Sprachen) | Lizenz | Quelle |
+|---|---|---|---|
+| paneldeck-ls | server (batch, ini, makefile, innosetup, vb, autoit, pascal) | MIT | https://github.com/zibbozz/paneldeck |
+| node | runtime (—) | MIT AND others (Node.js license) | https://nodejs.org |
+| php | runtime (—) | PHP-3.01 | https://windows.php.net |
+| rust-analyzer | server (rust) | MIT OR Apache-2.0 | https://github.com/rust-lang/rust-analyzer |
+| ruff | linter (python) | MIT | https://github.com/astral-sh/ruff |
+| basedpyright | server (python) | MIT | https://github.com/DetachHead/basedpyright |
+| tsgo | server (typescript, javascript, tsx) | Apache-2.0 | https://github.com/microsoft/typescript-go |
+| vscode-html-language-server | server (html) | MIT | https://github.com/hrsh7th/vscode-langservers-extracted |
+| vscode-css-language-server | server (css, scss, less) | MIT | https://github.com/hrsh7th/vscode-langservers-extracted |
+| vscode-json-language-server | server (json) | MIT | https://github.com/hrsh7th/vscode-langservers-extracted |
+| yaml-language-server | server (yaml) | MIT | https://github.com/redhat-developer/yaml-language-server |
+| bash-language-server | server (shell) | MIT | https://github.com/bash-lsp/bash-language-server |
+| shellcheck | linter (shell) | GPL-3.0-only | https://github.com/koalaman/shellcheck |
+| shfmt | formatter (shell) | BSD-3-Clause | https://github.com/mvdan/sh |
+| lua-language-server | server (lua) | MIT | https://github.com/LuaLS/lua-language-server |
+| taplo | server (toml) | MIT | https://github.com/tamasfe/taplo |
+| texlab | server (latex, bibtex, tex) | GPL-3.0-only | https://github.com/latex-lsp/texlab |
+| neocmakelsp | server (cmake) | MIT | https://github.com/neocmakelsp/neocmakelsp |
+| marksman | server (markdown) | MIT | https://github.com/artempyanykh/marksman |
+| docker-langserver | server (dockerfile) | MIT | https://github.com/rcjsuen/dockerfile-language-server |
+| clangd | server (c, cpp) | Apache-2.0 WITH LLVM-exception | https://github.com/clangd/clangd |
+| lemminx | server (xml) | EPL-2.0 | https://github.com/eclipse/lemminx |
+| phpactor | server (php) | MIT | https://github.com/phpactor/phpactor |
+| jdtls | server (java) | EPL-2.0 | https://github.com/eclipse-jdtls/eclipse.jdt.ls |
+| kotlin-language-server | server (kotlin) | MIT | https://github.com/fwcd/kotlin-language-server |
+| prettier | formatter (javascript, typescript, tsx, json, css, scss, less, html, markdown, yaml) | MIT | https://github.com/prettier/prettier |
+| biome | formatter (javascript, typescript, tsx, json, css) | MIT OR Apache-2.0 | https://github.com/biomejs/biome |
+| phpstan | linter (php) | MIT | https://github.com/phpstan/phpstan |
+| phpcs | linter (php) | BSD-3-Clause | https://github.com/PHPCSStandards/PHP_CodeSniffer |
+| php-cs-fixer | formatter (php) | MIT | https://github.com/PHP-CS-Fixer/PHP-CS-Fixer |
+| mago | linter (php) | MIT OR Apache-2.0 | https://github.com/carthage-software/mago |
+| sqruff | linter (sql) | Apache-2.0 | https://github.com/quarylabs/sqruff |
+| stylelint | linter (css, scss, less) | MIT | https://github.com/stylelint/stylelint |
+| htmlhint | linter (html) | MIT | https://github.com/htmlhint/HTMLHint |
+| checkmake | linter (makefile) | MIT | https://github.com/mrtazz/checkmake |
+| pasfmt | formatter (pascal) | LGPL-3.0-only | https://github.com/integrated-application-development/pasfmt |
+
 ## Installer
 Das Setup wird mit NSIS erstellt (zlib/libpng-Lizenz).
