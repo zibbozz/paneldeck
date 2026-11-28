@@ -362,7 +362,7 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
     let mut para = String::new();
     let mut shown = 0usize;
     let flush_para = |ui: &mut Ui, para: &mut String| {
-        let t = std::mem::take(para);
+        let t = strip_images(&std::mem::take(para));
         let t = t.trim();
         if t.is_empty() {
             return;
@@ -420,6 +420,37 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
         });
     }
     flush_para(ui, &mut para);
+}
+
+/// Bilder in Markdown (`![alt](ziel)`, z. B. `data:`-Bilder von texlab) werden nie geladen: nur der Alternativtext bleibt.
+pub(super) fn strip_images(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("![") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 2..];
+        match tail.find("](").and_then(|a| tail[a + 2..].find(')').map(|b| (a, a + 2 + b))) {
+            Some((a, end)) => {
+                out.push_str(&tail[..a]);
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push_str("![");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn markdown_images_keep_only_their_alt_text() {
+    assert_eq!(strip_images("a ![sec](data:image/png;base64,iVBOR) b"), "a sec b");
+    assert_eq!(strip_images("![x](y)![z](w)"), "xz");
+    assert_eq!(strip_images("no ![broken"), "no ![broken");
+    assert_eq!(strip_images("plain [link](u)"), "plain [link](u)");
 }
 
 /// Hover-Popup (#397): Diagnosen oben, darunter die Dokumentation des Servers.
