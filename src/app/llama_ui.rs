@@ -134,6 +134,12 @@ impl App {
             self.llama.retain_at = Some(Instant::now());
             let keys: HashSet<(String, String)> = self.settings.llm_servers.iter().filter(|s| s.kind == ServerKind::LlamaCpp).flat_map(|s| s.models.iter().filter(|x| x.llamacpp.is_some()).map(move |x| (s.id.clone(), x.name.clone()))).collect();
             m.retain(|k| keys.contains(&(k.server.clone(), k.model.clone())));
+            // „Entladen nach“ und „Höchstens geladen“ gelten sofort, auch für laufende Server (kein Startargument).
+            for st in m.snapshot() {
+                let Some(s) = self.settings.llm_servers.iter().find(|s| s.id == st.key.server && s.kind == ServerKind::LlamaCpp) else { continue };
+                let Some(o) = s.model_cfg(&st.key.model).llamacpp else { continue };
+                m.set_limits(&st.key, o.idle_minutes, lc::idle_of(s, &o), s.llamacpp.max_loaded());
+            }
         }
         if m.tick() {
             ctx.request_repaint_after(Duration::from_millis(300));

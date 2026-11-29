@@ -325,6 +325,37 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Neuer, noch nicht gestarteter Eintrag.
+    fn new(no: u64, spec: LaunchSpec) -> Entry {
+        Entry {
+            no,
+            spec,
+            phase: Phase::Stopped(StopReason::User),
+            message: None,
+            message_agent: None,
+            exit_code: None,
+            log: Arc::new(Mutex::new(Log::default())),
+            port: None,
+            n_ctx: None,
+            vision: None,
+            build: None,
+            origin: None,
+            variant: String::new(),
+            busy: 0,
+            held: false,
+            restart_spec: None,
+            last_used: Instant::now(),
+            started_at: None,
+            queued_at: Instant::now(),
+            run_no: 0,
+            stop: Arc::new(AtomicBool::new(false)),
+            stop_reason: None,
+            force_cpu: false,
+            ignore_memory: false,
+            by_agent: None,
+        }
+    }
+
     /// Antwortet das Modell gerade (eine Anfrage läuft oder ein Chat ist mitten in einer Runde)? Dann wird es nie
     /// entladen – weder im Leerlauf noch für ein anderes Modell noch von einem Agenten.
     pub fn answering(&self) -> bool {
@@ -436,6 +467,26 @@ impl Manager {
         *self.free_mem.lock().unwrap() = f;
     }
 
+    /// Leerlauf und Höchstzahl geladener Modelle eines Eintrags aus den aktuellen Einstellungen übernehmen – sofort, auch
+    /// bei einem laufenden Server: beides ist kein Startargument von `llama-server`, ein Neustart ist nicht nötig (die App
+    /// ruft das regelmäßig; ohne Änderung passiert nichts). Ein anstehender Neustart bekommt die Werte mit. `own_idle`
+    /// ist der eigene Wert des Modells in Minuten (`LlamaOpts::idle_minutes`), `idle` der wirksame (siehe `spec_for`).
+    pub fn set_limits(&'static self, key: &Key, own_idle: Option<u32>, idle: Option<Duration>, max_loaded: u32) {
+        let mut g = self.lock();
+        let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else { return };
+        let changed = e.spec.idle != idle || e.spec.max_loaded != max_loaded || e.spec.opts.idle_minutes != own_idle;
+        for s in std::iter::once(&mut e.spec).chain(e.restart_spec.as_mut()) {
+            s.idle = idle;
+            s.max_loaded = max_loaded;
+            s.opts.idle_minutes = own_idle;
+        }
+        drop(g);
+        if changed {
+            // Ein kürzerer Leerlauf kann schon abgelaufen sein; eine höhere Grenze lässt Wartende starten.
+            self.tick();
+        }
+    }
+
     /// Modell laden (falls nicht schon unterwegs). Liefert den Zustand danach.
     pub fn request(&'static self, spec: LaunchSpec, why: Why, ignore_memory: bool) -> Phase {
         let mut g = self.lock();
@@ -444,33 +495,7 @@ impl Manager {
             None => {
                 let no = g.next_no;
                 g.next_no += 1;
-                g.entries.push(Entry {
-                    no,
-                    spec: spec.clone(),
-                    phase: Phase::Stopped(StopReason::User),
-                    message: None,
-                    message_agent: None,
-                    exit_code: None,
-                    log: Arc::new(Mutex::new(Log::default())),
-                    port: None,
-                    n_ctx: None,
-                    vision: None,
-                    build: None,
-                    origin: None,
-                    variant: String::new(),
-                    busy: 0,
-                    held: false,
-                    restart_spec: None,
-                    last_used: Instant::now(),
-                    started_at: None,
-                    queued_at: Instant::now(),
-                    run_no: 0,
-                    stop: Arc::new(AtomicBool::new(false)),
-                    stop_reason: None,
-                    force_cpu: false,
-                    ignore_memory: false,
-                    by_agent: None,
-                });
+                g.entries.push(Entry::new(no, spec.clone()));
                 g.entries.len() - 1
             }
         };
@@ -1417,6 +1442,47 @@ pub(crate) mod tests {
         assert_ne!(crash_hint(Some(0xC000_0135u32 as i32 as i64), Lang::En), crash_hint(Some(1), Lang::En));
         assert!(crash_hint(Some(0xC000_0005u32 as i32 as i64), Lang::En).contains("Start with CPU"));
         assert!(crash_hint(Some(0xC000_0005u32 as i32 as i64), Lang::De).contains("Mit CPU starten"));
+    }
+
+    /// Klicktest 3.4.0: „Entladen nach“ von 10 auf 1 min gestellt, während das Modell seit 2 min ohne Anfrage geladen
+    /// war – es blieb geladen (der Leerlauf stand fest in den Startangaben). Jetzt gilt der neue Wert sofort.
+    #[test]
+    fn idle_changes_apply_to_a_running_server() {
+        let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+        let key = Key::new("srv-idle-live", "m");
+        let spec = LaunchSpec { key: key.clone(), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: Some(Duration::from_secs(600)) };
+        let mut e = Entry::new(1, spec.clone());
+        e.phase = Phase::Ready;
+        e.last_used = Instant::now() - Duration::from_secs(120);
+        let mut other = Entry::new(2, LaunchSpec { key: Key::new("srv-idle-live", "busy"), ..spec.clone() });
+        other.phase = Phase::Ready;
+        other.last_used = e.last_used;
+        other.busy = 1;
+        {
+            let mut g = m.lock();
+            g.entries.push(e);
+            g.entries.push(other);
+            g.next_no = 3;
+        }
+        m.tick();
+        assert_eq!(m.status(&key).unwrap().phase, Phase::Ready, "10 min noch nicht um");
+        // Unverändert: nichts passiert
+        m.set_limits(&key, None, Some(Duration::from_secs(600)), 1);
+        assert_eq!(m.status(&key).unwrap().phase, Phase::Ready);
+        // Eigener Wert des Modells 1 min, höhere Grenze: sofort übernommen, das Modell wird entladen
+        m.set_limits(&key, Some(1), Some(Duration::from_secs(60)), 2);
+        let g = m.lock();
+        let e = g.entries.iter().find(|e| e.spec.key == key).unwrap();
+        assert_eq!((e.spec.idle, e.spec.max_loaded, e.spec.opts.idle_minutes), (Some(Duration::from_secs(60)), 2, Some(1)));
+        assert_eq!((e.phase.clone(), e.stop_reason), (Phase::Stopping, Some(StopReason::Idle)));
+        drop(g);
+        // Ein antwortendes Modell wird auch mit kürzerem Leerlauf nie entladen
+        let busy = Key::new("srv-idle-live", "busy");
+        m.set_limits(&busy, None, Some(Duration::from_secs(60)), 1);
+        assert_eq!(m.status(&busy).unwrap().phase, Phase::Ready);
+        // „nie“ (0 min) ebenso
+        m.set_limits(&busy, Some(0), None, 1);
+        assert_eq!(m.status(&busy).unwrap().idle_left, None);
     }
 
     /// Klicktest 3.4.0: „Exit-Code -1073741819“ sagt wenig – Windows-Statuscodes stehen auch hexadezimal da.

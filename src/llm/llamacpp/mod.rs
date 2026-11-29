@@ -38,16 +38,21 @@ pub fn spec_for(server: &LlmServer, model: &str, lang: Lang) -> Result<LaunchSpe
         Some(super::secret::unprotect(&o.api_key).map_err(|e| format!("{} ({})", lang.t("Der API-Schlüssel des llama.cpp-Servers ließ sich nicht entschlüsseln – bitte neu eingeben.", "The API key of the llama.cpp server could not be decrypted – please enter it again."), e.text(lang)))?)
     };
     let sc = &server.llamacpp;
-    let idle = o.idle_minutes.unwrap_or_else(|| sc.idle_minutes());
     Ok(LaunchSpec {
         key: Key::new(&server.id, model),
         program: sc.program.clone(),
         ctx: start_ctx(server, model),
+        idle: idle_of(server, &o),
         opts: o,
         api_key,
         max_loaded: sc.max_loaded(),
-        idle: (idle > 0).then(|| Duration::from_secs(u64::from(idle) * 60)),
     })
+}
+
+/// Wirksamer Leerlauf eines Modells: eigener Wert, sonst der des Servers; 0 = nie (`None`).
+pub fn idle_of(server: &LlmServer, o: &opts::LlamaOpts) -> Option<Duration> {
+    let idle = o.idle_minutes.unwrap_or_else(|| server.llamacpp.idle_minutes());
+    (idle > 0).then(|| Duration::from_secs(u64::from(idle) * 60))
 }
 
 /// Sagt die Fehlermeldung des Servers, dass die Chat-Vorlage des Modells Jinja braucht? llama-server ohne `--jinja`
