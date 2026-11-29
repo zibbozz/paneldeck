@@ -189,14 +189,53 @@ impl App {
 
     /// MCP `format_file` (#381) starten: Regeln prüfen (`tools::plan_format`; die Stufe nach `op` prüft der Hub bzw. die
     /// Werkzeug-Regeln des Chats), dann den Lauf im Hilfsthread. Liefert Lauf, Dokument und Befehl.
-    pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<(crate::editor_svc::format_job::Job, u64, crate::editor::format::Op), (String, String)> {
+    pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<FormatStart, (String, String)> {
         let settings = self.settings.editor.clone();
         // Dokumente in Ordnern gesperrter Projekte gibt es für den Agenten nicht (Review 3.2.0).
         let docs: Vec<DocInfo> = self.editor_list().into_iter().map(doc_info).filter(|d| !doc_hidden(d, hidden)).collect();
         let (d, op) = tools::plan_format(&docs, &settings, args)?;
+        // #397: `format` über den Sprachserver – dieselbe Wahl wie im Editor (Smart-Modus, Server formatiert; JSON/XML
+        // bleiben eingebaut, außer die Sprache steht auf „Server“). Ohne Vorschau, die Antwort kommt später.
+        if op == crate::editor::format::Op::Format {
+            let prefs = self.editor_prefs();
+            if self.ed.format_engine(d.id, &prefs, false) == crate::lsp::formatting::Engine::Server {
+                return Ok(FormatStart::Server(self.ed.agent_format_start(d.id)?, d.id));
+            }
+        }
         let confirmed = args.get("remove_comments").and_then(Value::as_bool) == Some(true);
         let job = self.editor_start_agent_format(ctx, d.id, op, confirmed).map_err(|e| ("internal".to_string(), e))?;
-        Ok((job, d.id, op))
+        Ok(FormatStart::Builtin(job, d.id, op))
+    }
+
+    /// MCP `fix_all` (#397) starten: Regeln prüfen (`tools::plan_fix_all`; die Stufe prüft der Hub bzw. die Werkzeug-Regeln
+    /// des Chats), dann die Anfragen an den Server. Liefert Lauf und Dokument.
+    pub(super) fn mcp_fix_all_start(&mut self, args: &Value, hidden: Vec<String>) -> Result<(u64, u64), (String, String)> {
+        let settings = self.settings.editor.clone();
+        let d = {
+            let host = BridgeHost { app: self, hidden };
+            tools::plan_fix_all(&host, &settings, args)?
+        };
+        Ok((self.ed.agent_fix_all_start(d.id)?, d.id))
+    }
+
+    /// Fertigen Lauf von `format_file` (Server) bzw. `fix_all` anwenden und die Antwort bauen (#397). Der Aufrufer hat
+    /// Stufe und Zugriff erneut geprüft; der Schalter wird hier noch einmal geprüft (er kann inzwischen aus sein).
+    pub(super) fn mcp_smart_finish(&mut self, ctx: &egui::Context, tool: &str, job: u64, doc: u64) -> Result<Value, (String, String)> {
+        if let Err(e) = tools::require_format(&self.settings.editor) {
+            self.ed.agent_cancel(job);
+            return Err(e);
+        }
+        let language = self.ed.agent_language(doc);
+        let r = self.ed.agent_apply(job)?;
+        if r.changed {
+            ctx.request_repaint();
+        }
+        let after = self.editor_list().into_iter().map(doc_info).find(|d| d.id == doc).unwrap_or_default();
+        Ok(if tool == "fix_all" {
+            tools::fix_all_reply(&after, r.source.unwrap_or(tools::FixSource::None), &r.applied, &r.skipped, r.changed)
+        } else {
+            tools::server_format_reply(&after, r.changed, language.as_deref())
+        })
     }
 
     /// Ergebnis von `format_file` anwenden (Herkunft Agent; ein inzwischen geändertes Dokument bleibt unverändert) und
@@ -652,8 +691,8 @@ impl App {
         let lang = cx.lang;
         let top = ui.cursor().min.y;
         note(ui, cx, lang.t(
-            "Lesen geht ab der Stufe „Nur lesen“ (editor_list, editor_read, format_file mit validate). Die Schalter gelten nur bei der Stufe „Steuern“ – für externe Agenten unter Agenten › Zugriff, für Chats die Stufe des Modells. Änderungen eines Agenten bleiben ungespeichert, sind als „vom Agenten“ markiert und lassen sich rückgängig machen.",
-            "Reading works from level “Read only” (editor_list, editor_read, format_file with validate). The switches only apply at level “Control” – for external agents under Agents › Access, for chats the level of the model. Changes by an agent stay unsaved, are marked “by agent” and can be undone.",
+            "Lesen geht ab der Stufe „Nur lesen“ (editor_list, editor_read, format_file mit validate, get_diagnostics). Die Schalter gelten nur bei der Stufe „Steuern“ – für externe Agenten unter Agenten › Zugriff, für Chats die Stufe des Modells. Änderungen eines Agenten bleiben ungespeichert, sind als „vom Agenten“ markiert und lassen sich rückgängig machen.",
+            "Reading works from level “Read only” (editor_list, editor_read, format_file with validate, get_diagnostics). The switches only apply at level “Control” – for external agents under Agents › Access, for chats the level of the model. Changes by an agent stay unsaved, are marked “by agent” and can be undone.",
         ));
         if self.settings.mcp_level != crate::mcp::McpLevel::Control && cx.plain() {
             ui.horizontal_wrapped(|ui| {
@@ -875,6 +914,13 @@ impl App {
     }
 }
 
+/// Wie MCP `format_file` läuft (#397): eingebaut im Hilfsthread oder über den Sprachserver (Lauf in `smart_agent`).
+pub(super) enum FormatStart {
+    Builtin(crate::editor_svc::format_job::Job, u64, crate::editor::format::Op),
+    /// Lauf, Dokument.
+    Server(u64, u64),
+}
+
 /// Die App als `EditorHost` für die MCP-Werkzeuge (nur im Hauptdurchlauf).
 struct BridgeHost<'a> {
     app: &'a mut App,
@@ -940,6 +986,10 @@ impl EditorHost for BridgeHost<'_> {
 
     fn selections(&mut self, doc: u64) -> Option<Vec<((usize, usize), (usize, usize))>> {
         self.app.editor_selections(doc)
+    }
+
+    fn diagnostics(&mut self, doc: u64) -> crate::editor_svc::tools::SmartDiags {
+        self.app.ed.agent_diagnostics(doc)
     }
 
     fn base_text(&mut self, doc: u64, base: &str) -> Result<Option<String>, String> {
