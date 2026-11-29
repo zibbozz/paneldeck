@@ -27,7 +27,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - macOS: Aus Finder, Dock oder bei der Anmeldung gestartet, findet Paneldeck jetzt die Programme aus dem `PATH` deiner Login-Shell (Claude Code in `~/.local/bin`, Homebrew, nvm …) – für die Prüfung auf Claude Code/Ollama im Tutorial, Shells, Sprachserver, die Prozessliste und Aktionen beim Speichern. Bisher galt nur der knappe `PATH` von launchd. Die Login-Shell wird beim Start einmal im Hintergrund gefragt (höchstens 5 s); Terminals waren nicht betroffen (#415).
 - Terminal: Ein Zeichen ohne eigenes Tastenereignis (`*` auf deutschen Tastaturen) ging verloren, wenn am Ende desselben Bilds Alt/Option gedrückt war, z. B. beim schnellen Tippen von `6*7) a@b` auf dem Mac. Verworfen wird jetzt nur noch der Rest eines Kürzels, das Paneldeck selbst verwendet hat (#415).
 
-## [3.4.0] - WIP
+## [3.4.0] - 2026-11-29
 
 ### Added
 
@@ -706,7 +706,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...HEAD
-[3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...HEAD
+[3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/zibbozz/paneldeck/compare/v3.1.0...v3.2.0
