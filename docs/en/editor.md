@@ -283,4 +283,4 @@ Agents (Claude Code and others via the [agent interface](agent-interface.md#edit
 - These rules apply to text mode and to the later hex mode alike.
 
 ## Not yet
-Language servers (*Smart* mode) came with 3.3.0; AI inline completion and the language pack come with 3.5.0, running files and projects with 3.6.0, a hex mode with 3.7.0.
+Language servers (*Smart* mode) came with 3.3.0; AI inline completion and the language pack come with 3.5.0, running files and projects with 3.7.0, a hex mode with 3.8.0.

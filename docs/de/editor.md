@@ -283,4 +283,4 @@ Agenten (Claude Code und andere über die [Agenten-Schnittstelle](agent-interfac
 - Diese Regeln gelten für den Textmodus und den späteren Hex-Modus gleichermaßen.
 
 ## Noch nicht
-Sprachserver (Modus *Smart*) kamen mit 3.3.0; die KI-Vervollständigung und das Sprachpaket kommen mit 3.5.0, Ausführen von Dateien und Projekten mit 3.6.0, ein Hex-Modus mit 3.7.0.
+Sprachserver (Modus *Smart*) kamen mit 3.3.0; die KI-Vervollständigung und das Sprachpaket kommen mit 3.5.0, Ausführen von Dateien und Projekten mit 3.7.0, ein Hex-Modus mit 3.8.0.
