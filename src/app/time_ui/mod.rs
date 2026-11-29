@@ -274,16 +274,21 @@ impl TimeUi {
                 .width_range(300.0..=700.0)
                 .frame(egui::Frame::side_top_panel(&ctx.style()).fill(bg))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().id_salt("time_detail_scroll").show(ui, |ui| {
-                        ui.add_space(8.0);
-                        match self.sub {
-                            Sub::Alarms => self.alarm_detail(ui, env, settings),
-                            Sub::Timers => self.timer_detail(ui, env, settings),
-                            Sub::Stopwatches => self.stopwatch_detail(ui, env, settings),
-                            Sub::Clocks => self.clock_detail(ui, env, settings),
-                            Sub::Birthdays => self.birthday_detail(ui, env),
-                            Sub::Calendar => {}
-                        }
+                    // #411: egui füllt den Rahmen nur so breit wie der Inhalt – ein schmaler Inhalt („Wähle links …“) ließ beim
+                    // Ziehen der Kante rechts einen ungefüllten (im transparenten Fenster durchsichtigen) Streifen. Darum feste
+                    // Fläche (`fixed_body`) und ein Bildlauf, der nicht auf den Inhalt schrumpft.
+                    crate::app::panels::fixed_body(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("time_detail_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                            ui.add_space(8.0);
+                            match self.sub {
+                                Sub::Alarms => self.alarm_detail(ui, env, settings),
+                                Sub::Timers => self.timer_detail(ui, env, settings),
+                                Sub::Stopwatches => self.stopwatch_detail(ui, env, settings),
+                                Sub::Clocks => self.clock_detail(ui, env, settings),
+                                Sub::Birthdays => self.birthday_detail(ui, env),
+                                Sub::Calendar => {}
+                            }
+                        });
                     });
                 });
             egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).fill(bg)).show(ctx, |ui| match self.sub {
