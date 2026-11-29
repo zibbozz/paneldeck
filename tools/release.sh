@@ -243,6 +243,12 @@ for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setu
   [ -f "dist/$f" ] || continue
   printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
 done
+# Inhalts-Hash des Sprachpakets als Kommentarzeile (nur über die Dateien des Pakets, unabhängig von Zeitstempeln im ZIP): damit lädt das
+# Selbst-Update das Full-ZIP nur, wenn sich das Paket geändert hat (app/update/pack.rs). `sha256sum -c` und ältere Paneldeck-Versionen
+# überspringen eine #-Zeile.
+if [ -n "$PACK_DIR" ] && [ -d "$PACK_DIR/tools" ]; then
+  printf '# paneldeck-langpack-content-sha256 %s\n' "$(PYTHONUTF8=1 "$PY" tools/langpack.py content-hash "$PACK_DIR")" >> "$SUMS_DIR/SHA256SUMS.txt"
+fi
 (cd dist && sha256sum -c --quiet "sums-$V/SHA256SUMS.txt") || { echo "SHA256SUMS.txt passt nicht zu den Dateien in dist/"; exit 1; }
 cat "$SUMS_DIR/SHA256SUMS.txt"
 

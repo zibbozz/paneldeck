@@ -77,10 +77,10 @@ enum Msg {
 pub(super) enum PackDl {
     /// Kein Paket installiert bzw. keins im Release: nichts zu tun.
     Skipped,
-    /// Installiertes Paket hat schon diesen SHA-256: nicht geladen.
+    /// Installiertes Paket hat schon diesen Inhalts-Hash: nicht geladen.
     Current,
-    /// Geladen und geprüft (Datei, SHA-256).
-    Ready(PathBuf, [u8; 32]),
+    /// Geladen und geprüft (Datei, erwartete Hashes von ZIP und Inhalt).
+    Ready(PathBuf, pack::Want),
     /// Nicht geladen bzw. verworfen (Text); das alte Paket bleibt.
     Failed(String),
 }
@@ -112,7 +112,7 @@ pub struct Updater {
     /// Heruntergeladene, geprüfte Datei und ihre erwartete SHA-256-Prüfsumme.
     prepared: Option<(PathBuf, [u8; 32])>,
     /// Sprachpaket (#368): geladenes, geprüftes ZIP; Hinweis zum Paket (aktuell, gescheitert); Download läuft gerade.
-    pub(super) prepared_pack: Option<(PathBuf, [u8; 32])>,
+    pub(super) prepared_pack: Option<(PathBuf, pack::Want)>,
     pub(super) pack_note: Option<String>,
     pack_stage: Arc<AtomicBool>,
     /// Programm installiert, Sprachpaket nicht: Meldung mit *Neu starten* (der Neustart wartet auf den Klick).
@@ -562,9 +562,16 @@ fn download(
 
 /// `SHA256SUMS.txt` laden und lesen.
 fn fetch_sums(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<Vec<([u8; 32], String)>, String> {
+    fetch_sums_pack(t, sums, lang, cancel).map(|(list, _)| list)
+}
+
+/// Wie [`fetch_sums`], dazu der Inhalts-Hash des Sprachpakets (Kommentarzeile, `release::parse_pack_hash`).
+#[allow(clippy::type_complexity)]
+fn fetch_sums_pack(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<(Vec<([u8; 32], String)>, Option<[u8; 32]>), String> {
     let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
         .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
-    Ok(release::parse_sums(&String::from_utf8_lossy(&text)))
+    let text = String::from_utf8_lossy(&text);
+    Ok((release::parse_sums(&text), release::parse_pack_hash(&text)))
 }
 
 /// Sprachpaket (#368) nach der Programmdatei in denselben Ordner `dir` laden – nur wenn neben `exe` ein Paket liegt und
@@ -589,11 +596,11 @@ fn download_pack(
     if asset.size > pack::MAX_PACK_ZIP {
         return PackDl::Failed(lang.t("Das Sprachpaket ist größer als erlaubt.", "The language pack is larger than allowed.").into());
     }
-    let list = match fetch_sums(t, sums, lang, cancel) {
+    let (list, content) = match fetch_sums_pack(t, sums, lang, cancel) {
         Ok(l) => l,
         Err(e) => return PackDl::Failed(e),
     };
-    let want = match pack::needed(exe, &asset.name, &list) {
+    let want = match pack::needed(exe, &asset.name, &list, content) {
         pack::Need::NotInstalled => return PackDl::Skipped,
         pack::Need::Current => return PackDl::Current,
         pack::Need::NoChecksum => {
@@ -612,7 +619,7 @@ fn download_pack(
         })
         .map_err(|e| e.text(lang))?;
         f.sync_all().map_err(|e| save_err(&e))?;
-        if h.finish() != want {
+        if h.finish() != want.zip {
             return Err(lang.t("Prüfsumme stimmt nicht – der Download wurde verworfen.", "Checksum mismatch – the download was discarded.").to_string());
         }
         Ok(())
@@ -627,7 +634,7 @@ fn download_pack(
 }
 
 /// Sprachpaket nach dem Programm installieren (#368). `None` = ersetzt; sonst die Meldung (das alte Paket bleibt).
-fn install_pack(exe: &Path, file: &Path, want: &[u8; 32], v: &Version, lang: Lang) -> Option<String> {
+fn install_pack(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang) -> Option<String> {
     match pack::install(exe, file, want, v) {
         Ok(_) => None,
         Err(e) => Some(format!(
@@ -1057,7 +1064,9 @@ mod tests {
         let rel = release::parse_latest(json.as_bytes()).unwrap();
         let sums_asset = rel.asset(release::SUMS_NAME).unwrap().clone();
         let main_asset = rel.asset(&release::zip_name(&v)).unwrap().clone();
-        let sums_for = |p: &[u8]| format!("{}  paneldeck-9.1.0-windows-x64.zip\n{}  {pname}\n", sha256::hex(&sha256::digest(&main)), sha256::hex(&sha256::digest(p)));
+        let content_of = |n: u8| sha256::hex(&pack::tests::content_hash_of(format!(r#"{{"n": {n}}}"#).as_bytes()));
+        // Inhalts-Hash als Kommentarzeile (ältere Leser überspringen sie)
+        let sums_for = |p: &[u8], n: u8| format!("{}  paneldeck-9.1.0-windows-x64.zip\n{}  {pname}\n# {} {}\n", sha256::hex(&sha256::digest(&main)), sha256::hex(&sha256::digest(p)), release::PACK_HASH_KEY, content_of(n));
         let fake = |served_pack: &[u8], sums: String| {
             Fake::default()
                 .with(release::LATEST_URL, Canned::ok(json.clone()))
@@ -1065,7 +1074,7 @@ mod tests {
                 .with(&main_asset.url, Canned::ok(main.clone()))
                 .with(&purl, Canned::ok(served_pack.to_vec()))
         };
-        let t = fake(&packz, sums_for(&packz));
+        let t = fake(&packz, sums_for(&packz, 1));
         let cancel = AtomicBool::new(false);
         // Angebot: nur mit installiertem Paket, nur unter Windows (installiert/portabel)
         let offer_pack = |installed: bool, flavor: Flavor| {
@@ -1100,7 +1109,7 @@ mod tests {
         let mut bad = newer.clone();
         let n = bad.len() / 2;
         bad[n] ^= 1;
-        let t2 = fake(&bad, sums_for(&newer));
+        let t2 = fake(&bad, sums_for(&newer, 2));
         let PackDl::Failed(e) = download_pack(&t2, &exe, &pa, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}) else { panic!() };
         assert!(e.contains("Checksum mismatch"), "{e}");
         assert!(!dir2.join(&pname).exists(), "verworfen");
@@ -1116,7 +1125,7 @@ mod tests {
         big.size = pack::MAX_PACK_ZIP + 1;
         assert!(matches!(download_pack(&t, &exe, &big, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Failed(_)));
         // Installation des Pakets scheitert (falsche Prüfsumme): Meldung, das bisherige Paket bleibt
-        let note = install_pack(&exe, &pf, &[0u8; 32], &v, Lang::En).unwrap();
+        let note = install_pack(&exe, &pf, &pack::Want { zip: [0u8; 32], content: pw.content }, &v, Lang::En).unwrap();
         assert!(note.contains("language pack is not"), "{note}");
         assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
         let _ = std::fs::remove_dir_all(&d);
@@ -1169,7 +1178,7 @@ mod tests {
         u.poll(&mut s);
         assert!(u.phase == Phase::Ready && u.prepared_pack.is_none() && u.error.is_none());
         assert!(u.pack_note.as_deref().is_some_and(|n| n.contains("offline") && n.contains("current one stays")));
-        u.tx.send(Msg::Pack(PackDl::Ready(PathBuf::from("p.zip"), [1; 32]))).unwrap();
+        u.tx.send(Msg::Pack(PackDl::Ready(PathBuf::from("p.zip"), pack::Want { zip: [1; 32], content: [2; 32] }))).unwrap();
         u.poll(&mut s);
         assert!(u.prepared_pack.is_some());
         u.tx.send(Msg::Pack(PackDl::Current)).unwrap();

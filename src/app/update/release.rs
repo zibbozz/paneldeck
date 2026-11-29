@@ -158,6 +158,21 @@ pub fn parse_sums(text: &str) -> Vec<([u8; 32], String)> {
         .collect()
 }
 
+/// Kennung der Kommentarzeile in `SHA256SUMS.txt` mit dem Inhalts-Hash des Sprachpakets (`# <Kennung> <hex>`). Eine
+/// `#`-Zeile überspringen `sha256sum -c` und `parse_sums` (ältere Paneldeck-Versionen); sie ist keine Datei.
+pub const PACK_HASH_KEY: &str = "paneldeck-langpack-content-sha256";
+
+/// Inhalts-Hash des Sprachpakets aus `SHA256SUMS.txt`; `None`, wenn die Zeile fehlt, kaputt oder widersprüchlich doppelt ist.
+pub fn parse_pack_hash(text: &str) -> Option<[u8; 32]> {
+    let mut found = text.trim_start_matches('\u{feff}').lines().filter_map(|l| {
+        let rest = l.trim_end_matches('\r').strip_prefix('#')?.trim();
+        let hex = rest.strip_prefix(PACK_HASH_KEY)?.trim();
+        super::sha256::parse_hex(hex)
+    });
+    let first = found.next()?;
+    found.all(|h| h == first).then_some(first)
+}
+
 /// Erwartete Prüfsumme einer Datei; `None`, wenn sie fehlt oder widersprüchlich doppelt vorkommt.
 pub fn expected_hash(sums: &[([u8; 32], String)], name: &str) -> Option<[u8; 32]> {
     let mut found = sums.iter().filter(|(_, n)| n == name).map(|(h, _)| *h);
