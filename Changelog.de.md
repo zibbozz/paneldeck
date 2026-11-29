@@ -35,6 +35,10 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Editor: die **Aktionen beim Speichern** sind jetzt **standardmäßig aus** (*Einstellungen → Editor → Aktionen beim Speichern → Aktionen beim Speichern ausführen*), solange es noch keine `save-actions.json` gibt; eine vorhandene Datei behält ihren Schalter, und eine Datei einer älteren Version ohne ihn läuft weiter wie bisher. Solange der Schalter aus ist und es Regeln gibt, zeigen die Einstellungsseite und der Regel-Dialog (auch nach *Format → Beim Speichern formatieren …*) einen Hinweis mit **Einschalten** – von selbst schaltet Paneldeck ihn nie ein.
 - Doku: der Standard-Port des llama.cpp-Servers in der Chat-Anleitung ist jetzt **9931** (dort stand 8080) (#404).
 
+### Fixed
+
+- Reiter „Zeit“: Zieht man die Kante des rechten Detailbereichs breiter oder schmaler, bleibt am Fensterrand kein durchsichtiger Streifen mehr – der Hintergrund des Bereichs füllt jetzt immer die ganze Fläche, in jedem Unterreiter (#411).
+
 ### Security
 
 - llama.cpp: `llama-server` läuft immer mit `--cors-origins localhost` und `--no-cors-credentials`, damit keine Webseite im Browser das Modell benutzen oder `/props` lesen kann (llama.cpp erlaubt sonst jede Herkunft); Programme auf diesem Rechner betrifft das nicht, und es wird kein verborgener API-Schlüssel gesetzt (#404).

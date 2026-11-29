@@ -457,3 +457,53 @@ fn a_thousand_entries_per_type_stay_smooth() {
     eprintln!("Takt mit 1000 Einträgen je Art: {best:?} (Zeitzone erfragen: {tz_query:?})");
     assert!(best < limit, "{best:?}");
 }
+
+/// #411: Das rechte Detail-Panel füllt seine ganze Fläche mit dem Hintergrund – auch wenn der Inhalt schmal ist („Wähle links …“);
+/// sonst bleibt rechts ein ungefüllter, im transparenten Fenster durchsichtiger Streifen.
+#[test]
+fn detail_panel_background_fills_the_whole_right_side_in_every_sub_tab() {
+    fn rects(s: &egui::Shape, fill: egui::Color32, acc: &mut Vec<Rect>) {
+        match s {
+            egui::Shape::Rect(r) if r.fill == fill => acc.push(r.rect),
+            egui::Shape::Vec(v) => v.iter().for_each(|x| rects(x, fill, acc)),
+            _ => {}
+        }
+    }
+    let fill = egui::Color32::from_rgb(11, 22, 33);
+    both(|h| {
+        h.ui.bg = Some(fill);
+        for s in [Sub::Alarms, Sub::Timers, Sub::Stopwatches, Sub::Clocks, Sub::Birthdays] {
+            h.sub(s);
+            h.frames(2);
+            // Trennlinie des Panels (Standardbreite 400 bei 1400 Fensterbreite) nach links und rechts ziehen
+            // (die Breite bleibt über die Unterreiter erhalten: Start an der aktuellen Kante)
+            let mut edge = {
+                let mut acc = Vec::new();
+                h.last.as_ref().unwrap().shapes.iter().for_each(|c| rects(&c.shape, fill, &mut acc));
+                acc.iter().filter(|r| r.right() >= 1399.0 && r.height() > 400.0).map(|r| r.left()).fold(f32::MAX, f32::min)
+            };
+            for target in [1000.0_f32, 700.0, 1150.0, 1399.0, 100.0] {
+                let ev = |e| Event::PointerMoved(e);
+                h.frame(vec![ev(Pos2::new(edge, 500.0))]);
+                h.frame(vec![Event::PointerButton { pos: Pos2::new(edge, 500.0), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+                h.frame(vec![ev(Pos2::new(target, 500.0))]);
+                h.frame(vec![Event::PointerButton { pos: Pos2::new(target, 500.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+                h.frames(2);
+                let mut acc = Vec::new();
+                h.last.as_ref().unwrap().shapes.iter().for_each(|c| rects(&c.shape, fill, &mut acc));
+                let panel_left = acc.iter().filter(|r| r.right() >= 1399.0 && r.height() > 400.0).map(|r| r.left()).fold(f32::MAX, f32::min);
+                // alles ab der Trennlinie bis zum Fensterrand, von oben (unter der Leiste) bis unten lückenlos
+                for x in (0..1400).step_by(25).chain([1399]) {
+                    for y in [200.0, 500.0, 899.0] {
+                        let p = Pos2::new(x as f32 + 0.5, y);
+                        assert!(acc.iter().any(|r| r.contains(p)), "{s:?} ({:?}) nach Ziehen auf {target}: Punkt {p:?} nicht gefüllt, Flächen {acc:?}", h.lang);
+                    }
+                }
+                // Das Ziehen greift wirklich: Panel-Kante an der Zielstelle (Breite 300..=700)
+                let want = target.clamp(1400.0 - 700.0, 1400.0 - 300.0);
+                assert!((panel_left - want).abs() < 2.0, "{s:?}: Kante {panel_left} statt {want} nach Ziehen auf {target}");
+                edge = target.clamp(1400.0 - 700.0, 1400.0 - 300.0);
+            }
+        }
+    });
+}
