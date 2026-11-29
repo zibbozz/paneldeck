@@ -42,6 +42,36 @@ pub fn hide_window(cmd: &mut Command) -> &mut Command {
     }
 }
 
+/// The child ends when Paneldeck ends, even after a crash of Paneldeck (llama.cpp servers, #404). Windows: not needed
+/// here (the caller puts the child into a job object with kill-on-close). Linux: `PR_SET_PDEATHSIG` = `SIGKILL`. It
+/// fires when the *thread* that spawned the child ends, so the caller must keep that thread alive as long as the child
+/// runs (the llama.cpp manager waits for its child in the spawning thread). macOS has no such flag: best effort, the
+/// servers are stopped when Paneldeck quits normally.
+pub fn die_with_parent(cmd: &mut Command) -> &mut Command {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: only async-signal-safe calls (prctl, getppid, _exit) between fork and exec.
+        let parent = unsafe { libc::getpid() };
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // Paneldeck ended between fork and prctl: do not start at all.
+                if libc::getppid() != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            })
+        }
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        cmd
+    }
+}
+
 /// Append an argument verbatim, without the quoting of the standard library (Windows: `raw_arg`, e.g. NSIS `/D=` must
 /// be the last argument and unquoted). Elsewhere arguments are passed separately anyway: a normal `arg`.
 pub fn raw_arg(cmd: &mut Command, arg: String) -> &mut Command {

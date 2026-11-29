@@ -133,7 +133,7 @@ The rules of the editor's [actions on save](editor.md#actions-on-save) (since 3.
 }
 ```
 
-- Top level: `enabled` (master switch, default `true`), `parallel` (runs at the same time, 1–8, default `2`), `rules` (in the order they run).
+- Top level: `enabled` (master switch; without `save-actions.json` it is off since 3.4.0, a file of an older version without the key counts as `true`), `parallel` (runs at the same time, 1–8, default `2`), `rules` (in the order they run).
 - Required per rule: `id` (unique number > 0). Everything else is optional; a missing field means its default and is not written: `name`, `enabled` (`true`), `scope` (`"file"`, `"folder"` default, `"pattern"`), `path` (the file, or the rule folder), `patterns` (gitignore syntax, only for `pattern`), `actions`, `on_autosave` / `on_agent_save` (`false`), `stop_after` / `no_parent_rules` (`false`), `shell` (id of a detected shell, empty = PowerShell), `env` (like in `processes.json`: names in plain text, values only as `value_protected` = DPAPI blob of the current user), `cwd` (empty = the rule folder), `timeout_secs` (`60`, 1–3600), `terminal`, `notify_success`, `log_file` (`false`).
 - `actions`: a list of objects with `kind` and its fields – `format`, `trim_whitespace`, `final_newline`, `line_endings` (`eol`: `"lf"`/`"crlf"`), `encoding` (`encoding`: `utf-8`, `utf-8-bom`, `utf-16le`, `utf-16be`, `windows-1252`), `tabs_to_spaces` / `spaces_to_tabs` (`width`, missing = the file's tab width), `command` (`command`), `copy` (`target`, `keep_structure`, default `true`), `send_to_session` (`session` id, `name`, `text`), `restart_process` (`process` id or `group`, `name`), `notify` (`text`); each may have `continue_on_error: true`. An action of an unknown `kind` (from a newer version) is kept and skipped.
 - Reading is tolerant like `processes.json` (BOM allowed, invalid rules skipped after a backup `save-actions.defekt-<time>.json`, duplicate ids renumbered, unknown fields kept, written atomically, a newer `version` is never overwritten). A missing file means no rules.
@@ -259,7 +259,7 @@ All fields are optional; older versions ignore them, and missing fields mean the
 
   | Field | Default | Meaning |
   |---|---|---|
-  | `menu_bar` | `true` | menu bar above every editor split; only an explicit `false` switches it off |
+  | `menu_bar` | `false` (since 3.4.0; `true` in 3.2.0–3.3.x) | menu bar above every editor split; since 3.4.0 only an explicit `true` switches it on (a saved value is kept) |
   | `agent_format` | `false` | switch *Agents may format* (MCP `format_file` except `validate`, since 3.5.0 also `fix_all`); only an explicit `true` switches it on |
 
 - `settings.json` → `keys` → `ed_format`, `ed_minify`, `ed_validate`, `ed_sort_keys`: own shortcuts of the format commands (defaults `Alt+Shift+F`, `Alt+Shift+M`, `Alt+Shift+V`, none); second bindings `ed_format_alt` (`Ctrl+Shift+I`), `ed_minify_alt`, `ed_validate_alt` (none).

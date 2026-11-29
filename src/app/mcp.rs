@@ -775,20 +775,27 @@ fn models_json(servers: &[LlmServer], last: Option<&state::ChatMeta>) -> Value {
     let list: Vec<Value> = servers
         .iter()
         .map(|s| {
-            let host = crate::llm::net::parse(&s.url).map(|u| format!("{}:{}", u.host_display(), u.port)).unwrap_or_default();
+            // llama.cpp (#404): Adresse und Port vergibt Paneldeck selbst – nie in der Antwort.
+            let host = if s.kind == crate::llm::ServerKind::LlamaCpp { String::new() } else { crate::llm::net::parse(&s.url).map(|u| format!("{}:{}", u.host_display(), u.port)).unwrap_or_default() };
             let models: Vec<Value> = s
                 .model_names()
                 .iter()
                 .map(|n| {
                     let cfg = s.model_cfg(n);
-                    json!({
+                    let mut v = json!({
                         "name": n,
                         "level": cfg.level,
                         "level_chosen": cfg.level_chosen,
                         "tools": s.tools_supported(n),
-                        "context_length": s.context_length(n),
+                        "context_length": if s.kind == crate::llm::ServerKind::LlamaCpp { crate::llm::llamacpp::start_ctx(s, n) } else { s.context_length(n) },
                         "last_used": last.is_some_and(|l| l.server == s.id && &l.model == n),
-                    })
+                    });
+                    if s.kind == crate::llm::ServerKind::LlamaCpp {
+                        if let (Some(o), Some(extra)) = (v.as_object_mut(), super::llama_ui::llama_model_fields(s, n).as_object()) {
+                            o.extend(extra.clone());
+                        }
+                    }
+                    v
                 })
                 .collect();
             json!({"id": s.id, "name": s.name, "kind": s.kind, "host": host, "models": models})
@@ -1225,6 +1232,16 @@ impl App {
             "read_chat" => Out::Now(self.mcp_read_chat(args)),
             "send_chat_message" => Out::Now(self.mcp_send_chat(ctx, args, caller)),
             "list_models" => Out::Now(Ok(models_json(&self.settings.llm_servers, self.settings.last_chat_model.as_ref()))),
+            // llama.cpp (#404): ein eingerichtetes Modell laden (Stufe Steuern in „Allgemein“, prüft `mcp_access_gate`).
+            "load_model" => {
+                let model = args.get("model").and_then(|m| m.as_str()).map(str::trim).unwrap_or("").to_string();
+                if model.is_empty() {
+                    return Out::Now(Err(er("bad_args", tr("model fehlt", "model is missing"))));
+                }
+                let server = args.get("server").and_then(|m| m.as_str()).map(str::trim).unwrap_or("").to_string();
+                let force = args.get("ignore_memory_warning").and_then(|v| v.as_bool()).unwrap_or(false);
+                Out::Now(self.mcp_llama_load(&server, &model, force, caller, how, false))
+            }
             "cleanup_sizes" => Out::Now(Ok(self.cleanup_sizes_json())),
             "list_processes" | "read_process_output" | "start_process" | "stop_process" | "restart_process" => Out::Now(self.mcp_procs_scoped(ctx, tool, args, caller, how)),
             // Regeln für Ordner gesperrter Projekte fehlen (#386, Review 3.2.0).

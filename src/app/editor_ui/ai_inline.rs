@@ -203,6 +203,9 @@ fn setup_problem(cfg: &AiSettings, servers: &[LlmServer], lang: Lang) -> Option<
     if cfg.model.trim().is_empty() {
         return Some(lang.t("Kein Modell gewählt – Einstellungen → Editor → KI-Vervollständigung.", "No model chosen – Settings → Editor → AI completion.").into());
     }
+    if let Some(m) = fim::managed_unsupported(s.kind, lang) {
+        return Some(m);
+    }
     s.endpoint(lang).err()
 }
 

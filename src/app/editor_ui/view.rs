@@ -6,7 +6,7 @@ use super::panes::Drop as PaneDrop;
 use super::text::{self, TextCx};
 use super::tree::TreeOut;
 use super::{CloseAsk, EditorUi, TabDrag};
-use crate::app::tutorial::{spot_rect, Spot, TutMark};
+use crate::app::tutorial::{spot_rect, wants, Spot, TutMark};
 use crate::editor::syntax::Mode;
 use crate::layout::{Dir, Node};
 use crate::state::Lang;
@@ -1488,13 +1488,21 @@ fn show_node(ui: &mut Ui, node: &mut Node, rect: Rect, ed: &mut EditorUi, cx: &G
     }
 }
 
+/// Wird die Menüleiste einer Teilung gezeichnet? Eingeschaltet immer; sonst nur in der aktiven Teilung, solange ein
+/// Schritt des Tutorials sie zeigen will.
+pub(super) fn menu_bar_shown(on: bool, focused: bool, tutorial_wants: bool) -> bool {
+    on || (focused && tutorial_wants)
+}
+
 /// Eine Gruppe: Menüleiste (#381), Reiterleiste, Hinweisleisten, Fortschritt/Meldung des Formatierens, ggf.
 /// Suchleiste, Textfeld.
 fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, cmds: &mut Vec<Cmd>) {
     ed.group_rects.insert(g, rect);
     let focused = ed.panes.focused == g;
     let mut top = rect.top();
-    if cx.prefs.menu_bar {
+    // Standardmäßig aus (ab 3.4.0); ein Schritt des Tutorials, der die Menüleiste zeigt, blendet sie in der aktiven
+    // Teilung trotzdem ein.
+    if menu_bar_shown(cx.prefs.menu_bar, focused, wants(Spot::EditorMenuBar)) {
         let mr = Rect::from_min_size(rect.min, Vec2::new(rect.width(), super::menu::MENU_H));
         let narrow = super::menu::menu_bar(ui, mr, g, ed, cx.prefs, cx.lang, cmds);
         ed.menu_rects.insert(g, (mr, narrow));

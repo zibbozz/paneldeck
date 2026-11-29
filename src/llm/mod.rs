@@ -8,6 +8,7 @@ pub mod config;
 pub mod error;
 pub mod fim;
 pub mod http;
+pub mod llamacpp;
 pub mod net;
 mod ollama;
 mod openai;
@@ -43,6 +44,16 @@ pub enum ServerKind {
     /// OpenAI-kompatibel (`/v1/models`, `/v1/chat/completions`).
     #[serde(rename = "openai")]
     OpenAi,
+    /// Von Paneldeck selbst gestartetes `llama-server` (#404, seit 3.4.0); spricht das OpenAI-kompatible Protokoll.
+    #[serde(rename = "llamacpp")]
+    LlamaCpp,
+}
+
+impl ServerKind {
+    /// Spricht der Server das OpenAI-kompatible Protokoll?
+    pub fn openai_protocol(self) -> bool {
+        matches!(self, ServerKind::OpenAi | ServerKind::LlamaCpp)
+    }
 }
 
 /// Ein Server: Typ, Basisadresse (z. B. `http://localhost:11434`, bei OpenAI auch mit `/v1`), optionaler Klartext-Schlüssel
@@ -86,7 +97,7 @@ impl Endpoint {
     /// Volle Adresse eines API-Pfads (`/api/tags`, `/v1/models` …). Bei OpenAI darf die Basis schon auf `/v1` enden.
     pub fn api_url(&self, path: &str) -> Result<String, LlmError> {
         let mut u = net::parse(&self.base_url)?;
-        if self.kind == ServerKind::OpenAi && u.path.ends_with("/v1") {
+        if self.kind.openai_protocol() && u.path.ends_with("/v1") {
             u.path.truncate(u.path.len() - 3);
         }
         Ok(u.join(path))
@@ -222,7 +233,7 @@ pub enum StreamEvent {
 pub fn list_models(t: &dyn Transport, ep: &Endpoint, cancel: &Arc<AtomicBool>) -> Result<Vec<ModelInfo>, LlmError> {
     match ep.kind {
         ServerKind::Ollama => ollama::list_models(t, ep, cancel),
-        ServerKind::OpenAi => openai::list_models(t, ep, cancel),
+        ServerKind::OpenAi | ServerKind::LlamaCpp => openai::list_models(t, ep, cancel),
     }
 }
 
@@ -231,7 +242,7 @@ pub fn list_models(t: &dyn Transport, ep: &Endpoint, cancel: &Arc<AtomicBool>) -
 pub fn count_tokens(t: &dyn Transport, ep: &Endpoint, model: &str, text: &str, cancel: &Arc<AtomicBool>) -> Result<Option<usize>, LlmError> {
     match ep.kind {
         ServerKind::Ollama => Ok(None),
-        ServerKind::OpenAi => openai::count_tokens(t, ep, model, text, cancel),
+        ServerKind::OpenAi | ServerKind::LlamaCpp => openai::count_tokens(t, ep, model, text, cancel),
     }
 }
 
@@ -317,7 +328,7 @@ pub(crate) fn as_u32(v: Option<&serde_json::Value>) -> Option<u32> {
 pub fn request_body(kind: ServerKind, req: &ChatRequest) -> serde_json::Value {
     match kind {
         ServerKind::Ollama => ollama::request_json(req),
-        ServerKind::OpenAi => openai::request_json(req),
+        ServerKind::OpenAi | ServerKind::LlamaCpp => openai::request_json(req),
     }
 }
 
@@ -326,7 +337,7 @@ pub fn request_body(kind: ServerKind, req: &ChatRequest) -> serde_json::Value {
 pub fn chat(t: &dyn Transport, ep: &Endpoint, req: &ChatRequest, cancel: &Arc<AtomicBool>, on: &mut dyn FnMut(StreamEvent)) {
     let (path, body, accept) = match ep.kind {
         ServerKind::Ollama => ("/api/chat", ollama::request_json(req), "application/x-ndjson, application/json"),
-        ServerKind::OpenAi => ("/v1/chat/completions", openai::request_json(req), "text/event-stream, application/json"),
+        ServerKind::OpenAi | ServerKind::LlamaCpp => ("/v1/chat/completions", openai::request_json(req), "text/event-stream, application/json"),
     };
     let url = match ep.api_url(path) {
         Ok(u) => u,
@@ -342,11 +353,11 @@ pub fn chat(t: &dyn Transport, ep: &Endpoint, req: &ChatRequest, cancel: &Arc<At
     let res = http::read_lines(r.as_mut(), cancel, &mut |line| {
         match ep.kind {
             ServerKind::Ollama => ollama::line(line, &mut acc, on),
-            ServerKind::OpenAi => oa.line(line, &mut acc, on),
+            ServerKind::OpenAi | ServerKind::LlamaCpp => oa.line(line, &mut acc, on),
         }
         !acc.finished && acc.error.is_none()
     });
-    if ep.kind == ServerKind::OpenAi {
+    if ep.kind.openai_protocol() {
         oa.finish(&mut acc, res.is_ok() && !cancel.load(Ordering::Relaxed), on);
     }
     if cancel.load(Ordering::Relaxed) {

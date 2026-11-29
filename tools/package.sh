@@ -40,3 +40,21 @@ for root,dirs,files in os.walk(pack):
 z.close()" "$V" "$PACK_DIR"
   ls -la "dist/paneldeck-$V-windows-x64-langpack.zip"
 fi
+# Portables ZIP mit llama.cpp (#404): dasselbe plus paneldeck-<v>/llamacpp/ (CPU- und Vulkan-Build, leere CUDA-Ordner, Lizenzen).
+if [ -n "${LLAMA_DIR:-}" ] && [ -d "$LLAMA_DIR/cpu" ]; then
+  rm -f "dist/paneldeck-$V-windows-x64-llamacpp.zip"
+  "$PY" -c "
+import zipfile,sys,os
+v,comp=sys.argv[1],sys.argv[2]; d=f'paneldeck-{v}/'
+src=zipfile.ZipFile(f'dist/paneldeck-{v}-windows-x64.zip')
+z=zipfile.ZipFile(f'dist/paneldeck-{v}-windows-x64-llamacpp.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9,allowZip64=True)
+for i in src.infolist(): z.writestr(i, src.read(i.filename))
+for root,dirs,files in os.walk(comp):
+    dirs.sort()
+    rel=os.path.relpath(root,comp).replace(os.sep,'/')
+    if not files and not dirs: z.writestr(d+'llamacpp/'+rel+'/', '')   # leere CUDA-Ordner
+    for f in sorted(files):
+        p=os.path.join(root,f); z.write(p, d+'llamacpp/'+os.path.relpath(p,comp).replace(os.sep,'/'))
+z.close()" "$V" "$LLAMA_DIR"
+  ls -la "dist/paneldeck-$V-windows-x64-llamacpp.zip"
+fi

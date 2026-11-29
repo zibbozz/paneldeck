@@ -538,6 +538,28 @@ fn spots_are_only_recorded_while_a_tour_runs() {
     marks::begin_frame(false, None);
 }
 
+/// Ab 3.4.0 ist die Menüleiste des Editors standardmäßig aus: die beiden Schritte mit ihr als Ziel sagen, wo sie sich
+/// einschalten lässt, und `wants` meldet sie nur, solange eine Tour sie zeigen will (der Editor blendet sie dann ein).
+#[test]
+fn menu_bar_steps_say_it_is_off_by_default_and_the_tour_shows_it() {
+    for id in ["editor.selection_menu", "editor.format"] {
+        let s = steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == id)).expect(id);
+        assert_eq!(s.spot, Some(Spot::EditorMenuBar), "{id}");
+        assert!(s.body.de.contains("standardmäßig aus") && s.body.de.contains("Einstellungen → Editor → Allgemein → Menüleiste"), "{id}: {}", s.body.de);
+        assert!(s.body.en.contains("off by default") && s.body.en.contains("Settings → Editor → General → Menu bar"), "{id}: {}", s.body.en);
+    }
+    // „Beim Speichern formatieren“ braucht den Hauptschalter der Aktionen beim Speichern (Standard aus).
+    let f = steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.format")).unwrap();
+    assert!(f.body.de.contains("Aktionen beim Speichern sind standardmäßig aus") && f.body.en.contains("Actions on save are off by default"));
+    marks::begin_frame(false, Some(Spot::EditorMenuBar));
+    assert!(!marks::wants(Spot::EditorMenuBar), "ohne Tour nie");
+    marks::begin_frame(true, Some(Spot::EditorMenuBar));
+    assert!(marks::wants(Spot::EditorMenuBar) && !marks::wants(Spot::EditorStatus));
+    marks::begin_frame(true, Some(Spot::EditorStatus));
+    assert!(!marks::wants(Spot::EditorMenuBar), "nur im Schritt mit diesem Ziel");
+    marks::begin_frame(false, None);
+}
+
 #[test]
 fn bubble_sits_next_to_the_target_and_inside_the_window() {
     let scr = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));

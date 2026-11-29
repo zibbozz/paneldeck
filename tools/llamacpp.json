@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "comment": "Bundled llama.cpp (#404): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/ggml-org/llama.cpp/releases (nothing else: no CUDA, no models). sha256 = the GitHub asset digest, verified by tools/llamacpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. keep = files that go into the component (llama-server and the libraries it loads; no other tools such as llama-connect).",
+  "build": "b12835",
+  "release": "nightly b12835 (after v1.1.0)",
+  "commit": "dc8e7ebf5b42dc2bd82c8614a9e63d5541332f46",
+  "source_url": "https://github.com/ggml-org/llama.cpp",
+  "license": "MIT",
+  "variants": [
+    {"name": "cpu", "asset": "llama-b12835-bin-win-cpu-x64.zip", "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12835/llama-b12835-bin-win-cpu-x64.zip", "size": 25372411, "sha256": "be1493ce6ea53672105edf5a821ea2dc7c812a8e596e1aa31347313699afb3e7", "upstream_sha256": "be1493ce6ea53672105edf5a821ea2dc7c812a8e596e1aa31347313699afb3e7"},
+    {"name": "vulkan", "asset": "llama-b12835-bin-win-vulkan-x64.zip", "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12835/llama-b12835-bin-win-vulkan-x64.zip", "size": 39357347, "sha256": "f6ed9c1f7ad2595047291fd71b895ce0a23103a0f24c4780ddfb2a31269139ec", "upstream_sha256": "f6ed9c1f7ad2595047291fd71b895ce0a23103a0f24c4780ddfb2a31269139ec"}
+  ],
+  "keep": ["llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-*.dll", "ggml-vulkan.dll", "libomp.dll", "LICENSE*"],
+  "cuda_dirs": ["cuda12", "cuda13"],
+  "licenses": [
+    {"name": "llama.cpp and ggml", "version": "b12835", "license": "MIT", "source_url": "https://github.com/ggml-org/llama.cpp", "files": ["llama.cpp-LICENSE.txt"]},
+    {"name": "LLVM OpenMP runtime (libomp.dll)", "version": "from the release archive", "license": "Apache-2.0 WITH LLVM-exception", "source_url": "https://github.com/llvm/llvm-project", "files": ["LLVM-OpenMP-LICENSE.txt"], "in_archive": "LICENSE-LLVM-OpenMP"},
+    {"name": "BoringSSL", "version": "0.20261105.0", "license": "Apache-2.0 (and ISC/OpenSSL for older parts)", "source_url": "https://boringssl.googlesource.com/boringssl", "files": ["boringssl-LICENSE.txt"]},
+    {"name": "cpp-httplib", "version": "0.67.0", "license": "MIT", "source_url": "https://github.com/yhirose/cpp-httplib", "files": ["cpp-httplib-LICENSE.txt"]},
+    {"name": "nlohmann/json", "version": "3.12.0", "license": "MIT", "source_url": "https://github.com/nlohmann/json", "files": ["nlohmann-json-LICENSE.txt"]},
+    {"name": "stb_image", "version": "2.32", "license": "MIT OR Unlicense", "source_url": "https://github.com/nothings/stb", "files": ["stb_image-LICENSE.txt"]},
+    {"name": "miniaudio", "version": "0.11.26", "license": "Unlicense OR MIT-0", "source_url": "https://github.com/mackron/miniaudio", "files": ["miniaudio-LICENSE.txt"]},
+    {"name": "subprocess.h", "version": "0dccaa9", "license": "Unlicense", "source_url": "https://github.com/sheredom/subprocess.h", "files": ["subprocess-h-UNLICENSE.txt"]},
+    {"name": "xxHash", "version": "9f465f1", "license": "BSD-2-Clause", "source_url": "https://github.com/Cyan4973/xxHash", "files": ["xxhash-LICENSE.txt"]},
+    {"name": "sha1 (clibs)", "version": "e1e2536", "license": "Public domain", "source_url": "https://github.com/clibs/sha1", "files": ["sha1-PUBLIC-DOMAIN.txt"]},
+    {"name": "sha256.c", "version": "5e63727", "license": "Public domain", "source_url": "https://github.com/jb55/sha256.c", "files": ["sha256c-LICENSE.txt"]},
+    {"name": "rotate-bits.h", "version": "27e7849", "license": "MIT", "source_url": "https://github.com/jb55/rotate-bits.h", "files": ["rotate-bits-LICENSE.md"]}
+  ]
+}

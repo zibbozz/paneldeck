@@ -414,7 +414,7 @@ fn scan_code(key: Key) -> Option<u16> {
 }
 
 /// Scancode (Satz 1) einer Zeichentaste nach US-Position, auch der Satzzeichen-Tasten (für `ctrl_alt_text_scan`).
-fn char_scan_code(key: Key) -> Option<u16> {
+pub fn char_scan_code(key: Key) -> Option<u16> {
     Some(match key {
         Key::Minus => 0x0C,
         Key::Equals => 0x0D,

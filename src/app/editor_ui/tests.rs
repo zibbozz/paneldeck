@@ -31,12 +31,16 @@ fn frame(ctx: &egui::Context, ed: &mut EditorUi, events: Vec<Event>, t: &mut f64
 
 /// Wie [`frame`], aber mit Fenstergröße und Fokus des Fensters (minimiert meldet Windows 0×0 ohne Fokus).
 fn frame_at(ctx: &egui::Context, ed: &mut EditorUi, events: Vec<Event>, t: &mut f64, size: Vec2, active: bool) -> Vec<Cmd> {
+    frame_at_prefs(ctx, ed, events, t, size, active, &EditorPrefs::default())
+}
+
+/// Wie [`frame_at`], mit eigenen Einstellungen.
+fn frame_at_prefs(ctx: &egui::Context, ed: &mut EditorUi, events: Vec<Event>, t: &mut f64, size: Vec2, active: bool, prefs: &EditorPrefs) -> Vec<Cmd> {
     *t += 0.05;
     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*t), events, focused: active, ..Default::default() };
     let mut cmds = Vec::new();
     let th = theme();
-    let prefs = EditorPrefs::default();
-    let _ = ctx.run(input, |ctx| view::draw(ctx, ed, &th, &prefs, crate::state::Lang::En, &mut cmds));
+    let _ = ctx.run(input, |ctx| view::draw(ctx, ed, &th, prefs, crate::state::Lang::En, &mut cmds));
     cmds
 }
 
@@ -693,10 +697,12 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     let ctx = egui::Context::default();
     let mut t = 0.0;
     let mut ed = EditorUi::default();
-    let prefs = EditorPrefs::default();
+    // Die Menüleiste ist ab 3.4.0 standardmäßig aus: für diesen Test einschalten.
+    let mut prefs = EditorPrefs::default();
+    prefs.menu_bar = true;
     let en = crate::state::Lang::En;
     ed.open_path(&txt, false);
-    frame(&ctx, &mut ed, vec![], &mut t);
+    frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     let g = ed.panes.focused;
     let (mr, narrow) = ed.menu_rects[&g];
     assert!(!narrow && (mr.height() - super::menu::MENU_H).abs() < 0.1, "Menüleiste über der Teilung");
@@ -721,7 +727,7 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     assert_eq!(de[4].item("format").unwrap().shortcut, "Alt+Umschalt+F");
     // JSON: alles aktiv, Kürzel aus den Einstellungen; XML: Schlüssel sortieren ausgegraut
     let json_id = ed.open_path(&json, false);
-    frame(&ctx, &mut ed, vec![], &mut t);
+    frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     let m = menus(&mut ed, g, &prefs, en);
     for id in ["format", "minify", "validate", "sort_keys", "format_on_save"] {
         assert!(m[4].item(id).unwrap().enabled, "{id}");
@@ -738,7 +744,7 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     let m2 = menus(&mut ed, g, &p2, en);
     assert_eq!(m2[4].item("format").unwrap().shortcut, "Ctrl+Shift+J");
     ed.open_path(&xml, false);
-    frame(&ctx, &mut ed, vec![], &mut t);
+    frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     let m = menus(&mut ed, g, &prefs, en);
     let s = m[4].item("sort_keys").unwrap();
     assert!(!s.enabled && s.tip.as_deref() == Some("Only for JSON"));
@@ -746,36 +752,36 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
 
     // Menü „Format“ per Klick öffnen und „Validate XML“ anklicken
     clear_seen();
-    frame(&ctx, &mut ed, vec![], &mut t);
+    frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     let title = seen().into_iter().find(|(id, ..)| *id == "format").expect("Titel gezeichnet").1;
-    frame(&ctx, &mut ed, click_at(title.center()), &mut t);
+    frame_prefs(&ctx, &mut ed, click_at(title.center()), &mut t, &prefs);
     clear_seen();
-    frame(&ctx, &mut ed, vec![], &mut t);
+    frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     assert!(egui::Popup::is_any_open(&ctx), "Menü offen");
     let items = seen();
     let sort = items.iter().find(|(id, ..)| *id == "sort_keys").expect("Einträge gezeichnet");
     assert!(!sort.2, "ausgegraut");
     let val = items.iter().find(|(id, ..)| *id == "validate").unwrap().1;
-    let cmds = frame(&ctx, &mut ed, click_at(val.center()), &mut t);
+    let cmds = frame_prefs(&ctx, &mut ed, click_at(val.center()), &mut t, &prefs);
     assert!(cmds.contains(&Cmd::FocusGroup(g)) && cmds.contains(&Cmd::Format(g, FmtOp::Validate)), "{cmds:?}");
     // Ein ausgegrauter Eintrag tut nichts
     let title = seen().into_iter().find(|(id, ..)| *id == "format").map(|x| x.1).unwrap_or(title);
-    frame(&ctx, &mut ed, click_at(title.center()), &mut t);
+    frame_prefs(&ctx, &mut ed, click_at(title.center()), &mut t, &prefs);
     clear_seen();
-    frame(&ctx, &mut ed, vec![], &mut t);
+    frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     if let Some(sort) = seen().into_iter().find(|(id, ..)| *id == "sort_keys") {
-        let cmds = frame(&ctx, &mut ed, click_at(sort.1.center()), &mut t);
+        let cmds = frame_prefs(&ctx, &mut ed, click_at(sort.1.center()), &mut t, &prefs);
         assert!(!cmds.iter().any(|c| matches!(c, Cmd::Format(..))), "{cmds:?}");
     }
 
     // Schmale Teilungen: ein einziges „Menu ▾“
     let g2 = ed.panes.split(g, Dir::Horizontal).unwrap();
     for _ in 0..2 {
-        frame_at(&ctx, &mut ed, vec![], &mut t, Vec2::new(300.0, 600.0), true);
+        frame_at_prefs(&ctx, &mut ed, vec![], &mut t, Vec2::new(300.0, 600.0), true, &prefs);
     }
     assert!(ed.menu_rects[&g].1 && ed.menu_rects[&g2].1, "zusammengeklappt");
     for _ in 0..2 {
-        frame_at(&ctx, &mut ed, vec![], &mut t, BIG, true);
+        frame_at_prefs(&ctx, &mut ed, vec![], &mut t, BIG, true, &prefs);
     }
     assert!(!ed.menu_rects[&g].1, "breit genug: vier Menüs");
     // Abschaltbar
@@ -783,6 +789,31 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     off.menu_bar = false;
     frame_prefs(&ctx, &mut ed, vec![], &mut t, &off);
     assert!(ed.menu_rects.is_empty(), "keine Menüleiste");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ab 3.4.0 ist die Menüleiste standardmäßig aus; ein Schritt des Tutorials mit ihr als Ziel blendet sie in der aktiven
+/// Teilung trotzdem ein (nur dort, nur solange der Schritt läuft).
+#[test]
+fn menu_bar_is_off_by_default_but_shown_for_its_tutorial_step() {
+    let dir = test_dir("menubar_tut");
+    let txt = write(&dir, "notes.txt", "hello\n");
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut ed = EditorUi::default();
+    assert!(!EditorPrefs::default().menu_bar, "Standard aus");
+    ed.open_path(&txt, false);
+    frame(&ctx, &mut ed, vec![], &mut t);
+    assert!(ed.menu_rects.is_empty(), "ohne Tour keine Menüleiste");
+    let g = ed.panes.focused;
+    crate::app::tutorial::begin_frame(true, Some(crate::app::tutorial::Spot::EditorMenuBar));
+    frame(&ctx, &mut ed, vec![], &mut t);
+    assert_eq!(ed.menu_rects.keys().copied().collect::<Vec<_>>(), vec![g], "nur die aktive Teilung");
+    crate::app::tutorial::begin_frame(true, Some(crate::app::tutorial::Spot::EditorStatus));
+    frame(&ctx, &mut ed, vec![], &mut t);
+    assert!(ed.menu_rects.is_empty(), "anderer Schritt: wieder aus");
+    crate::app::tutorial::begin_frame(false, None);
+    assert!(super::view::menu_bar_shown(true, false, false) && !super::view::menu_bar_shown(false, false, true) && super::view::menu_bar_shown(false, true, true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

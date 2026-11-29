@@ -1,0 +1,3 @@
+SHA-1 in C (vendor/hash/sha1, https://github.com/clibs/sha1)
+By Steve Reid <steve@edmweb.com>
+100% Public Domain

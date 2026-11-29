@@ -61,6 +61,24 @@ pub struct Prepared {
     /// Ob das Modell Bilder lesen kann, ist unbekannt (nicht erkannt, keine Wahl des Nutzers): Nur dann darf eine
     /// Ablehnung „keine Bilder“ für das Modell lehren (#357, `TurnEvent::VisionRejected`).
     pub learn_vision: bool,
+    /// llama.cpp (#404): Paneldeck startet den Server selbst; Adresse und Schlüssel kommen erst, wenn er bereit ist.
+    pub managed: Option<crate::llm::llamacpp::manager::LaunchSpec>,
+}
+
+/// Endpunkt eines Servers: llama.cpp bekommt einen Platzhalter (die Adresse vergibt Paneldeck beim Laden, #404).
+fn server_endpoint(server: &crate::llm::config::LlmServer, lang: Lang, with_key: bool) -> Result<Endpoint, String> {
+    if server.kind == llm::ServerKind::LlamaCpp {
+        return Ok(Endpoint::new(llm::ServerKind::OpenAi, "http://127.0.0.1:1"));
+    }
+    if with_key { server.endpoint(lang) } else { Ok(Endpoint::new(server.kind, &server.url)) }
+}
+
+/// Startangaben für llama.cpp (nur beim Senden; entschlüsselt den Schlüssel des Modells).
+fn managed_spec(server: &crate::llm::config::LlmServer, model: &str, lang: Lang, with_key: bool) -> Result<Option<crate::llm::llamacpp::manager::LaunchSpec>, String> {
+    if server.kind != llm::ServerKind::LlamaCpp || !with_key {
+        return Ok(None);
+    }
+    crate::llm::llamacpp::spec_for(server, model, lang).map(Some)
 }
 
 /// Höchstlänge von Projektname und Ordner in der Kontextzeile (Zeichen).
@@ -85,6 +103,13 @@ fn unknown_server(lang: Lang) -> String {
 /// Hinweis oben im Chat: Modell ohne Werkzeuge bzw. Server fehlt. `None` = nichts zu melden.
 pub fn chat_notice(servers: &[crate::llm::config::LlmServer], meta: &ChatMeta, lang: Lang) -> Option<String> {
     let Some(s) = servers.iter().find(|s| s.id == meta.server) else { return Some(unknown_server(lang)) };
+    // llama.cpp ohne Jinja (#404): keine Werkzeuge – sagen, wo es sich einschalten lässt.
+    if s.llama_without_jinja(&meta.model) {
+        return Some(lang.t(
+            "Jinja ist für dieses llama.cpp-Modell aus: Es kann keine Werkzeuge nutzen und Paneldeck nicht steuern – nur Chat (einschalten unter Einstellungen → Modelle → Server & Modelle → llama-server).",
+            "Jinja is off for this llama.cpp model: it cannot use tools and cannot control Paneldeck – chat only (turn it on under Settings → Models → Servers & models → llama-server).",
+        ).to_string());
+    }
     if s.tools_supported(&meta.model) == Some(false) {
         return Some(lang.t("Dieses Modell kann keine Werkzeuge nutzen – nur Chat.", "This model cannot use tools – chat only.").to_string());
     }
@@ -281,7 +306,10 @@ pub const CONTROL_SIMPLE_AUTO_CONTEXT: u32 = 32768;
 
 /// Obergrenze des automatischen Kontexts für diese Werkzeug-Regeln: [`CONTROL_SIMPLE_AUTO_CONTEXT`] bei Steuern ohne
 /// Expertenmodus, sonst keine (dann gilt `llm::config::MAX_AUTO_CONTEXT`).
-/// Gerechnet mit der wirksamen Stufe (Modell und Projekt, Review 3.2.0).
+/// Gerechnet mit der wirksamen Stufe (Modell und Projekt, Review 3.2.0). Seit #414 kennt ein Modell bei Stufe Lesen auch
+/// die Werkzeuge, die Steuern brauchen; die volle Fassung beschreibt sie aber nur knapp (eine Zeile je Werkzeug, die
+/// Schemas stehen in der Anfrage), sie passt also weiter in 32768 – Lesen bekommt wie vor #414 die volle Fassung, ohne
+/// dass hier eine Grenze nötig wäre.
 pub fn auto_context_cap(policy: &ToolPolicy) -> Option<u32> {
     (policy.prompt_level() == McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
 }
@@ -303,7 +331,7 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
     let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
     let mut system = system_prompt(policy, model, cx);
     // Die Werkzeug-Beschreibungen belegen ebenfalls Kontext.
-    let mut tools = policy.specs();
+    let mut tools = super::master_prompt::request_specs(policy, super::master_prompt::Variant::Full);
     let mut tool_tokens = tokens_of(&tools);
     let mut sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone()));
     // Ohne eigene Angabe: so viel Kontext, wie der volle Prompt und die Werkzeuge samt Platz für das Gespräch brauchen
@@ -349,7 +377,8 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         return Err(lang.t("Dieser Chat hat kein Modell – bitte einen neuen Chat beginnen.", "This chat has no model – please start a new chat.").into());
     }
     let cfg = server.model_cfg(model);
-    let endpoint = if with_key { server.endpoint(lang)? } else { Endpoint::new(server.kind, &server.url) };
+    let endpoint = server_endpoint(server, lang, with_key)?;
+    let managed = managed_spec(server, model, lang, with_key)?;
     // Über `more_tools` nachgeladene Werkzeuge (#393) listet die Kurzfassung mit – nur, soweit die Regeln sie erlauben.
     // Stufe des Projekts (#386, Review 3.2.0): ein gesperrtes oder nur lesbares Projekt bekommt weder Schemas noch Doku
     // verbotener Werkzeuge, und der Prompt nennt die wirksame Stufe.
@@ -414,6 +443,13 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
             m.content = super::compact::with_user_message(&block, &m.content);
         }
     }
+    // Plan-Runde (#358): die Regeln der Stufe zusätzlich an die letzte Nutzer-Nachricht (nur in der Anfrage) – kleine
+    // Modelle überlesen sie am Ende des langen Systemprompts.
+    if let Some(reminder) = cx.plan.as_ref().and_then(|p| super::plan::turn_reminder(p, &policy.tool_names())) {
+        if let Some(m) = messages.iter_mut().rev().find(|m| m.role == Role::User) {
+            m.content = format!("{}\n\n{reminder}", m.content.trim_end());
+        }
+    }
     let prompt_estimate = messages.iter().map(llm::tokens::message_tokens).sum::<usize>() + tool_tokens;
     let ollama = server.kind == llm::ServerKind::Ollama;
     let num_ctx = ollama.then_some(ctx_len);
@@ -430,7 +466,7 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         dropped: context_start.is_some(),
         scale,
     };
-    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision })
+    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed })
 }
 
 /// Zusammenfassungs-Anfrage beim Kompaktieren (#359): dasselbe Modell und dieselbe Kontextlänge wie der Chat (Ollama lädt
@@ -444,7 +480,8 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         return Err(lang.t("Dieser Chat hat kein Modell – bitte einen neuen Chat beginnen.", "This chat has no model – please start a new chat.").into());
     }
     let cfg = server.model_cfg(model);
-    let endpoint = server.endpoint(lang)?;
+    let endpoint = server_endpoint(server, lang, true)?;
+    let managed = managed_spec(server, model, lang, true)?;
     let messages = vec![ChatMessage::new(Role::System, req.system.clone()), ChatMessage::new(Role::User, req.user.clone())];
     let prompt_estimate = messages.iter().map(llm::tokens::message_tokens).sum();
     let ollama = server.kind == llm::ServerKind::Ollama;
@@ -457,7 +494,40 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         num_predict: ollama.then_some(req.max_answer),
         max_tokens: (!ollama).then_some(req.max_answer),
     };
-    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false })
+    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed })
+}
+
+/// llama.cpp (#404): Server laden bzw. auf ihn warten, dann Adresse und Schlüssel in den Endpunkt. `Err` = Text für
+/// den Nutzer (`None` = abgebrochen, niemand wartet mehr). Der Wächter hält das Modell als „antwortet“ fest.
+pub fn ensure_managed(spec: crate::llm::llamacpp::manager::LaunchSpec, ep: &mut Endpoint, cancel: &AtomicBool, lang: Lang, mut loading: impl FnMut(bool)) -> Result<crate::llm::llamacpp::manager::UseGuard, Option<String>> {
+    use crate::llm::llamacpp::manager::{self as lm, Phase, WaitError, Why};
+    let m = lm::manager();
+    let key = spec.key.clone();
+    let phase = m.request(spec, Why::Chat, false);
+    let guard = m.begin_use(&key);
+    let waits = phase != Phase::Ready;
+    if waits {
+        loading(true);
+    }
+    let r = m.wait_ready(&key, cancel, lang);
+    if waits {
+        loading(false);
+    }
+    match r {
+        Ok(r) => {
+            ep.kind = llm::ServerKind::OpenAi;
+            ep.base_url = format!("http://127.0.0.1:{}", r.port);
+            ep.api_key = r.api_key;
+            Ok(guard)
+        }
+        Err(WaitError::Cancelled) => Err(None),
+        Err(WaitError::Failed(t)) => Err(Some(t)),
+        Err(WaitError::Memory(n)) => Err(Some(format!(
+            "{} {}",
+            n.text(lang),
+            lang.t("Oben im Chat: „Trotzdem laden“ oder „Kleineren Kontext nehmen“, dann erneut senden.", "At the top of the chat: “Load anyway” or “Use a smaller context”, then send again.")
+        ))),
+    }
 }
 
 /// Hinweis: die eigene Kontextlänge reicht nicht für die Werkzeug-Stufe des Modells.
@@ -531,6 +601,15 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
     if let Some(n) = &p.context_notice {
         send(TurnEvent::ContextNotice(n.clone()));
     }
+    // llama.cpp (#404): Server laden bzw. auf ihn warten („Modell wird geladen …“); er bleibt während der Antwort belegt.
+    let _in_use = match p.managed.take() {
+        Some(spec) => match ensure_managed(spec, &mut p.endpoint, &cancel, lang, |l| send(TurnEvent::Loading(l))) {
+            Ok(g) => Some(g),
+            Err(None) => return,
+            Err(Some(t)) => return send(TurnEvent::Error(t)),
+        },
+        None => None,
+    };
     let mut ended = false;
     let with_tools = !p.request.tools.is_empty();
     // Was kam an? Eine Antwort ohne Text und ohne Werkzeugaufruf wäre im Chat unsichtbar (#299).
@@ -659,6 +738,35 @@ mod tests {
         ChatMsg::new(role, text)
     }
 
+    /// Plan-Modus mit kleinen lokalen Modellen: Die Regeln der Stufe stehen zusätzlich an der letzten Nutzer-Nachricht der
+    /// Anfrage (nicht im Verlauf), mit der Stufe; ohne Plan-Runde und bei der Ausführung bleibt die Nachricht unverändert.
+    #[test]
+    fn plan_rounds_repeat_the_plan_rules_at_the_last_user_message() {
+        use super::super::plan::{PlanLevel, PlanPhase};
+        let hist = vec![msg(store::Role::User, "q1"), msg(store::Role::Assistant, "a1"), msg(store::Role::User, "refactor the parser")];
+        let mut s = server("http://localhost:11434", ServerKind::Ollama);
+        s.set_model_cfg(LlmModel { level: McpLevel::Read, level_chosen: true, ..LlmModel::named("m1") });
+        let last_user = |plan: Option<PlanPhase>| {
+            let c = TurnContext { plan, ..cx(vec![s.clone()]) };
+            let p = prepare(&meta(), &hist, &c).unwrap();
+            let m = &p.request.messages;
+            assert_eq!(m[1].content, "q1", "nur die letzte Nutzer-Nachricht");
+            m.iter().rev().find(|m| m.role == Role::User).unwrap().content.clone()
+        };
+        assert_eq!(last_user(None), "refactor the parser");
+        assert_eq!(last_user(Some(PlanPhase::Execute { steps: vec!["a".into()] })), "refactor the parser");
+        for level in PlanLevel::ALL {
+            let t = last_user(Some(PlanPhase::Research { level, revision: false }));
+            assert!(t.starts_with("refactor the parser\n\n[Paneldeck plan mode, level "), "{t}");
+            assert!(t.contains(&format!("level {}:", level.as_str())) && t.contains("`# Plan: <title>`") && t.contains("## Steps"), "{t}");
+            assert!(!t.contains("## Plan mode"), "ohne die Überschrift des Systemprompts: {t}");
+        }
+        let low = last_user(Some(PlanPhase::Research { level: PlanLevel::Low, revision: false }));
+        let max = last_user(Some(PlanPhase::Research { level: PlanLevel::Max, revision: false }));
+        assert_ne!(low.replace("level low", ""), max.replace("level max", ""), "die Stufe ändert die Regeln");
+        assert_eq!(hist[2].content, "refactor the parser", "Verlauf unverändert");
+    }
+
     #[test]
     fn request_has_system_prompt_context_line_and_skips_failed_answers() {
         let mut failed = msg(store::Role::Assistant, "half");
@@ -680,7 +788,9 @@ mod tests {
         s.set_model_cfg(LlmModel { level: McpLevel::Read, level_chosen: true, context_length: Some(crate::llm::config::DEFAULT_CONTEXT), ..LlmModel::named("m1") });
         let read = prepare(&meta(), &hist, &cx(vec![s])).unwrap();
         let names: Vec<&str> = read.request.tools.iter().map(|t| t.name.as_str()).collect();
-        assert!(names.contains(&"list_sessions") && !names.contains(&"send_text"), "Lesen: nur lesende Werkzeuge: {names:?}");
+        // 8192 = Kurzfassung: direkt nur der Kern, der bei Lesen läuft; die schreibenden (#414: das Modell kennt sie) nennt
+        // `more_tools` – ihr Aufruf wird abgelehnt.
+        assert!(names.contains(&"list_sessions") && !names.contains(&"send_text") && names.contains(&"more_tools"), "Lesen: {names:?}");
         assert!(read.history_budget < p.history_budget, "Werkzeug-Beschreibungen gehen vom Platz ab");
         assert_eq!((p.request.num_ctx, p.request.temperature, p.context_start), (Some(crate::llm::config::DEFAULT_CONTEXT), None, None), "Ollama: num_ctx immer");
         assert_eq!(p.endpoint.base_url, "http://localhost:11434");
@@ -704,7 +814,10 @@ mod tests {
         let read = system_prompt(&pol(McpLevel::Read, false), "m1", &c);
         let control = system_prompt(&pol(McpLevel::Control, false), "m1", &c);
         assert_ne!(read, control, "Stufe geht in den Prompt ein");
-        assert!(read.contains("\n### list_sessions\n") && !read.contains("\n### send_text\n") && control.contains("\n### send_text\n"));
+        // #414: beide beschreiben send_text; Stufe und Sätze dazu unterscheiden sich
+        // Review #414: bei Lesen knapp in der Liste der Werkzeuge, die gerade nicht laufen; bei Steuern ein voller Abschnitt
+        assert!(read.contains("\n### list_sessions\n") && !read.contains("\n### send_text\n") && read.contains("send_text, send_keys") && control.contains("\n### send_text\n"));
+        assert!(read.contains("- Tool level: **Read**.") && control.contains("- Tool level: **Control**.") && read.contains("tools that need level Control are refused") && !control.contains("tools that need level Control are refused"));
         assert!(!read.contains("tools/list") && !read.contains("isError"), "keine Anweisungen für externe Agenten");
         assert_ne!(system_prompt(&pol(McpLevel::Control, true), "m1", &c), control, "Modus geht in den Prompt ein");
         assert!(system_prompt(&pol(McpLevel::Read, false), "qwen3:8b", &c).contains("## Notes for Qwen models"), "Familienzusatz");
@@ -1582,7 +1695,7 @@ mod tests {
                             assert!(sent.get("max_tokens").is_none());
                             sent["options"]["num_predict"].as_u64().unwrap()
                         }
-                        ServerKind::OpenAi => {
+                        ServerKind::OpenAi | ServerKind::LlamaCpp => {
                             assert!(sent.get("options").is_none());
                             sent["max_tokens"].as_u64().unwrap()
                         }
@@ -1629,12 +1742,21 @@ mod tests {
                     eprintln!("SIZES   -> auto context {ctx}, {:?}, sent {} tokens", plan.variant, plan.sys_tokens + plan.tool_tokens);
                     // Die gesendete Fassung passt immer in den gewählten Kontext und lässt dem Gespräch Platz.
                     assert!(!crate::llm::config::context_too_small(ctx, plan.sys_tokens + plan.tool_tokens), "{model} {expert} {level:?}: {ctx}");
-                    // Lesen: voll in höchstens 32768. Steuern ohne Expertenmodus (Entscheidung des Nutzers, 3.2.0): bleibt bei
-                    // 32768, dort die Kurzfassung mit `more_tools` – nie 65536. Steuern im Expertenmodus: voll in 65536.
+                    // Gemessen: die volle Fassung samt Werkzeug-Definitionen (die Anfrage sendet alle Schemas, #414).
+                    let full = llm::tokens::estimate_tokens(&super::super::master_prompt::render_variant_with(&policy, &super::super::master_prompt::Spec::detect(model), super::super::master_prompt::Variant::Full)) + 4;
+                    let full_tools = llm::tokens::estimate_tokens(&serde_json::to_string(&super::super::master_prompt::request_specs(&policy, super::super::master_prompt::Variant::Full)).unwrap());
+                    eprintln!("SIZES   -> full: system {full} + tools {full_tools} = {}", full + full_tools);
+                    // Lesen: voll in höchstens 32768 – auch seit #414, obwohl die Werkzeuge, die Steuern brauchen, in der Liste
+                    // stehen (die volle Fassung nennt sie nur knapp). Steuern ohne Expertenmodus (Entscheidung des Nutzers,
+                    // 3.2.0): bleibt bei 32768, dort die Kurzfassung mit `more_tools` – nie 65536. Steuern im Expertenmodus:
+                    // voll in 65536.
                     match (level, expert) {
                         (McpLevel::Control, false) => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model}"),
                         (McpLevel::Control, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
-                        _ => assert!(ctx <= 32768 && plan.variant == super::super::master_prompt::Variant::Full, "{model} {expert} {level:?}: {ctx} {:?}", plan.variant),
+                        _ => {
+                            assert!(ctx <= 32768 && plan.variant == super::super::master_prompt::Variant::Full, "{model} {expert} {level:?}: {ctx} {:?}", plan.variant);
+                            assert!(crate::llm::config::prompt_fits(32768, full + full_tools), "{model} {expert}: Lesen voll in 32768: {}", full + full_tools);
+                        }
                     }
                 }
             }
@@ -1724,9 +1846,19 @@ mod tests {
             c.servers = vec![o];
             let p = prepare(&meta(), &[msg(store::Role::User, "q")], &c).unwrap();
             assert!(p.request.messages[0].content.contains(full_marker), "{level:?} {expert}: voller Prompt");
-            assert_eq!(p.request.tools, ToolPolicy::new(cfg.clone(), None, expert).specs());
+            // jedes Werkzeug (#414); die gerade nicht laufen können, mit knappem Schema (Review #414)
+            let pol_full = ToolPolicy::new(cfg.clone(), None, expert);
+            assert_eq!(p.request.tools, super::super::master_prompt::request_specs(&pol_full, super::super::master_prompt::Variant::Full));
+            let names = |v: &[llm::ToolSpec]| v.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+            assert_eq!(names(&p.request.tools), names(&pol_full.specs()), "{level:?} {expert}: alle Werkzeuge");
+            for t in &p.request.tools {
+                let full = pol_full.specs().into_iter().find(|s| s.name == t.name).unwrap();
+                assert_eq!(t == &full, pol_full.ready(&t.name), "{}: volles Schema genau, wenn es laufen kann", t.name);
+            }
+
             // Ollama ohne eigene Angabe: automatischer Kontext, voller Prompt – außer Steuern ohne Expertenmodus: bleibt bei
-            // 32768 mit der Kurzfassung (Entscheidung des Nutzers, 3.2.0)
+            // 32768 mit der Kurzfassung (Entscheidung des Nutzers, 3.2.0). Lesen bekommt auch seit #414 die volle Fassung
+            // (die Werkzeuge, die Steuern brauchen, stehen dort nur knapp).
             let mut s = server("http://localhost:11434", ServerKind::Ollama);
             s.set_model_cfg(cfg.clone());
             c.servers = vec![s];
@@ -1746,8 +1878,9 @@ mod tests {
         assert!(p.note.is_some() && !p.request.messages[0].content.contains(full_marker), "{:?}", p.note);
     }
 
-    /// Review 3.2.0: Die Anfrage folgt der Stufe des Projekts (`TurnContext::project_cap`): keine Schemas und keine Doku
-    /// verbotener Werkzeuge, der Prompt nennt die wirksame Stufe; ein gesperrtes Projekt hat keine Paneldeck-Werkzeuge.
+    /// Review 3.2.0: Die Anfrage folgt der Stufe des Projekts (`TurnContext::project_cap`): der Prompt nennt die wirksame
+    /// Stufe. Seit #414 (Entscheidung des Nutzers) stehen Schemas und Doku der Werkzeuge darüber trotzdem in der Anfrage –
+    /// das Modell kennt sie –, jeder Aufruf wird aber vor der Freigabe-Frage abgelehnt (`forbidden` bzw. `project_locked`).
     #[test]
     fn the_request_follows_the_project_cap() {
         let cfg = LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(65536), ..LlmModel::named("m1") };
@@ -1758,16 +1891,29 @@ mod tests {
         assert!(names(&open).iter().any(|n| n == "send_text"), "ohne Grenze wie bisher");
         let ro = TurnContext { project_cap: McpLevel::Read, ..cx(vec![s.clone()]) };
         let tools = names(&ro);
-        assert!(tools.iter().any(|n| n == "list_sessions") && !tools.iter().any(|n| n == "send_text" || n == "close_session" || n == "create_ticket"), "{tools:?}");
+        assert!(tools.iter().any(|n| n == "list_sessions") && tools.iter().any(|n| n == "send_text") && !tools.iter().any(|n| n == "create_ticket"), "{tools:?}");
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &ro).unwrap();
         let sys = &p.request.messages[0].content;
         assert!(sys.contains("Tool level: **Read**") && sys.contains("limits the Paneldeck tools to **Read**"), "wirksame Stufe im Prompt");
-        assert!(!sys.contains("### send_text"), "keine Doku verbotener Werkzeuge");
+        assert!(sys.contains("send_text, send_keys") && !sys.contains("### send_text") && sys.contains("Some tools cannot run right now"), "#414: knapp genannt, als abgelehnt erklärt");
+        assert!(sys.contains("\n- Need level Control; the project of this chat only allows reading (only the user can change it): "), "Grund in der Liste");
+
+
+        // … und der Aufruf wird mit derselben Grenze abgelehnt, vor jeder Freigabe-Frage.
+        let pol_ro = ToolPolicy::new(cfg.clone(), None, false).with_project_cap(McpLevel::Read);
+        for (t, a) in [("send_text", serde_json::json!({"session": 1, "text": "x"})), ("close_session", serde_json::json!({"session": 1}))] {
+            let (st, body) = pol_ro.check(&store::ToolCall { id: "c".into(), name: t.into(), arguments: a }).unwrap_err();
+            assert!(st == store::ToolStatus::Denied && body.contains("forbidden"), "{t}: {body}");
+        }
         let locked = TurnContext { project_cap: McpLevel::Off, ..cx(vec![s]) };
         let left = names(&locked);
-        assert!(left.iter().all(|n| super::super::agent::is_agent_tool(n) || n == super::super::more_tools::NAME), "gesperrt: nur die eigenen Werkzeuge des Chats: {left:?}");
-        assert!(!left.iter().any(|n| n == "list_sessions"));
+        assert!(left.iter().any(|n| n == "list_sessions"), "#414: gelistet: {left:?}");
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &locked).unwrap();
-        assert!(!p.request.messages[0].content.contains("### list_sessions"));
+        assert!(p.request.messages[0].content.contains("Paneldeck tools return `project_locked` here"));
+        let pol_locked = ToolPolicy::new(cfg, None, false).with_project_cap(McpLevel::Off);
+        for t in ["list_sessions", "send_text", "list_todos"] {
+            let (st, body) = pol_locked.check(&store::ToolCall { id: "c".into(), name: t.into(), arguments: serde_json::json!({"session": 1, "text": "x"}) }).unwrap_err();
+            assert!(st == store::ToolStatus::Denied && body.contains(crate::access::LOCKED_CODE), "gesperrt: {t}: {body}");
+        }
     }
 }

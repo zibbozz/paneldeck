@@ -586,7 +586,10 @@ impl App {
             let id = ui.make_persistent_id("procs_section");
             let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
             let open = state.is_open();
-            let running = self.procs.defs.iter().filter(|d| self.procs.status(d.id).active()).count();
+            // Gezählt werden auch die llama.cpp-Server (#404), die darunter in der Liste stehen.
+            let servers = crate::llm::llamacpp::manager::manager().snapshot();
+            let running = self.procs.defs.iter().filter(|d| self.procs.status(d.id).active()).count() + servers.iter().filter(|s| s.phase.active()).count();
+            let total = self.procs.defs.len() + servers.len();
             ui.horizontal(|ui| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new((ui.available_width() - 34.0).max(40.0), 22.0), Sense::click());
                 let p = ui.painter();
@@ -598,12 +601,7 @@ impl App {
                     vec![Pos2::new(cx - 2.5, cy - 4.0), Pos2::new(cx - 2.5, cy + 4.0), Pos2::new(cx + 3.0, cy)]
                 };
                 p.add(egui::Shape::convex_polygon(pts, weak, Stroke::NONE));
-                let title = if running > 0 {
-                    format!("{}  {}/{}", lang.t("PROZESSE", "PROCESSES"), running, self.procs.defs.len())
-                } else {
-                    format!("{}  {}", lang.t("PROZESSE", "PROCESSES"), self.procs.defs.len())
-                };
-                let g = p.layout_no_wrap(title, FontId::proportional(11.5), weak);
+                let g = p.layout_no_wrap(section_title(lang, running, total), FontId::proportional(11.5), weak);
                 p.galley(Pos2::new(r.min.x + 18.0, cy - g.size().y / 2.0), g, weak);
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -624,6 +622,12 @@ impl App {
             }
             let pid = self.active_project;
             let shown: Vec<u64> = self.procs.defs.iter().filter(|d| d.project == 0 || d.project == pid || self.procs.status(d.id).active()).map(|d| d.id).collect();
+            // llama.cpp-Server, die Paneldeck selbst gestartet hat (#404), stehen mit in der Liste.
+            let llama = !servers.is_empty();
+            if shown.is_empty() && llama {
+                self.llama_proc_rows(ui);
+                return;
+            }
             if shown.is_empty() {
                 ui.label(
                     RichText::new(lang.t(
@@ -667,6 +671,9 @@ impl App {
                     for id in members {
                         self.proc_row(ui, id);
                     }
+                }
+                if llama {
+                    self.llama_proc_rows(ui);
                 }
             });
         });
@@ -730,6 +737,7 @@ impl App {
         if resp.clicked() && !clicked_btn {
             self.procs.view = Some(id);
             self.procs.focus_view = true;
+            self.llama.view = None;
         }
         if resp.double_clicked() && !status.active() {
             self.procs.cmds.push(Cmd::Start(id));
@@ -753,6 +761,7 @@ impl App {
             }
             if ui.button(lang.t("Ausgabe zeigen", "Show output")).clicked() {
                 self.procs.view = Some(id);
+                self.llama.view = None;
                 ui.close();
             }
             ui.separator();
@@ -1395,9 +1404,30 @@ fn proc_cwd_kind(shell: &ShellSpec, spec: &mut ShellSpec, cwd: &str, lang: Lang,
     }
 }
 
+/// Überschrift des Abschnitts „Prozesse“: „PROZESSE  3“ bzw. mit laufenden „PROZESSE  1/3“. `total` zählt die
+/// eingerichteten Prozesse und die llama.cpp-Server darunter (#404).
+fn section_title(lang: Lang, running: usize, total: usize) -> String {
+    let head = lang.t("PROZESSE", "PROCESSES");
+    if running > 0 {
+        format!("{head}  {running}/{total}")
+    } else {
+        format!("{head}  {total}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Klicktest 3.4.0: „PROZESSE 0“ über einem laufenden llama.cpp-Server – die Zahl zählt sie jetzt mit (die App
+    /// übergibt Prozesse + Server).
+    #[test]
+    fn the_section_title_counts_what_is_listed() {
+        assert_eq!(section_title(Lang::De, 0, 0), "PROZESSE  0");
+        assert_eq!(section_title(Lang::De, 1, 1), "PROZESSE  1/1");
+        assert_eq!(section_title(Lang::En, 0, 2), "PROCESSES  2");
+        assert_eq!(section_title(Lang::En, 2, 3), "PROCESSES  2/3");
+    }
 
     /// #392: Ordner nach der Pfadart der Shell – WSL über `--cd` (auch für Linux-Ordner), Git Bash `/c/x` und `~`.
     #[test]

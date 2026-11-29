@@ -621,7 +621,7 @@ fn build() -> Vec<Item> {
             ("Aktionen beim Speichern", "Actions on save"),
             ("Regeln je Datei, Ordner oder Muster: vorher formatieren oder Leerraum entfernen, danach Befehle, Kopieren", "Rules per file, folder or pattern: format or trim whitespace before, commands or copying afterwards"),
             &["save actions", "regeln", "rules", "lint", "upload", "scp", "rsync", "format on save", "beim speichern formatieren", "trim", "save-actions.json"],
-            Def::A { modified: |a| !a.save_actions.cfg.enabled || !a.save_actions.cfg.rules.is_empty(), reset: None },
+            Def::A { modified: |a| a.save_actions.cfg.enabled || !a.save_actions.cfg.rules.is_empty(), reset: None },
         ),
         // ---- Claude › Allgemein
         it(ClaudeGeneral, "claude_mode", ("Claude-Modus", "Claude mode"), ("Zeigt Claude-Funktionen: Start, Status, Kosten, Verlauf", "Shows Claude features: start, status, cost, history"), &["claude code", "status", "kosten", "cost", "verlauf", "history"], f!(claude_mode)),

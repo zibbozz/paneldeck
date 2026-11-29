@@ -26,6 +26,7 @@ fn kind_label(k: ServerKind, lang: Lang) -> &'static str {
     match k {
         ServerKind::Ollama => "Ollama",
         ServerKind::OpenAi => lang.t("OpenAI-kompatibel (LM Studio, llama.cpp, vLLM)", "OpenAI-compatible (LM Studio, llama.cpp, vLLM)"),
+        ServerKind::LlamaCpp => lang.t("llama.cpp (von Paneldeck gestartet)", "llama.cpp (started by Paneldeck)"),
     }
 }
 
@@ -33,6 +34,8 @@ fn default_url(k: ServerKind) -> &'static str {
     match k {
         ServerKind::Ollama => config::OLLAMA_LOCAL,
         ServerKind::OpenAi => "http://localhost:1234/v1",
+        // Adresse vergibt Paneldeck selbst (127.0.0.1, Port je Modell).
+        ServerKind::LlamaCpp => "",
     }
 }
 
@@ -208,11 +211,15 @@ impl ServerForm {
 
     /// Formular übernehmen (neuer Server oder Änderung). Rückgabe: Kennung des Servers.
     pub fn apply(&self, servers: &mut Vec<LlmServer>, lang: Lang) -> Result<String, String> {
-        if let Some(e) = self.url_error(lang) {
+        // llama.cpp (#404): Adresse und Schlüssel vergibt Paneldeck je Modell selbst.
+        let llama = self.kind == ServerKind::LlamaCpp;
+        if let Some(e) = self.url_error(lang).filter(|_| !llama) {
             return Err(e);
         }
         let key = self.key.trim();
-        let api_key = if !key.is_empty() {
+        let api_key = if llama {
+            Some(String::new())
+        } else if !key.is_empty() {
             if !llm::http::bearer_ok(key) {
                 return Err(LlmError::BadKey.text(lang));
             }
@@ -224,7 +231,7 @@ impl ServerForm {
         };
         let name = if self.name.trim().is_empty() { kind_label(self.kind, lang).split(" (").next().unwrap_or("").to_string() } else { self.name.trim().to_string() };
         let timeout = (self.timeout > 0).then(|| self.timeout.clamp(5, 3600));
-        let url = self.url.trim().to_string();
+        let url = if llama { String::new() } else { self.url.trim().to_string() };
         let idx = match &self.id {
             Some(id) => servers.iter().position(|s| &s.id == id).ok_or_else(|| lang.t("Der Server wurde inzwischen entfernt.", "The server has been removed meanwhile.").to_string())?,
             None => {
@@ -264,6 +271,8 @@ pub(super) struct ModelsUi {
     pub sensitive_text: Option<String>,
     pub search_key: String,
     pub search_msg: Option<String>,
+    /// llama.cpp (#404): Suche, Hilfetexte, Bestätigungen.
+    pub llama: super::llama_settings_ui::LlamaSettingsUi,
 }
 
 /// Abschnitt „Agenten-Werkzeuge“ unter den Servern (#338): sensible Dateien, Zeitlimit für Befehle im Terminal des
@@ -482,6 +491,16 @@ pub(super) fn models_tab(ui: &mut Ui, lang: Lang, all: &mut LlmServers, st: &mut
                     out.changed = true;
                 }
             });
+            // llama.cpp (#404): nur, wenn ein llama-server da ist (Komponente oder PATH); nichts ohne Klick.
+            if super::llama_settings_ui::llama_available(&mut st.llama) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(lang.t("Vorschlag: llama.cpp auf diesem Rechner (Paneldeck startet llama-server selbst)", "Suggestion: llama.cpp on this computer (Paneldeck starts llama-server itself)"));
+                    if ui.button(lang.t("Hinzufügen", "Add")).on_hover_text(lang.t("Legt einen llama.cpp-Server an; danach Modellordner wählen.", "Adds a llama.cpp server; then choose model folders.")).clicked() {
+                        super::llama_settings_ui::add_llama_server(servers);
+                        out.changed = true;
+                    }
+                });
+            }
         });
         ui.add_space(S2);
     }
@@ -518,14 +537,15 @@ fn server_block(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mut ModelsUi, c
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(RichText::new(s.label()).strong());
-            ui.label(RichText::new(format!("{} · {}", kind_label(s.kind, lang).split(" (").next().unwrap_or(""), s.url)).small().color(style::dim(ui)));
+            let addr = if s.kind == ServerKind::LlamaCpp { kind_label(s.kind, lang).to_string() } else { format!("{} · {}", kind_label(s.kind, lang).split(" (").next().unwrap_or(""), s.url) };
+            ui.label(RichText::new(addr).small().color(style::dim(ui)));
             if !s.api_key.is_empty() {
                 ui.label(RichText::new("🔑").small()).on_hover_text(lang.t("API-Schlüssel gespeichert (verschlüsselt für deinen Windows-Benutzer)", "API key stored (encrypted for your Windows user)"));
             }
         });
         ui.horizontal(|ui| {
             let busy = conn.busy(&s.id);
-            if ui.add_enabled(!busy, egui::Button::new(lang.t("Verbinden", "Connect"))).on_hover_text(lang.t("Modellliste vom Server abrufen", "Fetch the model list from the server")).clicked() {
+            if s.kind != ServerKind::LlamaCpp && ui.add_enabled(!busy, egui::Button::new(lang.t("Verbinden", "Connect"))).on_hover_text(lang.t("Modellliste vom Server abrufen", "Fetch the model list from the server")).clicked() {
                 out.connect.push(s.id.clone());
             }
             if busy {
@@ -557,12 +577,17 @@ fn server_block(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mut ModelsUi, c
                 *s = n;
             }
         }
+        // llama.cpp (#404): Programm, Modellordner, Grenzen, Funde.
+        if s.kind == ServerKind::LlamaCpp && super::llama_settings_ui::server_section(ui, lang, s, &mut st.llama).changed {
+            out.changed = true;
+        }
         let names = s.model_names();
         if names.is_empty() {
-            ui.label(RichText::new(lang.t("Noch keine Modelle bekannt – „Verbinden“ ruft die Liste ab.", "No models known yet – “Connect” fetches the list.")).small().color(style::dim(ui)));
+            let t = if s.kind == ServerKind::LlamaCpp { lang.t("Noch keine Modelle – einen Modellordner wählen und gefundene Modelle hinzufügen.", "No models yet – choose a model folder and add the models found there.") } else { lang.t("Noch keine Modelle bekannt – „Verbinden“ ruft die Liste ab.", "No models known yet – “Connect” fetches the list.") };
+            ui.label(RichText::new(t).small().color(style::dim(ui)));
         }
         for name in names {
-            model_row(ui, lang, s, &name, expert, out, &mut st.prompt);
+            model_row(ui, lang, s, &name, expert, out, &mut st.prompt, &mut st.llama);
         }
     });
 }
@@ -576,7 +601,7 @@ fn server_form(ui: &mut Ui, lang: Lang, servers: &mut Vec<LlmServer>, st: &mut M
         row(ui, lang.t("Typ", "Type"), |ui| {
             let before = f.kind;
             egui::ComboBox::from_id_salt("llm_kind").selected_text(kind_label(f.kind, lang)).width(300.0).show_ui(ui, |ui| {
-                for k in [ServerKind::Ollama, ServerKind::OpenAi] {
+                for k in [ServerKind::Ollama, ServerKind::OpenAi, ServerKind::LlamaCpp] {
                     ui.selectable_value(&mut f.kind, k, kind_label(k, lang));
                 }
             });
@@ -588,6 +613,11 @@ fn server_form(ui: &mut Ui, lang: Lang, servers: &mut Vec<LlmServer>, st: &mut M
         row(ui, lang.t("Name", "Name"), |ui| {
             ui.add(egui::TextEdit::singleline(&mut f.name).hint_text(kind_label(f.kind, lang).split(" (").next().unwrap_or("")).desired_width(300.0));
         });
+        let llama = f.kind == ServerKind::LlamaCpp;
+        if llama {
+            ui.label(RichText::new(lang.t("Paneldeck startet llama-server selbst (ein Prozess je geladenem Modell, nur 127.0.0.1, außer du gibst es je Modell frei). Programm, Modellordner und Optionen stehen nach dem Speichern beim Server.", "Paneldeck starts llama-server itself (one process per loaded model, only 127.0.0.1 unless you open it per model). Program, model folders and options are shown at the server after saving.")).small().color(style::dim(ui)));
+        }
+        if !llama {
         row(ui, lang.t("Adresse", "Address"), |ui| {
             ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(300.0));
         });
@@ -607,6 +637,7 @@ fn server_form(ui: &mut Ui, lang: Lang, servers: &mut Vec<LlmServer>, st: &mut M
                 ui.checkbox(&mut f.clear_key, lang.t("Schlüssel entfernen", "Remove key"));
             }
         });
+        }
         row(ui, lang.t("Wartezeit", "Timeout"), |ui| {
             ui.add(egui::DragValue::new(&mut f.timeout).range(0..=3600).suffix(" s"));
             ui.label(RichText::new(lang.t("auf Daten, auch auf das erste Token (0 = Standard 300 s)", "for data, including the first token (0 = default 300 s)")).small().color(style::dim(ui)));
@@ -676,6 +707,19 @@ fn default_off_hint(lang: Lang) -> &'static str {
     )
 }
 
+/// Kennzeichen eines Werkzeugs über der Stufe des Modells in der Liste der Werkzeuge je Modell (#414).
+fn above_level_mark(lang: Lang) -> &'static str {
+    lang.t("(braucht Steuern)", "(needs Control)")
+}
+
+/// Tooltip-Zusatz zu [`above_level_mark`].
+fn above_level_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Das Modell kennt dieses Werkzeug, solange es angehakt ist, kann es bei seiner Stufe aber nicht nutzen: Ein Aufruf wird abgelehnt und das Modell erfährt, dass die Stufe Steuern nötig ist. Abwählen nimmt es ganz aus der Liste des Modells.",
+        "The model knows this tool while it is checked, but cannot use it at its level: a call is refused and the model is told that the level Control is needed. Uncheck it to remove it from the model's list entirely.",
+    )
+}
+
 /// Anzeige neben dem gesperrten Regler, solange der Server-Standard gilt.
 fn context_default_label(detected: Option<u32>, lang: Lang) -> String {
     let (head, n) = match detected {
@@ -705,13 +749,24 @@ pub(super) fn model_summary(s: &LlmServer, name: &str, lang: Lang) -> String {
     format!("{tools} · {} {ctx}{vision}{missing}", lang.t("Kontext", "context"))
 }
 
-fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: bool, out: &mut ModelsOut, prompt: &mut super::prompt_ui::PromptUi) {
+#[allow(clippy::too_many_arguments)]
+fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: bool, out: &mut ModelsOut, prompt: &mut super::prompt_ui::PromptUi, llama: &mut super::llama_settings_ui::LlamaSettingsUi) {
     let before = s.model_cfg(name);
     let mut cfg = before.clone();
     let mut job = egui::text::LayoutJob::default();
     job.append(name, 0.0, egui::TextFormat { font_id: egui::FontId::monospace(12.5), color: ui.visuals().text_color(), ..Default::default() });
     job.append(&model_summary(s, name, lang), 10.0, egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: style::dim(ui), ..Default::default() });
+    let is_llama = s.kind == ServerKind::LlamaCpp;
+    let mut remove_model = false;
     egui::CollapsingHeader::new(job).id_salt(("llm_model", s.id.as_str(), name)).show(ui, |ui| {
+        // llama.cpp (#404): Zustand, Laden/Entladen, Kurzzeile, Speicher, Details aus dem GGUF.
+        if is_llama {
+            super::llama_settings_ui::model_head(ui, lang, s, name, llama);
+            if ui.small_button(lang.t("Modell entfernen", "Remove model")).on_hover_text(lang.t("Entfernt nur den Eintrag; die Datei bleibt.", "Only removes the entry; the file stays.")).clicked() {
+                remove_model = true;
+            }
+            ui.add_space(S1);
+        }
         row(ui, lang.t("Stufe", "Level"), |ui| {
             for l in [McpLevel::Off, McpLevel::Read, McpLevel::Control] {
                 // Jede Wahl hier gilt als bewusst getroffen (der erste Chat fragt dann nicht mehr nach).
@@ -732,6 +787,9 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
             ui.add(egui::DragValue::new(&mut cfg.max_steps).range(1..=config::MAX_STEPS));
             ui.label(RichText::new(lang.t("Werkzeugaufrufe je Antwort", "tool calls per answer")).small().color(style::dim(ui)));
         });
+        if is_llama && s.llama_without_jinja(name) && cfg.level != McpLevel::Off {
+            ui.label(RichText::new(lang.t("Werkzeuge sind aus, weil Jinja aus ist (unten bei llama-server einschalten).", "Tools are off because Jinja is off (turn it on below under llama-server).")).small().color(warn_col()));
+        }
         row(ui, lang.t("Werkzeugaufrufe", "Tool calling"), |ui| {
             let detected = s.info(name).and_then(|i| i.tools);
             let auto = format!("{} ({})", lang.t("Automatisch", "Auto"), match detected {
@@ -787,33 +845,52 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
                         .custom_parser(parse_digits)
                         .suffix(lang.t(" Tokens", " tokens")),
                 );
+            } else if is_llama {
+                ui.label(RichText::new(super::llama_settings_ui::context_label(s, name, lang)).small().color(style::dim(ui)));
             } else {
                 ui.label(RichText::new(context_default_label(detected, lang)).small().color(style::dim(ui)));
             }
         });
+        if is_llama {
+            if let Some(m) = crate::llm::llamacpp::model_max_ctx(s, name) {
+                if cfg.context_length.is_some_and(|c| u64::from(c) > m) {
+                    ui.label(RichText::new(lang.t("Mehr Kontext, als das Modell gelernt hat – die Antworten werden darüber meist schlechter.", "More context than the model was trained for – answers usually get worse beyond it.")).small().color(warn_col()));
+                }
+            }
+            super::llama_settings_ui::model_options(ui, lang, s, name, &mut cfg, llama);
+        }
         if cfg.level != McpLevel::Off {
             ui.label(RichText::new(lang.t("Werkzeuge (abgewählte darf das Modell nicht nutzen):", "Tools (unchecked ones are not available to the model):")).small().color(style::dim(ui)));
-            // Paneldeck-Werkzeuge, darunter die Agenten-Werkzeuge der Chats (#338; `run_command` steht nur dort).
-            let tools: Vec<(&str, String)> = crate::mcp::tools().into_iter().filter(|t| t.level <= cfg.level && t.group.available(expert) && !crate::chat::agent::is_agent_tool(t.name)).map(|t| (t.name, t.description.chars().take(300).collect())).collect();
-            let agent: Vec<(&str, String)> = crate::chat::agent::defs().into_iter().filter(|d| d.level <= cfg.level).map(|d| (d.name, d.description.to_string())).collect();
+            // Paneldeck-Werkzeuge, darunter die Agenten-Werkzeuge der Chats (#338; `run_command` steht nur dort). Seit #414
+            // kennt das Modell jedes angehakte Werkzeug seines To-do-Modus, auch über seiner Stufe (der Aufruf wird dann
+            // abgelehnt) – darum stehen hier alle, die über der Stufe mit Kennzeichen; abwählen nimmt sie aus der Liste.
+            let tools: Vec<(&str, String, McpLevel)> = crate::mcp::tools().into_iter().filter(|t| t.group.available(expert) && !crate::chat::agent::is_agent_tool(t.name)).map(|t| (t.name, t.description.chars().take(300).collect(), t.level)).collect();
+            let agent: Vec<(&str, String, McpLevel)> = crate::chat::agent::defs().into_iter().map(|d| (d.name, d.description.to_string(), d.level)).collect();
             for (title, list, salt) in [(None, tools, "llm_tools"), (Some(lang.t("Agenten-Werkzeuge (Dateien, Suche, Befehle, Git, Web, To-dos):", "Agent tools (files, search, commands, git, web, to-dos):")), agent, "llm_agent_tools")] {
                 if let Some(t) = title {
                     ui.add_space(S1);
                     ui.label(RichText::new(t).small().color(style::dim(ui)));
                 }
                 egui::Grid::new((salt, s.id.as_str(), name)).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
-                    for (k, (tool, desc)) in list.iter().enumerate() {
+                    for (k, (tool, desc, level)) in list.iter().enumerate() {
+                        let above = *level > cfg.level;
                         // Neue Werkzeuge von 3.2.0 sind für Chats standardmäßig aus (#393): sie stehen ohne Häkchen da und
                         // sind als solche gekennzeichnet; anhaken schaltet sie für dieses Modell ein.
                         let mut on = crate::chat::tools::tool_checked(&cfg, tool);
                         let off_default = crate::chat::tools::default_off(tool);
                         ui.horizontal(|ui| {
-                            let hover = if off_default { format!("{desc}\n\n{}", default_off_hint(lang)) } else { desc.clone() };
+                            let mut hover = if off_default { format!("{desc}\n\n{}", default_off_hint(lang)) } else { desc.clone() };
+                            if above {
+                                hover = format!("{hover}\n\n{}", above_level_hint(lang));
+                            }
                             if ui.checkbox(&mut on, RichText::new(*tool).monospace().size(12.0)).on_hover_text(hover).changed() {
                                 crate::chat::tools::set_tool_checked(&mut cfg, tool, on);
                             }
                             if off_default {
                                 ui.label(RichText::new(default_off_mark(lang)).small().color(style::dim(ui)));
+                            }
+                            if above {
+                                ui.label(RichText::new(above_level_mark(lang)).small().color(style::dim(ui)));
                             }
                         });
                         if !k.is_multiple_of(2) {
@@ -826,6 +903,12 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
         // Teile des Master-Prompts für dieses Modell (#341).
         super::prompt_ui::model_section(ui, lang, s, name, &mut cfg, prompt, expert);
     });
+    if remove_model {
+        s.models.retain(|m| m.name != name);
+        s.last_models.retain(|m| m.name != name);
+        out.changed = true;
+        return;
+    }
     if cfg != before {
         s.set_model_cfg(cfg);
         out.changed = true;
@@ -950,7 +1033,7 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
     }
     ui.horizontal(|ui| {
         let busy = conn.busy(&server.id);
-        if ui.add_enabled(!busy, egui::Button::new(lang.t("Verbinden", "Connect"))).on_hover_text(lang.t("Modellliste vom Server abrufen", "Fetch the model list from the server")).clicked() {
+        if server.kind != ServerKind::LlamaCpp && ui.add_enabled(!busy, egui::Button::new(lang.t("Verbinden", "Connect"))).on_hover_text(lang.t("Modellliste vom Server abrufen", "Fetch the model list from the server")).clicked() {
             out.connect = Some(server.id.clone());
         }
         if busy {
@@ -1027,6 +1110,11 @@ impl super::App {
         let ctx = ui.ctx().clone();
         let mut changed = false;
         super::settings_items::block(ui, cx, "llm_servers", false, |ui| {
+            // llama.cpp (#404): beim Öffnen die Modellordner durchsuchen; einmaliger Hinweis für alte Einträge.
+            super::llama_settings_ui::page_shown(&ctx, &mut self.models_ui.llama, &self.settings.llm_servers);
+            if super::llama_settings_ui::migration_hint(ui, lang, &mut self.settings.llm_servers, &mut self.settings.llamacpp_hint_dismissed) {
+                changed = true;
+            }
             self.models_ui.prompt.global = self.settings.chat_prompt_parts;
             self.models_ui.prompt.repaint = Some(Self::llm_repaint(&ctx));
             let out = models_tab(ui, lang, &mut self.settings.llm_servers, &mut self.models_ui, &self.llm_conn, crate::mcp::expert_mode());
@@ -1034,7 +1122,7 @@ impl super::App {
             for id in &out.connect {
                 self.llm_connect(&ctx, id);
             }
-            changed = out.changed;
+            changed |= out.changed;
         });
         self.models_page_done(&ctx, changed);
         super::settings_items::link(ui, cx, lang.t("MCP-Stufe für externe Agenten:", "MCP level for external agents:"), super::settings_nav::Page::AgentsAccess);
@@ -1085,7 +1173,14 @@ impl super::App {
     pub(super) fn new_chat_ui(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.new_chat.take() else { return };
         let lang = self.settings.language;
+        let before = (d.server.clone(), d.model.clone());
         let out = new_chat_modal(ctx, &mut d, &self.settings.llm_servers, &self.llm_conn, lang);
+        // llama.cpp (#404): das gewählte Modell lädt schon im Hintergrund.
+        if (d.server.clone(), d.model.clone()) != before && !d.model.is_empty() {
+            if let Some(s) = self.settings.llm_servers.iter().find(|s| s.id == d.server) {
+                super::llama_ui::preload(s, &d.model, lang);
+            }
+        }
         if let Some(id) = &out.connect {
             self.llm_connect(ctx, id);
         }
@@ -1254,13 +1349,14 @@ mod tests {
             assert!(servers[0].model_cfg("llama3").level_chosen, "Wahl im Reiter gilt als getroffen");
             h.run(vec![], |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false));
             assert!(h.has("list_sessions"), "Werkzeugliste bei Stufe Lesen");
-            assert!(!h.has("send_text"), "Schreib-Werkzeuge erst bei Steuern");
+            // #414: auch die Schreib-Werkzeuge stehen da (das Modell kennt sie), gekennzeichnet als „braucht Steuern“
+            assert!(h.has("send_text") && h.has(above_level_mark(lang)), "Schreib-Werkzeuge gelistet und gekennzeichnet: {:?}", h.texts);
             // Stufe Steuern
             let o = h.click(lang.t("Steuern", "Control"), |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false), merge_models);
             assert!(o.changed);
             assert_eq!(servers[0].model_cfg("llama3").level, McpLevel::Control);
             h.run(vec![], |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false));
-            assert!(h.has("send_text"), "{:?}", h.texts);
+            assert!(h.has("send_text") && !h.has(above_level_mark(lang)), "{:?}", h.texts);
             // Werkzeug abwählen
             let o = h.click("list_sessions", |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false), merge_models);
             assert!(o.changed);

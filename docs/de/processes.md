@@ -84,6 +84,8 @@ Endet die Shell, laufen aber von ihr gestartete Programme weiter (z. B. ein im H
 Paneldeck sucht in der Ausgabe nach Adressen (z. B. `http://localhost:4200/`). Angeboten werden nur **lokale** Adressen – `localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]` und die eigene Netzwerkadresse dieses Rechners – und sie öffnen sich **nur per Klick** (↗ in der Liste oder die Adressknöpfe im Kopf der Ausgabe). `0.0.0.0` wird als `localhost` geöffnet.
 
 ## Agenten (MCP)
+Ab 3.4.0 stehen in der Liste auch die llama.cpp-Server, die Paneldeck für Chats selbst startet (`llama.cpp: <Modell>`, siehe [Chats mit lokalen Modellen](chat.md#llamacpp-von-paneldeck-gestartet-ab-340)): Status, Ausgabe, Stoppen, Neu starten und *Mit CPU starten*; sie stehen nicht in `processes.json` und enden mit Paneldeck.
+
 Agenten lesen die Prozessliste ab der Stufe *Lesen* (`list_processes`, `read_process_output`; Ausgabe und Befehle sind als nicht vertrauenswürdig gekennzeichnet) und starten, stoppen und starten Einträge oder Gruppen neu ab der Stufe *Steuern* (`start_process`, `stop_process`, `restart_process`). Einträge anlegen, ändern oder löschen kannst nur du. Siehe [Agenten-Schnittstelle](agent-interface.md#prozessliste).
 
 Ein Programm der Prozessliste, das selbst die Agenten-Schnittstelle von Paneldeck aufruft, zählt als keine Sitzung.

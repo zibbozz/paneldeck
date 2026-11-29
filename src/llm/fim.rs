@@ -69,13 +69,28 @@ impl FimApi {
         }
     }
 
-    /// Standard je Server-Typ („Automatisch“): Ollama → `/api/generate`, OpenAI-kompatibel → `/v1/completions`.
+    /// Standard je Server-Typ („Automatisch“): Ollama → `/api/generate`, OpenAI-kompatibel → `/v1/completions`, von
+    /// Paneldeck gestartetes llama.cpp (#404) → `/infill` (die KI-Vervollständigung nutzt solche Server noch nicht, siehe
+    /// [`managed_unsupported`]).
     pub fn for_kind(kind: ServerKind) -> FimApi {
         match kind {
             ServerKind::Ollama => FimApi::Ollama,
             ServerKind::OpenAi => FimApi::OpenAi,
+            ServerKind::LlamaCpp => FimApi::Infill,
         }
     }
+}
+
+/// Server, die Paneldeck selbst startet (llama.cpp, #404), haben keine feste Adresse – die vergibt Paneldeck erst beim
+/// Laden eines Modells. Die KI-Vervollständigung (#397) startet sie (noch) nicht und lehnt sie mit diesem Text ab.
+pub fn managed_unsupported(kind: ServerKind, lang: crate::state::Lang) -> Option<String> {
+    (kind == ServerKind::LlamaCpp).then(|| {
+        lang.t(
+            "Die KI-Vervollständigung nutzt noch keine llama.cpp-Server, die Paneldeck selbst startet – bitte einen Ollama- oder OpenAI-kompatiblen Server wählen.",
+            "AI completion does not use llama.cpp servers started by Paneldeck yet – please choose an Ollama or OpenAI-compatible server.",
+        )
+        .to_string()
+    })
 }
 
 /// Eine Anfrage: Text vor und nach dem Cursor (schon gekürzt), Höchstzahl Tokens der Antwort.
@@ -238,6 +253,8 @@ pub fn name_suggests_fim(name: &str) -> bool {
 pub fn models(t: &dyn Transport, ep: &Endpoint, cancel: &Arc<AtomicBool>) -> Result<Vec<FimModel>, LlmError> {
     match ep.kind {
         ServerKind::OpenAi => Ok(super::list_models(t, ep, cancel)?.into_iter().map(|m| FimModel { name: m.name, fim: None }).collect()),
+        // Ohne feste Adresse (#404); die Einstellungsseite bietet solche Server gar nicht an.
+        ServerKind::LlamaCpp => Ok(Vec::new()),
         ServerKind::Ollama => {
             let get = |m: Method, path: &str, body: Option<Value>| -> Result<Value, LlmError> {
                 let url = ep.api_url(path)?;

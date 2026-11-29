@@ -103,7 +103,8 @@ impl super::super::App {
             "Standardmäßig aus. Schlägt nach einer Tipp-Pause Code hinter dem Cursor vor (grauer Text): Tab übernimmt alles, Strg+→ Wort für Wort, Esc verwirft. Gesendet wird nur ein Ausschnitt der aktuellen Datei, nur an den hier gewählten Server.",
             "Off by default. After a typing pause suggests code after the cursor (grey text): Tab accepts everything, Ctrl+→ word by word, Esc discards. Only an excerpt of the current file is sent, only to the server chosen here.",
         ));
-        let servers = self.settings.llm_servers.list.clone();
+        // Von Paneldeck gestartete llama.cpp-Server (#404) haben keine feste Adresse; die KI-Vervollständigung nutzt sie noch nicht.
+        let servers: Vec<_> = self.settings.llm_servers.list.iter().filter(|s| fim::managed_unsupported(s.kind, lang).is_none()).cloned().collect();
         let st = &mut self.ed.ai.page;
         let a = &mut self.settings.editor.ai;
         srow(ui, cx, "ai_enabled", |ui| {

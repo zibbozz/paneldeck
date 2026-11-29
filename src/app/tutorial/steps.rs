@@ -715,8 +715,8 @@ const EDITOR: &[Step] = &[
         spot: Some(Spot::EditorMenuBar),
         title: tx("Menü Auswahl, Kommentar umschalten", "Selection menu, toggle comment"),
         body: tx(
-            "Das Menü Auswahl sammelt die Befehle der mehreren Cursor wie in Sublime Text: nächstes Vorkommen dazu, alle Vorkommen markieren, Cursor/Auswahl zurücknehmen ({key:ed_soft_undo}, der Text bleibt), nur ein Cursor. Die mittlere Maustaste zieht eine Spalte (mit Strg dazu), Alt+Klick auf einen Cursor nimmt ihn weg. {key:ed_toggle_comment} schaltet in Bearbeiten den Kommentar der Zeilen jedes Cursors um, mit dem Zeilenkommentar der Sprache.",
-            "The Selection menu gathers the multi-cursor commands like Sublime Text: add next occurrence, select all occurrences, undo cursor/selection change ({key:ed_soft_undo}, the text stays), single cursor. The middle mouse button drags a column (with Ctrl added), Alt+click on a cursor removes it. {key:ed_toggle_comment} in Edit toggles the comment of the lines of every cursor, with the language's line comment.",
+            "Das Menü Auswahl sammelt die Befehle der mehreren Cursor wie in Sublime Text: nächstes Vorkommen dazu, alle Vorkommen markieren, Cursor/Auswahl zurücknehmen ({key:ed_soft_undo}, der Text bleibt), nur ein Cursor. Die mittlere Maustaste zieht eine Spalte (mit Strg dazu), Alt+Klick auf einen Cursor nimmt ihn weg. {key:ed_toggle_comment} schaltet in Bearbeiten den Kommentar der Zeilen jedes Cursors um, mit dem Zeilenkommentar der Sprache. Die Menüleiste ist standardmäßig aus; einschalten unter Einstellungen → Editor → Allgemein → Menüleiste.",
+            "The Selection menu gathers the multi-cursor commands like Sublime Text: add next occurrence, select all occurrences, undo cursor/selection change ({key:ed_soft_undo}, the text stays), single cursor. The middle mouse button drags a column (with Ctrl added), Alt+click on a cursor removes it. {key:ed_toggle_comment} in Edit toggles the comment of the lines of every cursor, with the language's line comment. The menu bar is off by default; turn it on in Settings → Editor → General → Menu bar.",
         ),
         prep: EDITOR_FILE,
         done: None,
@@ -741,8 +741,8 @@ const EDITOR: &[Step] = &[
         spot: Some(Spot::EditorMenuBar),
         title: tx("Menüleiste und Formatieren", "Menu bar and formatting"),
         body: tx(
-            "Jede Teilung hat oben eine Menüleiste: Datei, Bearbeiten, Ansicht und Format – mit allen Befehlen und ihren Kürzeln; was gerade nicht passt, ist ausgegraut. Format formatiert JSON und XML ({key:ed_format}), minifiziert ({key:ed_minify}), prüft ({key:ed_validate}) und sortiert JSON-Schlüssel – lokal, als ein Rückgängig-Schritt, mit Auswahl nur die Auswahl. Ein Fehler zeigt Zeile und Spalte mit „Gehe zu“. Formatiert wird nie von allein: nur auf Knopfdruck oder beim Speichern über eine Regel mit der Aktion „Formatieren“ (Format → Beim Speichern formatieren …).",
-            "Every split has a menu bar at the top: File, Edit, View and Format – with all commands and their shortcuts; what does not apply right now is greyed out. Format pretty-prints JSON and XML ({key:ed_format}), minifies ({key:ed_minify}), validates ({key:ed_validate}) and sorts JSON keys – locally, as one undo step, with a selection only the selection. An error shows line and column with “Go to”. Nothing is formatted automatically: only on demand, or on save through a rule with the “Format” action (Format → Format on save …).",
+            "Jede Teilung hat oben eine Menüleiste: Datei, Bearbeiten, Ansicht und Format – mit allen Befehlen und ihren Kürzeln; was gerade nicht passt, ist ausgegraut. Format formatiert JSON und XML ({key:ed_format}), minifiziert ({key:ed_minify}), prüft ({key:ed_validate}) und sortiert JSON-Schlüssel – lokal, als ein Rückgängig-Schritt, mit Auswahl nur die Auswahl. Ein Fehler zeigt Zeile und Spalte mit „Gehe zu“. Formatiert wird nie von allein: nur auf Knopfdruck oder beim Speichern über eine Regel mit der Aktion „Formatieren“ (Format → Beim Speichern formatieren …). Aktionen beim Speichern sind standardmäßig aus: der Hauptschalter steht unter Einstellungen → Editor → Aktionen beim Speichern. Die Menüleiste ist standardmäßig aus; einschalten unter Einstellungen → Editor → Allgemein → Menüleiste.",
+            "Every split has a menu bar at the top: File, Edit, View and Format – with all commands and their shortcuts; what does not apply right now is greyed out. Format pretty-prints JSON and XML ({key:ed_format}), minifies ({key:ed_minify}), validates ({key:ed_validate}) and sorts JSON keys – locally, as one undo step, with a selection only the selection. An error shows line and column with “Go to”. Nothing is formatted automatically: only on demand, or on save through a rule with the “Format” action (Format → Format on save …). Actions on save are off by default: the main switch is in Settings → Editor → Actions on save. The menu bar is off by default; turn it on in Settings → Editor → General → Menu bar.",
         ),
         prep: EDITOR_FILE,
         done: None,
@@ -871,8 +871,8 @@ const EDITOR: &[Step] = &[
         spot: Some(Spot::EditorSaveActions),
         title: tx("Aktionen beim Speichern", "Actions on save"),
         body: tx(
-            "Regeln je Datei, Ordner oder Muster (wie .gitignore, z. B. src/**/*.ts): vor dem Schreiben Leerraum entfernen, Zeilenenden setzen oder formatieren, danach eigene Befehle (Lint, Upload mit scp/rsync), Kopieren an einen anderen lokalen Ort oder Paneldeck-Aktionen. Die Datei wird immer gespeichert; Fehler zeigen ein roter Punkt im Reiter und ein Hinweis mit der Ausgabe. Rechtsklick im Ordnerbaum legt eine Regel für Datei oder Ordner an.",
-            "Rules per file, folder or pattern (like .gitignore, e.g. src/**/*.ts): before writing trim whitespace, set line endings or format, afterwards your own commands (lint, upload with scp/rsync), copying to another local place or Paneldeck actions. The file is always saved; errors show a red dot on the tab and a notice with the output. Right-click in the folder tree to create a rule for a file or folder.",
+            "Regeln je Datei, Ordner oder Muster (wie .gitignore, z. B. src/**/*.ts): vor dem Schreiben Leerraum entfernen, Zeilenenden setzen oder formatieren, danach eigene Befehle (Lint, Upload mit scp/rsync), Kopieren an einen anderen lokalen Ort oder Paneldeck-Aktionen. Die Datei wird immer gespeichert; Fehler zeigen ein roter Punkt im Reiter und ein Hinweis mit der Ausgabe. Rechtsklick im Ordnerbaum legt eine Regel für Datei oder Ordner an. Alle Regeln laufen erst, wenn oben „Aktionen beim Speichern ausführen“ an ist (Standard aus).",
+            "Rules per file, folder or pattern (like .gitignore, e.g. src/**/*.ts): before writing trim whitespace, set line endings or format, afterwards your own commands (lint, upload with scp/rsync), copying to another local place or Paneldeck actions. The file is always saved; errors show a red dot on the tab and a notice with the output. Right-click in the folder tree to create a rule for a file or folder. Rules only run once “Run actions on save” at the top is on (off by default).",
         ),
         prep: &[Prep::Editor, Prep::Settings(Page::EditorOnSave)],
         done: None,
@@ -1184,6 +1184,19 @@ const CHAT: &[Step] = &[
         body: tx(
             "Füge einen Server hinzu – für Ollama auf diesem Rechner reicht der Vorschlag http://localhost:11434 – und klicke auf „Verbinden“, um seine Modelle abzurufen. API-Schlüssel werden verschlüsselt gespeichert.",
             "Add a server – for Ollama on this computer the suggestion http://localhost:11434 is enough – and click “Connect” to fetch its models. API keys are stored encrypted.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.llamacpp",
+        since: "3.4.0",
+        spot: Some(Spot::ModelsServers),
+        title: tx("Lokale Modelle mit llama.cpp", "Local models with llama.cpp"),
+        body: tx(
+            "Neu: Paneldeck kann llama.cpp selbst starten. Lege einen Server vom Typ „llama.cpp“ an, wähle deine Modellordner und füge die gefundenen GGUF-Modelle hinzu – ein Modell lädt im Hintergrund, sobald ein Chat damit offen ist, und entlädt sich nach 10 Minuten ohne Anfrage. Jede Option von llama-server hat ein eigenes Feld mit „?“. Ollama funktioniert wie bisher.",
+            "New: Paneldeck can start llama.cpp itself. Add a server of the type “llama.cpp”, choose your model folders and add the GGUF models found there – a model loads in the background as soon as a chat with it is open and unloads after 10 minutes without requests. Every option of llama-server has its own field with “?”. Ollama works as before.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
         done: None,

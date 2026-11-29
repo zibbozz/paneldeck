@@ -157,6 +157,15 @@ pub(in crate::app) fn begin_frame(on: bool, want: Option<Spot>) {
     });
 }
 
+/// Läuft eine Tour und will ihr aktueller Schritt das Ziel `s` zeigen? Für Bedienelemente, die standardmäßig
+/// ausgeschaltet sind (z. B. die Menüleiste des Editors): sie erscheinen für diesen Schritt trotzdem.
+pub(in crate::app) fn wants(s: Spot) -> bool {
+    REG.with(|r| {
+        let r = r.borrow();
+        r.on && r.want == Some(s)
+    })
+}
+
 /// Wo `s` in diesem Bild gemeldet wurde (zuletzt gemeldete Stelle gewinnt).
 pub(in crate::app) fn seen(s: Spot) -> Option<Seen> {
     REG.with(|r| r.borrow().cur.get(&s).copied())
