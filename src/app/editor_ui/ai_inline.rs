@@ -1,4 +1,4 @@
-//! KI-Inline-Vervollständigung im Editor (#397, 3.4.0): Geistertext nach dem Cursor, standardmäßig aus.
+//! KI-Inline-Vervollständigung im Editor (#397, 3.5.0): Geistertext nach dem Cursor, standardmäßig aus.
 //!
 //! Ablauf: Nach einer Tipp-Pause (Standard 300 ms) fragt der Editor den eingestellten Server (ein globaler Server samt
 //! Modell, *Einstellungen → Editor → KI-Vervollständigung*) im Hintergrund nach einem Vorschlag für die Stelle des

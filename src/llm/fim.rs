@@ -1,4 +1,4 @@
-//! KI-Inline-Vervollständigung (#397, 3.4.0): Fill-in-the-Middle-Anfragen an die eingetragenen LLM-Server.
+//! KI-Inline-Vervollständigung (#397, 3.5.0): Fill-in-the-Middle-Anfragen an die eingetragenen LLM-Server.
 //!
 //! Drei Endpunkte, alle ohne Datenstrom (die Antwort ist kurz, Abbruch über `cancel` geht trotzdem jederzeit):
 //! - Ollama `POST /api/generate` mit `prompt` (Text vor dem Cursor) und `suffix` (Text danach); das Modell braucht die

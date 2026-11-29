@@ -36,7 +36,7 @@ Der Reiter listet deine Server mit ihren Modellen.
 - **+ Server hinzufügen:** Typ (*Ollama* oder *OpenAI-kompatibel*), Name, Adresse, optional **API-Schlüssel** und **Wartezeit** (auf Daten, auch auf das erste Token; 0 = Standard 300 s). Eine Adresse außerhalb der [erlaubten Netze](#erlaubte-adressen-und-sicherheit) erscheint rot („Adresse nicht erlaubt“) und lässt sich nicht speichern.
 - **Verbinden** ruft die Modellliste ab. Jedes Modell zeigt, ob es Werkzeuge nutzen kann (*Werkzeuge ✓*, *keine Werkzeuge* oder *Werkzeuge ?*, wenn der Server es nicht verrät), und seine Kontextlänge. Läuft der Server nicht, kommt „Keine Verbindung zum Server … (Ollama: Port 11434)“.
 - **Bearbeiten** / **Entfernen …** eines Servers. Chats eines entfernten Servers antworten nicht mehr (sie zeigen einen Hinweis); den Server wieder hinzufügen, um sie fortzusetzen.
-- Dieselben Server bedienen die [KI-Inline-Vervollständigung](editor.md#ki-inline-vervollständigung) des Editors *(seit 3.4.0, standardmäßig aus)*: ein Server samt Modell, gewählt in *Einstellungen → Editor → KI-Vervollständigung*.
+- Dieselben Server bedienen die [KI-Inline-Vervollständigung](editor.md#ki-inline-vervollständigung) des Editors *(seit 3.5.0, standardmäßig aus)*: ein Server samt Modell, gewählt in *Einstellungen → Editor → KI-Vervollständigung*.
 
 ### API-Schlüssel
 Manche Server (z. B. ein vLLM- oder LM-Studio-Server mit Schlüssel) verlangen einen API-Schlüssel; er wird als `Authorization: Bearer <Schlüssel>` gesendet.

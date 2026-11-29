@@ -117,7 +117,7 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const REQUEST_FAILED: i64 = -32803;
 
 /// Anfragen des Servers, die Paneldeck in 3.3.0 immer ablehnt: sie würden Dateien ändern, Programme ausführen oder
-/// Dateien/Links öffnen (Entscheidung zu #367). Bleibt in 3.4.0 so (#397): Bearbeitungen gibt es nur als Antwort auf
+/// Dateien/Links öffnen (Entscheidung zu #367). Bleibt in 3.5.0 so (#397): Bearbeitungen gibt es nur als Antwort auf
 /// eigene Anfragen (Umbenennen, Code-Aktionen), geprüft von [`super::edit::plan`].
 // TODO(#397, Interview): `workspace/applyEdit` vom Server (z. B. nach einem Befehl einer Code-Aktion) zulassen – nur mit
 // Bestätigung in der Oberfläche und über denselben Plan (Wurzel, Versionen, keine Datei-Operationen)? Bis dahin abgelehnt.
@@ -443,7 +443,7 @@ pub struct Caps {
     pub save_text: bool,
     /// Diagnosen werden abgeholt (`textDocument/diagnostic`, LSP 3.17) statt nur gemeldet (z. B. tsgo).
     pub pull_diagnostics: bool,
-    // Ab 3.4.0 (#397):
+    // Ab 3.5.0 (#397):
     pub hover: bool,
     pub signature_help: bool,
     /// Zeichen, die die Signaturhilfe öffnen bzw. (bei offener Hilfe) neu fragen lassen.
@@ -544,7 +544,7 @@ pub fn parse_caps(init_result: &Value) -> Caps {
     }
 }
 
-/// Parameter für `initialize`: was Paneldeck kann – Vervollständigen, Diagnosen, Fortschritt (3.3.0), dazu (#397, 3.4.0)
+/// Parameter für `initialize`: was Paneldeck kann – Vervollständigen, Diagnosen, Fortschritt (3.3.0), dazu (#397, 3.5.0)
 /// Hover, Signaturhilfe, Gehe zu, Verweise, Umbenennen, Code-Aktionen, Formatieren, Gliederung. Bearbeitungen kommen nur
 /// als Antwort auf eigene Anfragen (`documentChanges` mit Versionen, ohne Datei-Operationen, alles oder nichts); der
 /// Server darf nichts von sich aus ändern (`applyEdit: false`), Befehle führt Paneldeck nicht aus.

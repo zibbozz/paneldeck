@@ -1,4 +1,4 @@
-//! *Einstellungen → Editor → KI-Vervollständigung* (#397, 3.4.0): ein globaler Server samt Modell (aus der Liste der
+//! *Einstellungen → Editor → KI-Vervollständigung* (#397, 3.5.0): ein globaler Server samt Modell (aus der Liste der
 //! LLM-Server, *Einstellungen → Modelle → Server & Modelle*), FIM-fähige Modelle markiert, *Testen* prüft FIM, Grenzen,
 //! ausgeschlossene Dateien und die bestätigten Server. Abrufe laufen im Hintergrund.
 

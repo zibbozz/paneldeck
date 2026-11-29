@@ -1,5 +1,5 @@
 //! Ein laufender Language Server (#367): Prozess (eigenes Job Object, ohne Fenster), Lese- und Schreibfaden, Anfragen
-//! mit Zeitgrenze, Dokumente öffnen/ändern/schließen, Diagnosen und Vervollständigen; ab 3.4.0 (#397) die weiteren
+//! mit Zeitgrenze, Dokumente öffnen/ändern/schließen, Diagnosen und Vervollständigen; ab 3.5.0 (#397) die weiteren
 //! Anfragen aus [`features`] (Hover, Signaturhilfe, Gehe zu, Verweise, Umbenennen, Code-Aktionen, Formatieren,
 //! Gliederung) – je Art höchstens eine offen (eine neue bricht die alte ab), mit Zeitgrenze, Ergebnis als
 //! [`Reply::Feature`]. Kein egui: die Oberfläche fragt [`Client::poll`] je Bild ab.

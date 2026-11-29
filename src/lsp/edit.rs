@@ -1,4 +1,4 @@
-//! Bearbeitungen eines Language Servers (#397, 3.4.0): `TextEdit`-Listen (Formatieren) und `WorkspaceEdit`
+//! Bearbeitungen eines Language Servers (#397, 3.5.0): `TextEdit`-Listen (Formatieren) und `WorkspaceEdit`
 //! (Umbenennen, Code-Aktionen) werden zu einem geprüften Plan ([`EditPlan`]); angewendet wird nur im Editor-Puffer, je
 //! Dokument als ein Rückgängig-Schritt ([`apply`] als reine Funktion, [`apply_to_document`] für den Editor) – nie auf
 //! der Platte. Geschlossene Dateien öffnet später die Oberfläche im Editor und ändert sie dort.
@@ -55,7 +55,7 @@ pub enum Refusal {
     OutsideRoot,
     /// Dokument inzwischen geändert bzw. geöffnet/geschlossen: erwarteter und aktueller Stand (`None` = nicht offen).
     VersionMismatch { expected: Option<i64>, current: Option<i64> },
-    /// Datei anlegen, umbenennen oder löschen (lehnt Paneldeck in 3.4.0 immer ab).
+    /// Datei anlegen, umbenennen oder löschen (lehnt Paneldeck in 3.5.0 immer ab).
     ResourceOperation,
     /// Änderungen überlappen sich.
     Overlap,

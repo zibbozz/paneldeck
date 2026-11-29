@@ -1,4 +1,4 @@
-//! Smart-Modus, Navigation (#397, 3.4.0): Gehe zu Definition (F12, Strg+Klick – öffnet die Datei bei Bedarf in einem
+//! Smart-Modus, Navigation (#397, 3.5.0): Gehe zu Definition (F12, Strg+Klick – öffnet die Datei bei Bedarf in einem
 //! Reiter), Vorschau im Text (Alt+F12), alle Verweise in einer Liste unten (Umschalt+F12, wie die Problemliste),
 //! zurück/vor (Alt+←/→ und die Maus-Seitentasten). Die Anfragen stellt [`crate::lsp::client::Client`]; hier nur, was
 //! mit den Antworten geschieht. Dateien außerhalb des Projekts werden nur geöffnet (gelesen), nie geändert; Ziele ohne

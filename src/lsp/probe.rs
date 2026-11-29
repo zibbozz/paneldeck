@@ -1,6 +1,6 @@
 //! Probe gegen echte Sprachserver (#367): nutzt den echten Weg von Paneldeck – Suche im PATH bzw. eigener Pfad
 //! ([`servers::resolve`], `.cmd`-Hüllen über `raw_arg`), [`client::Client::spawn`], `initialize`, `didOpen`,
-//! Diagnosen, Vervollständigen, ab 3.4.0 (#397) Hover, Gehe zu Definition und Gliederung (am Wort vor der Stelle des
+//! Diagnosen, Vervollständigen, ab 3.5.0 (#397) Hover, Gehe zu Definition und Gliederung (am Wort vor der Stelle des
 //! Vervollständigens), `shutdown`. Läuft nur von Hand (`#[ignore]`), nie in der CI:
 //!
 //! ```text

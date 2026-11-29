@@ -1,4 +1,4 @@
-//! Smart-Modus: Umbenennen (F2), Quick-Fixes (Glühbirne, Strg+.) und Formatieren über den Server (#397, 3.4.0).
+//! Smart-Modus: Umbenennen (F2), Quick-Fixes (Glühbirne, Strg+.) und Formatieren über den Server (#397, 3.5.0).
 //!
 //! Die Anfragen stellt [`crate::lsp::client::Client`], geprüft werden die Bearbeitungen in [`crate::lsp::edit`]; hier
 //! liegt, was mit den Antworten geschieht:

@@ -1,5 +1,5 @@
-//! KI-Inline-Vervollständigung im Editor (#397, 3.4.0) ohne egui: Einstellungen (`settings.json` → `editor.ai`,
-//! öffentliches Datenformat ab 3.4.0, nur additiv; alle Felder optional, unlesbare Werte = Standard), Kontext kürzen,
+//! KI-Inline-Vervollständigung im Editor (#397, 3.5.0) ohne egui: Einstellungen (`settings.json` → `editor.ai`,
+//! öffentliches Datenformat ab 3.5.0, nur additiv; alle Felder optional, unlesbare Werte = Standard), Kontext kürzen,
 //! Vorschläge zuschneiden, wortweise annehmen und der Ausschluss von Dateien (Muster und `.gitignore`).
 //!
 //! Standardmäßig aus. Ein Vorschlag wird nur für Dateien erfragt, die nicht ausgeschlossen sind; ausgeschlossene Dateien

@@ -644,7 +644,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.smart_nav",
-        since: "3.4.0",
+        since: "3.5.0",
         spot: Some(Spot::EditorText),
         title: tx("Smart-Modus: springen und nachsehen", "Smart mode: jump and look up"),
         body: tx(
@@ -657,7 +657,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.smart_edit",
-        since: "3.4.0",
+        since: "3.5.0",
         spot: Some(Spot::EditorText),
         title: tx("Smart-Modus: umbenennen, Quick-Fixes, formatieren", "Smart mode: rename, quick fixes, format"),
         body: tx(
@@ -670,7 +670,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.ai",
-        since: "3.4.0",
+        since: "3.5.0",
         spot: Some(Spot::EditorStatus),
         title: tx("KI-Vervollständigung", "AI completion"),
         body: tx(
@@ -852,7 +852,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.langpack",
-        since: "3.4.0",
+        since: "3.5.0",
         spot: Some(Spot::EditorLangpack),
         title: tx("Sprachpaket und Werkzeuge", "Language pack and tools"),
         body: tx(
@@ -1551,7 +1551,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.4.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.5.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

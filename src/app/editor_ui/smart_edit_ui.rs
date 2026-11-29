@@ -1,4 +1,4 @@
-//! Oberfläche zu Umbenennen, Quick-Fixes und der Vorschau der Änderungen (#397, 3.4.0): kleines Eingabefeld am
+//! Oberfläche zu Umbenennen, Quick-Fixes und der Vorschau der Änderungen (#397, 3.5.0): kleines Eingabefeld am
 //! Cursor (F2), Menü der Code-Aktionen (Glühbirne, Strg+.), Fenster *Änderungen prüfen* mit einem Diff und einem Häkchen
 //! je Datei, abgelehnten Teilen und *Anwenden*. Die Logik liegt in [`super::smart_edit`].
 

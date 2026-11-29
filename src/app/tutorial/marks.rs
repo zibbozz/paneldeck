@@ -115,7 +115,7 @@ spots! {
     EditorMenuBar = "editor.menu_bar",
     // Aktionen beim Speichern (#383, 3.2.0)
     EditorSaveActions = "settings.editor.save_actions",
-    // Sprachpaket, Formatierer/Linter, Regel-Browser (#368, 3.4.0)
+    // Sprachpaket, Formatierer/Linter, Regel-Browser (#368, 3.5.0)
     EditorLangpack = "settings.editor.langpack",
 }
 

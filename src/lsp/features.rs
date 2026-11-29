@@ -1,4 +1,4 @@
-//! Weitere Anfragen des Smart-Modus (#397, 3.4.0): Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/
+//! Weitere Anfragen des Smart-Modus (#397, 3.5.0): Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/
 //! Implementierung, Verweise, Umbenennen (mit Vorprüfung), Code-Aktionen (Quick-Fixes, samt `codeAction/resolve`),
 //! Formatieren über den Server und Gliederung. Hier nur die Arten, die Ergebnistypen und robuste Leser der Antworten
 //! (alle Formen aus LSP 3.17, Grenzen gegen riesige Antworten) – kein egui, keine Fäden. Bearbeitungen prüft

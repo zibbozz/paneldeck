@@ -410,7 +410,7 @@ mod tests {
     fn loads_tools_and_rejects_unsafe_entries() {
         let d = tmp("load");
         std::fs::write(d.join("pack.json"), br#"{"format":1,"version":"0.0.1","size_bytes":123}"#).unwrap();
-        write(&d, "paneldeck-ls", json!({"format": 1, "name": "paneldeck-ls", "version": "3.4.0", "license": "MIT", "source_url": "https://github.com/zibbozz/paneldeck", "kind": "server", "languages": ["batch", "ini"], "command": "paneldeck-ls.exe", "args": ["${language}"], "runtime": "none", "version_args": ["--version"], "sha256": "00".repeat(32)}));
+        write(&d, "paneldeck-ls", json!({"format": 1, "name": "paneldeck-ls", "version": "3.5.0", "license": "MIT", "source_url": "https://github.com/zibbozz/paneldeck", "kind": "server", "languages": ["batch", "ini"], "command": "paneldeck-ls.exe", "args": ["${language}"], "runtime": "none", "version_args": ["--version"], "sha256": "00".repeat(32)}));
         write(&d, "node", json!({"format": 1, "name": "node", "kind": "runtime", "command": "node.exe"}));
         write(&d, "prettier", json!({"format": 1, "name": "prettier", "kind": "formatter", "languages": ["typescript"], "command": "node_modules/prettier/bin/prettier.cjs", "runtime": "node"}));
         write(&d, "evil", json!({"format": 1, "name": "evil", "kind": "server", "command": "..\\..\\cmd.exe"}));
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(p.problems.len(), 6, "{:?}", p.problems);
         assert_eq!(p.manifest.as_ref().unwrap().size_bytes, Some(123));
         assert_eq!(p.version_mismatch("0.0.1"), None);
-        assert_eq!(p.version_mismatch("3.4.0").as_deref(), Some("0.0.1"));
+        assert_eq!(p.version_mismatch("3.5.0").as_deref(), Some("0.0.1"));
         let ls = p.tool("paneldeck-ls").unwrap();
         assert_eq!(p.servers_for("ini").count(), 1);
         let (prog, args) = p.command(ls, "ini", None, &BTreeMap::new()).unwrap();

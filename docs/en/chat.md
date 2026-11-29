@@ -36,7 +36,7 @@ The tab lists your servers with their models.
 - **+ Add server:** type (*Ollama* or *OpenAI-compatible*), name, address, optional **API key** and **Timeout** (waiting time for data, including the first token; 0 = default 300 s). An address outside the [allowed networks](#allowed-addresses-and-security) is shown in red ("Address not allowed") and cannot be saved.
 - **Connect** fetches the model list. Each model shows whether it can use tools (*tools ✓*, *no tools*, or *tools ?* when the server does not say) and its context length. If the server is not running you get "Could not connect to the server … (Ollama: port 11434)".
 - **Edit** / **Remove …** a server. Chats of a removed server stop answering (they show a notice); add the server again to continue them.
-- The same servers serve the editor's [AI inline completion](editor.md#ai-inline-completion) *(since 3.4.0, off by default)*: one server and model chosen in *Settings → Editor → AI completion*.
+- The same servers serve the editor's [AI inline completion](editor.md#ai-inline-completion) *(since 3.5.0, off by default)*: one server and model chosen in *Settings → Editor → AI completion*.
 
 ### API key
 Some servers (e.g. a vLLM or LM Studio server started with a key) want an API key; it is sent as `Authorization: Bearer <key>`.

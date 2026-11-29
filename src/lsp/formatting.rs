@@ -1,4 +1,4 @@
-//! Formatieren über den Sprachserver (#397, 3.4.0): welcher Formatierer ein Dokument formatiert (eingebauter JSON/XML-
+//! Formatieren über den Sprachserver (#397, 3.5.0): welcher Formatierer ein Dokument formatiert (eingebauter JSON/XML-
 //! Formatierer oder der Server), die Anfrage und das Warten mit Frist (beim Speichern). Kein egui: die Oberfläche
 //! (`app::editor_ui::smart_edit`) und später MCP (`format_file`, `fix_all`) rufen dieselben Funktionen.
 //!

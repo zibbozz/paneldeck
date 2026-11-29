@@ -1294,7 +1294,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **Tutorial und Doku-Bilder:** Während einer Tour erscheinen die Einstellungen im Hub (nicht als eigenes Fenster), die Blase zeigt auf die richtige Zeile bzw. den Baum-Eintrag (Tastenkürzel, Profile, Modelle, Editor); Tour „Agenten“ und „Daten“ durchklicken. `tools\docs-shots.ps1 -Only agenten,editor-settings,theme-appearance` → Bilder zeigen die neue Ansicht.
 - [ ] **Sprachen:** alle Texte des Fensters (Baum, Kopf, Fuß, Rückfrage, Hinweise) auf Deutsch und Englisch; `settings.json` nach dem Umzug unverändert lesbar mit einer älteren Version (keine umbenannten Felder).
 
-## 94 · Editor: Smart-Modus – Navigation, Hover, Signaturhilfe (#397, 3.4.0)
+## 95 · Editor: Smart-Modus – Navigation, Hover, Signaturhilfe (#397, 3.5.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; rust-analyzer und typescript-language-server installiert, ein Rust-Projekt mit zwei Modulen (Funktion in `b.rs`, Aufruf in `main.rs`), Ordner vertraut. Automatisch: `lsp::edit::*` (Pfade, WSL, Pläne, Anwenden), `lsp::features::*` (alle Antwortformen), `lsp::client::tests::feature_requests_*` (Ersatz-Server: Abbrechen, Zeitgrenze, geprüfte Bearbeitungen), `editor_ui::smart_nav::*`, `editor_ui::smart_info::*`; Probe gegen echte Server mit den Spalten *hover*, *definition*, *symbols*.
 - [ ] **Gehe zu Definition:** Cursor auf den Aufruf, F12 → `b.rs` öffnet sich in einem Reiter, Cursor auf dem Namen der Funktion; Strg+Klick auf einen Aufruf → ebenso; Ziel in der Standardbibliothek (z. B. `Vec::new`) → Datei aus `~/.rustup` öffnet sich (außerhalb des Projekts). Ohne Smart-Modus → Hinweis in der Statusleiste. Kein Ziel → „Keine Definition gefunden.“
 - [ ] **Zurück/vor:** nach dem Sprung Alt+← → zurück an den Aufruf, Alt+→ → wieder zur Definition; Maus-Seitentasten ebenso; neuer Sprung löscht „vor“. Geschlossener Reiter im Verlauf → öffnet die Datei neu.
@@ -1306,7 +1306,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **WSL:** dasselbe in einem Projekt unter `\\wsl.localhost\Ubuntu\…` (Server in WSL): Sprünge öffnen `\\wsl.localhost\…`-Pfade, Verweise mit Inhalt.
 - [ ] **Sprachen:** alle neuen Texte (Hinweise, Listenkopf, Popups, Einstellungen, Kürzel) auf Deutsch und Englisch.
 
-## 95 · Editor: Smart-Modus – Umbenennen, Quick-Fixes, Formatieren über den Server (#397, 3.4.0)
+## 96 · Editor: Smart-Modus – Umbenennen, Quick-Fixes, Formatieren über den Server (#397, 3.5.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; rust-analyzer installiert, ein Rust-Projekt mit zwei Modulen (Funktion `helper` in `b.rs`, Aufruf in `main.rs`), Ordner vertraut. Automatisch: `lsp::formatting::*`, `lsp::client::tests::feature_requests_*`, `editor_ui::smart_edit::*` (Gründe für ausgegraute Aktionen, Vorschau-Diff), `editor_ui::smart_edit_tests::*` (Ersatz-Server: Umbenennen in einer und in zwei Dateien mit Vorschau und Plattenprüfung, Quick-Fix samt resolve, Formatieren mit Vorschau und beim Speichern mit Frist), `lsp::tests::settings_*`, `keys::*`, `tutorial::tests::*`.
 - [ ] **Umbenennen, eine Datei:** lokale Variable, F2 → Feld unter der Zeile mit dem Namen, alles markiert; neuen Namen tippen, Eingabe → alle Vorkommen in der Datei geändert, Hinweis „Umbenannt in …“; Strg+Z nimmt alles auf einmal zurück. Esc im Feld bricht ab, nichts ändert sich. F2 auf Leerraum bzw. einem Schlüsselwort → Hinweis „Hier lässt sich nichts umbenennen“. Ohne Smart-Modus → Hinweis in der Statusleiste.
 - [ ] **Umbenennen, mehrere Dateien:** F2 auf `helper` (in `main.rs`), neuer Name → Fenster *Änderungen prüfen*: je Datei Name, +/−, Diff mit 3 Kontextzeilen, Häkchen; `b.rs` „geschlossen – wird geöffnet“. *Anwenden* → `b.rs` öffnet sich als Reiter (ungespeichert, ●), `main.rs` bleibt vorn; Hinweis nennt die Zahl der Dateien. Strg+Z je Datei geht; Rechtsklick → *In allen Dateien rückgängig* nimmt beides zurück. Ein Häkchen abwählen → nur die gewählte Datei ändert sich.
@@ -1322,7 +1322,8 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **WSL:** Umbenennen über zwei Dateien unter `\\wsl.localhost\Ubuntu\…` – geschlossene Datei wird geöffnet und geändert.
 - [ ] **Tutorial:** Tour *Der Editor* hat die Schritte „Smart-Modus: springen und nachsehen“ und „… umbenennen, Quick-Fixes, formatieren“ mit den aktuellen Kürzeln; „Was ist neu“ nach einem Update von 3.3.x zeigt sie.
 - [ ] **Sprachen:** alle neuen Texte (Feld, Menü, Vorschau, Hinweise, Einstellungen, Kürzel, Tutorial) auf Deutsch und Englisch.
-## 95 · Editor: KI-Inline-Vervollständigung (#397, 3.4.0)
+
+## 97 · Editor: KI-Inline-Vervollständigung (#397, 3.5.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; lokales Ollama mit einem FIM-Modell (z. B. `qwen2.5-coder:1.5b`) und einem ohne FIM (z. B. `llama3.2:1b`), optional ein llama.cpp-Server (`llama-server --port 8080` mit einem Coder-Modell) und ein zweiter Rechner im LAN. Netzmitschnitt (z. B. Wireshark auf Loopback/LAN) für die Datenschutz-Punkte. Automatisch: `editor_svc::ai::*` (Einstellungen, Kontext kürzen, Zuschneiden, Wort für Wort, Ausschluss mit `.gitignore`), `llm::fim::*` (Anfragen und Antworten je Endpunkt, Ersatz-FIM-Server über WinHTTP), `editor_ui::ai_inline::*` (Tipp-Pause, Abbruch durch die nächste Taste, Hinweis vor entfernten Servern, Weitertippen, Übernehmen).
 - [ ] **Standard aus:** frischer Datenordner → kein Chip „KI“ in der Statusleiste, beim Tippen keine Anfrage (Mitschnitt leer). *Einstellungen → Editor → KI-Vervollständigung* zeigt den Schalter aus.
 - [ ] **Einrichten:** Server Ollama wählen, *FIM prüfen* → Modellliste lädt im Hintergrund (Oberfläche bleibt bedienbar), `qwen2.5-coder` mit „FIM ✓“, `llama3.2` mit „kein FIM“; das Modell ohne FIM wählen → Warnung unter der Zeile, wählbar. *Testen* → „FIM geht: „…““ bzw. beim Modell ohne FIM „FIM geht nicht: … does not support insert“. Kontext-Zeile nennt die Kontextlänge und was davon gesendet wird.
@@ -1339,7 +1340,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **Tutorial:** Schritt „KI-Vervollständigung“ in der Tour Editor und in „Neu in dieser Version“ (Ziel: Statusleiste).
 - [ ] **Sprachen:** alle neuen Texte (Leiste, Chip, Tooltip, Einstellungen, Kürzel, Tutorial) auf Deutsch und Englisch.
 
-## 97 · Editor: Sprachpaket, paneldeck-ls, Formatierer/Linter (#368, 3.4.0)
+## 98 · Editor: Sprachpaket, paneldeck-ls, Formatierer/Linter (#368, 3.5.0)
 
 Vorbereitung: Test-Build aus einer **Kopie** mit eigenem Datenordner; Sprachpaket aus `python tools/langpack.py build <ordner> --version <v> --paneldeck-ls <target>\release\paneldeck-ls.exe` als `langpack\` neben die Kopie legen (bzw. Voll-Installer mit `/D=<Temp>`). Testordner mit Beispieldateien (`a.bat`, `a.ini`, `Makefile`, `setup.iss`, `a.vbs`, `a.vb`, `a.au3`, `unit1.pas`, `a.php`, `a.css`, `a.sql`) unter `E:\paneldeck-test`, Ordner vertrauen.
 

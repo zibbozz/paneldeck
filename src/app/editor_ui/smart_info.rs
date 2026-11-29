@@ -1,4 +1,4 @@
-//! Smart-Modus: Hover und Signaturhilfe (#397, 3.4.0).
+//! Smart-Modus: Hover und Signaturhilfe (#397, 3.5.0).
 //!
 //! Hover: nach einer Ruhe der Maus (Standard 300 ms, 100–3000 ms, abschaltbar) bzw. mit dem Kürzel `ed_hover` am
 //! Cursor. Diagnosen und Dokumentation teilen ein Popup: die Diagnose oben, darunter die Dokumentation als Markdown mit

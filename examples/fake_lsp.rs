@@ -1,6 +1,6 @@
 //! Ersatz-Language-Server für die Tests des Smart-Modus (#367): spricht LSP über stdin/stdout, meldet eine Diagnose je
 //! geöffnetem bzw. geändertem Dokument (an Zeile 1), vervollständigt mit zwei festen Vorschlägen und versucht einmal,
-//! eine Datei zu ändern (`workspace/applyEdit` – Paneldeck muss das ablehnen). Ab 3.4.0 (#397) auch Umbenennen (mit
+//! eine Datei zu ändern (`workspace/applyEdit` – Paneldeck muss das ablehnen). Ab 3.5.0 (#397) auch Umbenennen (mit
 //! `prepareRename`; ein neuer Name, der mit `multi` beginnt, ändert zusätzlich `other.rs` im selben Ordner), Code-Aktionen
 //! (ein Quick-Fix, ein Befehl, einer über `codeAction/resolve`) und Formatieren (fügt `// formatted` oben ein; Dateien
 //! mit `slow` im Namen bekommen nie eine Antwort). Kein Teil der veröffentlichten Programme, keine Kommandozeilen-Option

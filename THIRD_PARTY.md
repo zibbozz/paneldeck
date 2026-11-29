@@ -55,7 +55,7 @@ Die Lizenztexte der eingebetteten Schriften liegen unter `assets/fonts/`.
 
 Version und SHA-256 stehen in `tools/fetch-conpty.ps1`; der Lizenztext liegt als `licenses/LICENSE-ConPTY.txt` bei, die Hinweise zu Fremdcode in OpenConsole (NOTICE.md von microsoft/terminal, Tag v1.25.3131.0: u. a. {fmt}, wil, chromium/base/numerics, jsoncpp) als `licenses/NOTICE-ConPTY.md` (Quellen: `tools/license-extra/conpty-MIT.txt`, `conpty-NOTICE.md`); beides steht auch in `THIRD_PARTY_LICENSES.txt`. Quelltext: https://github.com/microsoft/terminal
 
-## Sprachpaket (optional, ab 3.4.0, #368)
+## Sprachpaket (optional, ab 3.5.0, #368)
 Nur im Voll-Installer (Komponente „Sprachpaket“) und im ZIP mit Sprachpaket, im Ordner `langpack\` neben `paneldeck.exe`. Jedes Werkzeug ist ein eigenes, unverändertes Programm in `langpack\tools\<name>\` mit seiner LICENSE/NOTICE; GPL-Programme werden nur als getrennte Programme mitgeliefert (nie in `paneldeck.exe` gelinkt), mit Lizenztext und Link zum Quelltext (`SOURCE.txt`), EPL-2.0 ebenso mit Hinweis und Quelle. Alle Lizenztexte stehen gesammelt in `langpack\LICENSES.txt` (erzeugt von `tools/langpack.py licenses`, geprüft in `release.sh`). Versionen, Download-Adressen und SHA-256 stehen in `tools/langpack.json`. jdtls und kotlin-language-server brauchen ein installiertes JDK (nicht im Paket).
 
 | Werkzeug | Art (Sprachen) | Lizenz | Quelle |
