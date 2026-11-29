@@ -966,6 +966,21 @@ fn handle_mouse(ui: &Ui, response: &Response, session: &mut Session, inner: Rect
 
 use crate::platform::keyboard::{altgr_char as layout_char, numpad_down};
 
+/// Frame time (`InputState::time`, as bits) in which the hub last consumed a shortcut with Alt/Option. Its key is gone but
+/// its text stays in the events (Alt+1 on Windows, "¡" for Option+1 on a Mac) – only that text is dropped. Before, any
+/// text arriving while Alt was held at the end of the frame was dropped, which also lost "*" (Shift+Plus without its own
+/// key event) typed in the same frame as an Option character on a Mac (clicktest #415).
+static ALT_SHORTCUT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// The hub consumed a shortcut with Alt/Option in the frame with this input time.
+pub fn note_alt_shortcut(time: f64) {
+    ALT_SHORTCUT_AT.store(time.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn alt_shortcut_in_frame(time: f64) -> bool {
+    ALT_SHORTCUT_AT.load(std::sync::atomic::Ordering::Relaxed) == time.to_bits()
+}
+
 /// Strg+V wurde gerade gedrückt (Flanke). egui-winit macht aus Strg+V nur dann ein `Event::Paste`, wenn die
 /// Zwischenablage Text enthält, und verschluckt den Tastendruck sonst ganz – ein Bild käme also nie an.
 /// Ohne Plattform-Umsetzung (`platform::keyboard`) nie gedrückt.
@@ -991,7 +1006,7 @@ fn insert_held() -> bool {
 static KEYS_DOWN: std::sync::Mutex<(usize, Vec<(Key, bool)>)> = std::sync::Mutex::new((0, Vec::new()));
 
 fn handle_keyboard(ui: &Ui, session: &mut Session) {
-    let events = ui.input(|i| i.events.clone());
+    let (events, frame_time) = ui.input(|i| (i.events.clone(), i.time));
     let pasted_text = events.iter().any(|e| matches!(e, Event::Paste(_)));
     if ctrl_v_pressed(ui) && !pasted_text {
         if let Some(p) = crate::clip::image_to_file() {
@@ -1088,7 +1103,7 @@ fn handle_keyboard(ui: &Ui, session: &mut Session) {
             Event::Text(_) | Event::Key { .. } if !session.ime_preedit.is_empty() => {}
             Event::Text(t) => {
                 let m = if was_after_key { key_mods } else { ui.input(|i| i.modifiers) };
-                if m.alt && !m.ctrl && !was_after_key {
+                if m.alt && !m.ctrl && !was_after_key && alt_shortcut_in_frame(frame_time) {
                     continue; // Rest eines vom Hub verbrauchten Alt-Kürzels
                 }
                 let numpad = t.chars().count() == 1 && t.chars().next().is_some_and(numpad_down);
@@ -1219,6 +1234,14 @@ fn paste(session: &mut Session, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leftover text of a consumed Alt/Option shortcut is dropped only in the frame of that shortcut (#415: "*" was lost).
+    #[test]
+    fn alt_shortcut_text_is_dropped_only_in_its_frame() {
+        note_alt_shortcut(12.5);
+        assert!(alt_shortcut_in_frame(12.5));
+        assert!(!alt_shortcut_in_frame(12.6), "the next frame types normally");
+    }
 
     /// macOS: Option+L brings "@" as text – sent as "@", not as ESC l; arrows and Ctrl keep their modifiers.
     #[test]

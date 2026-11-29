@@ -16,6 +16,10 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - macOS: **Textnavigation im Editor wie auf dem Mac** – ⌘←/→ Zeilenanfang/-ende, ⌘↑/↓ Anfang/Ende der Datei, ⌥←/→ und ⌥⌫ wortweise, Ctrl+A/E Zeilenanfang/-ende (#415).
 - `settings.json` `keys` versteht auch `Cmd` (und `Mod`): Cmd unter macOS, Strg unter Windows und Linux – unter macOS gesetzte Kürzel funktionieren überall (#415).
 
+### Fixed
+
+- Terminal: Ein Zeichen ohne eigenes Tastenereignis (`*` auf deutschen Tastaturen) ging verloren, wenn am Ende desselben Bilds Alt/Option gedrückt war, z. B. beim schnellen Tippen von `6*7) a@b` auf dem Mac. Verworfen wird jetzt nur noch der Rest eines Kürzels, das Paneldeck selbst verwendet hat (#415).
+
 ## [3.3.1] - 2026-11-29
 
 ### Fixed

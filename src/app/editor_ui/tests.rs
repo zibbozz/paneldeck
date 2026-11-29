@@ -261,6 +261,18 @@ fn key_mapping_leaves_ctrl_alt_arrows_to_the_area() {
     assert!(matches!(key_op(Key::Z, Modifiers::CTRL, 10), Some(KeyAct::Op(super::doc::Op::Undo))));
 }
 
+/// Option+→ on macOS stops at the end of the word, like every Mac text field (clicktest #415: "Xone Ytwo").
+#[test]
+fn option_right_stops_at_the_word_end() {
+    let d = crate::editor::Document::from_text("Xone two\n  end");
+    let e = |p| super::text::word_end(&d, p);
+    assert_eq!(e(0), 4, "Xone|");
+    assert_eq!(e(4), 8, "blanks, then two|");
+    assert_eq!(e(8), 9, "a line break is one step");
+    assert_eq!(e(9), 14, "leading blanks, then end|");
+    assert_eq!(e(14), 14, "end of the text");
+}
+
 /// macOS text navigation (CLAUDE.md "macOS-Regeln" 1): Cmd+arrows to line/document ends, Option+arrows by word, Cmd
 /// for the commands, a plain Ctrl is no command.
 #[test]
@@ -275,7 +287,7 @@ fn key_mapping_on_macos() {
     assert_eq!(k(Key::ArrowUp, cmd), Some(KeyAct::Move(Move::DocStart, false)));
     assert_eq!(k(Key::ArrowDown, cmd), Some(KeyAct::Move(Move::DocEnd, false)));
     assert_eq!(k(Key::ArrowLeft, opt), Some(KeyAct::Move(Move::WordLeft, false)));
-    assert_eq!(k(Key::ArrowRight, opt | Modifiers::SHIFT), Some(KeyAct::Move(Move::WordRight, true)));
+    assert_eq!(k(Key::ArrowRight, opt | Modifiers::SHIFT), Some(KeyAct::Move(Move::WordEnd, true)));
     assert_eq!(k(Key::ArrowUp, opt), Some(KeyAct::Op(Op::MoveLines(false))));
     assert_eq!(k(Key::Backspace, opt), Some(KeyAct::Op(Op::Backspace(true))));
     assert_eq!(k(Key::Backspace, Modifiers::NONE), Some(KeyAct::Op(Op::Backspace(false))));

@@ -4698,7 +4698,12 @@ fn consume_key_exact(i: &mut egui::InputState, m: Modifiers, k: Key, physical: b
         !matches!(e, Event::Key { key, physical_key, pressed: true, modifiers, .. }
             if (*key == k || (physical && *physical_key == Some(k))) && modifiers.matches_exact(m))
     });
-    i.events.len() != before
+    let consumed = i.events.len() != before;
+    if consumed && m.alt {
+        // The key is gone, its text ("¡" for Option+1 on a Mac) is not: tell the terminal to drop it in this frame.
+        crate::termview::note_alt_shortcut(i.time);
+    }
+    consumed
 }
 
 /// Nächster Bereich in Richtung `nav` vom fokussierten aus (Strg+Alt+Pfeil); `None`, wenn dort keiner liegt.

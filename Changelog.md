@@ -16,6 +16,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - macOS: **editor text navigation as on a Mac** – ⌘←/→ line start/end, ⌘↑/↓ start/end of the file, ⌥←/→ and ⌥⌫ by word, Ctrl+A/E line start/end (#415).
 - `settings.json` `keys` also accepts `Cmd` (and `Mod`): Cmd on macOS, Ctrl on Windows and Linux, so shortcuts set on a Mac work everywhere (#415).
 
+### Fixed
+
+- Terminal: a character typed without its own key event (`*` on German keyboards) was lost when Alt/Option was held at the end of the same frame, e.g. typing quickly `6*7) a@b` on a Mac. Only the leftover text of a shortcut that Paneldeck itself used is dropped now (#415).
+
 ## [3.3.1] - 2026-11-29
 
 ### Fixed

@@ -1016,6 +1016,8 @@ pub(super) enum Move {
     Right,
     WordLeft,
     WordRight,
+    /// macOS Option+→: to the end of the word (after leading blanks), not to the start of the next one.
+    WordEnd,
     Up(usize),
     Down(usize),
     Home,
@@ -1050,7 +1052,7 @@ pub(super) fn key_op_for(key: Key, m: Modifiers, page: usize, mac: bool) -> Opti
             Key::ArrowLeft if cmd => KeyAct::Move(Move::Home, shift),
             Key::ArrowRight if cmd => KeyAct::Move(Move::End, shift),
             Key::ArrowLeft if opt => KeyAct::Move(Move::WordLeft, shift),
-            Key::ArrowRight if opt => KeyAct::Move(Move::WordRight, shift),
+            Key::ArrowRight if opt => KeyAct::Move(Move::WordEnd, shift),
             Key::ArrowUp if cmd => KeyAct::Move(Move::DocStart, shift),
             Key::ArrowDown if cmd => KeyAct::Move(Move::DocEnd, shift),
             Key::Backspace | Key::Delete if cmd => return None,
@@ -1124,6 +1126,7 @@ fn move_cursors(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, g
             Move::Right => et::next_grapheme(rope, s.head),
             Move::WordLeft => word_left(doc, s.head),
             Move::WordRight => word_right(doc, s.head),
+            Move::WordEnd => word_end(doc, s.head),
             Move::Home => {
                 let lc = et::pos_to_linecol(rope, s.head);
                 let starts = rows_of(doc, lc.line, g.wrap_cols, g.tab);
@@ -1249,6 +1252,27 @@ fn word_right(doc: &Document, pos: usize) -> usize {
     }
     while p < len && matches!(rope.char(p), ' ' | '\t') {
         p += 1;
+    }
+    p
+}
+
+/// End of the word at or after `pos` (macOS Option+→): blanks first, then the run of one character class; a line break
+/// is one step.
+pub(super) fn word_end(doc: &Document, pos: usize) -> usize {
+    let rope = doc.rope();
+    let len = rope.len_chars();
+    let mut p = pos;
+    while p < len && matches!(rope.char(p), ' ' | '\t') {
+        p += 1;
+    }
+    if p < len && rope.char(p) == '\n' {
+        return if p == pos { p + 1 } else { p };
+    }
+    if p < len {
+        let class = et::char_class(rope.char(p));
+        while p < len && et::char_class(rope.char(p)) == class && rope.char(p) != '\n' {
+            p += 1;
+        }
     }
     p
 }
