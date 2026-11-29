@@ -1135,6 +1135,8 @@ fn crash_hint(code: Option<i64>, lang: Lang) -> String {
     match c {
         // STATUS_DLL_NOT_FOUND
         Some(0xC000_0135) => lang.t("Eine DLL fehlt – meist die Laufzeit „Microsoft Visual C++ Redistributable (x64)“ oder beim CUDA-Build die CUDA-DLLs.", "A DLL is missing – usually the “Microsoft Visual C++ Redistributable (x64)” runtime, or the CUDA DLLs for a CUDA build.").into(),
+        // STATUS_ACCESS_VIOLATION: mit Vulkan/CUDA meist im Grafiktreiber (z. B. nvoglv64.dll beim Laden des Modells)
+        Some(0xC000_0005) => lang.t("Zugriffsverletzung – mit Vulkan oder CUDA meist ein Absturz im Grafiktreiber. „Mit CPU starten“ versuchen (dauerhaft: Variante = CPU), den Grafiktreiber aktualisieren oder einen anderen Build nehmen.", "Access violation – with Vulkan or CUDA usually a crash in the graphics driver. Try “Start with CPU” (permanently: Backend = CPU), update the graphics driver or use another build.").into(),
         // STATUS_ILLEGAL_INSTRUCTION
         Some(0xC000_001D) => lang.t("Der Prozessor kennt einen Befehl dieses Builds nicht – den CPU-Build versuchen.", "The processor does not know an instruction of this build – try the CPU build.").into(),
         _ => lang.t("Der llama.cpp-Server ist unerwartet beendet. Die letzten Zeilen seiner Ausgabe stehen unten; die ganze Ausgabe im Reiter „Prozesse“.", "The llama.cpp server ended unexpectedly. The last lines of its output are below; the whole output is in the Processes tab.").into(),
@@ -1400,5 +1402,7 @@ pub(crate) mod tests {
             assert_ne!(p.label(Lang::De), p.label(Lang::En));
         }
         assert_ne!(crash_hint(Some(0xC000_0135u32 as i32 as i64), Lang::En), crash_hint(Some(1), Lang::En));
+        assert!(crash_hint(Some(0xC000_0005u32 as i32 as i64), Lang::En).contains("Start with CPU"));
+        assert!(crash_hint(Some(0xC000_0005u32 as i32 as i64), Lang::De).contains("Mit CPU starten"));
     }
 }
