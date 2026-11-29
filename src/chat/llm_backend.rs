@@ -442,6 +442,13 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
             m.content = super::compact::with_user_message(&block, &m.content);
         }
     }
+    // Plan-Runde (#358): die Regeln der Stufe zusätzlich an die letzte Nutzer-Nachricht (nur in der Anfrage) – kleine
+    // Modelle überlesen sie am Ende des langen Systemprompts.
+    if let Some(reminder) = cx.plan.as_ref().and_then(|p| super::plan::turn_reminder(p, &policy.tool_names())) {
+        if let Some(m) = messages.iter_mut().rev().find(|m| m.role == Role::User) {
+            m.content = format!("{}\n\n{reminder}", m.content.trim_end());
+        }
+    }
     let prompt_estimate = messages.iter().map(llm::tokens::message_tokens).sum::<usize>() + tool_tokens;
     let ollama = server.kind == llm::ServerKind::Ollama;
     let num_ctx = ollama.then_some(ctx_len);
@@ -728,6 +735,35 @@ mod tests {
 
     fn msg(role: store::Role, text: &str) -> ChatMsg {
         ChatMsg::new(role, text)
+    }
+
+    /// Plan-Modus mit kleinen lokalen Modellen: Die Regeln der Stufe stehen zusätzlich an der letzten Nutzer-Nachricht der
+    /// Anfrage (nicht im Verlauf), mit der Stufe; ohne Plan-Runde und bei der Ausführung bleibt die Nachricht unverändert.
+    #[test]
+    fn plan_rounds_repeat_the_plan_rules_at_the_last_user_message() {
+        use super::super::plan::{PlanLevel, PlanPhase};
+        let hist = vec![msg(store::Role::User, "q1"), msg(store::Role::Assistant, "a1"), msg(store::Role::User, "refactor the parser")];
+        let mut s = server("http://localhost:11434", ServerKind::Ollama);
+        s.set_model_cfg(LlmModel { level: McpLevel::Read, level_chosen: true, ..LlmModel::named("m1") });
+        let last_user = |plan: Option<PlanPhase>| {
+            let c = TurnContext { plan, ..cx(vec![s.clone()]) };
+            let p = prepare(&meta(), &hist, &c).unwrap();
+            let m = &p.request.messages;
+            assert_eq!(m[1].content, "q1", "nur die letzte Nutzer-Nachricht");
+            m.iter().rev().find(|m| m.role == Role::User).unwrap().content.clone()
+        };
+        assert_eq!(last_user(None), "refactor the parser");
+        assert_eq!(last_user(Some(PlanPhase::Execute { steps: vec!["a".into()] })), "refactor the parser");
+        for level in PlanLevel::ALL {
+            let t = last_user(Some(PlanPhase::Research { level, revision: false }));
+            assert!(t.starts_with("refactor the parser\n\n[Paneldeck plan mode, level "), "{t}");
+            assert!(t.contains(&format!("level {}:", level.as_str())) && t.contains("`# Plan: <title>`") && t.contains("## Steps"), "{t}");
+            assert!(!t.contains("## Plan mode"), "ohne die Überschrift des Systemprompts: {t}");
+        }
+        let low = last_user(Some(PlanPhase::Research { level: PlanLevel::Low, revision: false }));
+        let max = last_user(Some(PlanPhase::Research { level: PlanLevel::Max, revision: false }));
+        assert_ne!(low.replace("level low", ""), max.replace("level max", ""), "die Stufe ändert die Regeln");
+        assert_eq!(hist[2].content, "refactor the parser", "Verlauf unverändert");
     }
 
     #[test]

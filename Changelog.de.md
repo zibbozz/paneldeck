@@ -40,6 +40,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Fixed
 
 - Reiter „Zeit“: Zieht man die Kante des rechten Detailbereichs breiter oder schmaler, bleibt am Fensterrand kein durchsichtiger Streifen mehr – der Hintergrund des Bereichs füllt jetzt immer die ganze Fläche, in jedem Unterreiter (#411).
+- Chats: Der **Plan-Modus** wirkt jetzt auch bei kleinen lokalen Modellen – sie überlasen die Plan-Regeln am Ende des langen Systemprompts und antworteten wie ohne Plan-Modus, auf jeder Stufe. In einer Plan-Runde stehen die Regeln der gewählten Stufe jetzt zusätzlich an deiner Nachricht in der Anfrage (nicht im Verlauf des Chats), damit das Modell nur liest und mit einer Plan-Karte antwortet.
 
 ### Security
 

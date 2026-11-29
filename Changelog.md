@@ -40,6 +40,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - Time tab: dragging the edge of the right detail panel wider or narrower no longer leaves a see-through strip at the window edge – the panel background now always fills the whole area, in every sub-tab (#411).
+- Chats: **plan mode** now also works with small local models – they ignored the plan rules at the end of the long system prompt and answered as without plan mode, at every level. In a plan round the rules of the chosen level are now also added to your message in the request (not to the chat history), so the model researches read-only and answers with a plan card.
 
 ### Security
 
