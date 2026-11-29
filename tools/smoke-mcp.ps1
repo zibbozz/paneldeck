@@ -2347,6 +2347,11 @@ c.close()
   Check 'Format, Nur lesen: format_file in tools/list' ($names -contains 'format_file') ($names -join ',')
   Check 'Format, Nur lesen: format_file op=format verboten (Stufe)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'format' })) -eq 'forbidden')
   Check 'Format, Nur lesen: format_file op=validate erlaubt (Datei nicht offen -> not_found)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'validate' })) -eq 'not_found')
+  # Smart-Modus fuer Agenten (#397): get_diagnostics ab Lesen, fix_all erst bei Steuern.
+  Check 'Diagnosen, Nur lesen: get_diagnostics in tools/list, fix_all nicht' ($names -contains 'get_diagnostics' -and $names -notcontains 'fix_all') ($names -join ',')
+  $gd0 = Tool 'get_diagnostics'
+  Check 'Diagnosen, Nur lesen: get_diagnostics ohne offene Dokumente -> leere Liste' (-not $gd0.err -and @($gd0.data.docs).Count -eq 0 -and $gd0.data.note -match 'untrusted|vertrauensw') $gd0.text
+  Check 'Diagnosen, Nur lesen: fix_all verboten (Stufe)' ((Code (Tool 'fix_all' @{ path = $edA })) -eq 'forbidden')
   # Stufe Steuern, Schalter aus: forbidden mit Hinweis auf den Schalter.
   $script:edSw = @{ open = $false; edit = $false; save = $false; format = $false }
   Set-Level 'Control' -Empty
@@ -2361,6 +2366,9 @@ c.close()
   $ff = Tool 'format_file' @{ path = $edJ; op = 'format' }
   Check 'Format, Schalter aus: format_file op=format forbidden mit Hinweis auf den Schalter' ((Code $ff) -eq 'forbidden' -and $ff.text -match 'Agents may format|Agenten d') $ff.text
   Check 'Format: format_file ohne op -> bad_args' ((Code (Tool 'format_file' @{ path = $edJ })) -eq 'bad_args')
+  Check 'Diagnosen, Steuern: get_diagnostics und fix_all in tools/list' ($names -contains 'get_diagnostics' -and $names -contains 'fix_all') ($names -join ',')
+  $fa0 = Tool 'fix_all' @{ path = $edA }
+  Check 'Diagnosen, Schalter aus: fix_all forbidden mit Hinweis auf den Schalter' ((Code $fa0) -eq 'forbidden' -and $fa0.text -match 'Agents may format|Agenten d') $fa0.text
   Check 'Editor, Schalter aus: Datei unveraendert' ([IO.File]::ReadAllText($edA) -eq "alpha`r`nbeta`r`ngamma`r`n")
   # Steuern, alle Schalter an.
   $script:edSw = @{ open = $true; edit = $true; save = $true; format = $true }
@@ -2418,6 +2426,19 @@ c.close()
   Check 'Format: validate -> valid, nichts geaendert' (-not $fv.err -and $fv.data.valid -eq $true -and $fv.data.changed -eq $false -and $fv.data.kind -eq 'json' -and $fv.data.dirty -eq $false) $fv.text
   $fm = Tool 'format_file' @{ doc = $J; op = 'format' }
   Check 'Format: format -> geaendert, ungespeichert, vom Agenten markiert' (-not $fm.err -and $fm.data.changed -eq $true -and $fm.data.dirty -eq $true -and $fm.data.agent_edited -eq $true -and $fm.data.lines -gt 2) $fm.text
+  Check 'Format: JSON ohne Smart-Modus -> engine builtin (#397)' ($fm.data.engine -eq 'builtin') $fm.text
+  # Smart-Modus fuer Agenten (#397): Dokumente im Textmodus sind nicht im Smart-Modus.
+  $gdA = Tool 'get_diagnostics' @{ path = $edA }
+  Check 'Diagnosen: Textdatei -> state not_smart mit reason off' (-not $gdA.err -and @($gdA.data.docs).Count -eq 1 -and $gdA.data.docs[0].state -eq 'not_smart' -and $gdA.data.docs[0].reason -eq 'off' -and $gdA.data.docs[0].message) $gdA.text
+  $gdAll = Tool 'get_diagnostics' @{ min_severity = 'warning'; limit = 50 }
+  Check 'Diagnosen: ohne Ziel nur Smart-Dokumente, die uebrigen in not_smart' (-not $gdAll.err -and @($gdAll.data.docs).Count -eq 0 -and $gdAll.data.not_smart -ge 1 -and $gdAll.data.truncated -eq $false) $gdAll.text
+  Check 'Diagnosen: path und doc zugleich -> bad_args' ((Code (Tool 'get_diagnostics' @{ path = $edA; doc = $A })) -eq 'bad_args')
+  Check 'Diagnosen: unbekannte min_severity -> bad_args' ((Code (Tool 'get_diagnostics' @{ min_severity = 'fatal' })) -eq 'bad_args')
+  Check 'Diagnosen: unbekanntes Feld -> bad_args' ((Code (Tool 'get_diagnostics' @{ severity = 'error' })) -eq 'bad_args')
+  $faA = Tool 'fix_all' @{ path = $edA }
+  Check 'Diagnosen: fix_all auf Textdatei -> not_smart, nichts geaendert' ((Code $faA) -eq 'not_smart' -and $faA.text -match 'off') $faA.text
+  Check 'Diagnosen: fix_all ohne Ziel -> bad_args' ((Code (Tool 'fix_all')) -eq 'bad_args')
+  Check 'Diagnosen: fix_all auf nicht offene Datei -> not_found' ((Code (Tool 'fix_all' @{ path = (Join-Path $edDir 'fehlt.rs') })) -eq 'not_found')
   Check 'Format: Datei auf der Platte unveraendert' ([IO.File]::ReadAllText($edJ) -eq "{`"b`":1,`"a`":[1,2]}`n")
   $fs = Tool 'format_file' @{ doc = $J; op = 'sort_keys' }
   $tj = (Tool 'editor_read' @{ doc = $J }).data.text
@@ -2458,6 +2479,7 @@ c.close()
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Editor: mcp-log.jsonl nennt editor_*, aber keinen Dateiinhalt' ($log -match 'editor_edit' -and $log -notmatch 'BETA' -and $log -notmatch 'draft') ''
   Check 'Format: mcp-log.jsonl nennt format_file, aber keinen Dateiinhalt' ($log -match 'format_file' -and $log -notmatch 'keep me') ''
+  Check 'Diagnosen: mcp-log.jsonl nennt get_diagnostics und fix_all' ($log -match 'get_diagnostics' -and $log -match 'fix_all') ''
   $script:prestart = $null
 
   Write-Host "== Reiter Zeit (#164): Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage ueber MCP" -ForegroundColor Cyan
