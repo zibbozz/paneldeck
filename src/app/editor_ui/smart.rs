@@ -102,8 +102,13 @@ pub(crate) struct SmartUi {
     pub shown: HashMap<u64, Vec<Shown>>,
     /// Projektwurzel je (Datei, Sprache) und Server je (Sprache, Wurzel): im Hintergrund ermittelt (nie im UI-Thread).
     roots: HashMap<(PathBuf, String), Job<Option<Root>>>,
-    found: HashMap<(String, PathBuf), Job<Option<(String, servers::Launch)>>>,
+    found: HashMap<(String, PathBuf), Job<Resolved>>,
     pub not_now: HashSet<PathBuf>,
+    /// Server des Projekts (#397) je Dokument, für den der Ordner noch keine Antwort hat: (Projektwurzel, Fund) –
+    /// Hinweisleiste „Projektversion verwenden?“. Je Bild neu ermittelt.
+    pub project_bar: HashMap<u64, (PathBuf, lsp::project::Found)>,
+    /// Hinweisleiste geschlossen (×): in dieser Sitzung nicht mehr fragen, beim nächsten Start wieder (kein „Ja“).
+    pub project_later: HashSet<PathBuf>,
     pub problems_open: bool,
     pub window_open: bool,
     pub window_sel: Option<lsp::Key>,
@@ -145,6 +150,28 @@ pub(crate) struct SmartUi {
 pub(crate) struct Root {
     pub dir: PathBuf,
     pub wsl: Option<(String, String)>,
+}
+
+/// Ergebnis der Server-Suche für (Sprache, Wurzel): der Server samt Herkunft und – solange der Ordner keine Antwort
+/// hat – ein gefundener Server des Projekts (#397) für die Hinweisleiste.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Resolved {
+    pub server: Option<(String, servers::Launch, servers::Origin)>,
+    pub offer: Option<lsp::project::Found>,
+}
+
+/// Hintergrund: Server des Projekts nach der Antwort `answer` des Ordners (#397). Ohne Antwort wird nur gesucht
+/// (für die Frage) und nichts davon verwendet; mit „Nein“, eigenem Pfad oder in WSL wird gar nicht gesucht.
+/// Liefert (zu verwenden, anzubieten).
+pub(crate) fn project_lookup(root: &Path, lang: &str, disabled: &[String], own: bool, wsl: bool, answer: Option<bool>) -> (Option<(String, servers::Launch)>, Option<lsp::project::Found>) {
+    if own || wsl || answer == Some(false) {
+        return (None, None);
+    }
+    let Some(f) = lsp::project::find(root, lang, disabled, &servers::system32()) else { return (None, None) };
+    match answer {
+        Some(true) => (Some((f.id.clone(), f.launch.clone())), None),
+        _ => (None, Some(f)),
+    }
 }
 
 /// Arbeit im Hintergrund mit Ergebnis.
@@ -325,6 +352,7 @@ impl EditorUi {
         let mut alive: HashSet<u64> = HashSet::new();
         for id in ids {
             let Some(e) = self.docs.get_mut(&id) else { continue };
+            self.smart.project_bar.remove(&id);
             let (lang, path) = match wanted(e, prefs, settings) {
                 Ok(x) => x,
                 Err(s) => {
@@ -371,28 +399,52 @@ impl EditorUi {
             };
             let tool_paths = settings.langpack.tool_paths.clone();
             let data3 = data.to_path_buf();
+            // Antwort des Ordners zu den Servern des Projekts (#397), nur im Speicher gelesen.
+            let answer = self.smart.trust.as_ref().and_then(|t| t.project_answer(&root));
             let Some(found) = job(&mut self.smart.found, &fk, now, ttl, move || {
                 // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt (#368)
                 lsp::langtools::scan_root(&data3, &r3);
+                // Server des Projekts (#397): nie ausgeführt, solange der Nutzer nicht „Verwenden“ gesagt hat.
+                let (proj, offer) = project_lookup(&r3, &l3, &disabled, own.is_some(), info3.wsl.is_some(), answer);
                 #[cfg(test)]
-                {
-                    let _ = (&own, &own_args, &r3, &info3, &disabled, &l3, &pack3, &tool_paths);
-                    test_launch.map(|l| ("test".to_string(), l))
-                }
+                let server = {
+                    let _ = (&own_args, &pack3, &tool_paths);
+                    match proj {
+                        Some((pid, l)) => Some((pid, l, servers::Origin::Project)),
+                        None => test_launch.map(|l| ("test".to_string(), l, servers::Origin::Path)),
+                    }
+                };
                 #[cfg(not(test))]
-                match &info3.wsl {
-                    Some((distro, linux)) => wsl_server(distro, linux, &l3, &disabled),
+                let server = match &info3.wsl {
+                    Some((distro, linux)) => wsl_server(distro, linux, &l3, &disabled).map(|(i, l)| (i, l, servers::Origin::Path)),
                     None => {
                         let env = servers::Env::system(Some(&r3));
-                        // Reihenfolge (#368): eigener Pfad > Projekt (#397, hier noch keiner) > Sprachpaket > PATH
-                        servers::resolve_full(&l3, own.as_deref(), &own_args, &disabled, None, Some((&pack3, &tool_paths)), &env).map(|(id, l, _)| (id, l))
+                        let lookup = move |_: &str, _: &[String]| proj.clone();
+                        // Reihenfolge (#368/#397): eigener Pfad > Projekt (wenn erlaubt) > Sprachpaket > PATH
+                        servers::resolve_full(&l3, own.as_deref(), &own_args, &disabled, Some(&lookup), Some((&pack3, &tool_paths)), &env)
                     }
-                }
+                };
+                Resolved { server, offer }
             }) else {
                 self.smart.state.insert(id, State::Resolving);
                 busy = true;
                 continue;
             };
+            // Ergebnis aus der Zeit vor einer geänderten Antwort: ein Server des Projekts nur mit „Verwenden“.
+            let answer_now = self.smart.trust.as_ref().and_then(|t| t.project_answer(&root));
+            if found.server.as_ref().is_some_and(|s| s.2 == servers::Origin::Project) && answer_now != Some(true) {
+                self.smart.found.remove(&fk);
+                self.smart.state.insert(id, State::Resolving);
+                busy = true;
+                continue;
+            }
+            if let Some(o) = found.offer.clone()
+                && answer_now.is_none()
+                && !self.smart.project_later.contains(&root)
+            {
+                self.smart.project_bar.insert(id, (root.clone(), o));
+            }
+            let found = found.server.map(|(i, l, _)| (i, l));
             let uri_path = match &root_info.wsl {
                 Some(_) => crate::wsl::unc_to_linux(&lsp::trust::normalize(&path).to_string_lossy()).map(|(_, l)| l).unwrap_or_default(),
                 None => lsp::trust::normalize(&path).to_string_lossy().to_string(),
@@ -510,6 +562,7 @@ impl EditorUi {
             self.smart.shown.remove(&id);
         }
         self.smart.state.retain(|id, _| self.docs.contains_key(id));
+        self.smart.project_bar.retain(|id, _| self.docs.contains_key(id));
         // Diagnosen übernehmen (nach der Pause, nur zum aktuellen Stand).
         let ids: Vec<u64> = self.smart.docs.keys().copied().collect();
         for id in ids {
@@ -633,14 +686,51 @@ impl EditorUi {
         self.smart.window_open = true;
     }
 
-    /// Vertrauen entziehen: die Server dort enden sofort.
+    /// Vertrauen entziehen: die Server dort enden sofort; die Antworten zu Servern des Projekts darunter fallen weg.
     pub(crate) fn smart_revoke(&mut self, folder: &Path, data: &Path) -> Result<(), String> {
         let t = self.smart.trust(data);
         t.remove(folder);
         t.save(data).map_err(|e| e.to_string())?;
         let t = self.smart.trust.clone().unwrap_or_default();
         self.smart.servers.stop_under(folder, &t);
+        self.smart_project_reset(folder, false);
         Ok(())
+    }
+
+    /// Antwort auf „Projektversion verwenden?“ (#397) für die Projektwurzel `root` merken (`trust.json`). „Verwenden“
+    /// beendet die Server dort, damit im nächsten Bild der des Projekts startet.
+    pub(crate) fn smart_project_answer(&mut self, root: &Path, allow: bool, data: &Path) -> Result<(), String> {
+        let t = self.smart.trust(data);
+        let before = t.project_answer(root);
+        if !t.set_project(root, allow) {
+            return Err(crate::state::t("Der Ordner ist nicht (mehr) vertraut.", "The folder is not trusted (any more).").to_string());
+        }
+        t.save(data).map_err(|e| e.to_string())?;
+        self.smart_project_reset(root, allow || before == Some(true));
+        Ok(())
+    }
+
+    /// Antwort vergessen (Einstellungen: *Entziehen*): laufende Server des Projekts enden sofort, die nächste Suche
+    /// nimmt wieder Sprachpaket bzw. PATH, und die Hinweisleiste fragt erneut.
+    pub(crate) fn smart_project_forget(&mut self, root: &Path, data: &Path) -> Result<(), String> {
+        let t = self.smart.trust(data);
+        let before = t.project_answer(root);
+        if t.forget_project(root) {
+            t.save(data).map_err(|e| e.to_string())?;
+        }
+        self.smart_project_reset(root, before == Some(true));
+        Ok(())
+    }
+
+    /// Nach einer geänderten Antwort bzw. entzogenem Vertrauen: gesuchte Server unter `folder` neu suchen, Leisten weg,
+    /// mit `stop` die Server dort beenden.
+    fn smart_project_reset(&mut self, folder: &Path, stop: bool) {
+        self.smart.found.retain(|(_, r), _| !lsp::trust::within(folder, r));
+        self.smart.project_bar.retain(|_, (r, _)| !lsp::trust::within(folder, r));
+        self.smart.project_later.retain(|r| !lsp::trust::within(folder, r));
+        if stop {
+            self.smart.servers.stop_in(folder);
+        }
     }
 
     /// Cursor (Zeile, Spalte in der Kodierung des Servers) und Adresse eines Dokuments der Gruppe `g`.
@@ -1211,6 +1301,78 @@ mod tests {
         assert!(!ed.smart.shown.contains_key(&id));
         ed.smart_revoke(&root, &data).unwrap();
         assert_eq!(ed.smart.servers.running(), 0, "Entziehen beendet die Server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #397: Server des Projekts – erst nach „Verwenden“ gestartet (bis dahin der aus Paket/PATH, hier der Ersatz),
+    /// Antwort in `trust.json`, Entziehen fällt sofort zurück, „Nicht für diesen Ordner“ fragt nicht mehr.
+    #[test]
+    fn project_servers_start_only_after_use_and_fall_back_on_revoke() {
+        let Some(exe) = crate::lsp::client::tests::fake_server_exe() else {
+            eprintln!("fake_lsp fehlt – übersprungen");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("pd-smart-proj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let proj = dir.join("proj");
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        std::fs::write(proj.join("Cargo.toml"), "[package]\n").unwrap();
+        let file = proj.join("main.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+        // „Server des Projekts“: eine Kopie des Ersatz-Servers als `.venv`-Programm für rust-analyzer
+        let pexe = if cfg!(windows) { proj.join(".venv").join("Scripts").join("rust-analyzer.exe") } else { proj.join(".venv").join("bin").join("rust-analyzer") };
+        std::fs::create_dir_all(pexe.parent().unwrap()).unwrap();
+        std::fs::copy(&exe, &pexe).unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let prefs = EditorPrefs::default();
+        let settings = lsp::SmartSettings::default();
+        let mut ed = EditorUi::default();
+        ed.smart.test_resolve = Some(servers::Launch { program: exe.clone(), args: vec![], found: exe.clone(), rustup_proxy: false, lsp_root: None, raw_tail: None, invalid: None });
+        let id = ed.open_path(&file, false);
+        ed.docs.get_mut(&id).unwrap().ensure_loaded_now(&prefs);
+        ed.set_doc_mode(id, Some(Mode::Smart));
+        let root = lsp::trust::normalize(&proj);
+        let program = |ed: &EditorUi| -> Option<PathBuf> { ed.smart.servers.entries.values().find(|e| e.client.as_ref().is_some_and(|c| !matches!(c.state, client::State::Exited(_)))).map(|e| e.launch.program.clone()) };
+        let wait = |ed: &mut EditorUi, what: &str, ok: &dyn Fn(&EditorUi) -> bool| {
+            let t0 = Instant::now();
+            while !ok(ed) {
+                ed.smart_tick(&prefs, &settings, &data);
+                assert!(t0.elapsed() < Duration::from_secs(15), "{what}: {:?}", ed.smart.state_of(id));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait(&mut ed, "Vertrauensfrage", &|ed| ed.smart.state_of(id) == State::NeedsTrust(root.clone()));
+        assert!(ed.smart.project_bar.is_empty(), "vor dem Vertrauen keine Frage");
+        ed.smart_trust(&root, &data).unwrap();
+        // Ohne Antwort: Leiste mit Pfad, Server bleibt der Ersatz (nichts aus dem Projekt läuft)
+        wait(&mut ed, "Leiste", &|ed| ed.smart.project_bar.contains_key(&id) && matches!(ed.smart.state_of(id), State::Running(_)));
+        let (broot, found) = ed.smart.project_bar[&id].clone();
+        assert_eq!(broot, root);
+        assert_eq!(found.place, lsp::project::Place::Venv);
+        assert!(found.version.is_none(), "keine .dist-info: Version unbekannt");
+        assert_eq!(program(&ed), Some(exe.clone()));
+        // „Verwenden“: gemerkt, der Server des Projekts startet
+        ed.smart_project_answer(&root, true, &data).unwrap();
+        assert_eq!(Trust::load(&data).project_answer(&root), Some(true));
+        wait(&mut ed, "Projekt-Server", &|ed| program(ed).as_deref() == Some(pexe.as_path()) && matches!(ed.smart.state_of(id), State::Running(_)));
+        assert!(!ed.smart.project_bar.contains_key(&id), "keine Leiste mehr");
+        // Entziehen der Antwort: sofort zurück auf den Ersatz, die Leiste fragt wieder
+        ed.smart_project_forget(&root, &data).unwrap();
+        assert_ne!(program(&ed).as_deref(), Some(pexe.as_path()), "Server des Projekts endet sofort");
+        wait(&mut ed, "zurück", &|ed| program(ed).as_deref() == Some(exe.as_path()) && ed.smart.project_bar.contains_key(&id));
+        // „Nicht für diesen Ordner“: keine Leiste, Ersatz bleibt
+        ed.smart_project_answer(&root, false, &data).unwrap();
+        for _ in 0..20 {
+            ed.smart_tick(&prefs, &settings, &data);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ed.smart.project_bar.is_empty());
+        assert_eq!(program(&ed), Some(exe.clone()));
+        // Vertrauen entziehen nimmt die Antwort mit
+        ed.smart_revoke(&root, &data).unwrap();
+        assert!(Trust::load(&data).project_answers().is_empty());
+        assert_eq!(ed.smart.servers.running(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

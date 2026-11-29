@@ -38,6 +38,33 @@ pub(super) fn trust_bar(ui: &mut Ui, r: Rect, root: &Path, lang: Lang, cmds: &mu
     });
 }
 
+/// Hinweisleiste „Projektversion verwenden?“ (#397): das Projekt bringt einen eigenen Server mit (`node_modules/.bin`,
+/// `.venv`, `vendor/bin`). Zeigt Pfad und Version (aus den Metadaten, nichts ausgeführt). *Verwenden* / *Nicht für
+/// diesen Ordner* werden in `trust.json` gemerkt; × schließt nur für diese Sitzung (später wieder fragen).
+pub(super) fn project_bar(ui: &mut Ui, r: Rect, root: &Path, found: &crate::lsp::project::Found, lang: Lang, cmds: &mut Vec<Cmd>) {
+    let u = style::ui();
+    ui.painter().rect_filled(r, 0.0, u.accent.gamma_multiply(0.12));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(10.0, 2.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    if child.small_button("×").on_hover_text(lang.t("Später wieder fragen", "Ask again later")).clicked() {
+        cmds.push(Cmd::ProjectServer(root.to_path_buf(), None));
+    }
+    if child.small_button(lang.t("Nicht für diesen Ordner", "Not for this folder")).on_hover_text(root.display().to_string()).clicked() {
+        cmds.push(Cmd::ProjectServer(root.to_path_buf(), Some(false)));
+    }
+    if child.small_button(lang.t("Verwenden", "Use")).on_hover_text(found.file.display().to_string()).clicked() {
+        cmds.push(Cmd::ProjectServer(root.to_path_buf(), Some(true)));
+    }
+    let version = found.version.clone().unwrap_or_else(|| lang.t("Version unbekannt", "version unknown").to_string());
+    child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        let t = if lang == Lang::De {
+            format!("Das Projekt bringt einen eigenen Sprachserver mit: {} ({version}, {}). Projektversion verwenden? Bis dahin läuft der aus Sprachpaket bzw. PATH.", found.file.display(), found.place.label())
+        } else {
+            format!("This project brings its own language server: {} ({version}, {}). Use the project version? Until then the one from the language pack or PATH runs.", found.file.display(), found.place.label())
+        };
+        ui.add(egui::Label::new(RichText::new(t).small()).truncate()).on_hover_text(found.file.display().to_string());
+    });
+}
+
 /// Hinweisleiste nach der Absturz-Regel: Smart ist für die Sprache bis zum Neustart aus – *Erneut versuchen*,
 /// *Protokoll zeigen*.
 pub(super) fn crash_bar(ui: &mut Ui, r: Rect, language: &str, lang: Lang, cmds: &mut Vec<Cmd>) {

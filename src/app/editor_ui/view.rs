@@ -112,6 +112,9 @@ pub(super) enum Cmd {
     Trust(PathBuf),
     TrustPick(PathBuf),
     TrustNotNow(PathBuf),
+    /// Server des Projekts (#397) für diese Projektwurzel: verwenden (`Some(true)`), nicht für diesen Ordner
+    /// (`Some(false)`), Leiste schließen (`None` = später wieder fragen).
+    ProjectServer(PathBuf, Option<bool>),
     /// Nach der Absturz-Regel: Smart für die Sprache wieder an bzw. ihr Protokoll zeigen.
     SmartRetry(String),
     SmartShowLog(String),
@@ -718,6 +721,19 @@ impl super::super::App {
             }
             Cmd::TrustNotNow(folder) => {
                 self.ed.smart.not_now.insert(folder);
+            }
+            Cmd::ProjectServer(root, answer) => {
+                let dir = self.dir.clone();
+                match answer {
+                    None => {
+                        self.ed.smart.project_later.insert(root);
+                    }
+                    Some(allow) => match self.ed.smart_project_answer(&root, allow, &dir) {
+                        Ok(()) if allow => self.ed.set_hint(format!("{} {}", lang.t("Server des Projekts wird verwendet:", "Using the project's server:"), root.display())),
+                        Ok(()) => self.ed.set_hint(format!("{} {}", lang.t("Server des Projekts werden nicht verwendet:", "Not using the project's servers:"), root.display())),
+                        Err(e) => self.ed.set_hint(e),
+                    },
+                }
             }
             Cmd::SmartRetry(l) => self.ed.smart_retry(&l),
             Cmd::SmartShowLog(l) => self.ed.smart_show_log(&l),
@@ -1523,6 +1539,12 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
             body.min.y += INFO_H;
         }
         _ => {}
+    }
+    // Server des Projekts (#397): einmal je Ordner fragen (nicht modal; bis zur Antwort Sprachpaket bzw. PATH).
+    if let Some((root, found)) = ed.smart.project_bar.get(&doc_id).cloned() {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
+        super::smart_ui::project_bar(ui, r, &root, &found, cx.lang, cmds);
+        body.min.y += INFO_H;
     }
     // KI-Vervollständigung (#397): einmaliger Hinweis für einen Server außerhalb dieses Rechners (nicht modal).
     if focused && let Some((origin, host)) = ed.ai.hint.clone() {
