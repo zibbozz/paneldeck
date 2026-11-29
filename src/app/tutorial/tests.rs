@@ -381,6 +381,10 @@ fn whats_new_lists_the_steps_since_a_version() {
     let smart = ids("3.3.0", "3.5.0");
     assert!(smart.contains(&"editor.smart_nav") && smart.contains(&"editor.smart_edit") && !smart.contains(&"editor.smart"), "{smart:?}");
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_edit")).map(|s| s.spot), Some(Some(Spot::EditorText)));
+    // Diagnosen, Formatieren über den Server und Korrekturen für Agenten (#397, MCP) kamen mit 3.5.0, Ziel sind die
+    // Schalter der Agenten im Editor; der Schritt von 3.0.0 bleibt alt.
+    assert!(smart.contains(&"editor.agents_smart") && !smart.contains(&"editor.agents"), "{smart:?}");
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.agents_smart")).map(|s| s.spot), Some(Some(Spot::EditorAgentSwitches)));
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.selection_menu")).map(|s| s.spot), Some(Some(Spot::EditorMenuBar)));
     // Pfadarten des Ziels (#392) kamen mit 3.2.0, im Kapitel Werkzeuge hinter dem Dateibaum.
     assert!(fmt.contains(&"tools.paths") && !fmt.contains(&"tools.files"), "{fmt:?}");
