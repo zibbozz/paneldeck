@@ -383,7 +383,8 @@ impl Entry {
 fn redact(text: &str, paths: &[&str]) -> String {
     let mut t = text.to_string();
     for p in paths.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
-        let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        // Letzter Teil nach `/` oder `\` – auf jeder Plattform (unter Unix kennt `Path` keinen Backslash).
+        let name = p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
         t = t.replace(p, &name);
     }
     t
