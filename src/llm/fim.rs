@@ -4,14 +4,17 @@
 //! - Ollama `POST /api/generate` mit `prompt` (Text vor dem Cursor) und `suffix` (Text danach); das Modell braucht die
 //!   Fähigkeit `insert` (`/api/show` → `capabilities`), sonst antwortet Ollama mit 400 „does not support insert“.
 //! - OpenAI-kompatibel `POST /v1/completions` mit `prompt` und `suffix` (LM Studio, vLLM, llama.cpp-Server …).
-//! - llama.cpp `POST /infill` mit `input_prefix` und `input_suffix` (neben `/v1`).
+//! - llama.cpp `POST /infill` mit `input_prefix` und `input_suffix` (neben `/v1`) – auch für die llama.cpp-Server, die
+//!   Paneldeck selbst startet (#404): bei Bedarf gestartet, die Adresse kommt vom laufenden Prozess ([`managed_endpoint`]).
 //!
 //! Verbindung, Host-Regel, TLS und Fehlertexte sind die der übrigen LLM-Anbindung (`http`, `net`, `error`): Paneldeck
 //! spricht nur mit den Servern, die der Nutzer eingetragen hat. Kein egui – die Oberfläche (`app::editor_ui::ai_inline`)
 //! ruft [`complete`] in einem eigenen Faden auf.
 
 use super::http::{self, Method};
+use super::llamacpp::manager::{LaunchSpec, Manager, Phase, Ready, WaitError, Why};
 use super::{Endpoint, LlmError, ServerKind, Transport};
+use crate::state::Lang;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,8 +73,7 @@ impl FimApi {
     }
 
     /// Standard je Server-Typ („Automatisch“): Ollama → `/api/generate`, OpenAI-kompatibel → `/v1/completions`, von
-    /// Paneldeck gestartetes llama.cpp (#404) → `/infill` (die KI-Vervollständigung nutzt solche Server noch nicht, siehe
-    /// [`managed_unsupported`]).
+    /// Paneldeck gestartetes llama.cpp (#404) → `/infill` (Adresse erst, wenn der Server bereit ist: [`managed_endpoint`]).
     pub fn for_kind(kind: ServerKind) -> FimApi {
         match kind {
             ServerKind::Ollama => FimApi::Ollama,
@@ -82,15 +84,76 @@ impl FimApi {
 }
 
 /// Server, die Paneldeck selbst startet (llama.cpp, #404), haben keine feste Adresse – die vergibt Paneldeck erst beim
-/// Laden eines Modells. Die KI-Vervollständigung (#397) startet sie (noch) nicht und lehnt sie mit diesem Text ab.
-pub fn managed_unsupported(kind: ServerKind, lang: crate::state::Lang) -> Option<String> {
-    (kind == ServerKind::LlamaCpp).then(|| {
-        lang.t(
-            "Die KI-Vervollständigung nutzt noch keine llama.cpp-Server, die Paneldeck selbst startet – bitte einen Ollama- oder OpenAI-kompatiblen Server wählen.",
-            "AI completion does not use llama.cpp servers started by Paneldeck yet – please choose an Ollama or OpenAI-compatible server.",
-        )
-        .to_string()
-    })
+/// Laden des Modells. Bereit, gilt die aktuelle: immer `127.0.0.1` (auch bei „im Netz erreichbar“), der Port des
+/// laufenden Prozesses und sein Schlüssel. Art `OpenAi`, damit `/infill` und `/v1/completions` neben `/v1` liegen.
+pub fn managed_endpoint(r: &Ready) -> Endpoint {
+    Endpoint::new(ServerKind::OpenAi, &format!("http://127.0.0.1:{}", r.port)).with_key(r.api_key.clone())
+}
+
+/// Meldet llama-server, dass dem Modell die FIM-Tokens fehlen? `/infill` antwortet dann mit 501
+/// `{"error":{"message":"Infill is not supported by this model: prefix token is missing. …","type":"not_supported_error"}}`
+/// (llama.cpp `tools/server`); erkannt am Text, damit auch abgewandelte Meldungen späterer Versionen passen.
+pub fn lacks_fim(e: &LlmError) -> bool {
+    let text = match e {
+        LlmError::Status { body, .. } => body.as_str(),
+        LlmError::Server(m) => m.as_str(),
+        _ => return false,
+    };
+    let t = text.to_ascii_lowercase();
+    (t.contains("infill") && t.contains("not supported")) || (t.contains("token is missing") && ["prefix", "suffix", "middle"].iter().any(|k| t.contains(k)))
+}
+
+/// Klare Meldung für ein Modell ohne FIM-Tokens (Statusleiste, *Testen*).
+pub fn no_fim_text(model: &str, lang: Lang) -> String {
+    match lang {
+        Lang::De => format!("Das Modell „{model}“ kann keine Inline-Vervollständigung: llama.cpp meldet, dass ihm die FIM-Tokens fehlen (Fill-in-the-Middle). Bitte ein Code-Modell mit FIM wählen (z. B. Qwen2.5-Coder, StarCoder2, DeepSeek-Coder) – Einstellungen → Editor → KI-Vervollständigung."),
+        Lang::En => format!("The model “{model}” cannot do inline completion: llama.cpp reports that it lacks the FIM tokens (fill-in-the-middle). Please choose a code model with FIM (e.g. Qwen2.5-Coder, StarCoder2, DeepSeek-Coder) – Settings → Editor → AI completion."),
+    }
+}
+
+/// Fehlertext einer Anfrage für den Nutzer: fehlende FIM-Tokens bekommen [`no_fim_text`], alles andere den Text des
+/// Fehlers.
+pub fn error_text(e: &LlmError, model: &str, lang: Lang) -> String {
+    if lacks_fim(e) { no_fim_text(model, lang) } else { e.text(lang) }
+}
+
+/// Text für einen llama.cpp-Server, der nicht bereit wurde (Statusleiste, *Testen*); `None` = abgebrochen.
+pub fn wait_error_text(e: &WaitError, lang: Lang) -> Option<String> {
+    match e {
+        WaitError::Cancelled => None,
+        WaitError::Failed(t) => Some(t.clone()),
+        WaitError::Memory(n) => Some(format!(
+            "{} {}",
+            n.text(lang),
+            lang.t("„Trotzdem laden“ unter Einstellungen → Modelle → Server & Modelle.", "“Load anyway” under Settings → Models → Servers & models.")
+        )),
+    }
+}
+
+/// Statusleiste, solange der Server für die Vervollständigung startet: „llama.cpp-Server: lädt das Modell …“.
+pub fn starting_text(phase: &Phase, lang: Lang) -> String {
+    match lang {
+        Lang::De => format!("llama.cpp-Server: {} … – bis er bereit ist, gibt es keine Vorschläge.", phase.label(lang)),
+        Lang::En => format!("llama.cpp server: {} … – no suggestions until it is ready.", phase.label(lang)),
+    }
+}
+
+/// FIM-Angabe eines Modells eines llama.cpp-Servers (#404) aus dem GGUF-Kopf, ohne auf die Platte zu warten: nennt die
+/// Datei alle FIM-Tokens, `Yes`; sonst entscheidet der Name (llama.cpp erkennt FIM-Tokens auch am Vokabular).
+pub fn llama_mark(server: &super::config::LlmServer, model: &str) -> FimMark {
+    let says = super::llamacpp::file_info_now(server, model).and_then(|i| i.fim_tokens.then_some(true));
+    mark(says, model)
+}
+
+/// *Testen* mit einem llama.cpp-Server, den Paneldeck startet (im Hilfsfaden; startet ihn bei Bedarf und wartet, bis
+/// er bereit ist – `cancel` bricht auch das Warten ab). Die Anfrage zählt als Aktivität für den Leerlauf.
+pub fn test_managed(t: &dyn Transport, mgr: &'static Manager, spec: LaunchSpec, api: FimApi, cancel: &Arc<AtomicBool>, lang: Lang) -> Result<FimReply, String> {
+    let key = spec.key.clone();
+    let model = key.model.clone();
+    mgr.request(spec, Why::User, false);
+    let _guard = mgr.begin_use(&key);
+    let ready = mgr.wait_ready(&key, cancel, lang).map_err(|e| wait_error_text(&e, lang).unwrap_or_else(|| LlmError::Cancelled.text(lang)))?;
+    test(t, &managed_endpoint(&ready), api, &model, cancel).map_err(|e| error_text(&e, &model, lang))
 }
 
 /// Eine Anfrage: Text vor und nach dem Cursor (schon gekürzt), Höchstzahl Tokens der Antwort.
@@ -253,7 +316,7 @@ pub fn name_suggests_fim(name: &str) -> bool {
 pub fn models(t: &dyn Transport, ep: &Endpoint, cancel: &Arc<AtomicBool>) -> Result<Vec<FimModel>, LlmError> {
     match ep.kind {
         ServerKind::OpenAi => Ok(super::list_models(t, ep, cancel)?.into_iter().map(|m| FimModel { name: m.name, fim: None }).collect()),
-        // Ohne feste Adresse (#404); die Einstellungsseite bietet solche Server gar nicht an.
+        // Ohne feste Adresse (#404); die FIM-Angabe kommt aus dem GGUF-Kopf (`llama_mark`), nicht vom Server.
         ServerKind::LlamaCpp => Ok(Vec::new()),
         ServerKind::Ollama => {
             let get = |m: Method, path: &str, body: Option<Value>| -> Result<Value, LlmError> {
@@ -474,6 +537,66 @@ mod tests {
         assert_eq!(endpoint_for_completion(&ep).receive_timeout, REQUEST_TIMEOUT);
         let short = ep.clone().with_receive_timeout(Duration::from_secs(10));
         assert_eq!(endpoint_for_completion(&short).receive_timeout, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn missing_fim_tokens_are_recognised() {
+        // Wortlaut von llama-server (501) – als Status und als Fehler im Datenstrom.
+        let body = r#"{"error":{"code":501,"message":"Infill is not supported by this model: prefix token is missing. suffix token is missing. middle token is missing. ","type":"not_supported_error"}}"#;
+        assert!(lacks_fim(&LlmError::Status { code: 501, body: body.into() }));
+        assert!(lacks_fim(&LlmError::Server("Infill is not supported by this model: middle token is missing.".into())));
+        assert!(lacks_fim(&LlmError::Status { code: 500, body: "suffix token is missing".into() }), "abgewandelt");
+        for no in [LlmError::Status { code: 500, body: r#"{"error":"out of memory"}"#.into() }, LlmError::Server("m does not support insert".into()), LlmError::Cancelled, LlmError::Status { code: 404, body: "not found".into() }] {
+            assert!(!lacks_fim(&no), "{no:?}");
+        }
+        let de = no_fim_text("gemma", Lang::De);
+        assert!(de.contains("„gemma“") && de.contains("FIM-Tokens") && de.contains("Einstellungen → Editor → KI-Vervollständigung"), "{de}");
+        let en = no_fim_text("gemma", Lang::En);
+        assert!(en.contains("“gemma”") && en.contains("FIM tokens") && en.contains("Settings → Editor → AI completion"), "{en}");
+        assert_eq!(error_text(&LlmError::Status { code: 501, body: body.into() }, "gemma", Lang::En), en);
+        assert_eq!(error_text(&LlmError::Cancelled, "gemma", Lang::En), LlmError::Cancelled.text(Lang::En));
+    }
+
+    #[test]
+    fn managed_servers_are_asked_on_their_current_port() {
+        let r = Ready { port: 41234, api_key: Some("sk-l".into()), n_ctx: Some(4096) };
+        let ep = managed_endpoint(&r);
+        assert_eq!(ep.api_url(FimApi::Infill.path()).unwrap(), "http://127.0.0.1:41234/infill");
+        assert_eq!(ep.api_key.as_deref(), Some("sk-l"));
+        assert_eq!(FimApi::for_kind(ServerKind::LlamaCpp), FimApi::Infill, "Automatisch = /infill");
+        let t = Fake::default().with(Method::Post, "http://127.0.0.1:41234/infill", Canned::ok(r#"{"content":"x","tokens_predicted":1}"#));
+        assert_eq!(complete(&t, &ep, FimApi::Infill, &req(), &no_cancel()).unwrap().text, "x");
+        assert_eq!(t.log()[0].bearer.as_deref(), Some("sk-l"), "Schlüssel des laufenden Servers");
+        assert_eq!(starting_text(&Phase::Loading, Lang::De), "llama.cpp-Server: lädt das Modell … – bis er bereit ist, gibt es keine Vorschläge.");
+        assert!(wait_error_text(&WaitError::Cancelled, Lang::En).is_none());
+        assert_eq!(wait_error_text(&WaitError::Failed("boom".into()), Lang::En).as_deref(), Some("boom"));
+    }
+
+    /// *Testen* mit einem verwalteten llama.cpp-Server: startet ihn bei Bedarf (Ersatz-Server), fragt `/infill` auf
+    /// seinem Port; ein Modell ohne FIM-Tokens bekommt den klaren Text. Kein echter llama-server, kein Modell.
+    #[test]
+    fn test_managed_starts_the_server_and_reports_missing_fim() {
+        use super::super::llamacpp::manager::StopReason;
+        use super::super::llamacpp::tests::{fake_exe, free_port, mgr, model_file, spec, wait_for};
+        let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        let m = mgr(exe, Default::default());
+        let t = super::super::system_transport();
+        let s = spec("srv-fim-test", "coder", &model_file("fim-test", "coder.gguf"), free_port());
+        let key = s.key.clone();
+        let r = test_managed(t.as_ref(), m, s, FimApi::Infill, &no_cancel(), Lang::En).unwrap();
+        assert_eq!(r.text, "a + b");
+        assert_eq!(m.phase(&key), Some(Phase::Ready), "läuft danach weiter (Leerlauf beendet ihn)");
+        assert_eq!(m.status(&key).unwrap().busy, 0, "nach dem Test nicht mehr belegt");
+        let n = spec("srv-fim-test", "gemma", &model_file("fim-test-n", "gemma-nofim.gguf"), free_port());
+        let nk = n.key.clone();
+        let e = test_managed(t.as_ref(), m, n.clone(), FimApi::Infill, &no_cancel(), Lang::De).unwrap_err();
+        assert_eq!(e, no_fim_text("gemma", Lang::De));
+        assert_eq!(m.phase(&key), Some(Phase::Stopped(StopReason::Swapped)), "ein Modell je Server: das andere wurde entladen");
+        // Abgebrochen: kein Text des Servers.
+        let cancelled = Arc::new(AtomicBool::new(true));
+        assert_eq!(test_managed(t.as_ref(), m, n, FimApi::Infill, &cancelled, Lang::En).unwrap_err(), LlmError::Cancelled.text(Lang::En));
+        m.stop(&nk, StopReason::User);
+        wait_for(m, &nk, |p| matches!(p, Phase::Stopped(_)));
     }
 
     /// Ende-zu-Ende über die echte Verbindung (WinHTTP) gegen einen FIM-Server auf 127.0.0.1, ohne Netz.

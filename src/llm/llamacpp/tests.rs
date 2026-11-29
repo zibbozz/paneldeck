@@ -20,7 +20,7 @@ pub(crate) fn fake_exe() -> Option<PathBuf> {
 }
 
 /// Eigener Manager (lebt bis zum Ende des Tests), der immer `exe` findet.
-fn mgr(exe: PathBuf, cpu_seen: Arc<std::sync::Mutex<Vec<bool>>>) -> &'static Manager {
+pub(crate) fn mgr(exe: PathBuf, cpu_seen: Arc<std::sync::Mutex<Vec<bool>>>) -> &'static Manager {
     let m: &'static Manager = Box::leak(Box::new(Manager::new()));
     m.set_resolver(Arc::new(move |_own: &str, b: Backend, cpu: bool| {
         cpu_seen.lock().unwrap().push(cpu || b == Backend::Cpu);
@@ -37,7 +37,7 @@ fn work_dir() -> PathBuf {
 }
 
 /// Temporärer Ordner mit einer GGUF-Datei namens `name`.
-fn model_file(tag: &str, name: &str) -> PathBuf {
+pub(crate) fn model_file(tag: &str, name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("paneldeck-test-llama-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let p = d.join(name);
@@ -46,17 +46,17 @@ fn model_file(tag: &str, name: &str) -> PathBuf {
 }
 
 /// Freier Port für einen Test (jeder Test bekommt einen eigenen Bereich).
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port()
 }
 
-fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
+pub(crate) fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
     let mut o = LlamaOpts::with_file(&file.display().to_string());
     o.port = Some(port);
     LaunchSpec { key: Key::new(server, model), program: String::new(), opts: o, ctx: 4096, api_key: None, max_loaded: 1, idle: None }
 }
 
-fn wait_for(m: &'static Manager, key: &Key, what: impl Fn(&Phase) -> bool) -> Phase {
+pub(crate) fn wait_for(m: &'static Manager, key: &Key, what: impl Fn(&Phase) -> bool) -> Phase {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let p = m.phase(key).unwrap_or(Phase::Stopped(StopReason::User));
@@ -485,4 +485,33 @@ fn errors_that_ask_for_jinja_are_recognised() {
     for no in ["", "Der Server meldet einen Fehler (HTTP 500): out of memory", "template not found", "jinja", "connection refused", "the chat template could not be applied"] {
         assert!(!error_needs_jinja(no), "{no}");
     }
+}
+
+/// KI-Inline-Vervollständigung (#397): `try_ready` wartet nie – `None`, solange der Server lädt, dann die Adresse;
+/// Fehler und unbekannte Modelle sofort.
+#[test]
+fn try_ready_never_blocks() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let lang = crate::state::Lang::En;
+    let port = free_port();
+    let s = spec("srv-try", "slow", &model_file("try", "slow-model.gguf"), port);
+    let key = s.key.clone();
+    assert!(matches!(m.try_ready(&key, lang), Some(Err(WaitError::Failed(_)))), "unbekannt: sofort ein Fehler");
+    m.request(s, Why::Preload, false);
+    let t0 = Instant::now();
+    assert!(m.try_ready(&key, lang).is_none(), "lädt noch (1,5 s)");
+    assert!(t0.elapsed() < Duration::from_millis(500), "wartet nicht");
+    wait_for(m, &key, |p| *p == Phase::Ready);
+    let r = m.try_ready(&key, lang).expect("fertig").expect("bereit");
+    assert_eq!(r.port, port);
+    m.stop(&key, StopReason::User);
+    wait_for(m, &key, |p| matches!(p, Phase::Stopped(_)));
+    assert!(matches!(m.try_ready(&key, lang), Some(Err(WaitError::Failed(t))) if t.contains("ended")));
+    // Abgestürzt: sofort der Text des Absturzes.
+    let c = spec("srv-try", "crash", &model_file("try-crash", "crash.gguf"), free_port());
+    let ck = c.key.clone();
+    m.request(c, Why::Preload, false);
+    wait_for(m, &ck, |p| *p == Phase::Crashed);
+    assert!(matches!(m.try_ready(&ck, lang), Some(Err(WaitError::Failed(t))) if t.contains("crashed")));
 }

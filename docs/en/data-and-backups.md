@@ -298,7 +298,7 @@ All fields are optional; older versions ignore them, and missing fields mean the
 
 ## New fields in 3.5.0
 All fields are optional; older versions ignore them, and missing fields mean the defaults (everything off).
-- `settings.json` → `editor.ai` ([AI inline completion](editor.md#ai-inline-completion)): `enabled` (`false`; only `true` switches it on), `server` (id from `llm_servers`), `model`, `api` (`auto`, `ollama`, `openai` or `infill`), `delay_ms` (300, 100–2000), `before_tokens` (1500), `after_tokens` (500), `max_lines` (8), `max_tokens` (128), `stop_at_empty_line` (`true`), `exclude` (gitignore patterns, default `[".env", ".env.*", "*.pem", "*.key", "id_*"]`; an empty list excludes nothing), `exclude_gitignored` (`true`), `hint_hosts` (servers – scheme, host and port – for which the hint “file content goes to …” was confirmed).
+- `settings.json` → `editor.ai` ([AI inline completion](editor.md#ai-inline-completion)): `enabled` (`false`; only `true` switches it on), `server` (id from `llm_servers`, also a llama.cpp server started by Paneldeck), `model`, `api` (`auto`, `ollama`, `openai` or `infill`), `delay_ms` (300, 100–2000), `before_tokens` (1500), `after_tokens` (500), `max_lines` (8), `max_tokens` (128), `stop_at_empty_line` (`true`), `exclude` (gitignore patterns, default `[".env", ".env.*", "*.pem", "*.key", "id_*"]`; an empty list excludes nothing), `exclude_gitignored` (`true`), `hint_hosts` (servers – scheme, host and port – for which the hint “file content goes to …” was confirmed).
 - Shortcut id `ed_ai_complete` (none by default): request an AI suggestion, Editor tab only.
 
 ## Backups

@@ -13,6 +13,14 @@
 //! Prüfung liest Dateien und läuft darum im Faden der Anfrage, vor dem Senden. Ein Server, der nicht auf diesem Rechner
 //! läuft, bekommt erst nach dem einmaligen Hinweis „Dateiinhalt geht an <Host>“ etwas (Hinweisleiste über dem Text,
 //! bestätigt je Schema/Host/Port in `editor.ai.hint_hosts`). Keine Netzwerkanfrage blockiert den UI-Thread.
+//!
+//! llama.cpp-Server, die Paneldeck selbst startet (#404): Der erste Wunsch nach einem Vorschlag startet den Server bei
+//! Bedarf (über den Manager, wie die Chats – dasselbe Modell desselben Servers ist derselbe Prozess); bis er bereit ist,
+//! gibt es keine Vorschläge, die Statusleiste zeigt den Zustand, und die aufgeschobene Anfrage geht danach hinaus.
+//! Gefragt wird `/infill` auf der aktuellen Adresse des Prozesses (`127.0.0.1:<Port>`); jede Anfrage zählt als
+//! Aktivität für den Leerlauf. Von selbst startet nie ein Server nach einem Fehler neu (wie beim Vorladen der Chats).
+//! Fehlen dem Modell die FIM-Tokens, sagt die Statusleiste das klar und es wird nicht mehr von selbst gefragt, bis
+//! Server oder Modell wechseln (das Kürzel fragt trotzdem).
 
 use super::EditorUi;
 use super::view::Cmd;
@@ -20,7 +28,8 @@ use crate::editor::{EditOrigin, Selection, Selections, TextEdit};
 use crate::editor_svc::ai::{self, AiSettings, Limits};
 use crate::llm::config::LlmServer;
 use crate::llm::fim::{self, FimApi, FimRequest};
-use crate::llm::{Endpoint, LlmError, Transport};
+use crate::llm::llamacpp::{self as lc, manager::{self as lm, Key, Manager, Phase, Why}};
+use crate::llm::{Endpoint, LlmError, ServerKind, Transport};
 use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, Rect, RichText, Ui, Vec2};
@@ -71,6 +80,8 @@ struct Job {
     cancel: Arc<AtomicBool>,
     rx: Receiver<Outcome>,
     started: Instant,
+    /// Gewählter Server und Modell (für „kein FIM“).
+    sel: (String, String),
 }
 
 /// Was der Faden braucht (alles kopiert; der Faden liest keine Daten der Oberfläche).
@@ -144,6 +155,14 @@ pub(crate) struct AiUi {
     excluded: HashMap<u64, (Option<PathBuf>, Instant)>,
     /// Seite der Einstellungen: *Testen* und Modellliste mit FIM-Angabe (im Hintergrund).
     pub(crate) page: super::ai_page::PageState,
+    /// Verwaltete llama.cpp-Server (#404); Tests setzen einen eigenen Manager.
+    mgr: Option<&'static Manager>,
+    /// Ein llama.cpp-Server startet für die Vervollständigung: Modell und die Anfrage, die danach hinausgeht.
+    starting: Option<(Key, Option<Due>)>,
+    /// Zustand des startenden Servers (Statusleiste).
+    pub server_state: Option<String>,
+    /// Modell ohne FIM-Tokens (Server, Modell): von selbst wird nicht mehr gefragt, bis die Wahl sich ändert.
+    no_fim: Option<(String, String)>,
 }
 
 impl AiUi {
@@ -155,6 +174,29 @@ impl AiUi {
     #[cfg(test)]
     pub(crate) fn set_transport(&mut self, t: Arc<dyn Transport>) {
         self.transport = Some(t);
+    }
+
+    pub(crate) fn mgr(&self) -> &'static Manager {
+        self.mgr.unwrap_or_else(lm::manager)
+    }
+
+    /// Manager der llama.cpp-Server ersetzen (Tests).
+    #[cfg(test)]
+    pub(crate) fn set_manager(&mut self, m: &'static Manager) {
+        self.mgr = Some(m);
+    }
+
+    /// Startet gerade ein llama.cpp-Server für die Vervollständigung?
+    pub fn starting(&self) -> bool {
+        self.starting.is_some()
+    }
+
+    /// Fällige Anfragen verwerfen (auch die, die auf einen startenden Server wartet; der Server lädt weiter).
+    fn drop_due(&mut self) {
+        self.due = None;
+        if let Some((_, d)) = &mut self.starting {
+            *d = None;
+        }
     }
 
     /// Läuft gerade eine Anfrage?
@@ -203,8 +245,9 @@ fn setup_problem(cfg: &AiSettings, servers: &[LlmServer], lang: Lang) -> Option<
     if cfg.model.trim().is_empty() {
         return Some(lang.t("Kein Modell gewählt – Einstellungen → Editor → KI-Vervollständigung.", "No model chosen – Settings → Editor → AI completion.").into());
     }
-    if let Some(m) = fim::managed_unsupported(s.kind, lang) {
-        return Some(m);
+    // Von Paneldeck gestartetes llama.cpp (#404): keine feste Adresse; Startangaben prüft `ai_start`.
+    if s.kind == ServerKind::LlamaCpp {
+        return None;
     }
     s.endpoint(lang).err()
 }
@@ -223,14 +266,14 @@ impl EditorUi {
     /// Eine Taste wurde gedrückt: laufende Anfrage abbrechen, fällige verwerfen (eine Eingabe plant danach neu).
     pub(super) fn ai_key_pressed(&mut self) {
         self.ai.cancel_job();
-        self.ai.due = None;
+        self.ai.drop_due();
     }
 
     /// Esc: Vorschlag verwerfen.
     pub(super) fn ai_discard(&mut self) {
         self.ai.ghost = None;
         self.ai.cancel_job();
-        self.ai.due = None;
+        self.ai.drop_due();
     }
 
     /// Kürzel `ed_ai_complete`: sofort fragen (auch mitten in der Zeile).
@@ -351,12 +394,48 @@ impl EditorUi {
             self.ai.cancel_job();
             self.ai.due = None;
             self.ai.hint = None;
+            self.ai.starting = None;
+            self.ai.server_state = None;
             return None;
         }
         if self.ai.hint.as_ref().is_some_and(|(o, _)| cfg.hint_seen(o)) {
             self.ai.hint = None;
         }
         let mut again = None;
+        if self.ai.no_fim.as_ref().is_some_and(|(s, m)| *s != cfg.server || *m != cfg.model) {
+            self.ai.no_fim = None;
+        }
+        // llama.cpp-Server startet (#404): bereit → die aufgeschobene Anfrage geht gleich hinaus.
+        if let Some((key, due)) = self.ai.starting.clone() {
+            let m = self.ai.mgr();
+            if key.server != cfg.server || key.model != cfg.model {
+                self.ai.starting = None;
+                self.ai.server_state = None;
+            } else {
+                match m.try_ready(&key, lang) {
+                    None => {
+                        self.ai.server_state = Some(fim::starting_text(&m.phase(&key).unwrap_or(Phase::Starting), lang));
+                        again = Some(Duration::from_millis(250));
+                    }
+                    Some(r) => {
+                        self.ai.starting = None;
+                        self.ai.server_state = None;
+                        match r {
+                            Ok(_) => {
+                                if let Some(d) = due {
+                                    self.ai.due = Some(Due { at: Instant::now(), ..d });
+                                }
+                            }
+                            Err(e) => {
+                                if let Some(t) = fim::wait_error_text(&e, lang) {
+                                    self.ai.last_error = Some(t);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Some(j) = &self.ai.job {
             match j.rx.try_recv() {
                 Ok(out) => {
@@ -383,6 +462,9 @@ impl EditorUi {
                 self.ai_start(due, cfg, servers, lang, repaint);
                 if self.ai.job.is_some() {
                     again = Some(Duration::from_millis(100));
+                } else if self.ai.starting.is_some() {
+                    // llama.cpp-Server startet: Zustand nachsehen, ohne zu warten.
+                    again = Some(Duration::from_millis(250));
                 }
             } else {
                 let rest = due.at - now;
@@ -401,7 +483,10 @@ impl EditorUi {
             Outcome::Failed(LlmError::Cancelled) => {}
             Outcome::Failed(e) => {
                 self.ai.stats.last_ms = Some(j.started.elapsed().as_millis() as u64);
-                self.ai.last_error = Some(e.text(lang));
+                if fim::lacks_fim(&e) {
+                    self.ai.no_fim = Some(j.sel.clone());
+                }
+                self.ai.last_error = Some(fim::error_text(&e, &j.sel.1, lang));
             }
             Outcome::Text(text, tokens) => {
                 self.ai.stats.last_ms = Some(j.started.elapsed().as_millis() as u64);
@@ -446,16 +531,55 @@ impl EditorUi {
             return;
         }
         let Some(server) = servers.iter().find(|s| s.id == cfg.server) else { return };
-        // Einmaliger Hinweis je Server, der nicht auf diesem Rechner läuft: bis zur Bestätigung geht nichts hinaus.
-        if !fim::is_local(&server.url) {
-            let origin = fim::origin(&server.url).unwrap_or_else(|| server.url.clone());
-            if !cfg.hint_seen(&origin) {
-                self.ai.hint = Some((origin, fim::host_display(&server.url)));
+        let (ep, ctx, guard) = if server.kind == ServerKind::LlamaCpp {
+            // Von Paneldeck gestartet (#404): bei Bedarf starten, bis dahin keine Vorschläge (läuft immer auf 127.0.0.1).
+            if !due.manual && self.ai.no_fim.as_ref().is_some_and(|(s, m)| *s == server.id && *m == cfg.model) {
+                self.ai.last_error = Some(fim::no_fim_text(&cfg.model, lang));
                 return;
             }
-        }
-        let Ok(ep) = server.endpoint(lang) else { return };
-        let ctx = server.context_length(&cfg.model);
+            let spec = match lc::spec_for(server, &cfg.model, lang) {
+                Ok(s) => s,
+                Err(t) => {
+                    self.ai.last_error = Some(t);
+                    return;
+                }
+            };
+            let key = spec.key.clone();
+            let m = self.ai.mgr();
+            // Von selbst wie das Vorladen der Chats (nie nach einem Fehler neu), von Hand wie das Senden im Chat.
+            m.request(spec, if due.manual { Why::Chat } else { Why::Preload }, false);
+            // Schon jetzt „antwortet“: zwischen Prüfen und Senden entlädt ihn weder Leerlauf noch Wechsel.
+            let guard = m.begin_use(&key);
+            match m.try_ready(&key, lang) {
+                Some(Ok(r)) => {
+                    let ctx = r.n_ctx.filter(|c| *c > 0).unwrap_or_else(|| server.request_context(&cfg.model, None));
+                    (fim::managed_endpoint(&r), ctx, Some(guard))
+                }
+                Some(Err(e)) => {
+                    if let Some(t) = fim::wait_error_text(&e, lang) {
+                        self.ai.last_error = Some(t);
+                    }
+                    return;
+                }
+                None => {
+                    self.ai.last_error = None;
+                    self.ai.server_state = Some(fim::starting_text(&m.phase(&key).unwrap_or(Phase::Starting), lang));
+                    self.ai.starting = Some((key, Some(due)));
+                    return;
+                }
+            }
+        } else {
+            // Einmaliger Hinweis je Server, der nicht auf diesem Rechner läuft: bis zur Bestätigung geht nichts hinaus.
+            if !fim::is_local(&server.url) {
+                let origin = fim::origin(&server.url).unwrap_or_else(|| server.url.clone());
+                if !cfg.hint_seen(&origin) {
+                    self.ai.hint = Some((origin, fim::host_display(&server.url)));
+                    return;
+                }
+            }
+            let Ok(ep) = server.endpoint(lang) else { return };
+            (ep, server.context_length(&cfg.model), None)
+        };
         let budgets = ai::budgets(cfg.before_tokens, cfg.after_tokens, cfg.max_tokens, ctx);
         let api = cfg.api.resolve(server.kind);
         let num_ctx = (api == FimApi::Ollama).then(|| ai::ollama_ctx(budgets.0, budgets.1, budgets.2, ctx));
@@ -483,12 +607,15 @@ impl EditorUi {
         let c = cancel.clone();
         std::thread::spawn(move || {
             let out = run(transport.as_ref(), &ask, &c);
+            // llama.cpp: Ende der Anfrage = Aktivität (der Leerlauf zählt ab hier).
+            drop(guard);
             let _ = tx.send(out);
             repaint();
         });
         // Gezählt wird beim Start; eine ausgeschlossene Datei schickt nichts – das zeigt die Statusleiste.
         self.ai.stats.count(chrono::Local::now().date_naive());
-        self.ai.job = Some(Job { doc: due.doc, group: g, at: head, rev, follow, path, cancel, rx, started: Instant::now() });
+        let sel = (cfg.server.clone(), cfg.model.clone());
+        self.ai.job = Some(Job { doc: due.doc, group: g, at: head, rev, follow, path, cancel, rx, started: Instant::now(), sel });
     }
 }
 
@@ -521,7 +648,7 @@ pub(super) fn status_chip(ui: &mut Ui, ed: &EditorUi, doc: u64, lang: Lang, cmds
         return;
     }
     let excluded = a.is_excluded(doc);
-    let label = if a.busy() {
+    let label = if a.busy() || a.starting() {
         lang.t("KI …", "AI …")
     } else if excluded {
         lang.t("KI –", "AI –")
@@ -541,6 +668,10 @@ pub(super) fn status_chip(ui: &mut Ui, ed: &EditorUi, doc: u64, lang: Lang, cmds
     };
     if excluded {
         tip.push_str(lang.t("\nDiese Datei ist ausgeschlossen – es wird nichts gesendet.", "\nThis file is excluded – nothing is sent."));
+    }
+    if let Some(s) = &a.server_state {
+        tip.push('\n');
+        tip.push_str(s);
     }
     if let Some(e) = &a.last_error {
         tip.push('\n');
@@ -768,6 +899,124 @@ mod tests {
         ed.ai_after_edit(id, g);
         assert!(ed.ai.ghost.is_none(), "passt nicht: weg");
         assert!(ed.ai.due.is_some(), "neue Anfrage nach der Pause");
+    }
+
+    /// llama.cpp-Server, die Paneldeck startet (#404), mit Modellen (Name, GGUF-Datei, Port).
+    fn llama_server(id: &str, models: &[(&str, &std::path::Path, u16)]) -> LlmServer {
+        use crate::llm::config::LlmModel;
+        use crate::llm::llamacpp::opts::LlamaOpts;
+        let mut s = LlmServer { id: id.into(), name: "llama".into(), kind: ServerKind::LlamaCpp, ..Default::default() };
+        for (name, file, port) in models {
+            let mut o = LlamaOpts::with_file(&file.display().to_string());
+            o.port = Some(*port);
+            s.set_model_cfg(LlmModel { llamacpp: Some(o), ..LlmModel::named(name) });
+        }
+        s
+    }
+
+    /// Ticken, bis weder ein Server startet noch eine Anfrage läuft.
+    fn settle(ed: &mut EditorUi, c: &AiSettings, servers: &[LlmServer]) {
+        let t0 = Instant::now();
+        while (ed.ai.starting() || ed.ai.busy()) && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+            ed.ai_tick(c, servers, Lang::En, Arc::new(|| {}));
+        }
+        assert!(!ed.ai.starting() && !ed.ai.busy(), "fertig");
+    }
+
+    /// #397 mit llama.cpp (#404): Der erste Wunsch startet den Server, ohne die Oberfläche aufzuhalten und ohne
+    /// Vorschlag; die Statusleiste zeigt den Zustand. Bereit, geht die aufgeschobene Anfrage an `/infill` auf seinem
+    /// Port (Ersatz-Server, kein echter llama-server). Ein Chat mit demselben Modell nutzt denselben Prozess, und jede
+    /// Vervollständigung zählt als Aktivität für den Leerlauf.
+    #[test]
+    fn managed_llama_server_starts_on_demand_then_answers() {
+        use crate::llm::llamacpp::tests::{fake_exe, free_port, mgr, model_file};
+        let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        let m = mgr(exe, Default::default());
+        let (mut ed, id, g) = editor("let total = \nnext");
+        ed.ai.set_manager(m);
+        ed.ai.set_transport(crate::llm::system_transport());
+        let port = free_port();
+        let servers = vec![llama_server("srv-ai-llama", &[("coder", &model_file("ai-llama", "slow-coder.gguf"), port)])];
+        let c = AiSettings { server: "srv-ai-llama".into(), model: "coder".into(), ..cfg() };
+        ed.ai.on = true;
+        ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: false });
+        let t0 = Instant::now();
+        let again = ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+        assert!(t0.elapsed() < Duration::from_millis(500), "der UI-Thread wartet nicht auf den Start");
+        assert!(again.is_some(), "es wird wieder nachgesehen");
+        assert!(ed.ai.starting() && !ed.ai.busy() && ed.ai.ghost.is_none(), "startet: noch keine Anfrage");
+        assert!(ed.ai.server_state.as_deref().is_some_and(|s| s.starts_with("llama.cpp server: ")), "{:?}", ed.ai.server_state);
+        let key = Key::new("srv-ai-llama", "coder");
+        assert!(m.phase(&key).is_some_and(|p| p.active()), "Server startet bei Bedarf");
+        settle(&mut ed, &c, &servers);
+        assert_eq!((ed.ai.server_state.as_deref(), ed.ai.last_error.as_deref()), (None, None));
+        let gh = ed.ai.ghost.clone().expect("Vorschlag nach dem Start");
+        assert_eq!((gh.text.as_str(), gh.at), ("a + b", 12));
+        assert_eq!(m.status(&key).unwrap().port, Some(port), "aktuelle Adresse des Prozesses");
+        // Derselbe Server und dasselbe Modell im Chat: derselbe Prozess.
+        let spec = lc::spec_for(&servers[0], "coder", Lang::En).unwrap();
+        assert_eq!(m.request(spec, Why::Chat, false), Phase::Ready);
+        assert_eq!(m.snapshot().len(), 1, "nur ein Server-Prozess");
+        // Aktivität: eine weitere Vervollständigung setzt den Leerlauf zurück.
+        std::thread::sleep(Duration::from_millis(400));
+        let before = m.status(&key).unwrap().idle_left.expect("Leerlauf");
+        ed.ai.ghost = None;
+        ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: true });
+        ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+        assert!(ed.ai.busy() && !ed.ai.starting(), "bereit: die Anfrage geht gleich hinaus");
+        settle(&mut ed, &c, &servers);
+        let end = Instant::now() + Duration::from_secs(5);
+        while m.status(&key).unwrap().busy > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let after = m.status(&key).unwrap().idle_left.expect("Leerlauf");
+        assert!(after > before, "Leerlauf zählt ab der letzten Vervollständigung: {before:?} → {after:?}");
+        assert!(ed.ai.ghost.is_some());
+        m.stop_all();
+        m.wait_all_stopped(Duration::from_secs(10));
+    }
+
+    /// Modell ohne FIM-Tokens: klare Meldung statt stiller Fehlschläge, danach fragt der Editor von selbst nicht mehr
+    /// (das Kürzel schon); ein Modell ohne GGUF-Datei sagt, was fehlt, und startet nichts.
+    #[test]
+    fn managed_llama_without_fim_or_file_says_so() {
+        use crate::llm::llamacpp::tests::{fake_exe, free_port, mgr, model_file};
+        let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        let m = mgr(exe, Default::default());
+        let (mut ed, id, g) = editor("x = \n");
+        ed.ai.set_manager(m);
+        ed.ai.set_transport(crate::llm::system_transport());
+        let servers = vec![llama_server("srv-ai-nofim", &[("gemma", &model_file("ai-nofim", "gemma-nofim.gguf"), free_port())])];
+        let c = AiSettings { server: "srv-ai-nofim".into(), model: "gemma".into(), ..cfg() };
+        ed.ai.on = true;
+        ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: false });
+        ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+        settle(&mut ed, &c, &servers);
+        assert_eq!(ed.ai.last_error, Some(fim::no_fim_text("gemma", Lang::En)));
+        assert!(ed.ai.ghost.is_none());
+        let sent = ed.ai.stats.today(chrono::Local::now().date_naive());
+        assert_eq!(sent, 1);
+        // Von selbst nicht mehr …
+        ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: false });
+        ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+        assert!(!ed.ai.busy() && !ed.ai.starting());
+        assert_eq!(ed.ai.stats.today(chrono::Local::now().date_naive()), sent, "nichts gesendet");
+        assert_eq!(ed.ai.last_error, Some(fim::no_fim_text("gemma", Lang::En)));
+        // … von Hand schon.
+        ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: true });
+        ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+        assert!(ed.ai.busy());
+        settle(&mut ed, &c, &servers);
+        // Anderes Modell ohne GGUF-Datei: klarer Text, kein Start.
+        let c2 = AiSettings { model: "nofile".into(), ..c.clone() };
+        ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: false });
+        ed.ai_tick(&c2, &servers, Lang::En, Arc::new(|| {}));
+        assert!(!ed.ai.busy() && !ed.ai.starting());
+        assert!(ed.ai.last_error.as_deref().is_some_and(|e| e.contains("No GGUF file")), "{:?}", ed.ai.last_error);
+        assert!(m.phase(&Key::new("srv-ai-nofim", "nofile")).is_none());
+        m.stop_all();
+        m.wait_all_stopped(Duration::from_secs(10));
     }
 
     #[test]
