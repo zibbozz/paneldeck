@@ -1325,3 +1325,13 @@ Testinstanz aus einer Kopie der .exe, einmal mit leerem Datenordner (Neuinstalla
 - [ ] **Tutorial:** Kapitel „Der Editor“ mit ausgeschalteter Menüleiste → die Schritte „Menü Auswahl, Kommentar umschalten“ und „Menüleiste und Formatieren“ blenden die Menüleiste der aktiven Teilung ein und heben sie hervor; „Weiter“ → wieder weg; beide Texte nennen *Einstellungen → Editor → Allgemein → Menüleiste* (DE/EN).
 - [ ] **Aktionen beim Speichern, neu:** Hauptschalter „Aktionen beim Speichern ausführen“ aus; ohne Regeln kein Hinweis. *Format → Beim Speichern formatieren …* (Menüleiste an) → Regel-Dialog zeigt oben den gelben Hinweis mit *Einschalten*; Regel speichern, Datei speichern → nichts formatiert; die Einstellungsseite zeigt den Hinweis ebenfalls; *Einschalten* (im Dialog oder auf der Seite) → Schalter an, `save-actions.json` mit `"enabled": true`, nächstes Speichern formatiert. Nichts schaltet ihn von selbst ein.
 - [ ] **Sprachen:** Hinweis und Knopf auf Deutsch und Englisch; `list_save_actions` meldet `enabled: false` bei frischem Datenordner.
+
+## 96 · Strg+Alt+S öffnet die Einstellungen (#413, 3.4.0)
+Testinstanz aus einer Kopie der .exe (eigener Datenordner). Deutsche Tastaturbelegung; für die AltGr-Probe zusätzlich die polnische (Programmierer) Belegung in Windows hinzufügen.
+- [ ] **Terminal:** Strg+Alt+S im Terminal Hub → Einstellungsfenster öffnet bei der Startseite; im Terminal erscheint nichts (kein `^S`, kein Zeichen).
+- [ ] **Überall:** gleiches in den Reitern Todo-Liste, Editor (Textfeld mit Fokus), Zeit, in einem Chat und in einem abgedockten Fenster.
+- [ ] **Schon offen:** Strg+Alt+S im Einstellungsfenster (auch im Suchfeld) und im Hub bei offenem Fenster → Fenster kommt nach vorn, Seite und Suche bleiben.
+- [ ] **Fest:** *Einstellungen → Tastenkürzel*: Hinweis „Fest: Strg+Alt+S Einstellungen …“; auf ein Kürzel klicken, Strg+Alt+S drücken → rote Meldung „ist fest eingebaut“, Aufnahme läuft weiter, Esc bricht ab. Befehls-Palette: Eintrag „Einstellungen“ zeigt Strg+Alt+S.
+- [ ] **Alte Belegung:** `settings.json` bei geschlossener App: `"keys": {"new": "Ctrl+Alt+S"}` → Start ohne Fehler; Seite Tastenkürzel zeigt „wirkt nicht“; Strg+Alt+S öffnet die Einstellungen, nicht eine neue Sitzung.
+- [ ] **AltGr (Polnisch):** Belegung auf Polnisch (Programmierer) stellen, im Terminal rechtes Alt+S („AltGr+S“) → „ś“ wird getippt, Einstellungen bleiben zu; auch im Editor und in einem Eingabefeld. Zurück auf Deutsch → Strg+Alt+S öffnet die Einstellungen.
+- [ ] **Sprachen:** Hinweise auf Deutsch und Englisch.
