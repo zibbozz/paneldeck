@@ -1,5 +1,5 @@
 #!/bin/bash
-# Verwendung: tools/release.sh <version> [--publish] [--skip-smoke] [--no-git] [--ignore-defender]
+# Verwendung: tools/release.sh <version> [--publish] [--skip-smoke] [--no-git] [--ignore-defender] [--no-langpack] [--no-llamacpp]
 #
 # Release-Lauf für den Branch release/x.y (siehe CLAUDE.md, „Branching- und Release-Strategie“). Dieses Skript committet NICHT:
 # Versionsnummer, Changelog-Datum und Titel kommen vorher über einen Pull Request in release/x.y (tools/release-prep.sh).
@@ -9,6 +9,10 @@
 #                    an (#149, #150)
 #   --no-git         nur bauen und packen (Probelauf auf jedem Branch; kein Tag, kein Push)
 #   --skip-smoke     Smoke-Test und Update-Test (tools/smoke-mcp.ps1, tools/update-test.ps1; nur Windows) überspringen
+#   --no-langpack    Sprachpaket (#368) weglassen (= SKIP_LANGPACK=1): kein ZIP mit Sprachpaket, keine Installer-Komponente; Probelauf ohne Cache/Netz
+#   --no-llamacpp    llama.cpp (#404) weglassen (= SKIP_LLAMACPP=1); beide Optionen zusammen bauen nur Setup.exe und das kleine ZIP
+#                    In GitHub Actions (GITHUB_ACTIONS=true) werden beide Pakete automatisch ausgelassen: der Cache liegt nur auf dem
+#                    Build-Rechner und CI lädt nichts (kostenlos, kein Netz). Das Release baut der Nutzer lokal mit --publish.
 #   --ignore-defender  trotz Defender-Treffer weitermachen (nur nach Rücksprache mit dem Nutzer; Fehlalarm vorher bei Microsoft melden)
 # Defender-Prüfung (Windows, Vorgabe des Nutzers): paneldeck.exe und Installer werden vor Tag/Veröffentlichung mit
 #   tools/defender-scan.ps1 geprüft; bei einem Treffer bricht das Skript ab und gibt die Werte für das Microsoft-Formular aus.
@@ -21,16 +25,24 @@ cd "$(dirname "$0")/.."
 source tools/common.sh
 
 V="${1:?Version fehlt}"; shift
-PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; IGNORE_DEFENDER=0
+PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; IGNORE_DEFENDER=0; SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
 for a in "$@"; do
   case "$a" in
     --publish) PUBLISH=1 ;;
     --ignore-defender) IGNORE_DEFENDER=1 ;;
     --no-git) NOGIT=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
+    --no-langpack) SKIP_LANGPACK=1 ;;
+    --no-llamacpp) SKIP_LLAMACPP=1 ;;
     *) echo "Unbekannte Option: $a"; exit 1 ;;
   esac
 done
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  # CI hat keinen lokalen Cache der optionalen großen Pakete und lädt nichts: sauber auslassen (kein Fehler).
+  echo "Hinweis: GitHub Actions – Sprachpaket (#368) und llama.cpp (#404) werden ausgelassen (Cache nur auf dem Build-Rechner); es entstehen nur Setup.exe und das kleine ZIP."
+  SKIP_LANGPACK=1; SKIP_LLAMACPP=1
+fi
+export SKIP_LANGPACK SKIP_LLAMACPP
 [ "$PUBLISH" = 1 ] && [ "$NOGIT" = 1 ] && { echo "--publish und --no-git passen nicht zusammen"; exit 1; }
 [ "$PUBLISH" = 1 ] && [ -z "$GH" ] && { echo "gh (GitHub CLI) nicht gefunden: winget install GitHub.cli"; exit 1; }
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Ungültige Version (erwartet x.y.z): $V"; exit 1; }
@@ -204,10 +216,14 @@ if [ "$NOGIT" = 0 ]; then
 fi
 
 PACK_DIR="$PACK_DIR" LLAMA_DIR="$LLAMA_DIR" tools/package.sh "$V"
-# Das ZIP mit llama.cpp (#404) entsteht erst hier: ebenfalls mit Defender prüfen, bevor etwas veröffentlicht wird.
+# Die ZIPs mit Sprachpaket (#368) und llama.cpp (#404) entstehen erst hier: ebenfalls mit Defender prüfen, bevor etwas veröffentlicht wird.
 if [ "$IS_WIN" = 1 ] && [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ]; then
   echo "== Defender-Prüfung des ZIPs mit llama.cpp"
   defender_scan "$(abspath "dist/paneldeck-$V-windows-x64-llamacpp.zip")"
+fi
+if [ "$IS_WIN" = 1 ] && [ -f "dist/paneldeck-$V-windows-x64-langpack.zip" ]; then
+  echo "== Defender-Prüfung des ZIPs mit Sprachpaket"
+  defender_scan "$(abspath "dist/paneldeck-$V-windows-x64-langpack.zip")"
 fi
 
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).

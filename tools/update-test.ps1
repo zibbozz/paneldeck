@@ -65,7 +65,7 @@ try {
     if (-not (Test-Path $New)) { throw 'Probe-Installer nicht gebaut' }
   }
   if (-not $Old) {
-    $cand = Get-ChildItem (Join-Path $root 'dist\Paneldeck-Setup-*.exe') -ErrorAction SilentlyContinue | Where-Object { (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $New).Hash } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $cand = Get-ChildItem (Join-Path $root 'dist\Paneldeck-Setup-*.exe') -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-full.exe' -and (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $New).Hash } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($cand) { $Old = $cand.FullName }
     else {
       if (-not $makensis) { throw 'makensis nicht gefunden (für den Vorgänger-Installer)' }
