@@ -719,7 +719,7 @@ impl App {
         if self.mode != titlebar::Mode::Editor {
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::F)) {
+        if ctx.input_mut(|i| i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::F)) {
             self.editor_svc.search_open = true;
             self.editor_svc.search.focus = true;
         }

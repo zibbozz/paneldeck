@@ -585,7 +585,7 @@ fn draw_form(ui: &mut Ui, ctx: &egui::Context, cx: &Cx, ids: &[i64], project_id:
     let single = |ui: &mut Ui, text: &mut String, hint: &str, id: Id| ui.add(egui::TextEdit::singleline(text).id(id).hint_text(hint).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6)));
     match (&it.key, &it.input) {
         (ItemKey::Comment, _) => {
-            widgets::hint(ui, lang.t("Kommentar (Markdown) · Strg+Enter sendet", "Comment (Markdown) · Ctrl+Enter sends"));
+            widgets::hint(ui, &crate::keys::shown(lang.t("Kommentar (Markdown) · Strg+Enter sendet", "Comment (Markdown) · Ctrl+Enter sends")));
             first_resp = Some(ui.add(egui::TextEdit::multiline(&mut f.text).id(first_id).desired_rows(5).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))));
         }
         (ItemKey::LogTime, _) => {
@@ -660,7 +660,7 @@ fn draw_form(ui: &mut Ui, ctx: &egui::Context, cx: &Cx, ids: &[i64], project_id:
             });
         }
         (_, Some(kind @ InputKind::RichTextEditor { rows })) => {
-            widgets::hint(ui, &format!("{} · {}", kind.hint(lang), lang.t("Strg+Enter übernimmt", "Ctrl+Enter applies")));
+            widgets::hint(ui, &format!("{} · {}", kind.hint(lang), crate::keys::shown(lang.t("Strg+Enter übernimmt", "Ctrl+Enter applies"))));
             first_resp = Some(ui.add(egui::TextEdit::multiline(&mut f.text).id(first_id).desired_rows(rows.unwrap_or(6) as usize).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))));
         }
         (_, Some(kind)) => {

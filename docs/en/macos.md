@@ -44,6 +44,14 @@ All switches are under *Settings → General → Desktop integration*.
      (with `--claude --open` instead for "Start with Claude").
   4. Save it as "Open in Paneldeck". It appears on right-click → *Quick Actions* (or *Services*) on a folder. A running Paneldeck opens the folder as a new session.
 
+## Keyboard
+Paneldeck uses the Mac keys (since 3.4.0): every app shortcut takes **Cmd** where Windows and Linux take Ctrl, and menus, tooltips and *Settings → Shortcuts* show them with the Mac symbols (`⇧⌘T`).
+- **Ctrl stays Ctrl** where it is the same key on a Mac: Ctrl+Tab / Ctrl+Shift+Tab (next/previous session or tab), Ctrl+Space (completion) and, in the terminal, everything for the program (Ctrl+C interrupts, Ctrl+R, Ctrl+A …).
+- **Terminal:** Cmd never reaches the program. ⌘C copies the selection (without a selection it does nothing), ⌘V pastes, ⌘-click opens links and paths. **Option types characters** (Option+L = `@`, Option+7 = `|` on German keyboards) – it is not Meta.
+- **Editor:** ⌘S, ⌘Z/⇧⌘Z, ⌘F, ⌘A … as in every Mac app; ⌘←/→ line start/end, ⌘↑/↓ start/end of the file, ⌥←/→ and ⌥⌫ by word, Ctrl+A/E line start/end. **Replace is ⌥⌘F** (⌘H hides the app).
+- **Different defaults**, because macOS owns the keys: prompt queue **⇧⌘U** (⇧⌘Q logs out), projects **⌘1…9** (⇧⌘3/4/5 take screenshots), panes **⌥⌘+arrows** (Ctrl+arrows switch Spaces). The second bindings for the tabs (Ctrl+1/2 on Windows) are empty; Option+Shift+1…4 switch the tabs.
+- Shortcuts you changed yourself are kept. `settings.json` stores them as `Cmd+…` (a real Ctrl as `Ctrl+…`); a file from a Mac works on Windows and Linux too (`Cmd` is Ctrl there).
+
 ## API keys of chat servers
 API keys are never stored as plain text. Paneldeck keeps one random key in your **login Keychain** (item "Paneldeck", account "api-key-encryption") and stores the API keys encrypted with it in `settings.json`. Because the app is not signed, macOS may ask once whether Paneldeck may use this item – choose *Always Allow*. After an update the question can come again (the signature of the new version differs). If there is no usable Keychain, Paneldeck asks for a **master password** on the first access to a key (never at start), as on Linux.
 
@@ -66,7 +74,7 @@ The chain rules protect against steered agents (prompt injection), not against h
 ## Limits (2.5.0)
 - **Experimental**, not signed, not notarized.
 - Window: Paneldeck draws its own title bar with the window buttons on the right (as on Windows), not the macOS "traffic lights".
-- Keyboard: app shortcuts still use **Ctrl** (as on Windows/Linux), not Cmd.
+- Keyboard: Option cannot be switched to Meta yet; ⌘V pastes text only (no images from the clipboard into the terminal).
 - Finder integration only by hand (see above).
 - Clicking a path in the terminal never starts a program: apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, installers (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, shell scripts and every file with the execute bit are only shown in Finder.
 - Notifications appear as "Script Editor".

@@ -254,7 +254,7 @@ fn the_last_line_stays_above_the_bar_and_the_cursor_is_followed() {
     let text_top = h.rect.top() + 2.0;
     let text_left = bar.left() + 6.0;
     // Strg+Ende: Cursor am Ende der letzten (längsten) Zeile
-    h.key(Key::End, Modifiers::CTRL);
+    h.key(Key::End, crate::keys::CMD);
     let last = h.doc().len_lines() - 1;
     let y = text_top - h.view.top_off + (last - h.view.top_line) as f32 * row_h;
     assert!(y + row_h <= bar.top() + 0.5, "letzte Zeile über der Leiste: {} > {}", y + row_h, bar.top());
@@ -285,7 +285,7 @@ fn the_last_line_stays_above_the_bar_and_the_cursor_is_followed() {
     }
     short.push_str(&"b".repeat(400));
     let mut h = H::new(&short);
-    h.key(Key::End, Modifiers::CTRL);
+    h.key(Key::End, crate::keys::CMD);
     let bar = h.bar().unwrap();
     let last = h.doc().len_lines() - 1;
     let y = text_top - h.view.top_off + (last - h.view.top_line) as f32 * row_h;

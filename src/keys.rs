@@ -1,26 +1,168 @@
 //! Tastenkürzel: Standardbelegung, Parsen und Formatieren ("Ctrl+Shift+T").
+//!
+//! macOS (CLAUDE.md "macOS-Regeln"): `Mod` is the primary modifier of app shortcuts – Cmd on macOS, Ctrl elsewhere.
+//! Defaults use `Mod`; settings store what the platform pressed (`Ctrl+…` on Windows/Linux, `Cmd+…` on macOS, a real
+//! Ctrl on macOS stays `Ctrl`). Match app commands with [`CMD`] / [`is_cmd`], never with `Modifiers::CTRL` or
+//! `modifiers.ctrl` – on macOS Ctrl belongs to the program in the terminal. Show shortcuts with [`pretty`] (`⇧⌘T` on
+//! macOS). Every function with platform-dependent output has a `*_for(…, mac)` twin that is tested on every platform.
 
 use eframe::egui::{Key, Modifiers};
 
-/// (Kennung, Standardkürzel)
+/// Running on macOS?
+pub const MAC: bool = cfg!(target_os = "macos");
+
+/// The primary modifier of app shortcuts as an egui pattern (for `consume_key`/`matches_exact`): Cmd on macOS, Ctrl
+/// elsewhere. Also what tests put into key events for "the user pressed Mod".
+pub const CMD: Modifiers = cmd_for(MAC);
+
+/// What egui reports while the user holds the primary modifier (for key events in tests): Cmd on macOS, Ctrl (with
+/// `command`) elsewhere.
+pub const CMD_PRESSED: Modifiers = if MAC { CMD } else { Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true } };
+
+/// [`CMD`] for the given platform.
+pub const fn cmd_for(mac: bool) -> Modifiers {
+    if mac { Modifiers { alt: false, ctrl: false, shift: false, mac_cmd: true, command: true } } else { Modifiers::CTRL }
+}
+
+/// Is the primary modifier held (Cmd on macOS, Ctrl elsewhere)? For clicks and checks outside `consume_key`.
+pub fn is_cmd(m: &Modifiers) -> bool {
+    is_cmd_for(m, MAC)
+}
+
+/// [`is_cmd`] for the given platform.
+pub fn is_cmd_for(m: &Modifiers, mac: bool) -> bool {
+    if mac { m.mac_cmd } else { m.ctrl }
+}
+
+/// How specific a shortcut is (number of modifiers) – more specific ones are matched first.
+pub fn weight(m: &Modifiers) -> u8 {
+    m.ctrl as u8 + m.shift as u8 + m.alt as u8 + m.mac_cmd as u8
+}
+
+/// Defaults that differ on macOS, because the system or the app menu owns the key there: Cmd+Shift+Q logs out, Cmd+1/2
+/// switch projects (as in Ame; Cmd+Shift+3/4/5 are screenshots).
+pub const MAC_DEFAULTS: &[(&str, &str)] = &[("queue", "Mod+Shift+U"), ("mode_terminals_alt", ""), ("mode_tasks_alt", "")];
+
+/// Default shortcut of `id` on this platform (empty = none or unknown id).
+pub fn default(id: &str) -> &'static str {
+    default_for(id, MAC)
+}
+
+/// [`default`] for the given platform.
+pub fn default_for(id: &str, mac: bool) -> &'static str {
+    let over = if mac { MAC_DEFAULTS.iter().find(|(i, _)| *i == id) } else { None };
+    over.or_else(|| DEFAULTS.iter().find(|(i, _)| *i == id)).map(|(_, d)| *d).unwrap_or("")
+}
+
+/// A UI text that names shortcuts the Windows way ("Strg+Umschalt+P", "Ctrl+click", "Strg+Alt+Pfeile") as shown on
+/// this platform: unchanged on Windows/Linux, with Mac symbols on macOS ("⇧⌘P", "⌘-click", "⌥⌘-Pfeile"). Ctrl stays Ctrl
+/// (⌃) where it is the same key on a Mac: Ctrl+C (interrupt), Ctrl+Tab, Ctrl+Space, Ctrl+U. Prefer [`pretty`] with the
+/// binding for rebindable shortcuts; use this for fixed keys in prose.
+pub fn shown(text: &str) -> String {
+    shown_for(text, MAC)
+}
+
+/// [`shown`] for the given platform.
+pub fn shown_for(text: &str, mac: bool) -> String {
+    if !mac {
+        return text.to_string();
+    }
+    const MODS: [&str; 5] = ["Strg+", "Ctrl+", "Alt+", "Umschalt+", "Shift+"];
+    const END: &[char] = &[')', ',', '.', ';', ':', '!', '?', '“', '”', '„', '"', '»', '«'];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        // A shortcut starts at a modifier that is not glued to a word before it.
+        let start = MODS.iter().filter_map(|m| rest.find(m)).filter(|&i| i == 0 || !rest[..i].chars().next_back().is_some_and(char::is_alphanumeric)).min();
+        let Some(i) = start else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..i]);
+        let mut s = &rest[i..];
+        let (mut ctrl, mut alt, mut shift) = (false, false, false);
+        while let Some(m) = MODS.iter().find(|m| s.starts_with(**m)) {
+            match *m {
+                "Strg+" | "Ctrl+" => ctrl = true,
+                "Alt+" => alt = true,
+                _ => shift = true,
+            }
+            s = &s[m.len()..];
+        }
+        let len = s.find(|c: char| c.is_whitespace()).unwrap_or(s.len());
+        let mut key = &s[..len];
+        while let Some(c) = key.chars().next_back().filter(|c| END.contains(c) && key.chars().count() > 1) {
+            key = &key[..key.len() - c.len_utf8()];
+        }
+        if key.is_empty() {
+            // "Strg+" without a key: keep the text as it is.
+            let skipped = rest.len() - s.len();
+            out.push_str(&rest[i..skipped]);
+            rest = s;
+            continue;
+        }
+        let consumed = key.len();
+        let plain_ctrl = ctrl && !alt && !shift;
+        // Ctrl is the same key on a Mac here (⌃); every other Ctrl is the primary modifier (⌘).
+        let real_ctrl = plain_ctrl && matches!(key, "C" | "Tab" | "Leertaste" | "Space" | "U");
+        let cmd = ctrl && !real_ctrl;
+        // Ctrl+Shift+1…9 is the project switch: Cmd+1…9 on macOS (`project_switch_mods`).
+        let shift = shift && !(ctrl && !alt && key.starts_with(|c: char| c.is_ascii_digit()));
+        // Replace is Cmd+Option+F on macOS (Cmd+H hides the app).
+        let (alt, key) = if plain_ctrl && key == "H" { (true, "F") } else { (alt, key) };
+        let mut sym = String::new();
+        for (on, s) in [(real_ctrl, "⌃"), (alt, "⌥"), (shift, "⇧"), (cmd, "⌘")] {
+            if on {
+                sym.push_str(s);
+            }
+        }
+        let k = match key {
+            "Enter" => "↩",
+            "Tab" => "⇥",
+            other => other,
+        };
+        // Words ("Klick", "click", "Pfeile", "Leertaste") get a hyphen, keys follow the symbols directly.
+        let word = k.chars().count() > 1 && k.chars().all(char::is_alphabetic);
+        out.push_str(&sym);
+        if word {
+            out.push('-');
+        }
+        out.push_str(k);
+        rest = &s[consumed..];
+    }
+    out
+}
+
+/// Modifiers of the fixed project switch (1–9): Cmd+digit on macOS, Ctrl+Shift+digit elsewhere.
+pub fn project_switch_mods() -> Modifiers {
+    if MAC { CMD } else { Modifiers::CTRL | Modifiers::SHIFT }
+}
+
+/// Text of the project switch shortcut for project `n` (1–9), shown like [`pretty`].
+pub fn project_switch_text(n: usize, de: bool) -> String {
+    pretty(&format!("{}+{n}", if MAC { "Mod" } else { "Mod+Shift" }), de)
+}
+
+/// (Kennung, Standardkürzel); `Mod` = Cmd on macOS, Ctrl elsewhere. Platform differences: [`MAC_DEFAULTS`], read with
+/// [`default`].
 pub const DEFAULTS: &[(&str, &str)] = &[
-    ("new", "Ctrl+Shift+T"),
-    ("split_r", "Ctrl+Shift+D"),
-    ("split_d", "Ctrl+Shift+E"),
-    ("hide", "Ctrl+Shift+W"),
-    ("rename", "Ctrl+Shift+R"),
-    ("palette", "Ctrl+Shift+P"),
-    ("search", "Ctrl+Shift+F"),
-    ("broadcast", "Ctrl+Shift+B"),
-    ("notes", "Ctrl+Shift+N"),
-    ("files", "Ctrl+Shift+O"),
-    ("editor", "Ctrl+Shift+K"),
-    ("diff", "Ctrl+Shift+H"),
-    ("queue", "Ctrl+Shift+Q"),
-    ("composer", "Ctrl+Shift+M"),
-    ("search_all", "Ctrl+Shift+G"),
-    ("prev_cmd", "Ctrl+Shift+Up"),
-    ("next_cmd", "Ctrl+Shift+Down"),
+    ("new", "Mod+Shift+T"),
+    ("split_r", "Mod+Shift+D"),
+    ("split_d", "Mod+Shift+E"),
+    ("hide", "Mod+Shift+W"),
+    ("rename", "Mod+Shift+R"),
+    ("palette", "Mod+Shift+P"),
+    ("search", "Mod+Shift+F"),
+    ("broadcast", "Mod+Shift+B"),
+    ("notes", "Mod+Shift+N"),
+    ("files", "Mod+Shift+O"),
+    ("editor", "Mod+Shift+K"),
+    ("diff", "Mod+Shift+H"),
+    ("queue", "Mod+Shift+Q"),
+    ("composer", "Mod+Shift+M"),
+    ("search_all", "Mod+Shift+G"),
+    ("prev_cmd", "Mod+Shift+Up"),
+    ("next_cmd", "Mod+Shift+Down"),
     ("next", "Ctrl+Tab"),
     ("prev", "Ctrl+Shift+Tab"),
     // Reiterwechsel der Fensterleiste (nicht Strg+Alt+Zahl: das ist AltGr auf deutschen Tastaturen)
@@ -28,8 +170,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("mode_tasks", "Alt+Shift+2"),
     ("mode_editor", "Alt+Shift+3"),
     // Zweite Belegung ohne Alt+Shift (Windows schaltet damit die Eingabesprache um); Strg+1/2 verbraucht der Hub; Strg+3…0 gehen ans Terminal (win32-input-mode, #183)
-    ("mode_terminals_alt", "Ctrl+1"),
-    ("mode_tasks_alt", "Ctrl+2"),
+    ("mode_terminals_alt", "Mod+1"),
+    ("mode_tasks_alt", "Mod+2"),
     // Editor (#54): zweite Belegung standardmäßig leer – Strg+3 gehört dem Terminal (#183).
     ("mode_editor_alt", ""),
     // Reiter „Zeit“ (#164): Alt+Shift+4; zweite Belegung leer (Strg+4 gehört dem Terminal, #183).
@@ -47,7 +189,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_sort_keys", ""),
     // Zweite Belegung (wie bei `mode_*`): Alt+Umschalt schaltet bei mehreren Eingabesprachen die Sprache um. Strg+Umschalt+I
     // wie „Dokument formatieren“ in VS Code unter Linux.
-    ("ed_format_alt", "Ctrl+Shift+I"),
+    ("ed_format_alt", "Mod+Shift+I"),
     ("ed_minify_alt", ""),
     ("ed_validate_alt", ""),
     // Editor: Ohne Aktionen speichern (#383): standardmäßig ohne Kürzel
@@ -58,16 +200,16 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // Editor: mehrere Cursor (#394, 3.3.0) – wie Sublime Text; wirken nur mit dem Schalter *Mehrere Cursor*
     // (Einstellungen → Editor, Standard aus). Strg+Umschalt+D teilt im Terminal Hub weiter rechts (`split_r`), im Editor
     // markiert es mit dem Schalter alle Vorkommen.
-    ("ed_next_occurrence", "Ctrl+D"),
-    ("ed_all_occurrences", "Ctrl+Shift+D"),
-    ("ed_soft_undo", "Ctrl+U"),
+    ("ed_next_occurrence", "Mod+D"),
+    ("ed_all_occurrences", "Mod+Shift+D"),
+    ("ed_soft_undo", "Mod+U"),
     // Kommentar umschalten (#394) mit jedem Cursor; auf deutschen Tastaturen liegt „/“ auf Umschalt+7 (zweite Belegung
     // frei, z. B. Strg+#).
-    ("ed_toggle_comment", "Ctrl+Slash"),
+    ("ed_toggle_comment", "Mod+Slash"),
     ("ed_toggle_comment_alt", ""),
     // Smart-Modus (#367): Vervollständigen (für IME-Nutzer umbelegbar), Problemliste, nächstes/voriges Problem.
     ("ed_complete", "Ctrl+Space"),
-    ("ed_problems", "Ctrl+Shift+M"),
+    ("ed_problems", "Mod+Shift+M"),
     ("ed_next_problem", "F8"),
     ("ed_prev_problem", "Shift+F8"),
 ];
@@ -143,13 +285,20 @@ pub fn label(id: &str, de: bool) -> &'static str {
 }
 
 pub fn parse(s: &str) -> Option<(Modifiers, Key)> {
+    parse_for(s, MAC)
+}
+
+/// [`parse`] for the given platform. `Mod`/`Cmd` is [`cmd_for`] (so on Windows/Linux the same as `Ctrl`, and a setting
+/// written on a Mac works there too); `Ctrl` is always the real Ctrl key.
+pub fn parse_for(s: &str, mac: bool) -> Option<(Modifiers, Key)> {
     let mut m = Modifiers::NONE;
     let mut key = None;
     for part in s.split('+').map(|p| p.trim()) {
         match part.to_lowercase().as_str() {
-            "ctrl" | "strg" => m.ctrl = true,
-            "shift" | "umschalt" => m.shift = true,
-            "alt" => m.alt = true,
+            "ctrl" | "strg" | "control" | "⌃" => m.ctrl = true,
+            "mod" | "cmd" | "command" | "⌘" => m = m | cmd_for(mac),
+            "shift" | "umschalt" | "⇧" => m.shift = true,
+            "alt" | "option" | "opt" | "⌥" => m.alt = true,
             "" => {}
             _ => key = Key::from_name(part),
         }
@@ -158,6 +307,11 @@ pub fn parse(s: &str) -> Option<(Modifiers, Key)> {
 }
 
 pub fn format(m: Modifiers, k: Key) -> String {
+    format_for(m, k, MAC)
+}
+
+/// [`format`] for the given platform: `Ctrl`, `Alt`, `Shift` and, on macOS, `Cmd`.
+pub fn format_for(m: Modifiers, k: Key, mac: bool) -> String {
     let mut v = Vec::new();
     if m.ctrl {
         v.push("Ctrl");
@@ -167,6 +321,9 @@ pub fn format(m: Modifiers, k: Key) -> String {
     }
     if m.shift {
         v.push("Shift");
+    }
+    if mac && m.mac_cmd {
+        v.push("Cmd");
     }
     v.push(k.name());
     v.join("+")
@@ -193,9 +350,14 @@ fn is_f_key(k: Key) -> bool {
 
 /// Anzeige im Menü/Tooltip (deutsch: Strg/Umschalt); Satzzeichen-Tasten als Zeichen („Strg+/“ statt „Strg+Slash“).
 pub fn pretty(s: &str, de: bool) -> String {
-    let s = if de { s.replace("Ctrl", "Strg").replace("Shift", "Umschalt") } else { s.to_string() };
-    s.split('+')
-        .map(|t| match t {
+    pretty_for(s, de, MAC)
+}
+
+/// [`pretty`] for the given platform. macOS: symbols in Apple's order `⌃⌥⇧⌘` without separators (`⇧⌘T`, the same in
+/// both languages); elsewhere `Ctrl+Shift+T` / `Strg+Umschalt+T` (`Mod` and `Cmd` shown as Ctrl).
+pub fn pretty_for(s: &str, de: bool, mac: bool) -> String {
+    let punct = |t: &str| -> Option<&'static str> {
+        Some(match t {
             "Slash" => "/",
             "Backslash" => "\\",
             "Minus" => "-",
@@ -203,10 +365,50 @@ pub fn pretty(s: &str, de: bool) -> String {
             "Comma" => ",",
             "Period" => ".",
             "Semicolon" => ";",
-            other => other,
+            _ => return None,
         })
-        .collect::<Vec<_>>()
-        .join("+")
+    };
+    if s.is_empty() {
+        return String::new();
+    }
+    let mut mods = [false; 4]; // ctrl, alt, shift, cmd
+    let mut key: Option<&str> = None;
+    for t in s.split('+') {
+        match t.to_lowercase().as_str() {
+            "ctrl" | "strg" | "control" | "⌃" => mods[0] = true,
+            "alt" | "option" | "opt" | "⌥" => mods[1] = true,
+            "shift" | "umschalt" | "⇧" => mods[2] = true,
+            // Mod/Cmd outside macOS is Ctrl (see `cmd_for`).
+            "mod" | "cmd" | "command" | "⌘" => mods[if mac { 3 } else { 0 }] = true,
+            _ => key = Some(t),
+        }
+    }
+    let key = key.unwrap_or("");
+    if mac {
+        let k = punct(key).unwrap_or(match key {
+            "Up" | "ArrowUp" => "↑",
+            "Down" | "ArrowDown" => "↓",
+            "Left" | "ArrowLeft" => "←",
+            "Right" | "ArrowRight" => "→",
+            "Enter" => "↩",
+            "Tab" => "⇥",
+            "Backspace" => "⌫",
+            "Delete" => "⌦",
+            "Escape" => "⎋",
+            "PageUp" => "⇞",
+            "PageDown" => "⇟",
+            "Home" => "↖",
+            "End" => "↘",
+            other => other,
+        });
+        let mut out: String = ["⌃", "⌥", "⇧", "⌘"].iter().zip(mods).filter(|(_, on)| *on).map(|(s, _)| *s).collect();
+        out.push_str(k);
+        return out;
+    }
+    let names: [&str; 3] = if de { ["Strg", "Alt", "Umschalt"] } else { ["Ctrl", "Alt", "Shift"] };
+    let mut v: Vec<&str> = names.iter().zip(mods).filter(|(_, on)| *on).map(|(s, _)| *s).collect();
+    v.push(punct(key).unwrap_or(key));
+    v.join("+")
 }
 
 #[cfg(test)]
@@ -223,6 +425,7 @@ mod tests {
     /// Menü und Tastenkürzel-Seite zeigen „Strg+/“, nicht den egui-Namen „Slash“ (Klicktest 3.3.0).
     #[test]
     fn pretty_shows_punctuation_keys_as_characters() {
+        let pretty = |s: &str, de: bool| pretty_for(s, de, false);
         assert_eq!(pretty("Ctrl+Slash", true), "Strg+/");
         assert_eq!(pretty("Ctrl+Shift+Minus", false), "Ctrl+Shift+-");
         assert_eq!(pretty("Alt+Up", true), "Alt+Up");
@@ -232,9 +435,11 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for (_, d) in DEFAULTS.iter().filter(|(_, d)| !d.is_empty()) {
-            let (m, k) = parse(d).unwrap_or_else(|| panic!("parse {d}"));
-            assert_eq!(&format(m, k), d);
+        for mac in [false, true] {
+            for (_, d) in DEFAULTS.iter().chain(MAC_DEFAULTS).filter(|(_, d)| !d.is_empty()) {
+                let (m, k) = parse_for(d, mac).unwrap_or_else(|| panic!("parse {d}"));
+                assert_eq!(parse_for(&format_for(m, k, mac), mac), Some((m, k)), "{d} (mac: {mac})");
+            }
         }
         assert!(parse("Ctrl+Shift+").is_none());
         // Reihenfolge der Modifikatoren beim Parsen egal, beim Formatieren Ctrl, Alt, Shift
@@ -264,7 +469,7 @@ mod tests {
     #[test]
     fn editor_format_keys_avoid_altgr_and_fixed_editor_keys() {
         // Strg+D und Strg+Umschalt+L sind seit #394 keine festen Kürzel mehr (Strg+D ist `ed_next_occurrence`).
-        let fixed = ["Ctrl+N", "Ctrl+O", "Ctrl+Shift+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+W", "Ctrl+F4", "Ctrl+B", "Alt+Z", "Ctrl+F", "Ctrl+H", "Ctrl+G", "Ctrl+Shift+F", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Ctrl+L", "Ctrl+Shift+K", "Alt+Up", "Alt+Down"];
+        let fixed = ["Mod+N", "Mod+O", "Mod+Shift+O", "Mod+S", "Mod+Shift+S", "Mod+W", "Mod+F4", "Mod+B", "Alt+Z", "Mod+F", "Mod+H", "Mod+G", "Mod+Shift+F", "Mod+Z", "Mod+Y", "Mod+A", "Mod+L", "Mod+Shift+K", "Alt+Up", "Alt+Down"];
         for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty()) {
             let (m, _) = parse(d).unwrap();
             assert!(!(m.ctrl && m.alt), "{id}: Strg+Alt ist AltGr");
@@ -318,7 +523,7 @@ mod tests {
         }
         let get = |id: &str| DEFAULTS.iter().find(|(i, _)| *i == id).map(|(_, d)| *d).unwrap();
         assert_eq!(get("ed_all_occurrences"), get("split_r"));
-        assert_eq!(parse(get("ed_toggle_comment")), Some((Modifiers::CTRL, Key::Slash)));
+        assert_eq!(parse(get("ed_toggle_comment")), Some((CMD, Key::Slash)));
         assert!(DEFAULTS.iter().all(|(_, d)| !d.contains("Alt+Shift+Up") && !d.contains("Alt+Shift+Down")), "kein Cursor darüber/darunter");
     }
 
@@ -327,5 +532,81 @@ mod tests {
         assert_eq!(DEFAULTS.iter().find(|(id, _)| *id == "close_all").map(|(_, d)| *d), Some(""));
         assert!(parse("").is_none(), "leeres Kürzel löst nie aus");
         assert!(!is_global("close_all"));
+    }
+
+    /// macOS: `Mod` is Cmd, a real Ctrl stays Ctrl; elsewhere `Mod`, `Cmd` and `Ctrl` are the same (old settings load).
+    #[test]
+    fn mod_is_cmd_on_macos_and_ctrl_elsewhere() {
+        let cmd = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+        assert_eq!(parse_for("Mod+Shift+T", true), Some((cmd | Modifiers::SHIFT, Key::T)));
+        assert_eq!(parse_for("Ctrl+Shift+T", true), Some((Modifiers::CTRL | Modifiers::SHIFT, Key::T)));
+        assert_eq!(parse_for("Mod+Shift+T", false), parse_for("Ctrl+Shift+T", false));
+        assert_eq!(parse_for("Cmd+K", false), Some((Modifiers::CTRL, Key::K)), "a setting from a Mac works on Windows");
+        assert_eq!(format_for(cmd | Modifiers::SHIFT, Key::T, true), "Shift+Cmd+T");
+        assert_eq!(format_for(Modifiers::CTRL | Modifiers::SHIFT, Key::T, false), "Ctrl+Shift+T", "Windows settings unchanged");
+        // A pressed Cmd (egui on macOS) matches the Mod pattern, a pressed Ctrl does not – and the other way round.
+        assert!(cmd.matches_exact(cmd_for(true)) && !Modifiers::CTRL.matches_exact(cmd_for(true)));
+        let win_ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE }; // egui on Windows/Linux
+        assert!(win_ctrl.matches_exact(cmd_for(false)));
+        assert!(is_cmd_for(&cmd, true) && !is_cmd_for(&Modifiers::CTRL, true) && is_cmd_for(&win_ctrl, false));
+        assert!(usable(cmd, Key::T));
+    }
+
+    /// Fixed shortcuts in prose (CLAUDE.md "macOS-Regeln" 2): unchanged on Windows/Linux, Mac symbols on macOS.
+    #[test]
+    fn shown_rewrites_shortcut_texts_on_macos() {
+        let s = |t: &str| shown_for(t, true);
+        assert_eq!(s("Speichern (Strg+S)"), "Speichern (⌘S)");
+        assert_eq!(s("Ctrl+Shift+P opens the command palette."), "⇧⌘P opens the command palette.");
+        assert_eq!(s("Strg+Klick: in neuem Fenster öffnen"), "⌘-Klick: in neuem Fenster öffnen");
+        assert_eq!(s("Ctrl+click opens the link"), "⌘-click opens the link");
+        assert_eq!(s("Strg+Alt+Pfeile Bereich"), "⌥⌘-Pfeile Bereich");
+        assert_eq!(s("Senden (Strg+Enter)"), "Senden (⌘↩)");
+        assert_eq!(s("Undo (Ctrl+Z), redo (Ctrl+Y)."), "Undo (⌘Z), redo (⌘Y).");
+        assert_eq!(s("Stop (Ctrl+C, after 5 s)"), "Stop (⌃C, after 5 s)", "Ctrl+C is the interrupt on a Mac too");
+        assert_eq!(s("Ctrl+Tab next page · Strg+Leertaste"), "⌃⇥ next page · ⌃-Leertaste");
+        assert_eq!(s("Strg+F zum Suchen oder Strg+H zum Ersetzen"), "⌘F zum Suchen oder ⌥⌘F zum Ersetzen");
+        assert_eq!(s("„Ordner öffnen …“ (Strg+Umschalt+O) zeigt"), "„Ordner öffnen …“ (⇧⌘O) zeigt");
+        assert_eq!(s("Alt+Shift+F formats"), "⌥⇧F formats");
+        assert_eq!(s("Fest: Strg+Umschalt+1…9 Projekt · Alt+1…9 Sitzung"), "Fest: ⌘1…9 Projekt · ⌥1…9 Sitzung", "project switch");
+        assert_eq!(s("no shortcut here, Strg+ alone"), "no shortcut here, Strg+ alone");
+        assert_eq!(s("Gefahr: AltStrg+X"), "Gefahr: AltStrg+X", "only at a word start");
+        assert_eq!(s(""), "");
+        assert_eq!(shown_for("Speichern (Strg+S)", false), "Speichern (Strg+S)");
+    }
+
+    #[test]
+    fn pretty_uses_mac_symbols_on_macos() {
+        assert_eq!(pretty_for("Mod+Shift+T", false, true), "⇧⌘T");
+        assert_eq!(pretty_for("Mod+Shift+T", true, true), "⇧⌘T", "symbols in both languages");
+        assert_eq!(pretty_for("Shift+Cmd+Ctrl+Alt+Up", false, true), "⌃⌥⇧⌘↑", "Apple's order");
+        assert_eq!(pretty_for("Mod+Slash", false, true), "⌘/");
+        assert_eq!(pretty_for("Ctrl+Tab", true, true), "⌃⇥");
+        assert_eq!(pretty_for("F7", false, true), "F7");
+        assert_eq!(pretty_for("Mod+Shift+T", true, false), "Strg+Umschalt+T");
+        assert_eq!(pretty_for("Mod+Shift+T", false, false), "Ctrl+Shift+T");
+        assert_eq!(pretty_for("", false, true), "");
+    }
+
+    /// The system or the app menu owns these keys on macOS – no default may use them (CLAUDE.md "macOS-Regeln" 1).
+    #[test]
+    fn mac_defaults_avoid_keys_macos_owns() {
+        let reserved = ["Mod+Q", "Mod+H", "Mod+M", "Mod+Tab", "Mod+Space", "Mod+Shift+Q", "Mod+Shift+3", "Mod+Shift+4", "Mod+Shift+5", "Mod+Alt+H", "Mod+Alt+Escape"];
+        let mut seen = std::collections::HashSet::new();
+        for (id, _) in DEFAULTS {
+            let d = default_for(id, true);
+            if d.is_empty() {
+                continue;
+            }
+            assert!(!reserved.iter().any(|r| parse_for(r, true) == parse_for(d, true)), "{id}: {d} belongs to macOS");
+            assert!(!d.starts_with("Ctrl+") || d.contains("Tab") || d.contains("Space"), "{id}: {d} – app shortcuts use Mod (Cmd)");
+            if !EDITOR_OVERRIDES.iter().any(|(e, _)| e == id) {
+                assert!(seen.insert(parse_for(d, true)), "{id}: {d} twice on macOS");
+            }
+        }
+        assert!(MAC_DEFAULTS.iter().all(|(id, _)| DEFAULTS.iter().any(|(i, _)| i == id)), "override of an unknown id");
+        assert_eq!(default_for("queue", false), "Mod+Shift+Q");
+        assert_eq!(default_for("queue", true), "Mod+Shift+U");
+        assert_eq!(default_for("nope", true), "");
     }
 }

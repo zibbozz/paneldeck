@@ -15,10 +15,10 @@ use std::time::Instant;
 fn pressed(ctx: &egui::Context) -> Option<bool> {
     ctx.input_mut(|i| {
         // Wiederholen zuerst: Strg+Umschalt+Z würde sonst als Strg+Z gelten (zusätzliches Umschalt wird ignoriert)
-        let redo = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y);
+        let redo = i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::Z) || i.consume_key(crate::keys::CMD, Key::Y);
         if redo {
             Some(true)
-        } else if i.consume_key(Modifiers::CTRL, Key::Z) {
+        } else if i.consume_key(crate::keys::CMD, Key::Z) {
             Some(false)
         } else {
             None

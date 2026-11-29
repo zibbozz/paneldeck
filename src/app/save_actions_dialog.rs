@@ -475,7 +475,7 @@ pub(super) fn rule_editor_body(ui: &mut Ui, ed: &mut RuleEditor, cx: &DialogCx) 
                 });
                 ui.end_row();
                 ui.label(lang.t("Zeitlimit", "Time limit"));
-                ui.add(egui::DragValue::new(&mut ed.rule.timeout_secs).range(sa::TIMEOUT_MIN..=sa::TIMEOUT_MAX).suffix(" s")).on_hover_text(lang.t("Danach Strg+C, nach 5 s der ganze Prozessbaum", "Then Ctrl+C, after 5 s the whole process tree"));
+                ui.add(egui::DragValue::new(&mut ed.rule.timeout_secs).range(sa::TIMEOUT_MIN..=sa::TIMEOUT_MAX).suffix(" s")).on_hover_text(crate::keys::shown(lang.t("Danach Strg+C, nach 5 s der ganze Prozessbaum", "Then Ctrl+C, after 5 s the whole process tree")));
                 ui.end_row();
                 ui.label(lang.t("Anzeige", "Display"));
                 ui.vertical(|ui| {

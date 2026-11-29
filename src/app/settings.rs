@@ -431,11 +431,12 @@ impl App {
                 "Deutsch und Englisch werden immer beide gefunden („opacity“ findet „Deckkraft“), dazu gepflegte Stichwörter",
                 "German and English always both match (“Deckkraft” finds “Opacity”), plus curated keywords",
             )
+            .to_string()
         } else {
-            lang.t(
+            crate::keys::shown(lang.t(
                 "Änderungen gelten sofort · ↑↓ Seite, ←→ auf/zu, Tab ins Formular, Strg+Tab nächste Seite · Esc schließt",
                 "Changes apply instantly · ↑↓ page, ←→ expand/collapse, Tab into the form, Ctrl+Tab next page · Esc closes",
-            )
+            ))
         };
         let mut f = ui.new_child(UiBuilder::new().id_salt("settings_foot").max_rect(foot).layout(egui::Layout::left_to_right(egui::Align::Center)));
         f.add(egui::Label::new(RichText::new(hint).small().color(style::dim(&f))).truncate());
@@ -453,7 +454,7 @@ impl App {
         let n = &mut self.settings_nav;
         let search = nav::search_id();
         let focused = ctx.memory(|m| m.focused());
-        let (find, next, prev) = ctx.input_mut(|i| (i.consume_key(Modifiers::CTRL, Key::F), i.consume_key(Modifiers::CTRL, Key::Tab), i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)));
+        let (find, next, prev) = ctx.input_mut(|i| (i.consume_key(crate::keys::CMD, Key::F), i.consume_key(Modifiers::CTRL, Key::Tab), i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)));
         if find {
             n.focus_search = true;
         }
@@ -580,7 +581,7 @@ impl App {
             }
         });
         ui.add_space(S2);
-        note(ui, cx, lang.t("Strg+Umschalt+P öffnet die Befehls-Palette – dort steht auch jede Seite dieser Einstellungen („Einstellungen: …“).", "Ctrl+Shift+P opens the command palette – it also lists every page of these settings (“Settings: …”)."));
+        note(ui, cx, &crate::keys::shown(lang.t("Strg+Umschalt+P öffnet die Befehls-Palette – dort steht auch jede Seite dieser Einstellungen („Einstellungen: …“).", "Ctrl+Shift+P opens the command palette – it also lists every page of these settings (“Settings: …”).")));
         link(ui, cx, lang.t("Tastenkürzel ändern:", "Change keyboard shortcuts:"), Page::Shortcuts);
         link(ui, cx, lang.t("Standard-Shell und Umgebung:", "Default shell and environment:"), Page::TerminalShell);
     }
@@ -1009,7 +1010,7 @@ impl App {
         let de = lang == Lang::De;
         note(ui, cx, lang.t("Klicke auf ein Kürzel und drücke die neue Tastenkombination (Esc bricht ab).", "Click a shortcut and press the new key combination (Esc cancels)."));
         ui.add_space(S1);
-        let current: Vec<(&str, String)> = keys::DEFAULTS.iter().map(|(id, d)| (*id, self.settings.keys.get(*id).cloned().unwrap_or_else(|| d.to_string()))).collect();
+        let current: Vec<(&str, String)> = keys::DEFAULTS.iter().map(|(id, _)| (*id, self.settings.keys.get(*id).cloned().unwrap_or_else(|| keys::default(id).to_string()))).collect();
         for (id, cur) in &current {
             let Some(it) = items::item(&format!("key.{id}")) else { continue };
             // Leer = kein Kürzel (z. B. „Alle Sitzungen schließen“): nie „doppelt“.
@@ -1049,7 +1050,7 @@ impl App {
                 }
             });
         }
-        note(ui, cx, lang.t("Fest: Strg+Umschalt+1…9 Projekt · Alt+1…9 Sitzung · Strg+Alt+Pfeile Bereich", "Fixed: Ctrl+Shift+1…9 project · Alt+1…9 session · Ctrl+Alt+arrows pane"));
+        note(ui, cx, &crate::keys::shown(lang.t("Fest: Strg+Umschalt+1…9 Projekt · Alt+1…9 Sitzung · Strg+Alt+Pfeile Bereich", "Fixed: Ctrl+Shift+1…9 project · Alt+1…9 session · Ctrl+Alt+arrows pane")));
         // Aufnahme
         let reject_id = egui::Id::new("key_capture_rejected");
         if let Some(id) = self.capture_key.clone() {
@@ -1296,7 +1297,7 @@ impl App {
         let lang = self.settings.language;
         let Some(ed) = self.editor.as_mut() else { return };
         let mut open = true;
-        let save_key = ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S));
+        let save_key = ctx.input_mut(|i| i.consume_key(crate::keys::CMD, Key::S));
         style::movable(ctx, Id::new("claude_files_win"), egui::Window::new(lang.t("Claude-Dateien", "Claude files")))
             .open(&mut open)
             .default_size([860.0, 520.0])
@@ -1331,7 +1332,7 @@ impl App {
                             );
                         });
                         ui.horizontal(|ui| {
-                            if ui.add_enabled(ed.dirty() && !ed.readonly, egui::Button::new(lang.t("Speichern (Strg+S)", "Save (Ctrl+S)"))).clicked() || (save_key && ed.dirty() && !ed.readonly) {
+                            if ui.add_enabled(ed.dirty() && !ed.readonly, egui::Button::new(crate::keys::shown(lang.t("Speichern (Strg+S)", "Save (Ctrl+S)")))).clicked() || (save_key && ed.dirty() && !ed.readonly) {
                                 ed.save();
                             }
                             if ui.button(lang.t("Neu laden", "Reload")).clicked() {

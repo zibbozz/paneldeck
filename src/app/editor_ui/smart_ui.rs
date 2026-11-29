@@ -79,7 +79,7 @@ pub(super) fn status_chip(ui: &mut Ui, ed: &mut EditorUi, doc: u64, lang: Lang, 
     };
     let (e, w) = ed.smart.counts(doc);
     if matches!(st, State::Running(_)) {
-        let c = ui.add(egui::Button::new(RichText::new(format!("✖ {e}  ⚠ {w}")).small()).frame(false)).on_hover_text(lang.t("Problemliste (Strg+Umschalt+M)", "Problem list (Ctrl+Shift+M)"));
+        let c = ui.add(egui::Button::new(RichText::new(format!("✖ {e}  ⚠ {w}")).small()).frame(false)).on_hover_text(crate::keys::shown(lang.t("Problemliste (Strg+Umschalt+M)", "Problem list (Ctrl+Shift+M)")));
         if c.clicked() {
             cmds.push(Cmd::ToggleProblems);
         }
@@ -161,7 +161,7 @@ pub(super) fn problems_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("{} ({})", lang.t("Probleme", "Problems"), list.len())).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("✕").on_hover_text(lang.t("Schließen (Strg+Umschalt+M)", "Close (Ctrl+Shift+M)")).clicked() {
+            if ui.small_button("✕").on_hover_text(crate::keys::shown(lang.t("Schließen (Strg+Umschalt+M)", "Close (Ctrl+Shift+M)"))).clicked() {
                 cmds.push(Cmd::ToggleProblems);
             }
         });

@@ -113,7 +113,7 @@ pub(crate) const MENU_KEYS: [&str; 19] = [
 
 impl Default for EditorPrefs {
     fn default() -> Self {
-        let keys = MENU_KEYS.iter().filter_map(|id| crate::keys::DEFAULTS.iter().find(|(i, _)| i == id).map(|(i, d)| (i.to_string(), d.to_string()))).collect();
+        let keys = MENU_KEYS.iter().filter_map(|id| crate::keys::DEFAULTS.iter().find(|(i, _)| i == id).map(|(i, _)| (i.to_string(), crate::keys::default(i).to_string()))).collect();
         EditorPrefs {
             font_size: 14.0,
             large_file_bytes: crate::editor::DEFAULT_LARGE_FILE_THRESHOLD,

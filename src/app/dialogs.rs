@@ -501,7 +501,7 @@ impl App {
         let esc_close = ctx.input(|i| i.key_pressed(Key::Escape));
         let mut open = true;
         // Strg+Enter gehört dem Composer nur, wenn kein Terminal den Fokus hat (sonst bekommt es das Terminal, #255).
-        let ctrl_enter = !self.terminal_has_focus(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Enter));
+        let ctrl_enter = !self.terminal_has_focus(ctx) && ctx.input_mut(|i| i.consume_key(crate::keys::CMD, Key::Enter));
         let mut send = ctrl_enter;
         let (mut paste_only, mut to_queue, mut to_all, mut save_prompt) = (false, false, false, false);
         style::movable(ctx, Id::new("composer_win"), egui::Window::new(lang.t("Prompt-Composer", "Prompt composer"))).open(&mut open).default_size([680.0, 420.0]).show(ctx, |ui| {
@@ -515,7 +515,7 @@ impl App {
                     .desired_rows(14)
                     .desired_width(f32::INFINITY)
                     .lock_focus(true)
-                    .hint_text(lang.t("Langen Prompt schreiben … Strg+Enter sendet", "Write a long prompt … Ctrl+Enter sends")),
+                    .hint_text(crate::keys::shown(lang.t("Langen Prompt schreiben … Strg+Enter sendet", "Write a long prompt … Ctrl+Enter sends"))),
             );
             if self.composer_focus {
                 te.request_focus();
@@ -523,7 +523,7 @@ impl App {
             }
             ui.add_space(S1);
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!self.composer_text.trim().is_empty(), egui::Button::new(RichText::new(lang.t("Senden (Strg+Enter)", "Send (Ctrl+Enter)")).strong()).fill(crate::style::ui().chat_send)).clicked() {
+                if ui.add_enabled(!self.composer_text.trim().is_empty(), egui::Button::new(RichText::new(crate::keys::shown(lang.t("Senden (Strg+Enter)", "Send (Ctrl+Enter)"))).strong()).fill(crate::style::ui().chat_send)).clicked() {
                     send = true;
                 }
                 if ui.add_enabled(!self.composer_text.trim().is_empty(), egui::Button::new(lang.t("Nur einfügen", "Insert only"))).on_hover_text(lang.t("Ohne Enter – zum Weiterbearbeiten im Terminal", "Without Enter – to keep editing in the terminal")).clicked() {

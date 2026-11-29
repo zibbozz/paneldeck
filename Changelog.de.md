@@ -9,6 +9,13 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ## [3.4.0] - WIP
 
+### Changed
+
+- macOS: **Kürzel nutzen Cmd statt Strg** wie jede Mac-App – ⇧⌘T neue Sitzung, ⇧⌘P Befehls-Palette, ⌘S/⌘Z/⌘F im Editor, ⌘↩ sendet, ⌘-Klick öffnet Links und Reiter in einem neuen Fenster –, und Menüs, Tooltips und *Einstellungen → Tastenkürzel* zeigen sie mit Mac-Symbolen (`⇧⌘T`). Ctrl bleibt Ctrl, wo es auf dem Mac dieselbe Taste ist (Ctrl+Tab, Ctrl+Leertaste, Ctrl+C im Terminal). Tasten, die macOS belegt, haben dort andere Standards: Die Warteschlange ist ⇧⌘U (⇧⌘Q meldet ab), Projekte wechseln mit ⌘1…9 (⇧⌘3/4/5 sind Bildschirmfotos), Bereiche mit ⌥⌘+Pfeilen, Ersetzen im Editor ist ⌥⌘F (⌘H blendet die App aus). Selbst geänderte Kürzel bleiben (#415).
+- macOS: Im Terminal **kommt Cmd nie beim Programm an** – ⌘C kopiert die Auswahl (ohne Auswahl passiert nichts; Ctrl+C bricht ab), ⌘V fügt ein –, und **Option tippt Zeichen** (Option+L = `@` auf deutschen Tastaturen), statt Esc + Buchstabe zu senden (#415).
+- macOS: **Textnavigation im Editor wie auf dem Mac** – ⌘←/→ Zeilenanfang/-ende, ⌘↑/↓ Anfang/Ende der Datei, ⌥←/→ und ⌥⌫ wortweise, Ctrl+A/E Zeilenanfang/-ende (#415).
+- `settings.json` `keys` versteht auch `Cmd` (und `Mod`): Cmd unter macOS, Strg unter Windows und Linux – unter macOS gesetzte Kürzel funktionieren überall (#415).
+
 ## [3.3.1] - 2026-11-29
 
 ### Fixed

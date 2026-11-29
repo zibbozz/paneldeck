@@ -145,7 +145,7 @@ Jede Terminal-Sitzung kann **eigene Umgebungsvariablen** haben (z. B. `API_URL=h
 - Tray-Symbol, Transparenz, Themes (JSON, siehe [Datenordner](data-and-backups.md)), weiche Animationen.
 
 ## Tastenkürzel
-Alle Kürzel lassen sich unter *Einstellungen → Tastenkürzel* ändern.
+Alle Kürzel lassen sich unter *Einstellungen → Tastenkürzel* ändern. Unter macOS nutzen sie **Cmd** statt Strg (⇧⌘T statt Strg+Umschalt+T), einige Standards weichen ab, siehe [macOS](macos.md#tastatur).
 
 | Kürzel | Aktion |
 |---|---|

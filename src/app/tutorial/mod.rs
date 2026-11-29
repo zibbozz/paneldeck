@@ -724,7 +724,8 @@ impl App {
         let note = run.missing.map(|n| (t(lang, n.note()), n.link()));
         let tour_title = t(lang, run.title);
         let done = run.done_at.is_some();
-        let body = fill_keys(t(lang, step.body), lang, |k| self.binding_text(k));
+        // Fixed keys in the text the way this platform shows them (⌘ on macOS), rebindable ones from `{key:…}`.
+        let body = fill_keys(&crate::keys::shown(t(lang, step.body)), lang, |k| self.binding_text(k));
         let b = overlay::Bubble { lang, tour: tour_title, title: t(lang, step.title), body: &body, note, index, total, waits: step.done.is_some(), done, missing: missing_spot };
         overlay::dim(ctx, shown, animate);
         let (click, _) = overlay::bubble(ctx, shown, &b);

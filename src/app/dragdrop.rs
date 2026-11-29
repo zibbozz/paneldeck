@@ -327,7 +327,7 @@ impl App {
                 }
                 // Ebenso die Rückfrage „Link öffnen?“ (OSC 8), wenn der Link in diesem Fenster angeklickt wurde.
                 self.link_ask_ui(ctx, id);
-                if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::W)) {
+                if ctx.input_mut(|i| i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::W)) {
                     close = true;
                 }
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme.bg)).show(ctx, |ui| {

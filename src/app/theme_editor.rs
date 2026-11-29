@@ -794,10 +794,10 @@ fn body(ed: &mut Editor, ui: &mut Ui, lang: Lang, now: f64, off: &[String], base
                 if ui.button(lang.t("Aus Farben erzeugen …", "Generate from colours …")).on_hover_text(lang.t("Hintergrund, Akzent und hell/dunkel wählen – alles andere wird berechnet", "Pick background, accent and light/dark – everything else is calculated")).clicked() {
                     ed.generator = Some(Seed::from_theme(&ed.theme));
                 }
-                if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("↶")).on_hover_text(lang.t("Rückgängig (Strg+Z)", "Undo (Ctrl+Z)")).clicked() {
+                if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("↶")).on_hover_text(crate::keys::shown(lang.t("Rückgängig (Strg+Z)", "Undo (Ctrl+Z)"))).clicked() {
                     ed.undo();
                 }
-                if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("↷")).on_hover_text(lang.t("Wiederholen (Strg+Y)", "Redo (Ctrl+Y)")).clicked() {
+                if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("↷")).on_hover_text(crate::keys::shown(lang.t("Wiederholen (Strg+Y)", "Redo (Ctrl+Y)"))).clicked() {
                     ed.redo();
                 }
                 ui.menu_button(format!("⚙ {}", lang.t("Prüfungen", "Checks")), |ui| {
@@ -1151,12 +1151,12 @@ fn checks_panel(ed: &mut Editor, ui: &mut Ui, lang: Lang, now: f64) {
                 },
                 |ui| {
                     if let Some(f) = &h.bg_fix {
-                        if ui.button(lang.t("Übernehmen", "Apply")).on_hover_text(format!("{} ({})", checks::bg_fix_text(f, lang), lang.t("rückgängig mit Strg+Z", "undo with Ctrl+Z"))).clicked() {
+                        if ui.button(lang.t("Übernehmen", "Apply")).on_hover_text(format!("{} ({})", checks::bg_fix_text(f, lang), crate::keys::shown(lang.t("rückgängig mit Strg+Z", "undo with Ctrl+Z")))).clicked() {
                             apply_bg = Some(f.clone());
                         }
                     }
                     if let Some(f) = &h.fix {
-                        if ui.button(lang.t("Übernehmen", "Apply")).on_hover_text(format!("{} ({})", checks::fix_text(f), lang.t("rückgängig mit Strg+Z", "undo with Ctrl+Z"))).clicked() {
+                        if ui.button(lang.t("Übernehmen", "Apply")).on_hover_text(format!("{} ({})", checks::fix_text(f), crate::keys::shown(lang.t("rückgängig mit Strg+Z", "undo with Ctrl+Z")))).clicked() {
                             apply = Some(i);
                         }
                         let (sr, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());

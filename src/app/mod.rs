@@ -1726,7 +1726,7 @@ impl App {
         match self.settings.keys.get(id).and_then(|s| keys::parse(s)) {
             // Eine früher aufgenommene Taste ohne Strg/Alt (z. B. „A“) wirkt nicht – sie finge jede Eingabe ab (#256).
             Some((m, k)) => keys::usable(m, k).then_some((m, k)),
-            None => keys::DEFAULTS.iter().find(|(i, _)| *i == id).and_then(|(_, d)| keys::parse(d)),
+            None => keys::parse(keys::default(id)),
         }
     }
 
@@ -1737,7 +1737,7 @@ impl App {
 
     /// Anzeigetext des aktuellen Kürzels (für Tooltips).
     fn binding_text(&self, id: &str) -> String {
-        let s = self.settings.keys.get(id).cloned().or_else(|| keys::DEFAULTS.iter().find(|(i, _)| *i == id).map(|(_, d)| d.to_string())).unwrap_or_default();
+        let s = self.settings.keys.get(id).cloned().unwrap_or_else(|| keys::default(id).to_string());
         keys::pretty(&s, self.settings.language == Lang::De)
     }
 
@@ -2978,11 +2978,12 @@ impl App {
         let mut binds: Vec<(&'static str, Modifiers, Key)> =
             keys::DEFAULTS.iter().filter(|(id, _)| !keys::is_global(id) && !keys::is_editor(id)).filter_map(|(id, _)| self.binding(id).map(|(m, k)| (*id, m, k))).collect();
         // Spezifischere Kürzel (mehr Modifikatoren) zuerst prüfen.
-        binds.sort_by_key(|b| std::cmp::Reverse(b.1.ctrl as u8 + b.1.shift as u8 + b.1.alt as u8));
+        binds.sort_by_key(|b| std::cmp::Reverse(keys::weight(&b.1)));
         let mut fired: Vec<&'static str> = Vec::new();
         let mut extra: Vec<Action> = Vec::new();
         let mut alt_n: Option<usize> = None;
-        let cs = Modifiers::CTRL | Modifiers::SHIFT;
+        // Projects: Ctrl+Shift+1…9, on macOS Cmd+1…9 (Cmd+Shift+3/4/5 are screenshots there).
+        let cs = keys::project_switch_mods();
         // Die festen Kürzel nur verbrauchen, wenn es ein Ziel gibt – sonst gehören die Tasten dem Terminal (Alt+Zahl ist
         // z. B. `digit-argument` in bash, #254).
         let (n_projects, n_sessions) = (self.projects.len(), self.project_ids().len());
@@ -3005,7 +3006,8 @@ impl App {
                     alt_n = Some(n);
                 }
             }
-            let ca = Modifiers::CTRL | Modifiers::ALT;
+            // Ctrl+Alt+arrow, on macOS Cmd+Option+arrow (Ctrl+arrow switches Spaces there).
+            let ca = keys::CMD | Modifiers::ALT;
             for (k, n) in dirs {
                 if consume_key_exact(i, ca, k, false) {
                     extra.push(Action::FocusDir(n));
@@ -5274,7 +5276,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for b in shown_btns {
                     let (icon, tip, action): (SIcon, String, Action) = match b {
-                        PaneBtn::Close if cx.detached => (SIcon::Close, lang.t("Wieder andocken (Strg+Umschalt+W)", "Dock back (Ctrl+Shift+W)").into(), Action::Attach(id)),
+                        PaneBtn::Close if cx.detached => (SIcon::Close, crate::keys::shown(lang.t("Wieder andocken (Strg+Umschalt+W)", "Dock back (Ctrl+Shift+W)")), Action::Attach(id)),
                         PaneBtn::Close => (SIcon::Close, lang.t("Sitzung schließen", "Close session").into(), Action::RequestClose(id)),
                         PaneBtn::Minimize if cx.detached => (
                             SIcon::Collapse,
@@ -5290,8 +5292,8 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
                             None => continue,
                         },
                         PaneBtn::Detach => (SIcon::Detach, lang.t("In eigenem Fenster öffnen", "Open in own window").into(), Action::Detach(id)),
-                        PaneBtn::SplitDown => (SIcon::SplitDown, lang.t("Darunter teilen (Strg+Umschalt+E)", "Split below (Ctrl+Shift+E)").into(), Action::Split(id, Dir::Vertical)),
-                        PaneBtn::SplitRight => (SIcon::SplitRight, lang.t("Rechts teilen (Strg+Umschalt+D)", "Split right (Ctrl+Shift+D)").into(), Action::Split(id, Dir::Horizontal)),
+                        PaneBtn::SplitDown => (SIcon::SplitDown, crate::keys::shown(lang.t("Darunter teilen (Strg+Umschalt+E)", "Split below (Ctrl+Shift+E)")), Action::Split(id, Dir::Vertical)),
+                        PaneBtn::SplitRight => (SIcon::SplitRight, crate::keys::shown(lang.t("Rechts teilen (Strg+Umschalt+D)", "Split right (Ctrl+Shift+D)")), Action::Split(id, Dir::Horizontal)),
                         PaneBtn::Link => (SIcon::Link, lang.t("Ticket verknüpfen …", "Link ticket …").into(), Action::LinkTicket(id)),
                     };
                     let r = style::icon_btn_small(ui, icon, &tip);

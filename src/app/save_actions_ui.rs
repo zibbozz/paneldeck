@@ -503,7 +503,7 @@ impl App {
                 None => lang.t("Exit-Code unbekannt", "exit code unknown").to_string(),
             })),
             Outcome::NotFound => (RunStatus::Failed, Some(lang.t("Befehl nicht gefunden", "command not found").to_string())),
-            Outcome::TimeLimit => (RunStatus::TimeLimit, Some(lang.t("Zeitlimit erreicht – Strg+C, danach der Prozessbaum beendet", "Time limit reached – Ctrl+C, then the process tree was ended").to_string())),
+            Outcome::TimeLimit => (RunStatus::TimeLimit, Some(crate::keys::shown(lang.t("Zeitlimit erreicht – Strg+C, danach der Prozessbaum beendet", "Time limit reached – Ctrl+C, then the process tree was ended")).to_string())),
             Outcome::Cancelled => (RunStatus::Cancelled, Some(lang.t("Abgebrochen", "Cancelled").to_string())),
         };
         if status.error() || status == RunStatus::Cancelled {
@@ -1079,10 +1079,10 @@ impl App {
                     return;
                 }
                 let o = closing::confirm_window_keep(ctx, Id::new("sa_quit_ask"), lang.t("Paneldeck beenden?", "Quit Paneldeck?"), lang.t("Alle stoppen", "Stop all"), None, 0, lang, 440.0, |ui| {
-                    ui.label(lang.t(
+                    ui.label(crate::keys::shown(lang.t(
                         "Diese Aktionen beim Speichern laufen noch. Sie enden mit Paneldeck (Strg+C, nach 5 s der ganze Prozessbaum):",
                         "These actions on save are still running. They end with Paneldeck (Ctrl+C, after 5 s the whole process tree):",
-                    ));
+                    )));
                     ui.add_space(S1);
                     for n in &names {
                         ui.label(format!("• {n}"));

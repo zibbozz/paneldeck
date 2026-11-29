@@ -1034,6 +1034,37 @@ pub(super) enum KeyAct {
 
 /// Taste → Aktion (ohne Kürzel, die der Bereich schon verbraucht hat). `page` = Zeilen je Bildschirmseite.
 pub(super) fn key_op(key: Key, m: Modifiers, page: usize) -> Option<KeyAct> {
+    key_op_for(key, m, page, crate::keys::MAC)
+}
+
+/// [`key_op`] for the given platform. macOS: text navigation as in every Mac app – Cmd+←/→ line start/end, Cmd+↑/↓
+/// document start/end, Option+←/→ word, Option+⌫/⌦ word, Ctrl+A/E line start/end; Cmd stands in for Ctrl in the
+/// other commands (Cmd+Z, Cmd+A …), a plain Ctrl does nothing.
+pub(super) fn key_op_for(key: Key, m: Modifiers, page: usize, mac: bool) -> Option<KeyAct> {
+    if mac {
+        let (cmd, shift, opt) = (m.mac_cmd, m.shift, m.alt);
+        if cmd && opt {
+            return None; // Cmd+Option+arrow: focus between splits
+        }
+        return Some(match key {
+            Key::ArrowLeft if cmd => KeyAct::Move(Move::Home, shift),
+            Key::ArrowRight if cmd => KeyAct::Move(Move::End, shift),
+            Key::ArrowLeft if opt => KeyAct::Move(Move::WordLeft, shift),
+            Key::ArrowRight if opt => KeyAct::Move(Move::WordRight, shift),
+            Key::ArrowUp if cmd => KeyAct::Move(Move::DocStart, shift),
+            Key::ArrowDown if cmd => KeyAct::Move(Move::DocEnd, shift),
+            Key::Backspace | Key::Delete if cmd => return None,
+            Key::Backspace => KeyAct::Op(Op::Backspace(opt)),
+            Key::Delete if shift => KeyAct::Op(Op::Cut),
+            Key::Delete => KeyAct::Op(Op::Delete(opt)),
+            Key::A if m.ctrl && !cmd => KeyAct::Move(Move::Home, shift),
+            Key::E if m.ctrl && !cmd => KeyAct::Move(Move::End, shift),
+            _ => {
+                let as_pc = Modifiers { alt: opt, ctrl: cmd, shift, mac_cmd: false, command: cmd };
+                return key_op_for(key, as_pc, page, false);
+            }
+        });
+    }
     let (ctrl, shift, alt) = (m.ctrl || m.command, m.shift, m.alt);
     if ctrl && alt {
         return None; // Strg+Alt+Pfeil: Fokus zwischen Teilungen; AltGr liefert Text
