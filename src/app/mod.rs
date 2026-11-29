@@ -66,6 +66,8 @@ mod palette_ui;
 mod osc52;
 mod link_ask;
 mod list_edit;
+mod llama_settings_ui;
+mod llama_ui;
 mod opts_tabs;
 mod vt_notify;
 mod panels;
@@ -514,6 +516,8 @@ enum Action {
     ChatCompact(u64),
     /// Bild in den Chat (#357): Strg+V oder Büroklammer.
     ChatImage(u64, chat_images_ui::ImageReq),
+    /// Knopf im Hinweis zu llama.cpp (#404).
+    ChatLlama(u64, chat_ui::LlamaAct),
     /// Tutorial (#143): Tour starten, fortsetzen, „Was ist neu“, Hinweis ausblenden.
     Tutorial(tutorial::Cmd),
     /// Umgebungsvariablen (#384): kopieren, einfügen, als .env kopieren, gesperrte entsperren und starten, bearbeiten.
@@ -990,6 +994,8 @@ pub struct App {
     /// Einstellungsfenster (#395): Seite, Suche, Baum, Lage – je Hub-Fenster.
     settings_nav: settings_nav::Nav,
     capture_key: Option<String>,
+    /// Fenster, in denen das Loslassen von S nach Strg+Alt+S noch verschluckt werden muss (#413).
+    settings_hotkey_release: std::collections::HashSet<egui::ViewportId>,
     queue_open: Option<u64>,
     queue_draft: String,
     pending_actions: Vec<Action>,
@@ -1045,6 +1051,8 @@ pub struct App {
     chat_backend: std::sync::Arc<dyn ChatBackend>,
     /// Modelllisten der LLM-Server im Hintergrund abrufen („Verbinden“).
     llm_conn: models_ui::Connector,
+    /// llama.cpp (#404): Vorladen, Hinweise, Ausgabe im Hauptbereich.
+    llama: llama_ui::LlamaUi,
     /// Zustand der Seiten von Einstellungen → Modelle. Bewusst für alle Fenster gemeinsam (nicht in `view_fields!`): Er
     /// bearbeitet die globalen Einstellungen, und `dirty_since` steuert das verzögerte Speichern im Hauptdurchgang
     /// (`models_save_tick`) – je Fenster getauscht, bliebe eine Änderung in einem gerade nicht gezeichneten Fenster
@@ -1227,6 +1235,8 @@ impl App {
             settings.language = l;
         }
         state::set_lang(settings.language);
+        // llama.cpp (#404): eigener, leerer Arbeitsordner der Server, bevor irgendetwas (auch ein Agent) laden kann.
+        crate::llm::llamacpp::manager::manager().set_work_dir(llama_ui::work_dir(&dir));
         // Vor dem Wiederherstellen der Sitzungen: welche ConPTY neue Sitzungen bekommen (#183).
         crate::platform::conpty::USE_BUNDLED.store(settings.bundled_conpty, std::sync::atomic::Ordering::Relaxed);
         let (mut saved, startup_note) = state::load_saved(&dir.join("state.json"));
@@ -1370,6 +1380,7 @@ impl App {
             detached: saved.detached.clone(),
             settings_nav: settings_nav::Nav::default(),
             capture_key: None,
+            settings_hotkey_release: Default::default(),
             queue_open: None,
             queue_draft: String::new(),
             pending_actions: Vec::new(),
@@ -1413,6 +1424,7 @@ impl App {
             updater: update::Updater::new(!crate::cli::get().no_update_check),
             chat_backend: std::sync::Arc::new(chatmod::LlmBackend::new()),
             llm_conn: Default::default(),
+            llama: Default::default(),
             models_ui: Default::default(),
             #[cfg(unix)]
             master_pw: Default::default(),
@@ -1723,10 +1735,32 @@ impl App {
     }
 
     fn binding(&self, id: &str) -> Option<(Modifiers, Key)> {
-        match self.settings.keys.get(id).and_then(|s| keys::parse(s)) {
-            // Eine früher aufgenommene Taste ohne Strg/Alt (z. B. „A“) wirkt nicht – sie finge jede Eingabe ab (#256).
-            Some((m, k)) => keys::usable(m, k).then_some((m, k)),
-            None => keys::DEFAULTS.iter().find(|(i, _)| *i == id).and_then(|(_, d)| keys::parse(d)),
+        // Eine früher aufgenommene Taste ohne Strg/Alt (z. B. „A“) wirkt nicht – sie finge jede Eingabe ab (#256); ebenso
+        // eine auf dem festen Strg+Alt+S (#413).
+        keys::effective(self.settings.keys.get(id).map(String::as_str), id)
+    }
+
+    /// Fest eingebautes Strg+Alt+S (#413): Einstellungen öffnen, in jedem Bereich und Fenster; sind sie schon offen, nur
+    /// nach vorn holen. Nicht bei laufender Kürzel-Aufnahme (die lehnt die Taste mit Hinweis ab). Unter Windows ist
+    /// Strg+Alt = AltGr: Ergibt die Taste dort ein Zeichen, wird es getippt (siehe `keys::take_settings_hotkey`).
+    pub(super) fn settings_hotkey(&mut self, ctx: &egui::Context) {
+        if self.capture_key.is_some() {
+            return;
+        }
+        // Scancode der physischen Taste des Ereignisses (Dvorak/Colemak), nicht die US-Position von S.
+        let layout = |k: Key| crate::vtkeys::char_scan_code(k).and_then(|sc| crate::platform::keyboard::altgr_char(sc, false));
+        let vp = ctx.viewport_id();
+        let mut swallow = self.settings_hotkey_release.contains(&vp);
+        let fired = ctx.input_mut(|i| keys::take_settings_hotkey(&mut i.events, &mut swallow, layout));
+        if swallow {
+            self.settings_hotkey_release.insert(vp);
+        } else {
+            self.settings_hotkey_release.remove(&vp);
+        }
+        match fired {
+            Some(false) if self.settings_open => self.settings_nav.raise = true,
+            Some(false) => self.open_settings(settings_nav::Page::START),
+            _ => {}
         }
     }
 
@@ -2911,6 +2945,7 @@ impl App {
 
     /// Reiterwechsel per Tastatur (gilt in jedem Bereich; Terminals laufen im Hintergrund unverändert weiter).
     fn mode_shortcuts(&mut self, ctx: &egui::Context) {
+        self.settings_hotkey(ctx);
         if self.capture_key.is_some() {
             return;
         }
@@ -3113,7 +3148,7 @@ impl App {
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
                 // Ausgabe eines Prozesses der Prozessliste (#243) statt der Sitzungen.
-                if self.proc_pane(ui, rect, &theme, &font) {
+                if self.llama_pane(ui, rect, &theme, &font) || self.proc_pane(ui, rect, &theme, &font) {
                     return;
                 }
                 let Some(mut layout) = self.layout.take() else {
@@ -4303,8 +4338,10 @@ impl App {
                 ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of(("detached", id)), egui::ViewportCommand::Focus);
             }
             Action::Activate(id) | Action::Focus(id) => {
-                // Eine Sitzung nach vorn: die Ausgabe eines Prozesses (#243) macht ihr Platz.
+                // Eine Sitzung nach vorn: die Ausgabe eines Prozesses (#243) oder eines llama.cpp-Servers (#404) macht ihr
+                // Platz.
                 self.procs.view = None;
+                self.llama.view = None;
                 if let Some(pid) = self.entries.get(&id).map(|e| e.meta.project) {
                     self.switch_project(pid);
                 }
@@ -4681,6 +4718,7 @@ impl App {
             Action::ChatSend(id) | Action::ChatStop(id) | Action::ChatRegenerate(id) | Action::ChatEdit(id) | Action::ChatDecide(id, ..) | Action::ChatContinue(id) | Action::ChatRevoke(id, _) | Action::ChatLevel(id, _) | Action::ChatCompact(id) => self.chat_action(ctx, id, &a),
             Action::ChatPlan(id, act) => self.chat_plan_action(ctx, id, &act),
             Action::ChatImage(id, req) => self.chat_image(ctx, id, req),
+            Action::ChatLlama(id, act) => self.llama_chat_act(ctx, id, act),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
         }
     }
@@ -4752,6 +4790,7 @@ impl eframe::App for App {
         self.poll_mcp(ctx);
         self.editor_tick(ctx);
         self.poll_procs(ctx);
+        self.poll_llama(ctx);
         self.poll_save_actions(ctx);
         // Ordnerfelder ohne eigene Shell (Arbeitsordner der Planung) folgen der Standard-Shell (#392).
         folder_picker::set_default_target(folder_picker::Target::for_shell(self.shell_by_id(&self.effective_shell_id(None, self.active_project)).as_ref(), false));
@@ -4881,6 +4920,9 @@ impl eframe::App for App {
         self.ed.save(&self.dir);
         // Hilfsdateien der zsh/fish-Integration (#57) entfernen.
         crate::shellinit::remove_files(&self.dir);
+        // llama.cpp (#404): verwaltete Server enden mit Paneldeck (das Job Object beendet sie auch nach einem Absturz).
+        crate::llm::llamacpp::manager::manager().stop_all();
+        crate::llm::llamacpp::manager::manager().wait_all_stopped(std::time::Duration::from_secs(3));
     }
 }
 
@@ -5343,6 +5385,11 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         if let Some(req) = o.image {
             cx.actions.push(Action::ChatImage(id, req));
         }
+        if let Some(act) = o.llama {
+            cx.actions.push(Action::ChatLlama(id, act));
+        }
+        // llama.cpp (#404): sichtbare Chats laden ihr Modell vor.
+        llama_ui::mark_shown(ui.ctx(), id);
         if !cx.detached {
             edge_buttons(ui, id, body, cx, false);
         }

@@ -262,6 +262,16 @@ pub fn instructions(phase: &PlanPhase, tools: &[String]) -> String {
     }
 }
 
+/// Erinnerung an die letzte Nutzer-Nachricht einer Plan-Runde (nur in der Anfrage, nie im Verlauf): Kleine lokale Modelle
+/// überlesen die Plan-Regeln am Ende eines langen Systemprompts und antworten wie ohne Plan-Modus – die Regeln der Stufe
+/// stehen darum zusätzlich direkt bei der Aufgabe. `None` außerhalb einer Plan-Runde (auch bei der Ausführung).
+pub fn turn_reminder(phase: &PlanPhase, tools: &[String]) -> Option<String> {
+    let PlanPhase::Research { level, .. } = phase else { return None };
+    let body = instructions_compact(phase, tools);
+    let rules = body.split_once('\n').map_or(body.as_str(), |(_, r)| r).trim_end();
+    Some(format!("[Paneldeck plan mode, level {}: this message asks for a plan only – do not do the task now.]\n{rules}", level.as_str()))
+}
+
 /// Kurzfassung von [`instructions`] für kleine Kontexte (zur Kurzfassung des Master-Prompts, `Variant::Compact`):
 /// dieselben Regeln in wenigen Zeilen.
 pub fn instructions_compact(phase: &PlanPhase, tools: &[String]) -> String {

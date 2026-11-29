@@ -1,6 +1,6 @@
 //! Tastenkürzel: Standardbelegung, Parsen und Formatieren ("Ctrl+Shift+T").
 
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers};
 
 /// (Kennung, Standardkürzel)
 pub const DEFAULTS: &[(&str, &str)] = &[
@@ -71,6 +71,93 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_next_problem", "F8"),
     ("ed_prev_problem", "Shift+F8"),
 ];
+
+/// Fest eingebautes Kürzel „Einstellungen öffnen“ (#413): Strg+Alt+S, nicht umbelegbar und nicht belegbar.
+pub const SETTINGS_FIXED: &str = "Ctrl+Alt+S";
+
+/// Ist das die feste Kombination Strg+Alt+S (genau diese Modifikatoren)? Für sie gibt es keine eigene Belegung.
+pub fn is_reserved(m: Modifiers, k: Key) -> bool {
+    k == Key::S && m.ctrl && m.alt && !m.shift && !m.mac_cmd
+}
+
+/// Wirksame Belegung eines Kürzels: gespeicherter Text (falls vorhanden und lesbar), sonst Standard. Eine gespeicherte
+/// Belegung ohne Strg/Alt (#256) oder auf dem festen Strg+Alt+S (#413) wirkt nicht (`None`), ohne Fehler.
+pub fn effective(stored: Option<&str>, id: &str) -> Option<(Modifiers, Key)> {
+    match stored.and_then(parse) {
+        Some((m, k)) => (usable(m, k) && !is_reserved(m, k)).then_some((m, k)),
+        None => DEFAULTS.iter().find(|(i, _)| *i == id).and_then(|(_, d)| parse(d)),
+    }
+}
+
+/// Ergebnis der Tastenaufnahme in den Einstellungen.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Capture {
+    Accept,
+    /// Ohne Strg/Alt (#256).
+    NeedsCtrlAlt,
+    /// Strg+Alt+S ist fest für die Einstellungen (#413).
+    Reserved,
+}
+
+pub fn capture_verdict(m: Modifiers, k: Key) -> Capture {
+    if is_reserved(m, k) {
+        Capture::Reserved
+    } else if !usable(m, k) {
+        Capture::NeedsCtrlAlt
+    } else {
+        Capture::Accept
+    }
+}
+
+/// Fest eingebautes Strg+Alt+S (#413) aus den Ereignissen des Bilds nehmen. `Some(wiederholt)`, wenn es ausgelöst hat
+/// (das Tastenereignis ist dann entfernt, das Terminal bekommt nichts); `wiederholt` = Taste gehalten, nur verbrauchen.
+/// Strg+Alt ist unter Windows AltGr: Liefert die Taste mit der Belegung ein Zeichen (Polnisch AltGr+S = „ś“), kommt es als
+/// `Event::Text` direkt nach der Taste – oder (linkes Strg+Alt, kein Text von egui-winit) als Zeichen von `layout_char`.
+/// Dann wird getippt statt die Einstellungen zu öffnen, und die Ereignisse bleiben unberührt.
+///
+/// `swallow_release`: Merker je Fenster. Nach dem Auslösen wird auch das passende Loslassen von S entfernt (egal mit
+/// welchen Modifikatoren – Strg/Alt können zuerst losgelassen werden, ggf. erst in einem späteren Bild), sonst bekäme
+/// ein Terminal mit Kitty-Ereignistypen ein Loslassen ohne Drücken. `layout_char` bekommt die physische Taste des
+/// Ereignisses (Dvorak/Colemak: nicht die US-Position von S), ersatzweise `Key::S`.
+pub fn take_settings_hotkey(events: &mut Vec<Event>, swallow_release: &mut bool, layout_char: impl Fn(Key) -> Option<String>) -> Option<bool> {
+    let fired = take_press(events, layout_char);
+    if fired.is_some() {
+        *swallow_release = true;
+    }
+    // Kam das Loslassen nie an (z. B. im Einstellungsfenster, das danach den Fokus hat), beendet das nächste normale
+    // Drücken von S den Merker – sonst verlöre dieser spätere Tastendruck sein Loslassen.
+    if *swallow_release && fired.is_none() {
+        let press = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: true, .. }));
+        let release = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: false, .. }));
+        if press.is_some_and(|p| release.is_none_or(|r| p < r)) {
+            *swallow_release = false;
+        }
+    }
+    if *swallow_release {
+        if let Some(r) = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: false, .. })) {
+            events.remove(r);
+            *swallow_release = false;
+        }
+    }
+    fired
+}
+
+fn take_press(events: &mut Vec<Event>, layout_char: impl Fn(Key) -> Option<String>) -> Option<bool> {
+    let pos = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: true, modifiers, .. } if is_reserved(*modifiers, Key::S)))?;
+    let text_follows = events[pos + 1..]
+        .iter()
+        .take_while(|e| !matches!(e, Event::Key { pressed: true, .. }))
+        .any(|e| matches!(e, Event::Text(t) if !t.is_empty() && t.chars().all(|c| !c.is_control())));
+    let physical = match &events[pos] {
+        Event::Key { physical_key: Some(p), .. } => *p,
+        _ => Key::S,
+    };
+    if text_follows || layout_char(physical).is_some() {
+        return None;
+    }
+    let Event::Key { repeat, .. } = events.remove(pos) else { return None };
+    Some(repeat)
+}
 
 /// Kürzel, die im Editor eine andere Belegung des Terminal Hub überdecken dürfen (#394: Strg+Umschalt+D markiert im
 /// Editor alle Vorkommen, im Terminal Hub teilt es rechts).
@@ -327,5 +414,130 @@ mod tests {
         assert_eq!(DEFAULTS.iter().find(|(id, _)| *id == "close_all").map(|(_, d)| *d), Some(""));
         assert!(parse("").is_none(), "leeres Kürzel löst nie aus");
         assert!(!is_global("close_all"));
+    }
+
+    fn ks(repeat: bool, m: Modifiers) -> Event {
+        Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: true, repeat, modifiers: m }
+    }
+    const CA: Modifiers = Modifiers { ctrl: true, command: true, alt: true, shift: false, mac_cmd: false };
+    fn none(_: Key) -> Option<String> {
+        None
+    }
+
+    /// #413: Strg+Alt+S ist fest; genau diese Modifikatoren, keine Standardbelegung nutzt es.
+    #[test]
+    fn settings_shortcut_is_reserved_and_unused() {
+        assert!(is_reserved(CA, Key::S));
+        assert!(!is_reserved(CA | Modifiers::SHIFT, Key::S) && !is_reserved(Modifiers::CTRL, Key::S) && !is_reserved(CA, Key::D));
+        assert_eq!(parse(SETTINGS_FIXED).map(|(m, k)| is_reserved(m, k)), Some(true));
+        for (id, d) in DEFAULTS {
+            assert!(parse(d).is_none_or(|(m, k)| !is_reserved(m, k)), "{id} nutzt Strg+Alt+S");
+        }
+    }
+
+    /// #413: Eine gespeicherte Belegung auf Strg+Alt+S wirkt nicht (ohne Absturz); andere und Standards bleiben.
+    #[test]
+    fn saved_binding_on_reserved_key_is_ignored() {
+        assert_eq!(effective(Some("Ctrl+Alt+S"), "new"), None);
+        assert_eq!(effective(Some("strg+alt+s"), "new"), None);
+        assert_eq!(effective(Some("Ctrl+Alt+Shift+S"), "new").map(|(_, k)| k), Some(Key::S));
+        assert_eq!(effective(None, "new"), parse("Ctrl+Shift+T"));
+        assert_eq!(effective(Some("Ctrl+Alt+N"), "new"), parse("Ctrl+Alt+N"));
+        assert_eq!(effective(Some("müll"), "new"), parse("Ctrl+Shift+T"));
+    }
+
+    /// #413: Die Aufnahme in den Einstellungen lehnt Strg+Alt+S mit eigener Meldung ab.
+    #[test]
+    fn capture_refuses_reserved_key() {
+        assert_eq!(capture_verdict(CA, Key::S), Capture::Reserved);
+        assert_eq!(capture_verdict(Modifiers::NONE, Key::A), Capture::NeedsCtrlAlt);
+        assert_eq!(capture_verdict(CA, Key::T), Capture::Accept);
+        assert_eq!(capture_verdict(CA | Modifiers::SHIFT, Key::S), Capture::Accept);
+    }
+
+    /// #413: Auf deutscher/US-Belegung (AltGr+S ergibt nichts) löst Strg+Alt+S aus und das Ereignis ist weg.
+    #[test]
+    fn settings_hotkey_fires_and_swallows_the_key() {
+        let mut ev = vec![Event::PointerGone, ks(false, CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), Some(false));
+        assert!(!ev.iter().any(|e| matches!(e, Event::Key { .. })), "Terminal bekommt keine Taste");
+        let mut ev = vec![ks(true, CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), Some(true), "gehalten: nur verbrauchen");
+        assert!(ev.is_empty());
+    }
+
+    /// #413: Ergibt AltGr+S ein Zeichen (Polnisch "ś"), wird getippt: kein Auslösen, Ereignisse unberührt.
+    #[test]
+    fn settings_hotkey_yields_to_altgr_text() {
+        let mut ev = vec![ks(false, CA), Event::Text("ś".into())];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), None);
+        assert_eq!(ev.len(), 2);
+        // Linkes Strg+Alt: egui liefert keinen Text, die Belegung aber ein Zeichen.
+        let mut ev = vec![ks(false, CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, |_| Some("ś".into())), None);
+        assert_eq!(ev.len(), 1);
+        // Text einer späteren Taste im selben Bild zählt nicht.
+        let mut ev = vec![ks(false, CA), Event::Key { key: Key::A, physical_key: Some(Key::A), pressed: true, repeat: false, modifiers: Modifiers::NONE }, Event::Text("a".into())];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), Some(false));
+        assert_eq!(ev.len(), 2);
+    }
+
+    fn rel(m: Modifiers) -> Event {
+        Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: false, repeat: false, modifiers: m }
+    }
+
+    /// #413: Das Loslassen von S wird mit verschluckt, auch in einem späteren Bild und mit anderen Modifikatoren.
+    #[test]
+    fn settings_hotkey_swallows_the_release() {
+        let mut sw = false;
+        let mut ev = vec![ks(false, CA), rel(CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), Some(false));
+        assert!(ev.is_empty() && !sw, "gleiches Bild");
+        let mut ev = vec![ks(false, CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), Some(false));
+        assert!(sw);
+        let mut ev = vec![Event::PointerGone];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(sw && ev.len() == 1, "noch nicht losgelassen");
+        let mut ev = vec![rel(Modifiers::NONE)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), None);
+        assert!(ev.is_empty() && !sw, "Loslassen spaeter, ohne Modifikatoren");
+        // Ohne Ausloesen bleibt ein Loslassen unberuehrt.
+        let mut ev = vec![rel(CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert_eq!(ev.len(), 1);
+        // Loslassen kam nie an (Fokus im Einstellungsfenster): das naechste normale S behaelt Druecken und Loslassen.
+        let mut ev = vec![ks(false, CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(sw);
+        let s = Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut ev = vec![s.clone(), rel(Modifiers::NONE)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), None);
+        assert!(ev.len() == 2 && !sw, "normales S unberuehrt");
+        let mut ev = vec![ks(false, CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        let mut ev = vec![s];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(ev.len() == 1 && !sw, "Druecken allein beendet den Merker");
+    }
+
+    /// #413: Die Belegung wird für die physische Taste des Ereignisses gefragt (Dvorak: S liegt woanders).
+    #[test]
+    fn settings_hotkey_uses_physical_key() {
+        let ev = Event::Key { key: Key::S, physical_key: Some(Key::O), pressed: true, repeat: false, modifiers: CA };
+        let mut v = vec![ev];
+        assert_eq!(take_settings_hotkey(&mut v, &mut false, |k| (k == Key::O).then(|| "ø".to_string())), None);
+        let mut v = vec![ks(false, CA)];
+        assert_eq!(take_settings_hotkey(&mut v, &mut false, |k| (k == Key::S).then(|| "ś".to_string())), None);
+    }
+
+    /// #413: Andere Modifikatoren, Loslassen und andere Tasten lösen nicht aus.
+    #[test]
+    fn settings_hotkey_needs_exact_press() {
+        for m in [Modifiers::CTRL, Modifiers::ALT, CA | Modifiers::SHIFT, Modifiers::CTRL | Modifiers::SHIFT] {
+            assert_eq!(take_settings_hotkey(&mut vec![ks(false, m)], &mut false, none), None, "{m:?}");
+        }
+        let release = Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: false, repeat: false, modifiers: CA };
+        assert_eq!(take_settings_hotkey(&mut vec![release], &mut false, none), None);
     }
 }

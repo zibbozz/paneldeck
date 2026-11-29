@@ -798,7 +798,7 @@ impl App {
             (lang.t("CLAUDE.md / Claude-Dateien bearbeiten", "Edit CLAUDE.md / Claude files").into(), self.binding_text("editor"), Action::OpenEditor),
             (lang.t("Dateibaum ein/aus", "Toggle file tree").into(), self.binding_text("files"), Action::ToggleFiles),
             (lang.t("Claude-Verlauf (Konversationen fortsetzen)", "Claude history (resume conversations)").into(), String::new(), Action::OpenHistory),
-            (lang.t("Einstellungen", "Settings").into(), String::new(), Action::OpenSettings),
+            (lang.t("Einstellungen", "Settings").into(), keys::pretty(keys::SETTINGS_FIXED, lang == Lang::De), Action::OpenSettings),
             (lang.t("Aufräumen …", "Clean up …").into(), String::new(), Action::OpenCleanup),
         ]);
         // Jede Seite der Einstellungen (#395): „Einstellungen: Agenten › Zugriff“.

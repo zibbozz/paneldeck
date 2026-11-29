@@ -247,7 +247,8 @@ mod tests {
     }
 
     fn cfg(rules: Vec<Rule>) -> Config {
-        Config { rules, ..Default::default() }
+        // Der Hauptschalter ist ab 3.4.0 standardmäßig aus; diese Tests prüfen die Regeln.
+        Config { enabled: true, rules, ..Default::default() }
     }
 
     #[test]

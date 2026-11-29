@@ -37,7 +37,76 @@ pub(super) struct ChatOut {
     pub image: Option<super::chat_images_ui::ImageReq>,
     /// Antwort auf die Fragen des Modells (`ask_user`, #356): schon an den Aufruf geschickt (`ChatState::answer_ask`).
     pub ask: Option<crate::chat::ask::AskReply>,
+    /// Knopf im Hinweis zu llama.cpp (#404).
+    pub llama: Option<LlamaAct>,
 }
+
+/// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LlamaAct {
+    Restart,
+    StartCpu,
+    LoadAnyway,
+    /// Kleineren Kontext (Wert aus der Schätzung) einstellen und laden.
+    SmallerContext(u32),
+    /// Jinja für das Modell einschalten (dauerhaft) und neu starten – nach dem Fehler „try using --jinja“.
+    EnableJinja,
+}
+
+/// Hinweis zu llama.cpp oben im Chat: Laden, Fehler mit den letzten Zeilen, Speicher-Warnung – mit Knöpfen.
+fn llama_banner(ui: &mut Ui, text: &str, alarm: bool, phase: &crate::llm::llamacpp::manager::Phase, lang: Lang, out: &mut ChatOut) {
+    use crate::llm::llamacpp::manager::Phase;
+    let fill = if alarm { crate::style::ui().chat_approval_bg } else { ui.visuals().faint_bg_color };
+    egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(8)).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let (head, lines) = text.split_once("\n\n").unwrap_or((text, ""));
+        ui.horizontal_wrapped(|ui| {
+            if !alarm {
+                ui.spinner();
+            }
+            ui.label(if alarm { RichText::new(head).color(crate::style::ui().warning) } else { RichText::new(head).small().color(style::dim(ui)) });
+        });
+        if !lines.is_empty() {
+            // Der Hinweis steht fest über dem Verlauf: die letzten Zeilen der Ausgabe nur begrenzt hoch (scrollbar).
+            egui::ScrollArea::vertical().id_salt("llama_banner_lines").max_height(LLAMA_LINES_H).auto_shrink([false, true]).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(lines).small().monospace()).wrap());
+            });
+        }
+        if !alarm {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            return;
+        }
+        ui.horizontal_wrapped(|ui| match phase {
+            Phase::Crashed | Phase::Failed => {
+                if ui.button(lang.t("Neu starten", "Restart")).clicked() {
+                    out.llama = Some(LlamaAct::Restart);
+                }
+                if ui.button(lang.t("Mit CPU starten", "Start with CPU")).on_hover_text(lang.t("Einmal ohne Grafikkarte starten (die Einstellung des Modells bleibt).", "Start once without the graphics card (the model's setting stays).")).clicked() {
+                    out.llama = Some(LlamaAct::StartCpu);
+                }
+            }
+            Phase::MemoryWarning(n) => {
+                if ui.button(lang.t("Trotzdem laden", "Load anyway")).clicked() {
+                    out.llama = Some(LlamaAct::LoadAnyway);
+                }
+                if let Some(c) = n.smaller_ctx {
+                    let k = crate::llm::config::context_short(c).unwrap_or_else(|| c.to_string());
+                    let label = match lang {
+                        Lang::De => format!("Kleineren Kontext nehmen ({k})"),
+                        Lang::En => format!("Use a smaller context ({k})"),
+                    };
+                    if ui.button(label).on_hover_text(lang.t("Stellt die Kontextlänge des Modells dauerhaft auf diesen Wert und lädt es.", "Sets the model's context length to this value permanently and loads it.")).clicked() {
+                        out.llama = Some(LlamaAct::SmallerContext(c));
+                    }
+                }
+            }
+            _ => {}
+        });
+    });
+}
+
+/// Höchste Höhe der Ausgabezeilen im Hinweis zu llama.cpp (darüber scrollen sie).
+const LLAMA_LINES_H: f32 = 140.0;
 
 /// Höhe der Kopfzeile (Füllstand des Kontexts, dauerhafte Freigaben).
 const HEAD_H: f32 = 24.0;
@@ -167,6 +236,8 @@ struct RowCx<'a> {
     first_compacted: Option<usize>,
     /// Bilder des Chats (#357; für die Platzhalter an Werkzeug-Ergebnissen).
     images: &'a [crate::chat::images::ImageEntry],
+    /// llama.cpp ohne Jinja (#404): ein Fehler „try using --jinja“ bietet an, Jinja einzuschalten.
+    jinja_off: bool,
 }
 
 /// Ab so vielen Sekunden ohne Daten zeigt eine leere Antwort, wie lange schon gewartet wird (#299).
@@ -179,9 +250,22 @@ const WAIT_LOAD_HINT_SECS: u64 = 10;
 /// Text unter einer noch leeren Antwort: „Denkt nach …“ bei Denk-Ausgabe, sonst ab [`WAIT_SHOW_SECS`] die Wartezeit
 /// (das erste Token kann dauern, z. B. während Ollama das Modell lädt), ab [`WAIT_LOAD_HINT_SECS`] mit Hinweis aufs
 /// Laden, davor „…“ (#299).
+#[cfg(test)]
 pub(super) fn waiting_text(thinking: bool, waited: Option<std::time::Duration>, lang: Lang) -> String {
+    waiting_text_with(thinking, false, waited, lang)
+}
+
+/// Wie [`waiting_text`]; `loading` = llama.cpp lädt das Modell noch (#404): „Modell wird geladen … 12 s“.
+pub(super) fn waiting_text_with(thinking: bool, loading: bool, waited: Option<std::time::Duration>, lang: Lang) -> String {
     if thinking {
         return lang.t("Denkt nach …", "Thinking …").to_string();
+    }
+    if loading {
+        let s = waited.map(|d| d.as_secs()).unwrap_or(0);
+        return match lang {
+            Lang::De => format!("Modell wird geladen … {s} s"),
+            Lang::En => format!("Model is loading … {s} s"),
+        };
     }
     match waited.map(|d| d.as_secs()) {
         Some(s) if s >= WAIT_LOAD_HINT_SECS => match lang {
@@ -203,7 +287,7 @@ fn pending_has(calls: &[crate::chat::session::PendingCall], id: &str) -> bool {
 
 fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: Lang, out: &mut ChatOut) {
     let streaming = chat.busy();
-    let waiting = waiting_text(chat.thinking, chat.turn_started.filter(|_| chat.streaming()).map(|t| t.elapsed()), lang);
+    let waiting = waiting_text_with(chat.thinking, chat.model_loading, chat.turn_started.filter(|_| chat.streaming()).map(|t| t.elapsed()), lang);
     let still_empty = chat.messages().last().is_some_and(|m| m.role == Role::Assistant && m.content.is_empty() && m.tool_calls.is_empty());
     if chat.streaming() && !chat.thinking && still_empty {
         // Wartezeit sekündlich nachführen (auch ohne neue Daten) – nur solange die Antwort noch leer ist.
@@ -227,7 +311,8 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
     }
     let show_id = Id::new(("chat_show_original", session));
     let show_original = ui.data(|d| d.get_temp::<bool>(show_id)).unwrap_or(false);
-    let ChatState { file, ui: cache, warning, follow, notice, usage, compact, ask, .. } = chat;
+    let jinja_off = chat.llama_jinja_off;
+    let ChatState { file, ui: cache, warning, follow, notice, usage, compact, ask, llama_banner: llama, .. } = chat;
     let msgs = &file.messages;
     let n = msgs.len();
     // Zwischenspeicher nur für Geändertes erneuern (nicht jedes Bild den ganzen Verlauf).
@@ -272,20 +357,30 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
         show_id,
         first_compacted: msgs.iter().position(|m| m.compacted),
         images: &file.images,
+        jinja_off,
     };
     // Am Ende kleben, solange der Nutzer nicht hochscrollt; nach dem Öffnen und nach dem Senden einmal ganz nach unten.
     let jump = std::mem::take(follow);
+    // Hinweis des Chats und Hinweis zu llama.cpp (Laden, Absturz mit „Neu starten“, Speicher-Warnung; #404) stehen fest
+    // über dem Verlauf – im Verlauf wären sie in längeren Chats weggescrollt (er klebt am Ende).
+    if notice.is_some() || llama.is_some() {
+        ui.add_space(S2);
+    }
+    if let Some(n) = notice.as_deref() {
+        egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(6)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(n).small().color(style::dim(ui)));
+        });
+        ui.add_space(S1);
+    }
+    if let Some((text, alarm, phase)) = llama.as_ref() {
+        llama_banner(ui, text, *alarm, phase, lang, out);
+        ui.add_space(S1);
+    }
     let area = egui::ScrollArea::vertical().id_salt(("chat_scroll", session)).stick_to_bottom(true).auto_shrink([false, false]);
     area.show_viewport(ui, |ui, viewport| {
         let content_top = ui.max_rect().min.y;
         ui.add_space(S2);
-        if let Some(n) = notice.as_deref() {
-            egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(6)).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new(n).small().color(style::dim(ui)));
-            });
-            ui.add_space(S1);
-        }
         if let Some(w) = warning.clone() {
             egui::Frame::new().fill(crate::style::ui().chat_approval_bg).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(8)).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -407,7 +502,7 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
                 ui.label(RichText::new(format!("⚠ {n}")).small().color(crate::style::ui().warning));
             }
             if let (true, Some(e)) = (is_last && rc.has_error, &m.error) {
-                error_box(ui, e, lang, out);
+                error_box(ui, e, rc.jinja_off && crate::llm::llamacpp::error_needs_jinja(e), lang, out);
             } else if let Some(e) = &m.error {
                 ui.label(RichText::new(format!("{}: {e}", lang.t("Fehler", "Error"))).small().color(error_col()));
             } else if is_last && rc.can_regen {
@@ -1069,7 +1164,9 @@ fn code(ui: &mut Ui, text: &str) {
     });
 }
 
-fn error_box(ui: &mut Ui, e: &str, lang: Lang, out: &mut ChatOut) {
+/// Fehler der letzten Antwort mit „Wiederholen“. `jinja`: llama.cpp ohne Jinja und der Server verlangt Jinja (#404) –
+/// dann erklärt ein Hinweis das und bietet „Jinja einschalten und neu starten“ an.
+fn error_box(ui: &mut Ui, e: &str, jinja: bool, lang: Lang, out: &mut ChatOut) {
     egui::Frame::new().fill(error_col().gamma_multiply(0.15)).stroke(Stroke::new(1.0_f32, error_col().gamma_multiply(0.6))).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
@@ -1078,7 +1175,21 @@ fn error_box(ui: &mut Ui, e: &str, lang: Lang, out: &mut ChatOut) {
                 out.regenerate = true;
             }
         });
+        if jinja {
+            ui.label(RichText::new(jinja_hint(lang)).small());
+            if ui.button(lang.t("Jinja einschalten und neu starten", "Turn on Jinja and restart")).on_hover_text(lang.t("Schaltet Jinja für dieses Modell dauerhaft ein (Einstellungen → Modelle → Server & Modelle) und startet den Server neu, sobald das Modell nicht mehr antwortet.", "Turns Jinja on for this model permanently (Settings → Models → Servers & models) and restarts the server as soon as the model is not answering.")).clicked() {
+                out.llama = Some(LlamaAct::EnableJinja);
+            }
+        }
     });
+}
+
+/// Erklärung unter dem Fehler „try using --jinja“ (#404).
+fn jinja_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Die Chat-Vorlage dieses Modells braucht Jinja. Jinja ist für dieses Modell aus (Standard). Mit Jinja kann das Modell auch Werkzeuge nutzen – mit der Stufe, die du ihm erlaubst. Danach „Wiederholen“.",
+        "This model's chat template needs Jinja. Jinja is off for this model (the default). With Jinja the model can also use tools – at the level you allow it. Then press “Retry”.",
+    )
 }
 
 /// Läuft gerade eine IME-Eingabe (Vorschautext)? Dann gehört Enter der IME (Übernehmen), nicht dem Senden.
@@ -1264,9 +1375,62 @@ mod tests {
                 o.edit |= r.edit;
                 o.compact |= r.compact;
                 o.image = o.image.or(r.image);
+                o.llama = o.llama.or(r.llama);
             }
             o
         }
+    }
+
+    /// Klicktest 3.4.0: Der Hinweis zu llama.cpp (Absturz mit „Neu starten“) stand oben im Verlauf und war in längeren
+    /// Chats weggescrollt. Jetzt steht er fest darüber: auch am Ende eines langen Chats sichtbar und klickbar.
+    #[test]
+    fn the_llama_banner_stays_visible_in_a_long_chat() {
+        use crate::llm::llamacpp::manager::Phase;
+        let mut file = ChatFile::default();
+        for i in 0..80 {
+            file.messages.push(ChatMsg::new(if i % 2 == 0 { Role::User } else { Role::Assistant }, format!("message {i}\n\nwith a second paragraph")));
+        }
+        let mut c = ChatState::new(file, None);
+        c.llama_banner = Some(("llama.cpp crashed (exit code 0xC0000005 (-1073741819)).\n\nlast line".into(), true, Phase::Crashed));
+        let mut h = H::new();
+        for _ in 0..4 {
+            h.frame(&mut c, Lang::En, false, vec![]);
+        }
+        assert!(h.texts.iter().any(|t| t == "message 79"), "der Verlauf steht am Ende");
+        let pos = h.pos_of("Restart").expect("Knopf „Restart“ gezeichnet");
+        assert!(pos.y < 200.0, "über dem Verlauf, nicht weggescrollt: {pos:?}");
+        assert_eq!(h.click(&mut c, Lang::En, pos).llama, Some(LlamaAct::Restart));
+    }
+
+    /// Klicktest 3.4.0 (Gemma 4 ohne Jinja): Der Fehler „try using --jinja“ erklärt das und bietet „Jinja einschalten
+    /// und neu starten“ an – nur bei llama.cpp ohne Jinja.
+    #[test]
+    fn a_jinja_error_offers_to_turn_on_jinja() {
+        let err = "The server reported an error (HTTP 500): this custom template is not supported, try using --jinja";
+        let mk = |jinja_off: bool| {
+            let mut a = ChatMsg::new(Role::Assistant, "");
+            a.error = Some(err.into());
+            let mut c = ChatState::new(ChatFile { messages: vec![ChatMsg::new(Role::User, "hi"), a], ..ChatFile::default() }, None);
+            c.llama_jinja_off = jinja_off;
+            c
+        };
+        for lang in [Lang::En, Lang::De] {
+            let mut c = mk(true);
+            let mut h = H::new();
+            h.frame(&mut c, lang, false, vec![]);
+            h.frame(&mut c, lang, false, vec![]);
+            let label = lang.t("Jinja einschalten und neu starten", "Turn on Jinja and restart");
+            assert!(h.texts.iter().any(|t| t == jinja_hint(lang)), "{:?}", h.texts);
+            let pos = h.pos_of(label).expect("Knopf gezeichnet");
+            assert_eq!(h.click(&mut c, lang, pos).llama, Some(LlamaAct::EnableJinja));
+            assert!(h.pos_of(lang.t("Wiederholen", "Retry")).is_some());
+        }
+        let mut c = mk(false);
+        let mut h = H::new();
+        h.frame(&mut c, Lang::En, false, vec![]);
+        h.frame(&mut c, Lang::En, false, vec![]);
+        assert!(h.pos_of("Turn on Jinja and restart").is_none(), "Jinja schon an bzw. kein llama.cpp: kein Knopf");
+        assert!(h.pos_of("Retry").is_some());
     }
 
     fn key(k: Key, m: Modifiers) -> Event {

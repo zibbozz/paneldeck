@@ -17,6 +17,7 @@
 //! lesbar, mit „Entfernen“). Fehlende Felder haben Standardwerte; ein Modell-Eintrag ist je Feld tolerant (siehe
 //! [`LlmModel`]).
 
+use super::llamacpp::opts::{LlamaOpts, LlamaServerCfg};
 use super::prompt_parts::PromptOverride;
 use super::{Endpoint, ModelInfo, ServerKind};
 use crate::mcp::McpLevel;
@@ -90,11 +91,14 @@ pub struct LlmServer {
     /// Ergebnis der letzten Verbindung („Verbinden“).
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_vec")]
     pub last_models: Vec<ModelInfo>,
+    /// Nur `kind: "llamacpp"` (#404, seit 3.4.0): eigener Programmpfad, Modellordner, Grenzen. Optional, tolerant.
+    #[serde(skip_serializing_if = "LlamaServerCfg::is_default")]
+    pub llamacpp: LlamaServerCfg,
 }
 
 impl Default for LlmServer {
     fn default() -> Self {
-        LlmServer { id: String::new(), name: String::new(), kind: ServerKind::Ollama, url: String::new(), api_key: String::new(), receive_timeout_secs: None, models: Vec::new(), last_models: Vec::new() }
+        LlmServer { id: String::new(), name: String::new(), kind: ServerKind::Ollama, url: String::new(), api_key: String::new(), receive_timeout_secs: None, models: Vec::new(), last_models: Vec::new(), llamacpp: LlamaServerCfg::default() }
     }
 }
 
@@ -142,6 +146,10 @@ pub struct LlmModel {
     /// `Some(false)` auch dann, wenn der Server ein Bild abgelehnt hat (Paneldeck merkt sich das hier).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// Nur bei `kind: "llamacpp"` (#404, seit 3.4.0): GGUF-Datei und die festen Felder für `llama-server`
+    /// (`llm::llamacpp::opts::LlamaOpts`, je Feld tolerant).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub llamacpp: Option<LlamaOpts>,
 }
 
 impl Default for LlmModel {
@@ -160,6 +168,7 @@ impl Default for LlmModel {
             prompt_parts: PromptOverride::default(),
             prompt_family: None,
             vision: None,
+            llamacpp: None,
         }
     }
 }
@@ -191,6 +200,7 @@ impl<'de> Deserialize<'de> for LlmModel {
             prompt_parts: get(o, "prompt_parts", PromptOverride::default()),
             prompt_family: get(o, "prompt_family", None),
             vision: get(o, "vision", None),
+            llamacpp: o.get("llamacpp").filter(|v| v.is_object()).and_then(|v| serde_json::from_value(v.clone()).ok()),
             name: def.name,
         })
     }
@@ -211,6 +221,9 @@ impl LlmModel {
         self.disabled_tools.retain(|t| !t.trim().is_empty() && seen.insert(t.clone()));
         let mut seen = std::collections::HashSet::new();
         self.enabled_tools.retain(|t| !t.trim().is_empty() && seen.insert(t.clone()));
+        if let Some(o) = self.llamacpp.as_mut() {
+            o.sanitize();
+        }
     }
 }
 
@@ -325,6 +338,7 @@ pub fn sanitize(servers: &mut Vec<LlmServer>) {
         let mut names = std::collections::HashSet::new();
         s.last_models.retain(|m| !m.name.trim().is_empty() && names.insert(m.name.clone()));
         s.last_models.truncate(MAX_LAST_MODELS);
+        s.llamacpp.sanitize();
     }
 }
 
@@ -370,7 +384,17 @@ impl LlmServer {
 
     /// Kann das Modell Werkzeuge aufrufen? Eigene Angabe vor Erkanntem; `None` = unbekannt.
     pub fn tools_supported(&self, name: &str) -> Option<bool> {
-        self.model_cfg(name).tools.or_else(|| self.info(name).and_then(|i| i.tools))
+        let cfg = self.model_cfg(name);
+        // llama.cpp ohne Jinja (#404, Standard): keine Werkzeugaufrufe – das Modell kann Paneldeck dann nicht steuern.
+        if self.kind == ServerKind::LlamaCpp && !cfg.llamacpp.as_ref().is_some_and(|o| o.jinja) {
+            return Some(false);
+        }
+        cfg.tools.or_else(|| self.info(name).and_then(|i| i.tools))
+    }
+
+    /// llama.cpp: ist Jinja für das Modell aus (dann gibt es keine Werkzeuge)?
+    pub fn llama_without_jinja(&self, name: &str) -> bool {
+        self.kind == ServerKind::LlamaCpp && !self.model_cfg(name).llamacpp.as_ref().is_some_and(|o| o.jinja)
     }
 
     /// Kann das Modell Bilder lesen (#357)? Eigene Angabe (oder gemerkte Ablehnung) vor Erkanntem; `None` = unbekannt.
@@ -388,6 +412,11 @@ impl LlmServer {
     /// mehr als nötig kostet viel Speicher), bei OpenAI-kompatiblen Servern die erkannte Länge bzw. `DEFAULT_CONTEXT`.
     /// `prompt_tokens` = geschätzte Tokens von Systemprompt und Werkzeug-Beschreibungen (`None` = unbekannt: 8192).
     pub fn request_context(&self, name: &str, prompt_tokens: Option<usize>) -> u32 {
+        if self.kind == ServerKind::LlamaCpp {
+            let detected = self.info(name).and_then(|i| i.context_length).filter(|c| *c > 0).map(u64::from);
+            let par = self.model_cfg(name).llamacpp.and_then(|o| o.parallel).unwrap_or(1).max(1);
+            return (super::llamacpp::opts::start_ctx(self.user_context(name), detected) / par).max(MIN_CONTEXT);
+        }
         if let Some(c) = self.user_context(name) {
             return c;
         }
@@ -395,6 +424,9 @@ impl LlmServer {
         match self.kind {
             ServerKind::Ollama => auto_context(prompt_tokens.unwrap_or(0), detected),
             ServerKind::OpenAi => detected.unwrap_or(DEFAULT_CONTEXT),
+            // oben: Paneldeck startet den Server mit `-c` (Standard 32K, höchstens die Länge des Modells); mehrere
+            // Plätze (`-np`) teilen sich den Kontext.
+            ServerKind::LlamaCpp => DEFAULT_CONTEXT,
         }
     }
 

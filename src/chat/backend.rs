@@ -44,6 +44,9 @@ pub enum TurnEvent {
     /// Der Server hat ein Bild der Anfrage abgelehnt (#357; kommt direkt vor `Error`): Das Modell kann vermutlich keine
     /// Bilder lesen – die App merkt sich das am Modell und wiederholt die Antwort ohne Bilder.
     VisionRejected,
+    /// llama.cpp (#404): Paneldeck lädt das Modell gerade (`true`) bzw. es ist bereit (`false`) – die Oberfläche zeigt
+    /// „Modell wird geladen …“ statt der Wartezeit auf die Antwort.
+    Loading(bool),
     /// Antwort fertig.
     Done,
     /// Abbruch mit Fehlermeldung (für den Nutzer, ein Satz).

@@ -446,6 +446,8 @@ impl App {
     /// (`os_window` = false, `area` = Fläche des Fensters) gilt Esc nur, wenn die Suche die Tastatur hat oder der Zeiger
     /// über dem Fenster steht – sonst gehört die Taste dem, was der Nutzer gerade bedient.
     fn settings_keys(&mut self, ctx: &egui::Context, filter: Option<&BTreeSet<Page>>, os_window: bool, area: Rect) {
+        // Strg+Alt+S auch im Einstellungsfenster selbst (#413): nur das Fenster nach vorn holen.
+        self.settings_hotkey(ctx);
         // Kürzel-Aufnahme und Rückfragen haben die Tastatur.
         if self.capture_key.is_some() || self.settings_nav.ask.is_some() || self.remember_off_ask.is_some() || (self.settings_owns_dialogs() && self.confirm_restore.is_some()) {
             return;
@@ -1018,11 +1020,15 @@ impl App {
             let dup = !cur.is_empty() && current.iter().any(|(other, c)| other != id && c == cur && !allowed(id, other));
             // Alte Belegung ohne Strg/Alt (vor #256 aufnehmbar): wirkt nicht mehr, darum der Hinweis.
             let plain = keys::parse(cur).is_some_and(|(m, k)| !keys::usable(m, k));
+            // Gespeicherte Belegung auf dem festen Strg+Alt+S (#413): wirkt nicht.
+            let reserved = keys::parse(cur).is_some_and(|(m, k)| keys::is_reserved(m, k));
             // Von Hand eingetragenes Zeichen ohne Umschalt (z. B. `Ctrl+?`): löste bis 2.3.1 auch mit Umschalt
             // aus, seit #254 nur noch genau so.
             let shift = keys::parse(cur).is_some_and(|(m, k)| keys::may_need_shift(m, k));
             let capturing = self.capture_key.as_deref() == Some(*id);
-            let warn = if dup {
+            let warn = if reserved {
+                lang.t("Strg+Alt+S ist fest für die Einstellungen – wirkt nicht", "Ctrl+Alt+S is built in for Settings – inactive")
+            } else if dup {
                 lang.t("Doppelt belegt!", "Duplicate!")
             } else if plain {
                 lang.t("Ohne Strg/Alt – wirkt nicht", "No Ctrl/Alt – inactive")
@@ -1049,9 +1055,17 @@ impl App {
                 }
             });
         }
-        note(ui, cx, lang.t("Fest: Strg+Umschalt+1…9 Projekt · Alt+1…9 Sitzung · Strg+Alt+Pfeile Bereich", "Fixed: Ctrl+Shift+1…9 project · Alt+1…9 session · Ctrl+Alt+arrows pane"));
+        note(
+            ui,
+            cx,
+            lang.t(
+                "Fest: Strg+Alt+S Einstellungen · Strg+Umschalt+1…9 Projekt · Alt+1…9 Sitzung · Strg+Alt+Pfeile Bereich",
+                "Fixed: Ctrl+Alt+S settings · Ctrl+Shift+1…9 project · Alt+1…9 session · Ctrl+Alt+arrows pane",
+            ),
+        );
         // Aufnahme
         let reject_id = egui::Id::new("key_capture_rejected");
+        let reserved_id = egui::Id::new("key_capture_reserved");
         if let Some(id) = self.capture_key.clone() {
             // Tasten und Text der Aufnahme verbrauchen: sonst schlösse das Esc weiter unten im selben Bild die
             // Einstellungen (statt nur die Aufnahme abzubrechen), und nichts landet woanders (#256).
@@ -1064,24 +1078,34 @@ impl App {
                 if let Event::Key { key, pressed: true, modifiers, .. } = e {
                     if key == Key::Escape {
                         self.capture_key = None;
-                    } else if keys::usable(modifiers, key) {
+                    } else if keys::capture_verdict(modifiers, key) == keys::Capture::Accept {
                         self.settings.keys.insert(id.clone(), keys::format(modifiers, key));
                         self.capture_key = None;
                     } else {
-                        // Ohne Strg/Alt: nicht übernehmen, weiter aufnehmen und erklären.
-                        ctx.data_mut(|d| d.insert_temp(reject_id, keys::pretty(&keys::format(modifiers, key), de)));
+                        // Ohne Strg/Alt oder das feste Strg+Alt+S (#413): nicht übernehmen, weiter aufnehmen und erklären.
+                        let is_reserved = keys::is_reserved(modifiers, key);
+                        ctx.data_mut(|d| {
+                            d.insert_temp(reject_id, keys::pretty(&keys::format(modifiers, key), de));
+                            d.insert_temp(reserved_id, is_reserved);
+                        });
                     }
                 }
             }
             if let Some(k) = ctx.data(|d| d.get_temp::<String>(reject_id)).filter(|_| self.capture_key.is_some()) {
-                ui.label(RichText::new(match lang {
-                    Lang::De => format!("„{k}“ geht nicht ohne Strg oder Alt – es finge jede solche Eingabe in den Terminals ab (F-Tasten gehen auch allein)."),
-                    Lang::En => format!("“{k}” needs Ctrl or Alt – on its own it would catch every such keystroke in the terminals (F keys also work alone)."),
+                let reserved = ctx.data(|d| d.get_temp::<bool>(reserved_id)).unwrap_or(false);
+                ui.label(RichText::new(match (lang, reserved) {
+                    (Lang::De, true) => format!("„{k}“ ist fest eingebaut und öffnet die Einstellungen – wähle eine andere Kombination."),
+                    (Lang::En, true) => format!("“{k}” is built in and opens the settings – pick another combination."),
+                    (Lang::De, _) => format!("„{k}“ geht nicht ohne Strg oder Alt – es finge jede solche Eingabe in den Terminals ab (F-Tasten gehen auch allein)."),
+                    (Lang::En, _) => format!("“{k}” needs Ctrl or Alt – on its own it would catch every such keystroke in the terminals (F keys also work alone)."),
                 }).small().color(Color32::LIGHT_RED));
             }
         }
         if self.capture_key.is_none() {
-            ctx.data_mut(|d| d.remove::<String>(reject_id));
+            ctx.data_mut(|d| {
+                d.remove::<String>(reject_id);
+                d.remove::<bool>(reserved_id);
+            });
         }
     }
 
