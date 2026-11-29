@@ -232,4 +232,4 @@ Agenten (Claude Code und andere über die [Agenten-Schnittstelle](agent-interfac
 - Diese Regeln gelten für den Textmodus und den späteren Hex-Modus gleichermaßen.
 
 ## Noch nicht
-Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) und KI-Vervollständigung kommen mit 3.3.0, das Sprachpaket mit 3.4.0, Ausführen von Dateien und Projekten mit 3.5.0, ein Hex-Modus mit 3.6.0.
+Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) und KI-Vervollständigung gibt es seit 3.3.0; das Sprachpaket kommt mit 3.5.0, Ausführen von Dateien und Projekten mit 3.7.0, ein Hex-Modus mit 3.8.0.
