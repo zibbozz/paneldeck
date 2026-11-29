@@ -11,11 +11,13 @@
 //! 3.5.0 (#397), erst die Protokoll-Schicht: Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/Implementierung,
 //! Verweise, Umbenennen, Code-Aktionen, Formatieren über den Server, Gliederung. Oberfläche: Navigation, Hover,
 //! Signaturhilfe, Umbenennen, Quick-Fixes, Formatieren (`app::editor_ui::smart_nav`/`smart_info`/`smart_edit`).
-//! Weiterhin nicht: KI-Vervollständigung, MCP `get_diagnostics`/`fix_all`, Befehle des Servers ausführen.
+//! MCP `get_diagnostics`/`fix_all` und `format_file` über den Server: [`fixall`] (Auswahl), Ausführung in
+//! `app::editor_ui::smart_agent`. Weiterhin nicht: Befehle des Servers ausführen.
 
 pub mod client;
 pub mod edit;
 pub mod features;
+pub mod fixall;
 pub mod formatting;
 pub mod langpack;
 pub mod langtools;
