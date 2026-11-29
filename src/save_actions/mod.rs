@@ -441,7 +441,8 @@ impl Rule {
 /// Inhalt von `save-actions.json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    /// Hauptschalter (Standard an – ohne Regeln passiert ohnehin nichts).
+    /// Hauptschalter. Standard aus (ab 3.4.0): ohne `save-actions.json` und als Ersatz für eine unlesbare Datei. Eine
+    /// vorhandene Datei ohne diesen Schlüssel (vor 3.4.0 geschrieben) gilt als an – siehe [`parse`].
     pub enabled: bool,
     /// Parallele Läufe (Speichern aller Dateien), 1–8.
     pub parallel: u8,
@@ -452,7 +453,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, parallel: PARALLEL_DEFAULT, rules: Vec::new(), extra: Map::new() }
+        Config { enabled: false, parallel: PARALLEL_DEFAULT, rules: Vec::new(), extra: Map::new() }
     }
 }
 
@@ -499,6 +500,8 @@ pub fn parse(text: &str) -> Parsed {
     let known = ["version", "enabled", "parallel", "rules"];
     let extra: Map<String, Value> = o.iter().filter(|(k, _)| !known.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     let mut bad = false;
+    // Fehlt der Schlüssel in einer vorhandenen Datei, bleibt es beim alten Verhalten (an): Regeln, die jemand vor 3.4.0
+    // angelegt hat, hören nicht still auf zu laufen. Der Standard „aus“ gilt nur ohne Datei (`Config::default`).
     let enabled = match o.get("enabled") {
         None => true,
         Some(Value::Bool(b)) => *b,
@@ -729,6 +732,7 @@ mod tests {
         let dir = crate::editor::test_dir("sa-load");
         let (cfg, meta, note) = load(&dir);
         assert_eq!(cfg, Config::default());
+        assert!(!cfg.enabled, "ohne Datei: Hauptschalter aus (ab 3.4.0)");
         assert!(meta.locked.is_none() && note.is_none());
         // BOM, fehlende Felder, ein kaputter Eintrag, doppelte Kennungen.
         let text = "\u{feff}{\"rules\":[{\"id\":1,\"path\":\"x\"},{\"id\":\"bad\"},{\"id\":1,\"scope\":\"file\",\"path\":\"y\",\"timeout_secs\":99999}]}";
@@ -737,7 +741,9 @@ mod tests {
         assert_eq!(cfg.rules.len(), 2);
         assert_eq!(cfg.rules[1].id, 2);
         assert_eq!(cfg.rules[1].timeout_secs, TIMEOUT_MAX);
-        assert!(cfg.enabled && cfg.parallel == PARALLEL_DEFAULT);
+        assert!(cfg.enabled && cfg.parallel == PARALLEL_DEFAULT, "vorhandene Datei ohne „enabled“ (vor 3.4.0): an wie bisher");
+        assert!(!parse("{\"enabled\":false,\"rules\":[]}").config.enabled && parse("{\"enabled\":true}").config.enabled);
+        assert!(!parse("not json").config.enabled, "unlesbar: Standard aus");
         assert!(meta.locked.is_none());
         assert!(note.is_some(), "Sicherung gemeldet");
         // Neuere Version: nie überschreiben.
@@ -768,7 +774,7 @@ mod tests {
         let r = Rule::format_for(1, &json);
         assert_eq!((r.scope, r.patterns.clone(), r.path.clone()), (Scope::Pattern, vec!["*.json".to_string()], dir.to_string_lossy().to_string()));
         assert!(!r.on_autosave && !r.on_agent_save, "nie von allein");
-        let cfg = Config { rules: vec![r], ..Default::default() };
+        let cfg = Config { enabled: true, rules: vec![r], ..Default::default() };
         let sw = Switches::default();
         let builtins = |file: &Path, origin| plan(&cfg, file, origin, sw).builtins.iter().map(|(b, ..)| b.clone()).collect::<Vec<_>>();
         assert_eq!(builtins(&json, SaveOrigin::User), vec![Builtin::Format]);
