@@ -9,7 +9,13 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ## [3.4.0] - WIP
 
+### Added
+
+- macOS: a click on the **Dock icon brings the window back** when it is minimized or hidden in the menu bar, and the app menu has **Settings … ⌘,**; its items are named after Paneldeck and follow the language of the interface (#415).
+
 ### Changed
+
+- macOS: **⌘Q**, *Paneldeck → Quit Paneldeck* and *Quit* in the Dock no longer end Paneldeck at once – they quit like *Quit* of the menu bar icon, through the same questions as closing (running programs, processes of the process list, actions on save). A logout or shutdown waits for that question too (#415).
 
 - macOS: **shortcuts use Cmd instead of Ctrl**, as in every Mac app – ⇧⌘T new session, ⇧⌘P command palette, ⌘S/⌘Z/⌘F in the editor, ⌘↩ sends, ⌘-click opens links and tabs in a new window – and menus, tooltips and *Settings → Shortcuts* show them with Mac symbols (`⇧⌘T`). Ctrl stays Ctrl where it is the same key on a Mac (Ctrl+Tab, Ctrl+Space, Ctrl+C in the terminal). Keys that macOS owns get other defaults there: the prompt queue is ⇧⌘U (⇧⌘Q logs out), projects switch with ⌘1…9 (⇧⌘3/4/5 take screenshots), panes with ⌥⌘+arrows, Replace in the editor is ⌥⌘F (⌘H hides the app). Shortcuts you changed yourself are kept (#415).
 - macOS: in the terminal **Cmd never reaches the program** – ⌘C copies the selection (without one it does nothing; Ctrl+C is the interrupt), ⌘V pastes – and **Option types characters** (Option+L = `@` on German keyboards) instead of sending Esc + letter (#415).

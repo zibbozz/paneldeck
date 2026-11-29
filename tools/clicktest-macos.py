@@ -10,6 +10,9 @@ Needs: macOS, and the app that runs this script (Terminal, iTerm2, …) allowed 
 a fake HOME and a fake `claude` in PATH (never the real ~/.claude); one instance at a time (lock /tmp/paneldeck-ui-lock);
 it is ended afterwards. The clipboard is saved and restored (text only).
 
+Also checked (CLAUDE.md "macOS-Regeln" 3): app menu titles, ⌘, opens the settings, a Dock click restores the minimized
+window, ⌘Q asks while a program runs and quits otherwise.
+
 Checked (Cmd instead of Ctrl, CLAUDE.md "macOS-Regeln" 1): ⇧⌘T new session, typing with Option characters (`@`, `|`, `~`
 on German keyboards), ⌘C without selection does not interrupt, Ctrl+C interrupts, ⌘V pastes, other Cmd keys never reach
 the shell, Ctrl+Tab next session, editor ⌘N/⌥⌫/⌘Z/⌘←, ⌥⇧3/⌥⇧1 tab switch. Screenshots (look at them): command palette
@@ -314,7 +317,48 @@ try:
     time.sleep(1.2)
     b.shot("30-settings-shortcuts")
     key("escape")
+
+    print("== App menu, Dock, Cmd+Q")
+    proc = '(first process whose unix id is %d)' % hub.pid
+    ok, names = osa('tell application "System Events" to tell %s to get name of every menu item of menu 1 of menu bar item 2 of menu bar 1' % proc)
+    check("app menu has Paneldeck titles and Settings …", ok and all(n in names for n in ("About Paneldeck", "Settings …", "Hide Paneldeck", "Quit Paneldeck")), names)
+    shot_allowed = lambda: "forbidden" not in json.dumps(b.call("screenshot"))[:400]
+    before = shot_allowed()
+    keystroke(",", "cmd")
+    time.sleep(1.0)
+    opened = not shot_allowed()
+    key("escape")
+    time.sleep(0.6)
+    check("⌘, opens the settings", before and opened, (before, opened))
+    osa('tell application "System Events" to tell %s to set value of attribute "AXMinimized" of window 1 to true' % proc)
+    time.sleep(1.2)
+    _, mini = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of window 1' % proc)
+    ok, out = osa('tell application "System Events" to tell process "Dock" to click UI element "paneldeck" of list 1')
+    time.sleep(1.5)
+    _, after = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of window 1' % proc)
+    check("a click on the Dock icon brings the minimized window back", mini == "true" and after == "false", (mini, out, after))
+
+    # Cmd+Q with a running program asks first (the hub keeps running), Esc cancels.
+    type_text("sleep 300")
+    key("return")
+    time.sleep(1.0)
+    keystroke("q", "cmd")
+    time.sleep(2.0)
+    check("⌘Q with a running program asks instead of quitting", hub.poll() is None)
+    key("escape")
+    time.sleep(1.0)
+    check("Esc in the question keeps Paneldeck running", hub.poll() is None)
+    front()
+    keystroke("c", "ctrl")
+    time.sleep(1.0)
     b.close()
+    # Without running programs Cmd+Q quits (through the same path as Quit in the menu bar icon).
+    keystroke("q", "cmd")
+    try:
+        hub.wait(8)
+    except subprocess.TimeoutExpired:
+        pass
+    check("⌘Q without running programs quits", hub.poll() is not None)
 finally:
     if hub and hub.poll() is None:
         hub.kill()

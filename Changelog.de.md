@@ -9,7 +9,13 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ## [3.4.0] - WIP
 
+### Added
+
+- macOS: Ein Klick auf das **Dock-Symbol holt das Fenster zurück**, wenn es minimiert oder in der Menüleiste versteckt ist, und das App-Menü hat **Einstellungen … ⌘,**; seine Einträge tragen den Namen Paneldeck und folgen der Sprache der Oberfläche (#415).
+
 ### Changed
+
+- macOS: **⌘Q**, *Paneldeck → Paneldeck beenden* und *Beenden* im Dock beenden Paneldeck nicht mehr sofort – sie beenden wie *Beenden* am Menüleisten-Symbol, mit denselben Rückfragen wie beim Schließen (laufende Programme, Prozesse der Prozessliste, Aktionen beim Speichern). Auch ein Abmelden oder Ausschalten wartet auf diese Rückfrage (#415).
 
 - macOS: **Kürzel nutzen Cmd statt Strg** wie jede Mac-App – ⇧⌘T neue Sitzung, ⇧⌘P Befehls-Palette, ⌘S/⌘Z/⌘F im Editor, ⌘↩ sendet, ⌘-Klick öffnet Links und Reiter in einem neuen Fenster –, und Menüs, Tooltips und *Einstellungen → Tastenkürzel* zeigen sie mit Mac-Symbolen (`⇧⌘T`). Ctrl bleibt Ctrl, wo es auf dem Mac dieselbe Taste ist (Ctrl+Tab, Ctrl+Leertaste, Ctrl+C im Terminal). Tasten, die macOS belegt, haben dort andere Standards: Die Warteschlange ist ⇧⌘U (⇧⌘Q meldet ab), Projekte wechseln mit ⌘1…9 (⇧⌘3/4/5 sind Bildschirmfotos), Bereiche mit ⌥⌘+Pfeilen, Ersetzen im Editor ist ⌥⌘F (⌘H blendet die App aus). Selbst geänderte Kürzel bleiben (#415).
 - macOS: Im Terminal **kommt Cmd nie beim Programm an** – ⌘C kopiert die Auswahl (ohne Auswahl passiert nichts; Ctrl+C bricht ab), ⌘V fügt ein –, und **Option tippt Zeichen** (Option+L = `@` auf deutschen Tastaturen), statt Esc + Buchstabe zu senden (#415).

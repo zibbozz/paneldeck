@@ -978,6 +978,8 @@ pub struct App {
     mcp: mcp::McpState,
     tray_rx: std::sync::mpsc::Receiver<TrayCmd>,
     quitting: bool,
+    /// Language the macOS app menu was last titled in (`handle_app_requests`; `None` = not yet).
+    app_menu_de: Option<bool>,
     /// Beenden trotz Hintergrundprozessen bestätigt (#168, `closing::App::quit_guard`): nicht noch einmal fragen.
     quit_ok: bool,
     /// Prozessliste (#243): Einträge, Laufzeit, Ausgabeansicht, Dialoge.
@@ -1363,6 +1365,7 @@ impl App {
             mcp: mcp::McpState::default(),
             tray_rx: std::sync::mpsc::channel().1,
             quitting: false,
+            app_menu_de: None,
             quit_ok: false,
             procs: procs_state,
             save_actions: save_actions_state,
@@ -4784,6 +4787,7 @@ impl eframe::App for App {
         // Paletten für alle Farbauswahlen und die automatische Vergabe (auch Todo-Tags, Expertenmodus, Diagramme).
         crate::palette::publish(&self.settings.palette);
         self.handle_tray(ctx);
+        self.handle_app_requests(ctx);
         self.quit_guard(ctx);
 
         self.poll_hooks(ctx);
