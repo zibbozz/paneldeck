@@ -128,6 +128,36 @@ pub(super) enum Cmd {
     /// Marke in dieser Zeile im Vergleich öffnen.
     MarkToDiff(u64, usize),
     ClosePopup,
+    // ---- Navigation im Smart-Modus (#397)
+    /// Gehe zu Definition in der Gruppe (`true` = Vorschau im Text).
+    Goto(u64, bool),
+    /// Alle Verweise in der Liste unten.
+    References(u64),
+    /// Zurück (`true`) bzw. vor.
+    NavStep(bool),
+    ToggleReferences,
+    /// Eintrag der Verweisliste öffnen.
+    ReferenceOpen(usize),
+    /// Ziel der Vorschau als Reiter öffnen bzw. die Vorschau schließen.
+    PeekOpen,
+    PeekClose,
+    /// Hover am Cursor der Gruppe (#397) bzw. Signaturhilfe.
+    HoverAtCursor(u64),
+    Signature(u64),
+    // ---- Umbenennen, Quick-Fixes, Vorschau (#397)
+    /// Umbenennen am Cursor der Gruppe (F2), Eingabe bestätigen bzw. abbrechen.
+    Rename(u64),
+    RenameConfirm,
+    RenameCancel,
+    /// Menü der Code-Aktionen in der Gruppe (Strg+., Glühbirne mit ihrem Punkt), Eintrag wählen, Menü schließen.
+    QuickFix(u64, Option<Pos2>),
+    QuickFixPick(usize),
+    QuickFixClose,
+    /// Vorschau der Änderungen: anwenden bzw. verwerfen.
+    PreviewApply,
+    PreviewCancel,
+    /// Letzte Änderung über mehrere Dateien in allen zurücknehmen.
+    UndoMulti,
 }
 
 impl super::super::App {
@@ -228,11 +258,14 @@ impl super::super::App {
         // Smart-Modus (#367): Popup der Vervollständigung (Pfeile, Tab/Eingabe, Esc), Tab im Snippet, Kürzel.
         let popup = self.ed.smart.popup.as_ref().is_some_and(|p| !p.shown.is_empty() && p.group == g);
         let snippet = self.ed.smart.snippet.as_ref().is_some_and(|s| s.group == g);
-        let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = if text_tab {
-            vec![("ed_complete", self.binding("ed_complete")), ("ed_next_problem", self.binding("ed_next_problem")), ("ed_prev_problem", self.binding("ed_prev_problem"))]
-        } else {
-            Vec::new()
-        };
+        let mut smart_ids: Vec<&str> = vec!["ed_back", "ed_back_alt", "ed_forward", "ed_forward_alt"];
+        if text_tab {
+            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt", "ed_rename", "ed_rename_alt", "ed_quick_fix", "ed_quick_fix_alt"]);
+        }
+        let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
+        let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
+        let renaming = self.ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g);
+        let fix_menu = self.ed.smart.edit.fixes.as_ref().is_some_and(|f| f.group == g && f.menu);
         let problems_key = self.binding("ed_problems");
         ctx.input_mut(|i| {
             let mut take0 = |m: Modifiers, k: Key| super::super::consume_key_exact(i, m, k, false);
@@ -256,6 +289,25 @@ impl super::super::App {
                 if take0(Modifiers::NONE, Key::Escape) {
                     self.ed.smart.snippet = None;
                 }
+            } else if renaming && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::RenameCancel);
+            } else if fix_menu && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::QuickFixClose);
+            } else if peek && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::PeekClose);
+            } else if self.ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g) && take0(Modifiers::NONE, Key::Escape) {
+                self.ed.smart.info.sig = None;
+            }
+            // Jede Taste schließt das Hover-Popup (#397).
+            if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) {
+                self.ed.info_close_hover();
+            }
+            // Maus-Seitentasten: zurück/vor (#397, fest).
+            if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+                cmds.push(Cmd::NavStep(true));
+            }
+            if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+                cmds.push(Cmd::NavStep(false));
             }
             for (id, b) in &smart_binds {
                 if let Some((m, k)) = b
@@ -264,7 +316,16 @@ impl super::super::App {
                     match *id {
                         "ed_complete" => cmds.push(Cmd::Complete(g)),
                         "ed_next_problem" => cmds.push(Cmd::StepProblem(true)),
-                        _ => cmds.push(Cmd::StepProblem(false)),
+                        "ed_prev_problem" => cmds.push(Cmd::StepProblem(false)),
+                        "ed_goto_definition" | "ed_goto_definition_alt" => cmds.push(Cmd::Goto(g, false)),
+                        "ed_peek" | "ed_peek_alt" => cmds.push(Cmd::Goto(g, true)),
+                        "ed_references" | "ed_references_alt" => cmds.push(Cmd::References(g)),
+                        "ed_back" | "ed_back_alt" => cmds.push(Cmd::NavStep(true)),
+                        "ed_hover" | "ed_hover_alt" => cmds.push(Cmd::HoverAtCursor(g)),
+                        "ed_signature" | "ed_signature_alt" => cmds.push(Cmd::Signature(g)),
+                        "ed_rename" | "ed_rename_alt" => cmds.push(Cmd::Rename(g)),
+                        "ed_quick_fix" | "ed_quick_fix_alt" => cmds.push(Cmd::QuickFix(g, None)),
+                        _ => cmds.push(Cmd::NavStep(false)),
                     }
                 }
             }
@@ -674,6 +735,77 @@ impl super::super::App {
                 self.ed.mark_popup = None;
                 self.ed.want_focus = true;
             }
+            Cmd::Goto(g, peek) => {
+                if let Some(h) = self.ed.smart_goto(g, crate::lsp::features::FeatureKind::Definition, peek, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::References(g) => {
+                if let Some(h) = self.ed.smart_references(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::NavStep(back) => {
+                if !self.ed.nav_step(back) {
+                    self.ed.set_hint(if back { lang.t("Kein Ort zurück.", "Nothing to go back to.") } else { lang.t("Kein Ort vor.", "Nothing to go forward to.") }.to_string());
+                }
+            }
+            Cmd::ToggleReferences => self.ed.smart.nav.refs_open = !self.ed.smart.nav.refs_open,
+            Cmd::ReferenceOpen(i) => self.ed.reference_open(i),
+            Cmd::PeekOpen => self.ed.peek_open(),
+            Cmd::HoverAtCursor(g) => {
+                let caret = self.ed.smart.last_caret.get(&g).copied();
+                if let Some(h) = self.ed.hover_at_cursor(g, caret) {
+                    self.ed.set_hint(h.to_string());
+                }
+            }
+            Cmd::Signature(g) => {
+                let doc = self.ed.panes.groups.get(&g).and_then(|grp| grp.active_tab()).map(|t| t.doc);
+                if !doc.is_some_and(|d| self.ed.signature_request(d, g, None, false)) {
+                    self.ed.set_hint(lang.t("Signaturhilfe gibt es im Smart-Modus, wenn der Server sie kann.", "Signature help works in smart mode when the server supports it.").to_string());
+                }
+            }
+            Cmd::PeekClose => {
+                self.ed.smart.nav.peek = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::Rename(g) => {
+                if let Some(h) = self.ed.smart_rename_start(g) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::RenameConfirm => {
+                if let Some(h) = self.ed.smart_rename_confirm() {
+                    self.ed.set_hint(h);
+                }
+                self.ed.want_focus = true;
+            }
+            Cmd::RenameCancel => {
+                self.ed.smart.edit.rename = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::QuickFix(g, at) => {
+                if let Some(h) = self.ed.smart_quick_fix(g, at) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::QuickFixPick(i) => {
+                if let Some(h) = self.ed.smart_fix_pick(i) {
+                    self.ed.set_hint(h);
+                }
+                self.ed.want_focus = true;
+            }
+            Cmd::QuickFixClose => {
+                if let Some(f) = self.ed.smart.edit.fixes.as_mut() {
+                    f.menu = false;
+                }
+            }
+            Cmd::PreviewApply => self.ed.preview_apply(&prefs),
+            Cmd::PreviewCancel => self.ed.smart.edit.preview = None,
+            Cmd::UndoMulti => {
+                let h = self.ed.smart_undo_multi();
+                self.ed.set_hint(h);
+            }
             Cmd::FocusGroup(g) => {
                 if self.ed.panes.groups.contains_key(&g) {
                     self.ed.panes.focused = g;
@@ -701,6 +833,15 @@ impl super::super::App {
             Cmd::ToggleTree => self.ed.tree_open = !self.ed.tree_open,
             Cmd::OpenPalette => self.palette = Some(super::super::Palette { query: String::new(), sel: 0 }),
             Cmd::Format(g, op) => {
+                // #397: im Smart-Modus formatiert der Server (mit Vorschau), JSON/XML bleiben eingebaut.
+                if op == crate::editor::format::Op::Format
+                    && let Some((_, crate::lsp::formatting::Engine::Server)) = self.ed.format_engine_for_group(g, &prefs)
+                {
+                    if let Some(h) = self.ed.smart_format_start(g) {
+                        self.ed.set_hint(h);
+                    }
+                    return;
+                }
                 let c = ctx.clone();
                 self.ed.start_format(g, op, false, move || c.request_repaint(), lang);
             }
@@ -1151,8 +1292,16 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     if ed.smart.problems_open {
         egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(150.0).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
     }
+    // Verweisliste (#397) unten, wie die Problemliste.
+    if ed.smart.nav.refs_open && ed.smart.nav.refs.is_some() {
+        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(160.0).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+    }
     if ed.smart.window_open {
         super::smart_ui::servers_window(ctx, ed, lang);
+    }
+    // Vorschau der Änderungen (#397: Umbenennen über mehrere Dateien, Code-Aktionen, Formatieren über den Server).
+    if ed.smart.edit.preview.is_some() {
+        super::smart_edit_ui::preview_window(ctx, ed, lang, cmds);
     }
     if ed.tree_open {
         use egui::containers::panel::PanelState;
@@ -1353,6 +1502,17 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let generation = ed.generation;
     let popup_line = ed.mark_popup.as_ref().filter(|p| p.group == g && p.doc == doc_id).map(|p| p.line);
     let diags = ed.smart.shown.get(&doc_id).cloned();
+    // Quick-Fixes und Kontextmenü des Smart-Modus (#397).
+    let running = matches!(ed.smart.state_of(doc_id), super::smart::State::Running(_));
+    let fix = ed.fix_entries(g, doc_id);
+    let bulb = cx.prefs.smart_bulb.and(ed.smart.edit.fixes.as_ref()).filter(|f| fix.is_some() && f.has_quick_fix()).map(|f| f.any_applicable());
+    let smart_menu = running.then(|| text::SmartMenu {
+        fixes: fix.as_ref().map(|x| x.0.clone()).unwrap_or_default(),
+        waiting: fix.as_ref().is_some_and(|x| x.1),
+        rename_key: super::menu::key(cx.prefs, cx.lang, "ed_rename"),
+        fix_key: super::menu::key(cx.prefs, cx.lang, "ed_quick_fix"),
+        undo_multi: ed.multi_undo_ready(),
+    });
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -1361,16 +1521,68 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let marks = d.marks.result.clone().filter(|_| cx.prefs.markers);
     let base_git = d.marks.base.as_ref().is_some_and(|b| b.is_git());
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
-    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref() };
+    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref() };
     let out = text::show(ui, body, d, view, &tcx);
+    // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
+    if let Some(at) = out.bulb_click {
+        cmds.push(Cmd::QuickFix(g, Some(at)));
+    }
+    match out.smart_pick {
+        Some(text::SmartPick::Rename) => cmds.push(Cmd::Rename(g)),
+        Some(text::SmartPick::QuickFix) => cmds.push(Cmd::QuickFix(g, None)),
+        Some(text::SmartPick::Fix(i)) => cmds.push(Cmd::QuickFixPick(i)),
+        Some(text::SmartPick::UndoMulti) => cmds.push(Cmd::UndoMulti),
+        None => {}
+    }
+    if out.context_opened {
+        ed.smart_context_opened(g);
+    }
+    if let Some(at) = out.caret
+        && ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g && b.doc == doc_id)
+    {
+        super::smart_edit_ui::rename_box(ui, at, ed, cx.lang, cmds);
+    }
+    if let Some(f) = ed.smart.edit.fixes.as_ref().filter(|f| f.menu && f.group == g && f.doc == doc_id)
+        && let Some(at) = f.at.or(out.caret)
+    {
+        super::smart_edit_ui::fix_menu(ui, at, ed, g, doc_id, cx.lang, cmds);
+    }
     // Smart-Modus (#367): Vervollständigen nach der Eingabe, Popup am Cursor.
     if out.edited {
         ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
+        ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature);
+    }
+    // Hover (#397): Ruhe der Maus über dem Text; Popup unter der Maus bzw. dem Cursor.
+    if let Some(c) = out.caret {
+        ed.smart.last_caret.insert(g, c);
+    }
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    if ed.hover_pointer(doc_id, g, out.pointer_char, pointer, cx.prefs.smart_hover) {
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
+    }
+    if ed.smart.info.hover.as_ref().is_some_and(|h| h.group == g && h.doc == doc_id) {
+        super::smart_ui::hover_popup(ui, ed, cx.lang);
+    }
+    // Signaturhilfe über der Cursorzeile (verdeckt das Popup der Vervollständigung nicht).
+    if let Some(top) = out.caret_top
+        && ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g && s.doc == doc_id && s.help.is_some())
+    {
+        super::smart_ui::signature_popup(ui, top, ed, cx.lang);
     }
     if let Some(at) = out.caret
         && ed.smart.popup.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)
     {
         super::smart_ui::completion_popup(ui, at, ed, cx.lang, cmds);
+    }
+    // Strg+Klick (#397): Gehe zu Definition an der Stelle des Klicks (der Cursor steht schon dort).
+    if out.ctrl_click {
+        cmds.push(Cmd::Goto(g, false));
+    }
+    // Vorschau einer Definition (Alt+F12) unter der Cursorzeile.
+    if let Some(at) = out.caret
+        && ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)
+    {
+        super::smart_ui::peek_popup(ui, at, body.width().min(760.0), ed, cx.lang, cmds);
     }
     if let Some(h) = out.hint.clone() {
         cmds.push(Cmd::Hint(h));

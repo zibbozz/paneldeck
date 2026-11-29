@@ -352,7 +352,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.4.0"].contains(&s.since))));
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.
@@ -370,6 +370,10 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(typing.contains(&"editor.selection_menu") && !typing.contains(&"editor.cursors"), "{typing:?}");
     // Smart-Modus (#367) kam mit 3.3.0, Ziel ist die Statusleiste.
     assert!(typing.contains(&"editor.smart"), "{typing:?}");
+    // Navigation, Hover, Umbenennen, Quick-Fixes, Formatieren über den Server (#397) kamen mit 3.4.0, Ziel ist das Textfeld.
+    let smart = ids("3.3.0", "3.4.0");
+    assert!(smart.contains(&"editor.smart_nav") && smart.contains(&"editor.smart_edit") && !smart.contains(&"editor.smart"), "{smart:?}");
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_edit")).map(|s| s.spot), Some(Some(Spot::EditorText)));
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.selection_menu")).map(|s| s.spot), Some(Some(Spot::EditorMenuBar)));
     // Pfadarten des Ziels (#392) kamen mit 3.2.0, im Kapitel Werkzeuge hinter dem Dateibaum.
     assert!(fmt.contains(&"tools.paths") && !fmt.contains(&"tools.files"), "{fmt:?}");

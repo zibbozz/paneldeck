@@ -112,6 +112,14 @@ pub(crate) struct SmartUi {
     ticket: u64,
     /// Zwischenspeicher des Protokolls im Fenster „Language Server“: (Server, Stand, Text).
     pub(super) log_cache: Option<(lsp::Key, u64, String)>,
+    /// Navigation (#397): Verlauf, Vorschau, Verweisliste.
+    pub nav: super::smart_nav::Nav,
+    /// Hover und Signaturhilfe (#397).
+    pub info: super::smart_info::Info,
+    /// Umbenennen, Quick-Fixes, Formatieren über den Server, Vorschau der Änderungen (#397).
+    pub edit: super::smart_edit::EditState,
+    /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
+    pub last_caret: HashMap<u64, eframe::egui::Pos2>,
     /// Ersatz für die Server-Suche (Tests).
     #[cfg(test)]
     pub test_resolve: Option<servers::Launch>,
@@ -377,6 +385,9 @@ impl EditorUi {
             }
         }
         for r in replies {
+            if self.nav_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) {
+                continue;
+            }
             match r {
                 client::Reply::Completions { ticket, items, incomplete } => {
                     if let Some(p) = self.smart.popup.as_mut()
@@ -393,8 +404,14 @@ impl EditorUi {
                         self.smart.popup = None;
                     }
                 }
+                // #397: Hover, Gehe zu, Umbenennen … – die Oberfläche folgt (Protokoll-Schicht schon in `crate::lsp`).
+                client::Reply::Feature { .. } => {}
             }
         }
+        busy |= self.nav_tick();
+        busy |= self.edit_tick(prefs, now);
+        self.signature_tick();
+        busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
         // Von selbst fragen, wenn die Pause um ist
         if let Some((doc, g, due)) = self.smart.auto {
             if now >= due {
@@ -452,7 +469,7 @@ impl EditorUi {
     }
 
     /// Cursor (Zeile, Spalte in der Kodierung des Servers) und Adresse eines Dokuments der Gruppe `g`.
-    fn smart_pos(&mut self, doc: u64, g: u64) -> Option<(lsp::Key, String, proto::Pos, usize)> {
+    pub(super) fn smart_pos(&mut self, doc: u64, g: u64) -> Option<(lsp::Key, String, proto::Pos, usize)> {
         let d = self.smart.docs.get(&doc)?;
         let (key, uri, enc) = (d.key.clone(), d.uri.clone(), d.encoding);
         let idx = self.panes.groups.get(&g)?.active;
@@ -465,6 +482,66 @@ impl EditorUi {
         let line = docm.line_string(lc.line);
         let line = line.trim_end_matches(['\n', '\r']);
         Some((key, uri, proto::Pos { line: lc.line as u32, character: enc.column_of(line, lc.col) }, head))
+    }
+
+    /// Neues Ticket für eine Anfrage (Vervollständigen und #397 teilen die Zählung).
+    pub(super) fn smart_ticket(&mut self) -> u64 {
+        self.smart.ticket += 1;
+        self.smart.ticket
+    }
+
+    /// Server, Adresse und LSP-Position des Zeichens `c` eines Dokuments im Smart-Modus.
+    pub(super) fn smart_lsp_pos(&self, doc: u64, c: usize) -> Option<(lsp::Key, String, proto::Pos)> {
+        let d = self.smart.docs.get(&doc)?;
+        let docm = self.docs.get(&doc)?.doc.as_ref()?;
+        let c = c.min(docm.len_chars());
+        let lc = crate::editor::text::pos_to_linecol(docm.rope(), c);
+        let line = docm.line_string(lc.line);
+        let line = line.trim_end_matches(['\n', '\r']);
+        Some((d.key.clone(), d.uri.clone(), proto::Pos { line: lc.line as u32, character: d.encoding.column_of(line, lc.col) }))
+    }
+
+    /// Auslösezeichen der Signaturhilfe des Servers eines Dokuments: (öffnen, neu fragen).
+    pub(super) fn smart_signature_triggers(&self, doc: u64) -> (Vec<char>, Vec<char>) {
+        let caps = self.smart.docs.get(&doc).and_then(|x| self.smart.servers.entries.get(&x.key)).and_then(|en| en.client.as_ref()).map(|c| &c.caps);
+        let chars = |v: &Vec<String>| v.iter().filter_map(|t| t.chars().next()).collect::<Vec<char>>();
+        caps.filter(|c| c.signature_help).map(|c| (chars(&c.signature_triggers), chars(&c.signature_retriggers))).unwrap_or_default()
+    }
+
+    /// Kodierung der Spalten des Servers eines Dokuments im Smart-Modus.
+    pub(super) fn smart_doc_encoding(&self, doc: u64) -> Option<proto::Encoding> {
+        self.smart.docs.get(&doc).map(|d| d.encoding)
+    }
+
+    /// Server, Adresse, Kodierung und zuletzt an den Server gesendeter Stand (`revision`) eines Dokuments im
+    /// Smart-Modus (#397).
+    pub(super) fn smart_doc_info(&self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding, u64)> {
+        self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.encoding, d.sent_rev))
+    }
+
+    /// Dokument, das beim Server `key` unter `uri` offen ist (#397: Ziele einer Bearbeitung).
+    pub(super) fn smart_doc_by_uri(&self, key: &lsp::Key, uri: &str) -> Option<u64> {
+        self.smart.docs.iter().find(|(_, d)| d.key == *key && d.uri == uri).map(|(id, _)| *id)
+    }
+
+    /// Den Text eines Dokuments sofort an seinen Server senden, falls der noch einen älteren Stand hat (vor Anfragen
+    /// außerhalb des Bildtakts: Formatieren beim Speichern, später MCP). Liefert Server, Adresse und Kodierung.
+    pub(crate) fn smart_sync(&mut self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding)> {
+        let (key, uri, sent) = self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.sent_rev))?;
+        let (rev, text) = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| (d.revision(), d.text()))?;
+        let c = self.smart.servers.client(&key)?;
+        if sent != rev {
+            c.change(&uri, &text)?;
+            let enc = c.caps.encoding;
+            if let Some(d) = self.smart.docs.get_mut(&doc) {
+                d.sent_rev = rev;
+                d.edited_at = Instant::now();
+                d.encoding = enc;
+            }
+            self.smart.shown.remove(&doc);
+        }
+        let enc = self.smart.docs.get(&doc).map(|d| d.encoding)?;
+        Some((key, uri, enc))
     }
 
     /// Vervollständigung anfragen (Strg+Leertaste bzw. nach Auslösezeichen/Pause). `trigger` = Auslösezeichen.
@@ -675,7 +752,7 @@ fn word_start(d: &crate::editor::Document, head: usize) -> usize {
 }
 
 /// LSP-Bereich → Zeichenbereich im Dokument (in seinen Grenzen).
-fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, enc: proto::Encoding) -> Range<usize> {
+pub(super) fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, enc: proto::Encoding) -> Range<usize> {
     let at = |p: proto::Pos| {
         let n = doc.len_lines();
         let line = (p.line as usize).min(n.saturating_sub(1));

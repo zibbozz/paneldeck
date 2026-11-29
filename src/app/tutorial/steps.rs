@@ -643,6 +643,32 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.smart_nav",
+        since: "3.4.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: springen und nachsehen", "Smart mode: jump and look up"),
+        body: tx(
+            "Im Smart-Modus springt {key:ed_goto_definition} oder Strg+Klick zur Definition (die Datei öffnet sich bei Bedarf), {key:ed_peek} zeigt sie als Vorschau im Text, {key:ed_references} listet alle Verweise unten. {key:ed_back} / {key:ed_forward} und die Maus-Seitentasten gehen zurück und vor. Ruht die Maus auf einem Namen, zeigt ein Popup Diagnose und Dokumentation ({key:ed_hover} am Cursor); nach „(“ erscheint die Signaturhilfe ({key:ed_signature}).",
+            "In smart mode {key:ed_goto_definition} or Ctrl+click jumps to the definition (opening its file if needed), {key:ed_peek} shows it as a preview inside the text, {key:ed_references} lists all references at the bottom. {key:ed_back} / {key:ed_forward} and the mouse side buttons go back and forward. When the mouse rests on a name, a popup shows the diagnostic and documentation ({key:ed_hover} at the cursor); after “(” signature help appears ({key:ed_signature}).",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_edit",
+        since: "3.4.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: umbenennen, Quick-Fixes, formatieren", "Smart mode: rename, quick fixes, format"),
+        body: tx(
+            "{key:ed_rename} benennt das Symbol am Cursor um: Betrifft es nur diese Datei, ist es sofort ein Rückgängig-Schritt, sonst zeigt eine Vorschau jede Datei als Diff mit Häkchen (geschlossene Dateien werden geöffnet, aber nicht gespeichert). Steht auf der Cursorzeile eine Diagnose mit Quick-Fix, erscheint links eine Glühbirne – Klick oder {key:ed_quick_fix} öffnet die Aktionen, auch im Kontextmenü. {key:ed_format} formatiert im Smart-Modus über den Sprachserver (mit Vorschau); JSON und XML bleiben beim eingebauten Formatierer.",
+            "{key:ed_rename} renames the symbol at the cursor: if only this file is affected it is one undo step right away, otherwise a preview shows every file as a diff with a checkbox (closed files are opened but not saved). When the cursor line has a diagnostic with a quick fix, a light bulb appears on the left – a click or {key:ed_quick_fix} opens the actions, also in the context menu. {key:ed_format} formats through the language server in smart mode (with a preview); JSON and XML stay with the built-in formatter.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.selection_menu",
         since: "3.3.0",
         spot: Some(Spot::EditorMenuBar),
@@ -1499,7 +1525,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.3.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.4.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

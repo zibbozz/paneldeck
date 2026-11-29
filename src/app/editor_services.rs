@@ -341,6 +341,22 @@ impl App {
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });
+        // Hover und Signaturhilfe (#397)
+        srow(ui, cx, "smart_hover", |ui| {
+            style::toggle(ui, &mut s.hover);
+            ui.add_enabled(s.hover, egui::DragValue::new(&mut s.hover_delay_ms).range(lsp::HOVER_DELAY_RANGE.0..=lsp::HOVER_DELAY_RANGE.1).suffix(" ms"));
+        });
+        srow(ui, cx, "smart_signature", |ui| {
+            style::toggle(ui, &mut s.signature_auto);
+        });
+        // Quick-Fixes und Formatieren über den Server (#397)
+        srow(ui, cx, "smart_quick_fix", |ui| {
+            style::toggle(ui, &mut s.quick_fix_bulb);
+            ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));
+        });
+        srow(ui, cx, "smart_format_wait", |ui| {
+            ui.add(egui::DragValue::new(&mut s.format_save_wait_ms).range(lsp::FORMAT_SAVE_WAIT_RANGE.0..=lsp::FORMAT_SAVE_WAIT_RANGE.1).suffix(" ms"));
+        });
         let num = |ui: &mut Ui, v: &mut u32, (lo, hi): (u32, u32), suffix: &str| {
             ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(suffix.to_string()));
         };
@@ -406,6 +422,35 @@ impl App {
                     }
                 });
                 s.disabled.retain(|_, v| !v.is_empty());
+            });
+        });
+        // Formatierer je Sprache (#397): automatisch = Sprachserver, JSON/XML eingebaut.
+        block(ui, cx, "smart_formatters", false, |ui| {
+            use crate::lsp::formatting::Formatter;
+            let name = |f: Formatter| match f {
+                Formatter::Auto => lang.t("Automatisch", "Automatic"),
+                Formatter::Server => lang.t("Sprachserver", "Language server"),
+                Formatter::Builtin => lang.t("Eingebaut (nur JSON/XML)", "Built-in (JSON/XML only)"),
+            };
+            egui::CollapsingHeader::new(lang.t("Formatierer je Sprache", "Formatter per language")).id_salt("editor_smart_formatters").show(ui, |ui| {
+                ui.label(RichText::new(lang.t("Automatisch: im Smart-Modus formatiert der Sprachserver, wenn er es kann; JSON und XML bleiben beim eingebauten Formatierer. „Sprachserver“ nimmt ihn auch für JSON/XML. Gilt für Alt+Umschalt+F und die Aktion „Formatieren“ beim Speichern.", "Automatic: in smart mode the language server formats when it can; JSON and XML stay with the built-in formatter. “Language server” uses it for JSON/XML too. Applies to Alt+Shift+F and the “Format” action on save.")).small().color(style::dim(ui)));
+                egui::Grid::new("editor_smart_fmt_grid").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                    for l in crate::editor::syntax::languages::LANGUAGES.iter().filter(|l| !servers::known(l.id).is_empty() || servers::OWN_PATH_ONLY.contains(&l.id)) {
+                        ui.label(l.name);
+                        let mut cur = s.formatter_for(l.id);
+                        egui::ComboBox::from_id_salt(("editor_smart_fmt", l.id)).selected_text(name(cur)).show_ui(ui, |ui| {
+                            for f in Formatter::ALL {
+                                ui.selectable_value(&mut cur, f, name(f));
+                            }
+                        });
+                        if cur == Formatter::Auto {
+                            s.formatter.remove(l.id);
+                        } else {
+                            s.formatter.insert(l.id.to_string(), cur);
+                        }
+                        ui.end_row();
+                    }
+                });
             });
         });
         let dir = self.dir.clone();
@@ -710,6 +755,10 @@ impl App {
             diff_ignore_ws: e.diff_ignore_whitespace,
             multi: super::editor_ui::MultiPrefs { on: e.multi_cursor, alt_click: e.multi_cursor_alt_click, middle: e.multi_cursor_middle },
             smart_auto: e.smart.auto_complete,
+            smart_hover: e.smart.hover.then(|| std::time::Duration::from_millis(e.smart.hover_delay_ms as u64)),
+            smart_signature: e.smart.signature_auto,
+            smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
+            smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
         }
     }
 
