@@ -17,6 +17,8 @@
 //! zeigt dieselben Dateien und Teilungen. Ein Dokument gibt es genau einmal (`docs`), auch wenn es in mehreren Teilungen
 //! offen ist; jeder Reiter hat seine eigene Ansicht (Cursor, Bildlauf).
 
+mod ai_inline;
+mod ai_page;
 mod diff_menu;
 mod diff_tab;
 mod doc;
@@ -279,6 +281,8 @@ pub(crate) struct EditorUi {
     pub(super) mark_popup: Option<marks::MarkPopup>,
     /// Smart-Modus (#367): Language Server, Vertrauen, Diagnosen, Vervollständigen.
     pub(crate) smart: smart::SmartUi,
+    /// KI-Inline-Vervollständigung (#397): Vorschlag, laufende Anfrage, Statusleiste.
+    pub(crate) ai: ai_inline::AiUi,
     /// Fenster „Vergleichen mit Revision …“.
     pub(super) rev_picker: Option<diff_menu::RevPicker>,
     /// Wächst nach dem Speichern und wenn das Fenster den Fokus bekommt: Vergleiche und Marken lesen die Stände in
@@ -934,6 +938,11 @@ impl super::App {
         } else if self.ed.smart.servers.running() > 0 {
             // Antworten der Server kommen in Hilfsfäden an: ruhig nachsehen, solange einer läuft.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // KI-Vervollständigung (#397): fällige Anfrage starten, Antwort abholen.
+        let c = ctx.clone();
+        if let Some(d) = self.ed.ai_tick(&self.settings.editor.ai, &self.settings.llm_servers, self.settings.language, std::sync::Arc::new(move || c.request_repaint())) {
+            ctx.request_repaint_after(d);
         }
         let Some(delay) = prefs.autosave else { return };
         let mut next: Option<std::time::Duration> = None;

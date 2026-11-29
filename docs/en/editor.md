@@ -34,6 +34,17 @@ The **Editor** tab is a plain text editor inside Paneldeck, independent of the t
 - **Formatting through the server** *(since 3.4.0)*: in smart mode **Alt+Shift+F** (*Format → Format (language server)*) asks the server and shows the changes in the preview first; with a selection only the selection is formatted (`rangeFormatting`). The on-save action *Format* uses the server too and waits at most 1 s (configurable); if the server is slower, the file is saved unformatted and a hint says so. JSON and XML stay with the built-in formatter unless the language is set to *Language server* in *Settings → Editor → Smart mode → Formatter per language*. A result for a text that changed meanwhile is refused.
 - **WSL files:** the server runs inside the distribution (`wsl.exe -d <distro> --cd <root> --exec <server>`, no shell in between) and is found in the distribution's Linux PATH (login shell, so `~/.cargo/bin` and similar count); paths are Linux paths for the server. Root and server are looked up in the background. A WSL or network folder is only trusted as exactly that folder. The memory column of the *Language servers* window stays empty for WSL servers. The comparison tab and untitled tabs have no smart mode.
 
+## AI inline completion
+*(Since 3.4.0, off by default.)* The editor suggests code after the cursor as dim grey text, from one of your own [LLM servers](chat.md) – in Text, Syntax and Smart mode (not in the comparison tab).
+- **Switch on** in *Settings → Editor → AI completion*: choose **one server and model** for all files (servers come from *Settings → Models → Servers & models*). FIM-capable models are marked (Ollama reports the capability `insert`, check it with **Check FIM**; for OpenAI-compatible servers the name tells, e.g. `qwen2.5-coder`, `starcoder2`, `deepseek-coder`, `codestral`). Other models can be chosen with a warning. **Test** sends a small gap to the server and shows whether fill-in-the-middle works.
+- **Endpoint:** *Automatic* uses Ollama `/api/generate` (with `prompt` and `suffix`) for Ollama servers and `/v1/completions` (with `suffix`) for OpenAI-compatible servers (LM Studio, vLLM, llama.cpp server); llama.cpp `/infill` can be chosen. Same connection rules as the chats: only this computer and private networks, TLS certificates checked, no proxy.
+- **When:** after a typing pause of 300 ms (100–2000 ms), only when no completion popup is open, no snippet is active, nothing is selected and there is one cursor; automatically only when the rest of the line holds nothing but closing characters like `)`, `]`, `;`. The next key cancels a running request. The shortcut *Editor: request AI suggestion* (empty by default, *Settings → Shortcuts*) asks anywhere.
+- **Accept:** **Tab** accepts the whole suggestion, **Ctrl+→** word by word, **Esc** discards it; typing what the suggestion says keeps the rest. Each acceptance is one undo step.
+- **What is sent:** only the current file – about 1500 tokens before the cursor and 500 after (configurable), never more than the model's context length. A suggestion has at most 8 lines and 128 tokens and ends at an empty line (all configurable).
+- **Excluded files** never send anything: by default `.env`, `.env.*`, `*.pem`, `*.key`, `id_*` and everything `.gitignore` excludes (also nested `.gitignore` files, `.git/info/exclude` and the global excludes file); the list is editable (gitignore syntax). The status bar shows *AI –* for such a file.
+- **Servers on other computers:** before the first request to a server that does not run on this computer, a bar above the text says that the file content goes to that host; **Allow sending** confirms it once per server (scheme, host and port), **Turn AI completion off** switches it off. Confirmed servers are listed in the settings and can be forgotten there.
+- **Status bar:** the chip **AI** shows the model, the last response time, the tokens per suggestion and the requests today in its tooltip (*AI …* while a request runs, *AI ⚠* after an error); a click opens the settings.
+
 ## Multiple cursors
 *(Since 3.3.0; before, Alt+click and Ctrl+D were always on.)* Like Sublime Text – everything is **off by default** and switched on in *Settings → Editor → General*:
 - **Multiple cursors** (the shortcuts and commands): **Ctrl+D** adds the next occurrence of the selection (with an empty cursor first the word there; plain text, not only whole words), **Ctrl+Shift+D** selects all occurrences (only in the Editor tab – in the Terminal Hub Ctrl+Shift+D still splits right), **Ctrl+U** takes back the last cursor or selection change without touching the text. All three are in the *Selection* menu and in the command palette and can be changed or removed under *Settings → Shortcuts*.
@@ -219,6 +230,7 @@ Files from **20 MB** (*Settings → Editor → General → Large files from*) op
 | Comparison layout | Automatic | side by side, unified below ~700 px |
 | Context lines | 3 | unchanged lines around each change in a comparison |
 | Ignore whitespace | off | default for new comparisons |
+| AI completion | off | see [AI inline completion](#ai-inline-completion) (page *Editor → AI completion*) |
 | **Agents** | all off | see [Agents](#agents) |
 
 Stored in `settings.json` as `editor` ([data format](data-and-backups.md#new-fields-in-300), [new in 3.1.0](data-and-backups.md#new-fields-in-310), [new in 3.2.0](data-and-backups.md#new-fields-in-320); for comparison and change markers: `change_markers`, `marker_base`, `diff_context`, `diff_ignore_whitespace`, `diff_layout`; since 3.3.0 `multi_cursor`, `multi_cursor_alt_click`, `multi_cursor_middle`, `agent_selections`).
@@ -238,4 +250,4 @@ Agents (Claude Code and others via the [agent interface](agent-interface.md#edit
 - These rules apply to text mode and to the later hex mode alike.
 
 ## Not yet
-Language servers (*Smart* mode: *Go to symbol*, formatting, diagnostics) and AI inline completion come with 3.3.0, the language pack with 3.4.0, running files and projects with 3.5.0, a hex mode with 3.6.0.
+Language servers (*Smart* mode) came with 3.3.0 and AI inline completion with 3.4.0; still to come: the language pack with 3.4.0, running files and projects with 3.5.0, a hex mode with 3.6.0.

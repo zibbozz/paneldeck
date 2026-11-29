@@ -8,11 +8,14 @@
 //!   als einen Rückgängig-Schritt (Menüleiste, Kürzel, Palette, MCP `format_file`).
 //! * [`find`]: Suche in Dateien des geöffneten Ordners (Hintergrund-Thread, abbrechbar, gedeckelt; `.gitignore`).
 //! * [`git_base`]: Stände einer Datei in git (HEAD, Index, Commits) für Vergleich und Änderungsmarken (#385, nur lokal).
+//! * [`ai`]: KI-Inline-Vervollständigung (#397): Einstellungen `editor.ai`, Kontext kürzen, Vorschläge zuschneiden,
+//!   ausgeschlossene Dateien (Muster und `.gitignore`).
 //! * [`watch`]: Änderungen geöffneter Dateien auf der Platte erkennen (Abfrage von Größe/Zeitstempel im Hintergrund).
 //!
 //! Der Kern des Editors (Dokument, Bearbeiten, Speichern, Hot-Exit) liegt in `crate::editor`, die Oberfläche in `app`.
 
 pub mod agent_path;
+pub mod ai;
 pub mod find;
 pub mod format_job;
 pub mod git_base;

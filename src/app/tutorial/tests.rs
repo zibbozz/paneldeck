@@ -353,6 +353,10 @@ fn whats_new_lists_the_steps_since_a_version() {
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
     assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.4.0"].contains(&s.since))));
+    // KI-Vervollständigung (#397) kam mit 3.4.0, Ziel ist die Statusleiste (Chip „KI“).
+    let ai = ids("3.3.0", "3.4.0");
+    assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.ai")).map(|s| s.spot), Some(Some(Spot::EditorStatus)));
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.

@@ -205,6 +205,7 @@ impl App {
     /// veraltet und beim nächsten Tippen wieder gespeichert).
     pub(super) fn reset_text_buffers(&mut self) {
         self.editor_svc.excludes_buf = None;
+        self.ed.ai.page.reset_buffers();
         self.editor_svc.reset_map_buf();
         self.models_ui.sensitive_text = None;
     }
@@ -520,6 +521,7 @@ impl App {
             Page::EditorSearchFormat => self.editor_search_format_page(ui, cx),
             Page::EditorSyntax => self.editor_languages_page(ui, cx),
             Page::EditorSmart => self.editor_smart_page(ui, cx),
+            Page::EditorAi => self.editor_ai_page(ui, cx),
             Page::EditorDiff => self.editor_compare_page(ui, cx),
             Page::EditorOnSave => {
                 block(ui, cx, "save_actions", false, |ui| self.save_actions_settings_ui(ui));

@@ -92,6 +92,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_rename_alt", ""),
     ("ed_quick_fix", "Ctrl+Period"),
     ("ed_quick_fix_alt", ""),
+    // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
+    ("ed_ai_complete", ""),
 ];
 
 /// Kürzel, die im Editor eine andere Belegung des Terminal Hub überdecken dürfen (#394: Strg+Umschalt+D markiert im
@@ -177,6 +179,7 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_rename_alt" => ("Editor: Symbol umbenennen (zweite Belegung)", "Editor: rename symbol (alternative)"),
         "ed_quick_fix" => ("Editor: Quick-Fix (Smart-Modus)", "Editor: quick fix (smart mode)"),
         "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
+        "ed_ai_complete" => ("Editor: KI-Vorschlag anfragen", "Editor: request AI suggestion"),
         _ => ("?", "?"),
     };
     if de { d } else { e }

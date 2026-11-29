@@ -36,6 +36,7 @@ Der Reiter listet deine Server mit ihren Modellen.
 - **+ Server hinzufügen:** Typ (*Ollama* oder *OpenAI-kompatibel*), Name, Adresse, optional **API-Schlüssel** und **Wartezeit** (auf Daten, auch auf das erste Token; 0 = Standard 300 s). Eine Adresse außerhalb der [erlaubten Netze](#erlaubte-adressen-und-sicherheit) erscheint rot („Adresse nicht erlaubt“) und lässt sich nicht speichern.
 - **Verbinden** ruft die Modellliste ab. Jedes Modell zeigt, ob es Werkzeuge nutzen kann (*Werkzeuge ✓*, *keine Werkzeuge* oder *Werkzeuge ?*, wenn der Server es nicht verrät), und seine Kontextlänge. Läuft der Server nicht, kommt „Keine Verbindung zum Server … (Ollama: Port 11434)“.
 - **Bearbeiten** / **Entfernen …** eines Servers. Chats eines entfernten Servers antworten nicht mehr (sie zeigen einen Hinweis); den Server wieder hinzufügen, um sie fortzusetzen.
+- Dieselben Server bedienen die [KI-Inline-Vervollständigung](editor.md#ki-inline-vervollständigung) des Editors *(seit 3.4.0, standardmäßig aus)*: ein Server samt Modell, gewählt in *Einstellungen → Editor → KI-Vervollständigung*.
 
 ### API-Schlüssel
 Manche Server (z. B. ein vLLM- oder LM-Studio-Server mit Schlüssel) verlangen einen API-Schlüssel; er wird als `Authorization: Bearer <Schlüssel>` gesendet.
@@ -291,6 +292,7 @@ Alles andere wird abgelehnt, zum Beispiel **öffentliche Adressen** (`8.8.8.8`, 
 - Anfragen gehen nur an die Server, die du eingerichtet hast – nichts verlässt deinen Rechner bzw. dein privates Netz, und Paneldeck sendet keine Telemetrie.
 - Das Modell bekommt, was im Chat steht: deine Nachrichten (mit ihren Bildern, wenn das Modell Bilder lesen kann), den Systemprompt, Projektname und Ordner sowie die Ergebnisse der Werkzeuge, die es aufruft (z. B. Terminalinhalt, Screenshots). Mit einem Server auf einem anderen Rechner gehen diese Daten durch dein Netz zu diesem Rechner.
 - Verläufe und ihre Bilder bleiben im Datenordner (`chats/`), bis du den Chat schließt.
+- Die [KI-Inline-Vervollständigung](editor.md#ki-inline-vervollständigung) im Editor (standardmäßig aus) schickt einen Ausschnitt der aktuellen Datei an den gewählten Server; ausgeschlossene Dateien (`.env`, Schlüssel, was `.gitignore` ausschließt) nie, und an einen Server auf einem anderen Rechner erst nach einmaliger Bestätigung.
 
 ## Grenzen
 - **Wartezeiten:** 10 s zum Verbinden, 30 s zum Senden einer Anfrage, standardmäßig **300 s** Warten auf Daten – auch auf das erste Token, das auf einer CPU Minuten dauern kann. Die Wartezeit lässt sich je Server einstellen (*Wartezeit*, 5–3600 s).

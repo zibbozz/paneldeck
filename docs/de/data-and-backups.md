@@ -296,6 +296,11 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - Kürzel-Kennungen `ed_complete` (Strg+Leertaste), `ed_problems` (Strg+Umschalt+M), `ed_next_problem` (F8), `ed_prev_problem` (Umschalt+F8).
 - Kürzel-Kennungen `ed_next_occurrence` (Strg+D), `ed_all_occurrences` (Strg+Umschalt+D), `ed_soft_undo` (Strg+U), `ed_toggle_comment` (Strg+/), `ed_toggle_comment_alt` (keins) in den Kürzel-Einstellungen, nur im Editor-Reiter.
 
+## Neue Felder in 3.4.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards (alles aus).
+- `settings.json` → `editor.ai` ([KI-Inline-Vervollständigung](editor.md#ki-inline-vervollständigung)): `enabled` (`false`; nur `true` schaltet ein), `server` (Kennung aus `llm_servers`), `model`, `api` (`auto`, `ollama`, `openai` oder `infill`), `delay_ms` (300, 100–2000), `before_tokens` (1500), `after_tokens` (500), `max_lines` (8), `max_tokens` (128), `stop_at_empty_line` (`true`), `exclude` (Muster wie .gitignore, Standard `[".env", ".env.*", "*.pem", "*.key", "id_*"]`; eine leere Liste schließt nichts aus), `exclude_gitignored` (`true`), `hint_hosts` (Server – Schema, Host und Port –, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist).
+- Kürzel-Kennung `ed_ai_complete` (standardmäßig keins): KI-Vorschlag anfragen, nur im Editor-Reiter.
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

@@ -313,6 +313,9 @@ pub(super) struct TextCx<'a> {
     pub popup_line: Option<usize>,
     /// Diagnosen des Smart-Modus (#367): Wellenlinien und Meldung beim Überfahren.
     pub diags: Option<&'a [super::smart::Shown]>,
+    /// KI-Vorschlag (#397): (Zeichen, hinter dem er steht, Text). Gezeichnet nur bei einem leeren Cursor genau dort;
+    /// weitere Zeilen bekommen eigene Bildschirmzeilen unter der Cursorzeile (der Text darunter rückt nach unten).
+    pub ghost: Option<(usize, &'a str)>,
     /// Glühbirne der Quick-Fixes auf der Cursorzeile (#397; `Some(true)` = ein Quick-Fix ist anwendbar).
     pub bulb: Option<bool>,
     /// Einträge des Smart-Modus im Kontextmenü (#397; `None` = nicht im Smart-Modus).
@@ -475,7 +478,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     hbar_clamp(doc, view, tab, hbar.as_mut());
 
     // ---- sichtbare Zeilen ----
-    let rows = visible_rows(doc, view, &geo);
+    // KI-Vorschlag (#397): nur bei einem leeren Cursor an seiner Stelle; Zeile 2 ff. als Lücke unter der Cursorzeile.
+    let ghost = cx.ghost.filter(|(at, t)| !t.is_empty() && view.sels.as_ref().is_some_and(|s| !s.is_multi() && s.primary().is_empty() && s.primary().head == *at));
+    let gap = ghost.map(|(at, t)| (doc.char_to_line(at.min(doc.len_chars())), t.matches('\n').count())).filter(|(_, n)| *n > 0);
+    let rows = visible_rows(doc, view, &geo, gap);
     out.strip_click = strip_click(ui, &resp, &geo, &rows, cx);
     // Glühbirne der Quick-Fixes (#397) links im Rand der Cursorzeile; ein Klick darauf öffnet das Menü.
     let bulb = cx.bulb.and_then(|full| {
@@ -502,7 +508,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         let (pressed, mods, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.interact_pos()));
         out.ctrl_click = pressed && mods.ctrl && !mods.shift && !mods.alt && resp.hovered() && pos.is_some_and(|p| geo.text.contains(p));
     }
-    let rows = if edited { visible_rows(doc, view, &geo) } else { rows };
+    let rows = if edited { visible_rows(doc, view, &geo, gap) } else { rows };
     // Syntaxfarben der sichtbaren Zeilen (gemeinsam für alle Ansichten des Dokuments).
     let mut hl = d.syntax.hl.as_mut();
     if let (Some(h), Some(first), Some(last)) = (hl.as_deref_mut(), rows.first(), rows.last())
@@ -518,6 +524,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             let key = cx.smart_menu.map(|m| m.fix_key.clone()).filter(|k| !k.is_empty()).map(|k| format!(" ({k})")).unwrap_or_default();
             resp.clone().on_hover_text(format!("{}{key}", cx.lang.t("Quick-Fixes", "Quick fixes")));
         }
+    }
+    if let Some((at, t)) = ghost
+        && view.sels.as_ref().is_some_and(|s| !s.is_multi() && s.primary().is_empty() && s.primary().head == at)
+    {
+        paint_ghost(ui, rect, doc, &geo, &rows, at, t, if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x }, cx);
     }
     // Smart-Modus (#367): Wellenlinien der Diagnosen, Meldung beim Überfahren.
     let scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
@@ -692,8 +703,9 @@ fn normalize_scroll(doc: &Document, view: &mut View, g: &Geo) {
     }
 }
 
-/// Bildschirmzeilen, die in das Textfeld passen.
-fn visible_rows(doc: &Document, view: &View, g: &Geo) -> Vec<Row> {
+/// Bildschirmzeilen, die in das Textfeld passen. `gap` = (Zeile, Anzahl): unter dieser Zeile so viele leere
+/// Bildschirmzeilen (weitere Zeilen eines KI-Vorschlags, #397).
+fn visible_rows(doc: &Document, view: &View, g: &Geo, gap: Option<(usize, usize)>) -> Vec<Row> {
     let mut rows = Vec::new();
     let n = doc.len_lines();
     let mut y = g.text.top() - view.top_off;
@@ -709,9 +721,74 @@ fn visible_rows(doc: &Document, view: &View, g: &Geo) -> Vec<Row> {
             }
             y += g.row_h;
         }
+        if let Some((gl, n)) = gap
+            && gl == line
+        {
+            y += n as f32 * g.row_h;
+        }
         line += 1;
     }
     rows
+}
+
+/// Visuelle Breite (Spalten) von `s` ab Spalte `v0` und der Text mit Tabs als Leerzeichen.
+fn expand_tabs(s: &str, v0: usize, tab: usize) -> (String, usize) {
+    let mut out = String::with_capacity(s.len());
+    let mut v = v0;
+    for c in s.chars() {
+        let w = et::char_width(c, v, tab);
+        if c == '\t' {
+            out.extend(std::iter::repeat_n(' ', w));
+        } else {
+            out.push(c);
+        }
+        v += w;
+    }
+    (out, v - v0)
+}
+
+/// KI-Vorschlag (#397) als gedimmter Text hinter dem Cursor: die erste Zeile in der Cursorzeile (der Rest der Zeile
+/// rückt sichtbar dahinter bzw. ans Ende der letzten Vorschlagszeile, wie nach dem Übernehmen), weitere Zeilen in der
+/// Lücke darunter ([`visible_rows`]). Der Text selbst ändert sich erst beim Übernehmen.
+#[allow(clippy::too_many_arguments)]
+fn paint_ghost(ui: &Ui, rect: Rect, doc: &Document, g: &Geo, rows: &[Row], at: usize, text: &str, scroll: f32, cx: &TextCx) {
+    let Some(p0) = caret_pos(doc, g, rows, at, scroll) else { return };
+    let lc = et::pos_to_linecol(doc.rope(), at);
+    let Some(row) = rows.iter().rfind(|r| r.line == lc.line && r.start <= lc.col).copied() else { return };
+    let painter = ui.painter_at(Rect::from_min_max(rect.min, Pos2::new(rect.right(), g.text.bottom()))).with_clip_rect(g.text.expand2(Vec2::new(2.0, 0.0)).intersect(rect));
+    let u = style::ui();
+    let ghost_col = style::dim(ui);
+    let fg = cx.theme.fg;
+    let line_start = doc.line_to_char(lc.line);
+    let suffix: String = doc.slice_string(at..(line_start + row.end).max(at)).trim_end_matches(['\n', '\r']).to_string();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let v_at = vcol(doc, lc.line, lc.col, g.tab);
+    let x0 = p0.x + 1.0;
+    // Rest der Bildschirmzeile verdecken (Hintergrund und Band der Cursorzeile), damit er verschoben erscheint.
+    if !suffix.is_empty() {
+        let cover = Rect::from_min_max(Pos2::new(p0.x + 2.0, row.y), Pos2::new(g.text.right() + 2.0, row.y + g.row_h));
+        painter.rect_filled(cover, 0.0, cx.theme.bg.to_opaque());
+        painter.rect_filled(cover, 0.0, u.hover_bg.gamma_multiply(0.55));
+    }
+    let (first, w) = expand_tabs(lines[0], v_at, g.tab);
+    painter.text(Pos2::new(x0, row.y), Align2::LEFT_TOP, first, cx.font.clone(), ghost_col);
+    let (suffix_shown, _) = expand_tabs(&suffix, 0, g.tab);
+    if lines.len() == 1 {
+        if !suffix.is_empty() {
+            painter.text(Pos2::new(x0 + w as f32 * g.cw, row.y), Align2::LEFT_TOP, suffix_shown, cx.font.clone(), fg);
+        }
+        return;
+    }
+    let last = rows.iter().rfind(|r| r.line == lc.line).map_or(row.y, |r| r.y);
+    let x_line = g.text.left() - scroll;
+    for (i, l) in lines.iter().enumerate().skip(1) {
+        let y = last + g.row_h * i as f32;
+        let (s, w) = expand_tabs(l, 0, g.tab);
+        painter.text(Pos2::new(x_line, y), Align2::LEFT_TOP, s, cx.font.clone(), ghost_col);
+        if i + 1 == lines.len() && !suffix.is_empty() {
+            painter.text(Pos2::new(x_line + w as f32 * g.cw, y), Align2::LEFT_TOP, suffix_shown.clone(), cx.font.clone(), fg);
+        }
+    }
 }
 
 /// Cursor (Kopf der Hauptauswahl) in den sichtbaren Bereich holen.
