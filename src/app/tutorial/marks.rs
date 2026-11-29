@@ -117,6 +117,8 @@ spots! {
     EditorSaveActions = "settings.editor.save_actions",
     // Sprachpaket, Formatierer/Linter, Regel-Browser (#368, 3.5.0)
     EditorLangpack = "settings.editor.langpack",
+    // Server des Projekts in vertrauenswürdigen Ordnern (#397, 3.5.0)
+    EditorProjectServers = "settings.editor.project_servers",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

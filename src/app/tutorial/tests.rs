@@ -172,6 +172,7 @@ fn home(s: Spot) -> Home {
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
+        EditorProjectServers => Home::Settings(Page::EditorSmart),
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
@@ -360,6 +361,11 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.ai")).map(|s| s.spot), Some(Some(Spot::EditorStatus)));
     // Sprachpaket (#368) kam mit 3.5.0.
     assert!(ids("3.3.0", "3.5.0").contains(&"editor.langpack"));
+    // Server des Projekts (#397) kamen mit 3.5.0; Ziel ist die Liste unter Einstellungen → Editor → Smart-Modus.
+    assert!(ids("3.3.0", "3.5.0").contains(&"editor.smart_project"));
+    // Selbst-Update des Sprachpakets (#368) kam mit 3.5.0.
+    assert!(ids("3.3.0", "3.5.0").contains(&"data.updates_pack") && !ids("3.3.0", "3.5.0").contains(&"data.updates"));
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_project")).map(|s| s.spot), Some(Some(Spot::EditorProjectServers)));
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.

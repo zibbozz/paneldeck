@@ -669,6 +669,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.smart_project",
+        since: "3.5.0",
+        spot: Some(Spot::EditorProjectServers),
+        title: tx("Smart-Modus: Server des Projekts", "Smart mode: project servers"),
+        body: tx(
+            "Bringt ein vertrauenswürdiger Ordner eigene Sprachserver mit (node_modules/.bin, .venv, vendor/bin), fragt eine Leiste über dem Text einmal je Ordner „Projektversion verwenden?“ – mit Pfad und Version. Vorher wird nichts aus dem Projekt gestartet; bis dahin läuft der Server aus Sprachpaket bzw. PATH. Hier stehen die Antworten neben den vertrauenswürdigen Ordnern; „Entziehen“ beendet die Server des Projekts sofort.",
+            "When a trusted folder brings its own language servers (node_modules/.bin, .venv, vendor/bin), a bar above the text asks once per folder “Use the project version?” – with path and version. Nothing from the project is started before that; until then the server from the language pack or PATH runs. Here the answers are listed next to the trusted folders; “Revoke” stops the project servers at once.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.ai",
         since: "3.5.0",
         spot: Some(Spot::EditorStatus),
@@ -1434,6 +1447,19 @@ const DATA: &[Step] = &[
         body: tx(
             "Paneldeck fragt GitHub nur nach Updates, wenn du es willst oder die automatische Prüfung einschaltest. Installierte und portable Fassung aktualisieren sich selbst; Downloads werden gegen SHA256SUMS geprüft.",
             "Paneldeck only asks GitHub for updates when you want it to or switch on the automatic check. Installed and portable copies update themselves; downloads are checked against SHA256SUMS.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AboutUpdates)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "data.updates_pack",
+        since: "3.5.0",
+        spot: Some(Spot::AboutUpdates),
+        title: tx("Updates mit Sprachpaket", "Updates with the language pack"),
+        body: tx(
+            "Liegt neben Paneldeck ein Sprachpaket, lädt das Update es nur mit, wenn es sich geändert hat (SHA-256 aus SHA256SUMS), und ersetzt es nach dem Programm. Scheitert das, bleibt das bisherige Paket – das Programm-Update läuft trotzdem durch, und eine Meldung sagt warum.",
+            "If a language pack sits next to Paneldeck, the update downloads it too only when it changed (SHA-256 from SHA256SUMS) and replaces it after the program. If that fails, the current pack stays – the program update still goes through, and a message says why.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::AboutUpdates)],
         done: None,
