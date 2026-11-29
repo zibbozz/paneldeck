@@ -49,6 +49,8 @@ pub(super) enum LlamaAct {
     LoadAnyway,
     /// Kleineren Kontext (Wert aus der Schätzung) einstellen und laden.
     SmallerContext(u32),
+    /// Jinja für das Modell einschalten (dauerhaft) und neu starten – nach dem Fehler „try using --jinja“.
+    EnableJinja,
 }
 
 /// Hinweis zu llama.cpp oben im Chat: Laden, Fehler mit den letzten Zeilen, Speicher-Warnung – mit Knöpfen.
@@ -228,6 +230,8 @@ struct RowCx<'a> {
     first_compacted: Option<usize>,
     /// Bilder des Chats (#357; für die Platzhalter an Werkzeug-Ergebnissen).
     images: &'a [crate::chat::images::ImageEntry],
+    /// llama.cpp ohne Jinja (#404): ein Fehler „try using --jinja“ bietet an, Jinja einzuschalten.
+    jinja_off: bool,
 }
 
 /// Ab so vielen Sekunden ohne Daten zeigt eine leere Antwort, wie lange schon gewartet wird (#299).
@@ -301,6 +305,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
     }
     let show_id = Id::new(("chat_show_original", session));
     let show_original = ui.data(|d| d.get_temp::<bool>(show_id)).unwrap_or(false);
+    let jinja_off = chat.llama_jinja_off;
     let ChatState { file, ui: cache, warning, follow, notice, usage, compact, ask, llama_banner: llama, .. } = chat;
     let msgs = &file.messages;
     let n = msgs.len();
@@ -346,6 +351,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
         show_id,
         first_compacted: msgs.iter().position(|m| m.compacted),
         images: &file.images,
+        jinja_off,
     };
     // Am Ende kleben, solange der Nutzer nicht hochscrollt; nach dem Öffnen und nach dem Senden einmal ganz nach unten.
     let jump = std::mem::take(follow);
@@ -485,7 +491,7 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
                 ui.label(RichText::new(format!("⚠ {n}")).small().color(crate::style::ui().warning));
             }
             if let (true, Some(e)) = (is_last && rc.has_error, &m.error) {
-                error_box(ui, e, lang, out);
+                error_box(ui, e, rc.jinja_off && crate::llm::llamacpp::error_needs_jinja(e), lang, out);
             } else if let Some(e) = &m.error {
                 ui.label(RichText::new(format!("{}: {e}", lang.t("Fehler", "Error"))).small().color(error_col()));
             } else if is_last && rc.can_regen {
@@ -1147,7 +1153,9 @@ fn code(ui: &mut Ui, text: &str) {
     });
 }
 
-fn error_box(ui: &mut Ui, e: &str, lang: Lang, out: &mut ChatOut) {
+/// Fehler der letzten Antwort mit „Wiederholen“. `jinja`: llama.cpp ohne Jinja und der Server verlangt Jinja (#404) –
+/// dann erklärt ein Hinweis das und bietet „Jinja einschalten und neu starten“ an.
+fn error_box(ui: &mut Ui, e: &str, jinja: bool, lang: Lang, out: &mut ChatOut) {
     egui::Frame::new().fill(error_col().gamma_multiply(0.15)).stroke(Stroke::new(1.0_f32, error_col().gamma_multiply(0.6))).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
@@ -1156,7 +1164,21 @@ fn error_box(ui: &mut Ui, e: &str, lang: Lang, out: &mut ChatOut) {
                 out.regenerate = true;
             }
         });
+        if jinja {
+            ui.label(RichText::new(jinja_hint(lang)).small());
+            if ui.button(lang.t("Jinja einschalten und neu starten", "Turn on Jinja and restart")).on_hover_text(lang.t("Schaltet Jinja für dieses Modell dauerhaft ein (Einstellungen → Modelle → Server & Modelle) und startet den Server neu, sobald das Modell nicht mehr antwortet.", "Turns Jinja on for this model permanently (Settings → Models → Servers & models) and restarts the server as soon as the model is not answering.")).clicked() {
+                out.llama = Some(LlamaAct::EnableJinja);
+            }
+        }
     });
+}
+
+/// Erklärung unter dem Fehler „try using --jinja“ (#404).
+fn jinja_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Die Chat-Vorlage dieses Modells braucht Jinja. Jinja ist für dieses Modell aus (Standard). Mit Jinja kann das Modell auch Werkzeuge nutzen – mit der Stufe, die du ihm erlaubst. Danach „Wiederholen“.",
+        "This model's chat template needs Jinja. Jinja is off for this model (the default). With Jinja the model can also use tools – at the level you allow it. Then press “Retry”.",
+    )
 }
 
 /// Läuft gerade eine IME-Eingabe (Vorschautext)? Dann gehört Enter der IME (Übernehmen), nicht dem Senden.
@@ -1342,9 +1364,41 @@ mod tests {
                 o.edit |= r.edit;
                 o.compact |= r.compact;
                 o.image = o.image.or(r.image);
+                o.llama = o.llama.or(r.llama);
             }
             o
         }
+    }
+
+    /// Klicktest 3.4.0 (Gemma 4 ohne Jinja): Der Fehler „try using --jinja“ erklärt das und bietet „Jinja einschalten
+    /// und neu starten“ an – nur bei llama.cpp ohne Jinja.
+    #[test]
+    fn a_jinja_error_offers_to_turn_on_jinja() {
+        let err = "The server reported an error (HTTP 500): this custom template is not supported, try using --jinja";
+        let mk = |jinja_off: bool| {
+            let mut a = ChatMsg::new(Role::Assistant, "");
+            a.error = Some(err.into());
+            let mut c = ChatState::new(ChatFile { messages: vec![ChatMsg::new(Role::User, "hi"), a], ..ChatFile::default() }, None);
+            c.llama_jinja_off = jinja_off;
+            c
+        };
+        for lang in [Lang::En, Lang::De] {
+            let mut c = mk(true);
+            let mut h = H::new();
+            h.frame(&mut c, lang, false, vec![]);
+            h.frame(&mut c, lang, false, vec![]);
+            let label = lang.t("Jinja einschalten und neu starten", "Turn on Jinja and restart");
+            assert!(h.texts.iter().any(|t| t == jinja_hint(lang)), "{:?}", h.texts);
+            let pos = h.pos_of(label).expect("Knopf gezeichnet");
+            assert_eq!(h.click(&mut c, lang, pos).llama, Some(LlamaAct::EnableJinja));
+            assert!(h.pos_of(lang.t("Wiederholen", "Retry")).is_some());
+        }
+        let mut c = mk(false);
+        let mut h = H::new();
+        h.frame(&mut c, Lang::En, false, vec![]);
+        h.frame(&mut c, Lang::En, false, vec![]);
+        assert!(h.pos_of("Turn on Jinja and restart").is_none(), "Jinja schon an bzw. kein llama.cpp: kein Knopf");
+        assert!(h.pos_of("Retry").is_some());
     }
 
     fn key(k: Key, m: Modifiers) -> Event {

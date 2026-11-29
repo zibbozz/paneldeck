@@ -165,6 +165,9 @@ pub struct ChatState {
     /// llama.cpp (#404): Hinweis oben im Chat (Laden, Absturz, Speicher-Warnung) und ob es eine Warnung ist; setzt die
     /// App je Bild aus dem Zustand des Servers.
     pub llama_banner: Option<(String, bool, crate::llm::llamacpp::manager::Phase)>,
+    /// llama.cpp (#404): das Modell des Chats läuft ohne Jinja (setzt die App je Bild) – dann bietet ein Fehler „try
+    /// using --jinja“ an, Jinja einzuschalten.
+    pub llama_jinja_off: bool,
     /// Beginn der laufenden Anfrage (für „Warte auf das Modell … N s“ solange nichts ankommt; #299).
     pub turn_started: Option<std::time::Instant>,
     /// Die eben fertige Antwort hat Text, aber keine Werkzeugaufrufe: Der nächste [`ChatState::tool_step`] sucht darin
@@ -312,6 +315,7 @@ impl ChatState {
             thinking: false,
             model_loading: false,
             llama_banner: None,
+            llama_jinja_off: false,
             turn_started: None,
             text_check: false,
             fail_streak: None,

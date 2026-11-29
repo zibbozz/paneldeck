@@ -50,6 +50,15 @@ pub fn spec_for(server: &LlmServer, model: &str, lang: Lang) -> Result<LaunchSpe
     })
 }
 
+/// Sagt die Fehlermeldung des Servers, dass die Chat-Vorlage des Modells Jinja braucht? llama-server ohne `--jinja`
+/// meldet bei Vorlagen, die er nur mit der Jinja-Engine auswerten kann (z. B. Gemma 4), HTTP 500 „this custom template
+/// is not supported, try using --jinja“. Erkannt wird `--jinja` oder „jinja“ zusammen mit „template“ (Groß- und
+/// Kleinschreibung egal), damit auch abgewandelte Meldungen späterer Versionen passen.
+pub fn error_needs_jinja(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("--jinja") || (e.contains("jinja") && e.contains("template"))
+}
+
 /// Kontext, mit dem das Modell startet (`-c`): eigene Angabe, sonst 32K – höchstens so viel, wie das Modell kann.
 pub fn start_ctx(server: &LlmServer, model: &str) -> u32 {
     opts::start_ctx(server.user_context(model), model_max_ctx(server, model))

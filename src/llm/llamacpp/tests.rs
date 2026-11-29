@@ -468,3 +468,21 @@ fn a_pending_restart_waits_for_the_answer_and_then_applies() {
     m.stop_all();
     m.wait_all_stopped(Duration::from_secs(10));
 }
+
+/// Klicktest 3.4.0: Gemma 4 ohne Jinja – llama-server meldet HTTP 500 „try using --jinja“; der Chat bietet dann an,
+/// Jinja einzuschalten. Andere Fehler bekommen den Hinweis nicht.
+#[test]
+fn errors_that_ask_for_jinja_are_recognised() {
+    for yes in [
+        "Der Server meldet einen Fehler (HTTP 500): this custom template is not supported, try using --jinja",
+        "The server reported an error (HTTP 500): this custom template is not supported, try using --jinja",
+        "TRY USING --JINJA",
+        "Chat template requires the Jinja engine",
+        "jinja: unsupported TEMPLATE",
+    ] {
+        assert!(error_needs_jinja(yes), "{yes}");
+    }
+    for no in ["", "Der Server meldet einen Fehler (HTTP 500): out of memory", "template not found", "jinja", "connection refused", "the chat template could not be applied"] {
+        assert!(!error_needs_jinja(no), "{no}");
+    }
+}

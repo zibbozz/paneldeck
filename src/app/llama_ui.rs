@@ -98,8 +98,10 @@ impl App {
             let (Some(meta), Some(chat)) = (e.meta.chat.as_ref(), e.chat.as_mut()) else { continue };
             let Some(s) = servers.iter().find(|s| s.id == meta.server && s.kind == ServerKind::LlamaCpp) else {
                 chat.llama_banner = None;
+                chat.llama_jinja_off = false;
                 continue;
             };
+            chat.llama_jinja_off = s.llama_without_jinja(&meta.model);
             if chat.busy() {
                 held.insert(Key::new(&s.id, &meta.model));
             }
@@ -182,6 +184,25 @@ impl App {
                 }
                 if let Some(spec) = self.llama_spec_of_chat(id) {
                     m.load_anyway(spec);
+                }
+            }
+            chat_ui::LlamaAct::EnableJinja => {
+                // Jinja dauerhaft einschalten (wie in den Einstellungen) und neu starten, sobald das Modell nicht mehr
+                // antwortet; läuft kein Server, startet die nächste Anfrage mit Jinja. „Wiederholen“ macht der Nutzer.
+                let Some(meta) = self.entries.get(&id).and_then(|e| e.meta.chat.clone()) else { return };
+                let Some(s) = self.settings.llm_servers.iter_mut().find(|s| s.id == meta.server && s.kind == ServerKind::LlamaCpp) else { return };
+                let mut cfg = s.model_cfg(&meta.model);
+                let Some(o) = cfg.llamacpp.as_mut() else { return };
+                o.jinja = true;
+                s.set_model_cfg(cfg);
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+                if let Some(spec) = self.llama_spec_of_chat(id) {
+                    let key = spec.key.clone();
+                    m.restart_soon(&key, spec);
+                }
+                if let Some(c) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut()) {
+                    c.llama_jinja_off = false;
+                    c.touch();
                 }
             }
         }
