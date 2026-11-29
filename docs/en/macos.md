@@ -79,4 +79,5 @@ The chain rules protect against steered agents (prompt injection), not against h
 - Finder integration only by hand (see above).
 - Clicking a path in the terminal never starts a program: apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, installers (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, shell scripts and every file with the execute bit are only shown in Finder.
 - Notifications appear as "Script Editor".
+- Since macOS 27 the system hides the environment of Apple's own programs (`/bin/sleep`, `/bin/zsh`, `/usr/bin/…`) from other processes. A process of such a program that **detaches** from a session (its parent becomes `launchd`) can no longer be recognised by Paneldeck's session mark, so it is missing from "still running" and *End all*. Programs still attached to the session are found through the process tree as before; the agent interface stays as strict as before (the mark can only restrict).
 - Installed monospace fonts are read from `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`.

@@ -980,6 +980,22 @@ mod sys_tests {
         assert_eq!(resolve_peer(peer, local), None);
     }
 
+    /// A `sleep` whose environment can be read. macOS 27 hides the environment of Apple's platform binaries
+    /// (`/bin/sleep`, `/bin/zsh` …) even from the same user (#415, found on a real Mac); an ad-hoc signed copy is no
+    /// platform binary. Elsewhere plain `sleep`.
+    fn readable_sleep() -> std::path::PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            let p = std::env::temp_dir().join(format!("paneldeck-test-sleep-{}", std::process::id()));
+            if std::fs::copy("/bin/sleep", &p).is_ok()
+                && std::process::Command::new("codesign").args(["-f", "-s", "-"]).arg(&p).output().is_ok_and(|o| o.status.success())
+            {
+                return p;
+            }
+        }
+        "sleep".into()
+    }
+
     #[test]
     fn child_process_and_its_job_tag() {
         let key = job_new().expect("job");
@@ -987,7 +1003,8 @@ mod sys_tests {
         assert_eq!(name, JOB_ENV);
         assert_eq!(tag.len(), 32);
         // A child with the tag, detached from nothing in particular: found via its environment.
-        let mut child = std::process::Command::new("sleep").arg("30").env(JOB_ENV, &tag).spawn().unwrap();
+        let sleep = readable_sleep();
+        let mut child = std::process::Command::new(&sleep).arg("30").env(JOB_ENV, &tag).spawn().unwrap();
         let pid = child.id();
         // wait until exec has happened (environ shows the tag)
         for _ in 0..100 {
@@ -1003,6 +1020,9 @@ mod sys_tests {
         assert_eq!(job_terminate_listed(key, &[(pid, process_born(pid).unwrap() + 1)]), 0, "wrong start time: not killed");
         assert_eq!(job_terminate_listed(key, &[(pid, process_born(pid).unwrap())]), 1);
         let _ = child.wait();
+        if sleep.is_absolute() {
+            let _ = std::fs::remove_file(&sleep);
+        }
         job_drop(key);
         assert_eq!(job_pids(key), None);
         assert_eq!(job_env(key), None);

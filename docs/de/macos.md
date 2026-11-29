@@ -79,4 +79,5 @@ Die Ketten-Regeln schützen vor gelenkten Agenten (Prompt Injection), nicht vor 
 - Finder-Integration nur von Hand (siehe oben).
 - Ein Klick auf einen Pfad im Terminal startet nie ein Programm: Apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, Installer (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, Shell-Skripte und jede Datei mit Ausführungsrecht werden nur im Finder gezeigt.
 - Benachrichtigungen erscheinen als „Skript-Editor“.
+- Ab macOS 27 verbirgt das System die Umgebung von Apples eigenen Programmen (`/bin/sleep`, `/bin/zsh`, `/usr/bin/…`) vor anderen Prozessen. Ein Prozess eines solchen Programms, der sich von einer Sitzung **löst** (sein Elternprozess wird `launchd`), ist über Paneldecks Sitzungsmarke nicht mehr zu erkennen und fehlt deshalb bei „noch laufend“ und *Alle beenden*. Programme, die noch an der Sitzung hängen, findet Paneldeck wie bisher über den Prozessbaum; die Agenten-Schnittstelle bleibt so streng wie bisher (die Marke kann nur einschränken).
 - Installierte Festbreitenschriften werden aus `/System/Library/Fonts`, `/Library/Fonts` und `~/Library/Fonts` gelesen.
