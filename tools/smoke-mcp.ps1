@@ -1675,6 +1675,11 @@ c.close()
     $ro = Tool 'read_process_output' @{ process = $pe.id; lines = 200 }
     Check 'llamacpp_read_process_output: feste Argumente samt --offline/--no-webui, -ngl 0, -fa off, --no-jinja, 127.0.0.1' (-not $ro.err -and $ro.data.text -match 'fake-llama-server args:' -and $ro.data.text -match '--offline' -and $ro.data.text -match '--no-webui' -and $ro.data.text -match '-ngl 0' -and $ro.data.text -match '-fa off' -and $ro.data.text -match '--no-jinja' -and $ro.data.text -match '--host 127\.0\.0\.1' -and $ro.data.note -match 'untrusted') $ro.text
     Check 'llamacpp_read_process_output: Umgebung bereinigt (kein LLAMA_ARG_*/HF_TOKEN), kein Schluessel' ($ro.data.text -notmatch 'env-leak' -and $ro.data.text -match 'api-key: none') $ro.text
+    # Review #404: CORS nur gleiche Herkunft, kein ffmpeg aus dem PATH, eigener Arbeitsordner; eigene Zeilen fuer Agenten ohne Pfade/Port.
+    Check 'llamacpp_read_process_output: --cors-origins localhost, --no-cors-credentials, --video-ffmpeg-dir, Arbeitsordner llamacpp-work' ($ro.data.text -match '--cors-origins localhost' -and $ro.data.text -match '--no-cors-credentials' -and $ro.data.text -match '--video-ffmpeg-dir' -and $ro.data.text -match 'fake-llama-server cwd: .*llamacpp-work') $ro.text
+    $own = @(($ro.data.text -split "`n") | Where-Object { $_ -like '`[paneldeck`]*' })
+    Check 'llamacpp_read_process_output: eigene Zeilen ([paneldeck]) ohne Pfade und Port' ($own.Count -ge 2 -and -not ($own | Where-Object { $_ -match "\b$llPort\b" -or $_ -match [regex]::Escape("$work") -or $_ -match 'fake_llama_server' })) ($own -join ' | ')
+    Check 'llamacpp_list_processes: Felder queued und answering' ($null -ne $pe.queued -and $pe.queued -eq $false -and $pe.answering -eq $false) ($pe | ConvertTo-Json -Compress)
     $LC = (Tool 'create_session' @{ kind = 'chat'; server = 'FakeLlama'; model = 'smoke-llama'; name = 'Smoke-Llama'; cwd = "$proj" }).data.id
     [void](Tool 'send_chat_message' @{ session = $LC; text = 'llama ping' })
     $w = Tool 'wait_for_status' @{ session = $LC; status = @('ready'); timeout_secs = 30 } 40000
@@ -2419,6 +2424,9 @@ c.close()
   $ff = Tool 'format_file' @{ path = $edJ; op = 'format' }
   Check 'Format, Schalter aus: format_file op=format forbidden mit Hinweis auf den Schalter' ((Code $ff) -eq 'forbidden' -and $ff.text -match 'Agents may format|Agenten d') $ff.text
   Check 'Format: format_file ohne op -> bad_args' ((Code (Tool 'format_file' @{ path = $edJ })) -eq 'bad_args')
+  # 3.4.0: ohne save-actions.json ist der Hauptschalter der Aktionen beim Speichern aus.
+  $lsa = Tool 'list_save_actions'
+  Check 'list_save_actions: Hauptschalter standardmaessig aus (3.4.0), keine Regeln' (-not $lsa.err -and $lsa.data.enabled -eq $false -and @($lsa.data.rules).Count -eq 0) $lsa.text
   Check 'Editor, Schalter aus: Datei unveraendert' ([IO.File]::ReadAllText($edA) -eq "alpha`r`nbeta`r`ngamma`r`n")
   # Steuern, alle Schalter an.
   $script:edSw = @{ open = $true; edit = $true; save = $true; format = $true }
