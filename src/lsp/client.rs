@@ -270,6 +270,9 @@ impl Client {
         }
         // Programme ohne Pfad (z. B. `node` in einer npm-Hülle) nie im Arbeitsordner (= Projekt) suchen.
         cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+        // macOS (#415): node & Co. of a server are found through the login shell's PATH, as the server itself.
+        #[cfg(target_os = "macos")]
+        cmd.env("PATH", crate::login_env::path());
         crate::platform::process::hide_window(&mut cmd);
         let job = crate::platform::process::SessionJob::new();
         if let Some(j) = &job {

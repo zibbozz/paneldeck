@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
-## [3.4.0] - WIP
+## [3.5.0] - WIP
 
 ### Added
 
@@ -24,7 +24,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ### Fixed
 
+- macOS: started from Finder, the Dock or at login, Paneldeck now finds the programs of your login shell's `PATH` (Claude Code in `~/.local/bin`, Homebrew, nvm …) – for the tutorial's check for Claude Code/Ollama, shells, language servers, the process list and actions on save. Before, only launchd's minimal `PATH` was used. The login shell is asked once in the background at start (at most 5 s); terminals were not affected (#415).
 - Terminal: a character typed without its own key event (`*` on German keyboards) was lost when Alt/Option was held at the end of the same frame, e.g. typing quickly `6*7) a@b` on a Mac. Only the leftover text of a shortcut that Paneldeck itself used is dropped now (#415).
+
+## [3.4.0] - WIP
 
 ## [3.3.1] - 2026-11-29
 
@@ -658,6 +661,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...HEAD
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...HEAD
 [3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0

@@ -48,6 +48,7 @@ mod links;
 // Smart-Modus des Editors (#367): Language-Server-Client, Server-Suche, vertrauenswürdige Ordner.
 mod lsp;
 mod llm;
+mod login_env;
 mod markdown;
 mod mcp;
 mod shellinit;
@@ -312,6 +313,8 @@ fn main() -> eframe::Result<()> {
     // (Aufrufer-Zuordnung, `platform::unix_proc`). Nur im Hub, nicht in Brücke/Weiterleitungen (die enden oben).
     #[cfg(target_os = "linux")]
     platform::unix_proc::become_subreaper();
+    // macOS (#415): PATH of the login shell for programs Paneldeck looks up or starts (Finder/Dock give launchd's PATH).
+    login_env::warm_up();
     eframe::run_native(
         "Paneldeck",
         options,

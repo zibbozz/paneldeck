@@ -28,6 +28,7 @@ pub(super) fn missing(need: Need, servers: usize) -> bool {
     if need == Need::Ollama && servers > 0 {
         return false;
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    // macOS: the login shell's PATH (Claude Code in ~/.local/bin, Ollama from Homebrew), `login_env`.
+    let path = crate::login_env::path();
     !in_path(&path, names(need))
 }

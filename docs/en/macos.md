@@ -30,7 +30,7 @@ The terminals use the shells from `/etc/shells`; the default is your login shell
 
 ## Desktop integration
 All switches are under *Settings → General → Desktop integration*.
-- **App menu and Dock** (since 3.4.0): *Paneldeck → Settings … ⌘,* opens the settings. **⌘Q** (and *Quit* in the app menu or the Dock) quits like *Quit* of the menu bar icon – with the same questions as closing when programs are still running, so a logout or shutdown waits for that answer too. A click on the Dock icon brings a minimized window, or one hidden in the menu bar, back. There is no Edit menu on purpose: its shortcuts would take ⌘C/⌘V from the terminal.
+- **App menu and Dock** (since 3.5.0): *Paneldeck → Settings … ⌘,* opens the settings. **⌘Q** (and *Quit* in the app menu or the Dock) quits like *Quit* of the menu bar icon – with the same questions as closing when programs are still running, so a logout or shutdown waits for that answer too. A click on the Dock icon brings a minimized window, or one hidden in the menu bar, back. There is no Edit menu on purpose: its shortcuts would take ⌘C/⌘V from the terminal.
 - **Menu bar:** instead of a tray icon Paneldeck shows an icon in the menu bar (click = show the window, menu: *Show Paneldeck* / *Quit*). *Close → tray* and *Minimize → tray* use it.
 - **Start at login** (off by default): a LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (instances with `--profile`/`--data-dir` get their own file) that starts Paneldeck minimized at the next login. macOS shows "Background item added" and lists it under *System Settings → General → Login Items*. Turning the switch off removes the file (a file without Paneldeck's marker is never touched). It cannot be turned on while Paneldeck runs from the disk image or a translocated location – move the app to *Applications* first.
 - **Notifications** (on by default) are shown through `osascript`. Because the app is not signed they appear under the name **"Script Editor"**; allow (or turn off) them in *System Settings → Notifications → Script Editor*.
@@ -46,7 +46,7 @@ All switches are under *Settings → General → Desktop integration*.
   4. Save it as "Open in Paneldeck". It appears on right-click → *Quick Actions* (or *Services*) on a folder. A running Paneldeck opens the folder as a new session.
 
 ## Keyboard
-Paneldeck uses the Mac keys (since 3.4.0): every app shortcut takes **Cmd** where Windows and Linux take Ctrl, and menus, tooltips and *Settings → Shortcuts* show them with the Mac symbols (`⇧⌘T`).
+Paneldeck uses the Mac keys (since 3.5.0): every app shortcut takes **Cmd** where Windows and Linux take Ctrl, and menus, tooltips and *Settings → Shortcuts* show them with the Mac symbols (`⇧⌘T`).
 - **Ctrl stays Ctrl** where it is the same key on a Mac: Ctrl+Tab / Ctrl+Shift+Tab (next/previous session or tab), Ctrl+Space (completion) and, in the terminal, everything for the program (Ctrl+C interrupts, Ctrl+R, Ctrl+A …).
 - **Terminal:** Cmd never reaches the program. ⌘C copies the selection (without a selection it does nothing), ⌘V pastes, ⌘-click opens links and paths. **Option types characters** (Option+L = `@`, Option+7 = `|` on German keyboards) – it is not Meta.
 - **Editor:** ⌘S, ⌘Z/⇧⌘Z, ⌘F, ⌘A … as in every Mac app; ⌘←/→ line start/end, ⌘↑/↓ start/end of the file, ⌥←/→ and ⌥⌫ by word, Ctrl+A/E line start/end. **Replace is ⌥⌘F** (⌘H hides the app).
