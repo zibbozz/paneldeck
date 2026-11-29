@@ -67,7 +67,10 @@ fn llama_banner(ui: &mut Ui, text: &str, alarm: bool, phase: &crate::llm::llamac
             ui.label(if alarm { RichText::new(head).color(crate::style::ui().warning) } else { RichText::new(head).small().color(style::dim(ui)) });
         });
         if !lines.is_empty() {
-            ui.add(egui::Label::new(RichText::new(lines).small().monospace()).wrap());
+            // Der Hinweis steht fest über dem Verlauf: die letzten Zeilen der Ausgabe nur begrenzt hoch (scrollbar).
+            egui::ScrollArea::vertical().id_salt("llama_banner_lines").max_height(LLAMA_LINES_H).auto_shrink([false, true]).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(lines).small().monospace()).wrap());
+            });
         }
         if !alarm {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
@@ -101,6 +104,9 @@ fn llama_banner(ui: &mut Ui, text: &str, alarm: bool, phase: &crate::llm::llamac
         });
     });
 }
+
+/// Höchste Höhe der Ausgabezeilen im Hinweis zu llama.cpp (darüber scrollen sie).
+const LLAMA_LINES_H: f32 = 140.0;
 
 /// Höhe der Kopfzeile (Füllstand des Kontexts, dauerhafte Freigaben).
 const HEAD_H: f32 = 24.0;
@@ -355,21 +361,26 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
     };
     // Am Ende kleben, solange der Nutzer nicht hochscrollt; nach dem Öffnen und nach dem Senden einmal ganz nach unten.
     let jump = std::mem::take(follow);
+    // Hinweis des Chats und Hinweis zu llama.cpp (Laden, Absturz mit „Neu starten“, Speicher-Warnung; #404) stehen fest
+    // über dem Verlauf – im Verlauf wären sie in längeren Chats weggescrollt (er klebt am Ende).
+    if notice.is_some() || llama.is_some() {
+        ui.add_space(S2);
+    }
+    if let Some(n) = notice.as_deref() {
+        egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(6)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(n).small().color(style::dim(ui)));
+        });
+        ui.add_space(S1);
+    }
+    if let Some((text, alarm, phase)) = llama.as_ref() {
+        llama_banner(ui, text, *alarm, phase, lang, out);
+        ui.add_space(S1);
+    }
     let area = egui::ScrollArea::vertical().id_salt(("chat_scroll", session)).stick_to_bottom(true).auto_shrink([false, false]);
     area.show_viewport(ui, |ui, viewport| {
         let content_top = ui.max_rect().min.y;
         ui.add_space(S2);
-        if let Some(n) = notice.as_deref() {
-            egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(6)).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new(n).small().color(style::dim(ui)));
-            });
-            ui.add_space(S1);
-        }
-        if let Some((text, alarm, phase)) = llama.as_ref() {
-            llama_banner(ui, text, *alarm, phase, lang, out);
-            ui.add_space(S1);
-        }
         if let Some(w) = warning.clone() {
             egui::Frame::new().fill(crate::style::ui().chat_approval_bg).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(8)).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1368,6 +1379,27 @@ mod tests {
             }
             o
         }
+    }
+
+    /// Klicktest 3.4.0: Der Hinweis zu llama.cpp (Absturz mit „Neu starten“) stand oben im Verlauf und war in längeren
+    /// Chats weggescrollt. Jetzt steht er fest darüber: auch am Ende eines langen Chats sichtbar und klickbar.
+    #[test]
+    fn the_llama_banner_stays_visible_in_a_long_chat() {
+        use crate::llm::llamacpp::manager::Phase;
+        let mut file = ChatFile::default();
+        for i in 0..80 {
+            file.messages.push(ChatMsg::new(if i % 2 == 0 { Role::User } else { Role::Assistant }, format!("message {i}\n\nwith a second paragraph")));
+        }
+        let mut c = ChatState::new(file, None);
+        c.llama_banner = Some(("llama.cpp crashed (exit code 0xC0000005 (-1073741819)).\n\nlast line".into(), true, Phase::Crashed));
+        let mut h = H::new();
+        for _ in 0..4 {
+            h.frame(&mut c, Lang::En, false, vec![]);
+        }
+        assert!(h.texts.iter().any(|t| t == "message 79"), "der Verlauf steht am Ende");
+        let pos = h.pos_of("Restart").expect("Knopf „Restart“ gezeichnet");
+        assert!(pos.y < 200.0, "über dem Verlauf, nicht weggescrollt: {pos:?}");
+        assert_eq!(h.click(&mut c, Lang::En, pos).llama, Some(LlamaAct::Restart));
     }
 
     /// Klicktest 3.4.0 (Gemma 4 ohne Jinja): Der Fehler „try using --jinja“ erklärt das und bietet „Jinja einschalten

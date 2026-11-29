@@ -1080,7 +1080,7 @@ impl Manager {
                 });
             }
             Ok(c) => {
-                let code_s = c.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+                let code_s = exit_code_text(c);
                 let t = match lang {
                     Lang::De => format!("llama-server ist unerwartet beendet (Exit-Code {code_s})"),
                     Lang::En => format!("llama-server ended unexpectedly (exit code {code_s})"),
@@ -1129,6 +1129,19 @@ impl Drop for UseGuard {
     }
 }
 
+/// Exit-Code für die Anzeige: Windows-Statuscodes (NTSTATUS ab `0xC0000000`, als negative Zahl gemeldet) auch
+/// hexadezimal – `0xC0000005 (-1073741819)` –, sonst die Zahl; unbekannt = „?“.
+pub fn exit_code_text(code: Option<i64>) -> String {
+    let Some(c) = code else { return "?".into() };
+    // -1 (0xFFFFFFFF) ist kein Statuscode, sondern meist „beendet“ ohne eigenen Code.
+    let ntstatus = (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&c) && (0xC000_0000..0xFFFF_FFFF).contains(&(c as u32));
+    if ntstatus {
+        format!("0x{:08X} ({})", c as u32, c as u32 as i32)
+    } else {
+        c.to_string()
+    }
+}
+
 /// Text zum Exit-Code (Windows: fehlende DLL = Laufzeit von Visual C++ oder Treiber).
 fn crash_hint(code: Option<i64>, lang: Lang) -> String {
     let c = code.map(|c| c as u32);
@@ -1147,8 +1160,8 @@ fn crash_hint(code: Option<i64>, lang: Lang) -> String {
 pub fn failure_text(e: &Entry, lang: Lang) -> String {
     let head = match &e.phase {
         Phase::Crashed => match lang {
-            Lang::De => format!("llama.cpp ist abgestürzt (Exit-Code {}). {}", e.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()), e.message.clone().unwrap_or_default()),
-            Lang::En => format!("llama.cpp crashed (exit code {}). {}", e.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()), e.message.clone().unwrap_or_default()),
+            Lang::De => format!("llama.cpp ist abgestürzt (Exit-Code {}). {}", exit_code_text(e.exit_code), e.message.clone().unwrap_or_default()),
+            Lang::En => format!("llama.cpp crashed (exit code {}). {}", exit_code_text(e.exit_code), e.message.clone().unwrap_or_default()),
         },
         _ => e.message.clone().unwrap_or_else(|| Phase::Failed.label(lang)),
     };
@@ -1334,8 +1347,8 @@ pub fn banner(st: &Status, lang: Lang, log: &[String]) -> Option<(String, bool)>
         Phase::Failed => Some((st.message.clone().unwrap_or_default(), true)),
         Phase::Crashed => {
             let mut t = match lang {
-                Lang::De => format!("llama.cpp ist abgestürzt (Exit-Code {}). {}", st.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()), st.message.clone().unwrap_or_default()),
-                Lang::En => format!("llama.cpp crashed (exit code {}). {}", st.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()), st.message.clone().unwrap_or_default()),
+                Lang::De => format!("llama.cpp ist abgestürzt (Exit-Code {}). {}", exit_code_text(st.exit_code), st.message.clone().unwrap_or_default()),
+                Lang::En => format!("llama.cpp crashed (exit code {}). {}", exit_code_text(st.exit_code), st.message.clone().unwrap_or_default()),
             };
             let lines: Vec<&String> = log.iter().filter(|l| !l.starts_with("[paneldeck]")).collect();
             if !lines.is_empty() {
@@ -1404,5 +1417,17 @@ pub(crate) mod tests {
         assert_ne!(crash_hint(Some(0xC000_0135u32 as i32 as i64), Lang::En), crash_hint(Some(1), Lang::En));
         assert!(crash_hint(Some(0xC000_0005u32 as i32 as i64), Lang::En).contains("Start with CPU"));
         assert!(crash_hint(Some(0xC000_0005u32 as i32 as i64), Lang::De).contains("Mit CPU starten"));
+    }
+
+    /// Klicktest 3.4.0: „Exit-Code -1073741819“ sagt wenig – Windows-Statuscodes stehen auch hexadezimal da.
+    #[test]
+    fn windows_status_codes_are_shown_in_hex_too() {
+        assert_eq!(exit_code_text(Some(-1073741819)), "0xC0000005 (-1073741819)");
+        assert_eq!(exit_code_text(Some(0xC000_0135)), "0xC0000135 (-1073741515)", "auch als positive Zahl gemeldet");
+        assert_eq!(exit_code_text(Some(3)), "3");
+        assert_eq!(exit_code_text(Some(0)), "0");
+        assert_eq!(exit_code_text(Some(-1)), "-1", "kein NTSTATUS");
+        assert_eq!(exit_code_text(Some(i64::from(u32::MAX) + 1)), "4294967296");
+        assert_eq!(exit_code_text(None), "?");
     }
 }
