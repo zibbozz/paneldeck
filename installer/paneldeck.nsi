@@ -171,8 +171,9 @@ Section "$(NAME_Main)" SecMain
 SectionEnd
 
 !ifdef LANGPACK
-; Sprachpaket (#368): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente.
-Section /o "$(NAME_Pack)" SecPack
+; Sprachpaket (#368): nur im Full-Installer (-DLANGPACK), dort standardmäßig angehakt (abwählbar); NSIS zeigt die Größe.
+; Der Lite-Installer (ohne -DLANGPACK) fasst einen vorhandenen Ordner langpack\ bei einem Update nie an (nur die Deinstallation räumt ihn weg).
+Section "$(NAME_Pack)" SecPack
   ; altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen
   RMDir /r "$INSTDIR\langpack"
   SetOutPath "$INSTDIR\langpack"
@@ -188,7 +189,7 @@ FunctionEnd
 !endif
 
 !ifdef LLAMACPP
-; llama.cpp (#404): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente. Die Builds werden
+; llama.cpp (#404): in Lite und Full (-DLLAMACPP), standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente. Die Builds werden
 ; ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
 Section /o "$(NAME_Llama)" SecLlama
   RMDir /r "$INSTDIR\llamacpp\cpu"
@@ -273,9 +274,12 @@ Function .onInit
       !insertmacro UnselectSection ${SecContext}
     ${EndIf}
 !ifdef LANGPACK
-    ; installiertes Sprachpaket beim stillen Update mitnehmen
+    ; Full: Sprachpaket ist standardmäßig angehakt; bei einem stillen Update über eine Installation ohne Paket bleibt es weg,
+    ; mit installiertem Paket wird es mitgenommen. (Lite hat diese Komponente nicht und lässt langpack\ unberührt.)
     ${If} ${FileExists} "$INSTDIR\langpack\tools\*.*"
       !insertmacro SelectSection ${SecPack}
+    ${Else}
+      !insertmacro UnselectSection ${SecPack}
     ${EndIf}
 !endif
 !ifdef LLAMACPP

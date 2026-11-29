@@ -31,7 +31,7 @@ Paneldeck works **offline**: it only contacts GitHub when you check for updates 
 <p align="center"><img src="docs/images/kosten.png" alt="Cost overview" width="85%"><br><sub>Cost overview: today, 7 days, total, daily budget and most expensive sessions.</sub></p>
 
 ## Download
-Paneldeck is distributed only through **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – each release has an installer (`Paneldeck-Setup-<version>.exe`), a portable ZIP (`paneldeck-<version>-windows-x64.zip`) and, from 2.1.0 on, `SHA256SUMS.txt` with the checksums of both, all built from this repository.
+Paneldeck is distributed only through **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – each release has an installer (`Paneldeck-Setup-<version>.exe`, with llama.cpp as an optional component), a portable ZIP (`paneldeck-<version>-windows-x64.zip`) and, from 2.1.0 on, `SHA256SUMS.txt` with the checksums; from 3.5.0 on also the **Full installer** (`Paneldeck-Setup-<version>-full.exe`, additionally with the language pack for the editor) and the optional ZIPs with llama.cpp (`…-llamacpp.zip`) and with the language pack (`…-langpack.zip`), all built from this repository.
 
 **Linux** (from 2.5.0, x86_64; Ubuntu 22.04 / Debian 12 / Fedora 39 or newer): an AppImage (updates itself), a `.deb`, an `.rpm` and a tarball, built by GitHub Actions; their checksums are in the same `SHA256SUMS.txt`. Installation, data folder and desktop integration: [Linux](docs/en/linux.md).
 

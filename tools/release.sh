@@ -129,16 +129,15 @@ if [ "$IS_WIN" = 1 ] && [ "${SKIP_LLAMACPP:-0}" != 1 ]; then
   LLAMA_DIR="dist/llamacpp-$V/llamacpp"
 fi
 if [ -n "$MAKENSIS" ]; then
-  "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
-    -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
-  # Voll-Installer mit den Komponenten „Sprachpaket“ (#368) und „llama.cpp“ (#404) – beide standardmäßig nicht angehakt,
-  # die zweite Lizenzseite einer Komponente nur, wenn sie angehakt ist
-  if [ -n "$PACK_DIR" ] || [ -n "$LLAMA_DIR" ]; then
-    FULL_DEFS=()
-    if [ -n "$PACK_DIR" ]; then FULL_DEFS+=(-DLANGPACK="$(abspath "$PACK_DIR")"); fi
-    if [ -n "$LLAMA_DIR" ]; then FULL_DEFS+=(-DLLAMACPP="$(abspath "$LLAMA_DIR")"); fi
-    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
-      "${FULL_DEFS[@]}" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
+  # Zwei Installer (ab 3.5.0): Lite (Paneldeck-Setup-<v>.exe, das Selbst-Update nimmt ihn) mit der Komponente „llama.cpp“
+  # (#404, standardmäßig nicht angehakt) und Full (…-full.exe) = Lite + Komponente „Sprachpaket“ (#368, standardmäßig angehakt).
+  # Die zweite Lizenzseite einer Komponente erscheint nur, wenn sie angehakt ist. Ohne llama.cpp-Cache (CI, --no-llamacpp)
+  # entsteht Lite ohne die Komponente; Full gibt es nur mit Sprachpaket.
+  LITE_DEFS=()
+  if [ -n "$LLAMA_DIR" ]; then LITE_DEFS+=(-DLLAMACPP="$(abspath "$LLAMA_DIR")"); fi
+  "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"     ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
+  if [ -n "$PACK_DIR" ]; then
+    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"       ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DLANGPACK="$(abspath "$PACK_DIR")" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
   fi
 else
   echo "Hinweis: makensis nicht gefunden – kein Installer (Windows: winget install NSIS.NSIS)"
@@ -296,9 +295,9 @@ if [ "$PUBLISH" = 1 ]; then
   ci_assets macos "$MACOS_DIR" SHA256SUMS-macos.txt "${MACOS_FILES[@]}"
   cat "$SUMS_DIR/SHA256SUMS.txt"
   ASSETS=("dist/paneldeck-$V-windows-x64.zip")
-  # Sprachpaket (#368): ZIP mit Sprachpaket und Voll-Installer
+  # Sprachpaket (#368): ZIP mit Sprachpaket und Full-Installer
   [ -f "dist/paneldeck-$V-windows-x64-langpack.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-langpack.zip")
-  # llama.cpp (#404): ZIP mit llama.cpp und Voll-Installer
+  # llama.cpp (#404): ZIP mit llama.cpp (der Lite-Installer enthält die Komponente)
   [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-llamacpp.zip")
   [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V-full.exe")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V.exe")

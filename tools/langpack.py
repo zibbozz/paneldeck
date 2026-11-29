@@ -164,6 +164,9 @@ def fetch_one(t, conf):
     if t["source"]["type"] == "build":
         return
     if not t.get("url") or not t.get("version"):
+        if LOCKED and t.get("optional"):
+            print(f"{t['name']}: nicht gepinnt, optional – wird im Sprachpaket ausgelassen")
+            return
         if LOCKED:
             sys.exit(f"{t['name']}: nicht gepinnt – vor dem Release pinnen (pin + fetch, dann von Hand prüfen)")
         print(f"{t['name']}: nicht gepinnt (python tools/langpack.py pin {t['name']})")
