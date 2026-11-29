@@ -48,6 +48,12 @@ shutil.copy2(SRC, EXE)
 with open(os.path.join(FAKEBIN, "claude"), "w") as f:
     f.write("#!/bin/sh\necho \"fake-claude $*\" >> \"%s/calls.txt\"\n" % FAKEBIN)
 os.chmod(os.path.join(FAKEBIN, "claude"), 0o755)
+# A program that outlives its session (for the quit question): Apple's own binaries hide their environment from
+# Paneldeck on macOS 27, so the job tag would not be found – an ad-hoc signed copy of `sleep` is an ordinary program.
+SLEEPER = os.path.join(PROJ, "pd-sleeper")
+shutil.copyfile("/bin/sleep", SLEEPER)
+os.chmod(SLEEPER, 0o755)
+subprocess.run(["codesign", "-f", "-s", "-", SLEEPER], capture_output=True)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("PANELDECK_") and not k.startswith("CLAUDE")}
 # An empty ~/.zshrc: without one zsh starts its new-user wizard, which would eat the keystrokes.
 open(os.path.join(HOME, ".zshrc"), "w").close()
@@ -322,47 +328,56 @@ try:
     proc = '(first process whose unix id is %d)' % hub.pid
     ok, names = osa('tell application "System Events" to tell %s to get name of every menu item of menu 1 of menu bar item 2 of menu bar 1' % proc)
     check("app menu has Paneldeck titles and Settings …", ok and all(n in names for n in ("About Paneldeck", "Settings …", "Hide Paneldeck", "Quit Paneldeck")), names)
-    shot_allowed = lambda: "forbidden" not in json.dumps(b.call("screenshot"))[:400]
-    before = shot_allowed()
+    # The settings are a window of their own ("Paneldeck – Settings"): seen through the window list, not the screenshot.
+    windows = lambda: osa('tell application "System Events" to tell %s to get name of every window' % proc)[1]
+    has_settings = lambda: "Settings" in windows()
+    for _ in range(2):  # left open by the palette step?
+        if has_settings():
+            key("escape")
+            time.sleep(0.6)
+    before = has_settings()
     keystroke(",", "cmd")
-    time.sleep(1.0)
-    opened = not shot_allowed()
+    opened = wait_for(has_settings, 3)
     key("escape")
-    time.sleep(0.6)
-    check("⌘, opens the settings", before and opened, (before, opened))
-    osa('tell application "System Events" to tell %s to set value of attribute "AXMinimized" of window 1 to true' % proc)
+    closed = wait_for(lambda: not has_settings(), 3)
+    check("⌘, opens the settings (Esc closes them)", not before and opened and closed, (before, opened, closed, windows()))
+    main = 'window "Paneldeck"'
+    osa('tell application "System Events" to tell %s to set value of attribute "AXMinimized" of %s to true' % (proc, main))
     time.sleep(1.2)
-    _, mini = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of window 1' % proc)
+    _, mini = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of %s' % (proc, main))
     ok, out = osa('tell application "System Events" to tell process "Dock" to click UI element "paneldeck" of list 1')
     time.sleep(1.5)
-    _, after = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of window 1' % proc)
+    _, after = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of %s' % (proc, main))
     check("a click on the Dock icon brings the minimized window back", mini == "true" and after == "false", (mini, out, after))
 
-    # Cmd+Q with a running program asks first (the hub keeps running), Esc cancels.
-    type_text("sleep 300")
-    key("return")
-    time.sleep(1.0)
+    # Cmd+Q asks about programs that would outlive Paneldeck (detached from the terminal; a program in the terminal's
+    # foreground ends with its session and is not asked about – on every platform). Esc cancels.
+    _, sid = sessions(b)
+    b.tool("send_text", {"session": sid, "text": "(perl -MPOSIX -e 'POSIX::setsid(); exec \"./pd-sleeper\", \"300\"' &); echo detached-ok\n"})
+    wait_for(lambda: "detached-ok\n" in term(b, sid), 4)
+    time.sleep(2.0)  # the job's process list is refreshed every 1.5 s
     keystroke("q", "cmd")
     time.sleep(2.0)
-    check("⌘Q with a running program asks instead of quitting", hub.poll() is None)
+    check("⌘Q with a detached program asks instead of quitting", hub.poll() is None)
     key("escape")
     time.sleep(1.0)
     check("Esc in the question keeps Paneldeck running", hub.poll() is None)
-    front()
-    keystroke("c", "ctrl")
-    time.sleep(1.0)
+    subprocess.run(["pkill", "-f", SLEEPER])
+    time.sleep(2.0)
     b.close()
-    # Without running programs Cmd+Q quits (through the same path as Quit in the menu bar icon).
+    # Without such programs Cmd+Q quits (through the same path as Quit in the menu bar icon).
+    alive = hub.poll() is None
     keystroke("q", "cmd")
     try:
         hub.wait(8)
     except subprocess.TimeoutExpired:
         pass
-    check("⌘Q without running programs quits", hub.poll() is not None)
+    check("⌘Q without such programs quits", alive and hub.poll() is not None, "already ended before ⌘Q" if not alive else "")
 finally:
     if hub and hub.poll() is None:
         hub.kill()
         hub.wait(5)
+    subprocess.run(["pkill", "-f", SLEEPER])
     subprocess.run(["pbcopy"], input=clip)
     try:
         os.rmdir(LOCK)
