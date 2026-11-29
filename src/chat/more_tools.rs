@@ -5,9 +5,10 @@
 //! kein `more_tools` (Entscheidung des Nutzers in #393).
 //!
 //! **Kein Umweg an den Regeln vorbei:** Was `more_tools` nennt und beschreibt, kommt aus `ToolPolicy::specs` – genau den
-//! Werkzeugen, die die volle Fassung bekäme (Stufe, Modus, abgewählte Werkzeuge, Editor- und andere Schalter,
-//! Projektordner). Jeder Aufruf – gelistet, geladen oder einfach beim Namen genannt – läuft wie bisher durch
-//! `ToolPolicy::check` (Stufe, echtes Schema, Umweg- und Start-Schutz), den Plan-Modus (`plan::gate`) und die Freigabe.
+//! Werkzeugen, die die volle Fassung bekäme (seit #414 jedes nicht abgewählte Werkzeug des To-do-Modus, auch über der
+//! Stufe, bei ausgeschaltetem Schalter oder ohne offenes Dokument; die Karte sagt dann, warum es gerade nicht läuft).
+//! Jeder Aufruf – gelistet, geladen oder einfach beim Namen genannt – läuft wie bisher durch `ToolPolicy::check` (Stufe,
+//! Schalter, Zustand, echtes Schema, Umweg- und Start-Schutz), den Plan-Modus (`plan::gate`) und die Freigabe.
 //! `more_tools` selbst liest nur (Stufe Lesen, ohne Freigabe, auch im Plan-Modus) und führt nichts aus.
 //!
 //! **Geladene Werkzeuge:** Ein gelungenes `more_tools` mit `name` setzt das Werkzeug für die folgenden Anfragen des Chats mit
@@ -107,8 +108,12 @@ pub fn deferred(policy: &ToolPolicy) -> Vec<ToolSpec> {
     policy.specs().into_iter().filter(|s| !shown_directly(policy, &s.name)).collect()
 }
 
+/// Steht das Werkzeug direkt in der Liste der Kurzfassung? Kern-Werkzeuge nur, wenn sie gerade laufen können (#414: Stufe,
+/// Projektordner, Hintergrund-Befehle) – sonst kosteten die zehn Datei- und Befehlswerkzeuge eines Chats ohne Projektordner
+/// oder bei Stufe Lesen Platz in 8192 Tokens, obwohl jeder Aufruf abgelehnt würde. Das Modell kennt sie trotzdem: Die
+/// Liste von `more_tools` nennt sie, und die Karte sagt, warum sie gerade nicht laufen. Nachgeladene immer.
 fn shown_directly(policy: &ToolPolicy, name: &str) -> bool {
-    is_core(name) || policy.loaded.iter().any(|l| l == name)
+    (is_core(name) && policy.ready(name)) || policy.loaded.iter().any(|l| l == name)
 }
 
 /// Werkzeugname aus den Argumenten (`name`, nachsichtig auch `tool`), bereinigt: ohne Leerraum, Anführungszeichen und `()`,
@@ -146,7 +151,7 @@ pub fn run(policy: &ToolPolicy, args: &Value) -> ToolResult {
         Some(s) => Ok(card(policy, s)),
         None if exists(&want) => Err((
             "forbidden".into(),
-            format!("{want} is not available in this chat (tool level, to-do mode, a switch or the user's selection in Settings → Models → Servers & models). Do not call it; tell the user if it is needed."),
+            format!("{want} is not available in this chat (the user switched it off for this model in Settings → Models → Servers & models, or it belongs to the other to-do mode). Do not call it; tell the user if it is needed."),
         )),
         None => Err(("unknown_tool".into(), format!("There is no tool named “{}”. Call more_tools without name for the list.", mcp::short(&want, 80)))),
     }
@@ -172,7 +177,14 @@ fn card(policy: &ToolPolicy, s: &ToolSpec) -> Value {
             v["example"] = ex;
         }
     }
-    v["next"] = json!(format!("Now call {} by its name with these fields (the ids in the example are placeholders).", s.name));
+    // #414: gelistet, aber gerade nicht nutzbar (Stufe, Schalter, kein offenes Dokument …) – derselbe Grund wie beim Aufruf.
+    match policy.unavailable_reason(&s.name) {
+        Some(why) => {
+            v["not_usable_now"] = json!(why);
+            v["next"] = json!("It cannot run right now (see not_usable_now): do what that message says first, or tell the user.");
+        }
+        None => v["next"] = json!(format!("Now call {} by its name with these fields (the ids in the example are placeholders).", s.name)),
+    }
     v
 }
 

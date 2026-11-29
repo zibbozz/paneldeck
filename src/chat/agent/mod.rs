@@ -475,14 +475,16 @@ pub fn schema_for(call: &ToolCall) -> Option<Value> {
     if is_local(call) { def(&call.name).map(|d| d.schema) } else { None }
 }
 
-/// Wird das Werkzeug angeboten? `Err` = Grund für das Modell.
+/// Kann das Werkzeug in diesem Chat gerade laufen (Projektordner, Einstellungen, Hintergrund-Befehle)? `Err` = Grund und
+/// Weg für das Modell (englisch). Seit #414 bekommt das Modell das Werkzeug trotzdem in seiner Liste; der Aufruf endet dann
+/// vor jeder Freigabe-Frage mit `not_available` und dieser Meldung (`chat::tools::ToolPolicy::check`).
 pub fn offered(d: &AgentDef, env: &AgentEnv) -> Result<(), String> {
     match d.needs {
         Needs::Nothing => Ok(()),
         Needs::Root if env.has_root() => Ok(()),
-        Needs::Root => Err(format!("{} needs a project folder, and this chat has none.", d.name)),
+        Needs::Root => Err(format!("{} needs a project folder, and this chat has none; only the user can give a chat a project folder.", d.name)),
         Needs::WebFetch if env.settings.web_fetch => Ok(()),
-        Needs::WebFetch => Err("web_fetch is switched off in Settings → Models → Tools in chats.".into()),
+        Needs::WebFetch => Err("web_fetch is switched off in Settings → Models → Tools in chats; only the user can switch it on.".into()),
         Needs::WebSearch => web::search_ready(&env.settings),
         Needs::Background if env.background => Ok(()),
         Needs::Background => Err(format!("{} works on background commands, and this chat has none – start one with run_command and background: true.", d.name)),

@@ -1910,7 +1910,8 @@ mod tests {
         let res: Vec<&ChatMsg> = c.messages().iter().filter(|m| m.role == Role::Tool).collect();
         assert_eq!(res.len(), 3);
         assert_eq!(res[0].status, Some(ToolStatus::Ok));
-        assert!(res[0].content.contains("screenshot: ") && !res[0].content.contains("rename_session"), "{}", res[0].content);
+        // #414: die Liste nennt auch Werkzeuge über der Stufe (rename_session bei Lesen) – ihr Aufruf würde abgelehnt
+        assert!(res[0].content.contains("screenshot: ") && res[0].content.contains("rename_session: "), "{}", res[0].content);
         assert!(res[1].status == Some(ToolStatus::Ok) && res[1].content.contains(r#""tool":"screenshot""#), "{}", res[1].content);
         assert_eq!(res[2].content, r#"{"sessions":[]}"#);
         assert_eq!(c.messages().last().unwrap().content, "Done.");
@@ -1919,8 +1920,9 @@ mod tests {
         consistent(&c);
     }
 
-    /// #393: `more_tools` schaltet nichts frei – bei Lesen weder die Karte noch den Aufruf eines schreibenden Werkzeugs;
-    /// bei Steuern wartet ein nicht gelistetes schreibendes Werkzeug wie jedes andere auf die Freigabe.
+    /// #393: `more_tools` schaltet nichts frei – bei Lesen beschreibt die Karte ein schreibendes Werkzeug (#414: das Modell
+    /// kennt es) samt dem Grund, warum es nicht läuft, und der Aufruf wird abgelehnt; bei Steuern wartet ein nicht
+    /// gelistetes schreibendes Werkzeug wie jedes andere auf die Freigabe.
     #[test]
     fn more_tools_does_not_unlock_anything_and_approvals_stay() {
         use serde_json::json;
@@ -1933,9 +1935,12 @@ mod tests {
         c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
         assert!(drive(&mut c, &b, &policy(crate::mcp::McpLevel::Read, 10), &|_| panic!("darf nicht laufen")).is_empty());
         let res: Vec<&ChatMsg> = c.messages().iter().filter(|m| m.role == Role::Tool).collect();
-        assert!(res[0].status == Some(ToolStatus::Error) && res[0].content.contains("forbidden") && !res[0].content.contains("parameters"), "{}", res[0].content);
-        assert!(res[1].status == Some(ToolStatus::Denied) && res[1].content.contains("forbidden"), "{}", res[1].content);
-        assert!(super::super::more_tools::loaded(c.messages()).is_empty(), "verweigert = nicht geladen");
+        // #414: die Karte kommt (das Modell soll das Werkzeug kennen) und sagt, warum es gerade nicht läuft …
+        assert!(res[0].status == Some(ToolStatus::Ok) && res[0].content.contains("parameters") && res[0].content.contains("not_usable_now") && res[0].content.contains("needs the tool level Control"), "{}", res[0].content);
+        // … der Aufruf selbst bleibt abgelehnt, ohne Freigabe-Frage und ohne Ausführung.
+        assert!(res[1].status == Some(ToolStatus::Denied) && res[1].content.contains("forbidden") && res[1].content.contains("Only the user can raise it"), "{}", res[1].content);
+        assert!(c.pending_approval().is_none());
+        assert_eq!(super::super::more_tools::loaded(c.messages()), ["rename_session"], "geladen heißt nur gelistet, nicht erlaubt");
         consistent(&c);
         // Steuern: Freigabe wie bei einem gelisteten Werkzeug
         let b = Script::new(vec![vec![tc("c", "rename_session", json!({"session": 1, "name": "x"})), TurnEvent::Done], vec![TurnEvent::Delta("ok".into()), TurnEvent::Done]]);
@@ -1944,6 +1949,59 @@ mod tests {
         c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
         assert!(drive(&mut c, &b, &policy(crate::mcp::McpLevel::Control, 10), &|_| panic!("erst nach der Freigabe")).is_empty());
         assert_eq!(c.pending_approval().map(|p| p.name.as_str()), Some("rename_session"));
+    }
+
+    /// #414: Das Modell kennt jedes Werkzeug; ruft es eines auf, das gerade nicht laufen kann (Stufe Lesen, Schalter aus,
+    /// kein offenes Dokument, kein Projektordner), läuft nichts, es gibt keine Freigabe-Frage, und das Ergebnis nennt den
+    /// Grund – das Modell antwortet danach normal.
+    #[test]
+    fn calls_that_cannot_run_now_get_their_reason_without_approval_or_execution() {
+        use crate::mcp::McpLevel;
+        use serde_json::json;
+        let calls = || {
+            vec![
+                tc("a", "send_text", json!({"session": 1, "text": "x"})),
+                tc("b", "editor_edit", json!({"doc": 1, "old_text": "a", "new_text": "b"})),
+                tc("c", "editor_save", json!({"doc": 1})),
+                tc("d", "edit_file", json!({"path": "a", "old_string": "x", "new_string": "y"})),
+                tc("e", "read_file", json!({"path": "a"})),
+                tc("f", "editor_open", json!({"path": "C:\\a.txt"})),
+                TurnEvent::Done,
+            ]
+        };
+        // Lesen, alle Schalter aus, nichts offen, kein Projektordner.
+        let want = ["needs the tool level Control", "needs the tool level Control", "needs the tool level Control", "needs the tool level Control", "needs a project folder", "needs the tool level Control"];
+        let b = Script::new(vec![calls(), vec![TurnEvent::Delta("I cannot do that here.".into()), TurnEvent::Done]]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        c.draft = "edit it".into();
+        c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
+        let p = policy(McpLevel::Read, 20).with_editor_switches(0).with_access_switches(0);
+        assert!(p.tool_names().iter().any(|n| n == "editor_edit") && p.tool_names().iter().any(|n| n == "send_text"), "das Modell kennt sie");
+        assert!(drive(&mut c, &b, &p, &|call| panic!("{} darf nicht laufen", call.name)).is_empty());
+        let res: Vec<&ChatMsg> = c.messages().iter().filter(|m| m.role == Role::Tool).collect();
+        assert_eq!(res.len(), 6, "alle abgelehnt");
+        for (m, w) in res.iter().zip(want) {
+            assert!(matches!(m.status, Some(ToolStatus::Denied) | Some(ToolStatus::Error)) && m.content.contains(w), "{:?}: {}", m.tool_name, m.content);
+        }
+        assert!(c.pending_approval().is_none(), "keine Freigabe-Frage");
+        assert_eq!(c.messages().last().unwrap().content, "I cannot do that here.");
+        consistent(&c);
+        // Steuern ohne Schalter: nur die Editor-Aufrufe (und read_file ohne Ordner) – keiner fragt, keiner läuft.
+        let b = Script::new(vec![
+            vec![tc("b", "editor_edit", json!({"doc": 1, "old_text": "a", "new_text": "b"})), tc("c", "editor_save", json!({"doc": 1})), tc("e", "read_file", json!({"path": "a"})), tc("f", "editor_open", json!({"path": "C:\\a.txt"})), TurnEvent::Done],
+            vec![TurnEvent::Delta("Please switch it on.".into()), TurnEvent::Done],
+        ]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        c.draft = "edit it".into();
+        c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
+        let p = policy(McpLevel::Control, 20).with_editor_switches(0).with_access_switches(0);
+        assert!(drive(&mut c, &b, &p, &|call| panic!("{} darf nicht laufen", call.name)).is_empty());
+        assert!(c.pending_approval().is_none(), "keine Freigabe-Frage");
+        let res: Vec<&ChatMsg> = c.messages().iter().filter(|m| m.role == Role::Tool).collect();
+        assert_eq!(res.len(), 4);
+        assert!(res[0].content.contains("Agents may edit open files") && res[1].content.contains("Agents may save") && res[2].content.contains("project folder") && res[3].content.contains("Agents may open files"));
+        assert_eq!(c.messages().last().unwrap().content, "Please switch it on.");
+        consistent(&c);
     }
 
     #[test]

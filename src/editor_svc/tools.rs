@@ -400,32 +400,44 @@ fn schema(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
-/// Bekommt ein Chat-Modell dieses Werkzeug angeboten? Schreibende Editor-Werkzeuge nur, wenn ihr Schalter an ist
-/// (`bits` = [`super::settings::AGENT_SWITCHES`]) – sonst wären sie nur Platz im Kontext kleiner Modelle und lieferten
-/// immer `forbidden`. Bearbeiten und Speichern außerdem nur, solange im Editor ein Dokument offen ist
-/// ([`super::settings::DOCS_OPEN`]); `editor_list` und `editor_read` immer (#414). Externe Agenten sehen sie immer (mit einer Meldung, die den Schalter nennt).
+/// Kann ein Chat dieses Editor-Werkzeug gerade aufrufen (Schalter und Zustand, `bits` =
+/// [`super::settings::AGENT_SWITCHES`])? `None` = ja; sonst (Fehlercode, Meldung für das Modell, englisch). Seit #414
+/// (Entscheidung des Nutzers) bekommt ein Chat-Modell **jedes** Editor-Werkzeug in seiner Liste – auch bei
+/// ausgeschaltetem Schalter oder ohne offenes Dokument –, und `chat::tools::ToolPolicy::check` lehnt den Aufruf mit
+/// dieser Meldung ab, **vor** jeder Freigabe-Frage und ohne etwas auszuführen. Die Schalter prüft der Hub beim Ausführen
+/// zusätzlich an den Einstellungen selbst. Die Meldung nennt den Grund und den Weg, nie, dass das Modell selbst etwas
+/// umschalten kann.
 ///
-/// Werkzeuge nachladen (#393): Platz im Chat-Prompt ist kein Grund mehr, ein Werkzeug hier zu sperren – die Kurzfassung
-/// listet nur den Kern, alles Erlaubte erreicht ein kleiner Kontext über `more_tools`. `editor_diff` (#385) und
-/// `list_save_actions` (#383) sind für Chats standardmäßig aus und je Modell einzuschalten (`chat::tools::CHAT_DEFAULT_OFF`).
-pub fn offered_to_chats(name: &str, bits: u8) -> bool {
+/// * `editor_open`, `editor_edit`, `editor_save`: nur mit ihrem Schalter (*Einstellungen → Agenten → Editor*).
+/// * `editor_edit`, `editor_save`, `editor_diff` (#385), `format_file` (#381): nur, solange im Editor ein Dokument offen ist
+///   ([`super::settings::DOCS_OPEN`]). `format_file` braucht außer für `validate` den Schalter *Agenten dürfen
+///   formatieren* – das prüft `ToolPolicy::check` mit der Stufe nach den Argumenten.
+/// * `editor_list` und `editor_read` immer (sie melden selbst, dass nichts offen ist).
+///
+/// Externe Agenten betrifft das nicht (sie bekommen ihre Meldungen vom Hub).
+pub fn chat_blocked(name: &str, bits: u8) -> Option<(&'static str, String)> {
     let docs = bits & super::settings::DOCS_OPEN != 0;
+    let switch = |what: &str, label: &str| ("forbidden", format!("The user has not allowed agents to {what} (Settings → Agents → Editor: \"{label}\"); only the user can switch it on."));
     match name {
-        "editor_open" => bits & 1 != 0,
-        "editor_edit" => docs && bits & 2 != 0,
-        "editor_save" => docs && bits & 4 != 0,
-        // #414: Lesen immer anbieten, auch ohne offenes Dokument (die Antwort sagt dann „nichts offen“). Sonst sah ein Modell
-        // nur `editor_open`, hielt den Editor für nicht lesbar und konnte nicht einmal feststellen, dass nichts offen ist.
-        "editor_list" | "editor_read" => true,
-        // Wie bei externen Agenten (Entscheidung des Nutzers, 3.2.0): `validate` ab Stufe Lesen ohne Schalter; formatieren,
-        // minifizieren und sortieren erst mit Steuern und dem Schalter *Agenten dürfen formatieren* – das prüft
-        // `chat::tools::ToolPolicy::check` vor der Freigabe-Frage (und der Hub beim Ausführen). Wie die übrigen Editor-
-        // Werkzeuge nur, solange ein Dokument offen ist (es arbeitet nur auf offenen Dokumenten).
-        "format_file" => docs,
-        // Vergleich (#385): wie `editor_read` (Stufe Lesen, kein Schalter) – nur, solange ein Dokument offen ist.
-        "editor_diff" => docs,
-        _ => true,
+        "editor_open" if bits & 1 == 0 => Some(switch("open files in the editor", "Agents may open files")),
+        "editor_edit" if bits & 2 == 0 => Some(switch("edit documents in the editor", "Agents may edit open files")),
+        "editor_save" if bits & 4 == 0 => Some(switch("save documents in the editor", "Agents may save")),
+        "editor_edit" | "editor_save" | "editor_diff" | "format_file" if !docs => Some((
+            "not_available",
+            if bits & 1 != 0 {
+                "No document is open in the editor – open one with editor_open first.".to_string()
+            } else {
+                "No document is open in the editor – ask the user to open one (agents may not open files: Settings → Agents → Editor).".to_string()
+            },
+        )),
+        _ => None,
     }
+}
+
+/// Läuft dieses Werkzeug für einen Chat gerade (Schalter und Zustand, siehe [`chat_blocked`])? Bestimmt nur noch Sätze im
+/// Chat-Prompt (#414: gelistet wird es trotzdem).
+pub fn ready_for_chats(name: &str, bits: u8) -> bool {
+    chat_blocked(name, bits).is_none()
 }
 
 /// Kurzbeschreibungen für den Systemprompt (`sysprompt::short_desc`), (de, en).
@@ -1345,26 +1357,41 @@ mod tests {
         assert!(h.doc(n).saved.is_none());
     }
 
+    /// #414: Für Chats sind die Editor-Werkzeuge immer gelistet; ob ein Aufruf gerade laufen kann, sagt `chat_blocked`
+    /// (Schalter: `forbidden`, kein offenes Dokument: `not_available`) – mit Grund und Weg, nie „schalte selbst um“.
     #[test]
     fn chats_get_write_tools_only_with_their_switch() {
         use crate::editor_svc::settings::DOCS_OPEN;
         for n in ["editor_list", "editor_read", "list_sessions"] {
-            assert!(offered_to_chats(n, DOCS_OPEN), "{n}");
+            assert!(ready_for_chats(n, DOCS_OPEN), "{n}");
         }
         // Vergleich (#385) wie Lesen: mit offenem Dokument, ohne Schalter; die Aktionen beim Speichern (#383) immer – beide
         // sind für Chats zusätzlich standardmäßig aus (`chat::tools::CHAT_DEFAULT_OFF`, #393).
-        assert!(offered_to_chats("editor_diff", DOCS_OPEN) && !offered_to_chats("editor_diff", 7));
-        assert!(offered_to_chats("list_save_actions", 0));
-        assert!(offered_to_chats("list_sessions", 0));
-        assert!(offered_to_chats("editor_list", 0) && offered_to_chats("editor_read", 0), "#414: Lesen auch ohne offenes Dokument");
-        assert!(!offered_to_chats("editor_open", DOCS_OPEN) && !offered_to_chats("editor_edit", DOCS_OPEN) && !offered_to_chats("editor_save", DOCS_OPEN));
+        assert!(ready_for_chats("editor_diff", DOCS_OPEN) && !ready_for_chats("editor_diff", 7));
+        assert!(ready_for_chats("list_save_actions", 0));
+        assert!(ready_for_chats("list_sessions", 0));
+        assert!(ready_for_chats("editor_list", 0) && ready_for_chats("editor_read", 0), "#414: Lesen auch ohne offenes Dokument");
+        assert!(!ready_for_chats("editor_open", DOCS_OPEN) && !ready_for_chats("editor_edit", DOCS_OPEN) && !ready_for_chats("editor_save", DOCS_OPEN));
         let bits = crate::editor_svc::settings::switch_bits(&EditorSettings { agent_edit: true, ..Default::default() });
         assert_eq!(bits, 2);
-        assert!(!offered_to_chats("editor_edit", bits), "Bearbeiten erst mit offenem Dokument");
+        assert!(!ready_for_chats("editor_edit", bits), "Bearbeiten erst mit offenem Dokument");
         let bits = bits | DOCS_OPEN;
-        assert!(!offered_to_chats("editor_open", bits) && offered_to_chats("editor_edit", bits) && !offered_to_chats("editor_save", bits));
+        assert!(!ready_for_chats("editor_open", bits) && ready_for_chats("editor_edit", bits) && !ready_for_chats("editor_save", bits));
         assert_eq!(crate::editor_svc::settings::switch_bits(&all_on()), 7);
-        assert!(offered_to_chats("editor_open", 7), "Öffnen geht auch ohne offene Dokumente");
+        assert!(ready_for_chats("editor_open", 7), "Öffnen geht auch ohne offene Dokumente");
+        // Gründe: Schalter vor Zustand; ohne Öffnen-Schalter soll das Modell den Nutzer bitten, nicht editor_open rufen.
+        let (code, msg) = chat_blocked("editor_edit", 0).unwrap();
+        assert!(code == "forbidden" && msg.contains("Agents may edit open files") && msg.contains("only the user"), "{msg}");
+        let (code, msg) = chat_blocked("editor_save", DOCS_OPEN).unwrap();
+        assert!(code == "forbidden" && msg.contains("Agents may save"), "{msg}");
+        let (code, msg) = chat_blocked("editor_open", 0).unwrap();
+        assert!(code == "forbidden" && msg.contains("Agents may open files"), "{msg}");
+        let (code, msg) = chat_blocked("editor_edit", 2 | 1).unwrap();
+        assert_eq!((code, msg.as_str()), ("not_available", "No document is open in the editor – open one with editor_open first."));
+        let (code, msg) = chat_blocked("editor_diff", 0).unwrap();
+        assert!(code == "not_available" && msg.contains("ask the user") && !msg.contains("open one with editor_open"), "{msg}");
+        assert_eq!(chat_blocked("format_file", 0).map(|b| b.0), Some("not_available"));
+        assert_eq!(chat_blocked("format_file", DOCS_OPEN), None, "der Schalter fürs Formatieren hängt am op (ToolPolicy::check)");
     }
 
     #[test]
@@ -1413,10 +1440,10 @@ mod tests {
         assert_eq!(format_reply(d, Op::Minify, &Done::NeedsConfirm(Kind::Jsonc)).unwrap_err().0, "bad_args");
         assert_eq!(format_reply(d, Op::SortKeys, &Done::Unsupported(Kind::Xml)).unwrap_err().0, "bad_args");
         assert_eq!(format_reply(d, Op::Format, &Done::Cancelled).unwrap_err().0, "timeout");
-        // Chats: nur mit offenem Dokument und eingeschaltetem Schalter (Platz im Kontext kleiner Modelle)
+        // Chats (#414: immer gelistet): laufen kann es nur mit offenem Dokument; den Schalter prüft ToolPolicy::check je op
         use crate::editor_svc::settings::{DOCS_OPEN, FORMAT};
-        // wie bei externen Agenten ohne Schalter angeboten (`validate` ab Lesen); nur mit offenem Dokument
-        assert!(offered_to_chats("format_file", DOCS_OPEN | FORMAT) && offered_to_chats("format_file", DOCS_OPEN) && !offered_to_chats("format_file", FORMAT));
+        // wie bei externen Agenten ohne Schalter (`validate` ab Lesen); nur mit offenem Dokument
+        assert!(ready_for_chats("format_file", DOCS_OPEN | FORMAT) && ready_for_chats("format_file", DOCS_OPEN) && !ready_for_chats("format_file", FORMAT));
         assert_eq!(log_info("format_file", &json!({"op": "minify", "path": r"C:\a.json"})), r"minify C:\a.json");
         assert_eq!(log_info("format_file", &json!({"op": "format", "doc": 3})), "format doc 3");
     }

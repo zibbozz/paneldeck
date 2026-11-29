@@ -304,11 +304,13 @@ impl PromptPlan {
 /// Expertenmodus bei 32768). Nichts wird dafür gekürzt.
 pub const CONTROL_SIMPLE_AUTO_CONTEXT: u32 = 32768;
 
-/// Obergrenze des automatischen Kontexts für diese Werkzeug-Regeln: [`CONTROL_SIMPLE_AUTO_CONTEXT`] bei Steuern ohne
+/// Obergrenze des automatischen Kontexts für diese Werkzeug-Regeln: [`CONTROL_SIMPLE_AUTO_CONTEXT`] bei Werkzeugen ohne
 /// Expertenmodus, sonst keine (dann gilt `llm::config::MAX_AUTO_CONTEXT`).
-/// Gerechnet mit der wirksamen Stufe (Modell und Projekt, Review 3.2.0).
+/// Seit #414 kennt ein Modell bei Stufe Lesen (oder in einem nur lesbaren Projekt) dieselben Werkzeuge wie bei Steuern –
+/// die schreibenden werden erst beim Aufruf abgelehnt –, der volle Prompt ist also gleich groß. Die Grenze gilt darum für
+/// jede Stufe mit Werkzeugen, nicht mehr nur für Steuern (sonst bekäme „Lesen“ ohne Expertenmodus 65536).
 pub fn auto_context_cap(policy: &ToolPolicy) -> Option<u32> {
-    (policy.prompt_level() == McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
+    (policy.enabled() && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
 }
 
 /// Plant den Prompt: voller Master-Prompt mit den eingeschalteten Teilen, Kontextlänge (ohne eigene Angabe nach
@@ -749,7 +751,9 @@ mod tests {
         s.set_model_cfg(LlmModel { level: McpLevel::Read, level_chosen: true, context_length: Some(crate::llm::config::DEFAULT_CONTEXT), ..LlmModel::named("m1") });
         let read = prepare(&meta(), &hist, &cx(vec![s])).unwrap();
         let names: Vec<&str> = read.request.tools.iter().map(|t| t.name.as_str()).collect();
-        assert!(names.contains(&"list_sessions") && !names.contains(&"send_text"), "Lesen: nur lesende Werkzeuge: {names:?}");
+        // 8192 = Kurzfassung: direkt nur der Kern, der bei Lesen läuft; die schreibenden (#414: das Modell kennt sie) nennt
+        // `more_tools` – ihr Aufruf wird abgelehnt.
+        assert!(names.contains(&"list_sessions") && !names.contains(&"send_text") && names.contains(&"more_tools"), "Lesen: {names:?}");
         assert!(read.history_budget < p.history_budget, "Werkzeug-Beschreibungen gehen vom Platz ab");
         assert_eq!((p.request.num_ctx, p.request.temperature, p.context_start), (Some(crate::llm::config::DEFAULT_CONTEXT), None, None), "Ollama: num_ctx immer");
         assert_eq!(p.endpoint.base_url, "http://localhost:11434");
@@ -773,7 +777,9 @@ mod tests {
         let read = system_prompt(&pol(McpLevel::Read, false), "m1", &c);
         let control = system_prompt(&pol(McpLevel::Control, false), "m1", &c);
         assert_ne!(read, control, "Stufe geht in den Prompt ein");
-        assert!(read.contains("\n### list_sessions\n") && !read.contains("\n### send_text\n") && control.contains("\n### send_text\n"));
+        // #414: beide beschreiben send_text; Stufe und Sätze dazu unterscheiden sich
+        assert!(read.contains("\n### list_sessions\n") && read.contains("\n### send_text\n") && control.contains("\n### send_text\n"));
+        assert!(read.contains("- Tool level: **Read**.") && control.contains("- Tool level: **Control**.") && read.contains("tools that need level Control are refused") && !control.contains("tools that need level Control are refused"));
         assert!(!read.contains("tools/list") && !read.contains("isError"), "keine Anweisungen für externe Agenten");
         assert_ne!(system_prompt(&pol(McpLevel::Control, true), "m1", &c), control, "Modus geht in den Prompt ein");
         assert!(system_prompt(&pol(McpLevel::Read, false), "qwen3:8b", &c).contains("## Notes for Qwen models"), "Familienzusatz");
@@ -1698,12 +1704,12 @@ mod tests {
                     eprintln!("SIZES   -> auto context {ctx}, {:?}, sent {} tokens", plan.variant, plan.sys_tokens + plan.tool_tokens);
                     // Die gesendete Fassung passt immer in den gewählten Kontext und lässt dem Gespräch Platz.
                     assert!(!crate::llm::config::context_too_small(ctx, plan.sys_tokens + plan.tool_tokens), "{model} {expert} {level:?}: {ctx}");
-                    // Lesen: voll in höchstens 32768. Steuern ohne Expertenmodus (Entscheidung des Nutzers, 3.2.0): bleibt bei
-                    // 32768, dort die Kurzfassung mit `more_tools` – nie 65536. Steuern im Expertenmodus: voll in 65536.
-                    match (level, expert) {
-                        (McpLevel::Control, false) => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model}"),
-                        (McpLevel::Control, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
-                        _ => assert!(ctx <= 32768 && plan.variant == super::super::master_prompt::Variant::Full, "{model} {expert} {level:?}: {ctx} {:?}", plan.variant),
+                    // Ohne Expertenmodus (Entscheidung des Nutzers, 3.2.0): bleibt bei 32768, dort die Kurzfassung mit
+                    // `more_tools` – nie 65536. Im Expertenmodus: voll in 65536. Seit #414 gilt das für Lesen wie für Steuern
+                    // (dieselben Werkzeuge in der Liste, also derselbe volle Prompt).
+                    match expert {
+                        false => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model} {level:?}"),
+                        true => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model} {level:?}"),
                     }
                 }
             }
@@ -1794,14 +1800,14 @@ mod tests {
             let p = prepare(&meta(), &[msg(store::Role::User, "q")], &c).unwrap();
             assert!(p.request.messages[0].content.contains(full_marker), "{level:?} {expert}: voller Prompt");
             assert_eq!(p.request.tools, ToolPolicy::new(cfg.clone(), None, expert).specs());
-            // Ollama ohne eigene Angabe: automatischer Kontext, voller Prompt – außer Steuern ohne Expertenmodus: bleibt bei
-            // 32768 mit der Kurzfassung (Entscheidung des Nutzers, 3.2.0)
+            // Ollama ohne eigene Angabe: automatischer Kontext, voller Prompt – außer ohne Expertenmodus: bleibt bei 32768 mit
+            // der Kurzfassung (Entscheidung des Nutzers, 3.2.0; seit #414 auch bei Lesen, dieselbe Werkzeug-Liste)
             let mut s = server("http://localhost:11434", ServerKind::Ollama);
             s.set_model_cfg(cfg.clone());
             c.servers = vec![s];
             let p = prepare(&meta(), &[msg(store::Role::User, "q")], &c).unwrap();
             assert!(p.note.is_none() && p.context_notice.is_none(), "{level:?} {expert}");
-            if level == McpLevel::Control && !expert {
+            if !expert {
                 assert!(!p.request.messages[0].content.contains(full_marker) && p.request.num_ctx == Some(32768), "{level:?} {expert}: {:?}", p.request.num_ctx);
                 assert!(p.request.tools.iter().any(|t| t.name == super::super::more_tools::NAME));
             } else {
@@ -1815,8 +1821,9 @@ mod tests {
         assert!(p.note.is_some() && !p.request.messages[0].content.contains(full_marker), "{:?}", p.note);
     }
 
-    /// Review 3.2.0: Die Anfrage folgt der Stufe des Projekts (`TurnContext::project_cap`): keine Schemas und keine Doku
-    /// verbotener Werkzeuge, der Prompt nennt die wirksame Stufe; ein gesperrtes Projekt hat keine Paneldeck-Werkzeuge.
+    /// Review 3.2.0: Die Anfrage folgt der Stufe des Projekts (`TurnContext::project_cap`): der Prompt nennt die wirksame
+    /// Stufe. Seit #414 (Entscheidung des Nutzers) stehen Schemas und Doku der Werkzeuge darüber trotzdem in der Anfrage –
+    /// das Modell kennt sie –, jeder Aufruf wird aber vor der Freigabe-Frage abgelehnt (`forbidden` bzw. `project_locked`).
     #[test]
     fn the_request_follows_the_project_cap() {
         let cfg = LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(65536), ..LlmModel::named("m1") };
@@ -1827,16 +1834,26 @@ mod tests {
         assert!(names(&open).iter().any(|n| n == "send_text"), "ohne Grenze wie bisher");
         let ro = TurnContext { project_cap: McpLevel::Read, ..cx(vec![s.clone()]) };
         let tools = names(&ro);
-        assert!(tools.iter().any(|n| n == "list_sessions") && !tools.iter().any(|n| n == "send_text" || n == "close_session" || n == "create_ticket"), "{tools:?}");
+        assert!(tools.iter().any(|n| n == "list_sessions") && tools.iter().any(|n| n == "send_text") && !tools.iter().any(|n| n == "create_ticket"), "{tools:?}");
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &ro).unwrap();
         let sys = &p.request.messages[0].content;
         assert!(sys.contains("Tool level: **Read**") && sys.contains("limits the Paneldeck tools to **Read**"), "wirksame Stufe im Prompt");
-        assert!(!sys.contains("### send_text"), "keine Doku verbotener Werkzeuge");
+        assert!(sys.contains("### send_text") && sys.contains("Some tools cannot run right now"), "#414: beschrieben, aber als abgelehnt erklärt");
+        // … und der Aufruf wird mit derselben Grenze abgelehnt, vor jeder Freigabe-Frage.
+        let pol_ro = ToolPolicy::new(cfg.clone(), None, false).with_project_cap(McpLevel::Read);
+        for (t, a) in [("send_text", serde_json::json!({"session": 1, "text": "x"})), ("close_session", serde_json::json!({"session": 1}))] {
+            let (st, body) = pol_ro.check(&store::ToolCall { id: "c".into(), name: t.into(), arguments: a }).unwrap_err();
+            assert!(st == store::ToolStatus::Denied && body.contains("forbidden"), "{t}: {body}");
+        }
         let locked = TurnContext { project_cap: McpLevel::Off, ..cx(vec![s]) };
         let left = names(&locked);
-        assert!(left.iter().all(|n| super::super::agent::is_agent_tool(n) || n == super::super::more_tools::NAME), "gesperrt: nur die eigenen Werkzeuge des Chats: {left:?}");
-        assert!(!left.iter().any(|n| n == "list_sessions"));
+        assert!(left.iter().any(|n| n == "list_sessions"), "#414: gelistet: {left:?}");
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &locked).unwrap();
-        assert!(!p.request.messages[0].content.contains("### list_sessions"));
+        assert!(p.request.messages[0].content.contains("Paneldeck tools return `project_locked` here"));
+        let pol_locked = ToolPolicy::new(cfg, None, false).with_project_cap(McpLevel::Off);
+        for t in ["list_sessions", "send_text", "list_todos"] {
+            let (st, body) = pol_locked.check(&store::ToolCall { id: "c".into(), name: t.into(), arguments: serde_json::json!({"session": 1, "text": "x"}) }).unwrap_err();
+            assert!(st == store::ToolStatus::Denied && body.contains(crate::access::LOCKED_CODE), "gesperrt: {t}: {body}");
+        }
     }
 }
