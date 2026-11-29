@@ -25,19 +25,26 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Editor: **eigene Werkzeuge** (Formatierer/Linter) im neuen öffentlichen Datenformat `tool-definitions.json` (`format` 1; Ausgaben SARIF, Checkstyle, rdjson, PHPStan-/PHPCS-/stylelint-JSON, LSP-JSON oder ein regulärer Ausdruck) (#368).
 - Editor: **Regel-Browser** je vertrauenswürdigem Projekt für ruff, Biome, ShellCheck, sqruff, Mago, PHPCS, PHPStan-Stufe, checkmake und clang-tidy – Paneldeck schreibt eine erzeugte Konfiguration in seinen Datenordner und übergibt sie nur, wenn das Projekt keine eigene hat; mit einer Projekt-Konfiguration werden deren Regeln nur lesend gezeigt (#368).
 - *Einstellungen → Info → Lizenzen*: Abschnitt **Sprachpaket** (`langpack\LICENSES.txt`, gruppiert freizügig / GPL als eigene Programme / EPL-2.0 / andere) (#368).
-- Datenformat: `settings.json` → `editor.ai` (KI-Vervollständigung), `editor.smart` bekommt `hover`, `hover_delay_ms`, `signature_auto`, `quick_fix_bulb`, `code_action_delay_ms`, `format_save_wait_ms`, `formatter` und `langpack`; neue Kürzel-Kennungen `ed_goto_definition`, `ed_peek`, `ed_references`, `ed_back`, `ed_forward`, `ed_hover`, `ed_signature`, `ed_rename`, `ed_quick_fix` (je mit `_alt`) und `ed_ai_complete` (#397, #368).
+- Datenformat: `settings.json` → `editor.ai` (KI-Vervollständigung), `editor.smart` bekommt `hover`, `hover_delay_ms`, `signature_auto`, `quick_fix_bulb`, `code_action_delay_ms`, `format_save_wait_ms`, `formatter`, `langpack` und `outline_follow`; neue Kürzel-Kennungen `ed_goto_definition`, `ed_peek`, `ed_references`, `ed_back`, `ed_forward`, `ed_hover`, `ed_signature`, `ed_rename`, `ed_quick_fix`, `ed_outline` (je mit `_alt`) und `ed_ai_complete` (#397, #368).
+- Editor, Smart-Modus: **Gliederung** – ein Reiter *Gliederung* im linken Bereich des Editors (Umschalter Dateien/Gliederung) zeigt die Symbole der Datei vom Sprachserver, verschachtelt; er folgt dem Cursor (abschaltbar), lässt sich filtern, und ein Klick springt hin (Alt+← kommt zurück). **Strg+R** (*Bearbeiten → Gehe zu Symbol …*, belegbar) öffnet eine Sprungliste mit Suche (#397).
+- Editor, Smart-Modus: Codeblöcke in der Hover-Dokumentation erscheinen in den Syntaxfarben des Editors (#397).
+- Agenten-Schnittstelle: neues MCP-Werkzeug **`get_diagnostics`** (Stufe Lesen, nur offene Dokumente) – die Diagnosen des Sprachservers für offene Dokumente im Smart-Modus mit Stelle, Schwere, Quelle, Code, Meldung (nicht vertrauenswürdig) und `fixes_available`, gefiltert mit `min_severity` und `limit` (Standard 200, höchstens 1000); Dokumente ohne Smart-Modus melden `not_smart` mit dem Grund (#397).
+- Agenten-Schnittstelle: neues MCP-Werkzeug **`fix_all`** (Stufe Steuern und der Schalter *Agenten dürfen formatieren*, nur offene Dokumente im Smart-Modus) – wendet `source.fixAll` des Servers an, sonst die bevorzugten Quick-Fixes; die Änderung bleibt ungespeichert, ist als Agenten-Änderung markiert und ein Rückgängig-Schritt; die Antwort nennt angewendete und übersprungene Aktionen mit Grund (#397).
+- Tutorial: Schritte zur Gliederung und zu Agenten im Smart-Modus (#397).
 
 ### Changed
 
 - Editor: Im Smart-Modus nutzen *Formatieren* (Alt+Umschalt+F) und die Aktion *Formatieren* beim Speichern den Sprachserver für jede Sprache, die er formatiert, nicht nur JSON und XML (#397).
 - Selbst-Update: Der ZIP-Leser kann ZIP64 und große Archive; ein installiertes Sprachpaket wird nur ersetzt, wenn die Prüfsumme des neuen Paket-ZIPs in `SHA256SUMS.txt` abweicht (#368).
 - Release: zwei weitere Windows-Dateien – das portable ZIP mit Sprachpaket und der Voll-Installer; `SHA256SUMS.txt` listet alle vier (#368).
+- Agenten-Schnittstelle: `format_file` mit `op` = `format` formatiert Dokumente im Smart-Modus über den Sprachserver (dieselbe Wahl wie Alt+Umschalt+F, ohne Vorschau); die Antwort hat das neue Feld `engine` (`builtin` oder `server`) (#397).
 
 ### Security
 
 - Bearbeitungen eines Sprachservers (Umbenennen, Quick-Fixes, Formatieren) werden vor dem Anwenden geprüft: nur lokale Dateien in der Projektwurzel, keine Netzwerk- oder Gerätepfade, keine alternativen Datenströme, kein Anlegen/Umbenennen/Löschen von Dateien, veraltete Dokumentstände und überlappende Änderungen werden abgelehnt; Befehle des Servers (`workspace/executeCommand`) laufen nie, und vom Server angestoßene Bearbeitungen (`workspace/applyEdit`) bleiben abgelehnt (#397).
 - KI-Vervollständigung: sendet nie ausgeschlossene Dateien (standardmäßig `.env`, `.env.*`, `*.pem`, `*.key`, `id_*` und alles, was `.gitignore` ausschließt; Liste bearbeitbar) und fragt je Server, der nicht auf diesem Rechner läuft, einmal nach, bevor Dateiinhalt dorthin geht (#397).
 - Sprachpaket: Paneldeck selbst lädt nie etwas; die Werkzeuge des Pakets sind auf dem Build-Rechner per SHA-256 festgelegt, und Formatierer/Linter laufen nur in vertrauenswürdigen Ordnern (#368).
+- Agenten: `fix_all` und das Formatieren über den Server ändern nur das offene Dokument im Stand, den der Server kannte – keine Befehle des Servers, keine Datei-Operationen, keine anderen Dateien, keine Aktionen, die eine Bestätigung brauchen; Anfragen von Agenten brechen nie die eigenen Anfragen des Nutzers ab (`busy`) (#397).
 
 ## [3.4.0] - WIP
 

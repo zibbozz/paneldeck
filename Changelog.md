@@ -25,19 +25,26 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Editor: **own tools** (formatters/linters) in the new public data format `tool-definitions.json` (`format` 1; outputs SARIF, Checkstyle, rdjson, PHPStan/PHPCS/stylelint JSON, LSP JSON or a regex) (#368).
 - Editor: **rule browser** per trusted project for ruff, Biome, ShellCheck, sqruff, Mago, PHPCS, PHPStan level, checkmake and clang-tidy – Paneldeck writes a generated configuration into its data folder and passes it only when the project has no own configuration; with a project configuration its rules are shown read-only (#368).
 - *Settings → About → Licenses*: section **Language pack** (`langpack\LICENSES.txt`, grouped permissive / GPL as separate programs / EPL-2.0 / other) (#368).
-- Data format: `settings.json` → `editor.ai` (AI completion), `editor.smart` gets `hover`, `hover_delay_ms`, `signature_auto`, `quick_fix_bulb`, `code_action_delay_ms`, `format_save_wait_ms`, `formatter` and `langpack`; new shortcut ids `ed_goto_definition`, `ed_peek`, `ed_references`, `ed_back`, `ed_forward`, `ed_hover`, `ed_signature`, `ed_rename`, `ed_quick_fix` (each with `_alt`) and `ed_ai_complete` (#397, #368).
+- Data format: `settings.json` → `editor.ai` (AI completion), `editor.smart` gets `hover`, `hover_delay_ms`, `signature_auto`, `quick_fix_bulb`, `code_action_delay_ms`, `format_save_wait_ms`, `formatter`, `langpack` and `outline_follow`; new shortcut ids `ed_goto_definition`, `ed_peek`, `ed_references`, `ed_back`, `ed_forward`, `ed_hover`, `ed_signature`, `ed_rename`, `ed_quick_fix`, `ed_outline` (each with `_alt`) and `ed_ai_complete` (#397, #368).
+- Editor, smart mode: **outline** – a tab *Outline* in the editor's left panel (switch Files/Outline) lists the symbols of the file from the language server, nested; it follows the cursor (switchable), can be filtered, and a click jumps there (Alt+← comes back). **Ctrl+R** (*Edit → Go to symbol …*, bindable) opens a jump list with search (#397).
+- Editor, smart mode: code blocks in the hover documentation are shown in the editor's syntax colours (#397).
+- Agent interface: new MCP tool **`get_diagnostics`** (level Read, open documents only) – the language server's diagnostics of open documents in smart mode with position, severity, source, code, message (untrusted) and `fixes_available`, filtered by `min_severity` and `limit` (default 200, at most 1000); documents not in smart mode report `not_smart` with the reason (#397).
+- Agent interface: new MCP tool **`fix_all`** (level Control and the switch *Agents may format*, open smart-mode documents only) – applies the server's `source.fixAll`, otherwise the preferred quick fixes; the change stays unsaved, is marked as made by the agent and is one undo step; the answer lists applied and skipped actions with reasons (#397).
+- Tutorial: steps for the outline and for agents in smart mode (#397).
 
 ### Changed
 
 - Editor: in smart mode *Format* (Alt+Shift+F) and the on-save action *Format* use the language server for every language it formats, not only JSON and XML (#397).
 - Self-update: the ZIP reader handles ZIP64 and large archives; an installed language pack is replaced only when the checksum of the new pack ZIP in `SHA256SUMS.txt` differs (#368).
 - Release: two more Windows assets – the portable ZIP with the language pack and the full installer; `SHA256SUMS.txt` lists all four (#368).
+- Agent interface: `format_file` with `op` = `format` formats smart-mode documents through the language server (the same choice as Alt+Shift+F, without a preview); the answer has the new field `engine` (`builtin` or `server`) (#397).
 
 ### Security
 
 - Edits of a language server (rename, quick fixes, formatting) are checked before they are applied: only local files inside the project root, no network or device paths, no alternate data streams, no file create/rename/delete, stale document versions and overlapping edits are refused; server commands (`workspace/executeCommand`) are never run and server-initiated edits (`workspace/applyEdit`) stay refused (#397).
 - AI completion: never sends excluded files (by default `.env`, `.env.*`, `*.pem`, `*.key`, `id_*` and everything `.gitignore` excludes; editable list) and asks once per server that does not run on this computer before file content goes to it (#397).
 - Language pack: Paneldeck never downloads anything itself; the pack's tools are pinned with SHA-256 on the build machine, and formatters/linters run only in trusted folders (#368).
+- Agents: `fix_all` and server formatting only change the open document in the state the server knew – no server commands, no file operations, no other files, no actions that need a confirmation; agent requests never cancel the user's own requests (`busy`) (#397).
 
 ## [3.4.0] - WIP
 
