@@ -891,6 +891,19 @@ const EDITOR: &[Step] = &[
         done: None,
         need: None,
     },
+    Step {
+        id: "editor.agents_smart",
+        since: "3.5.0",
+        spot: Some(Spot::EditorAgentSwitches),
+        title: tx("Agenten und der Smart-Modus", "Agents and smart mode"),
+        body: tx(
+            "Im Smart-Modus lesen Agenten ab der Stufe „Nur lesen“ die Diagnosen des Sprachservers. Mit „Agenten dürfen formatieren“ formatieren sie auch über den Server und wenden seine Korrekturen an – nur im offenen Dokument, nie mit Befehlen des Servers, ungespeichert und als ein Rückgängig-Schritt.",
+            "In smart mode agents read the language server's diagnostics from level “Read only”. With “Agents may format” they also format through the server and apply its fixes – only in the open document, never with server commands, unsaved and as one undo step.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::AgentsEditor)],
+        done: None,
+        need: None,
+    },
 ];
 
 /// Kapitel „Todo-Liste & Expertenmodus“.

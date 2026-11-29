@@ -619,6 +619,19 @@ impl Client {
         self.cancel_ids(ids);
     }
 
+    /// Läuft gerade eine Anfrage dieser Art? Eine neue derselben Art bräche sie ab ([`Client::feature`]) – MCP (#397)
+    /// fragt deshalb vorher und wartet lieber (`busy`), statt eine Anfrage des Nutzers abzubrechen.
+    pub fn busy_with(&self, kind: FeatureKind) -> bool {
+        self.pending.values().any(|(p, _)| matches!(p, Pending::Feature { kind: k, .. } if *k == kind))
+    }
+
+    /// Kommt für dieses `ticket` noch ein Ergebnis (Anfrage offen oder Ergebnis abholbereit)? `false` = abgebrochen
+    /// (z. B. von einer neueren Anfrage derselben Art) oder schon abgeholt.
+    pub fn expects(&self, ticket: u64) -> bool {
+        self.pending.values().any(|(p, _)| matches!(p, Pending::Feature { ticket: t, .. } if *t == ticket))
+            || self.replies.iter().any(|r| matches!(r, Reply::Feature { ticket: t, .. } | Reply::Failed { ticket: t, .. } if *t == ticket))
+    }
+
     fn cancel_ids(&mut self, ids: Vec<i64>) {
         for id in ids {
             self.pending.remove(&id);

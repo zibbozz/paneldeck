@@ -3,7 +3,8 @@
 //! eine Datei zu ändern (`workspace/applyEdit` – Paneldeck muss das ablehnen). Ab 3.5.0 (#397) auch Umbenennen (mit
 //! `prepareRename`; ein neuer Name, der mit `multi` beginnt, ändert zusätzlich `other.rs` im selben Ordner), Code-Aktionen
 //! (ein Quick-Fix, ein Befehl, einer über `codeAction/resolve`) und Formatieren (fügt `// formatted` oben ein; Dateien
-//! mit `slow` im Namen bekommen nie eine Antwort). Kein Teil der veröffentlichten Programme, keine Kommandozeilen-Option
+//! mit `slow` im Namen bekommen nie eine Antwort); für MCP `fix_all` `source.fixAll` (nur Dateien mit `fixall` im Namen)
+//! und bevorzugte Quick-Fixes über `codeAction/resolve` (Dateien mit `lazy`). Kein Teil der veröffentlichten Programme, keine Kommandozeilen-Option
 //! von Paneldeck; `cargo test` baut ihn als Beispiel.
 
 use std::collections::HashMap;
@@ -81,6 +82,17 @@ fn main() {
                     parts.push(format!(r#"{{"textDocument":{{"uri":"{other}","version":null}},"edits":[{{"range":{},"newText":"{name}"}}]}}"#, rng(0, 0, 0, 2)));
                 }
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"documentChanges":[{}]}}}}"#, parts.join(",")));
+            }
+            // MCP `fix_all` (#397): `source.fixAll` nur für Dateien mit `fixall` im Namen (sonst keine Aktion); bei Dateien
+            // mit `lazy` im Namen kommt der bevorzugte Quick-Fix erst über `codeAction/resolve`.
+            "textDocument/codeAction" if msg.contains(r#""only":["source.fixAll"]"#) => {
+                let uri = field(&msg, "uri").unwrap_or("").to_string();
+                let body = if uri.contains("fixall") { format!(r#"[{{"title":"Fix all","kind":"source.fixAll","edit":{{"changes":{{"{uri}":[{{"range":{},"newText":"/* all */ "}}]}}}}}}]"#, rng(0, 0, 0, 0)) } else { "[]".to_string() };
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{body}}}"#));
+            }
+            "textDocument/codeAction" if field(&msg, "uri").unwrap_or("").contains("lazy") => {
+                last_uri = field(&msg, "uri").unwrap_or("").to_string();
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"title":"Lazy","kind":"quickfix","isPreferred":true,"data":7}},{{"title":"Run","kind":"quickfix","isPreferred":true,"command":{{"title":"Run","command":"x.run"}}}}]}}"#));
             }
             "textDocument/codeAction" => {
                 let uri = field(&msg, "uri").unwrap_or("").to_string();

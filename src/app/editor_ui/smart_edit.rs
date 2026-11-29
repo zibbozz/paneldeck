@@ -98,7 +98,7 @@ impl Fixes {
 
 /// Art `quickfix` bzw. `quickfix.…`.
 pub(super) fn is_quick_fix(a: &CodeAction) -> bool {
-    a.kind.as_deref().is_some_and(|k| k == "quickfix" || k.starts_with("quickfix."))
+    crate::lsp::fixall::is_quick_fix(a)
 }
 
 /// Warum eine Code-Aktion nicht geht (`None` = anwendbar oder über `codeAction/resolve` zu holen).
@@ -279,12 +279,12 @@ impl EditorUi {
         matches!(self.smart.state_of(d), State::Running(_)).then_some(d)
     }
 
-    fn doc_rev(&self, doc: u64) -> Option<u64> {
+    pub(super) fn doc_rev(&self, doc: u64) -> Option<u64> {
         self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| d.revision())
     }
 
     /// Stand stimmt: das Dokument hat sich seit `rev` nicht geändert und der Server kennt genau diesen Stand.
-    fn in_sync(&self, doc: u64, rev: u64) -> bool {
+    pub(super) fn in_sync(&self, doc: u64, rev: u64) -> bool {
         self.doc_rev(doc) == Some(rev) && self.smart_doc_info(doc).is_some_and(|(_, _, _, sent)| sent == rev)
     }
 
@@ -499,6 +499,10 @@ impl EditorUi {
             self.smart.edit.rest = None;
             return busy;
         }
+        // Ein MCP-Lauf (#397, `smart_agent`) fragt gerade: die Glühbirne wartet, sonst bräche ihre Anfrage seine ab.
+        if self.agent_running() {
+            return true;
+        }
         match self.smart.edit.rest {
             Some((d, l, r, since)) if d == doc && l == line && r == rev => {
                 if now.duration_since(since) >= delay {
@@ -602,6 +606,10 @@ impl EditorUi {
             Reply::Feature { ticket, .. } | Reply::Failed { ticket, .. } => *ticket,
             _ => return false,
         };
+        // Anfragen eines MCP-Laufs (#397, `smart_agent`).
+        if self.agent_reply(ticket, r) {
+            return true;
+        }
         let Some(ask) = self.smart.edit.asked.remove(&ticket) else { return false };
         let failed = match r {
             Reply::Failed { message, .. } => Some(message.chars().take(300).collect::<String>()),
