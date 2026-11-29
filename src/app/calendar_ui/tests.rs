@@ -229,7 +229,7 @@ fn new_event_dialog_with_builder_saves_a_recurring_event() {
     let next = h.cal.form.as_ref().unwrap().preview(&CalEnv { conn: Some(&h.conn), lang: Lang::En, now: h.now, zone: &h.zone }).unwrap();
     assert_eq!(next.len(), 5);
     assert_eq!(next[4], dt("2026-11-27T09:30"));
-    h.key(Key::Enter, Modifiers::CTRL);
+    h.key(Key::Enter, crate::keys::CMD);
     assert!(h.cal.form.is_none(), "gespeichert und geschlossen");
     let all = store::all_events(&h.conn).unwrap();
     assert_eq!(all.len(), 1);
@@ -249,7 +249,7 @@ fn dialog_validation_keeps_it_open_and_esc_cancels() {
         f.cron = "61 * * * *".into();
     }
     h.frames(1);
-    h.key(Key::Enter, Modifiers::CTRL);
+    h.key(Key::Enter, crate::keys::CMD);
     let f = h.cal.form.as_ref().expect("bleibt offen");
     assert!(f.error.as_deref().unwrap_or("").contains("Minute"), "{:?}", f.error);
     assert!(store::all_events(&h.conn).unwrap().is_empty());

@@ -322,7 +322,7 @@ impl PlanUi {
                 }
             }
             ui.add_space(S2);
-            ui.label(lang.t("Das lässt sich nicht rückgängig machen – auch nicht mit Strg+Z.", "This cannot be undone – not even with Ctrl+Z."));
+            ui.label(crate::keys::shown(lang.t("Das lässt sich nicht rückgängig machen – auch nicht mit Strg+Z.", "This cannot be undone – not even with Ctrl+Z.")));
             ui.add_space(S3);
             ui.horizontal(|ui| {
                 if widgets::danger(ui, lang.t("Löschen", "Delete"), secs).clicked() {
@@ -629,7 +629,7 @@ impl PlanUi {
                         }
                     }
                     ui.add_space(S1);
-                    widgets::hint(ui, lang.t("Diese Aktion lässt sich nicht mit Strg+Z zurücknehmen.", "This action cannot be undone with Ctrl+Z."));
+                    widgets::hint(ui, &crate::keys::shown(lang.t("Diese Aktion lässt sich nicht mit Strg+Z zurücknehmen.", "This action cannot be undone with Ctrl+Z.")));
                 });
             }
             for (id, on) in set_toggle {

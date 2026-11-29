@@ -123,7 +123,7 @@ fn keyboard_moves_selects_and_undoes() {
     frame(&ctx, &mut ed, vec![], &mut t);
     let key = |k: Key, m: Modifiers| Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
     // Ende der Zeile, Wort links markieren, ersetzen
-    frame(&ctx, &mut ed, vec![key(Key::End, Modifiers::NONE), key(Key::ArrowLeft, Modifiers::CTRL | Modifiers::SHIFT)], &mut t);
+    frame(&ctx, &mut ed, vec![key(Key::End, Modifiers::NONE), key(Key::ArrowLeft, if crate::keys::MAC { Modifiers::ALT } else { Modifiers::CTRL } | Modifiers::SHIFT)], &mut t);
     assert_eq!(ed.focused_view_and_doc().and_then(|(v, d)| v.selected_text(d)).as_deref(), Some("two"));
     frame(&ctx, &mut ed, vec![Event::Text("2".into())], &mut t);
     assert_eq!(active_text(&ed), "one 2\nthree\n");
@@ -132,9 +132,9 @@ fn keyboard_moves_selects_and_undoes() {
     assert_eq!(ed.focused_view_and_doc().unwrap().0.selection_count(), 1);
     frame(&ctx, &mut ed, vec![Event::Text(">".into())], &mut t);
     assert_eq!(active_text(&ed), ">one 2\nthree\n");
-    frame(&ctx, &mut ed, vec![key(Key::Z, Modifiers::CTRL)], &mut t);
+    frame(&ctx, &mut ed, vec![key(Key::Z, crate::keys::CMD)], &mut t);
     assert_eq!(active_text(&ed), "one 2\nthree\n");
-    frame(&ctx, &mut ed, vec![key(Key::Z, Modifiers::CTRL)], &mut t);
+    frame(&ctx, &mut ed, vec![key(Key::Z, crate::keys::CMD)], &mut t);
     assert_eq!(active_text(&ed), "one two\nthree\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -253,7 +253,8 @@ fn rows_wrap_at_spaces_and_fall_back_to_hard_breaks() {
 
 #[test]
 fn key_mapping_leaves_ctrl_alt_arrows_to_the_area() {
-    use super::text::{key_op, KeyAct, Move};
+    use super::text::{KeyAct, Move};
+    let key_op = |k: Key, m: Modifiers, page: usize| super::text::key_op_for(k, m, page, false);
     assert_eq!(key_op(Key::ArrowLeft, Modifiers::CTRL | Modifiers::ALT, 10), None);
     assert_eq!(key_op(Key::ArrowLeft, Modifiers::SHIFT, 10), Some(KeyAct::Move(Move::Left, true)));
     assert_eq!(key_op(Key::PageDown, Modifiers::NONE, 30), Some(KeyAct::Move(Move::Down(30), false)));
@@ -262,6 +263,45 @@ fn key_mapping_leaves_ctrl_alt_arrows_to_the_area() {
     assert_eq!(key_op(Key::D, Modifiers::CTRL, 10), None);
     assert_eq!(key_op(Key::L, Modifiers::CTRL | Modifiers::SHIFT, 10), None);
     assert!(matches!(key_op(Key::Z, Modifiers::CTRL, 10), Some(KeyAct::Op(super::doc::Op::Undo))));
+}
+
+/// Option+→ on macOS stops at the end of the word, like every Mac text field (clicktest #415: "Xone Ytwo").
+#[test]
+fn option_right_stops_at_the_word_end() {
+    let d = crate::editor::Document::from_text("Xone two\n  end");
+    let e = |p| super::text::word_end(&d, p);
+    assert_eq!(e(0), 4, "Xone|");
+    assert_eq!(e(4), 8, "blanks, then two|");
+    assert_eq!(e(8), 9, "a line break is one step");
+    assert_eq!(e(9), 14, "leading blanks, then end|");
+    assert_eq!(e(14), 14, "end of the text");
+}
+
+/// macOS text navigation (CLAUDE.md "macOS-Regeln" 1): Cmd+arrows to line/document ends, Option+arrows by word, Cmd
+/// for the commands, a plain Ctrl is no command.
+#[test]
+fn key_mapping_on_macos() {
+    use super::doc::Op;
+    use super::text::{KeyAct, Move};
+    let k = |key: Key, m: Modifiers| super::text::key_op_for(key, m, 10, true);
+    let cmd = crate::keys::cmd_for(true);
+    let opt = Modifiers::ALT;
+    assert_eq!(k(Key::ArrowLeft, cmd), Some(KeyAct::Move(Move::Home, false)));
+    assert_eq!(k(Key::ArrowRight, cmd | Modifiers::SHIFT), Some(KeyAct::Move(Move::End, true)));
+    assert_eq!(k(Key::ArrowUp, cmd), Some(KeyAct::Move(Move::DocStart, false)));
+    assert_eq!(k(Key::ArrowDown, cmd), Some(KeyAct::Move(Move::DocEnd, false)));
+    assert_eq!(k(Key::ArrowLeft, opt), Some(KeyAct::Move(Move::WordLeft, false)));
+    assert_eq!(k(Key::ArrowRight, opt | Modifiers::SHIFT), Some(KeyAct::Move(Move::WordEnd, true)));
+    assert_eq!(k(Key::ArrowUp, opt), Some(KeyAct::Op(Op::MoveLines(false))));
+    assert_eq!(k(Key::Backspace, opt), Some(KeyAct::Op(Op::Backspace(true))));
+    assert_eq!(k(Key::Backspace, Modifiers::NONE), Some(KeyAct::Op(Op::Backspace(false))));
+    assert_eq!(k(Key::A, Modifiers::CTRL), Some(KeyAct::Move(Move::Home, false)));
+    assert_eq!(k(Key::E, Modifiers::CTRL), Some(KeyAct::Move(Move::End, false)));
+    assert_eq!(k(Key::A, cmd), Some(KeyAct::Op(Op::SelectAll)));
+    assert!(matches!(k(Key::Z, cmd), Some(KeyAct::Op(Op::Undo))));
+    assert!(matches!(k(Key::Z, cmd | Modifiers::SHIFT), Some(KeyAct::Op(Op::Redo))));
+    assert_eq!(k(Key::Z, Modifiers::CTRL), None, "Ctrl+Z is no command on macOS");
+    assert_eq!(k(Key::ArrowLeft, cmd | opt), None, "Cmd+Option+arrow: focus between splits");
 }
 
 #[test]
@@ -713,18 +753,18 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     let fmt = &m[4];
     let f = fmt.item("format").unwrap();
     assert!(!f.enabled && f.tip.as_deref().is_some_and(|t| t.starts_with("Not JSON or XML")), "{f:?}");
-    assert_eq!(f.shortcut, "Alt+Shift+F");
+    assert_eq!(f.shortcut, crate::keys::pretty("Alt+Shift+F", false));
     assert!(!fmt.item("format_on_save").unwrap().enabled);
     let undo = m[1].item("undo").unwrap();
     assert!(!undo.enabled && undo.tip.as_deref() == Some("Nothing to undo"));
-    assert!(m[0].item("save").unwrap().enabled && m[0].item("save").unwrap().shortcut == "Ctrl+S");
+    assert!(m[0].item("save").unwrap().enabled && m[0].item("save").unwrap().shortcut == crate::keys::pretty("Mod+S", false));
     assert!(!m[0].item("save_all").unwrap().enabled, "nichts Ungespeichertes");
-    assert_eq!(m[3].item("split_right").unwrap().shortcut, "Ctrl+Shift+D");
+    assert_eq!(m[3].item("split_right").unwrap().shortcut, crate::keys::pretty("Mod+Shift+D", false));
     assert_eq!(m[3].item("wrap").unwrap().checked, Some(false));
     assert!(m[3].entries.iter().any(|e| matches!(e, Entry::Languages { .. })));
     let de = menus(&mut ed, g, &prefs, crate::state::Lang::De);
     assert_eq!(de.iter().map(|m| m.title).collect::<Vec<_>>(), ["Datei", "Bearbeiten", "Auswahl", "Ansicht", "Format"]);
-    assert_eq!(de[4].item("format").unwrap().shortcut, "Alt+Umschalt+F");
+    assert_eq!(de[4].item("format").unwrap().shortcut, crate::keys::pretty("Alt+Shift+F", true));
     // JSON: alles aktiv, Kürzel aus den Einstellungen; XML: Schlüssel sortieren ausgegraut
     let json_id = ed.open_path(&json, false);
     frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
@@ -742,7 +782,7 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     let mut p2 = prefs.clone();
     p2.keys.insert("ed_format".into(), "Ctrl+Shift+J".into());
     let m2 = menus(&mut ed, g, &p2, en);
-    assert_eq!(m2[4].item("format").unwrap().shortcut, "Ctrl+Shift+J");
+    assert_eq!(m2[4].item("format").unwrap().shortcut, crate::keys::pretty("Ctrl+Shift+J", false));
     ed.open_path(&xml, false);
     frame_prefs(&ctx, &mut ed, vec![], &mut t, &prefs);
     let m = menus(&mut ed, g, &prefs, en);
@@ -838,7 +878,7 @@ fn formatting_runs_in_the_background_cancels_and_applies_one_undo_step() {
     assert!(ed.hint.as_ref().is_some_and(|(h, _)| h.contains("JSON formatted")), "{:?}", ed.hint);
     ed.want_focus = true;
     frame(&ctx, &mut ed, vec![], &mut t);
-    let undo = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL };
+    let undo = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: crate::keys::CMD };
     frame(&ctx, &mut ed, vec![undo.clone()], &mut t);
     assert_eq!(active_text(&ed), "[1,2,3]\n", "ein einziger Rückgängig-Schritt");
     // Läuft lange: Fortschrittszeile mit Abbrechen, nichts ändert sich
@@ -949,7 +989,7 @@ fn invalid_content_shows_line_and_column_with_go_to_and_selections_format_alone(
 }
 
 fn undo_key() -> Event {
-    Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }
+    Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: crate::keys::CMD }
 }
 
 #[test]

@@ -681,10 +681,21 @@ fn build() -> Vec<Item> {
         it(AboutLicenses, "licenses", ("Lizenzen", "Licenses"), ("Lizenzen der verwendeten Bibliotheken (THIRD_PARTY.md)", "Licenses of the libraries used (THIRD_PARTY.md)"), &["lizenz", "license", "third party", "drittanbieter", "open source", "mit"], Def::None),
     ]);
     // Tastenkürzel: eine Zeile je Kürzel (Name in beiden Sprachen, Standardbelegung als Stichwort).
-    for (id, default) in crate::keys::DEFAULTS {
+    for (id, _) in crate::keys::DEFAULTS {
+        let default: &'static str = crate::keys::default(id);
         let key: &'static str = Box::leak(format!("key.{id}").into_boxed_str());
         // Kürzel ohne Standardbelegung (z. B. „Alle Sitzungen schließen“): keine Stichwörter.
-        let kw: Vec<&'static str> = if default.is_empty() { Vec::new() } else { vec![*default, Box::leak(crate::keys::pretty(default, true).into_boxed_str()) as &'static str] };
+        // Keywords: the default as stored, as shown here, and in the Windows/Linux names (people search "ctrl+shift+t"
+        // on a Mac too).
+        let kw: Vec<&'static str> = if default.is_empty() {
+            Vec::new()
+        } else {
+            let mut v = vec![default.to_string(), crate::keys::pretty(default, true), crate::keys::pretty(default, false), crate::keys::pretty_for(default, true, false), crate::keys::pretty_for(default, false, false)];
+            v.dedup();
+            v.sort();
+            v.dedup();
+            v.into_iter().map(|s| Box::leak(s.into_boxed_str()) as &'static str).collect()
+        };
         let kw: &'static [&'static str] = Box::leak(kw.into_boxed_slice());
         let id: &'static str = id;
         v.push(it(
@@ -900,7 +911,8 @@ fn label_block(ui: &mut Ui, cx: &RowCx, it: &Item, hint: Option<&str>, strong: b
     let text_col = if strong { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
     let body = egui::TextStyle::Body.resolve(ui.style());
     ui.add(egui::Label::new(highlighted(label, &cx.q.ranges(label), body, text_col)).wrap());
-    let hint = hint.unwrap_or(it.hint(cx.lang));
+    let hint = crate::keys::shown(hint.unwrap_or(it.hint(cx.lang)));
+    let hint = hint.as_str();
     let small = egui::TextStyle::Small.resolve(ui.style());
     let dim = style::dim(ui);
     let note = match cx.hits.get(it.key) {

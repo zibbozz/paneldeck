@@ -263,7 +263,7 @@ impl EditorUi {
                             (_, Lang::De) => format!("{name} formatiert – Strg+Z macht es rückgängig."),
                             (_, Lang::En) => format!("{name} formatted – Ctrl+Z undoes it."),
                         };
-                        self.set_hint(msg);
+                        self.set_hint(crate::keys::shown(&msg));
                     }
                     Ok(false) => self.set_hint(lang.t("Schon formatiert.", "Already formatted.").to_string()),
                     Err(e) => self.note(doc, Note::Info(format!("{}: {e}", lang.t("Formatieren fehlgeschlagen", "Formatting failed")))),
@@ -479,7 +479,7 @@ pub(super) fn dialogs(ctx: &egui::Context, ed: &EditorUi, lang: Lang, cmds: &mut
         ui.set_max_width(440.0);
         ui.heading(lang.t("JSONC minifizieren?", "Minify JSONC?"));
         ui.add_space(style::S2);
-        ui.label(format!("{} {}", lang.q(&name), lang.t("enthält Kommentare (JSONC). Minifizieren entfernt sie; Strg+Z holt sie zurück.", "contains comments (JSONC). Minifying removes them; Ctrl+Z brings them back.")));
+        ui.label(format!("{} {}", lang.q(&name), crate::keys::shown(lang.t("enthält Kommentare (JSONC). Minifizieren entfernt sie; Strg+Z holt sie zurück.", "contains comments (JSONC). Minifying removes them; Ctrl+Z brings them back."))));
         ui.add_space(style::S3);
         ui.horizontal(|ui| {
             if ui.button(lang.t("Minifizieren", "Minify")).clicked() {

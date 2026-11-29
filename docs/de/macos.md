@@ -30,6 +30,7 @@ Die Terminals nutzen die Shells aus `/etc/shells`; Standard ist deine Anmelde-Sh
 
 ## Desktop-Integration
 Alle Schalter stehen unter *Einstellungen → Allgemein → Desktop-Integration*.
+- **App-Menü und Dock** (ab 3.5.0): *Paneldeck → Einstellungen … ⌘,* öffnet die Einstellungen. **⌘Q** (und *Beenden* im App-Menü oder im Dock) beendet wie *Beenden* am Menüleisten-Symbol – mit denselben Rückfragen wie beim Schließen, wenn noch Programme laufen; auch ein Abmelden oder Ausschalten wartet deshalb auf diese Antwort. Ein Klick auf das Dock-Symbol holt ein minimiertes oder in der Menüleiste verstecktes Fenster zurück. Ein Menü *Bearbeiten* gibt es bewusst nicht: Seine Kürzel nähmen dem Terminal ⌘C/⌘V weg.
 - **Menüleiste:** Statt eines Tray-Symbols zeigt Paneldeck ein Symbol in der Menüleiste (Klick = Fenster zeigen, Menü: *Paneldeck anzeigen* / *Beenden*). *Schließen → Tray* und *Minimieren → Tray* nutzen es.
 - **Bei der Anmeldung starten** (standardmäßig aus): ein LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (Instanzen mit `--profile`/`--data-dir` bekommen eine eigene Datei), der Paneldeck bei der nächsten Anmeldung minimiert startet. macOS meldet „Hintergrundobjekt hinzugefügt“ und führt ihn unter *Systemeinstellungen → Allgemein → Anmeldeobjekte*. Ausschalten entfernt die Datei wieder (eine Datei ohne die Paneldeck-Markierung wird nie angefasst). Solange Paneldeck aus dem Disk-Image oder einem verschobenen Ort (App Translocation) läuft, lässt er sich nicht einschalten – die App zuerst nach *Programme* ziehen.
 - **Benachrichtigungen** (standardmäßig an) laufen über `osascript`. Weil die App nicht signiert ist, erscheinen sie unter dem Namen **„Skript-Editor“**; erlauben (oder abschalten) unter *Systemeinstellungen → Mitteilungen → Skript-Editor*.
@@ -43,6 +44,14 @@ Alle Schalter stehen unter *Einstellungen → Allgemein → Desktop-Integration*
      ```
      (für „Mit Claude starten“ stattdessen `--claude --open`).
   4. Als „In Paneldeck öffnen“ sichern. Es erscheint per Rechtsklick auf einen Ordner unter *Schnellaktionen* (bzw. *Dienste*). Ein laufendes Paneldeck öffnet den Ordner als neue Sitzung.
+
+## Tastatur
+Paneldeck nutzt die Mac-Tasten (ab 3.5.0): Jedes App-Kürzel nimmt **Cmd**, wo Windows und Linux Strg nehmen, und Menüs, Tooltips und *Einstellungen → Tastenkürzel* zeigen sie mit den Mac-Symbolen (`⇧⌘T`).
+- **Ctrl bleibt Ctrl**, wo es auf dem Mac dieselbe Taste ist: Ctrl+Tab / Ctrl+Umschalt+Tab (nächste/vorige Sitzung bzw. Reiter), Ctrl+Leertaste (Vervollständigen) und im Terminal alles für das Programm (Ctrl+C bricht ab, Ctrl+R, Ctrl+A …).
+- **Terminal:** Cmd kommt nie beim Programm an. ⌘C kopiert die Auswahl (ohne Auswahl passiert nichts), ⌘V fügt ein, ⌘-Klick öffnet Links und Pfade. **Option tippt Zeichen** (Option+L = `@`, Option+7 = `|` auf deutschen Tastaturen) – es ist kein Meta.
+- **Editor:** ⌘S, ⌘Z/⇧⌘Z, ⌘F, ⌘A … wie in jeder Mac-App; ⌘←/→ Zeilenanfang/-ende, ⌘↑/↓ Anfang/Ende der Datei, ⌥←/→ und ⌥⌫ wortweise, Ctrl+A/E Zeilenanfang/-ende. **Ersetzen ist ⌥⌘F** (⌘H blendet die App aus).
+- **Andere Standards**, weil macOS die Tasten belegt: Warteschlange **⇧⌘U** (⇧⌘Q meldet ab), Projekte **⌘1…9** (⇧⌘3/4/5 sind Bildschirmfotos), Bereiche **⌥⌘+Pfeile** (Ctrl+Pfeile wechseln die Spaces). Die zweiten Belegungen der Reiter (unter Windows Strg+1/2) sind leer; Option+Umschalt+1…4 wechseln die Reiter.
+- Selbst geänderte Kürzel bleiben. `settings.json` speichert sie als `Cmd+…` (ein echtes Ctrl als `Ctrl+…`); eine Datei vom Mac funktioniert auch unter Windows und Linux (`Cmd` ist dort Strg).
 
 ## API-Schlüssel von Chat-Servern
 API-Schlüssel werden nie im Klartext gespeichert. Paneldeck legt einen zufälligen Schlüssel in deinem **Anmelde-Schlüsselbund** ab (Objekt „Paneldeck“, Account „api-key-encryption“) und speichert die API-Schlüssel damit verschlüsselt in `settings.json`. Weil die App nicht signiert ist, fragt macOS evtl. einmal, ob Paneldeck dieses Objekt verwenden darf – *Immer erlauben* wählen. Nach einem Update kann die Frage wiederkommen (die Signatur der neuen Version ist eine andere). Gibt es keinen nutzbaren Schlüsselbund, fragt Paneldeck beim ersten Zugriff auf einen Schlüssel (nie beim Start) nach einem **Master-Passwort**, wie unter Linux.
@@ -66,8 +75,9 @@ Die Ketten-Regeln schützen vor gelenkten Agenten (Prompt Injection), nicht vor 
 ## Grenzen (2.5.0)
 - **Experimentell**, nicht signiert, nicht notarisiert.
 - Fenster: Paneldeck zeichnet seine eigene Titelleiste mit den Fensterknöpfen rechts (wie unter Windows), nicht die macOS-„Ampel“.
-- Tastatur: App-Kürzel nutzen weiterhin **Ctrl** (wie unter Windows/Linux), nicht Cmd.
+- Tastatur: Option lässt sich noch nicht auf Meta umstellen; ⌘V fügt nur Text ein (keine Bilder aus der Zwischenablage ins Terminal).
 - Finder-Integration nur von Hand (siehe oben).
 - Ein Klick auf einen Pfad im Terminal startet nie ein Programm: Apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, Installer (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, Shell-Skripte und jede Datei mit Ausführungsrecht werden nur im Finder gezeigt.
 - Benachrichtigungen erscheinen als „Skript-Editor“.
+- Ab macOS 27 verbirgt das System die Umgebung von Apples eigenen Programmen (`/bin/sleep`, `/bin/zsh`, `/usr/bin/…`) vor anderen Prozessen. Ein Prozess eines solchen Programms, der sich von einer Sitzung **löst** (sein Elternprozess wird `launchd`), ist über Paneldecks Sitzungsmarke nicht mehr zu erkennen und fehlt deshalb bei „noch laufend“ und *Alle beenden*. Programme, die noch an der Sitzung hängen, findet Paneldeck wie bisher über den Prozessbaum; die Agenten-Schnittstelle bleibt so streng wie bisher (die Marke kann nur einschränken).
 - Installierte Festbreitenschriften werden aus `/System/Library/Fonts`, `/Library/Fonts` und `~/Library/Fonts` gelesen.

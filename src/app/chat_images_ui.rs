@@ -348,7 +348,11 @@ fn paint_clip(p: &egui::Painter, c: Pos2, col: Color32) {
 pub(super) fn attach_button(ui: &mut Ui, rect: Rect, lang: Lang) -> bool {
     let r = ui
         .put(rect, egui::Button::new(""))
-        .on_hover_text(lang.t("Bild anhängen … (oder Strg+V, oder aus dem Explorer hierher ziehen)", "Attach image … (or Ctrl+V, or drag it here from Explorer)"));
+        .on_hover_text(if crate::keys::MAC {
+            lang.t("Bild anhängen … (oder ⌘V, oder aus dem Finder hierher ziehen)", "Attach image … (or ⌘V, or drag it here from Finder)")
+        } else {
+            lang.t("Bild anhängen … (oder Strg+V, oder aus dem Explorer hierher ziehen)", "Attach image … (or Ctrl+V, or drag it here from Explorer)")
+        });
     let col = if r.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
     paint_clip(ui.painter(), rect.center(), col);
     r.clicked()

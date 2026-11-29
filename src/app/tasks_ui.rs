@@ -688,7 +688,7 @@ impl TasksUi {
         if self.any_modal() {
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::N)) {
+        if ctx.input_mut(|i| i.consume_key(crate::keys::CMD, Key::N)) {
             self.focus = Some(if self.form_open { Focus::Title } else { Focus::Quick });
         }
         // Solange ein Textfeld den Fokus hat, gehört Strg+Z dem Feld – außer das Schnellfeld ist leer.
@@ -698,8 +698,8 @@ impl TasksUi {
         }
         let (redo, undo) = ctx.input_mut(|i| {
             // Wiederholen zuerst: Strg+Umschalt+Z würde sonst als Strg+Z gelten (zusätzliches Umschalt wird ignoriert)
-            let redo = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y);
-            let undo = !redo && i.consume_key(Modifiers::CTRL, Key::Z);
+            let redo = i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::Z) || i.consume_key(crate::keys::CMD, Key::Y);
+            let undo = !redo && i.consume_key(crate::keys::CMD, Key::Z);
             (redo, undo)
         });
         if redo {
@@ -828,7 +828,7 @@ impl TasksUi {
                 ui.add_space(S2);
                 let mut create = submit;
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(lang.t("Anlegen", "Create")).fill(style::accent().gamma_multiply(0.45)).min_size(Vec2::new(96.0, 28.0))).on_hover_text(lang.t("Strg+Enter", "Ctrl+Enter")).clicked() {
+                    if ui.add(egui::Button::new(lang.t("Anlegen", "Create")).fill(style::accent().gamma_multiply(0.45)).min_size(Vec2::new(96.0, 28.0))).on_hover_text(crate::keys::shown(lang.t("Strg+Enter", "Ctrl+Enter"))).clicked() {
                         create = true;
                     }
                     if ui.add(egui::Button::new(lang.t("Weniger", "Less")).min_size(Vec2::new(80.0, 28.0))).on_hover_text(lang.t("Formular einklappen (Entwurf bleibt)", "Collapse the form (draft is kept)")).clicked() {
@@ -1207,7 +1207,7 @@ impl TasksUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(lang.t("Speichern", "Save")).fill(style::accent().gamma_multiply(0.45)).min_size(Vec2::new(96.0, 28.0))).on_hover_text(lang.t("Strg+Enter", "Ctrl+Enter")).clicked() {
+                if ui.add(egui::Button::new(lang.t("Speichern", "Save")).fill(style::accent().gamma_multiply(0.45)).min_size(Vec2::new(96.0, 28.0))).on_hover_text(crate::keys::shown(lang.t("Strg+Enter", "Ctrl+Enter"))).clicked() {
                     save = true;
                 }
                 if ui.add(egui::Button::new(lang.t("Abbrechen", "Cancel")).min_size(Vec2::new(90.0, 28.0))).clicked() {
@@ -1363,10 +1363,10 @@ impl TasksUi {
                 if ma.cards == 1 { lang.t("Karte bekommt", "card gets") } else { lang.t("Karten bekommen", "cards get") },
                 lang.q(&ma.into_name),
             )).small().color(style::dim(ui)));
-            ui.label(RichText::new(lang.t(
+            ui.label(RichText::new(crate::keys::shown(lang.t(
                 "Der Tag verschwindet danach. Mit Strg+Z lässt sich das zurücknehmen.",
                 "The tag disappears afterwards. Ctrl+Z takes this back.",
-            )).small().color(style::dim(ui)));
+            ))).small().color(style::dim(ui)));
             ui.add_space(S3);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(lang.t("Zusammenführen", "Merge")).fill(style::accent().gamma_multiply(0.45)).min_size(Vec2::new(120.0, 28.0))).clicked() {

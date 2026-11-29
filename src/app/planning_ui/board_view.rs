@@ -589,8 +589,8 @@ impl PlanUi {
             return;
         }
         let (redo, undo) = ctx.input_mut(|i| {
-            let redo = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y);
-            (redo, !redo && i.consume_key(Modifiers::CTRL, Key::Z))
+            let redo = i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::Z) || i.consume_key(crate::keys::CMD, Key::Y);
+            (redo, !redo && i.consume_key(crate::keys::CMD, Key::Z))
         });
         if undo || redo {
             self.board_undo(cx, redo);
@@ -880,7 +880,7 @@ mod tests {
     }
 
     fn ctrl(key: Key, shift: bool) -> Event {
-        Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers { ctrl: true, command: true, shift, ..Default::default() } }
+        Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers { shift, ..crate::keys::CMD_PRESSED } }
     }
 
     /// Ein Bild lang `board_keys` mit den Ereignissen laufen lassen.

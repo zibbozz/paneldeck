@@ -120,7 +120,8 @@ impl Env<'_> {
     /// Frischer PATH dieses Rechners (Registry + Prozess unter Windows), PATHEXT, System32, Größe von rustup.
     #[cfg_attr(test, allow(dead_code))]
     pub fn system(project: Option<&Path>) -> Env<'_> {
-        let path_var = portable_pty::CommandBuilder::new("x").get_env("PATH").map(|s| s.to_os_string()).or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+        // Windows: the fresh PATH of the registry; macOS: the login shell's PATH (`login_env`, #415).
+        let path_var = if cfg!(windows) { portable_pty::CommandBuilder::new("x").get_env("PATH").map(|s| s.to_os_string()).or_else(|| std::env::var_os("PATH")).unwrap_or_default() } else { crate::login_env::path() };
         // Netzwerkpfade (UNC) im PATH nie durchsuchen: langsam und fremd.
         let path: Vec<PathBuf> = std::env::split_paths(&path_var).filter(|p| !p.to_string_lossy().starts_with("\\\\")).collect();
         let exts = if cfg!(windows) {

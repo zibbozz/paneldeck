@@ -7,6 +7,26 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.0] - WIP
+
+### Added
+
+- macOS: Ein Klick auf das **Dock-Symbol holt das Fenster zurück**, wenn es minimiert oder in der Menüleiste versteckt ist, und das App-Menü hat **Einstellungen … ⌘,**; seine Einträge tragen den Namen Paneldeck und folgen der Sprache der Oberfläche (#415).
+
+### Changed
+
+- macOS: **⌘Q**, *Paneldeck → Paneldeck beenden* und *Beenden* im Dock beenden Paneldeck nicht mehr sofort – sie beenden wie *Beenden* am Menüleisten-Symbol, mit denselben Rückfragen wie beim Schließen (laufende Programme, Prozesse der Prozessliste, Aktionen beim Speichern). Auch ein Abmelden oder Ausschalten wartet auf diese Rückfrage (#415).
+
+- macOS: **Kürzel nutzen Cmd statt Strg** wie jede Mac-App – ⇧⌘T neue Sitzung, ⇧⌘P Befehls-Palette, ⌘S/⌘Z/⌘F im Editor, ⌘↩ sendet, ⌘-Klick öffnet Links und Reiter in einem neuen Fenster –, und Menüs, Tooltips und *Einstellungen → Tastenkürzel* zeigen sie mit Mac-Symbolen (`⇧⌘T`). Ctrl bleibt Ctrl, wo es auf dem Mac dieselbe Taste ist (Ctrl+Tab, Ctrl+Leertaste, Ctrl+C im Terminal). Tasten, die macOS belegt, haben dort andere Standards: Die Warteschlange ist ⇧⌘U (⇧⌘Q meldet ab), Projekte wechseln mit ⌘1…9 (⇧⌘3/4/5 sind Bildschirmfotos), Bereiche mit ⌥⌘+Pfeilen, Ersetzen im Editor ist ⌥⌘F (⌘H blendet die App aus). Selbst geänderte Kürzel bleiben (#415).
+- macOS: Im Terminal **kommt Cmd nie beim Programm an** – ⌘C kopiert die Auswahl (ohne Auswahl passiert nichts; Ctrl+C bricht ab), ⌘V fügt ein –, und **Option tippt Zeichen** (Option+L = `@` auf deutschen Tastaturen), statt Esc + Buchstabe zu senden (#415).
+- macOS: **Textnavigation im Editor wie auf dem Mac** – ⌘←/→ Zeilenanfang/-ende, ⌘↑/↓ Anfang/Ende der Datei, ⌥←/→ und ⌥⌫ wortweise, Ctrl+A/E Zeilenanfang/-ende (#415).
+- `settings.json` `keys` versteht auch `Cmd` (und `Mod`): Cmd unter macOS, Strg unter Windows und Linux – unter macOS gesetzte Kürzel funktionieren überall (#415).
+
+### Fixed
+
+- macOS: Aus Finder, Dock oder bei der Anmeldung gestartet, findet Paneldeck jetzt die Programme aus dem `PATH` deiner Login-Shell (Claude Code in `~/.local/bin`, Homebrew, nvm …) – für die Prüfung auf Claude Code/Ollama im Tutorial, Shells, Sprachserver, die Prozessliste und Aktionen beim Speichern. Bisher galt nur der knappe `PATH` von launchd. Die Login-Shell wird beim Start einmal im Hintergrund gefragt (höchstens 5 s); Terminals waren nicht betroffen (#415).
+- Terminal: Ein Zeichen ohne eigenes Tastenereignis (`*` auf deutschen Tastaturen) ging verloren, wenn am Ende desselben Bilds Alt/Option gedrückt war, z. B. beim schnellen Tippen von `6*7) a@b` auf dem Mac. Verworfen wird jetzt nur noch der Rest eines Kürzels, das Paneldeck selbst verwendet hat (#415).
+
 ## [3.4.0] - 2026-11-29
 
 ### Added
@@ -685,6 +705,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...HEAD
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0

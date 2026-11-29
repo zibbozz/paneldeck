@@ -77,7 +77,10 @@ pub(super) fn key(prefs: &super::EditorPrefs, lang: Lang, id: &str) -> String {
     prefs.keys.get(id).map(|k| crate::keys::pretty(k, lang == Lang::De)).unwrap_or_default()
 }
 
-/// Festes Kürzel des Editors in der Sprache der Oberfläche (Strg/Umschalt).
+/// Replace: Ctrl+H, on macOS Cmd+Option+F (Cmd+H hides the app there) – the same keys as in `view.rs`.
+const REPLACE_KEY: &str = if crate::keys::MAC { "Mod+Alt+F" } else { "Mod+H" };
+
+/// Festes Kürzel des Editors in der Sprache der Oberfläche (Strg/Umschalt; `Mod` = Cmd auf macOS).
 fn fixed(k: &str, lang: Lang) -> String {
     crate::keys::pretty(k, lang == Lang::De)
 }
@@ -140,19 +143,19 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
 
     // ---- Datei
     let mut file = vec![
-        Entry::Item(item("new", lang.t("Neue Datei", "New file"), fixed("Ctrl+N", lang), f(Cmd::NewFile))),
-        Entry::Item(item("open", lang.t("Datei öffnen …", "Open file …"), fixed("Ctrl+O", lang), f(Cmd::OpenFileDialog))),
-        Entry::Item(item("open_folder", lang.t("Ordner öffnen …", "Open folder …"), fixed("Ctrl+Shift+O", lang), f(Cmd::OpenFolderDialog))),
+        Entry::Item(item("new", lang.t("Neue Datei", "New file"), fixed("Mod+N", lang), f(Cmd::NewFile))),
+        Entry::Item(item("open", lang.t("Datei öffnen …", "Open file …"), fixed("Mod+O", lang), f(Cmd::OpenFileDialog))),
+        Entry::Item(item("open_folder", lang.t("Ordner öffnen …", "Open folder …"), fixed("Mod+Shift+O", lang), f(Cmd::OpenFolderDialog))),
         Entry::Sep,
     ];
     match doc_id {
         Some(id) => {
-            file.push(Entry::Item(item("save", lang.t("Speichern", "Save"), fixed("Ctrl+S", lang), f(Cmd::Save(id))).off(need_doc())));
-            file.push(Entry::Item(item("save_as", lang.t("Speichern unter …", "Save as …"), fixed("Ctrl+Shift+S", lang), f(Cmd::SaveAs(id))).off(need_doc())));
+            file.push(Entry::Item(item("save", lang.t("Speichern", "Save"), fixed("Mod+S", lang), f(Cmd::Save(id))).off(need_doc())));
+            file.push(Entry::Item(item("save_as", lang.t("Speichern unter …", "Save as …"), fixed("Mod+Shift+S", lang), f(Cmd::SaveAs(id))).off(need_doc())));
         }
         None => {
-            file.push(Entry::Item(item("save", lang.t("Speichern", "Save"), fixed("Ctrl+S", lang), vec![]).off(no_doc())));
-            file.push(Entry::Item(item("save_as", lang.t("Speichern unter …", "Save as …"), fixed("Ctrl+Shift+S", lang), vec![]).off(no_doc())));
+            file.push(Entry::Item(item("save", lang.t("Speichern", "Save"), fixed("Mod+S", lang), vec![]).off(no_doc())));
+            file.push(Entry::Item(item("save_as", lang.t("Speichern unter …", "Save as …"), fixed("Mod+Shift+S", lang), vec![]).off(no_doc())));
         }
     }
     file.push(Entry::Item(
@@ -167,19 +170,19 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     diff_items(&mut file, &FILE_DIFF_IDS, cmp, |i| if i == 0 || i == 5 { need_doc() } else { why_cmp.clone() }, f);
     file.push(Entry::Sep);
     file.push(Entry::Item(match doc_id {
-        Some(id) => item("close", lang.t("Reiter schließen", "Close tab"), fixed("Ctrl+W", lang), f(Cmd::Close(vec![(g, id)]))),
-        None => item("close", lang.t("Reiter schließen", "Close tab"), fixed("Ctrl+W", lang), vec![]).off(no_doc()),
+        Some(id) => item("close", lang.t("Reiter schließen", "Close tab"), fixed("Mod+W", lang), f(Cmd::Close(vec![(g, id)]))),
+        None => item("close", lang.t("Reiter schließen", "Close tab"), fixed("Mod+W", lang), vec![]).off(no_doc()),
     }));
 
     // ---- Bearbeiten
     let op = |id: &'static str, label: &str, k: &str, o: EdOp| Entry::Item(item(id, label.to_string(), fixed(k, lang), f(Cmd::EditOp(g, o))).off(need_text()));
     let can_undo = loaded.is_some_and(|d| d.can_undo());
     let can_redo = loaded.is_some_and(|d| d.can_redo());
-    let mut undo = item("undo", lang.t("Rückgängig", "Undo"), fixed("Ctrl+Z", lang), f(Cmd::EditOp(g, EdOp::Undo))).off(need_text());
+    let mut undo = item("undo", lang.t("Rückgängig", "Undo"), fixed("Mod+Z", lang), f(Cmd::EditOp(g, EdOp::Undo))).off(need_text());
     if undo.enabled && !can_undo {
         undo = undo.off(Some(lang.t("Nichts rückgängig zu machen", "Nothing to undo").to_string()));
     }
-    let mut redo = item("redo", lang.t("Wiederholen", "Redo"), fixed("Ctrl+Y", lang), f(Cmd::EditOp(g, EdOp::Redo))).off(need_text());
+    let mut redo = item("redo", lang.t("Wiederholen", "Redo"), fixed("Mod+Y", lang), f(Cmd::EditOp(g, EdOp::Redo))).off(need_text());
     if redo.enabled && !can_redo {
         redo = redo.off(Some(lang.t("Nichts zu wiederholen", "Nothing to redo").to_string()));
     }
@@ -187,18 +190,18 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         Entry::Item(undo),
         Entry::Item(redo),
         Entry::Sep,
-        op("cut", lang.t("Ausschneiden", "Cut"), "Ctrl+X", EdOp::Cut),
-        op("copy", lang.t("Kopieren", "Copy"), "Ctrl+C", EdOp::Copy),
-        op("paste", lang.t("Einfügen", "Paste"), "Ctrl+V", EdOp::PasteFromClipboard),
-        op("select_all", lang.t("Alles markieren", "Select all"), "Ctrl+A", EdOp::SelectAll),
+        op("cut", lang.t("Ausschneiden", "Cut"), "Mod+X", EdOp::Cut),
+        op("copy", lang.t("Kopieren", "Copy"), "Mod+C", EdOp::Copy),
+        op("paste", lang.t("Einfügen", "Paste"), "Mod+V", EdOp::PasteFromClipboard),
+        op("select_all", lang.t("Alles markieren", "Select all"), "Mod+A", EdOp::SelectAll),
         Entry::Sep,
-        Entry::Item(item("find", lang.t("Suchen …", "Find …"), fixed("Ctrl+F", lang), f(Cmd::OpenFind(false))).off(need_text())),
-        Entry::Item(item("replace", lang.t("Ersetzen …", "Replace …"), fixed("Ctrl+H", lang), f(Cmd::OpenFind(true))).off(need_text())),
-        Entry::Item(item("find_files", lang.t("In Dateien suchen …", "Find in files …"), fixed("Ctrl+Shift+F", lang), f(Cmd::FindInFiles))),
-        Entry::Item(item("goto", lang.t("Gehe zu Zeile …", "Go to line …"), fixed("Ctrl+G", lang), f(Cmd::GotoLineAsk)).off(need_text())),
+        Entry::Item(item("find", lang.t("Suchen …", "Find …"), fixed("Mod+F", lang), f(Cmd::OpenFind(false))).off(need_text())),
+        Entry::Item(item("replace", lang.t("Ersetzen …", "Replace …"), fixed(REPLACE_KEY, lang), f(Cmd::OpenFind(true))).off(need_text())),
+        Entry::Item(item("find_files", lang.t("In Dateien suchen …", "Find in files …"), fixed("Mod+Shift+F", lang), f(Cmd::FindInFiles))),
+        Entry::Item(item("goto", lang.t("Gehe zu Zeile …", "Go to line …"), fixed("Mod+G", lang), f(Cmd::GotoLineAsk)).off(need_text())),
         Entry::Sep,
         Entry::Item(toggle_comment(g, comment, need_text(), prefs, lang)),
-        op("delete_line", lang.t("Zeile löschen", "Delete line"), "Ctrl+Shift+K", EdOp::DeleteLine),
+        op("delete_line", lang.t("Zeile löschen", "Delete line"), "Mod+Shift+K", EdOp::DeleteLine),
         op("line_up", lang.t("Zeile nach oben", "Move line up"), "Alt+Up", EdOp::MoveLines(false)),
         op("line_down", lang.t("Zeile nach unten", "Move line down"), "Alt+Down", EdOp::MoveLines(true)),
     ];
@@ -212,14 +215,14 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         mop("soft_undo", lang.t("Cursor/Auswahl zurücknehmen", "Undo cursor/selection change"), "ed_soft_undo", EdOp::SoftUndo),
         op("single_cursor", lang.t("Nur ein Cursor", "Single cursor"), "Escape", EdOp::SingleCursor),
         Entry::Sep,
-        op("select_line", lang.t("Zeile markieren", "Select line"), "Ctrl+L", EdOp::SelectLine),
+        op("select_line", lang.t("Zeile markieren", "Select line"), "Mod+L", EdOp::SelectLine),
     ];
 
     // ---- Ansicht
     let mut view = vec![
         Entry::Item(item("wrap", lang.t("Zeilenumbruch", "Word wrap"), fixed("Alt+Z", lang), f(Cmd::ToggleWrap)).check(ed.wrap)),
         Entry::Item(item("minimap", lang.t("Minimap", "Minimap"), String::new(), f(Cmd::ToggleMinimap)).check(ed.minimap)),
-        Entry::Item(item("tree", lang.t("Ordnerbaum", "Folder tree"), fixed("Ctrl+B", lang), f(Cmd::ToggleTree)).check(ed.tree_open)),
+        Entry::Item(item("tree", lang.t("Ordnerbaum", "Folder tree"), fixed("Mod+B", lang), f(Cmd::ToggleTree)).check(ed.tree_open)),
         Entry::Sep,
         Entry::Item(item("split_right", lang.t("Rechts teilen", "Split right"), key(prefs, lang, "split_r"), f(Cmd::Split(g, Dir::Horizontal)))),
         Entry::Item(item("split_down", lang.t("Unten teilen", "Split down"), key(prefs, lang, "split_d"), f(Cmd::Split(g, Dir::Vertical)))),
@@ -299,7 +302,7 @@ pub(super) fn palette_entries(ed: &EditorUi, prefs: &super::EditorPrefs, lang: L
         v.push(e(lang.t("Auswahl: Cursor/Auswahl zurücknehmen", "Selection: undo cursor/selection change"), key(prefs, lang, "ed_soft_undo"), EdOp::SoftUndo));
     }
     v.push(e(lang.t("Auswahl: nur ein Cursor", "Selection: single cursor"), fixed("Escape", lang), EdOp::SingleCursor));
-    v.push(e(lang.t("Auswahl: Zeile markieren", "Selection: select line"), fixed("Ctrl+L", lang), EdOp::SelectLine));
+    v.push(e(lang.t("Auswahl: Zeile markieren", "Selection: select line"), fixed("Mod+L", lang), EdOp::SelectLine));
     if let Some(p) = ed.docs.get(&t.doc).and_then(|d| d.line_comment_cached()) {
         v.push(e(lang.t("Kommentar umschalten", "Toggle comment"), key(prefs, lang, "ed_toggle_comment"), EdOp::ToggleComment(p)));
     }

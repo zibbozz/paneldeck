@@ -811,7 +811,8 @@ fn handle_links(ui: &Ui, response: &Response, session: &mut Session, inner: Rect
     if col < 0.0 || row < 0.0 || row as u16 >= session.rows || col as u16 >= session.cols {
         return (false, None);
     }
-    let ctrl = ui.input(|i| i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt);
+    // Ctrl+click, on macOS Cmd+click (as in Terminal.app/iTerm2).
+    let ctrl = ui.input(|i| crate::keys::is_cmd(&i.modifiers) && !i.modifiers.shift && !i.modifiers.alt);
     // OSC 8: das Programm hat Text und Ziel getrennt gesetzt – das Ziel zeigt der Tooltip.
     let osc8 = {
         let t = session.term.lock().unwrap_or_else(|e| e.into_inner());
@@ -877,9 +878,9 @@ fn link_tooltip(ui: &Ui, response: &Response, uri: &str, kind: &crate::hyperlink
     let target = crate::hyperlink::middle_truncate(&crate::vtnotify::sanitize(uri, crate::hyperlink::URI_MAX), 160);
     let host = crate::hyperlink::host(uri).filter(|h| !h.is_empty()).map(|h| crate::vtnotify::sanitize(h, 120));
     let hint = match kind {
-        LinkKind::Web => t("Strg+Klick öffnet den Link", "Ctrl+click opens the link"),
-        LinkKind::Ask { .. } => t("Strg+Klick: vor dem Öffnen wird nachgefragt", "Ctrl+click: asks before opening"),
-        LinkKind::Denied(_) => t("Dieser Link wird nicht geöffnet (Schema oder Ziel nicht erlaubt)", "This link is not opened (scheme or target not allowed)"),
+        LinkKind::Web => crate::keys::shown(t("Strg+Klick öffnet den Link", "Ctrl+click opens the link")),
+        LinkKind::Ask { .. } => crate::keys::shown(t("Strg+Klick: vor dem Öffnen wird nachgefragt", "Ctrl+click: asks before opening")),
+        LinkKind::Denied(_) => t("Dieser Link wird nicht geöffnet (Schema oder Ziel nicht erlaubt)", "This link is not opened (scheme or target not allowed)").to_string(),
     };
     egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), response.id.with("osc8-tip"), egui::PopupAnchor::Pointer).gap(12.0).show(|ui| {
         ui.label(egui::RichText::new(target).monospace());
@@ -965,6 +966,21 @@ fn handle_mouse(ui: &Ui, response: &Response, session: &mut Session, inner: Rect
 
 use crate::platform::keyboard::{altgr_char as layout_char, numpad_down};
 
+/// Frame time (`InputState::time`, as bits) in which the hub last consumed a shortcut with Alt/Option. Its key is gone but
+/// its text stays in the events (Alt+1 on Windows, "¡" for Option+1 on a Mac) – only that text is dropped. Before, any
+/// text arriving while Alt was held at the end of the frame was dropped, which also lost "*" (Shift+Plus without its own
+/// key event) typed in the same frame as an Option character on a Mac (clicktest #415).
+static ALT_SHORTCUT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// The hub consumed a shortcut with Alt/Option in the frame with this input time.
+pub fn note_alt_shortcut(time: f64) {
+    ALT_SHORTCUT_AT.store(time.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn alt_shortcut_in_frame(time: f64) -> bool {
+    ALT_SHORTCUT_AT.load(std::sync::atomic::Ordering::Relaxed) == time.to_bits()
+}
+
 /// Strg+V wurde gerade gedrückt (Flanke). egui-winit macht aus Strg+V nur dann ein `Event::Paste`, wenn die
 /// Zwischenablage Text enthält, und verschluckt den Tastendruck sonst ganz – ein Bild käme also nie an.
 /// Ohne Plattform-Umsetzung (`platform::keyboard`) nie gedrückt.
@@ -990,7 +1006,7 @@ fn insert_held() -> bool {
 static KEYS_DOWN: std::sync::Mutex<(usize, Vec<(Key, bool)>)> = std::sync::Mutex::new((0, Vec::new()));
 
 fn handle_keyboard(ui: &Ui, session: &mut Session) {
-    let events = ui.input(|i| i.events.clone());
+    let (events, frame_time) = ui.input(|i| (i.events.clone(), i.time));
     let pasted_text = events.iter().any(|e| matches!(e, Event::Paste(_)));
     if ctrl_v_pressed(ui) && !pasted_text {
         if let Some(p) = crate::clip::image_to_file() {
@@ -1046,12 +1062,16 @@ fn handle_keyboard(ui: &Ui, session: &mut Session) {
                 if let Some(t) = sel.filter(|t| !t.is_empty()) {
                     ui.ctx().copy_text(t);
                     session.term.lock().unwrap_or_else(|e| e.into_inner()).selection = None;
-                } else if !ui.input(|i| i.modifiers.shift) && !insert_held() {
+                } else if !crate::keys::MAC && !ui.input(|i| i.modifiers.shift) && !insert_held() {
+                    // Without a selection Ctrl+C is the interrupt. On macOS Copy comes from Cmd+C, which never reaches
+                    // the program (Ctrl+C there is a normal key event).
                     if !key_input(session, vtkeys::KeyPress::new(Key::C, Modifiers::CTRL)).bytes.is_empty() {
                         remember_down(Key::C);
                     }
                 }
             }
+            // On macOS Cut is Cmd+X: nothing to cut in a terminal, and Cmd never reaches the program.
+            Event::Cut if crate::keys::MAC => {}
             Event::Cut => {
                 let m = ui.input(|i| i.modifiers);
                 let key = if m.ctrl { Key::X } else { Key::Delete }; // sonst Umschalt+Entf
@@ -1083,7 +1103,7 @@ fn handle_keyboard(ui: &Ui, session: &mut Session) {
             Event::Text(_) | Event::Key { .. } if !session.ime_preedit.is_empty() => {}
             Event::Text(t) => {
                 let m = if was_after_key { key_mods } else { ui.input(|i| i.modifiers) };
-                if m.alt && !m.ctrl && !was_after_key {
+                if m.alt && !m.ctrl && !was_after_key && alt_shortcut_in_frame(frame_time) {
                     continue; // Rest eines vom Hub verbrauchten Alt-Kürzels
                 }
                 let numpad = t.chars().count() == 1 && t.chars().next().is_some_and(numpad_down);
@@ -1102,14 +1122,22 @@ fn handle_keyboard(ui: &Ui, session: &mut Session) {
             Event::Paste(t) => paste(session, t),
             Event::Key { key, physical_key, pressed, repeat, modifiers } => {
                 let (key, modifiers) = (*key, *modifiers);
+                // macOS: Cmd combinations belong to the app (shortcuts, copy/paste), never to the program – as in
+                // Terminal.app. The program gets Ctrl and Option.
+                if crate::keys::MAC && modifiers.mac_cmd {
+                    continue;
+                }
+                // macOS: Option types characters (Option+L = "@" on German keyboards, Option+7 = "|"), it is not Meta –
+                // a key that brings text is sent as that text, not as ESC + letter.
+                let modifiers = mac_option_types(modifiers, matches!(events.get(i + 1), Some(Event::Text(_))), crate::keys::MAC);
                 if *pressed {
                     // Einfügen: Text kommt über Event::Paste, Bilder über ctrl_v_pressed(); das Steuerzeichen ^V
                     // selbst wird nicht gesendet (sonst fügt z. B. PSReadLine doppelt ein).
-                    if key == Key::V && modifiers.ctrl && !modifiers.alt {
+                    if key == Key::V && crate::keys::is_cmd(&modifiers) && !modifiers.alt {
                         continue;
                     }
                     // Kopieren
-                    if key == Key::C && modifiers.ctrl && !modifiers.alt {
+                    if key == Key::C && crate::keys::is_cmd(&modifiers) && !modifiers.alt {
                         let sel = session.term.lock().unwrap_or_else(|e| e.into_inner()).selection_to_string();
                         if let Some(t) = sel.filter(|t| !t.is_empty()) {
                             ui.ctx().copy_text(t);
@@ -1166,6 +1194,12 @@ fn handle_keyboard(ui: &Ui, session: &mut Session) {
     }
 }
 
+/// Modifiers to encode a key with: on macOS a key with Option (without Ctrl/Cmd) that produced text loses Option, so the
+/// text is sent as typed.
+fn mac_option_types(m: Modifiers, has_text: bool, mac: bool) -> Modifiers {
+    if mac && has_text && m.alt && !m.ctrl && !m.mac_cmd { Modifiers { alt: false, ..m } } else { m }
+}
+
 /// Ziffer bzw. Rechenzeichen einer Taste, die es auch auf dem Ziffernblock gibt.
 fn key_digit(key: Key) -> Option<char> {
     let n = key.name();
@@ -1200,6 +1234,25 @@ fn paste(session: &mut Session, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leftover text of a consumed Alt/Option shortcut is dropped only in the frame of that shortcut (#415: "*" was lost).
+    #[test]
+    fn alt_shortcut_text_is_dropped_only_in_its_frame() {
+        note_alt_shortcut(12.5);
+        assert!(alt_shortcut_in_frame(12.5));
+        assert!(!alt_shortcut_in_frame(12.6), "the next frame types normally");
+    }
+
+    /// macOS: Option+L brings "@" as text – sent as "@", not as ESC l; arrows and Ctrl keep their modifiers.
+    #[test]
+    fn option_types_characters_on_macos() {
+        let opt = Modifiers::ALT;
+        assert_eq!(mac_option_types(opt, true, true), Modifiers::NONE);
+        assert_eq!(mac_option_types(opt | Modifiers::SHIFT, true, true), Modifiers::SHIFT);
+        assert_eq!(mac_option_types(opt, false, true), opt, "Option+arrow stays a modified key");
+        assert_eq!(mac_option_types(opt | Modifiers::CTRL, true, true), opt | Modifiers::CTRL);
+        assert_eq!(mac_option_types(opt, true, false), opt, "Alt is Meta on Windows/Linux");
+    }
 
     use crate::state::AltScreenWheel;
     use alacritty_terminal::event::VoidListener;

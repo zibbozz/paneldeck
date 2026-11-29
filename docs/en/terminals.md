@@ -145,7 +145,7 @@ Every terminal session can have its **own environment variables** (e.g. `API_URL
 - Tray icon, transparency, themes (JSON, see [Data folder](data-and-backups.md)), smooth animations.
 
 ## Keyboard shortcuts
-All shortcuts can be changed under *Settings → Shortcuts*.
+All shortcuts can be changed under *Settings → Shortcuts*. On macOS they use **Cmd** instead of Ctrl (⇧⌘T instead of Ctrl+Shift+T) and a few defaults differ, see [macOS](macos.md#keyboard).
 
 | Shortcut | Action |
 |---|---|

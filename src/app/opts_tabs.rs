@@ -342,7 +342,7 @@ pub(super) fn enter_confirms(ctx: &egui::Context, salt: &str, window: Id) -> boo
         Some(_) => text_field,
     };
     ctx.input_mut(|i| {
-        if i.consume_key(Modifiers::CTRL, Key::Enter) {
+        if i.consume_key(crate::keys::CMD, Key::Enter) {
             return true;
         }
         plain_ok && i.modifiers.is_none() && i.key_pressed(Key::Enter) && i.consume_key(Modifiers::NONE, Key::Enter)
@@ -478,7 +478,7 @@ mod tests {
             frame(click(t.center()), Modifiers::NONE);
             frame(vec![], Modifiers::NONE);
             assert_eq!(frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE), !multi, "einzeilig bestätigt, mehrzeilig Zeilenumbruch");
-            assert!(frame(vec![key(Key::Enter, Modifiers::CTRL)], Modifiers::CTRL), "Strg+Enter bestätigt immer");
+            assert!(frame(vec![key(Key::Enter, crate::keys::CMD)], crate::keys::CMD), "Strg+Enter bestätigt immer");
             // Knopf fokussiert (Tab): Enter löst den Knopf aus, nicht den Dialog.
             ctx.memory_mut(|m| m.request_focus(b));
             frame(vec![], Modifiers::NONE);
@@ -486,7 +486,7 @@ mod tests {
             // Klick daneben (Hintergrund, z. B. ein Terminal): der Dialog hat die Tastatur nicht mehr.
             frame(click(Pos2::new(700.0, 550.0)), Modifiers::NONE);
             frame(vec![], Modifiers::NONE);
-            assert!(!frame(vec![key(Key::Enter, Modifiers::CTRL)], Modifiers::CTRL), "nicht im Dialog");
+            assert!(!frame(vec![key(Key::Enter, crate::keys::CMD)], crate::keys::CMD), "nicht im Dialog");
         }
     }
 }

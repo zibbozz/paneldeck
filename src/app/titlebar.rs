@@ -61,7 +61,7 @@ impl App {
                     (Mode::Editor, SIcon::Doc, lang.t("Editor", "Editor")),
                     (Mode::Time, SIcon::Clock, lang.t("Zeit", "Time")),
                 ];
-                let ctrl_hint = lang.t("Strg+Klick: in neuem Fenster öffnen", "Ctrl+click: open in a new window");
+                let ctrl_hint = crate::keys::shown(lang.t("Strg+Klick: in neuem Fenster öffnen", "Ctrl+click: open in a new window"));
                 let mut x = rect.left() + 42.0;
                 for (mode, icon, tip) in tabs {
                     let r = Rect::from_min_size(Pos2::new(x, rect.top() + 4.0), Vec2::new(40.0, BAR_HEIGHT - 8.0));

@@ -554,6 +554,8 @@ impl Session {
         crate::platform::conpty::note_spawn(want_bundled, console_host);
 
         let mut cmd = CommandBuilder::new(&opts.shell.program);
+        // macOS (#415): the login shell's PATH also for programs that are no login shell (process list, actions on save).
+        cmd.env("PATH", crate::login_env::path());
         for a in &opts.shell.args {
             cmd.arg(a);
         }
@@ -567,7 +569,7 @@ impl Session {
         // Umgebung (#175) und dazu Name/Version des Terminals (#183, `term_env`) vor den eigenen Variablen.
         let mut extra: Vec<(String, String)> = term_env().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         extra.extend(opts.env.iter().cloned());
-        apply_env(&mut cmd, opts.inherit_env, std::env::vars_os(), &opts.user_env, &extra);
+        apply_env(&mut cmd, opts.inherit_env, crate::login_env::vars_os(), &opts.user_env, &extra);
 
         // Job Object der Sitzung (#168): Die Shell startet schon darin (vendored portable-pty,
         // `PROC_THREAD_ATTRIBUTE_JOB_LIST`) – kein Zeitfenster zwischen Start und Zuweisung. Ihre Nachfahren gehören

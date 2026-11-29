@@ -426,7 +426,7 @@ pub(super) fn search_box(ui: &mut Ui, nav: &mut Nav, lang: Lang) -> bool {
                 .id(id)
                 .frame(false)
                 .desired_width(ui.available_width() - clear_w)
-                .hint_text(lang.t("Suchen (Strg+F) …", "Search (Ctrl+F) …"));
+                .hint_text(crate::keys::shown(lang.t("Suchen (Strg+F) …", "Search (Ctrl+F) …")));
             let r = ui.add(te);
             changed |= r.changed();
             if nav.focus_search {

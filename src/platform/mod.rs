@@ -59,6 +59,7 @@
 //!
 //! Test scripts (`tools/*.ps1`) and the installer (`installer/`) are Windows-only and not part of the crate.
 
+pub mod app_menu;
 pub mod chrome;
 pub mod clipboard;
 pub mod console;

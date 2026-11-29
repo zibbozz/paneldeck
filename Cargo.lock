@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "paneldeck"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -3026,6 +3026,7 @@ dependencies = [
  "ksni",
  "libc",
  "miniz_oxide 0.8.9",
+ "objc2 0.6.5",
  "portable-pty",
  "raw-window-handle",
  "regex",

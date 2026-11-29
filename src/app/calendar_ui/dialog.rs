@@ -405,7 +405,7 @@ impl EventForm {
             ui.add_space(style::S2);
             ui.horizontal(|ui| {
                 let r = ui.add_enabled(!self.title.trim().is_empty(), egui::Button::new(lang.t("Speichern", "Save")));
-                if (r.clicked() || (ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl) && !self.title.trim().is_empty()))
+                if (r.clicked() || (ui.input(|i| i.key_pressed(egui::Key::Enter) && crate::keys::is_cmd(&i.modifiers)) && !self.title.trim().is_empty()))
                     && let Some(e) = self.save(env) {
                         out = Outcome::Saved(e);
                     }

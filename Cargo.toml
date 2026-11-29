@@ -1,6 +1,6 @@
 [package]
 name = "paneldeck"
-version = "3.4.0"
+version = "3.5.0"
 edition = "2024"
 
 [dependencies]
@@ -81,6 +81,8 @@ rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 # NSStatusItem) und native Datei-/Ordnerdialoge (rfd, NSOpenPanel/NSSavePanel).
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
+# App menu, Cmd+Q through the close guard, Dock click (platform::app_menu, #415); same version as tray-icon/rfd use.
+objc2 = "0.6"
 tray-icon = { version = "0.21", default-features = false }
 rfd = { version = "0.17", default-features = false }
 

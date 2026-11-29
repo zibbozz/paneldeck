@@ -405,7 +405,7 @@ pub fn query_bar(ui: &mut Ui, st: &mut QueryBarState, cx: &QueryBarCtx) -> Query
         ui.add_space(S1);
         ui.horizontal_wrapped(|ui| {
             insert = fields_menu(ui, cx.schema, lang, id);
-            ui.label(RichText::new(lang.t("Strg+Leertaste zeigt Vorschläge · Umschalt+Enter neue Zeile", "Ctrl+Space shows suggestions · Shift+Enter new line")).small().color(style::dim(ui)));
+            ui.label(RichText::new(crate::keys::shown(lang.t("Strg+Leertaste zeigt Vorschläge · Umschalt+Enter neue Zeile", "Ctrl+Space shows suggestions · Shift+Enter new line"))).small().color(style::dim(ui)));
         });
         if let Some(name) = insert {
             insert_field(&ctx, st, &name, &mut out);

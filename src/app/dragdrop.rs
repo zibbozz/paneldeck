@@ -327,7 +327,7 @@ impl App {
                 }
                 // Ebenso die Rückfrage „Link öffnen?“ (OSC 8), wenn der Link in diesem Fenster angeklickt wurde.
                 self.link_ask_ui(ctx, id);
-                if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::W)) {
+                if ctx.input_mut(|i| i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::W)) {
                     close = true;
                 }
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme.bg)).show(ctx, |ui| {
@@ -385,6 +385,34 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// macOS (#415): Cmd+Q / *Quit* from the app menu or the Dock quits like *Quit* of the menu bar icon (through the
+    /// questions of `quit_guard`), a click on the Dock icon brings the window back, *Settings … ⌘,* opens the settings.
+    /// The app menu follows the language. No-op outside macOS (`platform::app_menu`).
+    pub(super) fn handle_app_requests(&mut self, ctx: &egui::Context) {
+        use crate::platform::app_menu::{self, AppRequest};
+        let de = self.settings.language == Lang::De;
+        let wake = ctx.clone();
+        app_menu::install(move || wake.request_repaint(), de);
+        if self.app_menu_de != Some(de) {
+            app_menu::set_language(de);
+            self.app_menu_de = Some(de);
+        }
+        for r in app_menu::take_requests() {
+            match r {
+                AppRequest::Quit => {
+                    self.quitting = true;
+                    self.from_tray(ctx);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                AppRequest::Reopen => self.from_tray(ctx),
+                AppRequest::Settings => {
+                    self.from_tray(ctx);
+                    self.open_settings(super::settings_nav::Page::START);
+                }
+            }
+        }
     }
 
     pub(super) fn handle_tray(&mut self, ctx: &egui::Context) {

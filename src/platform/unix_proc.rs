@@ -980,6 +980,42 @@ mod sys_tests {
         assert_eq!(resolve_peer(peer, local), None);
     }
 
+    /// Ad-hoc signed copy of `/bin/sleep` (macOS only; `None` elsewhere or if `codesign` fails).
+    fn signed_sleep_copy() -> Option<std::path::PathBuf> {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        let p = std::env::temp_dir().join(format!("paneldeck-test-sleep-{}", std::process::id()));
+        let ok = std::fs::copy("/bin/sleep", &p).is_ok() && std::process::Command::new("codesign").args(["-f", "-s", "-"]).arg(&p).output().is_ok_and(|o| o.status.success());
+        ok.then_some(p)
+    }
+
+    /// A running `sleep 30` with `tag` in its environment that this process can read back. macOS 27 hides the
+    /// environment of Apple's platform binaries (`/bin/sleep` …) even from the same user (#415, found on a real Mac),
+    /// so there an ad-hoc signed copy is used – which macOS 15 in turn refuses to run (arm64e needs Apple's signature).
+    /// Hence: plain `sleep` first, the copy if its environment stays hidden.
+    fn tagged_sleep(tag: &str) -> (std::process::Child, Option<std::path::PathBuf>) {
+        let readable = |pid: u32| {
+            (0..100).any(|_| {
+                let ok = sys::environ(pid).and_then(|e| env_value(&e, JOB_ENV)).as_deref() == Some(tag);
+                if !ok {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                ok
+            })
+        };
+        let mut child = std::process::Command::new("sleep").arg("30").env(JOB_ENV, tag).spawn().unwrap();
+        if readable(child.id()) {
+            return (child, None);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let copy = signed_sleep_copy().expect("environment of /bin/sleep hidden and no signed copy");
+        let mut child = std::process::Command::new(&copy).arg("30").env(JOB_ENV, tag).spawn().unwrap();
+        assert!(readable(child.id()), "environment of the signed sleep copy not readable either");
+        (child, Some(copy))
+    }
+
     #[test]
     fn child_process_and_its_job_tag() {
         let key = job_new().expect("job");
@@ -987,15 +1023,8 @@ mod sys_tests {
         assert_eq!(name, JOB_ENV);
         assert_eq!(tag.len(), 32);
         // A child with the tag, detached from nothing in particular: found via its environment.
-        let mut child = std::process::Command::new("sleep").arg("30").env(JOB_ENV, &tag).spawn().unwrap();
+        let (mut child, copy) = tagged_sleep(&tag);
         let pid = child.id();
-        // wait until exec has happened (environ shows the tag)
-        for _ in 0..100 {
-            if sys::environ(pid).and_then(|e| env_value(&e, JOB_ENV)).as_deref() == Some(tag.as_str()) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
         let pids = job_pids(key).unwrap();
         assert!(pids.contains(&pid), "{pids:?}");
         assert!(!pids.contains(&std::process::id()));
@@ -1003,6 +1032,9 @@ mod sys_tests {
         assert_eq!(job_terminate_listed(key, &[(pid, process_born(pid).unwrap() + 1)]), 0, "wrong start time: not killed");
         assert_eq!(job_terminate_listed(key, &[(pid, process_born(pid).unwrap())]), 1);
         let _ = child.wait();
+        if let Some(p) = copy {
+            let _ = std::fs::remove_file(p);
+        }
         job_drop(key);
         assert_eq!(job_pids(key), None);
         assert_eq!(job_env(key), None);
