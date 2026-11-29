@@ -178,12 +178,19 @@ fn card(policy: &ToolPolicy, s: &ToolSpec) -> Value {
         }
     }
     // #414: gelistet, aber gerade nicht nutzbar (Stufe, Schalter, kein offenes Dokument …) – derselbe Grund wie beim Aufruf.
+    // Gesperrt heißt hier: keine Form des Aufrufs läuft (`ToolPolicy::blocked_def`); läuft nur ein Teil (`format_file` mit
+    // `validate`), sagt `limits`, was nicht geht, und `next` lädt zum Aufruf ein.
     match policy.unavailable_reason(&s.name) {
         Some(why) => {
             v["not_usable_now"] = json!(why);
-            v["next"] = json!("It cannot run right now (see not_usable_now): do what that message says first, or tell the user.");
+            v["next"] = json!("A call now would be refused without doing anything (see not_usable_now): if a tool can fix what is missing, use it first (for example editor_open); otherwise tell the user.");
         }
-        None => v["next"] = json!(format!("Now call {} by its name with these fields (the ids in the example are placeholders).", s.name)),
+        None => {
+            if let Some(limit) = policy.partial_limit(&s.name) {
+                v["limits"] = json!(limit);
+            }
+            v["next"] = json!(format!("Now call {} by its name with these fields (the ids in the example are placeholders).", s.name));
+        }
     }
     v
 }
@@ -191,11 +198,13 @@ fn card(policy: &ToolPolicy, s: &ToolSpec) -> Value {
 /// Werkzeuge, die der Chat über `more_tools` geladen hat: Aufrufe mit `name`, deren Ergebnis gelang (der Name kommt aus dem
 /// Aufruf, nicht aus dem – evtl. gekürzten – Ergebnis), neueste zuerst, ohne Doppelte, höchstens [`MAX_LOADED`]. Auch
 /// kompaktierte Nachrichten zählen (das Modell kennt das Werkzeug aus der Zusammenfassung). Ob ein geladenes Werkzeug
-/// gelistet wird, entscheidet weiter `ToolPolicy::specs` (nur erlaubte).
+/// gelistet wird, entscheidet weiter `ToolPolicy::specs` (nur erlaubte). Eine Karte mit `not_usable_now` (#414: das
+/// Werkzeug konnte da gerade nicht laufen) lädt nichts – sonst belegte ein abgelehntes Werkzeug einen der Plätze der
+/// Kurzfassung.
 pub fn loaded(messages: &[ChatMsg]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (i, m) in messages.iter().enumerate().rev() {
-        if m.role != Role::Tool || m.tool_name.as_deref() != Some(NAME) || m.status != Some(ToolStatus::Ok) {
+        if m.role != Role::Tool || m.tool_name.as_deref() != Some(NAME) || m.status != Some(ToolStatus::Ok) || m.content.contains("\"not_usable_now\"") {
             continue;
         }
         let Some(id) = m.tool_call_id.as_deref() else { continue };

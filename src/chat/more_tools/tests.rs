@@ -156,7 +156,7 @@ fn the_meta_tool_never_describes_a_tool_the_policy_refuses() {
     let read = policy(McpLevel::Read, false);
     let card = run(&read, &json!({"name": "rename_session"})).unwrap();
     assert!(card["parameters"].is_object() && card["not_usable_now"].as_str().unwrap().contains("needs the tool level Control"), "{card}");
-    assert!(card["next"].as_str().unwrap().contains("cannot run right now"), "{card}");
+    assert!(card["next"].as_str().unwrap().contains("would be refused") && !card["next"].as_str().unwrap().contains("Do not"), "{card}");
     assert_eq!(read.check(&call("rename_session", json!({"session": 3, "name": "x"}))).unwrap_err().0, ToolStatus::Denied, "beschrieben heißt nicht erlaubt");
     let mut p = policy(McpLevel::Control, false);
     p.cfg.disabled_tools = vec!["rename_session".into()];
@@ -271,6 +271,18 @@ fn loaded_tools_come_from_successful_fetches_newest_first() {
     let shown = names(&p.listed_specs());
     assert!(shown.contains(&"rename_session".to_string()) && shown.contains(&"screenshot".to_string()) && shown.last().unwrap() == NAME, "{shown:?}");
     assert!(!list(&p).contains(&"rename_session".to_string()), "nicht noch einmal in der Liste");
+    // Review #414: eine Karte mit `not_usable_now` lädt nichts (sonst belegte ein abgelehntes Werkzeug einen Platz)
+    let read = policy(McpLevel::Read, false);
+    let card = run(&read, &json!({"name": "send_text"})).unwrap();
+    assert!(card["not_usable_now"].is_string(), "{card}");
+    let mut a = ChatMsg::new(Role::Assistant, "");
+    a.tool_calls = vec![ToolCall { id: "r".into(), name: NAME.into(), arguments: json!({"name": "send_text"}) }];
+    let c = a.tool_calls[0].clone();
+    let mut refused = msgs.clone();
+    refused.push(a);
+    refused.push(crate::chat::logic::tool_result(&c, ToolStatus::Ok, card.to_string()));
+    assert_eq!(loaded(&refused), loaded(&msgs), "send_text nicht geladen");
+    assert!(!names(&read.with_loaded(loaded(&refused)).listed_specs()).contains(&"send_text".to_string()));
 }
 
 #[test]
@@ -280,7 +292,8 @@ fn the_full_prompt_and_its_tools_stay_as_they_were() {
         let d = master_prompt::render(&policy(level, expert), "qwen3:8b");
         assert!(d.contains("\n### screenshot\n") && !d.contains("\n### list_alarms\n"), "{level:?}: Zeit/Kalender standardmäßig aus");
         let p = checked(level, expert);
-        assert_eq!(master_prompt::request_specs(&p, Variant::Full), p.specs(), "voll: jedes erlaubte Werkzeug direkt");
+        // voll: jedes Werkzeug direkt (#414: die gerade nicht laufen können, mit knappem Schema)
+        assert_eq!(names(&master_prompt::request_specs(&p, Variant::Full)), names(&p.specs()), "voll: jedes erlaubte Werkzeug direkt");
         let full = master_prompt::render(&p, "qwen3:8b");
         assert!(!full.contains(NAME), "{level:?}: kein more_tools in der vollen Fassung");
         assert!(full.contains(&format!("You have {} tools", p.specs().len())));

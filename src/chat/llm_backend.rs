@@ -304,13 +304,14 @@ impl PromptPlan {
 /// Expertenmodus bei 32768). Nichts wird dafür gekürzt.
 pub const CONTROL_SIMPLE_AUTO_CONTEXT: u32 = 32768;
 
-/// Obergrenze des automatischen Kontexts für diese Werkzeug-Regeln: [`CONTROL_SIMPLE_AUTO_CONTEXT`] bei Werkzeugen ohne
+/// Obergrenze des automatischen Kontexts für diese Werkzeug-Regeln: [`CONTROL_SIMPLE_AUTO_CONTEXT`] bei Steuern ohne
 /// Expertenmodus, sonst keine (dann gilt `llm::config::MAX_AUTO_CONTEXT`).
-/// Seit #414 kennt ein Modell bei Stufe Lesen (oder in einem nur lesbaren Projekt) dieselben Werkzeuge wie bei Steuern –
-/// die schreibenden werden erst beim Aufruf abgelehnt –, der volle Prompt ist also gleich groß. Die Grenze gilt darum für
-/// jede Stufe mit Werkzeugen, nicht mehr nur für Steuern (sonst bekäme „Lesen“ ohne Expertenmodus 65536).
+/// Gerechnet mit der wirksamen Stufe (Modell und Projekt, Review 3.2.0). Seit #414 kennt ein Modell bei Stufe Lesen auch
+/// die Werkzeuge, die Steuern brauchen; die volle Fassung beschreibt sie aber nur knapp (eine Zeile je Werkzeug, die
+/// Schemas stehen in der Anfrage), sie passt also weiter in 32768 – Lesen bekommt wie vor #414 die volle Fassung, ohne
+/// dass hier eine Grenze nötig wäre.
 pub fn auto_context_cap(policy: &ToolPolicy) -> Option<u32> {
-    (policy.enabled() && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
+    (policy.prompt_level() == McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
 }
 
 /// Plant den Prompt: voller Master-Prompt mit den eingeschalteten Teilen, Kontextlänge (ohne eigene Angabe nach
@@ -330,7 +331,7 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
     let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
     let mut system = system_prompt(policy, model, cx);
     // Die Werkzeug-Beschreibungen belegen ebenfalls Kontext.
-    let mut tools = policy.specs();
+    let mut tools = super::master_prompt::request_specs(policy, super::master_prompt::Variant::Full);
     let mut tool_tokens = tokens_of(&tools);
     let mut sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone()));
     // Ohne eigene Angabe: so viel Kontext, wie der volle Prompt und die Werkzeuge samt Platz für das Gespräch brauchen
@@ -814,7 +815,8 @@ mod tests {
         let control = system_prompt(&pol(McpLevel::Control, false), "m1", &c);
         assert_ne!(read, control, "Stufe geht in den Prompt ein");
         // #414: beide beschreiben send_text; Stufe und Sätze dazu unterscheiden sich
-        assert!(read.contains("\n### list_sessions\n") && read.contains("\n### send_text\n") && control.contains("\n### send_text\n"));
+        // Review #414: bei Lesen knapp in der Liste der Werkzeuge, die gerade nicht laufen; bei Steuern ein voller Abschnitt
+        assert!(read.contains("\n### list_sessions\n") && !read.contains("\n### send_text\n") && read.contains("send_text, send_keys") && control.contains("\n### send_text\n"));
         assert!(read.contains("- Tool level: **Read**.") && control.contains("- Tool level: **Control**.") && read.contains("tools that need level Control are refused") && !control.contains("tools that need level Control are refused"));
         assert!(!read.contains("tools/list") && !read.contains("isError"), "keine Anweisungen für externe Agenten");
         assert_ne!(system_prompt(&pol(McpLevel::Control, true), "m1", &c), control, "Modus geht in den Prompt ein");
@@ -1740,12 +1742,21 @@ mod tests {
                     eprintln!("SIZES   -> auto context {ctx}, {:?}, sent {} tokens", plan.variant, plan.sys_tokens + plan.tool_tokens);
                     // Die gesendete Fassung passt immer in den gewählten Kontext und lässt dem Gespräch Platz.
                     assert!(!crate::llm::config::context_too_small(ctx, plan.sys_tokens + plan.tool_tokens), "{model} {expert} {level:?}: {ctx}");
-                    // Ohne Expertenmodus (Entscheidung des Nutzers, 3.2.0): bleibt bei 32768, dort die Kurzfassung mit
-                    // `more_tools` – nie 65536. Im Expertenmodus: voll in 65536. Seit #414 gilt das für Lesen wie für Steuern
-                    // (dieselben Werkzeuge in der Liste, also derselbe volle Prompt).
-                    match expert {
-                        false => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model} {level:?}"),
-                        true => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model} {level:?}"),
+                    // Gemessen: die volle Fassung samt Werkzeug-Definitionen (die Anfrage sendet alle Schemas, #414).
+                    let full = llm::tokens::estimate_tokens(&super::super::master_prompt::render_variant_with(&policy, &super::super::master_prompt::Spec::detect(model), super::super::master_prompt::Variant::Full)) + 4;
+                    let full_tools = llm::tokens::estimate_tokens(&serde_json::to_string(&super::super::master_prompt::request_specs(&policy, super::super::master_prompt::Variant::Full)).unwrap());
+                    eprintln!("SIZES   -> full: system {full} + tools {full_tools} = {}", full + full_tools);
+                    // Lesen: voll in höchstens 32768 – auch seit #414, obwohl die Werkzeuge, die Steuern brauchen, in der Liste
+                    // stehen (die volle Fassung nennt sie nur knapp). Steuern ohne Expertenmodus (Entscheidung des Nutzers,
+                    // 3.2.0): bleibt bei 32768, dort die Kurzfassung mit `more_tools` – nie 65536. Steuern im Expertenmodus:
+                    // voll in 65536.
+                    match (level, expert) {
+                        (McpLevel::Control, false) => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model}"),
+                        (McpLevel::Control, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
+                        _ => {
+                            assert!(ctx <= 32768 && plan.variant == super::super::master_prompt::Variant::Full, "{model} {expert} {level:?}: {ctx} {:?}", plan.variant);
+                            assert!(crate::llm::config::prompt_fits(32768, full + full_tools), "{model} {expert}: Lesen voll in 32768: {}", full + full_tools);
+                        }
                     }
                 }
             }
@@ -1835,15 +1846,25 @@ mod tests {
             c.servers = vec![o];
             let p = prepare(&meta(), &[msg(store::Role::User, "q")], &c).unwrap();
             assert!(p.request.messages[0].content.contains(full_marker), "{level:?} {expert}: voller Prompt");
-            assert_eq!(p.request.tools, ToolPolicy::new(cfg.clone(), None, expert).specs());
-            // Ollama ohne eigene Angabe: automatischer Kontext, voller Prompt – außer ohne Expertenmodus: bleibt bei 32768 mit
-            // der Kurzfassung (Entscheidung des Nutzers, 3.2.0; seit #414 auch bei Lesen, dieselbe Werkzeug-Liste)
+            // jedes Werkzeug (#414); die gerade nicht laufen können, mit knappem Schema (Review #414)
+            let pol_full = ToolPolicy::new(cfg.clone(), None, expert);
+            assert_eq!(p.request.tools, super::super::master_prompt::request_specs(&pol_full, super::super::master_prompt::Variant::Full));
+            let names = |v: &[llm::ToolSpec]| v.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+            assert_eq!(names(&p.request.tools), names(&pol_full.specs()), "{level:?} {expert}: alle Werkzeuge");
+            for t in &p.request.tools {
+                let full = pol_full.specs().into_iter().find(|s| s.name == t.name).unwrap();
+                assert_eq!(t == &full, pol_full.ready(&t.name), "{}: volles Schema genau, wenn es laufen kann", t.name);
+            }
+
+            // Ollama ohne eigene Angabe: automatischer Kontext, voller Prompt – außer Steuern ohne Expertenmodus: bleibt bei
+            // 32768 mit der Kurzfassung (Entscheidung des Nutzers, 3.2.0). Lesen bekommt auch seit #414 die volle Fassung
+            // (die Werkzeuge, die Steuern brauchen, stehen dort nur knapp).
             let mut s = server("http://localhost:11434", ServerKind::Ollama);
             s.set_model_cfg(cfg.clone());
             c.servers = vec![s];
             let p = prepare(&meta(), &[msg(store::Role::User, "q")], &c).unwrap();
             assert!(p.note.is_none() && p.context_notice.is_none(), "{level:?} {expert}");
-            if !expert {
+            if level == McpLevel::Control && !expert {
                 assert!(!p.request.messages[0].content.contains(full_marker) && p.request.num_ctx == Some(32768), "{level:?} {expert}: {:?}", p.request.num_ctx);
                 assert!(p.request.tools.iter().any(|t| t.name == super::super::more_tools::NAME));
             } else {
@@ -1874,7 +1895,10 @@ mod tests {
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &ro).unwrap();
         let sys = &p.request.messages[0].content;
         assert!(sys.contains("Tool level: **Read**") && sys.contains("limits the Paneldeck tools to **Read**"), "wirksame Stufe im Prompt");
-        assert!(sys.contains("### send_text") && sys.contains("Some tools cannot run right now"), "#414: beschrieben, aber als abgelehnt erklärt");
+        assert!(sys.contains("send_text, send_keys") && !sys.contains("### send_text") && sys.contains("Some tools cannot run right now"), "#414: knapp genannt, als abgelehnt erklärt");
+        assert!(sys.contains("\n- Need level Control; the project of this chat only allows reading (only the user can change it): "), "Grund in der Liste");
+
+
         // … und der Aufruf wird mit derselben Grenze abgelehnt, vor jeder Freigabe-Frage.
         let pol_ro = ToolPolicy::new(cfg.clone(), None, false).with_project_cap(McpLevel::Read);
         for (t, a) in [("send_text", serde_json::json!({"session": 1, "text": "x"})), ("close_session", serde_json::json!({"session": 1}))] {

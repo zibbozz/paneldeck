@@ -1363,9 +1363,27 @@ pub fn render_with(policy: &ToolPolicy, spec: &Spec) -> String {
                 out.push_str(EXAMPLES_NOTE);
                 out.push_str(" Ids in the examples (sessions, tickets, processes) are placeholders – use real ids from earlier results.\n\n");
             }
+            // #414 (Review): ein voller Abschnitt nur für Werkzeuge, die gerade laufen können; die übrigen (gleiche Schemas in
+            // den Werkzeug-Definitionen der Anfrage) knapp nach Grund zusammengefasst – sonst wäre „Lesen“ so groß wie
+            // „Steuern“ und bekäme bei Ollama ohne eigene Kontextlänge nur noch die Kurzfassung.
+            let mut blocked: Vec<(String, Vec<&ToolDef>)> = Vec::new();
             for d in &defs {
-                out.push_str(&tool_section(d, policy.cfg.ask_write, examples));
-                out.push('\n');
+                match policy.blocked_def(d) {
+                    None => {
+                        out.push_str(&tool_section(d, policy.cfg.ask_write, examples));
+                        out.push('\n');
+                    }
+                    Some(b) => {
+                        let label = b.label();
+                        match blocked.iter_mut().find(|(l, _)| *l == label) {
+                            Some((_, v)) => v.push(d),
+                            None => blocked.push((label, vec![d])),
+                        }
+                    }
+                }
+            }
+            if !blocked.is_empty() {
+                out.push_str(&blocked_tools_block(&blocked));
             }
         } else {
             out.push_str(&format!("\n## Tools\n\nYou have exactly the {} tools in your tool definitions; each definition gives the purpose, the fields and the required fields.\n\n", defs.len()));
@@ -1376,6 +1394,22 @@ pub fn render_with(policy: &ToolPolicy, spec: &Spec) -> String {
         }
     }
     out.trim_end().to_string()
+}
+
+/// Überschrift des Blocks der Werkzeuge, die gerade nicht laufen können (volle Fassung, #414).
+pub const BLOCKED_HEADING: &str = "### Tools that cannot run right now";
+
+/// Block der vollen Fassung für die Werkzeuge, die gerade nicht laufen können (#414, Review): je Grund eine Zeile mit den
+/// Namen. Zweck und Pflichtfelder stehen in ihren Werkzeug-Definitionen der Anfrage ([`blocked_spec`]).
+fn blocked_tools_block(groups: &[(String, Vec<&ToolDef>)]) -> String {
+    let mut out = format!("{BLOCKED_HEADING}\n\n");
+    out.push_str("You know these tools (purpose and fields in your tool definitions), but they cannot run right now. A call does nothing and returns the reason; do what it says first if a tool can, otherwise tell the user.\n");
+    for (label, defs) in groups {
+        let names: Vec<&str> = defs.iter().map(|d| d.name).collect();
+        out.push_str(&format!("- {label}: {}.\n", names.join(", ")));
+    }
+    out.push('\n');
+    out
 }
 
 /// Welche Fassung des Prompts eine Anfrage bekommt.
@@ -1482,9 +1516,28 @@ pub fn compact_purpose(name: &str) -> String {
 /// ([`ToolPolicy::listed_specs`], #393), knapp ([`minimal_specs`]).
 pub fn request_specs(policy: &ToolPolicy, v: Variant) -> Vec<crate::llm::ToolSpec> {
     match v {
-        Variant::Full => policy.specs(),
+        // #414 (Review): Werkzeuge, die gerade nicht laufen können, mit knappem Schema (Felder, Typen, Pflichtfelder, ohne
+        // Feldbeschreibungen) – ein Aufruf wird ohnehin vor den Argumenten mit dem Grund abgelehnt, und so passt die volle
+        // Fassung bei Lesen weiter in 32768. Kann es wieder laufen, bekommt die nächste Anfrage das volle Schema.
+        Variant::Full => {
+            let blocked: Vec<&'static str> = offered_defs(policy).into_iter().filter(|d| policy.blocked_def(d).is_some()).map(|d| d.name).collect();
+            policy.specs().into_iter().map(|s| if blocked.contains(&s.name.as_str()) { blocked_spec(s) } else { s }).collect()
+        }
         Variant::Compact => minimal_specs(policy.listed_specs()),
     }
+}
+
+/// Werkzeug-Definition der vollen Fassung für ein Werkzeug, das gerade nicht laufen kann (#414, Review): knappe
+/// Beschreibung und nur die Pflichtfelder mit ihren Typen ([`minimal_specs`], dann ohne optionale Felder). Der Aufruf wird
+/// ohnehin vor den Argumenten mit dem Grund abgelehnt; sobald das Werkzeug laufen kann, bekommt die nächste Anfrage das
+/// volle Schema.
+fn blocked_spec(s: crate::llm::ToolSpec) -> crate::llm::ToolSpec {
+    let mut s = minimal_specs(vec![s]).remove(0);
+    let required: Vec<String> = s.parameters.get("required").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if let Some(props) = s.parameters.get_mut("properties").and_then(Value::as_object_mut) {
+        props.retain(|k, _| required.contains(k));
+    }
+    s
 }
 
 /// Text bis zum ersten Satzende bzw. einer Klammer, höchstens `max` Zeichen (an einer Wortgrenze gekürzt).
@@ -1680,6 +1733,15 @@ mod tests {
     use crate::llm::config::LlmModel;
     use serde_json::json;
 
+    /// Steht `n` in der knappen Liste der Werkzeuge, die gerade nicht laufen können (volle Fassung, #414)?
+    fn blocked_line(p: &str, n: &str) -> bool {
+        let Some(rest) = p.split(BLOCKED_HEADING).nth(1) else { return false };
+        rest.lines()
+            .take_while(|l| !l.starts_with('#'))
+            .filter_map(|l| l.strip_prefix("- ").and_then(|l| l.rsplit_once(": ")))
+            .any(|(_, names)| names.trim_end_matches('.').split(", ").any(|x| x == n))
+    }
+
     /// Wie ein Chat mit Projektordner und eingerichtetem Suchdienst: alle Agenten-Werkzeuge (#338) sind dabei.
     fn agent_env() -> agent::AgentEnv {
         let settings = agent::AgentToolSettings { search: agent::SearchProvider::Searxng, searxng_url: "http://localhost:8888".into(), ..Default::default() };
@@ -1783,10 +1845,12 @@ mod tests {
         for n in ["read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "web_fetch", "web_search"] {
             assert!(section(&read, n), "{n}");
         }
-        // #414: auch die schreibenden sind beschrieben (mit ihrer Stufe); laufen tun sie erst ab Steuern
+        // #414: auch die schreibenden kennt das Modell – knapp in der Liste der Werkzeuge, die gerade nicht laufen (Review:
+        // ein voller Abschnitt nur für Werkzeuge, die laufen können); laufen tun sie erst ab Steuern
         for n in ["edit_file", "write_file", "move_file", "delete_file", "run_command"] {
-            assert!(section(&read, n) && !policy(McpLevel::Read, false).ready(n), "{n} erst ab Steuern");
+            assert!(!section(&read, n) && blocked_line(&read, n) && !policy(McpLevel::Read, false).ready(n), "{n} erst ab Steuern");
         }
+        assert!(read.contains(BLOCKED_HEADING) && read.contains("\n- Need the tool level Control (this model has Read; only the user can raise it): "), "{read}");
         assert!(read.contains("You can only read: tools that need level Control are refused") && read.contains("Some tools cannot run right now"), "{read}");
         assert!(read.contains("Level: Read (sensitive files such as .env or keys always need the user's approval)."));
         assert!(read.contains("Level: Read (needs the user's approval)."), "web_fetch");
@@ -1803,7 +1867,7 @@ mod tests {
         assert!(!section(&no_docs, "grep") && no_docs.contains(&format!("You have exactly the {} tools", policy(McpLevel::Control, false).specs().len())));
         // ohne Projektordner: Datei-Werkzeuge beschrieben (#414), laufen aber nicht – alter Satz zum Dateisystem
         let none = render(&policy_without_folder(McpLevel::Control, false), "m");
-        assert!(section(&none, "read_file") && section(&none, "update_todos") && section(&none, "run_command") && none.contains("No file system access; the web only through these tools."), "{none}");
+        assert!(!section(&none, "read_file") && blocked_line(&none, "read_file") && none.contains("\n- Need a project folder (only the user can give a chat one): ") && section(&none, "update_todos") && section(&none, "run_command") && none.contains("No file system access; the web only through these tools."), "{none}");
         assert!(none.contains("Some tools cannot run right now"));
         // Kurzfassung: Zahl der Werkzeuge und Zweck der Agenten-Werkzeuge in den knappen Beschreibungen
         let pol = policy(McpLevel::Control, true);
@@ -1815,7 +1879,7 @@ mod tests {
         // ask_user (#356): die Form der Fragen steht in der knappen Beschreibung.
         assert!(min.iter().find(|s| s.name == "ask_user").unwrap().description.contains("options"), "{:?}", min.iter().find(|s| s.name == "ask_user"));
         // Hintergrund-Befehle (#355): beschrieben auch ohne (#414), laufen nur mit Hintergrund-Befehlen im Chat
-        assert!(section(&ctl, "command_status") && !policy(McpLevel::Control, false).ready("command_status"));
+        assert!(blocked_line(&ctl, "command_status") && !section(&ctl, "command_status") && !policy(McpLevel::Control, false).ready("command_status"));
         let mut env = agent_env();
         env.background = true;
         let bg = render(&policy(McpLevel::Control, false).with_agent(env), "m");
@@ -1908,14 +1972,19 @@ mod tests {
             let pol = policy(level, expert);
             let p = render(&pol, "qwen3:8b");
             let specs: Vec<String> = pol.specs().into_iter().map(|s| s.name).collect();
+            // Review #414: ein voller Abschnitt für jedes Werkzeug, das laufen kann; die übrigen knapp in der Liste
             for def in mcp::tools() {
-                assert_eq!(section(&p, def.name), specs.iter().any(|s| s == def.name), "{level:?} expert={expert}: {}", def.name);
+                let known = specs.iter().any(|s| s == def.name);
+                let ready = pol.ready(def.name);
+                assert_eq!(section(&p, def.name), known && ready, "{level:?} expert={expert}: {}", def.name);
+                assert_eq!(blocked_line(&p, def.name), known && !ready, "{level:?} expert={expert}: {}", def.name);
             }
             assert!(p.contains(&format!("You have {} tools", specs.len())));
         }
         // #414: Lesen beschreibt auch die schreibenden Werkzeuge (mit „Level: Control“); laufen tun sie nicht
         let read = render(&policy(McpLevel::Read, false), "m");
-        assert!(section(&read, "list_sessions") && section(&read, "send_text") && section(&read, "list_todos") && section(&read, "add_todo"));
+        assert!(section(&read, "list_sessions") && blocked_line(&read, "send_text") && section(&read, "list_todos") && blocked_line(&read, "add_todo"));
+        assert!(!section(&read, "send_text") && !section(&read, "add_todo"), "Review #414: kein voller Abschnitt für Werkzeuge, die nicht laufen");
         assert!(!policy(McpLevel::Read, false).ready("send_text") && !policy(McpLevel::Read, false).ready("add_todo"));
         let simple = render(&policy(McpLevel::Control, false), "m");
         assert!(section(&simple, "add_todo") && !section(&simple, "create_ticket"));
@@ -2190,7 +2259,9 @@ mod tests {
         assert!(min.iter().find(|s| s.name == "editor_open").unwrap().parameters["properties"].get("show").is_none());
         // Volle Fassung: Abschnitte für alle (#414), dazu der eine Satz, dass manche gerade nicht laufen
         let full = render(&policy(McpLevel::Control, false).with_editor_switches(1), "m");
-        assert!(full.contains("\n### editor_open\n") && full.contains("\n### editor_save\n") && full.contains("Some tools cannot run right now"));
+        assert!(full.contains("\n### editor_open\n") && blocked_line(&full, "editor_save")
+ && !full.contains("\n### editor_save\n") && full.contains("Some tools cannot run right now"));
+
         // Kurzfassung: der Hinweis „(needs a switch)“ bleibt im Zweck (das Modell kennt die Werkzeuge auch ohne Schalter)
         assert!(compact_purpose("editor_edit").contains("(needs a switch)"), "{}", compact_purpose("editor_edit"));
     }
@@ -2212,9 +2283,13 @@ mod tests {
                 // `more_tools` (Entscheidung des Nutzers, 3.2.0 – nichts gekürzt; ohne Expertenmodus bleibt der automatische
                 // Kontext dort, siehe `llm_backend::auto_context_cap`). Gemessen wird der Standard (#393: die
                 // Standard-aus-Werkzeuge nicht angehakt); angehakt siehe `all_default_off_tools_checked_still_give_a_working_prompt`.
-                // #414: Lesen kennt dieselben Werkzeuge wie Steuern – die volle Fassung ist gleich groß, also auch dort die
-                // Kurzfassung bei 32768.
-                assert_eq!(choose(32768, full), Variant::Compact, "{level:?} {expert} agent={agent}: {full}");
+                // #414: Lesen kennt auch die Werkzeuge, die Steuern brauchen; die volle Fassung nennt sie nur knapp (Liste und
+                // Definitionen mit Pflichtfeldern) – im einfachen Modus passt sie weiter in 32768. Lesen im Expertenmodus mit
+                // allen Agenten-Werkzeugen (Projektordner, Suchdienst) braucht dafür jetzt 65536 (wie Steuern im
+                // Expertenmodus; Lesen hat keine Grenze, `llm_backend::auto_context_cap`) – ohne Projektordner weiter 32768.
+                let big = level == McpLevel::Control || (expert && agent);
+
+                assert_eq!(choose(32768, full), if big { Variant::Compact } else { Variant::Full }, "{level:?} {expert} agent={agent}: {full}");
                 assert_eq!(choose(65536, full), Variant::Full);
             }
         }
