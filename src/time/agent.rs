@@ -75,7 +75,7 @@ pub fn defs() -> Vec<ToolDef> {
             name: "list_clocks",
             level: Read,
             group: Group::Always,
-            description: "Read the world clocks of the Time tab (read-only): id, label, zone (IANA name such as Asia/Tokyo), city, time (HH:MM:SS there), date (YYYY-MM-DD there), utc_offset (e.g. UTC+09:00), offset_to_local_minutes (positive = later there) and analog. Paged with limit (1-500, default 100) and offset (total, more). Agents cannot add or change clocks.",
+            description: "Read the world clocks of the Time tab (read-only): id, label, zone (IANA name such as Asia/Tokyo), city, time (HH:MM:SS there), date (YYYY-MM-DD there), utc_offset (e.g. UTC+09:00), abbreviation (the time zone abbreviation valid now, e.g. JST, PST or CEST - switches with daylight saving time; null when the zone has none, never a numeric one like +03), offset_to_local_minutes (positive = later there) and analog. Paged with limit (1-500, default 100) and offset (total, more). Agents cannot add or change clocks.",
             schema: schema(paging(), &[]),
         },
         ToolDef {
@@ -371,6 +371,7 @@ pub fn call<Tz: TimeZone>(ctx: &Ctx<Tz>, data: &mut TimeData, tool: &str, args: 
                         "time": v.as_ref().map(|v| Value::String(v.local.format("%H:%M:%S").to_string())).unwrap_or(Value::Null),
                         "date": v.as_ref().map(|v| Value::String(v.local.format("%Y-%m-%d").to_string())).unwrap_or(Value::Null),
                         "utc_offset": v.as_ref().map(|v| Value::String(super::worldclock::fmt_utc(v.utc_offset_min))).unwrap_or(Value::Null),
+                        "abbreviation": v.as_ref().and_then(|v| v.abbrev.clone()).map(Value::String).unwrap_or(Value::Null),
                         "offset_to_local_minutes": v.as_ref().map(|v| json!(v.offset_to_local_min)).unwrap_or(Value::Null),
                         "analog": c.analog,
                     })
@@ -823,10 +824,33 @@ mod tests {
         let cl = call(&c, &mut d, "list_clocks", &json!({})).unwrap().value;
         assert_eq!((cl["clocks"][0]["city"].as_str(), cl["clocks"][0]["time"].as_str(), cl["clocks"][0]["offset_to_local_minutes"].as_i64()), (Some("Tokyo"), Some("20:00:00"), Some(480)));
         assert_eq!(cl["clocks"][0]["utc_offset"], "UTC+09:00");
+        assert_eq!(cl["clocks"][0]["abbreviation"], "JST");
         let bl = call(&c, &mut d, "list_birthdays", &json!({})).unwrap().value;
         assert_eq!(bl["birthdays"][0]["name"], "Ben", "heute zuerst");
         assert_eq!((bl["birthdays"][0]["today"].as_bool(), bl["birthdays"][0]["countdown"].as_str()), (Some(true), Some("Today! 🎂")));
         assert_eq!((bl["birthdays"][1]["age"].as_i64(), bl["birthdays"][1]["next_age"].as_i64(), bl["birthdays"][1]["countdown"].as_str()), (Some(36), Some(37), Some("37 in 2 days and 2 months")));
+    }
+
+    /// #412: `list_clocks` liefert das gerade gültige Kürzel (Sommerzeit schaltet von selbst), kuratiert für Zonen ohne
+    /// tzdata-Kürzel (Riad → AST) und `null` ohne echtes Kürzel – nie ein numerisches wie „+0530“.
+    #[test]
+    fn list_clocks_returns_the_current_abbreviation_or_null() {
+        let conn = crate::db::open_memory();
+        let mut d = TimeData::default();
+        for (i, z) in ["America/Los_Angeles", "Europe/Berlin", "Asia/Riyadh", "Asia/Colombo", "Mars/Olympus"].iter().enumerate() {
+            let mut c = super::super::WorldClock::new("", z);
+            c.id = i as i64 + 1;
+            d.clocks.push(c);
+        }
+        let abbr = |d: &mut TimeData, now: i64| -> Vec<Value> {
+            let r = call(&ctx(&conn, now), d, "list_clocks", &json!({})).unwrap().value;
+            r["clocks"].as_array().unwrap().iter().map(|c| c["abbreviation"].clone()).collect()
+        };
+        assert_eq!(abbr(&mut d, ms(2026, 1, 15, 12, 0)), vec![json!("PST"), json!("CET"), json!("AST"), Value::Null, Value::Null]);
+        assert_eq!(abbr(&mut d, ms(2026, 7, 15, 12, 0)), vec![json!("PDT"), json!("CEST"), json!("AST"), Value::Null, Value::Null]);
+        let t = defs();
+        let lc = t.iter().find(|t| t.name == "list_clocks").unwrap();
+        assert!(lc.description.contains("abbreviation"), "Werkzeugbeschreibung nennt das Feld");
     }
 
     #[test]

@@ -149,6 +149,8 @@ pub(crate) struct TimeUi {
     pub confirm_delete: Option<(Sub, i64)>,
     /// Suche in der Zonenliste der Weltuhr.
     pub zone_query: String,
+    /// Bedeutung eines Kürzels, deren „weitere Städte“ aufgeklappt sind (`Meaning::key`, #412).
+    pub zone_more: Option<String>,
     /// Name für „Als Vorlage speichern“.
     pub preset_name: String,
     /// Datum des gewählten Geburtstags in Bearbeitung (gespeichert wird nur ein gültiges).
@@ -417,6 +419,10 @@ impl TimeUi {
                     style::toggle(ui, &mut s.clock_seconds);
                     ui.label(lang.t("Sekunden in Weltuhren", "Seconds in world clocks"));
                 });
+                ui.horizontal(|ui| {
+                    style::toggle(ui, &mut s.clock_abbreviations);
+                    ui.label(lang.t("Zeitzonen-Kürzel in Weltuhren", "Time zone abbreviations in world clocks"));
+                });
                 ui.add_space(4.0);
                 ui.label(RichText::new(lang.t("Wecker und Timer klingeln nur, solange Paneldeck läuft (auch minimiert oder im Tray).", "Alarms and timers ring only while Paneldeck runs (also minimized or in the tray).")).small().color(style::dim(ui)));
             });
@@ -432,6 +438,13 @@ impl TimeUi {
 /// Zeile einer Liste: Titel, Unterzeile, Wert rechts, Steuerelemente ganz rechts. Liefert „angeklickt“.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(ui: &mut Ui, selected: bool, title: &str, sub: &str, value: &str, value_col: Option<Color32>, ctl_w: f32, controls: impl FnOnce(&mut Ui)) -> bool {
+    row_ext(ui, selected, title, sub, value, value_col, None, ctl_w, controls)
+}
+
+/// Wie [`row`], mit einem kleinen, gedimmten Zusatz direkt hinter dem Wert (`(Text, Tooltip)`, z. B. das Zeitzonen-Kürzel
+/// einer Weltuhr: „14:05 PST“, #412).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn row_ext(ui: &mut Ui, selected: bool, title: &str, sub: &str, value: &str, value_col: Option<Color32>, suffix: Option<(&str, Option<&str>)>, ctl_w: f32, controls: impl FnOnce(&mut Ui)) -> bool {
     let h = ROW_H;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
     let p = ui.painter();
@@ -443,14 +456,28 @@ pub(super) fn row(ui: &mut Ui, selected: bool, title: &str, sub: &str, value: &s
     let text = ui.visuals().text_color();
     let dim = style::dim(ui);
     let left = rect.left() + 10.0;
-    let val_right = rect.right() - ctl_w - 10.0;
+    let mut val_right = rect.right() - ctl_w - 10.0;
     let vg = p.layout_no_wrap(value.to_string(), FontId::monospace(16.0), value_col.unwrap_or(text));
     let vw = vg.size().x;
-    p.galley(Pos2::new(val_right - vw, rect.center().y - vg.size().y / 2.0), vg, text);
+    let vh = vg.size().y;
+    let mut tip = None;
+    if let Some((s, t)) = suffix {
+        let sg = p.layout_no_wrap(s.to_string(), FontId::monospace(11.5), dim);
+        let ss = sg.size();
+        // Grundlinie ungefähr wie die des Werts
+        let pos = Pos2::new(val_right - ss.x, rect.center().y + vh / 2.0 - ss.y - 1.0);
+        p.galley(pos, sg, dim);
+        tip = t.map(|t| (Rect::from_min_size(pos, ss), t));
+        val_right -= ss.x + 5.0;
+    }
+    p.galley(Pos2::new(val_right - vw, rect.center().y - vh / 2.0), vg, text);
     let max_text = (val_right - vw - 12.0 - left).max(20.0);
     p.galley(Pos2::new(left, rect.top() + 5.0), one_line(p, title, 14.0, text, max_text), text);
     if !sub.is_empty() {
         p.galley(Pos2::new(left, rect.top() + 24.0), one_line(p, sub, 11.5, dim, max_text), dim);
+    }
+    if let Some((r, t)) = tip {
+        ui.interact(r, resp.id.with("suffix"), Sense::hover()).on_hover_text(t);
     }
     if ctl_w > 0.0 {
         let cr = Rect::from_min_max(Pos2::new(rect.right() - ctl_w - 4.0, rect.top()), Pos2::new(rect.right() - 4.0, rect.bottom()));
