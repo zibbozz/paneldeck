@@ -3,7 +3,7 @@
 result through the agent interface (`paneldeck mcp`). It takes keyboard focus while it runs – only start it after
 announcing it and with the user's go (CLAUDE.md "UI-Tests – Regeln"); the user must not touch mouse or keyboard.
 
-Usage:  python3 tools/clicktest-macos.py <paneldeck program> [--out <folder for screenshots>] [--keep]
+Usage:  python3 tools/clicktest-macos.py <paneldeck program> [--out <folder for screenshots>] [--no-shots] [--keep]
 
 Needs: macOS, and the app that runs this script (Terminal, iTerm2, …) allowed under *System Settings → Privacy & Security
 → Accessibility* (System Events sends the keys) and *Screen Recording* (screenshots of the test window). The instance runs from a copy of the program with its own data folder,
@@ -28,6 +28,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("exe")
 ap.add_argument("--out", default=None, help="folder for screenshots (default: a new temp folder)")
 ap.add_argument("--keep", action="store_true", help="keep the work folder (data, logs)")
+ap.add_argument("--no-shots", action="store_true", help="no screenshots (without the Screen Recording right)")
 args = ap.parse_args()
 if sys.platform != "darwin":
     sys.exit("clicktest-macos.py runs on macOS only")
@@ -154,7 +155,9 @@ class Bridge:
 
     def shot(self, name):
         """Picture of the test window via `screencapture` (the MCP screenshot refuses while a dialog such as the
-        palette is open). Needs *Screen Recording* for this terminal app, otherwise macOS returns only the desktop."""
+        palette is open). Needs *Screen Recording* for this terminal app (else use --no-shots)."""
+        if args.no_shots:
+            return
         ok, out = osa('tell application "System Events" to tell (first process whose unix id is %d) to get {position, size} of window 1' % hub.pid)
         try:
             x, y, w, h = (int(v) for v in out.replace(" ", "").split(","))
@@ -232,7 +235,7 @@ try:
     _, sid = sessions(b)
     time.sleep(2.5)  # first prompt of zsh with shell integration
 
-    type_text("echo pd-$((6*7)) a@b|c~d")
+    type_text("echo pd-$((6*7)) \"a@b|c~d\"")
     key("return")
     got = wait_for(lambda: "pd-42 a@b|c~d" in term(b, sid))
     check("typing incl. Option characters (@ | ~) reaches the shell as text", got, term(b, sid)[-400:])
