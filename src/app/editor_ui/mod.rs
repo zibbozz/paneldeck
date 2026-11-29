@@ -33,6 +33,9 @@ mod marks;
 mod panes;
 mod persist;
 pub(crate) mod smart;
+pub(crate) mod smart_agent;
+#[cfg(test)]
+mod smart_agent_tests;
 mod smart_edit;
 #[cfg(test)]
 mod smart_edit_tests;

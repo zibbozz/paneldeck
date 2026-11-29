@@ -59,6 +59,9 @@ pub(crate) struct Shown {
     pub message: String,
     pub unnecessary: bool,
     pub deprecated: bool,
+    /// Quelle und Code des Servers (#397, MCP `get_diagnostics`).
+    pub source: Option<String>,
+    pub code: Option<String>,
 }
 
 struct DocLsp {
@@ -120,6 +123,8 @@ pub(crate) struct SmartUi {
     pub info: super::smart_info::Info,
     /// Umbenennen, Quick-Fixes, Formatieren über den Server, Vorschau der Änderungen (#397).
     pub edit: super::smart_edit::EditState,
+    /// Läufe für MCP (#397): Formatieren über den Server, `fix_all`.
+    pub agent: super::smart_agent::Agent,
     /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
     pub last_caret: HashMap<u64, eframe::egui::Pos2>,
     /// Ersatz für die Server-Suche (Tests).
@@ -577,6 +582,8 @@ impl EditorUi {
             }
         }
         busy |= self.nav_tick();
+        // MCP-Läufe (#397) nach dem Einsortieren der Antworten: abgebrochene Anfragen erkennen.
+        busy |= self.agent_tick();
         busy |= self.edit_tick(prefs, now);
         self.signature_tick();
         busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
@@ -948,7 +955,7 @@ fn to_shown(doc: &crate::editor::Document, items: &[proto::Diagnostic], enc: pro
         .map(|d| {
             let r = span_to_chars(doc, d.range, enc);
             let lc = crate::editor::text::pos_to_linecol(doc.rope(), r.start);
-            Shown { range: r, line: lc.line, col: lc.col, severity: d.severity, message: d.message.clone(), unnecessary: d.unnecessary, deprecated: d.deprecated }
+            Shown { range: r, line: lc.line, col: lc.col, severity: d.severity, message: d.message.clone(), unnecessary: d.unnecessary, deprecated: d.deprecated, source: d.source.clone(), code: d.code.clone() }
         })
         .collect()
 }
