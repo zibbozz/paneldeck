@@ -1,12 +1,14 @@
 //! *Einstellungen → Editor → KI-Vervollständigung* (#397, 3.5.0): ein globaler Server samt Modell (aus der Liste der
 //! LLM-Server, *Einstellungen → Modelle → Server & Modelle*), FIM-fähige Modelle markiert, *Testen* prüft FIM, Grenzen,
-//! ausgeschlossene Dateien und die bestätigten Server. Abrufe laufen im Hintergrund.
+//! ausgeschlossene Dateien und die bestätigten Server. Abrufe laufen im Hintergrund. Auch llama.cpp-Server, die
+//! Paneldeck selbst startet (#404): dieselbe Auswahl wie im Chat, FIM-Angabe aus dem GGUF-Kopf, *Testen* startet den
+//! Server bei Bedarf.
 
 use super::super::settings_items::{RowCx, block, link, note, srow, srow_hint};
 use super::super::settings_nav::Page;
 use crate::editor_svc::ai::{self, ApiChoice};
 use crate::llm::fim::{self, FimApi, FimMark, FimModel, FimReply};
-use crate::llm::LlmError;
+use crate::llm::{LlmError, ServerKind};
 use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, RichText, Ui};
@@ -18,8 +20,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 /// Hintergrund-Abrufe der Seite.
 #[derive(Default)]
 pub(crate) struct PageState {
-    /// *Testen*: (Schlüssel Server/Modell/Endpunkt, Antwort, Abbruch).
-    test: Option<(String, Receiver<Result<FimReply, LlmError>>, Arc<AtomicBool>)>,
+    /// *Testen*: (Schlüssel Server/Modell/Endpunkt, Antwort bzw. Fehlertext, Abbruch).
+    test: Option<(String, Receiver<Result<FimReply, String>>, Arc<AtomicBool>)>,
     /// Ergebnis des letzten Tests: (Schlüssel, Ok = Text des Vorschlags, Err = Fehlertext).
     pub test_result: Option<(String, Result<String, String>)>,
     /// Modellliste mit FIM-Angabe: (Server, Antwort, Abbruch).
@@ -40,7 +42,7 @@ impl PageState {
             match rx.try_recv() {
                 Ok(r) => {
                     let key = key.clone();
-                    self.test_result = Some((key, r.map(|x| x.text).map_err(|e| e.text(lang))));
+                    self.test_result = Some((key, r.map(|x| x.text)));
                     self.test = None;
                 }
                 Err(TryRecvError::Disconnected) => self.test = None,
@@ -103,8 +105,10 @@ impl super::super::App {
             "Standardmäßig aus. Schlägt nach einer Tipp-Pause Code hinter dem Cursor vor (grauer Text): Tab übernimmt alles, Strg+→ Wort für Wort, Esc verwirft. Gesendet wird nur ein Ausschnitt der aktuellen Datei, nur an den hier gewählten Server.",
             "Off by default. After a typing pause suggests code after the cursor (grey text): Tab accepts everything, Ctrl+→ word by word, Esc discards. Only an excerpt of the current file is sent, only to the server chosen here.",
         ));
-        // Von Paneldeck gestartete llama.cpp-Server (#404) haben keine feste Adresse; die KI-Vervollständigung nutzt sie noch nicht.
-        let servers: Vec<_> = self.settings.llm_servers.list.iter().filter(|s| fim::managed_unsupported(s.kind, lang).is_none()).cloned().collect();
+        // Alle Server wie im Chat – auch llama.cpp, das Paneldeck selbst startet (#404; Adresse erst, wenn er bereit ist).
+        let servers: Vec<_> = self.settings.llm_servers.list.clone();
+        let llama_kind = lang.t("llama.cpp (von Paneldeck gestartet)", "llama.cpp (started by Paneldeck)");
+        let mgr = self.ed.ai.mgr();
         let st = &mut self.ed.ai.page;
         let a = &mut self.settings.editor.ai;
         srow(ui, cx, "ai_enabled", |ui| {
@@ -119,7 +123,8 @@ impl super::super::App {
             let cur = servers.iter().find(|s| s.id == a.server).map(|s| s.label().to_string()).unwrap_or_else(|| lang.t("– wählen –", "– choose –").to_string());
             egui::ComboBox::from_id_salt("ai_server").selected_text(cur).width(260.0).show_ui(ui, |ui| {
                 for s in &servers {
-                    if ui.selectable_label(a.server == s.id, format!("{} · {}", s.label(), s.url)).clicked() && a.server != s.id {
+                    let addr = if s.kind == ServerKind::LlamaCpp { llama_kind } else { s.url.as_str() };
+                    if ui.selectable_label(a.server == s.id, format!("{} · {addr}", s.label())).clicked() && a.server != s.id {
                         a.server = s.id.clone();
                         a.model.clear();
                     }
@@ -130,7 +135,11 @@ impl super::super::App {
         link(ui, cx, lang.t("Server eintragen:", "Add servers:"), Page::ModelsServers);
         // Modell mit FIM-Markierung
         let fim_list = server.as_ref().and_then(|s| st.fim.get(&s.id)).cloned().unwrap_or_default();
-        let mark_of = |name: &str| fim_list.iter().find(|m| m.name == name).map(FimModel::mark).unwrap_or_else(|| fim::mark(None, name));
+        let llama = server.as_ref().filter(|s| s.kind == ServerKind::LlamaCpp);
+        let mark_of = |name: &str| match llama {
+            Some(s) => fim::llama_mark(s, name),
+            None => fim_list.iter().find(|m| m.name == name).map(FimModel::mark).unwrap_or_else(|| fim::mark(None, name)),
+        };
         let model_mark = (!a.model.is_empty()).then(|| mark_of(&a.model));
         let warn = model_mark.filter(|m| !m.capable()).map(|_| {
             lang.t(
@@ -166,8 +175,9 @@ impl super::super::App {
             if ui.add(egui::TextEdit::singleline(&mut manual).desired_width(140.0).hint_text(lang.t("oder Name", "or name"))).changed() {
                 a.model = manual.trim().to_string();
             }
+            // llama.cpp (#404): die FIM-Angabe kommt aus der GGUF-Datei, ohne Abruf.
             let loading = st.models.is_some();
-            if ui.add_enabled(!loading, egui::Button::new(if loading { lang.t("lädt …", "loading …") } else { lang.t("FIM prüfen", "Check FIM") }))
+            if s.kind != ServerKind::LlamaCpp && ui.add_enabled(!loading, egui::Button::new(if loading { lang.t("lädt …", "loading …") } else { lang.t("FIM prüfen", "Check FIM") }))
                 .on_hover_text(lang.t("Modelle des Servers abrufen und FIM-fähige markieren (Ollama: Fähigkeit „insert“)", "Fetch the server's models and mark FIM-capable ones (Ollama: capability “insert”)"))
                 .clicked()
             {
@@ -193,6 +203,12 @@ impl super::super::App {
             && server.as_ref().is_some_and(|s| &s.id == id)
         {
             note(ui, cx, e);
+        }
+        if llama.is_some() {
+            note(ui, cx, lang.t(
+                "Paneldeck startet diesen llama.cpp-Server beim ersten Vorschlag bei Bedarf (bis er bereit ist, gibt es keine Vorschläge) und beendet ihn nach dem Leerlauf. Nutzt ein Chat dasselbe Modell, ist es derselbe Prozess; ein anderes Modell desselben Servers entlädt das des Chats, wenn nur eines gleichzeitig geladen sein darf.",
+                "Paneldeck starts this llama.cpp server on demand with the first suggestion (no suggestions until it is ready) and ends it after the idle time. A chat with the same model shares the same process; another model of the same server unloads the chat's model if only one may be loaded at a time.",
+            ));
         }
         // Endpunkt
         srow(ui, cx, "ai_api", |ui| {
@@ -220,16 +236,22 @@ impl super::super::App {
             if ui.add_enabled(can, egui::Button::new(if running { lang.t("prüft …", "testing …") } else { lang.t("Testen", "Test") })).clicked()
                 && let Some(s) = &server
             {
-                match s.endpoint(lang) {
-                    Ok(ep) => {
+                let (api, model) = (a.api.resolve(s.kind), a.model.clone());
+                // llama.cpp (#404): Startangaben (entschlüsselt den Schlüssel); der Faden startet den Server bei Bedarf.
+                let how = if s.kind == ServerKind::LlamaCpp { crate::llm::llamacpp::spec_for(s, &model, lang).map(Err) } else { s.endpoint(lang).map(Ok) };
+                match how {
+                    Ok(how) => {
                         let (tx, rx) = std::sync::mpsc::channel();
                         let cancel = Arc::new(AtomicBool::new(false));
                         let c = cancel.clone();
                         let ctx = ui.ctx().clone();
-                        let (api, model) = (a.api.resolve(s.kind), a.model.clone());
                         std::thread::spawn(move || {
                             let t = crate::llm::system_transport();
-                            let _ = tx.send(fim::test(t.as_ref(), &ep, api, &model, &c));
+                            let r = match how {
+                                Ok(ep) => fim::test(t.as_ref(), &ep, api, &model, &c).map_err(|e| fim::error_text(&e, &model, lang)),
+                                Err(spec) => fim::test_managed(t.as_ref(), mgr, spec, api, &c, lang),
+                            };
+                            let _ = tx.send(r);
                             ctx.request_repaint();
                         });
                         st.test_result = None;
@@ -250,6 +272,7 @@ impl super::super::App {
             }
         });
         if let Some(s) = &server
+            && s.kind != ServerKind::LlamaCpp
             && !fim::is_local(&s.url)
         {
             let host = fim::host_display(&s.url);
@@ -264,7 +287,8 @@ impl super::super::App {
             ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(suffix.to_string()));
         };
         srow(ui, cx, "ai_delay", |ui| num(ui, &mut a.delay_ms, ai::DELAY_RANGE, " ms"));
-        let ctx_len = server.as_ref().map(|s| s.context_length(&a.model));
+        // llama.cpp: der Kontext, mit dem Paneldeck den Server startet (je Platz).
+        let ctx_len = server.as_ref().map(|s| if s.kind == ServerKind::LlamaCpp { s.request_context(&a.model, None) } else { s.context_length(&a.model) });
         let ctx_hint = ctx_len.map(|c| {
             let (b, f, m) = ai::budgets(a.before_tokens, a.after_tokens, a.max_tokens, c);
             match lang {

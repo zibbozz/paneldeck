@@ -1,8 +1,9 @@
 //! Ersatz für `llama-server` (#404) in Tests und im Smoke-Test: antwortet auf `--help` (Hilfe des gepinnten Builds
 //! b12835), `--version` und `--list-devices` (ein Vulkan-Gerät, wenn die Datei in einem Ordner `vulkan` liegt) und
-//! startet sonst einen kleinen HTTP-Server mit `/health`, `/props`, `/v1/models`, `/v1/chat/completions` (Datenstrom)
-//! und `/tokenize`. Verhalten nach dem Namen der Modelldatei: `crash` = beim Laden mit Exit-Code 3 beenden, `slow` =
-//! 1,5 s laden, `die-later` = nach dem Laden in 1 s abstürzen. Mit `LLAMA_API_KEY` in der Umgebung braucht alles außer
+//! startet sonst einen kleinen HTTP-Server mit `/health`, `/props`, `/v1/models`, `/v1/chat/completions` (Datenstrom),
+//! `/tokenize` und `/infill` (KI-Inline-Vervollständigung, #397). Verhalten nach dem Namen der Modelldatei: `crash` =
+//! beim Laden mit Exit-Code 3 beenden, `slow` = 1,5 s laden, `die-later` = nach dem Laden in 1 s abstürzen, `nofim` =
+//! `/infill` antwortet wie llama-server bei einem Modell ohne FIM-Tokens (501). Mit `LLAMA_API_KEY` in der Umgebung braucht alles außer
 //! `/health` den Schlüssel. Kein Teil der veröffentlichten Programme; `cargo test` baut ihn als Beispiel.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -69,6 +70,7 @@ fn main() {
     eprintln!("main: server is listening on http://{host}:{port}");
     let load = if lower.contains("slow") { Duration::from_millis(1500) } else { Duration::from_millis(300) };
     let started = Instant::now();
+    let fim = !lower.contains("nofim");
     if lower.contains("die-later") {
         std::thread::spawn(move || {
             std::thread::sleep(load + Duration::from_secs(1));
@@ -79,7 +81,7 @@ fn main() {
     for s in listener.incoming().flatten() {
         let key = key.clone();
         let alias = alias.clone();
-        std::thread::spawn(move || handle(s, started.elapsed() >= load, key.as_deref(), ctx, vision, &alias));
+        std::thread::spawn(move || handle(s, started.elapsed() >= load, key.as_deref(), ctx, vision, &alias, fim));
     }
 }
 
@@ -95,7 +97,7 @@ fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &str) {
     let _ = s.flush();
 }
 
-fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bool, alias: &str) {
+fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bool, alias: &str, fim: bool) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let mut r = BufReader::new(s.try_clone().unwrap());
     let mut line = String::new();
@@ -172,6 +174,17 @@ fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bo
                 let b = serde_json::json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 12, "completion_tokens": 5}});
                 respond(&mut s, 200, "application/json", &b.to_string());
             }
+        }
+        ("POST", "/infill") => {
+            if !fim {
+                // Wortlaut von llama-server (tools/server), wenn dem Vokabular die FIM-Tokens fehlen.
+                respond(&mut s, 501, "application/json", r#"{"error":{"code":501,"message":"Infill is not supported by this model: prefix token is missing. suffix token is missing. middle token is missing. ","type":"not_supported_error"}}"#);
+                return;
+            }
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let ok = v["input_prefix"].is_string() && v["input_suffix"].is_string();
+            let text = if ok { "a + b" } else { "" };
+            respond(&mut s, 200, "application/json", &serde_json::json!({"content": text, "tokens_predicted": 3, "stop": true}).to_string());
         }
         _ => respond(&mut s, 404, "application/json", r#"{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}"#),
     }

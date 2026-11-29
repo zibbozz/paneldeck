@@ -784,22 +784,32 @@ impl Manager {
             if cancel.load(Ordering::SeqCst) {
                 return Err(WaitError::Cancelled);
             }
-            let Some(e) = g.entries.iter().find(|e| &e.spec.key == key) else { return Err(WaitError::Failed(lang.t("Das Modell ist nicht mehr eingerichtet.", "The model is no longer set up.").into())) };
-            match &e.phase {
-                Phase::Ready => return Ok(Ready { port: e.port.unwrap_or(0), api_key: e.spec.api_key.clone(), n_ctx: e.n_ctx }),
-                Phase::Failed => return Err(WaitError::Failed(failure_text(e, lang))),
-                Phase::Crashed => return Err(WaitError::Failed(failure_text(e, lang))),
-                Phase::MemoryWarning(m) => return Err(WaitError::Memory(m.clone())),
-                Phase::Stopped(r) => {
-                    return Err(WaitError::Failed(match lang {
-                        Lang::De => format!("Der llama.cpp-Server wurde beendet ({}).", r.label(lang)),
-                        Lang::En => format!("The llama.cpp server was ended ({}).", r.label(lang)),
-                    }))
-                }
-                _ => {}
+            if let Some(r) = Self::outcome(&g, key, lang) {
+                return r;
             }
             g = self.cv.wait_timeout(g, Duration::from_millis(200)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         }
+    }
+
+    /// Wie [`Manager::wait_ready`], ohne zu warten (UI-Thread, KI-Inline-Vervollständigung #397): `None`, solange der
+    /// Server noch unterwegs ist (wartet, startet, lädt, wird für einen Neustart beendet).
+    pub fn try_ready(&self, key: &Key, lang: Lang) -> Option<Result<Ready, WaitError>> {
+        Self::outcome(&self.lock(), key, lang)
+    }
+
+    /// Ergebnis für einen Wartenden (`None` = noch unterwegs).
+    fn outcome(g: &Inner, key: &Key, lang: Lang) -> Option<Result<Ready, WaitError>> {
+        let Some(e) = g.entries.iter().find(|e| &e.spec.key == key) else { return Some(Err(WaitError::Failed(lang.t("Das Modell ist nicht mehr eingerichtet.", "The model is no longer set up.").into()))) };
+        Some(match &e.phase {
+            Phase::Ready => Ok(Ready { port: e.port.unwrap_or(0), api_key: e.spec.api_key.clone(), n_ctx: e.n_ctx }),
+            Phase::Failed | Phase::Crashed => Err(WaitError::Failed(failure_text(e, lang))),
+            Phase::MemoryWarning(m) => Err(WaitError::Memory(m.clone())),
+            Phase::Stopped(r) => Err(WaitError::Failed(match lang {
+                Lang::De => format!("Der llama.cpp-Server wurde beendet ({}).", r.label(lang)),
+                Lang::En => format!("The llama.cpp server was ended ({}).", r.label(lang)),
+            })),
+            Phase::Queued | Phase::Starting | Phase::Loading | Phase::Stopping => return None,
+        })
     }
 
     /// Momentaufnahme aller Server (Reiter „Prozesse“, MCP).
