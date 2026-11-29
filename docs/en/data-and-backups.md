@@ -296,6 +296,10 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Shortcut ids `ed_complete` (Ctrl+Space), `ed_problems` (Ctrl+Shift+M), `ed_next_problem` (F8), `ed_prev_problem` (Shift+F8).
 - Shortcut ids `ed_next_occurrence` (Ctrl+D), `ed_all_occurrences` (Ctrl+Shift+D), `ed_soft_undo` (Ctrl+U), `ed_toggle_comment` (Ctrl+/), `ed_toggle_comment_alt` (none) in the shortcut settings, Editor tab only.
 
+## New fields in 3.5.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults below.
+- `settings.json` → `time` → `clock_abbreviations` (default `true`): *Options → Time zone abbreviations in world clocks* in the [Time tab](time.md#world-clocks); only an explicit `false` switches the display off.
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 
