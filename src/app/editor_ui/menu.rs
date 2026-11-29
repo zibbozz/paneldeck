@@ -2,7 +2,8 @@
 //! Notepad++/Sublime Text) über der
 //! Reiterleiste jeder Teilung. Die Einträge rufen die vorhandenen Befehle des Editors auf; Kürzel stehen rechtsbündig,
 //! nicht passende Einträge sind ausgegraut und sagen beim Überfahren warum. In schmalen Teilungen klappen die vier Menüs
-//! zu einem einzigen *Menü ▾* zusammen. Abschaltbar unter *Einstellungen → Editor* (`menu_bar`, Standard an).
+//! zu einem einzigen *Menü ▾* zusammen. Einschaltbar unter *Einstellungen → Editor → Allgemein → Menüleiste* (`menu_bar`, ab 3.4.0 Standard aus;
+//! das Tutorial zeigt sie für seine Schritte auch ausgeschaltet).
 //!
 //! Aufbau: [`menus`] liefert das Modell (rein, testbar: Texte, Kürzel, ausgegraut + Grund, Häkchen, Befehle),
 //! [`menu_bar`] zeichnet es.

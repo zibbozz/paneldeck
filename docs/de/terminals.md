@@ -172,8 +172,9 @@ Alle Kürzel lassen sich unter *Einstellungen → Tastenkürzel* ändern. Unter 
 | `Strg+Umschalt+1`…`9` (fest) | Zu Projekt 1–9 wechseln |
 | `Alt+1`…`9` (fest) | Sitzung 1–9 des aktuellen Projekts |
 | `Strg+Alt+Pfeile` (fest) | Nachbarbereich fokussieren |
+| `Strg+Alt+S` (fest) | Einstellungen öffnen (in jedem Reiter und Fenster; sind sie offen, nach vorn holen) |
 
-Die Modifikatoren müssen genau passen (`Strg+Umschalt+1` ist nicht `Strg+1`). Die festen Kürzel greifen nur, wenn es ihr Ziel gibt; sonst geht die Taste ans Terminal. Eigene Kürzel brauchen Strg oder Alt (F-Tasten gehen auch allein); bei der Aufnahme bricht Esc ab. *Einstellungen*, der Update-Knopf und der MCP-Status stehen in der Fensterleiste rechts neben den Reitern. Dialogfenster lassen sich an ihrer Titelleiste verschieben, modale Dialoge an der schmalen Leiste oben; sie öffnen mittig und bleiben im Fenster.
+Die Modifikatoren müssen genau passen (`Strg+Umschalt+1` ist nicht `Strg+1`). `Strg+Alt+S` lässt sich keiner anderen Aktion zuweisen (die Aufnahme wird abgelehnt, eine alte gespeicherte Belegung wird ignoriert). Strg+Alt ist unter Windows AltGr: Ergibt die Taste auf deiner Belegung ein Zeichen (z. B. „ś“ auf Polnisch), wird es getippt und die Einstellungen bleiben zu. Terminal-Programme bekommen `Strg+Alt+S` nicht mehr (z. B. Emacs `C-M-s` in `emacs -nw`); auf Belegungen, bei denen AltGr+S ein Zeichen tippt, kommt es weiterhin als dieses Zeichen an. Die festen Kürzel greifen nur, wenn es ihr Ziel gibt; sonst geht die Taste ans Terminal. Eigene Kürzel brauchen Strg oder Alt (F-Tasten gehen auch allein); bei der Aufnahme bricht Esc ab. *Einstellungen*, der Update-Knopf und der MCP-Status stehen in der Fensterleiste rechts neben den Reitern. Dialogfenster lassen sich an ihrer Titelleiste verschieben, modale Dialoge an der schmalen Leiste oben; sie öffnen mittig und bleiben im Fenster.
 
 Die Kürzel der Todo-Liste stehen unter [Todo-Liste und Tickets](todo-and-tickets.md#tastenkürzel).
 

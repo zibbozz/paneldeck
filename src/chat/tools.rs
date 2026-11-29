@@ -117,6 +117,8 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "delete_ticket",
     "update_comment",
     "delete_comment",
+    // llama.cpp (#404): Modelle laden
+    "load_model",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
@@ -209,13 +211,125 @@ impl ToolPolicy {
         self
     }
 
-    /// Darf das Modell dieses Agenten-Werkzeug nutzen (Stufe, einzeln gesperrt)? Ob es angeboten wird, prüft
-    /// zusätzlich `agent::offered`.
-    fn agent_allowed(&self, d: &agent::AgentDef) -> bool {
-        d.level <= self.cfg.level && !self.cfg.disabled_tools.iter().any(|t| t == d.name)
+    /// Warum dieses Agenten-Werkzeug gerade nicht laufen kann (Stufe des Modells, Projektordner, Einstellungen,
+    /// Hintergrund-Befehle)? Gelistet wird es unabhängig davon (#414, [`ToolPolicy::specs`]). Dieselbe Prüfung macht
+    /// [`ToolPolicy::check`] bei jedem Aufruf (vor Argumenten und Freigabe-Frage).
+    fn agent_gate(&self, d: &agent::AgentDef) -> Option<Blocked> {
+        if d.level > self.cfg.level {
+            return Some(Blocked::Level { need: d.level, have: self.cfg.level, format_hint: false });
+        }
+        agent::offered(d, &self.agent).err().map(|msg| Blocked::State { msg, label: agent::missing_label(d).to_string() })
     }
 
-    /// Namen aller Werkzeuge, die das Modell gerade hat (Paneldeck- und Agenten-Werkzeuge).
+    /// Warum dieses Paneldeck-Werkzeug mit diesen Argumenten gerade nicht laufen kann – Projekt, Bereich „Allgemein“, Stufe
+    /// (nach den Argumenten, `mcp::call_level`), Schalter, offenes Dokument (#414)? Die eine Stelle für [`ToolPolicy::check`]
+    /// (mit den echten Argumenten) und für Prompt und `more_tools` ([`ToolPolicy::blocked_def`], mit Probe-Argumenten).
+    fn gate(&self, def: &mcp::ToolDef, args: &Value) -> Option<Blocked> {
+        let level = mcp::call_level(def.name, args).unwrap_or(def.level);
+        // Das Projekt des Chats begrenzt die Paneldeck-Werkzeuge (#386): gesperrt = `project_locked`, sonst `forbidden`.
+        if level <= self.cfg.level && level > self.project_cap {
+            return Some(if self.project_cap == McpLevel::Off { Blocked::ProjectLocked } else { Blocked::ProjectReadOnly });
+        }
+        // Werkzeuge ohne Projekt (Bereich „Allgemein“) mit ihrer Stufe nach den Argumenten (Review 3.2.0: `format_file`
+        // mit `op` ≠ `validate` braucht Steuern auch dort).
+        if level <= self.paneldeck_level() && level > self.general_cap && crate::access::tool_scope(def.name, args) == crate::access::ToolScope::General {
+            return Some(if self.general_cap == McpLevel::Off { Blocked::GeneralLocked } else { Blocked::GeneralReadOnly });
+        }
+        // Stufe des Modells zu niedrig (#414: das Werkzeug steht trotzdem in der Liste).
+        if level > self.paneldeck_level() {
+            return Some(Blocked::Level { need: level, have: self.cfg.level, format_hint: def.name == "format_file" });
+        }
+        // Schalter der Einstellungen (#414: auch diese Werkzeuge stehen in der Liste). `format_file` (#381) wie bei externen
+        // Agenten: `validate` ohne Schalter, alles andere nur mit „Agenten dürfen formatieren“ (der Hub prüft beim Ausführen
+        // noch einmal).
+        if def.name == "format_file" && level >= McpLevel::Control && self.editor_switches & crate::editor_svc::settings::FORMAT == 0 {
+            return Some(Blocked::Switch("The user has not allowed agents to format (Settings → Agents → Editor: \"Agents may format\"); only the user can switch it on. Only op validate works without it.".into()));
+        }
+        if !crate::access::allowed_for_chats(def.name, self.access_switches) {
+            let what = if def.name == "create_project" { "\"Create projects\"" } else { "\"Delete\"" };
+            return Some(Blocked::Switch(format!("The user has not allowed this (Settings → Agents → Access: {what}); only the user can switch it on.")));
+        }
+        // Editor (#54, #414): Schalter (`forbidden`) und offenes Dokument (`not_available`).
+        crate::editor_svc::tools::chat_blocked(def.name, self.editor_switches).map(|(code, msg)| if code == "forbidden" { Blocked::Switch(msg) } else { Blocked::State { label: msg.trim_end_matches('.').to_string(), msg } })
+    }
+
+    /// Probe-Argumente für „kann das Werkzeug gerade laufen?“ (#414, Review): `format_file` mit `op` = `validate` (das läuft
+    /// ab Lesen ohne Schalter); Werkzeuge, deren Bereich an `session` hängt (`get_usage`: mit Sitzung im Projekt, ohne im
+    /// Bereich „Allgemein“), in beiden Formen – gesperrt gilt ein Werkzeug nur, wenn **keine** Form laufen kann.
+    fn probe_args(name: &str) -> Vec<Value> {
+        if name == "format_file" {
+            return vec![json!({"op": "validate"})];
+        }
+        let plain = json!({});
+        let with_session = json!({"session": 1});
+        if crate::access::tool_scope(name, &plain) != crate::access::tool_scope(name, &with_session) {
+            return vec![plain, with_session];
+        }
+        vec![plain]
+    }
+
+    /// Warum das gelistete Werkzeug gerade nicht laufen kann (#414), oder `None`, wenn es (in mindestens einer Form, siehe
+    /// [`ToolPolicy::probe_args`]) laufen kann. Für Prompt und `more_tools`; geprüft wird jeder Aufruf einzeln in
+    /// [`ToolPolicy::check`]. Nicht gelistete (abgewählte, anderer To-do-Modus) oder ohne Werkzeuge: `Some` gibt es dann
+    /// nicht – sie zählen über [`ToolPolicy::ready_def`] ohnehin nicht als bereit.
+    pub fn blocked_def(&self, def: &mcp::ToolDef) -> Option<Blocked> {
+        if agent::is_agent_tool(def.name) {
+            return agent::def(def.name).and_then(|d| self.agent_gate(&d));
+        }
+        let mut first = None;
+        for args in Self::probe_args(def.name) {
+            match self.gate(def, &args) {
+                None => return None,
+                Some(b) => {
+                    first.get_or_insert(b);
+                }
+            }
+        }
+        first
+    }
+
+    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
+    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
+    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
+    pub fn ready(&self, name: &str) -> bool {
+        if !self.enabled() {
+            return false;
+        }
+        if agent::is_agent_tool(name) {
+            return agent::def(name).is_some_and(|d| tool_checked(&self.cfg, d.name) && self.agent_gate(&d).is_none());
+        }
+        mcp::tools().into_iter().find(|d| d.name == name).is_some_and(|d| self.ready_def(&d))
+    }
+
+    /// [`ToolPolicy::ready`] für eine schon vorliegende Definition (ohne `mcp::tools()` neu aufzubauen – der Prompt fragt
+    /// das für jedes Werkzeug). Agenten-Werkzeuge (auch `run_command`) nach ihrer eigenen Definition.
+    pub fn ready_def(&self, def: &mcp::ToolDef) -> bool {
+        if !self.enabled() {
+            return false;
+        }
+        let known = if agent::is_agent_tool(def.name) { tool_checked(&self.cfg, def.name) } else { self.listed(def) };
+        known && self.blocked_def(def).is_none()
+    }
+
+    /// Grund, warum das gelistete Werkzeug `name` gerade nicht laufen kann (dieselbe Meldung wie beim Aufruf, #414) – für
+    /// die Karte von `more_tools`. `None` = es kann laufen (in mindestens einer Form, [`ToolPolicy::probe_args`]).
+    pub fn unavailable_reason(&self, name: &str) -> Option<String> {
+        let def = if agent::is_agent_tool(name) { agent::def(name).map(agent::as_tool_def) } else { mcp::tools().into_iter().find(|d| d.name == name) };
+        def.and_then(|d| self.blocked_def(&d)).map(|b| b.message())
+    }
+
+    /// Was an `format_file` gerade nicht geht, obwohl `op` = `validate` läuft (#414, Review): formatieren, minifizieren
+    /// und sortieren brauchen Stufe Steuern und den Schalter „Agenten dürfen formatieren“. `None` = alles geht, oder das
+    /// Werkzeug läuft ohnehin nicht. Für die Karte von `more_tools`.
+    pub fn partial_limit(&self, name: &str) -> Option<String> {
+        if name != "format_file" || self.unavailable_reason(name).is_some() {
+            return None;
+        }
+        let def = mcp::tools().into_iter().find(|d| d.name == name)?;
+        self.gate(&def, &json!({"op": "format"})).map(|b| format!("Only op validate can run right now; the other ops are refused: {}", b.message()))
+    }
+
+    /// Namen aller Werkzeuge, die das Modell kennt (Paneldeck- und Agenten-Werkzeuge, [`ToolPolicy::specs`]).
     pub fn tool_names(&self) -> Vec<String> {
         self.specs().into_iter().map(|s| s.name).collect()
     }
@@ -236,41 +350,45 @@ impl ToolPolicy {
         self.enabled() && self.project_cap < self.cfg.level
     }
 
-    /// Kann der Chat etwas ändern (Paneldeck-Werkzeuge der Stufe Steuern oder eigene schreibende Werkzeuge)? `defs` = die
-    /// angebotenen Werkzeuge. Bestimmt die Sätze zu Freigaben im Prompt.
+    /// Kann der Chat etwas ändern (Paneldeck-Werkzeuge der Stufe Steuern oder eigene schreibende Werkzeuge, die gerade
+    /// laufen können)? `defs` = die gelisteten Werkzeuge. Bestimmt die Sätze zu Freigaben im Prompt. Seit #414 stehen
+    /// schreibende Werkzeuge auch bei Stufe Lesen in der Liste – sie zählen hier nur, wenn sie laufen können.
     pub fn can_write(&self, defs: &[mcp::ToolDef]) -> bool {
-        self.prompt_level() == McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control)
+        self.prompt_level() == McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
     }
 
-    fn allowed(&self, def: &mcp::ToolDef) -> bool {
-        def.level <= self.paneldeck_level()
-            && def.group.available(self.expert)
+    /// Kennt das Modell dieses Paneldeck-Werkzeug, steht es also in seiner Liste (#414, Entscheidung des Nutzers)? Ja,
+    /// außer der Nutzer hat es für das Modell abgewählt (bzw. ein Standard-aus-Werkzeug nicht angehakt, #393), es gehört
+    /// zum anderen To-do-Modus, oder Chats bekommen es nie ([`NOT_FOR_CHATS`]). Stufe, Schalter und Zustand (offenes
+    /// Dokument …) nehmen es **nicht** mehr aus der Liste: ein Aufruf, der gerade nicht laufen kann, endet in
+    /// [`ToolPolicy::check`] vor jeder Freigabe-Frage mit einer Meldung, die Grund und Weg nennt.
+    fn listed(&self, def: &mcp::ToolDef) -> bool {
+        def.group.available(self.expert)
             // Angehakt (Einstellungen → Modelle → Server & Modelle): nicht abgewählt, Standard-aus-Werkzeuge nur eingeschaltet (#393).
             && tool_checked(&self.cfg, def.name)
-            // Editor (#54): schreibende Werkzeuge nur, wenn ihr Schalter an ist (geprüft wird beim Ausführen ohnehin).
-            && crate::editor_svc::tools::offered_to_chats(def.name, self.editor_switches)
-            // #386: Projekte anlegen, Papierkorb, Kommentare löschen nur mit ihrem Schalter der Einstellungen (zusätzlich
-            // zum Häkchen beim Modell).
-            && crate::access::offered_to_chats(def.name, self.access_switches)
             // Was Chats nie bekommen, steht in `NOT_FOR_CHATS` (derzeit nichts) – Platz in der Kurzfassung ist seit
             // #393 kein Grund mehr (`more_tools`).
             && !NOT_FOR_CHATS.contains(&def.name)
     }
 
-    /// Alle Werkzeuge, die das Modell nutzen darf: alle, die Stufe und Modus erlauben und die nicht einzeln gesperrt sind.
-    /// Dazu die Agenten-Werkzeuge (#338), die Stufe, Projektordner und Einstellungen erlauben; `run_command` in der
-    /// Fassung des Chats (ohne `session` im Terminal des Chats) statt der des MCP-Servers. Die volle Fassung des Prompts
-    /// sendet genau diese; die Kurzfassung davon nur den Kern samt `more_tools` ([`ToolPolicy::listed_specs`], #393).
+    /// Alle Werkzeuge, die das Modell kennt (#414): jedes Paneldeck-Werkzeug des To-do-Modus, das der Nutzer für das Modell
+    /// nicht abgewählt hat ([`ToolPolicy::listed`]), und jedes nicht abgewählte Agenten-Werkzeug (#338; `run_command` in der
+    /// Fassung des Chats – ohne `session` im Terminal des Chats – statt der des MCP-Servers) – **unabhängig** von Stufe,
+    /// Schaltern, offenem Dokument, Projektordner oder Hintergrund-Befehlen. Eine Definition zu senden macht nichts
+    /// ausführbar: jeder Aufruf geht durch [`ToolPolicy::check`] (Stufe, Schalter, Zustand, Projekt, Umweg- und Start-Schutz)
+    /// und die Freigabe. Stufe „Aus“ und Modelle ohne Werkzeug-Aufrufe bekommen nichts (die ausdrückliche Wahl „nur Chat“).
+    /// Die volle Fassung des Prompts sendet genau diese; die Kurzfassung davon nur den Kern samt `more_tools`
+    /// ([`ToolPolicy::listed_specs`], #393).
     pub fn specs(&self) -> Vec<ToolSpec> {
         if !self.enabled() {
             return Vec::new();
         }
         let mut v: Vec<ToolSpec> = mcp::tools()
             .into_iter()
-            .filter(|d| self.allowed(d) && !agent::is_agent_tool(d.name))
+            .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
-        v.extend(agent::defs().into_iter().filter(|d| self.agent_allowed(d) && agent::offered(d, &self.agent).is_ok()).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        v.extend(agent::defs().into_iter().filter(|d| tool_checked(&self.cfg, d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         v
     }
 
@@ -289,11 +407,16 @@ impl ToolPolicy {
 
     /// [`ToolPolicy::check`] mit schon ermittelter Antwort auf „berührt eine sensible Datei“ (`agent::file_check` im
     /// Hintergrund, Review 3.2.0): dann ohne Plattenzugriff. `None` = selbst prüfen (blockiert; Tests, einmalige Prüfungen).
+    ///
+    /// #414: Das Modell kennt jedes nicht abgewählte Werkzeug ([`ToolPolicy::specs`]); kann ein Aufruf gerade nicht laufen
+    /// (Stufe zu niedrig, Schalter aus, kein offenes Dokument, kein Projektordner …), endet er hier – vor Argumenten,
+    /// Plan-Modus und Freigabe-Frage, ohne Nebenwirkung – mit `forbidden` (Stufe, Schalter, Projekt) bzw. `not_available`
+    /// (Zustand) und einer Meldung, die Grund und Weg nennt. Umschalten kann immer nur der Nutzer; das sagt jede Meldung.
     pub fn check_with(&self, call: &ToolCall, sensitive: Option<bool>) -> Result<bool, (ToolStatus, String)> {
         // `more_tools` (#393): liest nur – ab Stufe Lesen, ohne Freigabe; was es nennt, folgt `specs`.
         if call.name == super::more_tools::NAME {
             if !self.enabled() {
-                return Err((ToolStatus::Denied, error_json("forbidden", "This tool is not allowed for this model (Settings → Models → Servers & models).")));
+                return Err((ToolStatus::Denied, error_json("forbidden", NO_TOOLS_MESSAGE)));
             }
             if let Err(msg) = super::repair::validate(&call.name, &super::more_tools::schema(), &call.arguments) {
                 return Err((ToolStatus::Error, error_json("bad_args", &msg)));
@@ -308,42 +431,12 @@ impl ToolPolicy {
         };
         // Stufe nach den Argumenten (`format_file` liest nur mit `op` = `validate`, #381).
         let level = mcp::call_level(def.name, &call.arguments).unwrap_or(def.level);
-        // Nicht angehakt (abgewählt oder standardmäßig aus und nicht eingeschaltet, #393): verboten, auch wenn das Modell
-        // den Namen errät oder ihn aus einem früheren Verlauf kennt.
-        if !tool_checked(&self.cfg, def.name) {
-            return Err((ToolStatus::Denied, error_json("forbidden", "This tool is not allowed for this model (Settings → Models → Servers & models).")));
+        // Stufe „Aus“ oder ein Modell ohne Werkzeug-Aufrufe: keine Werkzeuge (die ausdrückliche Wahl „nur Chat“).
+        if !self.enabled() {
+            return Err((ToolStatus::Denied, error_json("forbidden", NO_TOOLS_MESSAGE)));
         }
-        // `format_file` (#381) wie bei externen Agenten: `validate` ohne Schalter, alles andere nur mit „Agenten dürfen
-        // formatieren“ – geprüft vor der Freigabe-Frage (der Hub prüft beim Ausführen noch einmal).
-        if def.name == "format_file" && level >= McpLevel::Control && self.editor_switches & crate::editor_svc::settings::FORMAT == 0 {
-            return Err((ToolStatus::Denied, error_json("forbidden", "The user has not allowed this (Settings -> Agents -> Editor: \"Agents may format\"); only op validate works without it.")));
-        }
-        if !crate::access::allowed_for_chats(def.name, self.access_switches) {
-            return Err((ToolStatus::Denied, error_json("forbidden", "The user has not allowed this (Settings -> Agents -> Access: \"Create projects\" / \"Delete\").")));
-        }
-        // Das Projekt des Chats begrenzt die Paneldeck-Werkzeuge (#386): gesperrt = `project_locked`, sonst `forbidden`.
-        if self.enabled() && level <= self.cfg.level && level > self.project_cap {
-            let (code, msg) = if self.project_cap == McpLevel::Off {
-                (crate::access::LOCKED_CODE, "The project of this chat is locked for agents: no Paneldeck tools (only the user can release it in Settings -> Agents -> Access).")
-            } else {
-                ("forbidden", "The project of this chat only allows reading for agents (Settings -> Agents -> Access).")
-            };
-            return Err((ToolStatus::Denied, error_json(code, msg)));
-        }
-        // Werkzeuge ohne Projekt (Bereich „Allgemein“) mit ihrer Stufe nach den Argumenten (Review 3.2.0: `format_file`
-        // mit `op` ≠ `validate` braucht Steuern auch dort).
-        if self.enabled() && level <= self.paneldeck_level() && level > self.general_cap && crate::access::tool_scope(def.name, &call.arguments) == crate::access::ToolScope::General {
-            let (code, msg) = if self.general_cap == McpLevel::Off {
-                (crate::access::LOCKED_CODE, "The area General (tools without a project: editor, time, themes, models, history) is locked for agents (only the user can release it in Settings -> Agents -> Access).")
-            } else {
-                ("forbidden", "The area General (tools without a project: editor, time, themes, models, history) only allows reading for agents (Settings -> Agents -> Access).")
-            };
-            return Err((ToolStatus::Denied, error_json(code, msg)));
-        }
-        // Listung spielt keine Rolle (#393): ein erlaubtes Werkzeug läuft auch, wenn die Kurzfassung es nicht nennt.
-        if !self.enabled() || level > self.paneldeck_level() || NOT_FOR_CHATS.contains(&def.name) {
-            return Err((ToolStatus::Denied, error_json("forbidden", "This tool is not allowed for this model (Settings → Models → Servers & models).")));
-        }
+        // Werkzeug des anderen To-do-Modus (es steht nicht in der Liste des Modells) – zuerst, damit auch ein nicht
+        // angehaktes Werkzeug des anderen Modus `wrong_mode` liefert (Review #414).
         if !def.group.available(self.expert) {
             let msg = if self.expert {
                 "Expert mode is on: the to-do list is read-only; use the ticket tools."
@@ -351,6 +444,17 @@ impl ToolPolicy {
                 "Expert mode is off: only the simple to-do list tools are available."
             };
             return Err((ToolStatus::Denied, error_json("wrong_mode", msg)));
+        }
+        // Nicht angehakt (abgewählt oder standardmäßig aus und nicht eingeschaltet, #393): verboten, auch wenn das Modell
+        // den Namen errät oder ihn aus einem früheren Verlauf kennt.
+        if !tool_checked(&self.cfg, def.name) || NOT_FOR_CHATS.contains(&def.name) {
+            return Err((ToolStatus::Denied, error_json("forbidden", UNCHECKED_MESSAGE)));
+        }
+        // Projekt, Bereich „Allgemein“, Stufe, Schalter, offenes Dokument (#386, #414: [`ToolPolicy::gate`]) – vor
+        // Argumenten und Freigabe-Frage. Listung spielt keine Rolle (#393): ein erlaubtes Werkzeug läuft auch, wenn die
+        // Kurzfassung es nicht nennt.
+        if let Some(b) = self.gate(&def, &call.arguments) {
+            return Err(b.refusal());
         }
         // Argumente (schon normalisiert, `repair::normalize`): Objekt, Pflichtfelder, Typen – vor jeder Freigabe-Frage,
         // mit einer Meldung, die Feld, erwarteten Typ und ein richtiges Beispiel nennt (#340).
@@ -375,11 +479,16 @@ impl ToolPolicy {
         let Some(def) = agent::def(&call.name) else {
             return Err((ToolStatus::Error, error_json("unknown_tool", &self.unknown_tool_message(&call.name))));
         };
-        if !self.enabled() || !self.agent_allowed(&def) {
-            return Err((ToolStatus::Denied, error_json("forbidden", "This tool is not allowed for this model (Settings → Models → Servers & models).")));
+        if !self.enabled() {
+            return Err((ToolStatus::Denied, error_json("forbidden", NO_TOOLS_MESSAGE)));
         }
-        if let Err(why) = agent::offered(&def, &self.agent) {
-            return Err((ToolStatus::Error, error_json("not_available", &why)));
+        if !tool_checked(&self.cfg, def.name) {
+            return Err((ToolStatus::Denied, error_json("forbidden", UNCHECKED_MESSAGE)));
+        }
+        // #414: gelistet auch über der Stufe des Modells und ohne Projektordner, Einstellungen oder Hintergrund-Befehle; der
+        // Aufruf endet hier, vor jeder Freigabe-Frage.
+        if let Some(b) = self.agent_gate(&def) {
+            return Err(b.refusal());
         }
         if let Err(msg) = super::repair::validate(def.name, &def.schema, &call.arguments) {
             return Err((ToolStatus::Error, error_json("bad_args", &msg)));
@@ -429,6 +538,92 @@ impl ToolPolicy {
         }
         ask && self.cfg.ask_write && !always.iter().any(|r| r.matches(call))
     }
+}
+
+/// Meldung für jeden Aufruf in einem Chat ohne Werkzeuge (Stufe „Aus“ oder ein Modell ohne Werkzeug-Aufrufe; für das
+/// Modell, englisch). Es bekommt dann auch keine Werkzeug-Liste.
+pub const NO_TOOLS_MESSAGE: &str = "This chat has no tools: the model's tool level is Off or its tool calling is off. Only the user can change that (Settings → Models → Servers & models).";
+
+/// Meldung für ein Werkzeug, das der Nutzer für das Modell abgewählt (bzw. als Standard-aus-Werkzeug nicht angehakt) hat –
+/// der einzige Grund, aus dem ein Werkzeug nicht in der Liste des Modells steht (#414).
+pub const UNCHECKED_MESSAGE: &str = "This tool is switched off for this model (Settings → Models → Servers & models, list of tools); only the user can switch it on.";
+
+/// Warum ein gelistetes Werkzeug gerade nicht laufen kann (#414) – die eine Stelle für die Ablehnung des Aufrufs
+/// ([`ToolPolicy::check`]), die Karte von `more_tools` und die Liste „kann gerade nicht laufen“ im vollen Prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    /// Das Projekt des Chats ist für Agenten gesperrt (#386).
+    ProjectLocked,
+    /// Das Projekt des Chats erlaubt Agenten nur Lesen.
+    ProjectReadOnly,
+    /// Der Bereich „Allgemein“ ist für Agenten gesperrt (Review 3.2.0).
+    GeneralLocked,
+    /// Der Bereich „Allgemein“ erlaubt Agenten nur Lesen.
+    GeneralReadOnly,
+    /// Die Stufe des Modells ist zu niedrig (`format_hint`: `format_file`, dort läuft darunter nur `validate`).
+    Level { need: McpLevel, have: McpLevel, format_hint: bool },
+    /// Ein Schalter der Einstellungen ist aus (Formatieren, Projekte anlegen, Löschen, Editor); die Meldung nennt ihn.
+    Switch(String),
+    /// Zustand: kein offenes Dokument, kein Projektordner, kein Hintergrund-Befehl, Web nicht eingerichtet
+    /// (`not_available`). `label` = kurze Überschrift ohne Werkzeugnamen für den Prompt.
+    State { msg: String, label: String },
+}
+
+impl Blocked {
+    /// Fehlercode des abgelehnten Aufrufs.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Blocked::ProjectLocked | Blocked::GeneralLocked => crate::access::LOCKED_CODE,
+            Blocked::ProjectReadOnly | Blocked::GeneralReadOnly | Blocked::Level { .. } | Blocked::Switch(_) => "forbidden",
+            Blocked::State { .. } => "not_available",
+        }
+    }
+
+    /// Meldung für das Modell (englisch): Grund und Weg; umschalten kann immer nur der Nutzer.
+    pub fn message(&self) -> String {
+        match self {
+            Blocked::ProjectLocked => "The project of this chat is locked for agents: no Paneldeck tools (only the user can release it in Settings -> Agents -> Access).".into(),
+            Blocked::ProjectReadOnly => "The project of this chat only allows reading for agents (Settings -> Agents -> Access).".into(),
+            Blocked::GeneralLocked => "The area General (tools without a project: editor, time, themes, models, history) is locked for agents (only the user can release it in Settings -> Agents -> Access).".into(),
+            Blocked::GeneralReadOnly => "The area General (tools without a project: editor, time, themes, models, history) only allows reading for agents (Settings -> Agents -> Access).".into(),
+            Blocked::Level { need, have, format_hint } => level_message(*need, *have, if *format_hint { " (format_file: only op validate works at a lower level)" } else { "" }),
+            Blocked::Switch(msg) | Blocked::State { msg, .. } => msg.clone(),
+        }
+    }
+
+    /// Ergebnis des abgelehnten Aufrufs (Status, Inhalt): verweigert, bei fehlendem Zustand ein Fehler.
+    pub fn refusal(&self) -> (ToolStatus, String) {
+        let st = if matches!(self, Blocked::State { .. }) { ToolStatus::Error } else { ToolStatus::Denied };
+        (st, error_json(self.code(), &self.message()))
+    }
+
+    /// Kurze Überschrift ohne Werkzeugnamen – die volle Fassung des Prompts fasst die Werkzeuge, die gerade nicht laufen,
+    /// danach zusammen (#414, Review: statt eines vollen Abschnitts je Werkzeug).
+    pub fn label(&self) -> String {
+        match self {
+            Blocked::ProjectLocked => "The project of this chat is locked for agents (only the user can release it)".into(),
+            Blocked::ProjectReadOnly => "Need level Control; the project of this chat only allows reading (only the user can change it)".into(),
+            Blocked::GeneralLocked => "The area General is locked for agents (only the user can release it)".into(),
+            Blocked::GeneralReadOnly => "Need level Control; the area General only allows reading (only the user can change it)".into(),
+            Blocked::Level { need, have, .. } => format!("Need the tool level {} (this model has {}; only the user can raise it)", level_label(*need), level_label(*have)),
+            Blocked::Switch(_) => "Need a switch that only the user can turn on (Settings → Agents; the error names it)".into(),
+            Blocked::State { label, .. } => label.clone(),
+        }
+    }
+}
+
+fn level_label(l: McpLevel) -> &'static str {
+    match l {
+        McpLevel::Off => "Off",
+        McpLevel::Read => "Read",
+        McpLevel::Control => "Control",
+    }
+}
+
+/// Meldung, wenn ein Aufruf eine höhere Stufe braucht, als das Modell hat (#414: das Werkzeug steht trotzdem in der Liste).
+/// Nennt nie, dass das Modell die Stufe selbst ändern könnte. `hint` = Zusatz in Klammern (z. B. für `format_file`).
+pub fn level_message(need: McpLevel, have: McpLevel, hint: &str) -> String {
+    format!("This tool needs the tool level {}{hint}; this model has the level {}. Only the user can raise it (Settings → Models → Servers & models).", level_label(need), level_label(have))
 }
 
 /// Meldung, wenn ein von einem Agenten ausgelöster Chat in dessen Sitzung schreiben will (für das Modell, englisch).
@@ -803,11 +998,17 @@ mod tests {
         let model = LlmModel { level: McpLevel::Control, level_chosen: true, ..LlmModel::named("m") };
         let p = ToolPolicy::new(model.clone(), None, false).with_project_cap(McpLevel::Read);
         assert_eq!(p.paneldeck_level(), McpLevel::Read);
-        assert!(names(&p).contains(&"list_sessions".to_string()) && !names(&p).contains(&"send_text".to_string()));
+        // #414: gelistet, aber beim Aufruf abgelehnt (vor der Freigabe-Frage)
+        assert!(names(&p).contains(&"list_sessions".to_string()) && names(&p).contains(&"send_text".to_string()) && !p.ready("send_text"));
         assert!(p.check(&call("send_text", json!({"session": 1, "text": "x"}))).unwrap_err().1.contains("forbidden"));
         let locked = ToolPolicy::new(model.clone(), None, false).with_project_cap(McpLevel::Off);
         assert!(locked.enabled(), "die eigenen Werkzeuge des Chats bleiben");
-        assert!(!names(&locked).iter().any(|n| crate::mcp::tool_level(n).is_some() && !super::agent::is_agent_tool(n)), "keine Paneldeck-Werkzeuge: {:?}", names(&locked));
+        // #414: Paneldeck-Werkzeuge stehen in der Liste, laufen aber keines – jedes liefert `project_locked`.
+        let pd: Vec<String> = names(&locked).into_iter().filter(|n| crate::mcp::tool_level(n).is_some() && !super::agent::is_agent_tool(n)).collect();
+        assert!(!pd.is_empty() && pd.iter().all(|n| !locked.ready(n)), "keine Paneldeck-Werkzeuge laufen: {pd:?}");
+        for n in ["list_sessions", "send_text", "list_todos", "add_todo", "read_terminal"] {
+            assert!(locked.check(&call(n, json!({"session": 1, "text": "x"}))).unwrap_err().1.contains(crate::access::LOCKED_CODE), "{n}");
+        }
         assert!(locked.check(&call("list_sessions", json!({}))).unwrap_err().1.contains(crate::access::LOCKED_CODE));
         let low = ToolPolicy::new(LlmModel { level: McpLevel::Read, level_chosen: true, ..LlmModel::named("m") }, None, false).with_project_cap(McpLevel::Control);
         assert_eq!(low.paneldeck_level(), McpLevel::Read, "das Modell begrenzt auch");
@@ -837,7 +1038,10 @@ mod tests {
         // angehakt, ohne Schalter: Prüfen ab Lesen, angeboten mit offenem Dokument
         let read = all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(DOCS_OPEN);
         assert!(names(&read).contains(&"format_file".to_string()), "validate ohne Schalter");
-        assert!(!names(&all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(0)).contains(&"format_file".to_string()), "nur mit offenem Dokument");
+        // #414: auch ohne offenes Dokument gelistet, läuft dann aber nicht (`not_available` vor der Freigabe-Frage)
+        let no_doc = all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(0);
+        assert!(names(&no_doc).contains(&"format_file".to_string()) && !no_doc.ready("format_file"));
+        assert!(no_doc.check(&fc("validate")).unwrap_err().1.contains("not_available"), "nur mit offenem Dokument");
         assert_eq!(read.check(&fc("validate")), Ok(false));
         assert!(read.check(&fc("format")).unwrap_err().1.contains("forbidden"));
         let ctl = all_checked(policy(McpLevel::Control, &[], false)).with_editor_switches(DOCS_OPEN);
@@ -880,9 +1084,17 @@ mod tests {
         let ro = ctl.clone().with_project_cap(McpLevel::Read);
         assert_eq!(ro.prompt_level(), McpLevel::Read);
         assert!(ro.project_limited());
-        assert!(!names(&ro).iter().any(|n| n == "send_text" || n == "create_session"), "keine schreibenden Paneldeck-Werkzeuge");
+        // #414: schreibende Paneldeck-Werkzeuge stehen in der Liste, laufen aber nicht (vor der Freigabe abgelehnt).
+        for n in ["send_text", "create_session"] {
+            assert!(names(&ro).contains(&n.to_string()) && !ro.ready(n), "{n}");
+            let (st, body) = ro.check(&call(n, json!({"session": 1, "text": "x"}))).unwrap_err();
+            assert!(st == ToolStatus::Denied && body.contains("forbidden") && body.contains("only allows reading"), "{n}: {body}");
+        }
+        // Grenze nur für Steuern (wie vor #414: die volle Fassung bei Lesen nennt die Werkzeuge über der Stufe nur knapp).
         assert_eq!(crate::chat::llm_backend::auto_context_cap(&ro), None, "Grenze für Steuern gilt nicht");
         assert_eq!(crate::chat::llm_backend::auto_context_cap(&ctl), Some(crate::chat::llm_backend::CONTROL_SIMPLE_AUTO_CONTEXT));
+        assert_eq!(crate::chat::llm_backend::auto_context_cap(&policy(McpLevel::Control, &[], true)), None, "Expertenmodus: keine Grenze");
+        assert_eq!(crate::chat::llm_backend::auto_context_cap(&policy(McpLevel::Off, &[], false)), None, "ohne Werkzeuge");
         let locked = ctl.clone().with_project_cap(McpLevel::Off);
         assert_eq!(locked.prompt_level(), McpLevel::Off);
         assert!(locked.enabled(), "eigene Werkzeuge des Chats bleiben");
@@ -897,8 +1109,12 @@ mod tests {
         assert!(names(&policy(McpLevel::Off, &[], false)).is_empty(), "Aus: keine Werkzeuge");
         let read = names(&policy(McpLevel::Read, &[], false));
         assert!(read.contains(&"list_sessions".to_string()) && read.contains(&"read_terminal".to_string()));
-        assert!(!read.contains(&"send_text".to_string()), "Lesen: keine schreibenden Werkzeuge");
-        assert!(read.contains(&"list_todos".to_string()) && !read.contains(&"add_todo".to_string()));
+        // #414: Lesen kennt auch die schreibenden Werkzeuge – sie werden beim Aufruf abgelehnt.
+        let read_p = policy(McpLevel::Read, &[], false);
+        assert!(read.contains(&"send_text".to_string()) && !read_p.ready("send_text"), "Lesen: schreibende gelistet, laufen nicht");
+        assert!(read_p.check(&call("send_text", json!({"session": 1, "text": "x"}))).unwrap_err().1.contains("forbidden"));
+        assert!(read.contains(&"list_todos".to_string()) && read.contains(&"add_todo".to_string()) && !read_p.ready("add_todo"));
+        assert!(read_p.check(&call("add_todo", json!({"text": "x"}))).unwrap_err().1.contains("forbidden"));
         let control = names(&policy(McpLevel::Control, &[], false));
         assert!(control.contains(&"send_text".to_string()) && control.contains(&"add_todo".to_string()));
         assert!(!control.contains(&"create_ticket".to_string()), "einfacher Modus: keine Ticket-Werkzeuge");
@@ -922,7 +1138,10 @@ mod tests {
         let read = size(&policy(McpLevel::Read, &[], false));
         let all = size(&policy(McpLevel::Control, &[], true));
         eprintln!("tool spec tokens: read {read}, control+expert {all}");
-        assert!(read < crate::llm::config::DEFAULT_CONTEXT as usize / 2, "{read}");
+        // #414: Lesen listet dieselben Werkzeuge wie Steuern; in den Standardkontext (8192) geht die Kurzfassung, und deren
+        // Werkzeug-Beschreibungen (Kern, der laufen kann, und `more_tools`) passen gut hinein.
+        let compact = |p: &ToolPolicy| crate::llm::tokens::estimate_tokens(&serde_json::to_string(&crate::chat::master_prompt::request_specs(p, crate::chat::master_prompt::Variant::Compact)).unwrap());
+        assert!(compact(&policy(McpLevel::Read, &[], false)) < crate::llm::config::DEFAULT_CONTEXT as usize / 2, "{read}");
     }
 
     /// #393: Die neuen Werkzeuge von 3.2.0 in [`CHAT_DEFAULT_OFF`] sind für Chats standardmäßig aus – nicht in der Liste,
@@ -931,8 +1150,8 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 21, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 4 aus #386");
-        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "create_project", "delete_ticket", "update_comment", "delete_comment"].iter()) {
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 22, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 4 aus #386 + load_model (#404)");
+        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model"].iter()) {
             assert!(default_off(t), "{t}");
         }
         let mut seen = std::collections::HashSet::new();
@@ -979,7 +1198,9 @@ mod tests {
         let ctl = names(&all_checked(policy(McpLevel::Control, &[], false)));
         for t in all {
             let level = mcp::tool_level(t).unwrap_or_else(|| panic!("{t}: kein MCP-Werkzeug"));
-            assert_eq!(read.contains(&t.to_string()), level == McpLevel::Read, "{t}: Lesen");
+            // #414: bei Lesen gelistet, die schreibenden laufen aber nicht (unten: beim Aufruf abgelehnt)
+            assert!(read.contains(&t.to_string()), "{t}: Lesen");
+            assert_eq!(all_checked(policy(McpLevel::Read, &[], false)).ready(t), level == McpLevel::Read, "{t}: Lesen");
             assert!(ctl.contains(&t.to_string()), "{t}: Steuern");
             assert_eq!(crate::chat::plan::is_read_only(t), level == McpLevel::Read, "{t}: Plan-Modus");
             let r = all_checked(policy(McpLevel::Control, &[], false)).check(&call(t, json!({})));
@@ -1009,7 +1230,10 @@ mod tests {
         let with_docs = names(&all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(docs));
         assert!(with_docs.contains(&"editor_diff".to_string()) && with_docs.contains(&"list_save_actions".to_string()));
         let no_docs = names(&all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(0));
-        assert!(!no_docs.contains(&"editor_diff".to_string()) && no_docs.contains(&"list_save_actions".to_string()), "Vergleich nur mit offenem Dokument");
+        // #414: ohne offenes Dokument gelistet, aber `not_available` beim Aufruf
+        assert!(no_docs.contains(&"editor_diff".to_string()) && no_docs.contains(&"list_save_actions".to_string()));
+        let (st, body) = all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(0).check(&call("editor_diff", json!({"doc": 1}))).unwrap_err();
+        assert!(st == ToolStatus::Error && body.contains("not_available") && body.contains("No document is open"), "Vergleich nur mit offenem Dokument: {body}");
         for t in ["editor_diff", "list_save_actions"] {
             let args = if t == "editor_diff" { json!({"doc": 1}) } else { json!({}) };
             assert_eq!(all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(docs).check(&call(t, args)), Ok(false), "{t}: liest, ohne Freigabe");
@@ -1033,16 +1257,27 @@ mod tests {
             assert!(matches!(unchecked.check(&call(t, args.clone())), Err((ToolStatus::Denied, _))), "{t}");
         }
         let checked = all_checked(policy(McpLevel::Control, &[], true));
-        let none = names(&checked.clone().with_access_switches(0));
-        assert_eq!(four.map(|t| none.contains(&t.to_string())), [false, false, true, false], "ohne Schalter nur update_comment");
+        // #414: angehakt immer gelistet; ohne Schalter laufen nur update_comment, die anderen werden vor der Freigabe abgelehnt.
+        let sw_off = checked.clone().with_access_switches(0);
+        let none = names(&sw_off);
+        assert_eq!(four.map(|t| none.contains(&t.to_string())), [true, true, true, true], "angehakt: gelistet");
+        assert_eq!(four.map(|t| sw_off.ready(t)), [false, false, true, false], "ohne Schalter nur update_comment");
+        for t in ["create_project", "delete_ticket", "delete_comment"] {
+            let (st, body) = sw_off.check(&call(t, args.clone())).unwrap_err();
+            assert!(st == ToolStatus::Denied && body.contains("forbidden") && body.contains("Settings → Agents → Access"), "{t}: {body}");
+        }
         let on = checked.clone().with_access_switches(both);
         for t in four {
             assert!(names(&on).contains(&t.to_string()), "{t}: angehakt + Schalter");
             assert!(!matches!(on.check(&call(t, args.clone())), Err((ToolStatus::Denied, _))), "{t}");
         }
         assert!(matches!(checked.clone().with_access_switches(0).check(&call("delete_ticket", json!({"ticket": "A-1"}))), Err((ToolStatus::Denied, _))), "Schalter gilt zusätzlich");
-        // Lesen reicht nicht
-        assert!(!names(&all_checked(policy(McpLevel::Read, &[], true)).with_access_switches(both)).iter().any(|n| four.contains(&n.as_str())));
+        // Lesen reicht nicht (#414: gelistet, beim Aufruf abgelehnt)
+        let read = all_checked(policy(McpLevel::Read, &[], true)).with_access_switches(both);
+        for t in four {
+            assert!(names(&read).contains(&t.to_string()) && !read.ready(t), "{t}");
+            assert!(matches!(read.check(&call(t, args.clone())), Err((ToolStatus::Denied, b)) if b.contains("needs the tool level Control")), "{t}");
+        }
         // `create_session`: volles Schema wie bei externen Agenten
         let cs = checked.specs().into_iter().find(|s| s.name == "create_session").unwrap();
         let ext = mcp::tools().into_iter().find(|d| d.name == "create_session").unwrap();
@@ -1366,9 +1601,12 @@ mod tests {
         // Kaputtes JSON: der empfangene Text steht in der Meldung
         let (_, body) = p.check(&call("read_terminal", Value::String("{\"session\": 3,}".into()))).unwrap_err();
         assert!(body.contains("not valid JSON") && body.contains("Received:"), "{body}");
-        // Unbekanntes Werkzeug / ohne Namen: die verfügbaren Werkzeuge werden genannt (nur die erlaubten)
+        // Unbekanntes Werkzeug / ohne Namen: die Werkzeuge des Modells werden genannt (#414: alle, die es kennt – auch die,
+        // die Steuern brauchen; abgewählte nicht)
         let (_, body) = p.check(&call("list_session", json!({}))).unwrap_err();
-        assert!(body.contains("\"unknown_tool\"") && body.contains("list_sessions") && body.contains("read_terminal") && !body.contains("send_text"), "{body}");
+        assert!(body.contains("\"unknown_tool\"") && body.contains("list_sessions") && body.contains("read_terminal") && body.contains("send_text"), "{body}");
+        let (_, body) = policy(McpLevel::Read, &["send_text"], false).check(&call("list_session", json!({}))).unwrap_err();
+        assert!(!body.contains("send_text,") && !body.contains("send_text."), "abgewählt: nicht genannt: {body}");
         let (_, body) = p.check(&call("", json!({}))).unwrap_err();
         assert!(body.contains("no tool name") && body.contains("whoami"), "{body}");
         assert!(policy(McpLevel::Off, &[], false).check(&call("x", json!({}))).unwrap_err().1.contains("Use only the tools you were given"));
@@ -1386,15 +1624,23 @@ mod tests {
         for t in ["read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "web_fetch"] {
             assert!(read.contains(&t.to_string()), "{t}");
         }
-        assert!(!read.contains(&"web_search".to_string()), "ohne Suchdienst nicht angeboten");
-        assert!(!read.iter().any(|n| ["edit_file", "write_file", "move_file", "delete_file", "run_command"].contains(&n.as_str())));
+        // #414: ohne Suchdienst und über der Stufe gelistet – der Aufruf wird vor der Freigabe abgelehnt
+        assert!(read.contains(&"web_search".to_string()) && !with(McpLevel::Read, &[]).ready("web_search"), "ohne Suchdienst: läuft nicht");
+        assert!(with(McpLevel::Read, &[]).check(&call("web_search", json!({"query": "x"}))).unwrap_err().1.contains("not_available"));
+        for (t, a) in [("edit_file", json!({"path": "a", "old_string": "x", "new_string": "y"})), ("write_file", json!({"path": "a", "content": ""})), ("move_file", json!({"source": "a", "destination": "b"})), ("delete_file", json!({"path": "a"})), ("run_command", json!({"command": "dir"}))] {
+            assert!(read.contains(&t.to_string()) && !with(McpLevel::Read, &[]).ready(t), "{t}");
+            let (st, body) = with(McpLevel::Read, &[]).check(&call(t, a)).unwrap_err();
+            assert!(st == ToolStatus::Denied && body.contains("forbidden") && body.contains("needs the tool level Control"), "{t}: {body}");
+        }
         let control = names(&with(McpLevel::Control, &[]));
         assert_eq!(control.iter().filter(|n| *n == "run_command").count(), 1);
+        assert_eq!(read.iter().filter(|n| *n == "run_command").count(), 1);
         let rc = with(McpLevel::Control, &[]).specs().into_iter().find(|s| s.name == "run_command").unwrap();
         assert_eq!(rc.parameters["required"], json!(["command"]), "Fassung des Chats: session ist optional");
-        // Ohne Projektordner: keine Datei-Werkzeuge, To-dos und Befehle schon
-        let none = names(&policy(McpLevel::Control, &[], false));
-        assert!(!none.contains(&"read_file".to_string()) && none.contains(&"update_todos".to_string()) && none.contains(&"run_command".to_string()));
+        // Ohne Projektordner: Datei-Werkzeuge gelistet (#414), laufen aber nicht; To-dos und Befehle schon
+        let no_folder = policy(McpLevel::Control, &[], false);
+        let none = names(&no_folder);
+        assert!(none.contains(&"read_file".to_string()) && !no_folder.ready("read_file") && none.contains(&"update_todos".to_string()) && no_folder.ready("run_command"));
         assert!(names(&with(McpLevel::Control, &["grep"])).iter().all(|n| n != "grep"), "einzeln abwählbar");
         // Prüfung und Freigaben
         let c = with(McpLevel::Control, &[]);
@@ -1488,7 +1734,9 @@ mod tests {
         let read = size(&policy(McpLevel::Read, &[], false).with_agent(env.clone()));
         let all = size(&policy(McpLevel::Control, &[], true).with_agent(env.clone()));
         eprintln!("tool spec tokens with agent tools: read {read}, control+expert {all}");
-        assert!(read < crate::llm::config::DEFAULT_CONTEXT as usize / 2, "{read}");
+        // #414: wie oben – gemessen wird, was der Standardkontext bekommt (die Kurzfassung).
+        let compact = |p: &ToolPolicy| crate::llm::tokens::estimate_tokens(&serde_json::to_string(&crate::chat::master_prompt::request_specs(p, crate::chat::master_prompt::Variant::Compact)).unwrap());
+        assert!(compact(&policy(McpLevel::Read, &[], false).with_agent(env.clone())) < crate::llm::config::DEFAULT_CONTEXT as usize / 2, "{read}");
         // Alles angehakt: nur die Zahlen (ein kleiner Kontext bekommt die Kurzfassung mit `more_tools`, siehe
         // `master_prompt::tests::all_default_off_tools_checked_still_give_a_working_prompt`).
         let read_all = size(&all_checked(policy(McpLevel::Read, &[], false)).with_agent(env.clone()));
@@ -1513,16 +1761,203 @@ mod tests {
         assert!(msg.contains("bad_args") && msg.contains("leave out session"), "{msg}");
         assert_eq!(ctl.check(&call("run_command", json!({"command": "x", "session": 4}))), Ok(true), "wie bisher: Paneldeck-Werkzeug");
         assert!(ctl.check(&call("command_status", json!({}))).unwrap_err().1.contains("not_available"));
-        assert!(!names(&ctl).contains(&"command_output".to_string()));
+        // #414: ohne Hintergrund-Befehl gelistet, `not_available` beim Aufruf
+        assert!(names(&ctl).contains(&"command_output".to_string()) && !ctl.ready("command_output"));
+        assert!(ctl.check(&call("command_output", json!({"id": "bg1"}))).unwrap_err().1.contains("not_available"));
         let bg = ctl.clone().with_agent(AgentEnv { background: true, ..AgentEnv::default() });
         assert_eq!(bg.check(&call("command_output", json!({"id": "bg1"}))), Ok(false), "ohne Freigabe");
         assert_eq!(bg.check(&call("stop_command", json!({"id": "bg1"}))), Ok(false));
         assert!(names(&bg).contains(&"stop_command".to_string()));
         let read = policy(McpLevel::Read, &[], false).with_agent(AgentEnv { background: true, ..AgentEnv::default() });
-        assert!(!names(&read).contains(&"command_status".to_string()), "erst ab Steuern");
+        // #414: gelistet, aber erst ab Steuern nutzbar
+        assert!(names(&read).contains(&"command_status".to_string()) && !read.ready("command_status"), "erst ab Steuern");
+        assert!(read.check(&call("command_status", json!({}))).unwrap_err().1.contains("needs the tool level Control"));
         let ask = json!({"questions": [{"question": "Which?", "options": ["a", "b"]}]});
         assert_eq!(read.check(&call("ask_user", ask.clone())), Ok(false), "ab Lesen, ohne Freigabe");
         assert!(names(&read).contains(&"ask_user".to_string()));
         assert!(policy(McpLevel::Read, &["ask_user"], false).check(&call("ask_user", ask)).unwrap_err().1.contains("forbidden"), "abwählbar");
+    }
+
+    /// Fehler-Inhalt eines abgelehnten Aufrufs: (Status, Code, Meldung).
+    fn refusal(p: &ToolPolicy, name: &str, args: Value) -> (ToolStatus, String, String) {
+        let (st, body) = match p.check(&call(name, args.clone())) {
+            Ok(ask) => panic!("{name} {args}: nicht abgelehnt ({ask})"),
+            Err(e) => e,
+        };
+        let v: Value = serde_json::from_str(&body).unwrap();
+        (st, v["error"].as_str().unwrap().to_string(), v["message"].as_str().unwrap().to_string())
+    }
+
+    /// #414 (Entscheidung des Nutzers): Ein Chat-Modell kennt jedes Werkzeug seines To-do-Modus – auch bei Stufe Lesen, mit
+    /// allen Schaltern aus, ohne offenes Dokument, ohne Projektordner und ohne Hintergrund-Befehl. Die Liste ist dieselbe wie
+    /// bei Steuern mit allem eingeschaltet; nur Abgewähltes fehlt.
+    #[test]
+    fn read_level_without_switches_or_documents_still_lists_every_tool() {
+        let read = policy(McpLevel::Read, &[], false).with_editor_switches(0).with_access_switches(0);
+        let n = names(&read);
+        for t in [
+            "send_text", "send_keys", "create_session", "close_session", "rename_session", "add_todo", "set_todo_done", "editor_open", "editor_edit", "editor_save",
+            "run_command", "edit_file", "write_file", "move_file", "delete_file", "read_file", "list_dir", "grep", "command_status", "command_output", "stop_command", "web_search",
+        ] {
+            assert!(n.contains(&t.to_string()), "{t} fehlt: {n:?}");
+            assert!(!read.ready(t), "{t}: läuft gerade nicht");
+        }
+        assert!(read.ready("list_sessions") && read.ready("editor_read") && read.ready("editor_list") && n.contains(&"editor_list".to_string()), "Lesen läuft");
+        let all_on = policy(McpLevel::Control, &[], false).with_editor_switches(0xff).with_access_switches(0xff).with_agent(AgentEnv { root: Some("C:\\w".into()), background: true, ..AgentEnv::default() });
+        assert_eq!(n, names(&all_on), "Lesen ohne alles = Steuern mit allem");
+        // Kurzfassung (8192): der Kern, der laufen kann, direkt; alles andere – auch send_text, edit_file und die
+        // Editor-Werkzeuge – nennt more_tools (Name und Zweck), damit kleine Kontexte nicht an Unbrauchbarem ersticken.
+        let listed: Vec<String> = read.listed_specs().into_iter().map(|s| s.name).collect();
+        assert!(listed.contains(&"list_sessions".to_string()) && !listed.contains(&"send_text".to_string()) && listed.contains(&"more_tools".to_string()), "{listed:?}");
+        let more = super::super::more_tools::run(&read, &json!({})).unwrap().to_string();
+        for t in ["editor_edit", "editor_open", "send_text", "edit_file", "read_file", "command_status"] {
+            assert!(more.contains(&format!("{t}: ")), "{t}: {more}");
+        }
+        // Abgewählt (c) bleibt draußen – in der Liste, in more_tools und beim Aufruf.
+        let unchecked = policy(McpLevel::Read, &["editor_edit", "edit_file", "send_text"], false);
+        for t in ["editor_edit", "edit_file", "send_text"] {
+            assert!(!names(&unchecked).contains(&t.to_string()), "{t}: abgewählt");
+            assert_eq!(super::super::more_tools::run(&unchecked, &json!({"name": t})).unwrap_err().0, "forbidden", "{t}");
+            let (st, code, msg) = refusal(&unchecked, t, json!({}));
+            assert!(st == ToolStatus::Denied && code == "forbidden" && msg == UNCHECKED_MESSAGE, "{t}: {msg}");
+        }
+        // Standard-aus-Werkzeuge (#393) sind ebenfalls eine Auswahl des Nutzers: ohne Häkchen nicht gelistet.
+        assert!(!n.contains(&"format_file".to_string()) && !n.contains(&"editor_diff".to_string()) && !n.contains(&"create_project".to_string()));
+    }
+
+    /// #414: Aufrufe, die gerade nicht laufen können, enden in `check` – vor Argumenten und Freigabe-Frage, ohne
+    /// Nebenwirkung – mit Grund und Weg. Nie heißt es, das Modell könne Stufe oder Schalter selbst ändern.
+    #[test]
+    fn tools_that_cannot_run_now_are_refused_with_the_reason_before_any_approval() {
+        use crate::editor_svc::settings::{DOCS_OPEN, FORMAT};
+        let read = all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(0).with_access_switches(0);
+        let ctl = all_checked(policy(McpLevel::Control, &[], false)).with_editor_switches(0).with_access_switches(0);
+        // Projekte anlegen und Papierkorb gibt es nur im Expertenmodus
+        let ctl_x = all_checked(policy(McpLevel::Control, &[], true)).with_editor_switches(0).with_access_switches(0);
+        let level = level_message(McpLevel::Control, McpLevel::Read, "");
+        assert_eq!(level, "This tool needs the tool level Control; this model has the level Read. Only the user can raise it (Settings → Models → Servers & models).");
+        let edit = json!({"doc": 1, "old_text": "a", "new_text": "b"});
+        // (Werkzeug, Argumente, Status, Code, Teil der Meldung)
+        let cases: Vec<(&ToolPolicy, &str, Value, ToolStatus, &str, String)> = vec![
+            (&read, "send_text", json!({"session": 1, "text": "x"}), ToolStatus::Denied, "forbidden", level.clone()),
+            (&read, "editor_edit", edit.clone(), ToolStatus::Denied, "forbidden", level.clone()),
+            (&read, "editor_open", json!({}), ToolStatus::Denied, "forbidden", level.clone()),
+            (&read, "edit_file", json!({"path": "a", "old_string": "x", "new_string": "y"}), ToolStatus::Denied, "forbidden", level.clone()),
+            (&read, "run_command", json!({"command": "dir"}), ToolStatus::Denied, "forbidden", level.clone()),
+            (&read, "format_file", json!({"path": "C:\\a.json", "op": "format"}), ToolStatus::Denied, "forbidden", "only op validate works at a lower level".into()),
+            (&read, "create_alarm", json!({"time": "07:30"}), ToolStatus::Denied, "forbidden", level.clone()),
+            (&ctl, "editor_edit", edit.clone(), ToolStatus::Denied, "forbidden", "The user has not allowed agents to edit documents in the editor (Settings → Agents → Editor: \"Agents may edit open files\"); only the user can switch it on.".into()),
+            (&ctl, "editor_save", json!({"doc": 1}), ToolStatus::Denied, "forbidden", "\"Agents may save\"".into()),
+            (&ctl, "editor_open", json!({"path": "C:\\a.txt"}), ToolStatus::Denied, "forbidden", "\"Agents may open files\"".into()),
+            (&ctl, "format_file", json!({"path": "C:\\a.json", "op": "minify"}), ToolStatus::Denied, "forbidden", "\"Agents may format\"".into()),
+            (&ctl_x, "create_project", json!({"key": "AB", "name": "n"}), ToolStatus::Denied, "forbidden", "\"Create projects\"".into()),
+            (&ctl_x, "delete_ticket", json!({"ticket": "A-1"}), ToolStatus::Denied, "forbidden", "\"Delete\"".into()),
+            (&read, "editor_diff", json!({"doc": 1}), ToolStatus::Error, "not_available", "No document is open in the editor – ask the user to open one".into()),
+            (&read, "format_file", json!({"path": "C:\\a.json", "op": "validate"}), ToolStatus::Error, "not_available", "No document is open in the editor".into()),
+            (&read, "read_file", json!({"path": "a"}), ToolStatus::Error, "not_available", "read_file needs a project folder, and this chat has none; only the user can give a chat a project folder.".into()),
+            (&read, "web_search", json!({"query": "x"}), ToolStatus::Error, "not_available", "the user can set up a search service".into()),
+            (&ctl, "command_status", json!({}), ToolStatus::Error, "not_available", "start one with run_command and background: true".into()),
+        ];
+        for (p, t, args, st, code, part) in cases {
+            let (s, c, m) = refusal(p, t, args.clone());
+            assert!(s == st && c == code && m.contains(part.as_str()), "{t} {args}: ({s:?}, {c}) {m}");
+            assert!(!m.to_lowercase().contains("you can switch") && !m.to_lowercase().contains("you can raise") && !m.contains("call more_tools"), "{t}: nie „schalte selbst um“: {m}");
+            // Auch mit kaputten Argumenten zuerst der Grund (nicht bad_args): der Aufruf läuft ohnehin nicht.
+            let mut bad = args.clone();
+            bad["zzz"] = json!(1);
+            assert_eq!(refusal(p, t, bad).1, code, "{t}");
+            // more_tools beschreibt das Werkzeug (das Modell kennt es) und nennt denselben Grund.
+            let card = super::super::more_tools::run(p, &json!({"name": t})).unwrap();
+            assert!(card["parameters"].is_object() && card["not_usable_now"].as_str().is_some(), "{t}: {card}");
+        }
+        // Zustand vor dem Weg: Öffnen eingeschaltet → das Modell soll erst editor_open rufen.
+        let open_on = ctl.clone().with_editor_switches(7);
+        assert_eq!(refusal(&open_on, "editor_edit", edit.clone()).2, "No document is open in the editor – open one with editor_open first.");
+        // Gegenprobe: mit allem, was nötig ist, läuft es (schreibend mit Freigabe, lesend ohne).
+        let ready = ctl.clone().with_editor_switches(DOCS_OPEN | 7 | FORMAT).with_access_switches(crate::access::SW_CREATE | crate::access::SW_DELETE);
+        assert_eq!(ready.check(&call("editor_edit", edit)), Ok(true));
+        assert_eq!(ready.check(&call("editor_diff", json!({"doc": 1}))), Ok(false));
+        assert_eq!(ready.check(&call("format_file", json!({"path": "C:\\a.json", "op": "minify"}))), Ok(true));
+        assert!(ready.unavailable_reason("editor_edit").is_none() && ready.unavailable_reason("send_text").is_none());
+    }
+
+    /// #414: Stufe „Aus“ (und ein nie gewählte Stufe) sowie ein Modell ohne Werkzeug-Aufrufe sind die ausdrückliche Wahl
+    /// „nur Chat“: keine Werkzeuge in der Liste, kein `more_tools`, jeder Aufruf `forbidden`.
+    #[test]
+    fn level_off_and_tool_calling_off_get_no_tools_at_all() {
+        let off = policy(McpLevel::Off, &[], false).with_editor_switches(0xff).with_access_switches(0xff);
+        let unchosen = ToolPolicy::new(LlmModel { level: McpLevel::Control, level_chosen: false, ..LlmModel::named("m") }, None, false);
+        let mut no_calls = policy(McpLevel::Control, &[], false);
+        no_calls.tools_supported = Some(false);
+        for p in [&off, &unchosen, &no_calls] {
+            assert!(p.specs().is_empty() && p.listed_specs().is_empty() && p.tool_names().is_empty(), "{:?}", p.cfg.level);
+            for (t, a) in [("list_sessions", json!({})), ("send_text", json!({"session": 1, "text": "x"})), ("read_file", json!({"path": "a"})), ("more_tools", json!({})), ("update_todos", json!({"todos": []}))] {
+                let (st, code, msg) = refusal(p, t, a);
+                assert!(st == ToolStatus::Denied && code == "forbidden" && msg == NO_TOOLS_MESSAGE, "{t}: {msg}");
+            }
+            assert!(!p.ready("list_sessions"));
+        }
+    }
+
+    /// Review #414: Werkzeuge, deren Stufe oder Bereich an den Argumenten hängt, gelten als gesperrt nur, wenn keine Form
+    /// laufen kann (`format_file` mit `validate`, `get_usage` mit `session`); der Bereich „Allgemein“ zählt für die
+    /// Bereitschaft mit; „bereit“ und „Grund“ widersprechen sich nie.
+    #[test]
+    fn readiness_follows_argument_variants_and_the_general_area() {
+        use crate::editor_svc::settings::{DOCS_OPEN, FORMAT};
+        // format_file: validate läuft bei Lesen mit offenem Dokument; die Karte sagt, was sonst nicht geht, und lädt zum Aufruf ein
+        let read = all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(DOCS_OPEN);
+        assert!(read.ready("format_file") && read.unavailable_reason("format_file").is_none());
+        let lim = read.partial_limit("format_file").unwrap();
+        assert!(lim.contains("Only op validate") && lim.contains("needs the tool level Control"), "{lim}");
+        let card = super::super::more_tools::run(&read, &json!({"name": "format_file"})).unwrap();
+        assert!(card.get("not_usable_now").is_none() && card["limits"].as_str().is_some() && card["next"].as_str().unwrap().contains("Now call format_file"), "{card}");
+        // Steuern ohne Schalter: validate läuft, der Rest braucht den Schalter
+        let ctl = all_checked(policy(McpLevel::Control, &[], false)).with_editor_switches(DOCS_OPEN);
+        assert!(ctl.ready("format_file") && ctl.partial_limit("format_file").unwrap().contains("Agents may format"));
+        assert!(ctl.clone().with_editor_switches(DOCS_OPEN | FORMAT).partial_limit("format_file").is_none(), "alles erlaubt");
+        // ohne offenes Dokument läuft auch validate nicht – dann der Grund, keine Einladung
+        let no_doc = read.clone().with_editor_switches(0);
+        assert!(!no_doc.ready("format_file") && no_doc.unavailable_reason("format_file").unwrap().contains("No document is open"));
+        let card = super::super::more_tools::run(&no_doc, &json!({"name": "format_file"})).unwrap();
+        assert!(card["not_usable_now"].is_string() && card.get("limits").is_none() && !card["next"].as_str().unwrap().contains("Do not"), "{card}");
+        // get_usage: „Allgemein“ gesperrt – ohne session abgelehnt, mit session (Bereich der Sitzung) erlaubt, also bereit
+        let gen_locked = policy(McpLevel::Read, &[], false).with_general_cap(McpLevel::Off);
+        assert!(gen_locked.ready("get_usage") && gen_locked.unavailable_reason("get_usage").is_none());
+        assert!(gen_locked.check(&call("get_usage", json!({}))).unwrap_err().1.contains(crate::access::LOCKED_CODE));
+        assert_eq!(gen_locked.check(&call("get_usage", json!({"session": 1}))), Ok(false));
+        // Werkzeuge nur im Bereich „Allgemein“ (Editor, Themes): gesperrt bzw. nur lesbar zählt für die Bereitschaft (Review #414)
+        for t in ["theme_list", "editor_read", "editor_list"] {
+            assert!(!gen_locked.ready(t), "{t}");
+            assert!(gen_locked.unavailable_reason(t).unwrap().contains("area General"), "{t}");
+            assert!(gen_locked.check(&call(t, json!({}))).unwrap_err().1.contains(crate::access::LOCKED_CODE), "{t}");
+        }
+        let gen_ro = policy(McpLevel::Control, &[], false).with_editor_switches(DOCS_OPEN | 7).with_general_cap(McpLevel::Read);
+        assert!(gen_ro.ready("editor_read") && !gen_ro.ready("editor_edit") && gen_ro.ready("send_text"));
+        assert!(gen_ro.unavailable_reason("editor_edit").unwrap().contains("only allows reading"));
+        // Kurzfassung: kein gesperrtes Werkzeug direkt gelistet; Prompt: der Satz zu Werkzeugen, die nicht laufen
+        let shown: Vec<String> = gen_locked.listed_specs().into_iter().map(|s| s.name).collect();
+        assert!(shown.iter().all(|n| n == super::super::more_tools::NAME || gen_locked.ready(n)), "{shown:?}");
+        assert!(crate::chat::master_prompt::render(&gen_locked, "m").contains("Some tools cannot run right now"));
+        // Bereit ⇔ kein Grund, in jeder Lage
+        let locked = all_checked(policy(McpLevel::Control, &[], true)).with_project_cap(McpLevel::Off).with_editor_switches(0).with_access_switches(0);
+        for p in [&read, &ctl, &no_doc, &gen_locked, &gen_ro, &locked, &policy(McpLevel::Read, &[], true)] {
+            for n in p.tool_names() {
+                assert_eq!(p.ready(&n), p.unavailable_reason(&n).is_none(), "{n}");
+            }
+        }
+    }
+
+    /// Review #414: Ein Werkzeug des anderen To-do-Modus liefert `wrong_mode`, auch wenn es zusätzlich nicht angehakt ist.
+    #[test]
+    fn a_tool_of_the_other_mode_gives_wrong_mode_even_when_unchecked() {
+        let simple = policy(McpLevel::Control, &["create_ticket"], false);
+        let (st, code, _) = refusal(&simple, "create_ticket", json!({"project": "PAN", "summary": "x"}));
+        assert_eq!((st, code.as_str()), (ToolStatus::Denied, "wrong_mode"));
+        let expert = policy(McpLevel::Control, &["add_todo"], true);
+        assert_eq!(refusal(&expert, "add_todo", json!({"text": "x"})).1, "wrong_mode");
+        // im eigenen Modus abgewählt: weiter UNCHECKED_MESSAGE
+        let (_, code, msg) = refusal(&policy(McpLevel::Control, &["create_ticket"], true), "create_ticket", json!({"project": "PAN", "summary": "x"}));
+        assert!(code == "forbidden" && msg == UNCHECKED_MESSAGE, "{msg}");
     }
 }

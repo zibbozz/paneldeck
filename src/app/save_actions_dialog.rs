@@ -241,6 +241,8 @@ pub(super) struct DialogCx<'a> {
     pub cwd_target: super::folder_picker::Target,
     /// Zuletzt benutzte WSL-Ordner (Vorschläge des Ordnerfelds).
     pub wsl_recent: &'a std::collections::BTreeMap<String, Vec<String>>,
+    /// Der Hauptschalter *Aktionen beim Speichern ausführen* ist aus (ab 3.4.0 der Standard): Hinweis mit *Einschalten*.
+    pub master_off: bool,
 }
 
 /// Knöpfe des Regel-Dialogs.
@@ -251,12 +253,41 @@ pub(super) struct DialogOut {
     pub test: bool,
     pub run_now: bool,
     pub delete: bool,
+    /// *Einschalten* im Hinweis „Hauptschalter aus“ geklickt.
+    pub turn_on: bool,
+}
+
+/// Hinweis, wenn der Hauptschalter aus ist, es aber Regeln gibt (ab 3.4.0 standardmäßig aus): sonst täte z. B. eine über
+/// *Format → Beim Speichern formatieren …* angelegte Regel still nichts. Eingeschaltet wird nie von selbst, nur mit dem
+/// Knopf. `true` = *Einschalten* geklickt.
+pub(super) fn master_off_hint(ui: &mut Ui, lang: Lang) -> bool {
+    let mut on = false;
+    egui::Frame::new().fill(style::ui().warning.gamma_multiply(0.15)).inner_margin(egui::Margin::same(6)).corner_radius(egui::CornerRadius::same(style::RADIUS)).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                style::ui().warning,
+                lang.t(
+                    "Aktionen beim Speichern sind ausgeschaltet – Regeln laufen erst, wenn der Hauptschalter „Aktionen beim Speichern ausführen“ an ist.",
+                    "Actions on save are switched off – rules only run once the main switch “Run actions on save” is on.",
+                ),
+            );
+            let b = ui.button(lang.t("Einschalten", "Turn on"));
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(Id::new("sa_test_turn_on_btn"), b.rect));
+            on = b.clicked();
+        });
+    });
+    on
 }
 
 /// Inhalt des Regel-Dialogs.
 pub(super) fn rule_editor_body(ui: &mut Ui, ed: &mut RuleEditor, cx: &DialogCx) -> DialogOut {
     let lang = cx.lang;
     let mut out = DialogOut::default();
+    if cx.master_off {
+        out.turn_on = master_off_hint(ui, lang);
+        ui.add_space(S1);
+    }
     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new("sa_rule_grid").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
             ui.label(lang.t("Name", "Name"));
@@ -705,6 +736,10 @@ impl App {
             ui.label(lang.t("Parallel (Alle speichern):", "In parallel (Save all):"));
             changed |= ui.add(egui::DragValue::new(&mut self.save_actions.cfg.parallel).range(sa::PARALLEL_MIN..=sa::PARALLEL_MAX)).changed();
         });
+        if !self.save_actions.cfg.enabled && !self.save_actions.cfg.rules.is_empty() && master_off_hint(ui, lang) {
+            self.save_actions.cfg.enabled = true;
+            changed = true;
+        }
         if self.save_actions.paused {
             ui.horizontal(|ui| {
                 ui.colored_label(style::ui().warning, lang.t("⏸ Pausiert bis zum Neustart", "⏸ Paused until restart"));
@@ -902,10 +937,15 @@ impl App {
         let cmd = target.as_ref().is_some_and(|t| t.flavor == procs::Flavor::Cmd);
         let cwd_target = super::folder_picker::Target::for_shell(procs::resolve_shell(&ed.rule.shell, &self.shells), false);
         let wsl_recent = self.settings.wsl_recent.clone();
-        let cx = DialogCx { lang, shells: &shells, sessions: &sessions, processes: &processes, groups: &groups, can_run: active_file.is_some() && !ed.is_new, quote, cmd, cwd_target, wsl_recent: &wsl_recent };
+        let cx = DialogCx { lang, shells: &shells, sessions: &sessions, processes: &processes, groups: &groups, can_run: active_file.is_some() && !ed.is_new, quote, cmd, cwd_target, wsl_recent: &wsl_recent, master_off: !self.save_actions.cfg.enabled };
         let mut out = DialogOut::default();
         win.show(ctx, |ui| out = rule_editor_body(ui, &mut ed, &cx));
-        let DialogOut { save, cancel, test, run_now, delete } = out;
+        let DialogOut { save, cancel, test, run_now, delete, turn_on } = out;
+        // Nur auf ausdrücklichen Klick (nie von selbst).
+        if turn_on {
+            self.save_actions.cfg.enabled = true;
+            self.sa_save();
+        }
         if cancel || esc {
             return;
         }
@@ -1254,12 +1294,13 @@ mod tests {
             let processes = vec![(2u64, "web".to_string())];
             let groups = vec!["Backend".to_string()];
             let recent = std::collections::BTreeMap::new();
-            let cx = DialogCx { lang, shells: &shells, sessions: &sessions, processes: &processes, groups: &groups, can_run: true, quote: crate::quote::Kind::Pwsh, cmd: false, cwd_target: crate::app::folder_picker::Target::Windows, wsl_recent: &recent };
+            let cx = DialogCx { lang, shells: &shells, sessions: &sessions, processes: &processes, groups: &groups, can_run: true, quote: crate::quote::Kind::Pwsh, cmd: false, cwd_target: crate::app::folder_picker::Target::Windows, wsl_recent: &recent, master_off: false };
             let ctx = egui::Context::default();
             let mut t = 0.0;
             for _ in 0..3 {
                 assert_eq!(frame(&ctx, &mut ed, &cx, vec![], &mut t), DialogOut::default());
             }
+            assert!(ctx.data(|d| d.get_temp::<Rect>(Id::new("sa_test_turn_on_btn"))).is_none(), "Hauptschalter an: kein Hinweis");
             let btn: Rect = ctx.data(|d| d.get_temp(Id::new("sa_test_save_btn"))).expect("Speichern gezeichnet");
             let p = btn.center();
             frame(&ctx, &mut ed, &cx, vec![egui::Event::PointerMoved(p)], &mut t);
@@ -1269,6 +1310,33 @@ mod tests {
             assert!(!out.cancel && !out.delete);
         }
     }
+    /// Ab 3.4.0 ist der Hauptschalter standardmäßig aus: der Regel-Dialog zeigt dann einen Hinweis mit *Einschalten*
+    /// (zweisprachig); eingeschaltet wird nur per Klick.
+    #[test]
+    fn rule_dialog_warns_when_the_main_switch_is_off_and_turns_it_on_only_by_click() {
+        let base = if cfg!(windows) { r"C:\work" } else { "/work" };
+        let r = Rule::format_for(1, &std::path::Path::new(base).join("data.json"));
+        for lang in [Lang::De, Lang::En] {
+            let mut ed = RuleEditor::of(&r, true);
+            let (shells, sessions, processes, groups) = (vec![], vec![], vec![], vec![]);
+            let recent = std::collections::BTreeMap::new();
+            let cx = DialogCx { lang, shells: &shells, sessions: &sessions, processes: &processes, groups: &groups, can_run: false, quote: crate::quote::Kind::Pwsh, cmd: false, cwd_target: crate::app::folder_picker::Target::Windows, wsl_recent: &recent, master_off: true };
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            for _ in 0..3 {
+                assert_eq!(frame(&ctx, &mut ed, &cx, vec![], &mut t), DialogOut::default(), "nichts von selbst");
+            }
+            let btn: Rect = ctx.data(|d| d.get_temp(Id::new("sa_test_turn_on_btn"))).expect("Hinweis mit Knopf gezeichnet");
+            let p = btn.center();
+            frame(&ctx, &mut ed, &cx, vec![egui::Event::PointerMoved(p)], &mut t);
+            frame(&ctx, &mut ed, &cx, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], &mut t);
+            let out = frame(&ctx, &mut ed, &cx, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], &mut t);
+            assert!(out.turn_on && !out.save, "{lang:?}: Klick auf Einschalten");
+        }
+        // Der Standard ohne save-actions.json ist aus.
+        assert!(!sa::Config::default().enabled);
+    }
+
     #[test]
     fn editor_checks_input_and_encrypts_values() {
         let lang = Lang::En;

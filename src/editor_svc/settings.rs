@@ -2,7 +2,8 @@
 //! ändern). Fehlt das Feld (ältere Dateien), gelten die Standards; ein falscher Typ eines einzelnen Werts ergibt nur für
 //! diesen Wert den Standard, unbekannte Werte werden ignoriert. Die drei Agenten-Schalter sind immer aus, wenn sie nicht
 //! ausdrücklich `true` sind. Ab 3.1.0 (#312, Syntax-Modus): `default_mode`, `language_modes`, `language_map`.
-//! Ab 3.2.0 (#381): `menu_bar` (Menüleiste je Teilung, Standard an – aus nur bei ausdrücklichem `false`),
+//! Ab 3.2.0 (#381): `menu_bar` (Menüleiste je Teilung; ab 3.4.0 Standard aus – an nur bei ausdrücklichem `true`;
+//! wer sie schon hat, behält seinen gespeicherten Wert, weil `settings.json` das ganze Objekt `editor` speichert),
 //! und der Agenten-Schalter `agent_format` (Standard aus). Formatiert wird nie von allein: nur auf Knopfdruck oder über
 //! eine Regel mit der Aktion *Formatieren* (Aktionen beim Speichern, #383); es gibt keine eigene Einstellung dafür.
 //! Ab 3.2.0 (#385, Vergleich und Änderungsmarken): `change_markers`, `marker_base`, `diff_context`,
@@ -107,7 +108,7 @@ pub struct EditorSettings {
     /// Eigene Zuordnungen (Muster → Sprach-Id), vor der eingebauten Erkennung: Dateiname (`Jenkinsfile`) oder Endung
     /// (`*.tpl`, `.tpl`).
     pub language_map: BTreeMap<String, String>,
-    /// Menüleiste (*Datei · Bearbeiten · Ansicht · Format*) über jeder Teilung (#381). Standard an.
+    /// Menüleiste (*Datei · Bearbeiten · Ansicht · Format*) über jeder Teilung (#381). Standard aus (ab 3.4.0; vorher an).
     pub menu_bar: bool,
     /// Agenten dürfen offene JSON/XML-Dokumente formatieren (MCP `format_file` außer `validate`; ungespeichert, als
     /// „vom Agenten“ markiert, rückgängig zu machen). Standard aus.
@@ -149,7 +150,7 @@ impl Default for EditorSettings {
             default_mode: Mode::Text,
             language_modes: BTreeMap::new(),
             language_map: BTreeMap::new(),
-            menu_bar: true,
+            menu_bar: false,
             agent_format: false,
             change_markers: false,
             marker_base: MarkerBase::Git,
@@ -230,8 +231,8 @@ impl EditorSettings {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((clean_pattern(k)?, clean_id(v.as_str()?)?))).take(MAX_LANGUAGE_ENTRIES).collect())
                 .unwrap_or_default(),
-            // Standard an: aus nur bei ausdrücklichem `false`.
-            menu_bar: o.get("menu_bar").and_then(Value::as_bool) != Some(false),
+            // Standard aus (ab 3.4.0): an nur bei ausdrücklichem `true`, wie die anderen Schalter.
+            menu_bar: flag("menu_bar"),
             agent_format: flag("agent_format"),
             change_markers: flag("change_markers"),
             marker_base: o.get("marker_base").and_then(Value::as_str).and_then(MarkerBase::from_id).unwrap_or_default(),
@@ -323,7 +324,7 @@ mod tests {
         assert_eq!(d.large_file_mb, 20);
         assert!(!d.autosave && !d.search_include_ignored);
         assert!(!d.agent_open && !d.agent_edit && !d.agent_save && !d.agent_format, "Agenten-Schalter sind standardmäßig aus");
-        assert!(d.menu_bar, "Menüleiste standardmäßig an (#381)");
+        assert!(!d.menu_bar, "Menüleiste standardmäßig aus (ab 3.4.0)");
         assert_eq!(d.large_file_bytes(), 20 * 1024 * 1024);
         for r in [AgentRight::Open, AgentRight::Edit, AgentRight::Save, AgentRight::Format] {
             assert!(!d.allows(r));
@@ -403,9 +404,11 @@ mod tests {
 
     #[test]
     fn format_settings_of_3_2_0_round_trip_and_old_files_load() {
-        // Datei von 3.1.0 ohne die neuen Felder: Menüleiste an, alles andere aus.
+        // Datei von 3.1.0 ohne die neuen Felder: alles aus (die Menüleiste ab 3.4.0 auch).
         let old = EditorSettings::from_value(&json!({"font": "", "agent_edit": true}));
-        assert!(old.menu_bar && !old.agent_format);
+        assert!(!old.menu_bar && !old.agent_format);
+        // Gespeichert mit 3.2.0–3.3.x (Menüleiste an): bleibt an.
+        assert!(EditorSettings::from_value(&json!({"menu_bar": true})).menu_bar);
         assert_eq!(switch_bits(&old) & FORMAT, 0);
         let s = EditorSettings::from_value(&json!({"menu_bar": false, "format_on_save_json": true, "format_on_save_xml": "yes", "agent_format": true}));
         // Die Schlüssel `format_on_save_*` gab es nur in Vorabständen von 3.2.0: sie werden ignoriert.
@@ -413,8 +416,8 @@ mod tests {
         assert!(!serde_json::to_value(&s).unwrap().as_object().unwrap().keys().any(|k| k.starts_with("format_on_save")));
         assert!(s.allows(AgentRight::Format) && !s.allows(AgentRight::Edit));
         assert_eq!(switch_bits(&s), FORMAT);
-        // Falscher Typ: Menüleiste bleibt an (Standard).
-        assert!(EditorSettings::from_value(&json!({"menu_bar": 0})).menu_bar);
+        // Falscher Typ: Standard (aus).
+        assert!(!EditorSettings::from_value(&json!({"menu_bar": 0})).menu_bar);
         let back = EditorSettings::from_value(&serde_json::to_value(&s).unwrap());
         assert_eq!(back, s);
     }

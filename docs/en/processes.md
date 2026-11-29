@@ -84,6 +84,8 @@ If the shell ends but programs it started keep running (e.g. a server started in
 Paneldeck looks for addresses in the output (e.g. `http://localhost:4200/`). Only **local** addresses are offered – `localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]` and this computer's own network address – and they open **only when you click** them (↗ in the list, or the address buttons in the output's header). `0.0.0.0` opens as `localhost`.
 
 ## Agents (MCP)
+Since 3.4.0 the list also shows the llama.cpp servers Paneldeck starts itself for chats (`llama.cpp: <model>`, see [Chats with local models](chat.md#llamacpp-started-by-paneldeck-since-340)): status, output, stop, restart and *Start with CPU*; they are not stored in `processes.json` and end with Paneldeck.
+
 Agents can read the process list from level *Read* (`list_processes`, `read_process_output`; output and commands are marked as untrusted) and start, stop and restart entries or groups from level *Control* (`start_process`, `stop_process`, `restart_process`). Only you can add, change or delete entries. See [Agent interface](agent-interface.md#process-list).
 
 A program in the process list that calls Paneldeck's agent interface itself does not count as any session.

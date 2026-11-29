@@ -21,7 +21,9 @@ mod hook;
 #[cfg(test)]
 mod tests;
 
-pub(super) use marks::{spot_rect, spot_since, Spot, TutMark};
+pub(super) use marks::{spot_rect, spot_since, wants, Spot, TutMark};
+#[cfg(test)]
+pub(super) use marks::begin_frame;
 
 use super::*;
 use steps::{Need, Prep, Probe, Step, Txt};

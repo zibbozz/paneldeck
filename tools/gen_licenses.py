@@ -85,7 +85,18 @@ def bundled():
         sys.exit("tools/fetch-conpty.ps1: $Version nicht gefunden")
     # Lizenz und Hinweise Dritter (NOTICE.md von microsoft/terminal: in OpenConsole einkompilierter Fremdcode)
     texts = [(EXTRA / f).read_text(encoding="utf-8").strip() for f in ("conpty-MIT.txt", "conpty-NOTICE.md")]
-    return [("Microsoft.Windows.Console.ConPTY (conpty.dll, OpenConsole.exe)", m.group(1), "MIT", "\n\n\n".join(texts))]
+    out = [("Microsoft.Windows.Console.ConPTY (conpty.dll, OpenConsole.exe)", m.group(1), "MIT", "\n\n\n".join(texts))]
+    # Optionale Komponente llama.cpp (#404, Voll-Installer und ZIP mit llama.cpp): alles, was in den Archiven steckt
+    # (tools/llamacpp.json, Texte in tools/license-extra/llamacpp/). Fehlt ein Text, bricht das Skript ab.
+    conf = json.loads((ROOT / "tools" / "llamacpp.json").read_text(encoding="utf-8"))
+    for x in conf["licenses"]:
+        files = [EXTRA / "llamacpp" / f for f in x["files"]]
+        missing = [str(f) for f in files if not f.is_file()]
+        if missing:
+            sys.exit(f"Lizenztext fehlt: {', '.join(missing)}")
+        name = f"{x['name']} (Komponente llama.cpp {conf['build']})"
+        out.append((name, x["version"], x["license"], "\n\n\n".join(f.read_text(encoding="utf-8").strip() for f in files)))
+    return out
 
 
 def render():
@@ -107,7 +118,7 @@ def render():
         out.append(f"  {name} {ver} - {lic}")
     if missing:
         out += ["", "Pakete ohne eigene Lizenzdatei im Quellpaket (Lizenz laut Cargo.toml oben):"] + [f"  {m}" for m in missing]
-    out += ["", "Mitgelieferte Programmdateien (neben paneldeck.exe, unverändert):", ""]
+    out += ["", "Mitgelieferte Programmdateien (neben paneldeck.exe, unverändert; llama.cpp nur mit der optionalen Komponente):", ""]
     extra = bundled()
     for name, ver, lic, _ in extra:
         out.append(f"  {name} {ver} - {lic}")

@@ -1271,7 +1271,7 @@ mod tests {
         let mut b = Rule::new(2, Scope::Folder, base);
         b.actions = vec![Action::new(ActionKind::Builtin(Builtin::TrimWhitespace))];
         b.on_agent_save = true;
-        let cfg = Config { rules: vec![a, b], ..Default::default() };
+        let cfg = Config { enabled: true, rules: vec![a, b], ..Default::default() };
         let plan = matching::plan(&cfg, &Path::new(base).join("x.txt"), SaveOrigin::Agent, Switches::default());
         let v = report_json(&plan, &[], &cfg);
         assert_eq!(v["triggered"][0]["id"], 2);

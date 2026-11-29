@@ -63,7 +63,7 @@ pub(crate) struct EditorPrefs {
     pub autosave: Option<std::time::Duration>,
     /// Syntax-Modus (#312): Standard-Modus, Modus je Sprache, eigene Zuordnungen.
     pub syntax: SyntaxPrefs,
-    /// Menüleiste je Teilung (#381, Standard an).
+    /// Menüleiste je Teilung (#381; ab 3.4.0 Standard aus).
     pub menu_bar: bool,
     /// Tastenkürzel für die Menüs (Kennung → Kürzel wie in `keys::DEFAULTS`, z. B. `ed_format` → `Alt+Shift+F`).
     pub keys: BTreeMap<String, String>,
@@ -119,7 +119,7 @@ impl Default for EditorPrefs {
             large_file_bytes: crate::editor::DEFAULT_LARGE_FILE_THRESHOLD,
             autosave: None,
             syntax: SyntaxPrefs::default(),
-            menu_bar: true,
+            menu_bar: false,
             keys,
             markers: false,
             marker_base: Default::default(),
