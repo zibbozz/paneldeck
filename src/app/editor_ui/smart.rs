@@ -909,8 +909,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(ed.smart.servers.running(), 0, "ohne Vertrauen kein Server");
-        ed.smart_trust(&proj, &data).unwrap();
-        assert!(Trust::load(&data).trusted(&file), "in trust.json gemerkt");
+        // Vertraut wird – wie beim Klick in der App – der angezeigte, aufgelöste Ordner.
+        ed.smart_trust(&root, &data).unwrap();
+        assert!(Trust::load(&data).trusted(&root.join("main.rs")), "in trust.json gemerkt");
         let t0 = Instant::now();
         loop {
             ed.smart_tick(&prefs, &settings, &data);
@@ -956,7 +957,7 @@ mod tests {
         ed.set_doc_mode(id, Some(Mode::Syntax));
         ed.smart_tick(&prefs, &settings, &data);
         assert!(!ed.smart.shown.contains_key(&id));
-        ed.smart_revoke(&proj, &data).unwrap();
+        ed.smart_revoke(&root, &data).unwrap();
         assert_eq!(ed.smart.servers.running(), 0, "Entziehen beendet die Server");
         let _ = std::fs::remove_dir_all(&dir);
     }
