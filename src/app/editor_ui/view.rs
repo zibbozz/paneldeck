@@ -2501,7 +2501,15 @@ fn mode_picker(ui: &mut Ui, ed: &mut EditorUi, id: u64, syn: &super::doc::Syntax
     egui::Popup::menu(&b).show(|ui| {
         ui.set_min_width(240.0);
         ui.label(RichText::new(lang.t("Diese Datei", "This file")).small().color(style::dim(ui)));
+        // Ohne Sprachpaket und ohne Server ist Smart ausgegraut, mit dem Ordner des Pakets als Hinweis (#368).
+        let blocked = syn.lang.as_deref().and_then(|l| ed.smart.smart_unavailable(l, lang));
         for m in Mode::ALL {
+            if m == Mode::Smart
+                && let Some(why) = &blocked
+            {
+                ui.add_enabled(false, egui::Button::new(name(m)).frame(false)).on_disabled_hover_text(why.as_str());
+                continue;
+            }
             if ui.selectable_label(syn.mode_chosen && syn.mode == m, name(m)).clicked() {
                 cmds.push(Cmd::SetDocMode(id, Some(m)));
                 ui.close();

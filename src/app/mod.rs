@@ -50,6 +50,7 @@ mod env_ui;
 use env_ui::env_locked_text;
 // Editor-Reiter (#54): Einstellungen, MCP-Werkzeuge, Plattenänderungen, --edit, Explorer-Eintrag, Suche in Dateien.
 mod editor_services;
+mod langpack_ui;
 mod editor_search_ui;
 pub(crate) mod folder_picker;
 mod fresh_start;

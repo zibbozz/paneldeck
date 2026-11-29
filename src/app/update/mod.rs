@@ -12,6 +12,9 @@
 
 pub(super) mod http;
 pub mod install;
+/// Sprachpaket im Selbst-Update (#368).
+#[allow(dead_code)]
+pub(crate) mod pack;
 pub(super) mod release;
 pub(crate) mod sha256;
 mod ui;

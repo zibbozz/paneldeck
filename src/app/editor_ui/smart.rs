@@ -25,6 +25,8 @@ pub(super) const AUTO_PAUSE: Duration = Duration::from_millis(100);
 pub(super) const POPUP_ROWS: usize = 12;
 /// So lange gilt die Suche nach dem Server einer Sprache (danach neu, z. B. nach einer Installation).
 const RESOLVE_TTL: Duration = Duration::from_secs(30);
+/// So lange gilt das geladene Sprachpaket (#368; danach neu gelesen, z. B. nach dem Auspacken).
+const PACK_TTL: Duration = Duration::from_secs(30);
 
 /// Warum ein Dokument (nicht) im Smart-Modus läuft – für Statusleiste und Hinweisleiste.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +125,19 @@ pub(crate) struct SmartUi {
     /// Ersatz für die Server-Suche (Tests).
     #[cfg(test)]
     pub test_resolve: Option<servers::Launch>,
+    /// Sprachpaket (#368), im Hintergrund geladen.
+    pack: HashMap<u8, Job<std::sync::Arc<lsp::langpack::Pack>>>,
+    /// Ordner des Sprachpakets (für Hinweise) und ob es da ist (`None` = noch nicht geladen).
+    pub pack_present: Option<(PathBuf, bool)>,
+    /// Sprachen mit eigenem Server-Pfad (für „Smart ausgegraut“).
+    pub own_langs: HashSet<String>,
+    /// Eigene Werkzeug-Definitionen und installierte Compiler (#368), im Hintergrund gelesen.
+    tooldefs: HashMap<u8, Job<std::sync::Arc<(Vec<lsp::langtools::OwnTool>, Vec<String>, std::collections::BTreeMap<String, PathBuf>)>>>,
+    /// Zusätzlicher Adapter-Server (`paneldeck-ls tools`) je Dokument, wenn eingeschaltete Formatierer/Linter die
+    /// Sprache abdecken und der Hauptserver nicht schon paneldeck-ls ist.
+    extra: HashMap<u64, DocLsp>,
+    /// Start von `paneldeck-ls tools` je Projektwurzel (im Hintergrund gesucht).
+    tools_found: HashMap<PathBuf, Job<Option<servers::Launch>>>,
 }
 
 /// Projektwurzel einer Datei: Ordner (Vertrauen, Schlüssel) und unter WSL zusätzlich (Distribution, Linux-Pfad).
@@ -191,6 +206,63 @@ impl SmartUi {
         self.trust.get_or_insert_with(|| Trust::load(data))
     }
 
+    /// Sprachpaket (im Hintergrund geladen, gilt [`PACK_TTL`]); `None`, solange es lädt.
+    pub fn pack_now(&mut self, now: Instant) -> Option<std::sync::Arc<lsp::langpack::Pack>> {
+        let p = job(&mut self.pack, &0, now, Some(PACK_TTL), || std::sync::Arc::new(lsp::langpack::Pack::load(&lsp::langpack::default_dir())))?;
+        self.pack_present = Some((p.dir.clone(), p.present));
+        Some(p)
+    }
+
+    /// Sprachpaket beim nächsten Bild neu lesen (Einstellungen: *Paket neu lesen*).
+    pub fn reload_pack(&mut self) {
+        self.pack.clear();
+        self.found.clear();
+        self.tooldefs.clear();
+        self.tools_found.clear();
+    }
+
+    /// Gefundene installierte Compiler (ISCC, makensis, Au3Check, Tidy) – für die Einstellungen.
+    pub fn system_tools_found(&self) -> std::collections::BTreeMap<String, PathBuf> {
+        match self.tooldefs.get(&0) {
+            Some(Job::Done(_, v)) => v.2.clone(),
+            _ => Default::default(),
+        }
+    }
+
+    /// Fehler der eigenen Werkzeug-Definitionen (für die Einstellungen).
+    pub fn tooldef_errors(&self) -> Vec<String> {
+        match self.tooldefs.get(&0) {
+            Some(Job::Done(_, v)) => v.1.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Server zum Formatieren eines Dokuments (#368): der Adapter, wenn ein eingeschalteter Formatierer die Sprache
+    /// abdeckt, sonst der Hauptserver. Für das Formatieren über LSP (#397) gedacht.
+    #[allow(dead_code)]
+    pub fn format_server(&self, doc: u64) -> Option<(lsp::Key, String)> {
+        self.extra.get(&doc).or_else(|| self.docs.get(&doc)).map(|d| (d.key.clone(), d.uri.clone()))
+    }
+
+    /// Smart für eine Sprache nicht wählbar (#368: ohne Sprachpaket, ohne eigenen Pfad und ohne Server im PATH):
+    /// Hinweis mit dem genauen Ordner des Pakets.
+    pub fn smart_unavailable(&self, lang: &str, ui: crate::state::Lang) -> Option<String> {
+        let (dir, present) = self.pack_present.clone()?;
+        if present || self.own_langs.contains(lang) || !servers::known(lang).is_empty() {
+            return None;
+        }
+        Some(format!("{} {}", ui.t("Ohne Sprachpaket gibt es für diese Sprache keinen Server. Das Paket gehört in den Ordner", "Without the language pack there is no server for this language. The pack belongs in the folder"), dir.display()))
+    }
+
+    /// Text für „kein Server“: mit dem Ordner des Pakets, falls es fehlt.
+    pub fn no_server_hint(&self, ui: crate::state::Lang) -> String {
+        let base = ui.t("Für diese Sprache gibt es keinen Sprachserver (Sprachpaket, eigener Pfad, PATH – Einstellungen → Editor → Smart-Modus).", "There is no language server for this language (language pack, own path, PATH – Settings → Editor → Smart mode).");
+        match &self.pack_present {
+            Some((dir, false)) => format!("{base} {} {}", ui.t("Das Sprachpaket fehlt; es gehört in den Ordner", "The language pack is missing; it belongs in the folder"), dir.display()),
+            _ => base.to_string(),
+        }
+    }
+
     pub fn state_of(&self, doc: u64) -> State {
         self.state.get(&doc).cloned().unwrap_or(State::Off)
     }
@@ -229,6 +301,25 @@ impl EditorUi {
     pub(crate) fn smart_tick(&mut self, prefs: &EditorPrefs, settings: &lsp::SmartSettings, data: &Path) -> bool {
         let now = Instant::now();
         let mut busy = self.smart.servers.tick();
+        // Sprachpaket (#368) und Optionen für paneldeck-ls (Sprache, Stilprüfungen, Werkzeuge des Adapters)
+        let pack = self.smart.pack_now(now);
+        self.smart.own_langs = settings.own_paths.keys().cloned().collect();
+        let data2 = data.to_path_buf();
+        let defs = job(&mut self.smart.tooldefs, &0, now, Some(PACK_TTL), move || {
+            let (own, errs) = lsp::langtools::load_own(&data2);
+            let sys = lsp::langtools::SYSTEM_TOOLS.iter().filter_map(|(n, _, _, _)| lsp::langtools::find_system_tool(n, &std::collections::BTreeMap::new()).map(|p| (n.to_string(), p))).collect();
+            std::sync::Arc::new((own, errs, sys))
+        });
+        if let Some(d) = &defs {
+            let mut sys = d.2.clone();
+            for (k, v) in &settings.langpack.tool_paths {
+                if lsp::langtools::SYSTEM_TOOLS.iter().any(|(n, _, _, _)| n == k) {
+                    sys.insert(k.clone(), v.clone());
+                }
+            }
+            lsp::langpack::set_ls_options(lsp::langpack::ls_init(settings, pack.as_deref(), crate::state::lang().t("de", "en"), &d.0, &sys));
+        }
+        let adapter_langs = lsp::langtools::adapter_languages();
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
         let ids: Vec<u64> = self.docs.keys().copied().collect();
         let mut alive: HashSet<u64> = HashSet::new();
@@ -273,10 +364,19 @@ impl EditorUi {
             let test_launch = self.smart.test_resolve.clone();
             let (own, own_args) = (settings.own_paths.get(&lang).cloned(), settings.own_args.get(&lang).cloned().unwrap_or_default());
             let (l3, r3, info3) = (lang.clone(), root.clone(), root_info.clone());
+            let Some(pack3) = pack.clone() else {
+                self.smart.state.insert(id, State::Resolving);
+                busy = true;
+                continue;
+            };
+            let tool_paths = settings.langpack.tool_paths.clone();
+            let data3 = data.to_path_buf();
             let Some(found) = job(&mut self.smart.found, &fk, now, ttl, move || {
+                // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt (#368)
+                lsp::langtools::scan_root(&data3, &r3);
                 #[cfg(test)]
                 {
-                    let _ = (&own, &own_args, &r3, &info3, &disabled, &l3);
+                    let _ = (&own, &own_args, &r3, &info3, &disabled, &l3, &pack3, &tool_paths);
                     test_launch.map(|l| ("test".to_string(), l))
                 }
                 #[cfg(not(test))]
@@ -284,7 +384,8 @@ impl EditorUi {
                     Some((distro, linux)) => wsl_server(distro, linux, &l3, &disabled),
                     None => {
                         let env = servers::Env::system(Some(&r3));
-                        servers::resolve(&l3, own.as_deref(), &own_args, &disabled, &env)
+                        // Reihenfolge (#368): eigener Pfad > Projekt (#397, hier noch keiner) > Sprachpaket > PATH
+                        servers::resolve_full(&l3, own.as_deref(), &own_args, &disabled, None, Some((&pack3, &tool_paths)), &env).map(|(id, l, _)| (id, l))
                     }
                 }
             }) else {
@@ -314,6 +415,53 @@ impl EditorUi {
             };
             self.smart.state.insert(id, State::Running(key.clone()));
             alive.insert(id);
+            // Adapter-Server für eingeschaltete Formatierer/Linter (nicht in WSL, nicht doppelt bei paneldeck-ls)
+            if adapter_langs.contains(&lang) && key.0 != servers::PANELDECK_LS && root_info.wsl.is_none() {
+                let (pack4, tp4, r4) = (pack.clone(), settings.langpack.tool_paths.clone(), root.clone());
+                #[cfg(test)]
+                let test4 = self.smart.test_resolve.clone();
+                if let Some(Some(tl)) = job(&mut self.smart.tools_found, &root, now, Some(RESOLVE_TTL), move || {
+                    #[cfg(test)]
+                    {
+                        let _ = (&pack4, &tp4, &r4);
+                        test4
+                    }
+                    #[cfg(not(test))]
+                    {
+                        let env = servers::Env::system(Some(&r4));
+                        servers::tools_server(pack4.as_deref().map(|p| (p, &tp4)), &env)
+                    }
+                }) && let lsp::Ensure::Running(tk) = self.smart.servers.ensure(&format!("tools:{lang}"), &root, settings, &|_| Some((servers::PANELDECK_LS_TOOLS.to_string(), tl.clone())))
+                    && let Some(e) = self.docs.get(&id)
+                    && let Some(doc) = e.doc.as_ref()
+                {
+                    let rev = doc.revision();
+                    let uri = proto::path_to_uri(&uri_path);
+                    let cur = self.smart.extra.get(&id).map(|x| (x.key.clone(), x.sent_rev));
+                    if let Some(c) = self.smart.servers.client(&tk) {
+                        match cur {
+                            Some((k, r)) if k == tk => {
+                                if r != rev {
+                                    c.change(&uri, &doc.text());
+                                    if let Some(x) = self.smart.extra.get_mut(&id) {
+                                        x.sent_rev = rev;
+                                        x.edited_at = now;
+                                    }
+                                }
+                            }
+                            _ => {
+                                c.open(&uri, &lang, &doc.text());
+                                let encoding = c.caps.encoding;
+                                self.smart.extra.insert(id, DocLsp { key: tk.clone(), uri, sent_rev: rev, edited_at: now - settings.typing_pause(), encoding });
+                            }
+                        }
+                    }
+                }
+            } else if let Some(old) = self.smart.extra.remove(&id)
+                && let Some(c) = self.smart.servers.client(&old.key)
+            {
+                c.close(&old.uri);
+            }
             let Some(e) = self.docs.get(&id) else { continue };
             let Some(doc) = e.doc.as_ref() else { continue };
             let rev = doc.revision();
@@ -344,6 +492,14 @@ impl EditorUi {
         // Server ohne offenes Dokument enden nach der Leerlaufzeit.
         self.smart.servers.end_idle(settings.idle());
         // Dokumente, die nicht mehr im Smart-Modus laufen (geschlossen, anderer Modus): beim Server schließen.
+        let gone_extra: Vec<u64> = self.smart.extra.keys().filter(|d| !alive.contains(d)).copied().collect();
+        for id in gone_extra {
+            if let Some(old) = self.smart.extra.remove(&id)
+                && let Some(c) = self.smart.servers.client(&old.key)
+            {
+                c.close(&old.uri);
+            }
+        }
         let gone: Vec<u64> = self.smart.docs.keys().filter(|d| !alive.contains(d)).copied().collect();
         for id in gone {
             if let Some(old) = self.smart.docs.remove(&id)
@@ -367,15 +523,27 @@ impl EditorUi {
             }
             let Some(c) = self.smart.servers.client(&key) else { continue };
             let cur = c.version(&uri);
-            let Some(fd) = c.diagnostics.get(&uri) else {
+            let main = c.diagnostics.get(&uri).cloned();
+            // Funde des Adapter-Servers (#368) kommen dazu
+            let extra = self.smart.extra.get(&id).map(|x| (x.key.clone(), x.uri.clone(), x.encoding));
+            let extra_fd = extra.and_then(|(k, u, e)| {
+                let c = self.smart.servers.client(&k)?;
+                let v = c.version(&u);
+                c.diagnostics.get(&u).filter(|fd| fd.version.is_none_or(|x| Some(x) == v)).cloned().map(|fd| (fd, e))
+            });
+            if main.is_none() && extra_fd.is_none() {
                 self.smart.shown.remove(&id);
                 continue;
-            };
-            if fd.version.is_some_and(|v| Some(v) != cur) {
+            }
+            if main.as_ref().is_some_and(|fd| fd.version.is_some_and(|v| Some(v) != cur)) {
                 continue;
             }
             let Some(doc) = self.docs.get(&id).and_then(|e| e.doc.as_ref()) else { continue };
-            self.smart.shown.insert(id, to_shown(doc, &fd.items, enc));
+            let mut list = main.map(|fd| to_shown(doc, &fd.items, enc)).unwrap_or_default();
+            if let Some((fd, e)) = extra_fd {
+                list.extend(to_shown(doc, &fd.items, e));
+            }
+            self.smart.shown.insert(id, list);
         }
         // Antworten der Vervollständigung
         let mut replies: Vec<client::Reply> = Vec::new();
@@ -441,6 +609,13 @@ impl EditorUi {
         let text = self.docs.get(&doc).and_then(|e| e.text()).unwrap_or_default();
         if let Some(c) = self.smart.servers.client(&key) {
             c.saved(&uri, &text);
+        }
+        // teure Analysen des Adapters laufen beim Speichern (#368)
+        if let Some(x) = self.smart.extra.get(&doc) {
+            let (k, u) = (x.key.clone(), x.uri.clone());
+            if let Some(c) = self.smart.servers.client(&k) {
+                c.saved(&u, &text);
+            }
         }
     }
 

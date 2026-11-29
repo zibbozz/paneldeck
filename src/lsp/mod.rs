@@ -17,6 +17,8 @@ pub mod client;
 pub mod edit;
 pub mod features;
 pub mod formatting;
+pub mod langpack;
+pub mod langtools;
 pub mod proto;
 pub mod servers;
 pub mod trust;
@@ -78,6 +80,8 @@ pub struct SmartSettings {
     pub format_save_wait_ms: u32,
     /// Formatierer je Sprache (`auto` = Server, außer JSON/XML; `server`; `builtin`). Fehlt = `auto`.
     pub formatter: BTreeMap<String, formatting::Formatter>,
+    /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
+    pub langpack: langpack::PackSettings,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -118,6 +122,7 @@ impl Default for SmartSettings {
             code_action_delay_ms: 250,
             format_save_wait_ms: 1000,
             formatter: BTreeMap::new(),
+            langpack: langpack::PackSettings::default(),
         }
     }
 }
@@ -167,6 +172,7 @@ impl SmartSettings {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
                 .unwrap_or_default(),
+            langpack: langpack::PackSettings::from_value(o.get("langpack")),
         }
     }
 
@@ -194,6 +200,7 @@ impl SmartSettings {
             "code_action_delay_ms": self.code_action_delay_ms,
             "format_save_wait_ms": self.format_save_wait_ms,
             "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
+            "langpack": self.langpack.to_value(),
         })
     }
 
@@ -339,7 +346,19 @@ impl Servers {
         }
         let lsp_root = e.launch.lsp_root.clone().map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
         let cwd = if e.launch.lsp_root.is_some() { std::env::temp_dir() } else { root.to_path_buf() };
-        match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), settings.init_options.get(lang).cloned()) {
+        // paneldeck-ls (#368): Sprache der Texte, Stilprüfungen, Werkzeuge des Adapters; eigene init_options gehen darüber.
+        let init = match (e.server.as_str(), langpack::ls_options(), settings.init_options.get(lang).cloned()) {
+            (servers::PANELDECK_LS | servers::PANELDECK_LS_TOOLS, Some(base), own) => {
+                // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt
+                let mut base = langtools::for_root(base, root);
+                if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), own) {
+                    b.extend(o);
+                }
+                Some(base)
+            }
+            (_, _, own) => own,
+        };
+        match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), init) {
             Ok(mut c) => {
                 // Grenze für Bearbeitungen des Servers (#397): seine Projektwurzel, unter WSL als Linux-Pfad.
                 c.scope = Some(edit::EditScope::for_server(&e.root, &e.launch));

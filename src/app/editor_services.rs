@@ -591,6 +591,7 @@ impl App {
             });
         });
         link(ui, cx, lang.t("Sprachserver:", "Language servers:"), Page::EditorSmart);
+        link(ui, cx, lang.t("Sprachpaket:", "Language pack:"), Page::EditorPack);
     }
 
     /// *Einstellungen → Editor → Vergleich* (#385): Marken am Rand (Standard aus) und ihre Grundlage, Vorgaben neuer
@@ -976,7 +977,7 @@ impl EditorHost for BridgeHost<'_> {
 /// Einzeiliges Feld, das beim Tippen einen eigenen Puffer behält (egui-Speicher, solange es den Fokus hat) und den
 /// Text bei jeder Änderung zurückgibt. Ohne Fokus zeigt es `shown` (den gespeicherten Wert) – so überlebt auch eine
 /// Zwischeneingabe, die der Aufrufer (noch) nicht übernimmt.
-fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint: &str) -> Option<String> {
+pub(super) fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint: &str) -> Option<String> {
     let id = ui.make_persistent_id(key);
     let buf_id = id.with("buf");
     let focused = ui.memory(|m| m.has_focus(id));
@@ -992,7 +993,7 @@ fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint: &str) -> O
 }
 
 /// Argumente aus einer Zeile (Leerzeichen trennen, `"…"` hält zusammen) – für den eigenen Server (#367).
-fn split_args(s: &str) -> Vec<String> {
+pub(super) fn split_args(s: &str) -> Vec<String> {
     let mut v = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;

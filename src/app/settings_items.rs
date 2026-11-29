@@ -586,6 +586,26 @@ fn build() -> Vec<Item> {
             },
         ),
         it(EditorAi, "ai_hint_hosts", ("Bestätigte Server", "Confirmed servers"), ("Server außerhalb dieses Rechners, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist", "Servers outside this computer for which the hint “file content goes to …” was confirmed"), &["hinweis", "hint", "host", "netzwerk", "network", "lan", "datenschutz", "privacy"], f!(editor.ai.hint_hosts)),
+        // ---- Editor › Sprachpaket (#368)
+        it(EditorPack, "pack_folder", ("Ordner und Version", "Folder and version"), ("Wo das Sprachpaket liegt; Warnung bei einer anderen Paneldeck-Version", "Where the language pack lives; warning for another Paneldeck version"), &["langpack", "sprachpaket", "ordner", "folder", "version"], Def::None),
+        it(EditorPack, "pack_style", ("Stilprüfungen der eigenen Server", "Style checks of the own servers"), ("paneldeck-ls: z. B. fehlendes @echo off, Pfade ohne Anführungszeichen (Standard aus)", "paneldeck-ls: e.g. missing @echo off, unquoted paths (off by default)"), &["style", "stil", "lint", "paneldeck-ls", "batch"], f!(editor.smart.langpack.style)),
+        it(
+            EditorPack,
+            "pack_tools",
+            ("Werkzeuge", "Tools"),
+            ("Version, Herkunft, Version prüfen, eigener Pfad; Formatierer und Linter einschalten", "Version, origin, check version, own path; switch on formatters and linters"),
+            &["prettier", "phpstan", "sqruff", "linter", "formatter", "node", "php", "version", "pfad", "path"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.langpack.enabled != d.editor.smart.langpack.enabled || s.editor.smart.langpack.tool_paths != d.editor.smart.langpack.tool_paths),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.smart.langpack.enabled = d.editor.smart.langpack.enabled.clone();
+                    s.editor.smart.langpack.tool_paths = d.editor.smart.langpack.tool_paths.clone();
+                })),
+            },
+        ),
+        it(EditorPack, "pack_system_tools", ("Installierte Programme", "Installed programs"), ("ISCC, makensis, Au3Check, Tidy – nicht im Paket, Standard aus", "ISCC, makensis, Au3Check, Tidy – not in the pack, off by default"), &["iscc", "makensis", "au3check", "tidy", "compiler"], Def::None),
+        it(EditorPack, "pack_own_tools", ("Eigene Werkzeuge", "Own tools"), ("Eigene Formatierer/Linter (tool-definitions.json)", "Own formatters/linters (tool-definitions.json)"), &["tool-definitions", "eigene", "own", "linter", "formatter", "sarif", "regex"], Def::None),
+        it(EditorPack, "pack_rules", ("Regel-Browser", "Rule browser"), ("Regeln je Projekt; mit eigener Konfiguration nur lesend", "Rules per project; read-only with an own configuration"), &["rules", "regeln", "ruff", "biome", "shellcheck", "phpstan", "phpcs", "mago", "sqruff", "checkmake", "clang-tidy"], Def::None),
         // ---- Editor › Vergleich
         it(EditorDiff, "change_markers", ("Änderungsmarken am Rand", "Change markers in the gutter"), ("Hinzugefügte, geänderte und entfernte Zeilen; nicht in großen Dateien", "Added, modified and removed lines; not in large files"), &["gutter", "rand", "marken", "markers", "git", "diff"], f!(editor.change_markers)),
         it(EditorDiff, "marker_base", ("Grundlage der Marken", "Markers compare with"), ("git: nicht gestagt und gestagt in eigenen Farben; außerhalb eines Repositorys die gespeicherte Datei", "git: unstaged and staged in their own colours; outside a repository the saved file"), &["git", "head", "index", "staged"], f!(editor.marker_base)),
@@ -761,6 +781,7 @@ fn build() -> Vec<Item> {
         it(AboutTutorial, "tutorial", ("Tutorial", "Tutorial"), ("Geführte Schritte in der echten Oberfläche", "Guided steps in the real interface"), &["tour", "hilfe", "help", "kapitel", "chapters", "was ist neu", "what's new"], Def::None),
         it(AboutTutorial, "tutorial_whats_new", ("„Was ist neu“ von selbst starten", "Start “What's new” by itself"), ("Nach einem Update die Tour „Was ist neu“ starten (aus: nur ein Hinweis in der Seitenleiste)", "Start the “What's new” tour after an update (off: just a hint in the sidebar)"), &["tour", "update", "was ist neu", "what's new"], f!(tutorial_whats_new)),
         it(AboutLicenses, "licenses", ("Lizenzen", "Licenses"), ("Lizenzen der verwendeten Bibliotheken (THIRD_PARTY.md)", "Licenses of the libraries used (THIRD_PARTY.md)"), &["lizenz", "license", "third party", "drittanbieter", "open source", "mit"], Def::None),
+        it(AboutLicenses, "licenses_langpack", ("Sprachpaket", "Language pack"), ("Lizenzen der Werkzeuge im Sprachpaket (langpack\\LICENSES.txt)", "Licenses of the tools in the language pack (langpack\\LICENSES.txt)"), &["langpack", "sprachpaket", "gpl", "epl", "lizenz", "license"], Def::None),
     ]);
     // Tastenkürzel: eine Zeile je Kürzel (Name in beiden Sprachen, Standardbelegung als Stichwort).
     for (id, default) in crate::keys::DEFAULTS {
