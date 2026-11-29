@@ -518,6 +518,37 @@ impl App {
                 }
             });
         });
+        // Server des Projekts (#397): Antworten je Ordner, Entziehen nimmt sie sofort zurück.
+        let answers: Vec<(std::path::PathBuf, bool)> = self.ed.smart.trust(&dir).project_answers().to_vec();
+        let top = ui.cursor().min.y;
+        block(ui, cx, "smart_project", false, |ui| {
+            egui::CollapsingHeader::new(format!("{} ({})", lang.t("Server des Projekts", "Project servers"), answers.len())).id_salt("editor_smart_project").show(ui, |ui| {
+                ui.label(RichText::new(lang.t(
+                    "Bringt ein vertrauenswürdiger Ordner eigene Sprachserver mit (node_modules/.bin, .venv, vendor/bin), fragt eine Leiste über dem Text einmal je Ordner, ob die Projektversion verwendet wird. Reihenfolge: eigener Pfad > Projekt (wenn erlaubt) > Sprachpaket > PATH. Vor dem „Verwenden“ wird nichts aus dem Projekt gestartet.",
+                    "When a trusted folder brings its own language servers (node_modules/.bin, .venv, vendor/bin), a bar above the text asks once per folder whether to use the project version. Order: own path > project (if allowed) > language pack > PATH. Nothing from the project is started before “Use”.",
+                )).small().color(style::dim(ui)));
+                if answers.is_empty() {
+                    ui.label(RichText::new(lang.t("Noch keine Antwort.", "No answer yet.")).small().color(style::dim(ui)));
+                }
+                let mut forget = None;
+                for (f, allow) in &answers {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(f.display().to_string()).small());
+                        let what = if *allow { lang.t("Projektversion verwenden", "use the project version") } else { lang.t("nicht für diesen Ordner", "not for this folder") };
+                        ui.label(RichText::new(format!("· {what}")).small().color(style::dim(ui)));
+                        if ui.small_button(lang.t("Entziehen", "Revoke")).on_hover_text(lang.t("Server des Projekts enden sofort; die Leiste fragt wieder", "Project servers stop at once; the bar asks again")).clicked() {
+                            forget = Some(f.clone());
+                        }
+                    });
+                }
+                if let Some(f) = forget
+                    && let Err(e) = self.ed.smart_project_forget(&f, &dir)
+                {
+                    self.ed.set_hint(e);
+                }
+            });
+        });
+        super::tutorial::spot_since(ui, super::tutorial::Spot::EditorProjectServers, top);
     }
 
     /// *Einstellungen → Editor → Sprachen & Syntax* (#312): Standard-Modus, Modus je Sprache, eigene Zuordnungen.

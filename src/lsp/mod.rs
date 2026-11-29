@@ -3,7 +3,8 @@
 //! Kein egui – die Oberfläche (`app::editor_ui::smart`) fragt [`Servers::tick`] je Bild ab.
 //!
 //! Aufbau: [`proto`] (Rahmen, JSON-RPC, die nötigen LSP-Typen), [`client`] (ein Server: Prozess, Fäden, Dokumente),
-//! [`servers`] (eingebaute Liste, PATH-Suche), [`trust`] (`trust.json`), [`features`] (Anfragen und Ergebnisse ab
+//! [`servers`] (eingebaute Liste, PATH-Suche), [`project`] (Server des Projekts in vertrauenswürdigen Ordnern, ab
+//! 3.5.0), [`trust`] (`trust.json`), [`features`] (Anfragen und Ergebnisse ab
 //! 3.5.0), [`edit`] (Bearbeitungen des Servers prüfen und im Puffer anwenden), [`formatting`] (wer formatiert, Warten
 //! mit Frist), hier die Einstellungen
 //! ([`SmartSettings`], `settings.json` → `editor.smart`) und die Verwaltung aller Server ([`Servers`]).
@@ -21,6 +22,7 @@ pub mod fixall;
 pub mod formatting;
 pub mod langpack;
 pub mod langtools;
+pub mod project;
 pub mod proto;
 pub mod servers;
 pub mod trust;
@@ -469,6 +471,30 @@ impl Servers {
                 c.stop();
             }
         }
+    }
+
+    /// Alle Server beenden (vor dem Ersetzen des Sprachpakets beim Update, #368: laufende Programme sperren ihre
+    /// Dateien). Sie starten beim nächsten Bild von selbst neu.
+    pub fn stop_all(&mut self) {
+        for (_, mut e) in std::mem::take(&mut self.entries) {
+            if let Some(mut c) = e.client.take() {
+                c.stop();
+            }
+        }
+    }
+
+    /// Alle Server mit Projektwurzel in `folder` beenden (#397: Antwort zu den Servern des Projekts geändert – beim
+    /// nächsten Bild startet der Server neu aus der dann gültigen Quelle). Liefert die Zahl.
+    pub fn stop_in(&mut self, folder: &Path) -> usize {
+        let keys: Vec<Key> = self.entries.keys().filter(|(_, root)| trust::within(folder, root)).cloned().collect();
+        for k in &keys {
+            if let Some(mut e) = self.entries.remove(k)
+                && let Some(mut c) = e.client.take()
+            {
+                c.stop();
+            }
+        }
+        keys.len()
     }
 
     pub fn running(&self) -> usize {

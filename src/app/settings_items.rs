@@ -532,6 +532,7 @@ fn build() -> Vec<Item> {
             },
         ),
         it(EditorSmart, "smart_trust", ("Vertrauenswürdige Ordner", "Trusted folders"), ("Entziehen beendet die Server dort sofort", "Revoking stops the servers there at once"), &["trust", "vertrauen", "ordner", "folder", "sicherheit", "security"], Def::None),
+        it(EditorSmart, "smart_project", ("Server des Projekts", "Project servers"), ("Antworten auf „Projektversion verwenden?“ je Ordner; Entziehen beendet sie sofort", "Answers to “Use the project version?” per folder; revoking stops them at once"), &["project", "projekt", "node_modules", "venv", ".venv", "vendor", "composer", "npm", "version", "trust", "vertrauen", "sicherheit", "security"], Def::None),
         // ---- Editor › KI-Vervollständigung (#397)
         it(EditorAi, "ai_enabled", ("KI-Vervollständigung", "AI completion"), ("Vorschläge nach einer Tipp-Pause; Standard aus", "Suggestions after a typing pause; off by default"), &["ki", "ai", "inline", "ghost", "geistertext", "copilot", "vervollständigen", "completion", "llm"], f!(editor.ai.enabled)),
         it(EditorAi, "ai_server", ("Server", "Server"), ("Aus Modelle → Server & Modelle; einer für alle Dateien", "From Models → Servers & models; one for all files"), &["server", "ollama", "lm studio", "llama.cpp", "vllm", "llm"], f!(editor.ai.server)),

@@ -13,7 +13,6 @@
 pub(super) mod http;
 pub mod install;
 /// Sprachpaket im Selbst-Update (#368).
-#[allow(dead_code)]
 pub(crate) mod pack;
 pub(super) mod release;
 pub(crate) mod sha256;
@@ -65,9 +64,25 @@ pub(super) enum Phase {
 
 enum Msg {
     Checked { manual: bool, res: Result<Outcome, String> },
+    /// Sprachpaket (#368), vor `Downloaded` gemeldet.
+    Pack(PackDl),
     /// Geprüfte Datei samt erwarteter Prüfsumme (wird vor der Installation erneut verglichen).
     Downloaded(Result<(PathBuf, [u8; 32]), String>),
-    Installed(Result<(), InstallFail>),
+    /// Fertig; `Some` = das Programm ist aktualisiert, das Sprachpaket aber nicht (Meldung vor dem Neustart).
+    Installed(Result<Option<String>, InstallFail>),
+}
+
+/// Ergebnis des Sprachpakets beim Download (#368). Ein Fehler hält das Programm-Update nie auf.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum PackDl {
+    /// Kein Paket installiert bzw. keins im Release: nichts zu tun.
+    Skipped,
+    /// Installiertes Paket hat schon diesen SHA-256: nicht geladen.
+    Current,
+    /// Geladen und geprüft (Datei, SHA-256).
+    Ready(PathBuf, [u8; 32]),
+    /// Nicht geladen bzw. verworfen (Text); das alte Paket bleibt.
+    Failed(String),
 }
 
 /// Zustand des Updates in der Oberfläche (ein Feld in `App`).
@@ -96,6 +111,12 @@ pub struct Updater {
     pub(super) info: Option<String>,
     /// Heruntergeladene, geprüfte Datei und ihre erwartete SHA-256-Prüfsumme.
     prepared: Option<(PathBuf, [u8; 32])>,
+    /// Sprachpaket (#368): geladenes, geprüftes ZIP; Hinweis zum Paket (aktuell, gescheitert); Download läuft gerade.
+    pub(super) prepared_pack: Option<(PathBuf, [u8; 32])>,
+    pub(super) pack_note: Option<String>,
+    pack_stage: Arc<AtomicBool>,
+    /// Programm installiert, Sprachpaket nicht: Meldung mit *Neu starten* (der Neustart wartet auf den Klick).
+    pub(super) restart_note: Option<String>,
     retry_at: i64,
     next_tick: Instant,
     /// Gezählte Frames bis 2: nach dem ersten gezeichneten Frame wird `paneldeck.exe.old` gelöscht.
@@ -125,6 +146,10 @@ impl Updater {
             error: None,
             info: None,
             prepared: None,
+            prepared_pack: None,
+            pack_note: None,
+            pack_stage: Arc::new(AtomicBool::new(false)),
+            restart_note: None,
             retry_at: 0,
             // Erste automatische Prüfung kurz nach dem Start (nicht im ersten Frame, damit der Start nicht wartet).
             next_tick: Instant::now() + Duration::from_secs(3),
@@ -145,6 +170,11 @@ impl Updater {
     /// Fortschritt des Downloads (geladen, gesamt; gesamt 0 = unbekannt).
     pub(super) fn progress(&self) -> (u64, u64) {
         (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+    }
+
+    /// Wird gerade das Sprachpaket geladen (#368)?
+    pub(super) fn pack_downloading(&self) -> bool {
+        self.phase == Phase::Downloading && self.pack_stage.load(Ordering::Relaxed)
     }
 
     pub(super) fn flavor(&mut self, exe: &Path) -> Option<Flavor> {
@@ -180,9 +210,10 @@ impl Updater {
         });
     }
 
-    /// Download der angebotenen Version starten.
-    pub(super) fn start_download(&mut self, lang: Lang, ctx: &eframe::egui::Context) {
-        let Some(Offer { plan: Plan::Install { asset, sums }, .. }) = self.offer.clone() else { return };
+    /// Download der angebotenen Version starten; ist neben `exe` ein Sprachpaket installiert und hat es sich geändert,
+    /// danach auch das ZIP mit Sprachpaket (#368).
+    pub(super) fn start_download(&mut self, exe: PathBuf, lang: Lang, ctx: &eframe::egui::Context) {
+        let Some(Offer { plan: Plan::Install { asset, sums }, pack, .. }) = self.offer.clone() else { return };
         if self.busy() {
             return;
         }
@@ -190,18 +221,44 @@ impl Updater {
         self.phase = Phase::Downloading;
         self.error = None;
         self.info = None;
+        self.pack_note = None;
         self.deferred = false;
         self.cancel.store(false, Ordering::Relaxed);
+        self.pack_stage.store(false, Ordering::Relaxed);
         self.done.store(0, Ordering::Relaxed);
         self.total.store(asset.size, Ordering::Relaxed);
-        let (tx, ctx, cancel, done, total) = (self.tx.clone(), ctx.clone(), self.cancel.clone(), self.done.clone(), self.total.clone());
+        let (tx, ctx, cancel, done, total, stage) = (self.tx.clone(), ctx.clone(), self.cancel.clone(), self.done.clone(), self.total.clone(), self.pack_stage.clone());
         std::thread::spawn(move || {
-            let res = http::system_transport().map_err(|e| e.text(lang)).and_then(|t| download(t.as_ref(), &asset, &sums, &version, &downloads_root(), lang, &cancel, &mut |d, tot| {
+            let t = match http::system_transport() {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = tx.send(Msg::Downloaded(Err(e.text(lang))));
+                    ctx.request_repaint();
+                    return;
+                }
+            };
+            let mut progress = |d: u64, tot: Option<u64>| {
                 done.store(d, Ordering::Relaxed);
                 if let Some(t) = tot {
                     total.store(t, Ordering::Relaxed);
                 }
-            }));
+            };
+            let res = download(t.as_ref(), &asset, &sums, &version, &downloads_root(), lang, &cancel, &mut progress);
+            if let (Ok((path, _)), Some(pa)) = (&res, &pack) {
+                stage.store(true, Ordering::Relaxed);
+                done.store(0, Ordering::Relaxed);
+                total.store(pa.size, Ordering::Relaxed);
+                let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                let p = download_pack(t.as_ref(), &exe, pa, &sums, &version, &dir, lang, &cancel, &mut progress);
+                if cancel.load(Ordering::Relaxed) {
+                    // „Download abbrechen“ gilt für beides
+                    let _ = std::fs::remove_dir_all(&dir);
+                    let _ = tx.send(Msg::Downloaded(Err(lang.t("Abgebrochen.", "Cancelled.").into())));
+                    ctx.request_repaint();
+                    return;
+                }
+                let _ = tx.send(Msg::Pack(p));
+            }
             let _ = tx.send(Msg::Downloaded(res));
             ctx.request_repaint();
         });
@@ -220,9 +277,11 @@ impl Updater {
         self.phase = Phase::Installing;
         self.error = None;
         let flavor = self.flavor(&exe);
+        let pack = self.prepared_pack.clone();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let res = install(&exe, flavor, &file, &want, &offer, backup, lang);
+            // Erst das Programm; das Sprachpaket danach und nur nach bestem Bemühen (#368).
+            let res = install(&exe, flavor, &file, &want, &offer, backup, lang).map(|()| pack.and_then(|(pf, pw)| install_pack(&exe, &pf, &pw, &offer.version, lang)));
             let _ = tx.send(Msg::Installed(res));
             ctx.request_repaint();
         });
@@ -254,6 +313,7 @@ impl Updater {
                                 self.dialog |= manual;
                                 if self.offer.as_ref().map(|o| &o.version) != Some(&offer.version) {
                                     self.prepared = None;
+                                    self.prepared_pack = None;
                                 }
                                 self.offer = Some(offer);
                             }
@@ -264,6 +324,24 @@ impl Updater {
                         }
                     }
                 }
+                Msg::Pack(p) => match p {
+                    PackDl::Ready(f, w) => {
+                        self.prepared_pack = Some((f, w));
+                        self.pack_note = Some(lang.t("Das Sprachpaket wird mit ersetzt.", "The language pack is replaced too.").into());
+                    }
+                    PackDl::Current => {
+                        self.prepared_pack = None;
+                        self.pack_note = Some(lang.t("Das Sprachpaket ist aktuell – nicht geladen.", "The language pack is up to date – not downloaded.").into());
+                    }
+                    PackDl::Skipped => self.prepared_pack = None,
+                    PackDl::Failed(e) => {
+                        self.prepared_pack = None;
+                        self.pack_note = Some(format!(
+                            "{}: {e}",
+                            lang.t("Sprachpaket nicht aktualisiert (das bisherige bleibt; das Programm-Update geht weiter)", "Language pack not updated (the current one stays; the program update goes on)")
+                        ));
+                    }
+                },
                 Msg::Downloaded(res) => match res {
                     Ok(p) => {
                         self.prepared = Some(p);
@@ -283,7 +361,12 @@ impl Updater {
                     }
                 },
                 Msg::Installed(res) => match res {
-                    Ok(()) => installed = true,
+                    Ok(None) => installed = true,
+                    Ok(Some(note)) => {
+                        // Programm installiert, Paket nicht: melden, der Neustart wartet auf den Klick.
+                        self.prepared_pack = None;
+                        self.restart_note = Some(note);
+                    }
                     Err(InstallFail::Retry(e)) => {
                         // Datei bleibt geprüft liegen: erneut versuchen geht ohne neuen Download.
                         self.phase = Phase::Ready;
@@ -313,6 +396,9 @@ impl Updater {
 
     /// Vorbereitete Datei vergessen und samt (dann leerem) Download-Ordner löschen.
     fn discard_prepared(&mut self) {
+        if let Some((p, _)) = self.prepared_pack.take() {
+            let _ = std::fs::remove_file(&p);
+        }
         if let Some((p, _)) = self.prepared.take() {
             let _ = std::fs::remove_file(&p);
             if let Some(d) = p.parent() {
@@ -343,13 +429,28 @@ impl Updater {
 /// Abfrage der API und Entscheidung.
 fn check(exe: &Path, skip: &str, lang: Lang, cancel: &AtomicBool) -> Result<Outcome, String> {
     let t = http::system_transport().map_err(|e| e.text(lang))?;
-    check_with(t.as_ref(), &Version::current(), install::detect(exe), skip, lang, cancel)
+    check_full(t.as_ref(), &Version::current(), install::detect(exe), skip, lang, cancel, pack::installed(exe))
 }
 
+#[cfg(test)]
 fn check_with(t: &dyn http::Transport, current: &Version, flavor: Option<Flavor>, skip: &str, lang: Lang, cancel: &AtomicBool) -> Result<Outcome, String> {
+    check_full(t, current, flavor, skip, lang, cancel, false)
+}
+
+/// Abfrage und Entscheidung; `pack_installed` = neben der .exe liegt ein Sprachpaket (#368): dann gehört das ZIP mit
+/// Sprachpaket zum Angebot (Windows, installierbar), geladen wird es erst bei geändertem SHA-256.
+fn check_full(t: &dyn http::Transport, current: &Version, flavor: Option<Flavor>, skip: &str, lang: Lang, cancel: &AtomicBool, pack_installed: bool) -> Result<Outcome, String> {
     let json = http::fetch_bytes(t, release::LATEST_URL, "application/vnd.github+json", release::MAX_JSON, cancel).map_err(|e| e.text(lang))?;
     let rel = release::parse_latest(&json).map_err(|e| format!("{}: {e}", lang.t("Unerwartete Antwort von GitHub", "Unexpected answer from GitHub")))?;
-    Ok(release::evaluate(current, &rel, flavor, skip))
+    let mut out = release::evaluate(current, &rel, flavor, skip);
+    if let Outcome::Newer { offer, .. } = &mut out
+        && pack_installed
+        && matches!(flavor, Some(Flavor::Installed | Flavor::Portable))
+        && matches!(offer.plan, Plan::Install { .. })
+    {
+        offer.pack = pack::pack_asset(&rel);
+    }
+    Ok(out)
 }
 
 /// Übergeordneter Ordner der Downloads: `%LOCALAPPDATA%\Paneldeck\updates` (nicht der gemeinsame, vorhersagbare Temp-Ordner).
@@ -421,9 +522,7 @@ fn download(
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(PathBuf, [u8; 32]), String> {
     use std::io::Write;
-    let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
-        .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
-    let list = release::parse_sums(&String::from_utf8_lossy(&text));
+    let list = fetch_sums(t, sums, lang, cancel)?;
     let want = release::expected_hash(&list, &asset.name).ok_or_else(|| {
         format!("{} ({}: {})", lang.t("Die Prüfsummen-Datei enthält keine Prüfsumme für diese Datei", "The checksum file has no checksum for this file"), release::SUMS_NAME, asset.name)
     })?;
@@ -458,6 +557,86 @@ fn download(
             let _ = std::fs::remove_dir_all(&dir);
             Err(e)
         }
+    }
+}
+
+/// `SHA256SUMS.txt` laden und lesen.
+fn fetch_sums(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<Vec<([u8; 32], String)>, String> {
+    let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
+        .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
+    Ok(release::parse_sums(&String::from_utf8_lossy(&text)))
+}
+
+/// Sprachpaket (#368) nach der Programmdatei in denselben Ordner `dir` laden – nur wenn neben `exe` ein Paket liegt und
+/// sein SHA-256 von dem in `SHA256SUMS.txt` abweicht. Gleiche Prüfungen wie [`download`] (Prüfsummen-Datei, genauer
+/// Name, eigene Größengrenze, SHA-256; bei Abweichung gelöscht). Fehler werden zu [`PackDl::Failed`].
+#[allow(clippy::too_many_arguments)]
+fn download_pack(
+    t: &dyn http::Transport,
+    exe: &Path,
+    asset: &release::Asset,
+    sums: &release::Asset,
+    version: &Version,
+    dir: &Path,
+    lang: Lang,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> PackDl {
+    use std::io::Write;
+    if asset.name != pack::langpack_zip_name(version) || asset.name.contains(['/', '\\']) || asset.name.contains("..") {
+        return PackDl::Failed(format!("{} ({})", lang.t("Ungültiger Dateiname im Release", "Invalid file name in the release"), asset.name));
+    }
+    if asset.size > pack::MAX_PACK_ZIP {
+        return PackDl::Failed(lang.t("Das Sprachpaket ist größer als erlaubt.", "The language pack is larger than allowed.").into());
+    }
+    let list = match fetch_sums(t, sums, lang, cancel) {
+        Ok(l) => l,
+        Err(e) => return PackDl::Failed(e),
+    };
+    let want = match pack::needed(exe, &asset.name, &list) {
+        pack::Need::NotInstalled => return PackDl::Skipped,
+        pack::Need::Current => return PackDl::Current,
+        pack::Need::NoChecksum => {
+            return PackDl::Failed(format!("{} ({}: {})", lang.t("Die Prüfsummen-Datei enthält keine Prüfsumme für diese Datei", "The checksum file has no checksum for this file"), release::SUMS_NAME, asset.name));
+        }
+        pack::Need::Update(w) => w,
+    };
+    let path = dir.join(&asset.name);
+    let save_err = |e: &dyn std::fmt::Display| format!("{} ({}: {e})", lang.t("Download konnte nicht gespeichert werden", "Could not save the download"), path.display());
+    let res = (|| {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| save_err(&e))?;
+        let mut h = sha256::Sha256::new();
+        http::fetch(t, &asset.url, "application/octet-stream", pack::MAX_PACK_ZIP, cancel, progress, &mut |b| {
+            h.update(b);
+            f.write_all(b).map_err(|e| save_err(&e))
+        })
+        .map_err(|e| e.text(lang))?;
+        f.sync_all().map_err(|e| save_err(&e))?;
+        if h.finish() != want {
+            return Err(lang.t("Prüfsumme stimmt nicht – der Download wurde verworfen.", "Checksum mismatch – the download was discarded.").to_string());
+        }
+        Ok(())
+    })();
+    match res {
+        Ok(()) => PackDl::Ready(path, want),
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            PackDl::Failed(e)
+        }
+    }
+}
+
+/// Sprachpaket nach dem Programm installieren (#368). `None` = ersetzt; sonst die Meldung (das alte Paket bleibt).
+fn install_pack(exe: &Path, file: &Path, want: &[u8; 32], v: &Version, lang: Lang) -> Option<String> {
+    match pack::install(exe, file, want, v) {
+        Ok(_) => None,
+        Err(e) => Some(format!(
+            "{} ({e})",
+            lang.t(
+                "Paneldeck ist aktualisiert, das Sprachpaket aber nicht – das bisherige bleibt. Es lässt sich mit dem nächsten Update oder von Hand ersetzen",
+                "Paneldeck is updated, but the language pack is not – the current one stays. It can be replaced with the next update or by hand"
+            )
+        )),
     }
 }
 
@@ -658,7 +837,7 @@ mod tests {
         // Portabel installieren: exe getauscht, alte als .old
         let exe = d.join("paneldeck.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        let offer = Offer { version: v.clone(), plan: Plan::Install { asset, sums }, major: false };
+        let offer = Offer { version: v.clone(), plan: Plan::Install { asset, sums }, major: false, pack: None };
         install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
         assert_eq!(std::fs::read(d.join("paneldeck.exe.old")).unwrap(), b"MZ old");
@@ -714,7 +893,7 @@ mod tests {
         std::fs::write(&p, b).unwrap();
         let exe = d.join("paneldeck.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        let offer = Offer { version: v, plan: Plan::Install { asset, sums }, major: false };
+        let offer = Offer { version: v, plan: Plan::Install { asset, sums }, major: false, pack: None };
         let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap_err();
         assert!(matches!(&e, InstallFail::Discard(t) if t.contains("was changed")), "{e:?}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
@@ -792,7 +971,7 @@ mod tests {
         std::fs::write(&exe, b"MZ old").unwrap();
         let v = Version::new(10, 0, 0);
         let a = release::Asset { name: "x".into(), url: String::new(), size: 0 };
-        let offer = Offer { version: v, plan: Plan::Install { asset: a.clone(), sums: a }, major: true };
+        let offer = Offer { version: v, plan: Plan::Install { asset: a.clone(), sums: a }, major: true, pack: None };
         // Eine (unbrauchbare) heruntergeladene Datei mit passender Prüfsumme
         let file = d.join("none.zip");
         std::fs::write(&file, b"not a zip").unwrap();
@@ -859,6 +1038,90 @@ mod tests {
         eprintln!("{} {} {}", rel.tag, a.name, sha256::hex(&h.finish()));
     }
 
+    /// #368: Das ZIP mit Sprachpaket gehört nur zum Angebot, wenn ein Paket installiert ist, wird nur bei geändertem
+    /// SHA-256 geladen (gleiche Prüfungen wie die Programmdatei) und nach dem Programm installiert; ein Fehler beim Paket
+    /// hält das Programm-Update nie auf.
+    #[test]
+    fn language_pack_follows_the_update_only_when_it_changed() {
+        let d = tmp("pack");
+        let v = Version::new(9, 1, 0);
+        std::fs::create_dir_all(d.join("app")).unwrap();
+        let exe = d.join("app").join("paneldeck.exe");
+        std::fs::write(&exe, b"MZ old").unwrap();
+        let main = zip::tests::make_zip(&[("paneldeck-9.1.0/paneldeck.exe", &fake_exe(), true)]);
+        let packz = pack::tests::pack_zip(&v, br#"{"n": 1}"#);
+        let pname = pack::langpack_zip_name(&v);
+        let purl = format!("{}v9.1.0/{pname}", release::DOWNLOAD_PREFIX);
+        // API-Antwort mit dem ZIP mit Sprachpaket
+        let json = feed("v9.1.0", true).replacen(r#""assets":["#, &format!(r#""assets":[{{"name":"{pname}","size":{},"browser_download_url":"{purl}"}},"#, packz.len()), 1);
+        let rel = release::parse_latest(json.as_bytes()).unwrap();
+        let sums_asset = rel.asset(release::SUMS_NAME).unwrap().clone();
+        let main_asset = rel.asset(&release::zip_name(&v)).unwrap().clone();
+        let sums_for = |p: &[u8]| format!("{}  paneldeck-9.1.0-windows-x64.zip\n{}  {pname}\n", sha256::hex(&sha256::digest(&main)), sha256::hex(&sha256::digest(p)));
+        let fake = |served_pack: &[u8], sums: String| {
+            Fake::default()
+                .with(release::LATEST_URL, Canned::ok(json.clone()))
+                .with(&sums_asset.url, Canned::ok(sums.into_bytes()))
+                .with(&main_asset.url, Canned::ok(main.clone()))
+                .with(&purl, Canned::ok(served_pack.to_vec()))
+        };
+        let t = fake(&packz, sums_for(&packz));
+        let cancel = AtomicBool::new(false);
+        // Angebot: nur mit installiertem Paket, nur unter Windows (installiert/portabel)
+        let offer_pack = |installed: bool, flavor: Flavor| {
+            let Outcome::Newer { offer, .. } = check_full(&t, &Version::new(9, 0, 0), Some(flavor), "", Lang::En, &cancel, installed).unwrap() else { panic!() };
+            offer.pack
+        };
+        assert!(offer_pack(false, Flavor::Portable).is_none());
+        assert_eq!(offer_pack(true, Flavor::Portable).map(|a| a.name), Some(pname.clone()));
+        assert!(offer_pack(true, Flavor::AppImage).is_none());
+        let pa = offer_pack(true, Flavor::Installed).unwrap();
+        // Programmdatei wie bisher; Paket ohne installiertes Paket: übersprungen
+        let (p, want) = download(&t, &main_asset, &sums_asset, &v, &d.join("dl"), Lang::En, &cancel, &mut |_, _| {}).unwrap();
+        let dir = p.parent().unwrap().to_path_buf();
+        assert_eq!(download_pack(&t, &exe, &pa, &sums_asset, &v, &dir, Lang::En, &cancel, &mut |_, _| {}), PackDl::Skipped);
+        // Installiertes Paket ohne `.source-sha256` (Voll-Installer): geladen, im selben Ordner, mit Fortschritt
+        std::fs::create_dir_all(d.join("app").join("langpack").join("tools").join("old")).unwrap();
+        let mut last = 0;
+        let PackDl::Ready(pf, pw) = download_pack(&t, &exe, &pa, &sums_asset, &v, &dir, Lang::En, &cancel, &mut |n, _| last = n) else { panic!("nicht geladen") };
+        assert!(pf.starts_with(&dir) && pf.is_file() && last == packz.len() as u64);
+        // Installieren: erst das Programm, dann das Paket
+        let offer = Offer { version: v.clone(), plan: Plan::Install { asset: main_asset.clone(), sums: sums_asset.clone() }, major: false, pack: Some(pa.clone()) };
+        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap();
+        assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En), None);
+        assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
+        assert_eq!(std::fs::read(d.join("app").join("langpack").join("tools").join("x").join("tool.json")).unwrap(), br#"{"n": 1}"#);
+        assert!(!d.join("app").join("langpack").join("tools").join("old").exists());
+        // Gleicher SHA-256: nicht noch einmal geladen
+        let dir2 = fresh_download_dir(&d.join("dl")).unwrap();
+        assert_eq!(download_pack(&t, &exe, &pa, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Current);
+        // Neues Paket, aber verfälscht ausgeliefert: verworfen, Meldung; das Programm-Update ist davon unberührt
+        let newer = pack::tests::pack_zip(&v, br#"{"n": 2}"#);
+        let mut bad = newer.clone();
+        let n = bad.len() / 2;
+        bad[n] ^= 1;
+        let t2 = fake(&bad, sums_for(&newer));
+        let PackDl::Failed(e) = download_pack(&t2, &exe, &pa, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}) else { panic!() };
+        assert!(e.contains("Checksum mismatch"), "{e}");
+        assert!(!dir2.join(&pname).exists(), "verworfen");
+        assert!(download(&t2, &main_asset, &sums_asset, &v, &d.join("dl"), Lang::En, &cancel, &mut |_, _| {}).is_ok(), "Programmdatei weiter ladbar");
+        // Paket fehlt in SHA256SUMS.txt: nicht geladen, gemeldet
+        let t3 = fake(&newer, format!("{}  paneldeck-9.1.0-windows-x64.zip\n", sha256::hex(&sha256::digest(&main))));
+        assert!(matches!(download_pack(&t3, &exe, &pa, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Failed(e) if e.contains("no checksum")));
+        // Falscher Name bzw. zu groß: abgelehnt ohne Abruf
+        let mut evil = pa.clone();
+        evil.name = "../evil.zip".into();
+        assert!(matches!(download_pack(&t, &exe, &evil, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Failed(_)));
+        let mut big = pa.clone();
+        big.size = pack::MAX_PACK_ZIP + 1;
+        assert!(matches!(download_pack(&t, &exe, &big, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Failed(_)));
+        // Installation des Pakets scheitert (falsche Prüfsumme): Meldung, das bisherige Paket bleibt
+        let note = install_pack(&exe, &pf, &[0u8; 32], &v, Lang::En).unwrap();
+        assert!(note.contains("language pack is not"), "{note}");
+        assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn updater_poll_flow() {
         let mut s = crate::state::Settings::default();
@@ -901,6 +1164,17 @@ mod tests {
         u.tx.send(Msg::Downloaded(Ok((f0, [0; 32])))).unwrap();
         u.poll(&mut s);
         assert!(u.phase == Phase::Ready && !u.confirm_restart && u.button_visible());
+        // Sprachpaket (#368): Fehler nur als Hinweis (das Programm-Update bleibt bereit), geladen = wird mit ersetzt
+        u.tx.send(Msg::Pack(PackDl::Failed("offline".into()))).unwrap();
+        u.poll(&mut s);
+        assert!(u.phase == Phase::Ready && u.prepared_pack.is_none() && u.error.is_none());
+        assert!(u.pack_note.as_deref().is_some_and(|n| n.contains("offline") && n.contains("current one stays")));
+        u.tx.send(Msg::Pack(PackDl::Ready(PathBuf::from("p.zip"), [1; 32]))).unwrap();
+        u.poll(&mut s);
+        assert!(u.prepared_pack.is_some());
+        u.tx.send(Msg::Pack(PackDl::Current)).unwrap();
+        u.poll(&mut s);
+        assert!(u.prepared_pack.is_none() && u.pack_note.as_deref() == Some("The language pack is up to date – not downloaded."));
         // Abgebrochener Download: neutraler Hinweis statt Fehler
         u.phase = Phase::Downloading;
         u.error = None;
@@ -934,7 +1208,11 @@ mod tests {
         assert_eq!(u.phase, Phase::Idle);
         assert!(u.offer.is_none() && u.error.as_deref() == Some("still running"));
         // Installation fertig → Neustart verlangt
-        u.tx.send(Msg::Installed(Ok(()))).unwrap();
+        u.tx.send(Msg::Installed(Ok(None))).unwrap();
         assert!(u.poll(&mut s));
+        // Programm installiert, Sprachpaket nicht (#368): Meldung, kein Neustart ohne Klick
+        u.tx.send(Msg::Installed(Ok(Some("pack failed".into())))).unwrap();
+        assert!(!u.poll(&mut s));
+        assert_eq!(u.restart_note.as_deref(), Some("pack failed"));
     }
 }

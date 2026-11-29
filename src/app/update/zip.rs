@@ -1,6 +1,7 @@
 //! Minimaler ZIP-Leser: genau eine Datei aus dem portablen Release-ZIP holen (gespeichert oder Deflate), mit CRC-32-Prüfung;
 //! für macOS (#150) den ganzen Ordner `Paneldeck.app/` mit Unix-Rechten ([`extract_tree`]).
-//! Kein ZIP64, keine Verschlüsselung – beides kommt in unseren Release-Dateien nicht vor und wird abgelehnt.
+//! Kein ZIP64, keine Verschlüsselung – beides kommt in unseren Release-Dateien nicht vor und wird abgelehnt. Ausnahme: das
+//! Sprachpaket (#368) mit ZIP64 und direkt aus der Datei ([`extract_tree_from`] mit [`FileSource`]).
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
@@ -197,71 +198,141 @@ fn u64_at(b: &[u8], i: usize) -> Option<u64> {
     b.get(i..i + 8).map(|s| u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
 }
 
-/// Zentrales Verzeichnis (Anzahl, Versatz) – mit ZIP64 (Sprachpaket, #368: große Archive mit vielen Dateien).
-fn directory64(zip: &[u8]) -> Result<(u64, u64), String> {
-    let lo = zip.len().saturating_sub(22 + 0xffff);
-    let eocd = (lo..=zip.len().saturating_sub(22)).rev().find(|&i| u32_at(zip, i) == Some(0x0605_4b50)).ok_or("zip: no end of central directory")?;
-    let mut count = u16_at(zip, eocd + 10).ok_or("zip")? as u64;
-    let mut cd_off = u32_at(zip, eocd + 16).ok_or("zip")? as u64;
-    // ZIP64: Locator direkt vor dem EOCD, dann der ZIP64-EOCD-Datensatz
-    if (count == 0xffff || cd_off == 0xffff_ffff) && eocd >= 20 && u32_at(zip, eocd - 20) == Some(0x0706_4b50) {
-        let rec = u64_at(zip, eocd - 20 + 8).ok_or("zip")? as usize;
-        if u32_at(zip, rec) != Some(0x0606_4b50) {
-            return Err("zip: damaged zip64 end of central directory".into());
-        }
-        count = u64_at(zip, rec + 32).ok_or("zip")?;
-        cd_off = u64_at(zip, rec + 48).ok_or("zip")?;
+/// Woraus ein ZIP gelesen wird: ein Puffer oder eine Datei (Sprachpaket, #368: bis über 1 GB, nie ganz im Speicher).
+pub trait Source {
+    fn len(&self) -> u64;
+    /// `n` Bytes ab `off` (Fehler, wenn das Archiv dort zu Ende ist).
+    fn read_at(&self, off: u64, n: usize) -> Result<Vec<u8>, String>;
+}
+
+impl Source for &[u8] {
+    fn len(&self) -> u64 {
+        <[u8]>::len(self) as u64
     }
-    if cd_off as usize >= zip.len() {
+    fn read_at(&self, off: u64, n: usize) -> Result<Vec<u8>, String> {
+        let start = usize::try_from(off).map_err(|_| "zip: truncated")?;
+        self.get(start..start.checked_add(n).ok_or("zip: truncated")?).map(<[u8]>::to_vec).ok_or_else(|| "zip: truncated".into())
+    }
+}
+
+/// ZIP in einer Datei: liest nur, was gebraucht wird (Verzeichnis, dann eine Datei zur Zeit).
+pub struct FileSource {
+    file: std::cell::RefCell<std::fs::File>,
+    len: u64,
+}
+
+impl FileSource {
+    pub fn new(file: std::fs::File) -> std::io::Result<FileSource> {
+        let len = file.metadata()?.len();
+        Ok(FileSource { file: std::cell::RefCell::new(file), len })
+    }
+}
+
+impl Source for FileSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, off: u64, n: usize) -> Result<Vec<u8>, String> {
+        use std::io::{Read, Seek, SeekFrom};
+        if off.checked_add(n as u64).is_none_or(|e| e > self.len) {
+            return Err("zip: truncated".into());
+        }
+        let mut f = self.file.borrow_mut();
+        f.seek(SeekFrom::Start(off)).map_err(|e| format!("zip: {e}"))?;
+        let mut v = vec![0u8; n];
+        f.read_exact(&mut v).map_err(|e| format!("zip: {e}"))?;
+        Ok(v)
+    }
+}
+
+/// Größtes zentrales Verzeichnis, das gelesen wird (200 000 Einträge brauchen etwa 20 MB).
+const MAX_DIRECTORY: u64 = 64 << 20;
+
+/// Zentrales Verzeichnis (Anzahl, Inhalt) – mit ZIP64 (Sprachpaket, #368: große Archive mit vielen Dateien).
+fn directory64(src: &dyn Source) -> Result<(u64, Vec<u8>), String> {
+    let len = src.len();
+    let tail_len = len.min(22 + 0xffff);
+    let tail_off = len - tail_len;
+    let tail = src.read_at(tail_off, tail_len as usize)?;
+    let rel = (0..=tail.len().saturating_sub(22)).rev().find(|&i| u32_at(&tail, i) == Some(0x0605_4b50)).ok_or("zip: no end of central directory")?;
+    let eocd = tail_off + rel as u64;
+    let mut count = u16_at(&tail, rel + 10).ok_or("zip")? as u64;
+    let mut cd_size = u32_at(&tail, rel + 12).ok_or("zip")? as u64;
+    let mut cd_off = u32_at(&tail, rel + 16).ok_or("zip")? as u64;
+    // ZIP64: Locator direkt vor dem EOCD, dann der ZIP64-EOCD-Datensatz
+    if (count == 0xffff || cd_off == 0xffff_ffff || cd_size == 0xffff_ffff) && eocd >= 20 {
+        let loc = src.read_at(eocd - 20, 20)?;
+        if u32_at(&loc, 0) == Some(0x0706_4b50) {
+            let rec_off = u64_at(&loc, 8).ok_or("zip")?;
+            let rec = src.read_at(rec_off, 56).map_err(|_| "zip: damaged zip64 end of central directory")?;
+            if u32_at(&rec, 0) != Some(0x0606_4b50) {
+                return Err("zip: damaged zip64 end of central directory".into());
+            }
+            count = u64_at(&rec, 32).ok_or("zip")?;
+            cd_size = u64_at(&rec, 40).ok_or("zip")?;
+            cd_off = u64_at(&rec, 48).ok_or("zip")?;
+        }
+    }
+    if cd_off.checked_add(cd_size).is_none_or(|e| e > eocd) {
         return Err("zip: damaged central directory".into());
     }
-    Ok((count, cd_off))
+    if cd_size > MAX_DIRECTORY {
+        return Err("zip: central directory too large".into());
+    }
+    Ok((count, src.read_at(cd_off, cd_size as usize)?))
 }
 
 /// Sprachpaket (#368): alle Einträge unter `prefix` nach `dest` schreiben (eine Datei zur Zeit im Speicher), mit ZIP64,
 /// CRC-Prüfung, Grenzen (`max_total` Bytes, `max_entries` Einträge) und denselben Regeln wie [`extract_tree`]: sichere
 /// relative Pfade, keine Symlinks/Sonderdateien, keine Verschlüsselung, keine Doppelten. Liefert die Zahl der Dateien.
+/// (Die App liest das Paket mit [`extract_tree_from`] direkt aus der Datei; diese Form aus dem Puffer für die Tests.)
+#[cfg(test)]
 pub fn extract_tree_to(zip: &[u8], prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64) -> Result<usize, String> {
-    let (count, cd_off) = directory64(zip)?;
+    extract_tree_from(&zip, prefix, dest, max_total, max_entries)
+}
+
+/// Wie [`extract_tree_to`], aus einer beliebigen Quelle (z. B. [`FileSource`]: das Archiv bleibt auf der Platte).
+pub fn extract_tree_from(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64) -> Result<usize, String> {
+    let (count, cd) = directory64(src)?;
     if count > max_entries {
         return Err("zip: too many entries".into());
     }
     let mut seen = std::collections::HashSet::new();
     let (mut total, mut files) = (0u64, 0usize);
-    let mut p = cd_off as usize;
+    let mut p = 0usize;
     for _ in 0..count {
-        if u32_at(zip, p) != Some(0x0201_4b50) {
+        if u32_at(&cd, p) != Some(0x0201_4b50) {
             return Err("zip: damaged central directory".into());
         }
-        let made_by = u16_at(zip, p + 4).ok_or("zip")?;
-        let flags = u16_at(zip, p + 8).ok_or("zip")?;
-        let method = u16_at(zip, p + 10).ok_or("zip")?;
-        let crc = u32_at(zip, p + 16).ok_or("zip")?;
-        let mut csize = u32_at(zip, p + 20).ok_or("zip")? as u64;
-        let mut usize_ = u32_at(zip, p + 24).ok_or("zip")? as u64;
-        let nlen = u16_at(zip, p + 28).ok_or("zip")? as usize;
-        let xlen = u16_at(zip, p + 30).ok_or("zip")? as usize;
-        let clen = u16_at(zip, p + 32).ok_or("zip")? as usize;
-        let ext = u32_at(zip, p + 38).ok_or("zip")?;
-        let mut local = u32_at(zip, p + 42).ok_or("zip")? as u64;
-        let raw = zip.get(p + 46..p + 46 + nlen).ok_or("zip")?;
+        let made_by = u16_at(&cd, p + 4).ok_or("zip")?;
+        let flags = u16_at(&cd, p + 8).ok_or("zip")?;
+        let method = u16_at(&cd, p + 10).ok_or("zip")?;
+        let crc = u32_at(&cd, p + 16).ok_or("zip")?;
+        let mut csize = u32_at(&cd, p + 20).ok_or("zip")? as u64;
+        let mut usize_ = u32_at(&cd, p + 24).ok_or("zip")? as u64;
+        let nlen = u16_at(&cd, p + 28).ok_or("zip")? as usize;
+        let xlen = u16_at(&cd, p + 30).ok_or("zip")? as usize;
+        let clen = u16_at(&cd, p + 32).ok_or("zip")? as usize;
+        let ext = u32_at(&cd, p + 38).ok_or("zip")?;
+        let mut local = u32_at(&cd, p + 42).ok_or("zip")? as u64;
+        let raw = cd.get(p + 46..p + 46 + nlen).ok_or("zip")?;
         // ZIP64-Zusatzfeld (0x0001): nur die Werte, die im festen Teil 0xFFFFFFFF sind, in dieser Reihenfolge
         let mut x = p + 46 + nlen;
         let xend = x + xlen;
         while x + 4 <= xend {
-            let (id, len) = (u16_at(zip, x).ok_or("zip")?, u16_at(zip, x + 2).ok_or("zip")? as usize);
+            let (id, len) = (u16_at(&cd, x).ok_or("zip")?, u16_at(&cd, x + 2).ok_or("zip")? as usize);
             if id == 1 {
                 let mut q = x + 4;
                 if usize_ == 0xffff_ffff {
-                    usize_ = u64_at(zip, q).ok_or("zip")?;
+                    usize_ = u64_at(&cd, q).ok_or("zip")?;
                     q += 8;
                 }
                 if csize == 0xffff_ffff {
-                    csize = u64_at(zip, q).ok_or("zip")?;
+                    csize = u64_at(&cd, q).ok_or("zip")?;
                     q += 8;
                 }
                 if local == 0xffff_ffff {
-                    local = u64_at(zip, q).ok_or("zip")?;
+                    local = u64_at(&cd, q).ok_or("zip")?;
                 }
             }
             x += 4 + len;
@@ -296,15 +367,19 @@ pub fn extract_tree_to(zip: &[u8], prefix: &str, dest: &std::path::Path, max_tot
         if usize_ > max_total.saturating_sub(total) {
             return Err("zip: content too large".into());
         }
-        let local = local as usize;
-        if u32_at(zip, local) != Some(0x0403_4b50) {
+        // Gepackt kann Deflate etwas größer sein als entpackt, aber nie viel (Schutz vor riesigen Leseaufträgen).
+        if csize > usize_ + usize_ / 8 + (64 << 10) {
+            return Err("zip: damaged entry size".into());
+        }
+        let head = src.read_at(local, 30).map_err(|_| "zip: damaged local header")?;
+        if u32_at(&head, 0) != Some(0x0403_4b50) {
             return Err("zip: damaged local header".into());
         }
-        let start = local + 30 + u16_at(zip, local + 26).ok_or("zip")? as usize + u16_at(zip, local + 28).ok_or("zip")? as usize;
-        let data = zip.get(start..start.checked_add(csize as usize).ok_or("zip")?).ok_or("zip: truncated")?;
+        let start = local + 30 + u16_at(&head, 26).ok_or("zip")? as u64 + u16_at(&head, 28).ok_or("zip")? as u64;
+        let data = src.read_at(start, csize as usize)?;
         let bytes = match method {
-            0 => data.to_vec(),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, (usize_ as usize).max(1)).map_err(|e| format!("zip: deflate {:?}", e.status))?,
+            0 => data,
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, (usize_ as usize).max(1)).map_err(|e| format!("zip: deflate {:?}", e.status))?,
             m => return Err(format!("zip: compression method {m}")),
         };
         if bytes.len() as u64 != usize_ || crc32(&bytes) != crc {
@@ -345,7 +420,20 @@ pub mod tests {
             let z = std::fs::read(&zp).unwrap();
             assert_eq!(extract_tree_to(&z, "x/langpack/", &d.join("o5"), 1 << 30, 100).unwrap(), 3);
             assert_eq!(std::fs::read(d.join("o5").join("tools").join("t2").join("f.bin")).unwrap(), vec![2u8; 70000]);
+            // direkt aus der Datei (das Archiv bleibt auf der Platte)
+            let fs = FileSource::new(std::fs::File::open(&zp).unwrap()).unwrap();
+            assert_eq!(extract_tree_from(&fs, "x/langpack/", &d.join("o6"), 1 << 30, 100).unwrap(), 3);
+            assert_eq!(std::fs::read(d.join("o6").join("tools").join("t0").join("f.bin")).unwrap(), vec![0u8; 70000]);
         }
+        // Aus der Datei wie aus dem Puffer, auch mit abgeschnittenem Archiv
+        let zf = d.join("plain.zip");
+        std::fs::write(&zf, &z).unwrap();
+        let fs = FileSource::new(std::fs::File::open(&zf).unwrap()).unwrap();
+        assert_eq!(extract_tree_from(&fs, "p-1/langpack/", &d.join("o7"), 1 << 20, 100).unwrap(), 2);
+        std::fs::write(&zf, &z[..z.len() / 2]).unwrap();
+        let fs = FileSource::new(std::fs::File::open(&zf).unwrap()).unwrap();
+        assert!(extract_tree_from(&fs, "p-1/langpack/", &d.join("o8"), 1 << 20, 100).is_err());
+        assert!(fs.read_at(fs.len() - 1, 2).is_err(), "über das Ende hinaus");
         let _ = std::fs::remove_dir_all(&d);
     }
 

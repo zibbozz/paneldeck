@@ -4,8 +4,10 @@
 //! Windows (Registry + Prozess, wie `portable_pty::CommandBuilder` ihn aufbaut), aufgelöst zu einer absoluten Datei – nie
 //! aus dem Projektordner (auch nicht relativ: `.`, leere Einträge, Einträge im Projekt). npm-Hüllen (`.cmd`/`.bat`)
 //! laufen über `cmd.exe /d /s /c` mit gequotetem Pfad; der Proxy von rustup (eine Kopie von `rustup.exe`) und der
-//! Python-Platzhalter des Microsoft Store (`WindowsApps`, 0 Byte) werden erkannt. Vertrauenswürdige Ordner bringen in
-//! 3.3.0 keine eigenen Server mit (`node_modules/.bin`, `.venv`).
+//! Python-Platzhalter des Microsoft Store (`WindowsApps`, 0 Byte) werden erkannt. Ab 3.5.0 (#397) bringen
+//! vertrauenswürdige Ordner ihre eigenen Server mit (`node_modules/.bin`, `.venv`, `vendor/bin`, Suche in
+//! [`super::project`]) – aber nur, wenn der Nutzer es für den Ordner erlaubt hat (Hinweisleiste, `trust.json`). Die
+//! PATH-Suche überspringt den Projektordner weiterhin. Reihenfolge: eigener Pfad > Projekt > Sprachpaket > PATH.
 
 use std::path::{Path, PathBuf};
 
@@ -161,12 +163,17 @@ impl Env<'_> {
         } else {
             Vec::new()
         };
-        let system32 = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32")).unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32"));
+        let system32 = system32();
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
         let rustup_size = home.and_then(|h| std::fs::metadata(h.join(".cargo").join("bin").join(if cfg!(windows) { "rustup.exe" } else { "rustup" })).ok()).map(|m| m.len());
         static IS_FILE: fn(&Path) -> Option<u64> = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
         Env { path, exts, project, system32, rustup_size, is_file: &IS_FILE }
     }
+}
+
+/// Ordner von System32 (für `cmd.exe` bei Hüllen).
+pub fn system32() -> PathBuf {
+    std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32")).unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32"))
 }
 
 /// Liegt `dir` im Projekt (oder ist relativ)? Dann wird dort nie gesucht.
@@ -281,7 +288,8 @@ impl Origin {
     }
 }
 
-/// Server-Suche des Projekts (#397: projekt-eigene Server in vertrauenswürdigen Ordnern) – hier nur der Haken.
+/// Server-Suche des Projekts (#397: projekt-eigene Server in vertrauenswürdigen Ordnern, [`super::project::find`];
+/// nur nach Erlaubnis des Nutzers für den Ordner).
 pub type ProjectLookup<'a> = &'a dyn Fn(&str, &[String]) -> Option<(String, Launch)>;
 
 /// Server einer Sprache in der Reihenfolge (#368): eigener Pfad je Sprache > Projekt (#397) > Sprachpaket (je Werkzeug
