@@ -1,7 +1,7 @@
 //! Selbst-Update des Sprachpakets (#368): Ist neben `paneldeck.exe` ein Sprachpaket installiert, wird das ZIP mit
-//! Sprachpaket (`paneldeck-<v>-windows-x64-langpack.zip`) zusätzlich zur Programmdatei geladen – aber nur, wenn sein
-//! SHA-256 in `SHA256SUMS.txt` von dem des zuletzt installierten Pakets abweicht (`langpack\.source-sha256`; ein Paket
-//! aus dem Voll-Installer oder von Hand hat diese Datei nicht und wird beim ersten Update einmal ersetzt). Geladen wird
+//! Sprachpaket (aus `paneldeck-<v>-windows-x64-full.zip`, dem ZIP mit allem; nur sein Teil `langpack/` wird ausgepackt) zusätzlich zur Programmdatei geladen – aber nur, wenn sein
+//! SHA-256 in `SHA256SUMS.txt` von dem des zuletzt installierten Pakets abweicht (`langpack\.source-sha256`, der Hash des Full-ZIPs – er ändert sich
+//! mit jeder Version; ein Paket aus dem Full-Installer oder von Hand hat diese Datei nicht und wird beim ersten Update einmal ersetzt). Geladen wird
 //! wie die Programmdatei (Prüfsummen-Datei, Name, eigene Größengrenze [`MAX_PACK_ZIP`], SHA-256), ausgepackt wird nur
 //! `paneldeck-<v>/langpack/` (ZIP64, Grenzen, sichere Pfade) direkt aus der Datei in einen Nachbarordner, der dann den
 //! alten ersetzt (zurück bei einem Fehler). Ein gescheitertes Paket-Update bricht das Programm-Update nie ab: das alte
@@ -11,16 +11,16 @@ use super::release::{expected_hash, Asset, Release};
 use super::version::Version;
 use std::path::{Path, PathBuf};
 
-/// Höchstens so viel ausgepackt bzw. so viele Einträge (Paket ≈ 0,3–1,2 GB, mit Reserve).
+/// Höchstens so viel ausgepackt bzw. so viele Einträge (Paket ≈ 0,3–1,5 GB, mit Reserve).
 pub const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_ENTRIES: u64 = 200_000;
-/// Höchstgröße des ZIPs mit Sprachpaket (eigene Grenze: `release::MAX_ASSET` mit 64 MB gilt für die Programmdatei).
-pub const MAX_PACK_ZIP: u64 = 2 * 1024 * 1024 * 1024;
+/// Höchstgröße des Full-ZIPs (Paneldeck + llama.cpp + Sprachpaket; eigene Grenze, `release::MAX_ASSET` gilt für Installer und ZIP).
+pub const MAX_PACK_ZIP: u64 = 3 * 1024 * 1024 * 1024;
 /// Datei im Paketordner mit dem SHA-256 des ZIPs, aus dem es kam.
 pub const SOURCE_FILE: &str = ".source-sha256";
 
 pub fn langpack_zip_name(v: &Version) -> String {
-    format!("paneldeck-{v}-windows-x64-langpack.zip")
+    format!("paneldeck-{v}-windows-x64-full.zip")
 }
 
 /// Ordner des Pakets neben der .exe.

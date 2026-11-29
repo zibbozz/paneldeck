@@ -130,14 +130,14 @@ if [ "$IS_WIN" = 1 ] && [ "${SKIP_LLAMACPP:-0}" != 1 ]; then
 fi
 if [ -n "$MAKENSIS" ]; then
   # Zwei Installer (ab 3.5.0): Lite (Paneldeck-Setup-<v>.exe, das Selbst-Update nimmt ihn) mit der Komponente „llama.cpp“
-  # (#404, standardmäßig nicht angehakt) und Full (…-full.exe) = Lite + Komponente „Sprachpaket“ (#368, standardmäßig angehakt).
-  # Die zweite Lizenzseite einer Komponente erscheint nur, wenn sie angehakt ist. Ohne llama.cpp-Cache (CI, --no-llamacpp)
-  # entsteht Lite ohne die Komponente; Full gibt es nur mit Sprachpaket.
+  # (#404, standardmäßig NICHT angehakt) und Full (…-full.exe, -DFULL) mit „llama.cpp“ und „Sprachpaket“ (#368), beide
+  # standardmäßig angehakt (abwählbar). Die zweite Lizenzseite einer Komponente erscheint nur, wenn sie angehakt ist. Ohne
+  # Caches (GitHub Actions, --no-llamacpp/--no-langpack) fehlen die Komponenten (Probe-Build); Full gibt es nur mit Sprachpaket.
   LITE_DEFS=()
   if [ -n "$LLAMA_DIR" ]; then LITE_DEFS+=(-DLLAMACPP="$(abspath "$LLAMA_DIR")"); fi
   "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"     ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
   if [ -n "$PACK_DIR" ]; then
-    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"       ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DLANGPACK="$(abspath "$PACK_DIR")" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
+    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"       ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DFULL -DLANGPACK="$(abspath "$PACK_DIR")" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
   fi
 else
   echo "Hinweis: makensis nicht gefunden – kein Installer (Windows: winget install NSIS.NSIS)"
@@ -215,14 +215,23 @@ if [ "$NOGIT" = 0 ]; then
 fi
 
 PACK_DIR="$PACK_DIR" LLAMA_DIR="$LLAMA_DIR" tools/package.sh "$V"
-# Die ZIPs mit Sprachpaket (#368) und llama.cpp (#404) entstehen erst hier: ebenfalls mit Defender prüfen, bevor etwas veröffentlicht wird.
-if [ "$IS_WIN" = 1 ] && [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ]; then
-  echo "== Defender-Prüfung des ZIPs mit llama.cpp"
-  defender_scan "$(abspath "dist/paneldeck-$V-windows-x64-llamacpp.zip")"
+# Beide ZIPs entstehen erst hier (das normale ZIP enthält llama.cpp, das Full-ZIP zusätzlich das Sprachpaket): ebenfalls mit Defender
+# prüfen, bevor etwas veröffentlicht wird.
+if [ "$IS_WIN" = 1 ]; then
+  for z in "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip"; do
+    if [ -f "dist/$z" ]; then
+      echo "== Defender-Prüfung von $z"
+      defender_scan "$(abspath "dist/$z")"
+    fi
+  done
 fi
-if [ "$IS_WIN" = 1 ] && [ -f "dist/paneldeck-$V-windows-x64-langpack.zip" ]; then
-  echo "== Defender-Prüfung des ZIPs mit Sprachpaket"
-  defender_scan "$(abspath "dist/paneldeck-$V-windows-x64-langpack.zip")"
+# Die vier Windows-Dateien (Lite/Full-Installer, ZIP/Full-ZIP) gehören zusammen zum Release: ohne die großen Caches (CI,
+# --no-llamacpp, --no-langpack) ist das ein Probe-Build und darf nicht veröffentlicht werden.
+if [ "$PUBLISH" = 1 ]; then
+  for f in "Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip"; do
+    [ -f "dist/$f" ] || { echo "dist/$f fehlt – ohne llama.cpp und Sprachpaket (Caches) kein Release (--publish)"; exit 1; }
+  done
+  [ -d "dist/llamacpp-$V/llamacpp/cpu" ] && [ -d "dist/langpack-$V/langpack/tools" ] || { echo "llama.cpp-/Sprachpaket-Ordner fehlen in dist/ – kein Release"; exit 1; }
 fi
 
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
@@ -230,7 +239,7 @@ fi
 SUMS_DIR="dist/sums-$V"
 mkdir -p "$SUMS_DIR"
 : > "$SUMS_DIR/SHA256SUMS.txt"
-for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-langpack.zip" "paneldeck-$V-windows-x64-llamacpp.zip"; do
+for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip"; do
   [ -f "dist/$f" ] || continue
   printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
 done
@@ -295,10 +304,8 @@ if [ "$PUBLISH" = 1 ]; then
   ci_assets macos "$MACOS_DIR" SHA256SUMS-macos.txt "${MACOS_FILES[@]}"
   cat "$SUMS_DIR/SHA256SUMS.txt"
   ASSETS=("dist/paneldeck-$V-windows-x64.zip")
-  # Sprachpaket (#368): ZIP mit Sprachpaket und Full-Installer
-  [ -f "dist/paneldeck-$V-windows-x64-langpack.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-langpack.zip")
-  # llama.cpp (#404): ZIP mit llama.cpp (der Lite-Installer enthält die Komponente)
-  [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-llamacpp.zip")
+  # Windows (ab 3.5.0): ZIP (mit llama.cpp), Full-ZIP (zusätzlich Sprachpaket), Lite- und Full-Installer
+  [ -f "dist/paneldeck-$V-windows-x64-full.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-full.zip")
   [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V-full.exe")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V.exe")
   for f in "${LINUX_FILES[@]}"; do ASSETS+=("$LINUX_DIR/$f"); done

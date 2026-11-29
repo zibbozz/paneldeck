@@ -232,7 +232,7 @@ def license_dir(t):
 
 def fetch_license(t):
     """Lizenztext aus dem Repository des Projekts zum Stand des Releases (für Archive ohne LICENSE), einmal je Version."""
-    if t["source"]["type"] == "github":
+    if t["source"]["type"] in ("github", "url") and t["source"].get("repo"):
         repo = t["source"]["repo"]
     elif t["source"]["type"] == "npm" and t.get("source_url", "").startswith("https://github.com/"):
         repo = t["source_url"][len("https://github.com/"):].strip("/")

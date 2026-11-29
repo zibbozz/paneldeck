@@ -171,7 +171,7 @@ Section "$(NAME_Main)" SecMain
 SectionEnd
 
 !ifdef LANGPACK
-; Sprachpaket (#368): nur im Full-Installer (-DLANGPACK), dort standardmäßig angehakt (abwählbar); NSIS zeigt die Größe.
+; Sprachpaket (#368): nur im Full-Installer (-DLANGPACK -DFULL), dort standardmäßig angehakt (abwählbar); NSIS zeigt die Größe.
 ; Der Lite-Installer (ohne -DLANGPACK) fasst einen vorhandenen Ordner langpack\ bei einem Update nie an (nur die Deinstallation räumt ihn weg).
 Section "$(NAME_Pack)" SecPack
   ; altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen
@@ -189,9 +189,13 @@ FunctionEnd
 !endif
 
 !ifdef LLAMACPP
-; llama.cpp (#404): in Lite und Full (-DLLAMACPP), standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente. Die Builds werden
-; ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
+; llama.cpp (#404): in Lite und Full (-DLLAMACPP); Lite: standardmäßig nicht angehakt, Full (-DFULL): angehakt (abwählbar); NSIS zeigt
+; die Größe der Komponente. Die Builds werden ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
+!ifdef FULL
+Section "$(NAME_Llama)" SecLlama
+!else
 Section /o "$(NAME_Llama)" SecLlama
+!endif
   RMDir /r "$INSTDIR\llamacpp\cpu"
   RMDir /r "$INSTDIR\llamacpp\vulkan"
   SetOutPath "$INSTDIR\llamacpp\cpu"
@@ -287,6 +291,10 @@ Function .onInit
     ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\llama-server.exe"
     ${OrIf} ${FileExists} "$INSTDIR\llamacpp\vulkan\llama-server.exe"
       !insertmacro SelectSection ${SecLlama}
+!ifdef FULL
+    ${Else}
+      !insertmacro UnselectSection ${SecLlama}
+!endif
     ${EndIf}
 !endif
   ${EndIf}
