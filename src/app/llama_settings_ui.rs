@@ -36,6 +36,8 @@ pub(super) struct LlamaSettingsUi {
     pub key_msg: Option<String>,
     /// Programm im PATH bzw. Komponente (zwischengespeichert, alle 10 s neu).
     pub found: Option<(Instant, Option<std::path::PathBuf>, program::Installed)>,
+    /// Bild-Projektoren neben einer Modelldatei (Ordner nicht in jedem Bild lesen; alle 5 s neu).
+    pub projectors: HashMap<String, (Instant, Vec<std::path::PathBuf>)>,
 }
 
 impl LlamaSettingsUi {
@@ -46,6 +48,21 @@ impl LlamaSettingsUi {
         }
         let (_, p, i) = self.found.clone().unwrap_or((Instant::now(), None, Default::default()));
         (p, i)
+    }
+
+    /// `mmproj-*.gguf` im Ordner der Modelldatei (zwischengespeichert, höchstens alle 5 s neu gelesen).
+    pub fn projectors(&mut self, file: &str) -> Vec<std::path::PathBuf> {
+        if let Some((t, v)) = self.projectors.get(file) {
+            if t.elapsed().as_secs() < 5 {
+                return v.clone();
+            }
+        }
+        let v: Vec<std::path::PathBuf> = std::path::Path::new(file).parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| gguf::is_projector_name(&n.to_string_lossy()) && n.to_string_lossy().to_ascii_lowercase().ends_with(".gguf"))).collect()).unwrap_or_default();
+        if self.projectors.len() > 64 {
+            self.projectors.clear();
+        }
+        self.projectors.insert(file.to_string(), (Instant::now(), v.clone()));
+        v
     }
 }
 
@@ -137,7 +154,9 @@ pub(super) fn server_section(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mu
         }
     });
     let origin = if !s.llamacpp.program.trim().is_empty() {
-        if std::path::Path::new(s.llamacpp.program.trim()).is_file() {
+        if !program::is_complete(std::path::Path::new(s.llamacpp.program.trim())) {
+            (lang.t("der Pfad muss vollständig sein (z. B. mit Laufwerk), nicht relativ", "the path must be complete (e.g. with a drive), not relative").to_string(), true)
+        } else if std::path::Path::new(s.llamacpp.program.trim()).is_file() {
             (lang.t("eigener Pfad", "own path").to_string(), false)
         } else {
             (lang.t("eigener Pfad nicht gefunden", "own path not found").to_string(), true)
@@ -313,8 +332,12 @@ pub(super) fn model_head(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, st:
     let status = lm::manager().status(&key);
     let cfg = s.model_cfg(name);
     let o = cfg.llamacpp.clone().unwrap_or_default();
-    let info = lc::file_info(s, name);
+    let info = lc::file_info_now(s, name);
     let exists = std::path::Path::new(&o.file).is_file();
+    // Kopf wird noch im Hintergrund gelesen: gleich noch einmal zeichnen.
+    if info.is_none() && exists && scan::header_now(std::path::Path::new(&o.file)).is_none() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
     ui.horizontal_wrapped(|ui| {
         let phase = status.as_ref().map(|x| x.phase.clone());
         let label = phase.as_ref().map(|p| p.label(lang)).unwrap_or_else(|| lang.t("nicht geladen", "not loaded").into());
@@ -344,10 +367,13 @@ pub(super) fn model_head(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, st:
                 Err(e) => st.key_msg = Some(e),
             }
         }
-        // Läuft mit anderen Einstellungen: erst ein Neustart übernimmt sie.
+        // Läuft mit anderen Einstellungen: erst ein Neustart übernimmt sie (ohne den Schlüssel zu entschlüsseln – das
+        // passiert erst beim Laden). Zurück auf 127.0.0.1 startet Paneldeck selbst neu, sobald das Modell nicht antwortet.
         if active {
-            if let (Some(x), Ok(spec)) = (status.as_ref(), lc::spec_for(s, name, lang)) {
-                if x.ctx != spec.ctx || x.jinja != spec.opts.jinja || x.host_all != spec.opts.host_all {
+            if let Some(x) = status.as_ref() {
+                if x.restart_pending || (x.host_all && !o.host_all) {
+                    ui.label(RichText::new(lang.t("Wird mit den neuen Einstellungen neu gestartet, sobald das Modell nicht mehr antwortet.", "Restarts with the new settings as soon as the model is not answering.")).small().color(warn_col()));
+                } else if x.ctx != lc::start_ctx(s, name) || x.jinja != o.jinja || x.host_all != o.host_all {
                     ui.label(RichText::new(lang.t("Geänderte Einstellungen gelten nach „Neu starten“.", "Changed settings apply after “Restart”.")).small().color(warn_col()));
                 }
             }
@@ -581,7 +607,7 @@ pub(super) fn model_options(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, 
         ui.checkbox(&mut o.no_kv_offload, lang.t("KV-Cache im Arbeitsspeicher", "KV cache in RAM"));
     });
     // Projektor
-    let projectors: Vec<std::path::PathBuf> = std::path::Path::new(&o.file).parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| gguf::is_projector_name(&n.to_string_lossy()) && n.to_string_lossy().to_ascii_lowercase().ends_with(".gguf"))).collect()).unwrap_or_default();
+    let projectors = st.projectors(&o.file);
     row(ui, st, &id("mmproj"), lang.t("Bilder (--mmproj)", "Images (--mmproj)"), lang.t(
         "Bild-Projektor (mmproj-….gguf) für Modelle, die Bilder lesen. Ohne Projektor kann das Modell unter llama.cpp keine Bilder sehen. Paneldeck schlägt einen Projektor aus demselben Ordner vor; nur ein Klick setzt ihn.",
         "Image projector (mmproj-….gguf) for models that read images. Without a projector the model cannot see images under llama.cpp. Paneldeck suggests a projector from the same folder; only a click sets it.",

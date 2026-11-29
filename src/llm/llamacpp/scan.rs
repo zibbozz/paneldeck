@@ -65,6 +65,27 @@ pub fn header(path: &Path) -> Result<GgufInfo, gguf::GgufError> {
     r
 }
 
+/// Wie [`header`], aber ohne zu warten: liegt der Kopf noch nicht im Zwischenspeicher, wird er im Hintergrund gelesen
+/// und `None` geliefert (für die Oberfläche und MCP-Antworten im Hauptdurchgang – eine langsame Platte hält sie nie auf).
+pub fn header_now(path: &Path) -> Option<Result<GgufInfo, gguf::GgufError>> {
+    static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let m = std::fs::metadata(path).ok()?;
+    let st = (path.to_path_buf(), m.len(), m.modified().ok());
+    if let Some((_, r)) = header_cache().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(s, _)| *s == st) {
+        return Some(r.clone());
+    }
+    let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    if !busy.iter().any(|p| p == path) && busy.len() < 8 {
+        busy.push(path.to_path_buf());
+        let p = path.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = header(&p);
+            BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != p);
+        });
+    }
+    None
+}
+
 fn is_gguf(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".gguf")
 }

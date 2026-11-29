@@ -37,6 +37,7 @@ fn main() {
         return;
     }
     println!("fake-llama-server args: {}", args.join(" "));
+    println!("fake-llama-server cwd: {}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default());
     for (k, _) in std::env::vars() {
         let u = k.to_ascii_uppercase();
         if u.starts_with("LLAMA_ARG_") || u == "HF_TOKEN" || u.starts_with("HUGGINGFACE_") {

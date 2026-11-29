@@ -27,8 +27,13 @@ fn mgr(exe: PathBuf, cpu_seen: Arc<std::sync::Mutex<Vec<bool>>>) -> &'static Man
         Ok(Program { path: exe.clone(), origin: Origin::Bundled, variant: "cpu".into(), cpu_only: cpu })
     }));
     m.set_free(Arc::new(|_| memory::Free { ram: Some(1 << 40), vram: None }));
-    m.set_work_dir(std::env::temp_dir());
+    m.set_work_dir(work_dir());
     m
+}
+
+/// Eigener Arbeitsordner der Tests (nie der Temp-Ordner selbst).
+fn work_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("paneldeck-test-llama-work-{}", std::process::id()))
 }
 
 /// Temporärer Ordner mit einer GGUF-Datei namens `name`.
@@ -87,10 +92,20 @@ fn a_model_loads_answers_and_stops_with_safe_arguments_and_a_clean_environment()
     assert_eq!(manager::http_get(port, "/props", None, Duration::from_secs(5)).unwrap().0, 401);
     assert_eq!(manager::http_get(port, "/props", Some("sk-local-1"), Duration::from_secs(5)).unwrap().0, 200);
     let log = log_text(m, &key);
-    for want in ["--offline", "--no-webui", "--host 127.0.0.1", "--log-colors off", "-ngl 0", "-fa off", "--fit on", "-np 1", "--no-jinja", "--no-slots", "fake-llama-server api-key: set"] {
+    for want in ["--offline", "--no-webui", "--host 127.0.0.1", "--log-colors off", "-ngl 0", "-fa off", "--fit on", "-np 1", "--no-jinja", "--no-slots", "--cors-origins localhost", "--no-cors-credentials", "--video-ffmpeg-dir", "fake-llama-server api-key: set"] {
         assert!(log.contains(want), "{want} fehlt:\n{log}");
     }
     assert!(!log.contains("env-leak") && !log.contains("sk-local-1"), "{log}");
+    // Eigener Arbeitsordner, nie der Temp-Ordner selbst.
+    assert!(log.lines().any(|l| l.starts_with("fake-llama-server cwd: ") && l.ends_with(&work_dir().display().to_string())), "{log}");
+    // Für Agenten: eigene Zeilen ohne Pfade und Ports (die Zeilen des Servers sind seine eigene Ausgabe).
+    let no = m.status(&key).unwrap().no;
+    let own: Vec<String> = m.log_tail_agent(no, 1000).unwrap().0.into_iter().filter(|l| l.starts_with(manager::OWN_PREFIX)).collect();
+    assert!(own.len() >= 3, "{own:?}");
+    for l in &own {
+        assert!(!l.contains(&port.to_string()) && !l.contains(&file.display().to_string()) && !l.contains("fake_llama_server"), "{l}");
+    }
+    assert!(log.contains(&format!("{} program: ", manager::OWN_PREFIX.trim_end())) && log.contains(&port.to_string()), "für den Nutzer mit Pfad und Port:\n{log}");
     let st = m.status(&key).unwrap();
     assert_eq!((st.phase.model_state(), st.phase.process_status(), st.process_id().starts_with("llamacpp-")), ("loaded", "running", true));
     assert!(m.stop(&key, StopReason::User));
@@ -288,6 +303,7 @@ fn a_chat_starts_the_server_and_gets_its_answer() {
     let mut s = LlmServer { id: id.clone(), kind: ServerKind::LlamaCpp, ..Default::default() };
     s.llamacpp.program = exe.display().to_string();
     s.set_model_cfg(LlmModel { llamacpp: Some(o), ..LlmModel::named("chat") });
+    manager::manager().set_work_dir(work_dir());
     let meta = crate::state::ChatMeta { server: id.clone(), model: "chat".into() };
     let cx = TurnContext { servers: vec![s], ..TurnContext::default() };
     let hist = vec![crate::chat::store::ChatMsg::new(crate::chat::store::Role::User, "hello llama")];
@@ -314,4 +330,141 @@ fn a_chat_starts_the_server_and_gets_its_answer() {
     assert_eq!(manager::manager().status(&key).unwrap().busy, 0, "nach der Antwort nicht mehr belegt");
     manager::manager().stop(&key, StopReason::User);
     wait_for(manager::manager(), &key, |p| matches!(p, Phase::Stopped(_)));
+}
+
+/// Manager mit einer langsamen Programmsuche (der Lauf bleibt so lange in `Starting`).
+fn slow_mgr(exe: PathBuf, delay: Duration) -> &'static Manager {
+    let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+    m.set_resolver(Arc::new(move |_own: &str, _b: Backend, cpu: bool| {
+        std::thread::sleep(delay);
+        Ok(Program { path: exe.clone(), origin: Origin::Bundled, variant: "cpu".into(), cpu_only: cpu })
+    }));
+    m.set_free(Arc::new(|_| memory::Free { ram: Some(1 << 40), vram: None }));
+    m.set_work_dir(work_dir());
+    m
+}
+
+/// Review #404, 2: Bei der Grenze 2 entlädt ein drittes Modell nur eines (das am längsten unbenutzte), nicht alle.
+#[test]
+fn a_new_model_evicts_only_as_many_as_needed() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let mk = |n: &str| {
+        let mut s = spec("srv-evict", n, &model_file("evict", &format!("{n}.gguf")), free_port());
+        s.max_loaded = 2;
+        s
+    };
+    let (a, b, c) = (mk("a"), mk("b"), mk("c"));
+    let (ka, kb, kc) = (a.key.clone(), b.key.clone(), c.key.clone());
+    m.request(a, Why::Chat, false);
+    assert_eq!(wait_for(m, &ka, |p| *p == Phase::Ready), Phase::Ready);
+    std::thread::sleep(Duration::from_millis(20));
+    m.request(b, Why::Chat, false);
+    assert_eq!(wait_for(m, &kb, |p| *p == Phase::Ready), Phase::Ready);
+    m.request(c, Why::Chat, false);
+    assert_eq!(wait_for(m, &kc, |p| *p == Phase::Ready), Phase::Ready);
+    assert_eq!(m.phase(&ka), Some(Phase::Stopped(StopReason::Swapped)), "a war am längsten unbenutzt");
+    assert_eq!(m.phase(&kb), Some(Phase::Ready), "b bleibt geladen");
+    m.stop_all();
+    m.wait_all_stopped(Duration::from_secs(10));
+}
+
+/// Review #404, 3: Stoppen während des Starts startet keinen Prozess mehr; Neustart während des Starts startet neu;
+/// ein Agenten-Laden während des Beendens lädt danach.
+#[test]
+fn stop_and_restart_while_starting_are_not_lost() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = slow_mgr(exe, Duration::from_millis(600));
+    let s = spec("srv-starting", "s", &model_file("starting", "s.gguf"), free_port());
+    let key = s.key.clone();
+    assert_eq!(m.request(s.clone(), Why::Chat, false), Phase::Starting);
+    assert!(m.stop(&key, StopReason::User));
+    assert_eq!(m.phase(&key), Some(Phase::Stopping));
+    assert_eq!(wait_for(m, &key, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::User));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!log_text(m, &key).contains("fake-llama-server args"), "kein Prozess gestartet:\n{}", log_text(m, &key));
+    assert!(manager::http_get(s.opts.port.unwrap(), "/health", None, Duration::from_millis(300)).is_err());
+    // Neustart mitten im Start: danach läuft er.
+    m.request(s.clone(), Why::Chat, false);
+    assert_eq!(m.restart(&key, Some(s.clone()), false, Why::User), Phase::Stopping);
+    assert_eq!(wait_for(m, &key, |p| *p == Phase::Ready), Phase::Ready);
+    // Paneldeck schließt mitten im Start: nichts bleibt übrig.
+    m.stop(&key, StopReason::User);
+    wait_for(m, &key, |p| matches!(p, Phase::Stopped(_)));
+    m.request(s.clone(), Why::Chat, false);
+    m.stop_all();
+    m.wait_all_stopped(Duration::from_secs(5));
+    assert_eq!(m.phase(&key), Some(Phase::Stopped(StopReason::Quit)));
+    // Laden, während das Modell beendet wird: lädt danach.
+    let m2 = mgr(fake_exe().unwrap(), Default::default());
+    let s2 = spec("srv-reload", "r", &model_file("reload", "r.gguf"), free_port());
+    let k2 = s2.key.clone();
+    m2.request(s2.clone(), Why::Chat, false);
+    assert_eq!(wait_for(m2, &k2, |p| *p == Phase::Ready), Phase::Ready);
+    m2.stop(&k2, StopReason::User);
+    assert_eq!(m2.request(s2, Why::Agent("agent".into()), false), Phase::Stopping);
+    assert_eq!(wait_for(m2, &k2, |p| *p == Phase::Ready), Phase::Ready);
+    m2.stop_all();
+    m2.wait_all_stopped(Duration::from_secs(10));
+}
+
+/// Review #404, 4: Ein Chat mitten in einer Runde (zwischen Werkzeugschritten, ohne laufende Anfrage) hält sein Modell:
+/// kein Leerlauf, kein Wechsel; erst danach.
+#[test]
+fn a_chat_in_the_middle_of_a_round_holds_its_model() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let mut a = spec("srv-hold", "a", &model_file("hold", "a.gguf"), free_port());
+    a.idle = Some(Duration::from_millis(200));
+    let b = spec("srv-hold", "b", &model_file("hold", "b.gguf"), free_port());
+    let (ka, kb) = (a.key.clone(), b.key.clone());
+    m.request(a, Why::Chat, false);
+    assert_eq!(wait_for(m, &ka, |p| *p == Phase::Ready), Phase::Ready);
+    m.set_held(&[ka.clone()].into_iter().collect());
+    assert!(m.status(&ka).unwrap().busy > 0, "zählt als antwortend");
+    std::thread::sleep(Duration::from_millis(400));
+    m.tick();
+    assert_eq!(m.phase(&ka), Some(Phase::Ready), "kein Leerlauf mitten in der Runde");
+    assert_eq!(m.request(b, Why::Preload, false), Phase::Queued, "anderes Modell wartet");
+    std::thread::sleep(Duration::from_millis(300));
+    m.tick();
+    assert_eq!((m.phase(&ka), m.phase(&kb)), (Some(Phase::Ready), Some(Phase::Queued)));
+    // Runde zu Ende: b darf, a wird entladen.
+    m.set_held(&Default::default());
+    assert_eq!(wait_for(m, &kb, |p| *p == Phase::Ready), Phase::Ready);
+    assert_eq!(m.phase(&ka), Some(Phase::Stopped(StopReason::Swapped)));
+    m.stop_all();
+    m.wait_all_stopped(Duration::from_secs(10));
+}
+
+/// Review #404, 10: Ein anstehender Neustart (z. B. Adresse von 0.0.0.0 zurück auf 127.0.0.1) wartet, bis das Modell
+/// nicht mehr antwortet, und übernimmt dann die neuen Angaben. (Geprüft am Kontext – ein Test auf 0.0.0.0 löste eine
+/// Firewall-Frage aus.)
+#[test]
+fn a_pending_restart_waits_for_the_answer_and_then_applies() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let s = spec("srv-again", "h", &model_file("again", "h.gguf"), free_port());
+    let key = s.key.clone();
+    m.request(s.clone(), Why::Chat, false);
+    assert_eq!(wait_for(m, &key, |p| *p == Phase::Ready), Phase::Ready);
+    assert!(log_text(m, &key).contains("-c 4096"));
+    let guard = m.begin_use(&key);
+    let mut back = s.clone();
+    back.ctx = 8192;
+    m.restart_soon(&key, back);
+    std::thread::sleep(Duration::from_millis(300));
+    m.tick();
+    let st = m.status(&key).unwrap();
+    assert_eq!((st.phase.clone(), st.restart_pending, st.ctx), (Phase::Ready, true, 4096), "nie mitten in einer Antwort");
+    drop(guard);
+    let end = Instant::now() + Duration::from_secs(20);
+    while (m.status(&key).unwrap().ctx != 8192 || m.phase(&key) != Some(Phase::Ready)) && Instant::now() < end {
+        m.tick();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let st = m.status(&key).unwrap();
+    assert_eq!((st.phase.clone(), st.ctx, st.n_ctx, st.restart_pending), (Phase::Ready, 8192, Some(8192), false));
+    m.stop_all();
+    m.wait_all_stopped(Duration::from_secs(10));
 }

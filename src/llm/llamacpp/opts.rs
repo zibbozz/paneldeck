@@ -480,6 +480,9 @@ pub fn parse_help(text: &str) -> Features {
     f
 }
 
+/// Wert für `--cors-origins` (laut `--help` von b12835: „special value 'localhost', only allow same-origin requests“).
+pub const CORS_ORIGINS: &str = "localhost";
+
 /// Optionen, ohne die Paneldeck `llama-server` nicht startet (Version zu alt).
 pub const REQUIRED: [&str; 6] = ["--host", "--port", "--ctx-size", "--offline", "--log-colors", "--n-gpu-layers"];
 
@@ -501,6 +504,9 @@ pub struct ArgInput<'a> {
     pub port: u16,
     /// Mit CPU starten, auch wenn das Programm GPUs kann (`-dev none`).
     pub cpu_only: bool,
+    /// Leerer Ordner für `--video-ffmpeg-dir` (leer = nicht übergeben): llama-server startet dann kein ffmpeg/ffprobe aus
+    /// dem PATH.
+    pub no_ffmpeg_dir: &'a str,
 }
 
 /// Argumente für `llama-server` aus den festen Feldern. Nie dabei: Schlüssel (geht über `LLAMA_API_KEY` in der
@@ -526,6 +532,20 @@ pub fn build_args(input: &ArgInput, f: &Features) -> Vec<String> {
     // Prompts anderer Programme auf diesem Rechner nicht über `/slots` lesbar machen.
     if f.has("--no-slots") {
         push("--no-slots", None);
+    }
+    // CORS: llama-server erlaubt sonst jede Herkunft (`*`) samt Anmeldedaten – jede Webseite im Browser könnte das Modell
+    // nutzen und `/props` (Modellpfad) lesen. `localhost` = nur Anfragen derselben Herkunft (Programme wie Paneldeck
+    // schicken keine `Origin`-Kopfzeile und sind nicht betroffen). Kein verborgener API-Schlüssel (andere Programme des
+    // Nutzers sollen den Port weiter nutzen können).
+    if f.has("--cors-origins") {
+        push("--cors-origins", Some(CORS_ORIGINS.into()));
+    }
+    if f.has("--no-cors-credentials") {
+        push("--no-cors-credentials", None);
+    }
+    // Videos: kein ffmpeg/ffprobe aus dem PATH (leerer eigener Ordner).
+    if f.has("--video-ffmpeg-dir") && !input.no_ffmpeg_dir.is_empty() {
+        push("--video-ffmpeg-dir", Some(input.no_ffmpeg_dir.to_string()));
     }
     push("-c", Some(input.ctx.to_string()));
     push("-ngl", Some(if input.cpu_only { "0".into() } else { o.gpu_layers.arg() }));
@@ -607,7 +627,7 @@ fn fmt_f(v: f32) -> String {
 /// Optionen, die Paneldeck nie übergibt (Prüfung in den Tests: keine davon in [`build_args`]).
 #[cfg(test)]
 pub const FORBIDDEN: &[&str] = &[
-    "--tools", "--agent", "-ag", "--ui-agent", "--mcp-servers-config", "--mcp-servers-json", "--ui-mcp-proxy", "--webui-mcp-proxy", "--media-path", "--media-allow-private-urls", "-hf", "-hfr", "--hf-repo", "-hff", "--hf-file", "-hft", "--hf-token", "-mu", "--model-url", "-mmu", "--mmproj-url", "--props", "--lora", "--lora-scaled", "--slot-save-path", "--connect", "--connect-code", "--rpc", "--path", "--api-key", "--api-key-file", "--metrics", "--allow-unauthenticated-tools", "--tools-runtime", "--cors-origins", "--webui", "--ui", "--models-dir", "--models-preset", "--chat-template-file", "--log-file",
+    "--tools", "--agent", "-ag", "--ui-agent", "--mcp-servers-config", "--mcp-servers-json", "--ui-mcp-proxy", "--webui-mcp-proxy", "--media-path", "--media-allow-private-urls", "-hf", "-hfr", "--hf-repo", "-hff", "--hf-file", "-hft", "--hf-token", "-mu", "--model-url", "-mmu", "--mmproj-url", "--props", "--lora", "--lora-scaled", "--slot-save-path", "--connect", "--connect-code", "--rpc", "--path", "--api-key", "--api-key-file", "--metrics", "--allow-unauthenticated-tools", "--tools-runtime", "--cors-methods", "--cors-headers", "--cors-credentials", "--webui", "--ui", "--models-dir", "--models-preset", "--chat-template-file", "--log-file",
 ];
 
 /// Ist diese Umgebungsvariable für den Kindprozess tabu? (`LLAMA_ARG_*` würde Optionen setzen, `LLAMA_API_KEY`
@@ -653,6 +673,8 @@ pub fn start_ctx(own: Option<u32>, model_max: Option<u64>) -> u32 {
 mod tests {
     use super::*;
 
+    const NOFF: &str = r"C:\data\llamacpp-work\no-ffmpeg";
+
     fn help() -> Features {
         parse_help(include_str!("testdata/help-b12835.txt"))
     }
@@ -661,7 +683,7 @@ mod tests {
     fn help_of_the_pinned_build_has_every_flag_paneldeck_needs() {
         let f = help();
         assert!(missing_features(&f).is_empty(), "{:?}", missing_features(&f));
-        for k in ["--no-jinja", "--jinja", "--fit", "--no-slots", "--device", "-dev", "-ngl", "-fa", "--reasoning-budget", "--chat-template", "-ctk", "-nkvo", "--mmproj", "-a", "--no-webui"] {
+        for k in ["--no-jinja", "--jinja", "--fit", "--no-slots", "--device", "-dev", "-ngl", "-fa", "--reasoning-budget", "--chat-template", "-ctk", "-nkvo", "--mmproj", "-a", "--no-webui", "--cors-origins", "--no-cors-credentials", "--video-ffmpeg-dir"] {
             assert!(f.has(k), "{k}");
         }
         assert!(f.fa_value);
@@ -678,11 +700,14 @@ mod tests {
     fn default_args_follow_the_decisions_and_never_contain_dangerous_options() {
         let f = help();
         let o = LlamaOpts::with_file(r"D:\m\model.gguf");
-        let a = build_args(&ArgInput { opts: &o, ctx: 32768, port: 9931, cpu_only: false }, &f);
+        let a = build_args(&ArgInput { opts: &o, ctx: 32768, port: 9931, cpu_only: false, no_ffmpeg_dir: NOFF }, &f);
         let s = a.join(" ");
-        for want in ["-m D:\\m\\model.gguf", "--host 127.0.0.1", "--port 9931", "--offline", "--no-webui", "--log-colors off", "--no-slots", "-c 32768", "-ngl 0", "-fa off", "--fit on", "-np 1", "--no-jinja"] {
+        for want in ["-m D:\\m\\model.gguf", "--host 127.0.0.1", "--port 9931", "--offline", "--no-webui", "--log-colors off", "--no-slots", "-c 32768", "-ngl 0", "-fa off", "--fit on", "-np 1", "--no-jinja", "--cors-origins localhost", "--no-cors-credentials", "--video-ffmpeg-dir C:\\data\\llamacpp-work\\no-ffmpeg"] {
             assert!(s.contains(want), "{want} fehlt in {s}");
         }
+        // CORS nur mit dem festen Wert (nie `*`).
+        let i = a.iter().position(|x| x == "--cors-origins").unwrap();
+        assert_eq!(a[i + 1], CORS_ORIGINS);
         for not in ["-ctk", "-ctv", "-nkvo", "--mmproj", "--temp", "--top-p", "--top-k", "--min-p", "--repeat-penalty", "-n ", "-a ", "-dev"] {
             assert!(!s.contains(not), "{not} in {s}");
         }
@@ -714,7 +739,7 @@ mod tests {
             chat_template: "chatml".into(),
             ..LlamaOpts::with_file(r"D:\m\model.gguf")
         };
-        let a = build_args(&ArgInput { opts: &o, ctx: 8192, port: 8000, cpu_only: false }, &f);
+        let a = build_args(&ArgInput { opts: &o, ctx: 8192, port: 8000, cpu_only: false, no_ffmpeg_dir: NOFF }, &f);
         let s = a.join(" ");
         for want in ["--mmproj D:\\m\\mmproj.gguf", "--host 0.0.0.0", "-ngl all", "-fa on", "--fit off", "-np 2", "-ctk q8_0", "-ctv q4_0", "-nkvo", "-n 1024", "--temp 0.25", "--top-p 0.9", "--top-k 30", "--min-p 0.1", "--repeat-penalty 1.1", "--jinja", "-a my-model", "-t 8", "-b 1024", "-ub 256", "--reasoning-budget 0", "--chat-template chatml"] {
             assert!(s.contains(want), "{want} fehlt in {s}");
@@ -724,13 +749,14 @@ mod tests {
             assert!(!FORBIDDEN.contains(&x.as_str()), "verbotene Option {x}");
         }
         // CPU erzwingen
-        let a = build_args(&ArgInput { opts: &o, ctx: 8192, port: 8000, cpu_only: true }, &f);
+        let a = build_args(&ArgInput { opts: &o, ctx: 8192, port: 8000, cpu_only: true, no_ffmpeg_dir: "" }, &f);
         let s = a.join(" ");
         assert!(s.contains("-ngl 0") && s.contains("-dev none"), "{s}");
+        assert!(!s.contains("--video-ffmpeg-dir") && s.contains("--cors-origins localhost"), "ohne leeren Ordner kein --video-ffmpeg-dir: {s}");
         // Alter Build: `-fa` nur als Schalter, kein `--fit`, Jinja standardmäßig aus.
         let old = parse_help("-m, --model F  x\n--host H  x\n--port P  x\n-c, --ctx-size N  x\n--offline  x\n--log-colors  x\n-ngl, --n-gpu-layers N  x\n-fa, --flash-attn  x\n--jinja  x\n--no-webui  x\n");
-        let a = build_args(&ArgInput { opts: &LlamaOpts::with_file("m.gguf"), ctx: 4096, port: 1, cpu_only: false }, &old).join(" ");
-        assert!(!a.contains("-fa") && !a.contains("--fit") && !a.contains("jinja") && !a.contains("--no-slots"), "{a}");
+        let a = build_args(&ArgInput { opts: &LlamaOpts::with_file("m.gguf"), ctx: 4096, port: 1, cpu_only: false, no_ffmpeg_dir: "x" }, &old).join(" ");
+        assert!(!a.contains("-fa") && !a.contains("--fit") && !a.contains("jinja") && !a.contains("--no-slots") && !a.contains("cors") && !a.contains("ffmpeg"), "nur Optionen, die das Programm kennt: {a}");
     }
 
     #[test]

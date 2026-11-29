@@ -32,6 +32,9 @@ const LINE_MAX: usize = 4096;
 pub const CRASH_LINES: usize = 8;
 /// Abstand der Abfragen von `/health` beim Laden.
 const HEALTH_EVERY: Duration = Duration::from_millis(250);
+/// Leerer Unterordner des Arbeitsordners für `--video-ffmpeg-dir`: llama-server findet dort kein ffmpeg/ffprobe und
+/// startet keines aus dem PATH (Videos gehen dann nicht; Paneldeck schickt keine).
+pub const NO_FFMPEG_DIR: &str = "no-ffmpeg";
 
 /// Ein Modell eines Servers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -212,25 +215,51 @@ pub enum WaitError {
     Memory(MemoryNote),
 }
 
+/// Vorsilbe der eigenen Zeilen von Paneldeck in der Ausgabe eines Servers.
+pub const OWN_PREFIX: &str = "[paneldeck] ";
+
+/// Eine Zeile der Ausgabe. Eigene Zeilen von Paneldeck haben eine Fassung für Agenten ohne Pfade und Ports
+/// (`read_process_output`); Zeilen des Servers sind seine eigene Ausgabe und gehen unverändert (als nicht
+/// vertrauenswürdig gekennzeichnet) an Agenten.
+#[derive(Debug)]
+struct Line {
+    text: String,
+    agent: Option<String>,
+}
+
 /// Ausgabe eines Servers.
 #[derive(Default, Debug)]
 pub struct Log {
-    lines: VecDeque<String>,
+    lines: VecDeque<Line>,
     /// Zeilen seit dem Start insgesamt (für `more_above`).
     pub total: u64,
 }
 
-impl Log {
-    pub fn push(&mut self, line: &str) {
-        let mut l: String = line.chars().filter(|c| *c != '\u{1b}').collect();
-        if l.len() > LINE_MAX {
-            let mut cut = LINE_MAX;
-            while !l.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            l.truncate(cut);
-            l.push('…');
+fn clean_line(line: &str) -> String {
+    let mut l: String = line.chars().filter(|c| *c != '\u{1b}').collect();
+    if l.len() > LINE_MAX {
+        let mut cut = LINE_MAX;
+        while !l.is_char_boundary(cut) {
+            cut -= 1;
         }
+        l.truncate(cut);
+        l.push('…');
+    }
+    l
+}
+
+impl Log {
+    /// Zeile des Servers.
+    pub fn push(&mut self, line: &str) {
+        self.push_line(Line { text: clean_line(line), agent: None });
+    }
+
+    /// Eigene Zeile von Paneldeck: `text` für den Nutzer, `agent` ohne Pfade und Ports (beide ohne Vorsilbe).
+    pub fn push_own(&mut self, text: &str, agent: &str) {
+        self.push_line(Line { text: clean_line(&format!("{OWN_PREFIX}{text}")), agent: Some(clean_line(&format!("{OWN_PREFIX}{agent}"))) });
+    }
+
+    fn push_line(&mut self, l: Line) {
         self.lines.push_back(l);
         self.total += 1;
         while self.lines.len() > LOG_LINES {
@@ -241,7 +270,13 @@ impl Log {
     /// Letzte `n` Zeilen und ob es davor mehr gibt.
     pub fn tail(&self, n: usize) -> (Vec<String>, bool) {
         let skip = self.lines.len().saturating_sub(n);
-        (self.lines.iter().skip(skip).cloned().collect(), skip > 0 || self.total > self.lines.len() as u64)
+        (self.lines.iter().skip(skip).map(|l| l.text.clone()).collect(), skip > 0 || self.total > self.lines.len() as u64)
+    }
+
+    /// Wie [`Log::tail`], aber eigene Zeilen in der Fassung für Agenten.
+    pub fn tail_agent(&self, n: usize) -> (Vec<String>, bool) {
+        let skip = self.lines.len().saturating_sub(n);
+        (self.lines.iter().skip(skip).map(|l| l.agent.clone().unwrap_or_else(|| l.text.clone())).collect(), skip > 0 || self.total > self.lines.len() as u64)
     }
 
     pub fn clear(&mut self) {
@@ -257,6 +292,8 @@ pub struct Entry {
     pub spec: LaunchSpec,
     pub phase: Phase,
     pub message: Option<String>,
+    /// [`Entry::message`] ohne Pfade und Ports (für Agenten).
+    pub message_agent: Option<String>,
     pub exit_code: Option<i64>,
     pub log: Arc<Mutex<Log>>,
     pub port: Option<u16>,
@@ -267,6 +304,12 @@ pub struct Entry {
     pub variant: String,
     /// Laufende Anfragen (Chats, die gerade senden oder darauf warten).
     pub busy: usize,
+    /// Ein Chat steckt mit diesem Modell mitten in einer Runde (zwischen Werkzeugschritten, wartet auf eine Freigabe
+    /// …), auch wenn gerade keine Anfrage läuft – setzt die App je Bild ([`Manager::set_held`]).
+    held: bool,
+    /// Nach dem Ende des laufenden Prozesses mit diesen Angaben neu starten (Neustart, Anfrage während des Beendens,
+    /// Adresse von 0.0.0.0 auf 127.0.0.1 zurückgestellt).
+    restart_spec: Option<LaunchSpec>,
     pub last_used: Instant,
     /// Startzeit (Sekunden seit 1970).
     pub started_at: Option<u64>,
@@ -279,6 +322,40 @@ pub struct Entry {
     ignore_memory: bool,
     /// Zuletzt per Agent geladen (für den Hinweis).
     pub by_agent: Option<String>,
+}
+
+impl Entry {
+    /// Antwortet das Modell gerade (eine Anfrage läuft oder ein Chat ist mitten in einer Runde)? Dann wird es nie
+    /// entladen – weder im Leerlauf noch für ein anderes Modell noch von einem Agenten.
+    pub fn answering(&self) -> bool {
+        self.busy > 0 || self.held
+    }
+
+    /// Der Prozess ist beendet: neu einreihen, wenn ein Neustart ansteht, sonst `Stopped`.
+    fn stopped(&mut self) {
+        self.port = None;
+        match self.restart_spec.take() {
+            Some(s) => {
+                self.spec = s;
+                self.phase = Phase::Queued;
+                self.queued_at = Instant::now();
+                self.message = None;
+                self.message_agent = None;
+                self.exit_code = None;
+            }
+            None => self.phase = Phase::Stopped(self.stop_reason.unwrap_or(StopReason::User)),
+        }
+    }
+}
+
+/// Pfade in einem Text durch ihren Dateinamen ersetzen (Meldungen für Agenten).
+fn redact(text: &str, paths: &[&str]) -> String {
+    let mut t = text.to_string();
+    for p in paths.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        t = t.replace(p, &name);
+    }
+    t
 }
 
 /// Hinweis an die App (Toast).
@@ -340,7 +417,11 @@ impl Manager {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Arbeitsordner der Prozesse: ein eigener, leerer Ordner von Paneldeck (nie der Temp-Ordner selbst, nie ein
+    /// Projekt- oder Modellordner – ggml lädt Bibliotheken auch aus dem Arbeitsordner). Darin ein leerer Ordner
+    /// [`NO_FFMPEG_DIR`] für `--video-ffmpeg-dir` (kein ffmpeg/ffprobe aus dem PATH).
     pub fn set_work_dir(&self, d: PathBuf) {
+        let _ = std::fs::create_dir_all(d.join(NO_FFMPEG_DIR));
         *self.work_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
     }
 
@@ -368,6 +449,7 @@ impl Manager {
                     spec: spec.clone(),
                     phase: Phase::Stopped(StopReason::User),
                     message: None,
+                    message_agent: None,
                     exit_code: None,
                     log: Arc::new(Mutex::new(Log::default())),
                     port: None,
@@ -377,6 +459,8 @@ impl Manager {
                     origin: None,
                     variant: String::new(),
                     busy: 0,
+                    held: false,
+                    restart_spec: None,
                     last_used: Instant::now(),
                     started_at: None,
                     queued_at: Instant::now(),
@@ -398,6 +482,16 @@ impl Manager {
             e.last_used = Instant::now();
             return e.phase.clone();
         }
+        // Wird gerade beendet: danach mit diesen Angaben neu starten (der alte Prozess gibt erst Port und Speicher frei).
+        if e.phase == Phase::Stopping {
+            e.restart_spec = Some(spec);
+            e.ignore_memory = ignore_memory;
+            if let Why::Agent(a) = &why {
+                e.by_agent = Some(a.clone());
+                g.notices.push(Notice::AgentLoaded { agent: a.clone(), model: key.model.clone() });
+            }
+            return Phase::Stopping;
+        }
         if why == Why::Preload && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
             return e.phase.clone();
         }
@@ -410,6 +504,7 @@ impl Manager {
         e.phase = Phase::Queued;
         e.queued_at = Instant::now();
         e.message = None;
+        e.message_agent = None;
         e.exit_code = None;
         if let Why::Agent(a) = &why {
             e.by_agent = Some(a.clone());
@@ -429,17 +524,19 @@ impl Manager {
         for i in order {
             let server = g.entries[i].spec.key.server.clone();
             let max = g.entries[i].spec.max_loaded.clamp(1, opts::MAX_LOADED) as usize;
-            let loaded = |g: &Inner| g.entries.iter().enumerate().filter(|(j, e)| *j != i && e.spec.key.server == server && matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready | Phase::Stopping)).count();
-            while loaded(&g) >= max {
+            let count = |g: &Inner, stopping: bool| g.entries.iter().enumerate().filter(|(j, e)| *j != i && e.spec.key.server == server && (matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) || (stopping && e.phase == Phase::Stopping))).count();
+            // Nur so viele entladen, dass neben den noch laufenden Platz für dieses ist (Modelle, die schon beendet
+            // werden, geben ihren Platz ohnehin frei – sie zählen hier nicht, sonst flögen alle anderen mit raus).
+            while count(&g, false) >= max {
                 // Am längsten unbenutztes, bereites, nicht antwortendes Modell entladen.
-                let victim = g.entries.iter().enumerate().filter(|(j, e)| *j != i && e.spec.key.server == server && e.phase == Phase::Ready && e.busy == 0).min_by_key(|(_, e)| e.last_used).map(|(j, _)| j);
+                let victim = g.entries.iter().enumerate().filter(|(j, e)| *j != i && e.spec.key.server == server && e.phase == Phase::Ready && !e.answering()).min_by_key(|(_, e)| e.last_used).map(|(j, _)| j);
                 match victim {
                     Some(j) => Self::stop_locked(&mut g.entries[j], StopReason::Swapped),
                     None => break,
                 }
             }
             // Wird noch eines beendet, zählt es mit (der Speicher ist erst danach frei).
-            if loaded(&g) >= max {
+            if count(&g, true) >= max {
                 continue;
             }
             g.next_gen += 1;
@@ -481,6 +578,11 @@ impl Manager {
     pub fn stop(&'static self, key: &Key, why: StopReason) -> bool {
         let mut g = self.lock();
         let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else { return false };
+        // Ausdrücklich gestoppt: auch ein anstehender Neustart entfällt.
+        e.restart_spec = None;
+        if e.phase == Phase::Stopping {
+            e.stop_reason = Some(why);
+        }
         Self::stop_locked(e, why);
         drop(g);
         self.cv.notify_all();
@@ -488,33 +590,68 @@ impl Manager {
         true
     }
 
-    /// Neu starten (gleiche Einstellungen, `spec` = neue, falls die App sie hat). `cpu` = einmal mit CPU.
+    /// Neu starten (gleiche Einstellungen, `spec` = neue, falls die App sie hat). `cpu` = einmal mit CPU. Läuft (oder
+    /// startet) gerade ein Prozess, wird er beendet und danach neu gestartet – auch mitten im Start (`Starting`).
     pub fn restart(&'static self, key: &Key, spec: Option<LaunchSpec>, cpu: bool, why: Why) -> Phase {
-        let spec = {
-            let mut g = self.lock();
-            let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else {
-                drop(g);
-                return match spec {
-                    Some(s) => self.request(s, why, false),
-                    None => Phase::Stopped(StopReason::User),
-                };
+        let mut g = self.lock();
+        let Some(i) = g.entries.iter().position(|e| &e.spec.key == key) else {
+            drop(g);
+            return match spec {
+                Some(s) => self.request(s, why, false),
+                None => Phase::Stopped(StopReason::User),
             };
-            e.force_cpu = cpu;
-            if e.phase.active() {
-                Self::stop_locked(e, StopReason::User);
-            }
-            spec.unwrap_or_else(|| e.spec.clone())
         };
-        // Erst nach dem Ende des alten Prozesses starten (der Port ist dann frei).
-        let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
-            let busy = self.phase(key).is_some_and(|p| p == Phase::Stopping);
-            if !busy || Instant::now() > deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        let e = &mut g.entries[i];
+        e.force_cpu = cpu;
+        let spec = spec.unwrap_or_else(|| e.spec.clone());
+        if !matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready | Phase::Stopping) {
+            drop(g);
+            return self.request(spec, why, false);
         }
-        self.request(spec, why, false)
+        // Erst nach dem Ende des alten Prozesses starten (Port und Speicher sind dann frei): `Entry::stopped`.
+        Self::stop_locked(e, StopReason::User);
+        e.restart_spec = Some(spec);
+        e.ignore_memory = false;
+        if let Why::Agent(a) = &why {
+            e.by_agent = Some(a.clone());
+            g.notices.push(Notice::AgentLoaded { agent: a.clone(), model: key.model.clone() });
+        }
+        drop(g);
+        self.cv.notify_all();
+        Phase::Stopping
+    }
+
+    /// Mit neuen Angaben neu starten, sobald das Modell nicht mehr antwortet (Adresse von 0.0.0.0 auf 127.0.0.1
+    /// zurückgestellt: der laufende Server darf nicht weiter im Netz erreichbar bleiben). Ohne laufenden Prozess nichts.
+    pub fn restart_soon(&'static self, key: &Key, spec: LaunchSpec) {
+        let mut g = self.lock();
+        let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else { return };
+        match e.phase {
+            Phase::Queued => e.spec = spec,
+            Phase::Starting | Phase::Loading | Phase::Ready | Phase::Stopping => e.restart_spec = Some(spec),
+            _ => {}
+        }
+        drop(g);
+        self.tick();
+    }
+
+    /// Chats, die mit ihrem Modell mitten in einer Runde stecken (setzt die App je Bild). Ein Modell, das hier fehlt,
+    /// gilt ab jetzt als unbenutzt (Leerlauf zählt ab hier).
+    pub fn set_held(&'static self, held: &std::collections::HashSet<Key>) {
+        let mut g = self.lock();
+        let mut released = false;
+        for e in g.entries.iter_mut() {
+            let h = held.contains(&e.spec.key);
+            if e.held && !h {
+                released = true;
+                e.last_used = Instant::now();
+            }
+            e.held = h;
+        }
+        drop(g);
+        if released {
+            self.pump();
+        }
     }
 
     /// Einstellung „Trotzdem laden“ bzw. kleinerer Kontext nach einer Speicher-Warnung.
@@ -526,6 +663,7 @@ impl Manager {
     pub fn stop_all(&self) {
         let mut g = self.lock();
         for e in g.entries.iter_mut() {
+            e.restart_spec = None;
             Self::stop_locked(e, StopReason::Quit);
         }
         drop(g);
@@ -544,6 +682,7 @@ impl Manager {
     pub fn retain(&'static self, keep: impl Fn(&Key) -> bool) {
         let mut g = self.lock();
         for e in g.entries.iter_mut().filter(|e| !keep(&e.spec.key)) {
+            e.restart_spec = None;
             Self::stop_locked(e, StopReason::Settings);
         }
         g.entries.retain(|e| keep(&e.spec.key) || e.phase == Phase::Stopping);
@@ -556,10 +695,22 @@ impl Manager {
         let mut g = self.lock();
         let now = Instant::now();
         for e in g.entries.iter_mut() {
-            if e.phase == Phase::Ready && e.busy == 0 {
+            // Anstehender Neustart (z. B. Adresse zurück auf 127.0.0.1): sobald das Modell nicht mehr antwortet.
+            if e.restart_spec.is_some() && matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) && !e.answering() {
+                let t = crate::state::t("Einstellungen geändert – Neustart", "settings changed – restarting");
+                e.log.lock().unwrap_or_else(|x| x.into_inner()).push_own(t, t);
+                Self::stop_locked(e, StopReason::Settings);
+                continue;
+            }
+            if e.phase == Phase::Ready && !e.answering() {
                 if let Some(idle) = e.spec.idle {
                     if now.duration_since(e.last_used) >= idle {
-                        e.log.lock().unwrap_or_else(|x| x.into_inner()).push(&format!("[paneldeck] unloaded after {} min without requests", idle.as_secs() / 60));
+                        let min = idle.as_secs() / 60;
+                        let t = match crate::state::lang() {
+                            Lang::De => format!("nach {min} min ohne Anfrage entladen"),
+                            Lang::En => format!("unloaded after {min} min without requests"),
+                        };
+                        e.log.lock().unwrap_or_else(|x| x.into_inner()).push_own(&t, &t);
                         Self::stop_locked(e, StopReason::Idle);
                     }
                 }
@@ -645,6 +796,13 @@ impl Manager {
         Some(r)
     }
 
+    /// Wie [`Manager::log_tail`], für Agenten: eigene Zeilen von Paneldeck ohne Pfade und Ports.
+    pub fn log_tail_agent(&self, no: u64, n: usize) -> Option<(Vec<String>, bool)> {
+        let log = self.lock().entries.iter().find(|e| e.no == no).map(|e| e.log.clone())?;
+        let r = log.lock().unwrap_or_else(|e| e.into_inner()).tail_agent(n);
+        Some(r)
+    }
+
     pub fn clear_log(&self, no: u64) {
         if let Some(l) = self.lock().entries.iter().find(|e| e.no == no).map(|e| e.log.clone()) {
             l.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -666,25 +824,56 @@ impl Manager {
     }
 
     /// Ein Lauf: Programm suchen und prüfen, Speicher schätzen, Port wählen, starten, auf `/health` warten, überwachen.
+    /// Wird der Lauf vor dem Start gestoppt (Stoppen, Neustart, Paneldeck schließt), startet er keinen Prozess mehr; ein
+    /// Zustand `Stopping` wird von keinem Zwischenschritt überschrieben.
     fn run(&'static self, spec: LaunchSpec, run_no: u64, log: Arc<Mutex<Log>>, stop: Arc<AtomicBool>, force_cpu: bool, ignore_memory: bool) {
         let key = spec.key.clone();
         let lang = crate::state::lang();
-        let say = |l: &str| log.lock().unwrap_or_else(|e| e.into_inner()).push(&format!("[paneldeck] {l}"));
-        let fail = |msg: String| {
-            say(&msg);
+        // Eigene Zeile: für den Nutzer und (ohne Pfade/Ports) für Agenten.
+        let say2 = |user: &str, agent: &str| log.lock().unwrap_or_else(|e| e.into_inner()).push_own(user, agent);
+        let model_paths = [spec.opts.file.as_str(), spec.opts.mmproj.as_str(), spec.program.as_str()];
+        // Abbruch vor dem Start: beendet ist beendet (ggf. mit anstehendem Neustart).
+        let early_stop = || {
+            self.update(&key, run_no, Entry::stopped);
+            self.pump();
+        };
+        let fail2 = |user: String, agent: String| {
+            say2(&user, &agent);
             self.update(&key, run_no, |e| {
-                e.phase = Phase::Failed;
-                e.message = Some(msg);
+                if e.phase == Phase::Stopping {
+                    e.stopped();
+                } else {
+                    e.phase = Phase::Failed;
+                    e.port = None;
+                    e.message = Some(user);
+                    e.message_agent = Some(agent);
+                }
             });
             self.pump();
+        };
+        let fail = |user: String| {
+            let agent = redact(&user, &model_paths);
+            fail2(user, agent)
         };
         let resolver = self.resolver.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let prog = match resolver(&spec.program, spec.opts.backend, force_cpu) {
             Ok(p) => p,
             Err(e) => return fail(e.text(lang)),
         };
-        say(&format!("program: {} ({})", prog.path.display(), prog.origin.label(Lang::En)));
+        let prog_s = prog.path.display().to_string();
+        let model_paths = [spec.opts.file.as_str(), spec.opts.mmproj.as_str(), spec.program.as_str(), prog_s.as_str()];
+        let fail = |user: String| {
+            let agent = redact(&user, &model_paths);
+            fail2(user, agent)
+        };
+        match lang {
+            Lang::De => say2(&format!("Programm: {prog_s} ({})", prog.origin.label(lang)), &format!("Programm: llama-server ({})", prog.origin.label(lang))),
+            Lang::En => say2(&format!("program: {prog_s} ({})", prog.origin.label(lang)), &format!("program: llama-server ({})", prog.origin.label(lang))),
+        }
         let Some(feat) = program::features(&prog.path) else { return fail(lang.t("llama-server antwortet nicht auf --help (kein llama-server oder beschädigt).", "llama-server does not answer --help (not llama-server or damaged).").into()) };
+        if stop.load(Ordering::SeqCst) {
+            return early_stop();
+        }
         let missing = opts::missing_features(&feat);
         if !missing.is_empty() {
             return fail(match lang {
@@ -698,36 +887,81 @@ impl Manager {
                 Lang::En => format!("The model file is missing: {}", spec.opts.file),
             });
         }
+        // Eigener, leerer Arbeitsordner (nie der Temp-Ordner, nie ein Projekt- oder Modellordner).
+        let Some(wd) = self.work_dir.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+            return fail(lang.t("Interner Fehler: Paneldeck hat noch keinen Arbeitsordner für llama-server – bitte erneut versuchen.", "Internal error: Paneldeck has no working folder for llama-server yet – please try again.").into());
+        };
         // Speicher schätzen (warnen, nie verhindern: „Trotzdem laden“ übergeht die Warnung).
         if !ignore_memory {
             let free = (self.free_mem.lock().unwrap_or_else(|e| e.into_inner()).clone())(&prog);
             if let Some(note) = memory_check(&spec, &prog, &free) {
-                say(&format!("memory warning: needs about {} MB, {} MB free", note.need.total() >> 20, (free.ram.unwrap_or(0) + free.vram.unwrap_or(0)) >> 20));
-                self.update(&key, run_no, |e| e.phase = Phase::MemoryWarning(note));
+                let (need, have) = (note.need.total() >> 20, (free.ram.unwrap_or(0) + free.vram.unwrap_or(0)) >> 20);
+                let t = match lang {
+                    Lang::De => format!("Speicher-Warnung: braucht etwa {need} MB, frei sind {have} MB"),
+                    Lang::En => format!("memory warning: needs about {need} MB, {have} MB free"),
+                };
+                say2(&t, &t);
+                self.update(&key, run_no, |e| {
+                    if e.phase == Phase::Stopping {
+                        e.stopped();
+                    } else {
+                        e.phase = Phase::MemoryWarning(note);
+                        e.port = None;
+                    }
+                });
                 self.pump();
                 return;
             }
         }
-        // Port: gewünschter bzw. Standard, sonst der nächste freie (außer „genau dieser Port“).
+        // Port: gewünschter bzw. Standard, sonst der nächste freie (außer „genau dieser Port“). Unter der Sperre
+        // vorgemerkt, damit zwei gleichzeitige Starts nicht denselben nehmen.
         let want = spec.opts.port.unwrap_or(opts::DEFAULT_PORT);
-        let taken: Vec<u16> = self.lock().entries.iter().filter(|e| e.spec.key != key && e.phase.active()).filter_map(|e| e.port).collect();
-        let host = if spec.opts.host_all { std::net::Ipv4Addr::UNSPECIFIED } else { std::net::Ipv4Addr::LOCALHOST };
-        let Some(port) = pick_port(host, want, spec.opts.exact_port, &taken) else {
-            return fail(match (lang, spec.opts.exact_port) {
-                (Lang::De, true) => format!("Port {want} ist belegt (eingestellt: genau dieser Port)."),
-                (Lang::En, true) => format!("Port {want} is in use (set to: exactly this port)."),
-                (Lang::De, false) => format!("Kein freier Port ab {want} gefunden."),
-                (Lang::En, false) => format!("No free port found from {want} on."),
-            });
+        let mut skip: Vec<u16> = Vec::new();
+        let port = loop {
+            let mut taken: Vec<u16> = self.lock().entries.iter().filter(|e| e.spec.key != key && e.phase.active()).filter_map(|e| e.port).collect();
+            taken.extend(&skip);
+            let Some(p) = pick_port(want, spec.opts.exact_port, spec.opts.host_all, &taken) else { break None };
+            let mut g = self.lock();
+            if g.entries.iter().any(|e| e.spec.key != key && e.phase.active() && e.port == Some(p)) {
+                // Inzwischen von einem anderen Start vorgemerkt.
+                drop(g);
+                skip.push(p);
+                continue;
+            }
+            if let Some(e) = g.entries.iter_mut().find(|e| e.spec.key == key && e.run_no == run_no) {
+                e.port = Some(p);
+            }
+            break Some(p);
+        };
+        let Some(port) = port else {
+            let (user, agent) = match (lang, spec.opts.exact_port) {
+                (Lang::De, true) => (format!("Port {want} ist belegt (eingestellt: genau dieser Port)."), "Der eingestellte Port ist belegt (eingestellt: genau dieser Port).".to_string()),
+                (Lang::En, true) => (format!("Port {want} is in use (set to: exactly this port)."), "The configured port is in use (set to: exactly this port).".to_string()),
+                (Lang::De, false) => (format!("Kein freier Port ab {want} gefunden."), "Kein freier Port gefunden.".to_string()),
+                (Lang::En, false) => (format!("No free port found from {want} on."), "No free port found.".to_string()),
+            };
+            return fail2(user, agent);
         };
         if port != want {
-            say(&format!("port {want} is in use – using {port}"));
+            let (user, agent) = match lang {
+                Lang::De => (format!("Port {want} ist belegt – nehme {port}"), "der eingestellte Port ist belegt – nehme den nächsten freien".to_string()),
+                Lang::En => (format!("port {want} is in use – using {port}"), "the configured port is in use – using the next free one".to_string()),
+            };
+            say2(&user, &agent);
         }
-        let args = opts::build_args(&opts::ArgInput { opts: &spec.opts, ctx: spec.ctx, port, cpu_only: prog.cpu_only }, &feat);
-        say(&format!("starting llama-server with {} arguments (context {}, port {port})", args.len(), spec.ctx));
+        let no_ffmpeg = wd.join(NO_FFMPEG_DIR);
+        let _ = std::fs::create_dir_all(&no_ffmpeg);
+        let args = opts::build_args(&opts::ArgInput { opts: &spec.opts, ctx: spec.ctx, port, cpu_only: prog.cpu_only, no_ffmpeg_dir: &no_ffmpeg.display().to_string() }, &feat);
+        match lang {
+            Lang::De => say2(&format!("starte llama-server mit {} Argumenten (Kontext {}, Port {port})", args.len(), spec.ctx), &format!("starte llama-server mit {} Argumenten (Kontext {})", args.len(), spec.ctx)),
+            Lang::En => say2(&format!("starting llama-server with {} arguments (context {}, port {port})", args.len(), spec.ctx), &format!("starting llama-server with {} arguments (context {})", args.len(), spec.ctx)),
+        }
+        // Letzte Gelegenheit vor dem Start: gestoppt (Stoppen, Neustart, Paneldeck schließt) = kein Prozess.
+        if stop.load(Ordering::SeqCst) {
+            return early_stop();
+        }
         let mut cmd = std::process::Command::new(&prog.path);
         cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-        let wd = self.work_dir.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(std::env::temp_dir);
         cmd.current_dir(&wd);
         for (k, _) in std::env::vars_os() {
             if k.to_str().is_some_and(opts::scrubbed_env) {
@@ -739,6 +973,8 @@ impl Manager {
         }
         cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
         crate::platform::process::hide_window(&mut cmd);
+        // Linux: endet mit Paneldeck, auch wenn Paneldeck abstürzt (macOS: beim normalen Beenden, `stop_all`).
+        crate::platform::process::die_with_parent(&mut cmd);
         let job = crate::platform::process::SessionJob::new();
         if let Some(j) = &job {
             j.kill_on_close();
@@ -774,7 +1010,10 @@ impl Manager {
         let origin = prog.origin;
         let variant = prog.variant.clone();
         if !self.update(&key, run_no, |e| {
-            e.phase = Phase::Loading;
+            // Ein Stoppen während des Starts bleibt stehen: die Schleife unten beendet den Prozess sofort.
+            if e.phase != Phase::Stopping {
+                e.phase = Phase::Loading;
+            }
             e.port = Some(port);
             e.origin = Some(origin);
             e.variant = variant;
@@ -804,9 +1043,15 @@ impl Manager {
                     let n_ctx = props.as_ref().and_then(|p| p["default_generation_settings"]["n_ctx"].as_u64()).map(|n| n.min(u32::MAX as u64) as u32);
                     let vision = props.as_ref().and_then(|p| p["modalities"]["vision"].as_bool());
                     let build = props.as_ref().and_then(|p| p["build_info"].as_str().map(str::to_string));
-                    say(&format!("ready on port {port}{}", n_ctx.map(|n| format!(", context {n}")).unwrap_or_default()));
+                    let ctx_s = n_ctx.map(|n| format!(", {} {n}", lang.t("Kontext", "context"))).unwrap_or_default();
+                    match lang {
+                        Lang::De => say2(&format!("bereit auf Port {port}{ctx_s}"), &format!("bereit{ctx_s}")),
+                        Lang::En => say2(&format!("ready on port {port}{ctx_s}"), &format!("ready{ctx_s}")),
+                    }
                     self.update(&key, run_no, |e| {
-                        e.phase = Phase::Ready;
+                        if e.phase != Phase::Stopping {
+                            e.phase = Phase::Ready;
+                        }
                         e.n_ctx = n_ctx;
                         e.vision = vision;
                         e.build = build;
@@ -827,23 +1072,38 @@ impl Manager {
         }
         match code {
             Err(c) => {
-                say("stopped");
+                let t = lang.t("beendet", "stopped");
+                say2(t, t);
                 self.update(&key, run_no, |e| {
-                    e.phase = Phase::Stopped(e.stop_reason.unwrap_or(StopReason::User));
                     e.exit_code = c;
-                    e.port = None;
+                    e.stopped();
                 });
             }
             Ok(c) => {
-                say(&format!("llama-server ended unexpectedly (exit code {})", c.map(|c| c.to_string()).unwrap_or_else(|| "?".into())));
+                let code_s = c.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+                let t = match lang {
+                    Lang::De => format!("llama-server ist unerwartet beendet (Exit-Code {code_s})"),
+                    Lang::En => format!("llama-server ended unexpectedly (exit code {code_s})"),
+                };
+                say2(&t, &t);
                 let model = key.model.clone();
+                let mut crashed = false;
                 self.update(&key, run_no, |e| {
-                    e.phase = Phase::Crashed;
                     e.exit_code = c;
-                    e.port = None;
-                    e.message = Some(crash_hint(c, lang));
+                    if e.phase == Phase::Stopping {
+                        // Endete von selbst, während es ohnehin beendet wurde: kein Absturz.
+                        e.stopped();
+                    } else {
+                        crashed = true;
+                        e.phase = Phase::Crashed;
+                        e.port = None;
+                        e.message = Some(crash_hint(c, lang));
+                        e.message_agent = e.message.clone();
+                    }
                 });
-                self.lock().notices.push(Notice::Crashed { model });
+                if crashed {
+                    self.lock().notices.push(Notice::Crashed { model });
+                }
             }
         }
         self.cv.notify_all();
@@ -943,9 +1203,14 @@ pub fn model_bytes(o: &LlamaOpts) -> u64 {
     total
 }
 
-/// Freien Port suchen: `want`, sonst die folgenden (außer `exact`); `taken` = schon vergebene eigener Server.
-pub fn pick_port(host: std::net::Ipv4Addr, want: u16, exact: bool, taken: &[u16]) -> Option<u16> {
-    let free = |p: u16| !taken.contains(&p) && std::net::TcpListener::bind((host, p)).is_ok() && (host == std::net::Ipv4Addr::LOCALHOST || std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, p)).is_ok());
+/// Freien Port suchen: `want`, sonst die folgenden (außer `exact`); `taken` = schon vergebene eigener Server. Geprüft
+/// wird nur auf 127.0.0.1 (ein Probe-Bind auf 0.0.0.0 löste für Paneldeck selbst eine Firewall-Frage aus); für
+/// `host_all` zusätzlich, ob dort schon jemand annimmt (ein Programm auf 0.0.0.0 nimmt auch über 127.0.0.1 an).
+pub fn pick_port(want: u16, exact: bool, host_all: bool, taken: &[u16]) -> Option<u16> {
+    let lo = std::net::Ipv4Addr::LOCALHOST;
+    let free = |p: u16| {
+        !taken.contains(&p) && std::net::TcpListener::bind((lo, p)).is_ok() && (!host_all || std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from((lo, p)), Duration::from_millis(200)).is_err())
+    };
     if exact {
         return free(want).then_some(want);
     }
@@ -962,23 +1227,32 @@ pub fn http_get(port: u16, path: &str, key: Option<&str>, timeout: Duration) -> 
     write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\n{auth}Connection: close\r\n\r\n").map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     s.take(4 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&buf);
-    let (head, body) = text.split_once("\r\n\r\n").ok_or("bad response")?;
-    let code: u16 = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("bad status")?;
-    let chunked = head.lines().any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
-    let body = if chunked { dechunk(body) } else { body.to_string() };
-    Ok((code, body))
+    parse_response(&buf)
 }
 
-fn dechunk(mut s: &str) -> String {
-    let mut out = String::new();
-    while let Some((len, rest)) = s.split_once("\r\n") {
+/// Antwort lesen: Status und Rumpf (Teilstücke von `chunked` werden als Bytes zusammengesetzt – ein Zeichen kann über
+/// zwei Stücke gehen; erst danach wird Text daraus).
+fn parse_response(buf: &[u8]) -> Result<(u16, String), String> {
+    let at = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("bad response")?;
+    let head = String::from_utf8_lossy(&buf[..at]);
+    let body = &buf[at + 4..];
+    let code: u16 = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("bad status")?;
+    let chunked = head.lines().any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
+    let body = if chunked { dechunk(body) } else { body.to_vec() };
+    Ok((code, String::from_utf8_lossy(&body).into_owned()))
+}
+
+fn dechunk(mut s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(i) = s.windows(2).position(|w| w == b"\r\n") {
+        let (len, rest) = (&s[..i], &s[i + 2..]);
+        let len = String::from_utf8_lossy(len);
         let Ok(n) = usize::from_str_radix(len.trim().split(';').next().unwrap_or(""), 16) else { break };
         if n == 0 || rest.len() < n {
             break;
         }
-        out.push_str(&rest[..n]);
-        s = rest[n..].strip_prefix("\r\n").unwrap_or(&rest[n..]);
+        out.extend_from_slice(&rest[..n]);
+        s = rest[n..].strip_prefix(b"\r\n").unwrap_or(&rest[n..]);
     }
     out
 }
@@ -990,6 +1264,8 @@ pub struct Status {
     pub key: Key,
     pub phase: Phase,
     pub message: Option<String>,
+    /// [`Status::message`] ohne Pfade und Ports (für Agenten).
+    pub message_agent: Option<String>,
     pub exit_code: Option<i64>,
     pub port: Option<u16>,
     pub n_ctx: Option<u32>,
@@ -997,7 +1273,10 @@ pub struct Status {
     pub build: Option<String>,
     pub origin: Option<Origin>,
     pub variant: String,
+    /// Laufende Anfragen, plus 1, wenn ein Chat mitten in einer Runde steckt (> 0 = antwortet, wird nie entladen).
     pub busy: usize,
+    /// Ein Neustart mit neuen Einstellungen steht an.
+    pub restart_pending: bool,
     pub started_at: Option<u64>,
     pub ctx: u32,
     pub jinja: bool,
@@ -1008,12 +1287,13 @@ pub struct Status {
 
 impl Status {
     fn of(e: &Entry) -> Status {
-        let idle_left = e.spec.idle.filter(|_| e.phase == Phase::Ready && e.busy == 0).map(|d| d.saturating_sub(e.last_used.elapsed()));
+        let idle_left = e.spec.idle.filter(|_| e.phase == Phase::Ready && !e.answering()).map(|d| d.saturating_sub(e.last_used.elapsed()));
         Status {
             no: e.no,
             key: e.spec.key.clone(),
             phase: e.phase.clone(),
             message: e.message.clone(),
+            message_agent: e.message_agent.clone(),
             exit_code: e.exit_code,
             port: e.port,
             n_ctx: e.n_ctx,
@@ -1021,7 +1301,8 @@ impl Status {
             build: e.build.clone(),
             origin: e.origin,
             variant: e.variant.clone(),
-            busy: e.busy,
+            busy: e.busy + usize::from(e.held),
+            restart_pending: e.restart_spec.is_some(),
             started_at: e.started_at,
             ctx: e.spec.ctx,
             jinja: e.spec.opts.jinja,
@@ -1080,15 +1361,29 @@ pub(crate) mod tests {
         assert!(more);
         l.push(&"x".repeat(LINE_MAX + 10));
         assert!(l.tail(1).0[0].ends_with('…'));
-        assert_eq!(dechunk("5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"), "hello world");
+        assert_eq!(dechunk(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"), b"hello world");
+        // Ein Zeichen über zwei Teilstücke (früher: Absturz beim Zerschneiden des Textes)
+        let r = parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n\xc3\r\n3\r\n\xa4x\xe2\r\n2\r\n\x82\xac\r\n0\r\n\r\n").unwrap();
+        assert_eq!(r, (200, "äx€".to_string()));
+        let r = parse_response(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+        assert_eq!(r, (503, "{}".to_string()));
+        assert!(parse_response(b"garbage").is_err());
         // belegter Port: der nächste freie; „genau dieser“ = keiner
         let l = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let busy = l.local_addr().unwrap().port();
-        assert_eq!(pick_port(std::net::Ipv4Addr::LOCALHOST, busy, true, &[]), None);
-        let p = pick_port(std::net::Ipv4Addr::LOCALHOST, busy, false, &[]).unwrap();
+        assert_eq!(pick_port(busy, true, false, &[]), None);
+        assert_eq!(pick_port(busy, true, true, &[]), None);
+        let p = pick_port(busy, false, false, &[]).unwrap();
         assert!(p > busy);
-        let q = pick_port(std::net::Ipv4Addr::LOCALHOST, p, false, &[p]).unwrap();
+        let q = pick_port(p, false, false, &[p]).unwrap();
         assert_ne!(q, p, "von einem eigenen Server belegt");
+        // eigene Zeilen: für Agenten ohne Pfad und Port
+        let mut l = Log::default();
+        l.push_own(r"program: C:\x\llama-server.exe, port 9931", "program: llama-server");
+        l.push("server line");
+        assert_eq!(l.tail(5).0, vec![r"[paneldeck] program: C:\x\llama-server.exe, port 9931".to_string(), "server line".into()]);
+        assert_eq!(l.tail_agent(5).0, vec!["[paneldeck] program: llama-server".to_string(), "server line".into()]);
+        assert_eq!(redact(r"The model file is missing: D:\m\x.gguf", &[r"D:\m\x.gguf", ""]), "The model file is missing: x.gguf");
     }
 
     #[test]

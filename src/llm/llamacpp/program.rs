@@ -60,6 +60,8 @@ pub enum ResolveError {
     OwnMissing(String),
     /// `.cmd`/`.bat` – Paneldeck startet nur echte Programme.
     Wrapper(String),
+    /// Relativer Pfad – hinge vom Arbeitsordner ab; nur vollständige Pfade.
+    Relative(String),
     NoVulkan,
     NoCuda,
     NotFound,
@@ -73,6 +75,8 @@ impl ResolveError {
             (ResolveError::OwnMissing(p), Lang::En) => format!("The llama-server program you set does not exist: {p}"),
             (ResolveError::Wrapper(p), Lang::De) => format!("Paneldeck startet llama-server nur als echtes Programm, nicht über eine .cmd/.bat-Hülle: {p}"),
             (ResolveError::Wrapper(p), Lang::En) => format!("Paneldeck only starts llama-server as a real program, not through a .cmd/.bat wrapper: {p}"),
+            (ResolveError::Relative(p), Lang::De) => format!("Der Pfad zu llama-server muss vollständig sein (z. B. C:\\llama\\llama-server.exe), nicht relativ: {p}"),
+            (ResolveError::Relative(p), Lang::En) => format!("The path to llama-server must be complete (e.g. C:\\llama\\llama-server.exe), not relative: {p}"),
             (ResolveError::NoVulkan, _) => lang.t("Der Vulkan-Build von llama.cpp ist nicht installiert (Komponente „llama.cpp“ im Voll-Installer oder ZIP mit llama.cpp).", "The Vulkan build of llama.cpp is not installed (component “llama.cpp” in the full installer or the ZIP with llama.cpp).").into(),
             (ResolveError::NoCuda, _) => lang.t("Kein CUDA-Build gefunden: einen CUDA-Build von llama.cpp samt CUDA-Laufzeit-DLLs in den Ordner llamacpp\\cuda13 oder llamacpp\\cuda12 neben Paneldeck auspacken.", "No CUDA build found: unpack a CUDA build of llama.cpp including the CUDA runtime DLLs into the folder llamacpp\\cuda13 or llamacpp\\cuda12 next to Paneldeck.").into(),
             (ResolveError::NotFound, _) => lang.t("llama-server nicht gefunden: die Komponente „llama.cpp“ installieren, llama.cpp selbst installieren (winget install llama.cpp, brew install llama.cpp) oder den Pfad in den Einstellungen des Servers eintragen.", "llama-server not found: install the component “llama.cpp”, install llama.cpp yourself (winget install llama.cpp, brew install llama.cpp) or enter its path in the server settings.").into(),
@@ -95,6 +99,12 @@ fn is_wrapper(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
 }
 
+/// Ein vollständiger Pfad? Unter Windows mit Laufwerk bzw. UNC (`\foo.exe` ohne Laufwerk zählt nicht), sonst
+/// absolut. Ein relativer Pfad hinge vom Arbeitsordner ab.
+pub fn is_complete(p: &Path) -> bool {
+    p.is_absolute()
+}
+
 /// Programm für ein Modell mit dieser Variante suchen. `own` = eigener Pfad des Servers (leer = keiner).
 pub fn resolve(own: &str, backend: Backend, force_cpu: bool, lk: &Lookup) -> Result<Program, ResolveError> {
     let cpu = force_cpu || backend == Backend::Cpu;
@@ -102,6 +112,9 @@ pub fn resolve(own: &str, backend: Backend, force_cpu: bool, lk: &Lookup) -> Res
         let p = PathBuf::from(own.trim());
         if is_wrapper(&p) {
             return Err(ResolveError::Wrapper(own.trim().into()));
+        }
+        if !is_complete(&p) {
+            return Err(ResolveError::Relative(own.trim().into()));
         }
         if !(lk.is_file)(&p) {
             return Err(ResolveError::OwnMissing(own.trim().into()));
@@ -349,16 +362,26 @@ mod tests {
 
     #[test]
     fn own_path_goes_first_then_bundled_then_path() {
-        let files: HashSet<PathBuf> = [PathBuf::from("/own/llama-server"), PathBuf::from("/app").join(BUNDLE_DIR).join(CPU_DIR).join(exe_name()), PathBuf::from("/app").join(BUNDLE_DIR).join(VULKAN_DIR).join(exe_name()), PathBuf::from("/app").join(BUNDLE_DIR).join("cuda12").join(exe_name())].into_iter().collect();
+        // eigener Pfad: vollständig (unter Windows mit Laufwerk)
+        let own = if cfg!(windows) { r"C:\own\llama-server.exe" } else { "/own/llama-server" };
+        let missing = if cfg!(windows) { r"C:\missing.exe" } else { "/missing" };
+        let files: HashSet<PathBuf> = [PathBuf::from(own), PathBuf::from("/app").join(BUNDLE_DIR).join(CPU_DIR).join(exe_name()), PathBuf::from("/app").join(BUNDLE_DIR).join(VULKAN_DIR).join(exe_name()), PathBuf::from("/app").join(BUNDLE_DIR).join("cuda12").join(exe_name())].into_iter().collect();
         let f = |p: &Path| files.contains(p);
         let yes = |_: &Path| true;
         let no = |_: &Path| false;
         let l = lk(&files, Some("/usr/bin/llama-server"), &yes, &f);
-        let p = resolve("/own/llama-server", Backend::Auto, false, &l).unwrap();
+        let p = resolve(own, Backend::Auto, false, &l).unwrap();
         assert_eq!((p.origin, p.cpu_only), (Origin::Own, false));
-        assert_eq!(resolve("/own/llama-server", Backend::Cpu, false, &l).unwrap().cpu_only, true, "CPU mit eigenem Programm: -dev none");
-        assert_eq!(resolve("/missing", Backend::Auto, false, &l), Err(ResolveError::OwnMissing("/missing".into())));
+        assert_eq!(resolve(own, Backend::Cpu, false, &l).unwrap().cpu_only, true, "CPU mit eigenem Programm: -dev none");
+        assert_eq!(resolve(missing, Backend::Auto, false, &l), Err(ResolveError::OwnMissing(missing.into())));
         assert!(matches!(resolve(r"C:\x\llama-server.cmd", Backend::Auto, false, &l), Err(ResolveError::Wrapper(_))));
+        // relativ: abgewiesen (hinge vom Arbeitsordner ab)
+        for rel in ["llama-server.exe", r"bin\llama-server.exe", "./llama-server", r"\llama-server.exe"] {
+            if !Path::new(rel).is_absolute() {
+                assert_eq!(resolve(rel, Backend::Auto, false, &l), Err(ResolveError::Relative(rel.into())), "{rel}");
+            }
+        }
+        assert!(!is_complete(Path::new("llama-server")) && !is_complete(Path::new(r"..\x\llama-server.exe")));
         if cfg!(windows) {
             let p = resolve("", Backend::Auto, false, &l).unwrap();
             assert_eq!((p.origin, p.variant.as_str()), (Origin::Bundled, "vulkan"), "Automatisch mit Vulkan-Gerät");
@@ -379,7 +402,7 @@ mod tests {
         let l4 = Lookup { path_hit: None, ..l3 };
         assert_eq!(resolve("", Backend::Auto, false, &l4), Err(ResolveError::NotFound));
         assert_eq!(resolve("", Backend::Vulkan, false, &l4), Err(ResolveError::NoVulkan));
-        for e in [ResolveError::NotFound, ResolveError::NoCuda, ResolveError::NoVulkan, ResolveError::OwnMissing("x".into()), ResolveError::Wrapper("y".into())] {
+        for e in [ResolveError::NotFound, ResolveError::NoCuda, ResolveError::NoVulkan, ResolveError::OwnMissing("x".into()), ResolveError::Wrapper("y".into()), ResolveError::Relative("z".into())] {
             assert_ne!(e.text(crate::state::Lang::De), e.text(crate::state::Lang::En));
         }
     }

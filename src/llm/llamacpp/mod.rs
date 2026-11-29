@@ -66,6 +66,13 @@ pub fn file_info(server: &LlmServer, model: &str) -> Option<gguf::GgufInfo> {
     scan::header(std::path::Path::new(&f)).ok()
 }
 
+/// Wie [`file_info`], ohne auf die Platte zu warten (Oberfläche, MCP): `None`, solange der Kopf im Hintergrund gelesen
+/// wird.
+pub fn file_info_now(server: &LlmServer, model: &str) -> Option<gguf::GgufInfo> {
+    let f = server.model_cfg(model).llamacpp.map(|o| o.file).filter(|f| !f.is_empty())?;
+    scan::header_now(std::path::Path::new(&f)).and_then(Result::ok)
+}
+
 /// Kurze Zeile eines Modells: „8B · Q4_K_M · 4,9 GB · max. 128K · Bilder“.
 pub fn short_line(info: Option<&gguf::GgufInfo>, file: &str, size: u64, mmproj: bool, lang: Lang) -> String {
     let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
