@@ -4312,8 +4312,10 @@ impl App {
                 ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of(("detached", id)), egui::ViewportCommand::Focus);
             }
             Action::Activate(id) | Action::Focus(id) => {
-                // Eine Sitzung nach vorn: die Ausgabe eines Prozesses (#243) macht ihr Platz.
+                // Eine Sitzung nach vorn: die Ausgabe eines Prozesses (#243) oder eines llama.cpp-Servers (#404) macht ihr
+                // Platz.
                 self.procs.view = None;
+                self.llama.view = None;
                 if let Some(pid) = self.entries.get(&id).map(|e| e.meta.project) {
                     self.switch_project(pid);
                 }
