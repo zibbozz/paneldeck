@@ -994,6 +994,8 @@ pub struct App {
     /// Einstellungsfenster (#395): Seite, Suche, Baum, Lage – je Hub-Fenster.
     settings_nav: settings_nav::Nav,
     capture_key: Option<String>,
+    /// Fenster, in denen das Loslassen von S nach Strg+Alt+S noch verschluckt werden muss (#413).
+    settings_hotkey_release: std::collections::HashSet<egui::ViewportId>,
     queue_open: Option<u64>,
     queue_draft: String,
     pending_actions: Vec<Action>,
@@ -1378,6 +1380,7 @@ impl App {
             detached: saved.detached.clone(),
             settings_nav: settings_nav::Nav::default(),
             capture_key: None,
+            settings_hotkey_release: Default::default(),
             queue_open: None,
             queue_draft: String::new(),
             pending_actions: Vec::new(),
@@ -1744,8 +1747,17 @@ impl App {
         if self.capture_key.is_some() {
             return;
         }
+        // Scancode der physischen Taste des Ereignisses (Dvorak/Colemak), nicht die US-Position von S.
         let layout = |k: Key| crate::vtkeys::char_scan_code(k).and_then(|sc| crate::platform::keyboard::altgr_char(sc, false));
-        match ctx.input_mut(|i| keys::take_settings_hotkey(&mut i.events, layout)) {
+        let vp = ctx.viewport_id();
+        let mut swallow = self.settings_hotkey_release.contains(&vp);
+        let fired = ctx.input_mut(|i| keys::take_settings_hotkey(&mut i.events, &mut swallow, layout));
+        if swallow {
+            self.settings_hotkey_release.insert(vp);
+        } else {
+            self.settings_hotkey_release.remove(&vp);
+        }
+        match fired {
             Some(false) if self.settings_open => self.settings_nav.raise = true,
             Some(false) => self.open_settings(settings_nav::Page::START),
             _ => {}

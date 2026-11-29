@@ -114,13 +114,45 @@ pub fn capture_verdict(m: Modifiers, k: Key) -> Capture {
 /// Strg+Alt ist unter Windows AltGr: Liefert die Taste mit der Belegung ein Zeichen (Polnisch AltGr+S = „ś“), kommt es als
 /// `Event::Text` direkt nach der Taste – oder (linkes Strg+Alt, kein Text von egui-winit) als Zeichen von `layout_char`.
 /// Dann wird getippt statt die Einstellungen zu öffnen, und die Ereignisse bleiben unberührt.
-pub fn take_settings_hotkey(events: &mut Vec<Event>, layout_char: impl Fn(Key) -> Option<String>) -> Option<bool> {
+///
+/// `swallow_release`: Merker je Fenster. Nach dem Auslösen wird auch das passende Loslassen von S entfernt (egal mit
+/// welchen Modifikatoren – Strg/Alt können zuerst losgelassen werden, ggf. erst in einem späteren Bild), sonst bekäme
+/// ein Terminal mit Kitty-Ereignistypen ein Loslassen ohne Drücken. `layout_char` bekommt die physische Taste des
+/// Ereignisses (Dvorak/Colemak: nicht die US-Position von S), ersatzweise `Key::S`.
+pub fn take_settings_hotkey(events: &mut Vec<Event>, swallow_release: &mut bool, layout_char: impl Fn(Key) -> Option<String>) -> Option<bool> {
+    let fired = take_press(events, layout_char);
+    if fired.is_some() {
+        *swallow_release = true;
+    }
+    // Kam das Loslassen nie an (z. B. im Einstellungsfenster, das danach den Fokus hat), beendet das nächste normale
+    // Drücken von S den Merker – sonst verlöre dieser spätere Tastendruck sein Loslassen.
+    if *swallow_release && fired.is_none() {
+        let press = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: true, .. }));
+        let release = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: false, .. }));
+        if press.is_some_and(|p| release.is_none_or(|r| p < r)) {
+            *swallow_release = false;
+        }
+    }
+    if *swallow_release {
+        if let Some(r) = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: false, .. })) {
+            events.remove(r);
+            *swallow_release = false;
+        }
+    }
+    fired
+}
+
+fn take_press(events: &mut Vec<Event>, layout_char: impl Fn(Key) -> Option<String>) -> Option<bool> {
     let pos = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: true, modifiers, .. } if is_reserved(*modifiers, Key::S)))?;
     let text_follows = events[pos + 1..]
         .iter()
         .take_while(|e| !matches!(e, Event::Key { pressed: true, .. }))
         .any(|e| matches!(e, Event::Text(t) if !t.is_empty() && t.chars().all(|c| !c.is_control())));
-    if text_follows || layout_char(Key::S).is_some() {
+    let physical = match &events[pos] {
+        Event::Key { physical_key: Some(p), .. } => *p,
+        _ => Key::S,
+    };
+    if text_follows || layout_char(physical).is_some() {
         return None;
     }
     let Event::Key { repeat, .. } = events.remove(pos) else { return None };
@@ -427,10 +459,10 @@ mod tests {
     #[test]
     fn settings_hotkey_fires_and_swallows_the_key() {
         let mut ev = vec![Event::PointerGone, ks(false, CA)];
-        assert_eq!(take_settings_hotkey(&mut ev, none), Some(false));
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), Some(false));
         assert!(!ev.iter().any(|e| matches!(e, Event::Key { .. })), "Terminal bekommt keine Taste");
         let mut ev = vec![ks(true, CA)];
-        assert_eq!(take_settings_hotkey(&mut ev, none), Some(true), "gehalten: nur verbrauchen");
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), Some(true), "gehalten: nur verbrauchen");
         assert!(ev.is_empty());
     }
 
@@ -438,25 +470,74 @@ mod tests {
     #[test]
     fn settings_hotkey_yields_to_altgr_text() {
         let mut ev = vec![ks(false, CA), Event::Text("ś".into())];
-        assert_eq!(take_settings_hotkey(&mut ev, none), None);
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), None);
         assert_eq!(ev.len(), 2);
         // Linkes Strg+Alt: egui liefert keinen Text, die Belegung aber ein Zeichen.
         let mut ev = vec![ks(false, CA)];
-        assert_eq!(take_settings_hotkey(&mut ev, |_| Some("ś".into())), None);
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, |_| Some("ś".into())), None);
         assert_eq!(ev.len(), 1);
         // Text einer späteren Taste im selben Bild zählt nicht.
         let mut ev = vec![ks(false, CA), Event::Key { key: Key::A, physical_key: Some(Key::A), pressed: true, repeat: false, modifiers: Modifiers::NONE }, Event::Text("a".into())];
-        assert_eq!(take_settings_hotkey(&mut ev, none), Some(false));
+        assert_eq!(take_settings_hotkey(&mut ev, &mut false, none), Some(false));
         assert_eq!(ev.len(), 2);
+    }
+
+    fn rel(m: Modifiers) -> Event {
+        Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: false, repeat: false, modifiers: m }
+    }
+
+    /// #413: Das Loslassen von S wird mit verschluckt, auch in einem späteren Bild und mit anderen Modifikatoren.
+    #[test]
+    fn settings_hotkey_swallows_the_release() {
+        let mut sw = false;
+        let mut ev = vec![ks(false, CA), rel(CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), Some(false));
+        assert!(ev.is_empty() && !sw, "gleiches Bild");
+        let mut ev = vec![ks(false, CA)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), Some(false));
+        assert!(sw);
+        let mut ev = vec![Event::PointerGone];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(sw && ev.len() == 1, "noch nicht losgelassen");
+        let mut ev = vec![rel(Modifiers::NONE)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), None);
+        assert!(ev.is_empty() && !sw, "Loslassen spaeter, ohne Modifikatoren");
+        // Ohne Ausloesen bleibt ein Loslassen unberuehrt.
+        let mut ev = vec![rel(CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert_eq!(ev.len(), 1);
+        // Loslassen kam nie an (Fokus im Einstellungsfenster): das naechste normale S behaelt Druecken und Loslassen.
+        let mut ev = vec![ks(false, CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(sw);
+        let s = Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut ev = vec![s.clone(), rel(Modifiers::NONE)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), None);
+        assert!(ev.len() == 2 && !sw, "normales S unberuehrt");
+        let mut ev = vec![ks(false, CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        let mut ev = vec![s];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(ev.len() == 1 && !sw, "Druecken allein beendet den Merker");
+    }
+
+    /// #413: Die Belegung wird für die physische Taste des Ereignisses gefragt (Dvorak: S liegt woanders).
+    #[test]
+    fn settings_hotkey_uses_physical_key() {
+        let ev = Event::Key { key: Key::S, physical_key: Some(Key::O), pressed: true, repeat: false, modifiers: CA };
+        let mut v = vec![ev];
+        assert_eq!(take_settings_hotkey(&mut v, &mut false, |k| (k == Key::O).then(|| "ø".to_string())), None);
+        let mut v = vec![ks(false, CA)];
+        assert_eq!(take_settings_hotkey(&mut v, &mut false, |k| (k == Key::S).then(|| "ś".to_string())), None);
     }
 
     /// #413: Andere Modifikatoren, Loslassen und andere Tasten lösen nicht aus.
     #[test]
     fn settings_hotkey_needs_exact_press() {
         for m in [Modifiers::CTRL, Modifiers::ALT, CA | Modifiers::SHIFT, Modifiers::CTRL | Modifiers::SHIFT] {
-            assert_eq!(take_settings_hotkey(&mut vec![ks(false, m)], none), None, "{m:?}");
+            assert_eq!(take_settings_hotkey(&mut vec![ks(false, m)], &mut false, none), None, "{m:?}");
         }
         let release = Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: false, repeat: false, modifiers: CA };
-        assert_eq!(take_settings_hotkey(&mut vec![release], none), None);
+        assert_eq!(take_settings_hotkey(&mut vec![release], &mut false, none), None);
     }
 }
