@@ -359,11 +359,13 @@ pub(super) fn peek_popup(ui: &mut Ui, at: Pos2, width: f32, ed: &mut EditorUi, l
     });
 }
 
-/// Markdown eines Servers, schlicht: Überschriften fett, Codeblöcke (```) abgesetzt in Monospace auf der Farbe der
-/// Codeblöcke, `Code` im Text monospace, Absätze umbrochen. Kein HTML, keine Bilder, Links nur als Text.
+/// Markdown eines Servers, schlicht: Überschriften fett, Codeblöcke (```sprache) abgesetzt auf der Farbe der Codeblöcke
+/// und – bei bekannter Sprache – mit den Syntaxfarben des Editors ([`super::smart_md`]), `Code` im Text monospace,
+/// Absätze umbrochen. Kein HTML, keine Bilder, Links nur als Text.
 pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
     let u = style::ui();
     let mut in_code = false;
+    let mut info = String::new();
     let mut code = String::new();
     let mut para = String::new();
     let mut shown = 0usize;
@@ -394,12 +396,11 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
         }
         if line.trim_start().starts_with("```") {
             if in_code {
-                egui::Frame::NONE.fill(u.code_bg).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(code.trim_end()).monospace()).wrap());
-                });
+                super::smart_md::code_block(ui, &info, &code);
                 code.clear();
             } else {
                 flush_para(ui, &mut para);
+                info = line.trim_start().trim_start_matches('`').trim().to_string();
             }
             in_code = !in_code;
             continue;
@@ -421,9 +422,7 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
         }
     }
     if in_code && !code.is_empty() {
-        egui::Frame::NONE.fill(u.code_bg).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(code.trim_end()).monospace()).wrap());
-        });
+        super::smart_md::code_block(ui, &info, &code);
     }
     flush_para(ui, &mut para);
 }
@@ -495,11 +494,7 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang) {
                             Content::Plain(s) => {
                                 ui.add(egui::Label::new(s.chars().take(8000).collect::<String>()).wrap());
                             }
-                            Content::Code { value, .. } => {
-                                egui::Frame::NONE.fill(u.code_bg).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
-                                    ui.add(egui::Label::new(RichText::new(value.chars().take(8000).collect::<String>()).monospace()).wrap());
-                                });
-                            }
+                            Content::Code { language, value } => super::smart_md::code_block(ui, language, value),
                         }
                     }
                 });

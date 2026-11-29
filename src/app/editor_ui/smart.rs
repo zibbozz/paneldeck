@@ -120,6 +120,8 @@ pub(crate) struct SmartUi {
     pub info: super::smart_info::Info,
     /// Umbenennen, Quick-Fixes, Formatieren über den Server, Vorschau der Änderungen (#397).
     pub edit: super::smart_edit::EditState,
+    /// Gliederung im linken Bereich und Sprungliste (#397).
+    pub outline: super::smart_outline::Outline,
     /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
     pub last_caret: HashMap<u64, eframe::egui::Pos2>,
     /// Ersatz für die Server-Suche (Tests).
@@ -553,7 +555,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) {
+            if self.nav_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) {
                 continue;
             }
             match r {
@@ -577,6 +579,7 @@ impl EditorUi {
             }
         }
         busy |= self.nav_tick();
+        busy |= self.outline_tick(now, settings);
         busy |= self.edit_tick(prefs, now);
         self.signature_tick();
         busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
@@ -692,6 +695,11 @@ impl EditorUi {
     /// Smart-Modus (#397).
     pub(super) fn smart_doc_info(&self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding, u64)> {
         self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.encoding, d.sent_rev))
+    }
+
+    /// Zeitpunkt der letzten Änderung, die an den Server ging (Tipp-Pause der Gliederung, #397).
+    pub(super) fn smart_edited_at(&self, doc: u64) -> Option<Instant> {
+        self.smart.docs.get(&doc).map(|d| d.edited_at)
     }
 
     /// Dokument, das beim Server `key` unter `uri` offen ist (#397: Ziele einer Bearbeitung).

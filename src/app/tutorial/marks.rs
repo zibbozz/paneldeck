@@ -94,6 +94,7 @@ spots! {
     // Editor-Reiter (#54, 3.0.0)
     TitlebarEditor = "titlebar.editor",
     EditorTree = "editor.tree",
+    EditorOutline = "editor.outline",
     EditorTabBar = "editor.tabs",
     EditorSplit = "editor.split_right",
     EditorText = "editor.text",

@@ -51,13 +51,14 @@ fn main() {
     let mut out = std::io::stdout();
     let mut versions: HashMap<String, String> = HashMap::new();
     let mut last_uri = String::new();
+    let mut symbol_requests = 0u32;
     let rng = |l0: u32, c0: u32, l1: u32, c1: u32| format!(r#"{{"start":{{"line":{l0},"character":{c0}}},"end":{{"line":{l1},"character":{c1}}}}}"#);
     while let Some(msg) = read(&mut r) {
         let method = field(&msg, "method").unwrap_or("");
         let id = field(&msg, "id").unwrap_or("0").to_string();
         match method {
             "initialize" => {
-                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"completionProvider":{{"triggerCharacters":["."]}},"renameProvider":{{"prepareProvider":true}},"codeActionProvider":{{"resolveProvider":true}},"documentFormattingProvider":true,"documentRangeFormattingProvider":true}}}}}}"#));
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"completionProvider":{{"triggerCharacters":["."]}},"renameProvider":{{"prepareProvider":true}},"codeActionProvider":{{"resolveProvider":true}},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentSymbolProvider":true}}}}}}"#));
                 write(&mut out, r#"{"jsonrpc":"2.0","id":"x1","method":"workspace/applyEdit","params":{"edit":{}}}"#);
             }
             "textDocument/didOpen" | "textDocument/didChange" => {
@@ -88,6 +89,11 @@ fn main() {
             }
             "codeAction/resolve" => {
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"title":"Lazy","kind":"quickfix","edit":{{"changes":{{"{last_uri}":[{{"range":{},"newText":"/* lazy */ "}}]}}}}}}}}"#, rng(0, 0, 0, 0)));
+            }
+            // Gliederung (#397): eine Funktion „main“ mit einer Variablen darin, je Anfrage gezählt (Name `main`, Detail = Zahl)
+            "textDocument/documentSymbol" => {
+                symbol_requests += 1;
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"name":"main","kind":12,"detail":"{symbol_requests}","range":{},"selectionRange":{},"children":[{{"name":"inner","kind":13,"range":{},"selectionRange":{}}}]}}]}}"#, rng(0, 0, 0, 12), rng(0, 3, 0, 7), rng(0, 10, 0, 11), rng(0, 10, 0, 11)));
             }
             "textDocument/formatting" | "textDocument/rangeFormatting" => {
                 if !field(&msg, "uri").unwrap_or("").contains("slow") {

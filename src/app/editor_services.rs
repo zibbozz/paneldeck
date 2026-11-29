@@ -350,6 +350,9 @@ impl App {
             style::toggle(ui, &mut s.signature_auto);
         });
         // Quick-Fixes und Formatieren über den Server (#397)
+        srow(ui, cx, "smart_outline_follow", |ui| {
+            style::toggle(ui, &mut s.outline_follow);
+        });
         srow(ui, cx, "smart_quick_fix", |ui| {
             style::toggle(ui, &mut s.quick_fix_bulb);
             ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));

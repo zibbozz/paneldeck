@@ -175,7 +175,7 @@ fn home(s: Spot) -> Home {
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
-        EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
+        EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
         TitlebarEditor | TitlebarTime => Home::Hub,
         TimeSubTabs | TimeNewAlarm | TimeOptions => Home::Time(super::super::time_ui::Sub::Alarms),
         TimePresets => Home::Time(super::super::time_ui::Sub::Timers),
@@ -235,6 +235,7 @@ fn preparations_open_the_home_of_each_target() {
         // Ziele des Editors, die erst eine Leiste oder ein Fenster zeigen
         match spot {
             Spot::EditorTree => assert!(has(Prep::EditorTree), "{}: Ordnerbaum einblenden", s.id),
+            Spot::EditorOutline => assert!(has(Prep::EditorOutline), "{}: Reiter Gliederung zeigen", s.id),
             Spot::EditorFind => assert!(has(Prep::EditorFind(true)), "{}: Suchleiste öffnen", s.id),
             Spot::EditorSearchFiles => assert!(has(Prep::EditorSearch(true)), "{}: Suchfenster öffnen", s.id),
             _ => {}
@@ -381,6 +382,11 @@ fn whats_new_lists_the_steps_since_a_version() {
     let smart = ids("3.3.0", "3.5.0");
     assert!(smart.contains(&"editor.smart_nav") && smart.contains(&"editor.smart_edit") && !smart.contains(&"editor.smart"), "{smart:?}");
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_edit")).map(|s| s.spot), Some(Some(Spot::EditorText)));
+    // Gliederung und Sprungliste (#397) kamen mit 3.5.0, Ziel ist der Reiter „Gliederung“ links (eigene Vorbereitung).
+    assert!(smart.contains(&"editor.outline"), "{smart:?}");
+    let outline = steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.outline")).expect("editor.outline");
+    assert_eq!(outline.spot, Some(Spot::EditorOutline));
+    assert!(outline.prep.contains(&Prep::EditorFile) && outline.prep.contains(&Prep::EditorOutline));
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.selection_menu")).map(|s| s.spot), Some(Some(Spot::EditorMenuBar)));
     // Pfadarten des Ziels (#392) kamen mit 3.2.0, im Kapitel Werkzeuge hinter dem Dateibaum.
     assert!(fmt.contains(&"tools.paths") && !fmt.contains(&"tools.files"), "{fmt:?}");

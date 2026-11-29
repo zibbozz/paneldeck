@@ -104,7 +104,7 @@ impl EditorUi {
     }
 
     /// Ort des Cursors der fokussierten Gruppe (für den Verlauf).
-    fn here(&self) -> Option<Place> {
+    pub(super) fn here(&self) -> Option<Place> {
         let t = self.panes.groups.get(&self.panes.focused)?.active_tab()?;
         let d = self.docs.get(&t.doc)?;
         let (line, col) = t.view.cursor_linecol(d);
@@ -258,6 +258,16 @@ impl EditorUi {
         }
         let id = self.open_path(&path, false);
         self.smart.nav.jump = Some((id, loc.selection.start, enc));
+        self.apply_nav_jump();
+    }
+
+    /// Im Dokument `doc` (aktiv in der fokussierten Gruppe) zur Position springen; der Ort davor kommt in den Verlauf,
+    /// Alt+← kommt also zurück (Gliederung, #397).
+    pub(crate) fn jump_in_doc(&mut self, doc: u64, pos: Pos, enc: Encoding) {
+        if let Some(h) = self.here() {
+            self.push_back(h);
+        }
+        self.smart.nav.jump = Some((doc, pos, enc));
         self.apply_nav_jump();
     }
 
