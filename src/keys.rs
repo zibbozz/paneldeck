@@ -92,6 +92,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_rename_alt", ""),
     ("ed_quick_fix", "Ctrl+Period"),
     ("ed_quick_fix_alt", ""),
+    // Sprungliste der Gliederung mit Suche (#397), mit leerer zweiter Belegung.
+    ("ed_outline", "Ctrl+R"),
+    ("ed_outline_alt", ""),
     // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
     ("ed_ai_complete", ""),
 ];
@@ -179,6 +182,8 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_rename_alt" => ("Editor: Symbol umbenennen (zweite Belegung)", "Editor: rename symbol (alternative)"),
         "ed_quick_fix" => ("Editor: Quick-Fix (Smart-Modus)", "Editor: quick fix (smart mode)"),
         "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
+        "ed_outline" => ("Editor: Gehe zu Symbol (Gliederung, Smart-Modus)", "Editor: go to symbol (outline, smart mode)"),
+        "ed_outline_alt" => ("Editor: Gehe zu Symbol (zweite Belegung)", "Editor: go to symbol (alternative)"),
         "ed_ai_complete" => ("Editor: KI-Vorschlag anfragen", "Editor: request AI suggestion"),
         _ => ("?", "?"),
     };

@@ -108,6 +108,8 @@ pub(super) enum Prep {
     Editor,
     /// Ordnerbaum des Editors einblenden.
     EditorTree,
+    /// Linken Bereich des Editors mit dem Reiter „Gliederung“ zeigen (#397).
+    EditorOutline,
     /// Beispieldatei der Tour im Editor öffnen und zeigen (eine eigene Datei im Temp-Ordner, nie eine des Nutzers).
     EditorFile,
     /// Suchleiste des Editors offen (mit Ersetzen) bzw. geschlossen.
@@ -665,6 +667,19 @@ const EDITOR: &[Step] = &[
             "{key:ed_rename} renames the symbol at the cursor: if only this file is affected it is one undo step right away, otherwise a preview shows every file as a diff with a checkbox (closed files are opened but not saved). When the cursor line has a diagnostic with a quick fix, a light bulb appears on the left – a click or {key:ed_quick_fix} opens the actions, also in the context menu. {key:ed_format} formats through the language server in smart mode (with a preview); JSON and XML stay with the built-in formatter.",
         ),
         prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.outline",
+        since: "3.5.0",
+        spot: Some(Spot::EditorOutline),
+        title: tx("Smart-Modus: Gliederung", "Smart mode: outline"),
+        body: tx(
+            "Links schaltet der Umschalter zwischen „Dateien“ und „Gliederung“. Die Gliederung zeigt die Symbole der Datei vom Sprachserver (Klassen, Funktionen …), folgt dem Cursor, lässt sich über das Filterfeld eingrenzen, und ein Klick springt hin ({key:ed_back} kommt zurück). {key:ed_outline} öffnet dieselbe Liste als Sprungliste mit Suche: tippen, mit den Pfeilen wählen, Enter springt, Esc schließt. Ohne Smart-Modus steht dort, warum es keine Gliederung gibt.",
+            "On the left, the switch toggles between “Files” and “Outline”. The outline shows the symbols of the file from the language server (classes, functions …), follows the cursor, can be narrowed with the filter field, and a click jumps there ({key:ed_back} comes back). {key:ed_outline} opens the same list as a jump list with search: type, choose with the arrows, Enter jumps, Esc closes. Without smart mode it says why there is no outline.",
+        ),
+        prep: &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::EditorSearch(false), Prep::Editor, Prep::EditorFile, Prep::EditorFind(false), Prep::EditorOutline],
         done: None,
         need: None,
     },

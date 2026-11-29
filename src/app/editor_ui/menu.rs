@@ -208,6 +208,8 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         // Smart-Modus (#397): Umbenennen und Quick-Fixes.
         Entry::Item(item("rename_symbol", lang.t("Symbol umbenennen …", "Rename symbol …"), key(prefs, lang, "ed_rename"), f(Cmd::Rename(g))).off(need_text().or_else(|| need_smart.clone()))),
         Entry::Item(item("quick_fix", lang.t("Quick-Fix …", "Quick fix …"), key(prefs, lang, "ed_quick_fix"), f(Cmd::QuickFix(g, None))).off(need_text().or_else(|| need_smart.clone()))),
+        // Gliederung (#397): Sprungliste mit Suche; der Reiter *Gliederung* steht im linken Bereich.
+        Entry::Item(item("outline_jump", lang.t("Gehe zu Symbol …", "Go to symbol …"), key(prefs, lang, "ed_outline"), f(Cmd::OutlineJump(g))).off(need_text().or_else(|| need_smart.clone()))),
     ];
 
     // ---- Auswahl (#394, wie Sublime Text): die Befehle der mehreren Cursor wirken nur mit dem Schalter.

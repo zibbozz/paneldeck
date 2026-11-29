@@ -38,6 +38,8 @@ mod smart_edit;
 mod smart_edit_tests;
 mod smart_edit_ui;
 mod smart_info;
+mod smart_md;
+mod smart_outline;
 mod smart_nav;
 mod smart_ui;
 mod text;
@@ -120,7 +122,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 21] = [
+pub(crate) const MENU_KEYS: [&str; 22] = [
     "split_r",
     "split_d",
     "palette",
@@ -142,6 +144,7 @@ pub(crate) const MENU_KEYS: [&str; 21] = [
     "ed_prev_problem",
     "ed_rename",
     "ed_quick_fix",
+    "ed_outline",
 ];
 
 impl Default for EditorPrefs {
@@ -866,6 +869,13 @@ impl super::App {
     /// Ordnerbaum einblenden.
     pub(crate) fn editor_show_tree(&mut self) {
         self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Files;
+    }
+
+    /// Linken Bereich mit dem Reiter „Gliederung“ einblenden (#397).
+    pub(crate) fn editor_show_outline(&mut self) {
+        self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Outline;
     }
 
     /// Suchleiste öffnen (mit Ersetzen) bzw. schließen.

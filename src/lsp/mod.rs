@@ -54,6 +54,8 @@ pub struct SmartSettings {
     pub hover_delay_ms: u32,
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397), Standard an.
     pub signature_auto: bool,
+    /// Die Gliederung im linken Bereich folgt dem Cursor (hebt das Symbol hervor und rollt hin, #397), Standard an.
+    pub outline_follow: bool,
     /// Ein Server ohne offenes Dokument endet nach so vielen Minuten, Standard 10 (Grenze aus dem Issue).
     pub idle_minutes: u32,
     /// Tipp-Pause, nach der Diagnosen wieder gezeigt werden (ms), Standard 500.
@@ -110,6 +112,7 @@ impl Default for SmartSettings {
             hover: true,
             hover_delay_ms: 300,
             signature_auto: true,
+            outline_follow: true,
             idle_minutes: 10,
             typing_pause_ms: 500,
             crash_max: 3,
@@ -143,6 +146,7 @@ impl SmartSettings {
             hover: o.get("hover").and_then(Value::as_bool) != Some(false),
             hover_delay_ms: num("hover_delay_ms", d.hover_delay_ms, HOVER_DELAY_RANGE),
             signature_auto: o.get("signature_auto").and_then(Value::as_bool) != Some(false),
+            outline_follow: o.get("outline_follow").and_then(Value::as_bool) != Some(false),
             idle_minutes: num("idle_minutes", d.idle_minutes, IDLE_MINUTES_RANGE),
             typing_pause_ms: num("typing_pause_ms", d.typing_pause_ms, TYPING_PAUSE_RANGE),
             crash_max: num("crash_max", d.crash_max, CRASH_MAX_RANGE),
@@ -188,6 +192,7 @@ impl SmartSettings {
             "hover": self.hover,
             "hover_delay_ms": self.hover_delay_ms,
             "signature_auto": self.signature_auto,
+            "outline_follow": self.outline_follow,
             "idle_minutes": self.idle_minutes,
             "typing_pause_ms": self.typing_pause_ms,
             "crash_max": self.crash_max,
@@ -495,9 +500,10 @@ mod tests {
         assert_eq!(t.own_args["c"], vec!["--log=error".to_string()]);
         assert_eq!(SmartSettings::from_value(Some(&t.to_value())), t);
         // #397: Hover und Signaturhilfe standardmäßig an, Ruhezeit begrenzt
-        assert!(d.hover && d.signature_auto && d.hover_delay_ms == 300);
+        assert!(d.hover && d.signature_auto && d.outline_follow && d.hover_delay_ms == 300);
         let h = SmartSettings::from_value(Some(&json!({"hover": false, "hover_delay_ms": 5, "signature_auto": false})));
         assert!(!h.hover && !h.signature_auto && h.hover_delay_ms == HOVER_DELAY_RANGE.0);
+        assert!(!SmartSettings::from_value(Some(&json!({"outline_follow": false}))).outline_follow);
         assert_eq!(SmartSettings::from_value(Some(&h.to_value())), h);
         // #397: Glühbirne an, Code-Aktionen nach 250 ms, beim Speichern höchstens 1 s warten, Formatierer je Sprache
         assert!(d.quick_fix_bulb && d.code_action_delay_ms == 250 && d.format_save_wait_ms == 1000 && d.formatter.is_empty());
