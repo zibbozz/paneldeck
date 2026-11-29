@@ -1732,10 +1732,23 @@ impl App {
     }
 
     fn binding(&self, id: &str) -> Option<(Modifiers, Key)> {
-        match self.settings.keys.get(id).and_then(|s| keys::parse(s)) {
-            // Eine früher aufgenommene Taste ohne Strg/Alt (z. B. „A“) wirkt nicht – sie finge jede Eingabe ab (#256).
-            Some((m, k)) => keys::usable(m, k).then_some((m, k)),
-            None => keys::DEFAULTS.iter().find(|(i, _)| *i == id).and_then(|(_, d)| keys::parse(d)),
+        // Eine früher aufgenommene Taste ohne Strg/Alt (z. B. „A“) wirkt nicht – sie finge jede Eingabe ab (#256); ebenso
+        // eine auf dem festen Strg+Alt+S (#413).
+        keys::effective(self.settings.keys.get(id).map(String::as_str), id)
+    }
+
+    /// Fest eingebautes Strg+Alt+S (#413): Einstellungen öffnen, in jedem Bereich und Fenster; sind sie schon offen, nur
+    /// nach vorn holen. Nicht bei laufender Kürzel-Aufnahme (die lehnt die Taste mit Hinweis ab). Unter Windows ist
+    /// Strg+Alt = AltGr: Ergibt die Taste dort ein Zeichen, wird es getippt (siehe `keys::take_settings_hotkey`).
+    pub(super) fn settings_hotkey(&mut self, ctx: &egui::Context) {
+        if self.capture_key.is_some() {
+            return;
+        }
+        let layout = |k: Key| crate::vtkeys::char_scan_code(k).and_then(|sc| crate::platform::keyboard::altgr_char(sc, false));
+        match ctx.input_mut(|i| keys::take_settings_hotkey(&mut i.events, layout)) {
+            Some(false) if self.settings_open => self.settings_nav.raise = true,
+            Some(false) => self.open_settings(settings_nav::Page::START),
+            _ => {}
         }
     }
 
@@ -2920,6 +2933,7 @@ impl App {
 
     /// Reiterwechsel per Tastatur (gilt in jedem Bereich; Terminals laufen im Hintergrund unverändert weiter).
     fn mode_shortcuts(&mut self, ctx: &egui::Context) {
+        self.settings_hotkey(ctx);
         if self.capture_key.is_some() {
             return;
         }

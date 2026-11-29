@@ -29,6 +29,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Agent interface: new error code **`memory_warning`** (`load_model` without `ignore_memory_warning`), and `stop_process`/`restart_process` answer **`busy`** for a model that is answering (#404).
 - Data folder: new optional fields in `settings.json` – `llm_servers[].kind = "llamacpp"`, `llm_servers[].llamacpp` (`program`, `model_dirs`, `max_loaded`, `idle_minutes`), `llm_servers[].models[].llamacpp` (the GGUF file and the fixed fields above; defaults are not written) and `llamacpp_hint_dismissed`; older versions keep such a server entry unchanged (#404).
 
+- **Ctrl+Alt+S opens the settings** everywhere in the app (terminal, editor, chats, the other tabs, detached windows; in the settings window itself it just brings it to the front). The shortcut is built in and cannot be changed or assigned to another action: *Settings → Shortcuts* lists it as fixed, recording it for another action is refused with a note, and an old saved binding on it is ignored. Ctrl+Alt is AltGr on Windows: where the key types a character on your keyboard layout (e.g. AltGr+S = "ś" on Polish), the character is typed and the settings do not open. The terminal does not receive the key when the shortcut fires (#413).
 ### Changed
 
 - Editor: the **menu bar** (*Settings → Editor → General → Menu bar*) is now **off by default**. Whoever has used Paneldeck so far keeps their saved setting. The tutorial shows the menu bar for its menu-bar steps even when it is off, and these steps say where to turn it on.

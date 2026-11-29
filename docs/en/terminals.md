@@ -172,8 +172,9 @@ All shortcuts can be changed under *Settings → Shortcuts*.
 | `Ctrl+Shift+1`…`9` (fixed) | Switch to project 1–9 |
 | `Alt+1`…`9` (fixed) | Session 1–9 of the current project |
 | `Ctrl+Alt+arrows` (fixed) | Focus the neighbouring pane |
+| `Ctrl+Alt+S` (fixed) | Open the settings (in every tab and window; if they are open, bring them to the front) |
 
-Modifiers must match exactly (`Ctrl+Shift+1` is not `Ctrl+1`). The fixed shortcuts are only used when their target exists; otherwise the key goes to the terminal. Custom shortcuts need Ctrl or Alt (F keys also work alone); while recording, Esc cancels. *Settings*, the update button and the MCP status are in the window header, right of the tabs. Dialog windows can be moved by their title bar, modal dialogs by the slim strip at the top; they open centred and stay inside the window.
+Modifiers must match exactly (`Ctrl+Shift+1` is not `Ctrl+1`). `Ctrl+Alt+S` cannot be assigned to another action (recording it is refused; an old saved binding is ignored). Ctrl+Alt is AltGr on Windows: if the key types a character on your layout (e.g. "ś" on Polish), the character is typed and the settings stay closed. The fixed shortcuts are only used when their target exists; otherwise the key goes to the terminal. Custom shortcuts need Ctrl or Alt (F keys also work alone); while recording, Esc cancels. *Settings*, the update button and the MCP status are in the window header, right of the tabs. Dialog windows can be moved by their title bar, modal dialogs by the slim strip at the top; they open centred and stay inside the window.
 
 The shortcuts of the to-do list are listed in [Todo list and tickets](todo-and-tickets.md#keyboard-shortcuts).
 
