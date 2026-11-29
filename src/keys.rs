@@ -124,6 +124,15 @@ pub fn take_settings_hotkey(events: &mut Vec<Event>, swallow_release: &mut bool,
     if fired.is_some() {
         *swallow_release = true;
     }
+    // Kam das Loslassen nie an (z. B. im Einstellungsfenster, das danach den Fokus hat), beendet das nächste normale
+    // Drücken von S den Merker – sonst verlöre dieser spätere Tastendruck sein Loslassen.
+    if *swallow_release && fired.is_none() {
+        let press = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: true, .. }));
+        let release = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: false, .. }));
+        if press.is_some_and(|p| release.is_none_or(|r| p < r)) {
+            *swallow_release = false;
+        }
+    }
     if *swallow_release {
         if let Some(r) = events.iter().position(|e| matches!(e, Event::Key { key: Key::S, pressed: false, .. })) {
             events.remove(r);
@@ -497,6 +506,19 @@ mod tests {
         let mut ev = vec![rel(CA)];
         take_settings_hotkey(&mut ev, &mut sw, none);
         assert_eq!(ev.len(), 1);
+        // Loslassen kam nie an (Fokus im Einstellungsfenster): das naechste normale S behaelt Druecken und Loslassen.
+        let mut ev = vec![ks(false, CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(sw);
+        let s = Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut ev = vec![s.clone(), rel(Modifiers::NONE)];
+        assert_eq!(take_settings_hotkey(&mut ev, &mut sw, none), None);
+        assert!(ev.len() == 2 && !sw, "normales S unberuehrt");
+        let mut ev = vec![ks(false, CA)];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        let mut ev = vec![s];
+        take_settings_hotkey(&mut ev, &mut sw, none);
+        assert!(ev.len() == 1 && !sw, "Druecken allein beendet den Merker");
     }
 
     /// #413: Die Belegung wird für die physische Taste des Ereignisses gefragt (Dvorak: S liegt woanders).
