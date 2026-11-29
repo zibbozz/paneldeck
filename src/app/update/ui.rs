@@ -52,6 +52,10 @@ impl App {
 
     fn update_install_now(&mut self, ctx: &egui::Context) {
         self.updater.confirm_restart = false;
+        // Sprachpaket (#368): laufende Sprachserver sperren ihre Dateien – vorher beenden (sie starten von selbst neu).
+        if self.updater.prepared_pack.is_some() {
+            self.ed.smart.servers.stop_all();
+        }
         let backup = self.update_backup_target();
         self.updater.start_install(self.exe.clone(), backup, self.settings.language, ctx);
     }
@@ -104,6 +108,28 @@ impl App {
         if self.updater.dialog {
             self.update_dialog_ui(ctx);
         }
+        if self.updater.restart_note.is_some() {
+            self.update_restart_note_ui(ctx);
+        }
+    }
+
+    /// Programm installiert, Sprachpaket nicht (#368): Meldung, dann *Neu starten*.
+    fn update_restart_note_ui(&mut self, ctx: &egui::Context) {
+        let lang = self.settings.language;
+        let Some(note) = self.updater.restart_note.clone() else { return };
+        let mut go = false;
+        style::movable(ctx, Id::new("update_restart_note"), egui::Window::new(lang.t("Update installiert", "Update installed"))).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.set_max_width(440.0);
+            ui.colored_label(Color32::from_rgb(0xff, 0xa0, 0x40), note);
+            ui.add_space(S2);
+            if ui.button(RichText::new(lang.t("Jetzt neu starten", "Restart now")).strong()).clicked() {
+                go = true;
+            }
+        });
+        if go {
+            self.updater.restart_note = None;
+            self.update_restart();
+        }
     }
 
     /// Knopf in der Fensterleiste, links neben „Einstellungen“ (`right` = rechte Kante, #240). Nur sichtbar, wenn ein Update
@@ -117,6 +143,7 @@ impl App {
         let (done, total) = self.updater.progress();
         let frac = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
         let (label, tip) = match self.updater.phase {
+            Phase::Downloading if self.updater.pack_downloading() => (format!("{:.0} %", frac * 100.0), format!("{} {version} …", lang.t("Sprachpaket wird geladen:", "Downloading language pack"))),
             Phase::Downloading => (format!("{:.0} %", frac * 100.0), format!("{} {version} …", lang.t("Update wird geladen:", "Downloading update"))),
             Phase::Ready => (lang.t("Neu starten", "Restart").to_string(), format!("{} {version} {}", lang.t("Update", "Update"), lang.t("ist bereit – klicken zum Neustarten", "is ready – click to restart"))),
             Phase::Installing => ("…".to_string(), lang.t("Update wird installiert …", "Installing update …").to_string()),
@@ -242,6 +269,16 @@ impl App {
                             ),
                         }).small().color(dim));
                         ui.label(RichText::new(format!("{} ({}) · {}", asset.name, fmt_mb(asset.size), lang.t("geprüft per SHA-256", "verified with SHA-256"))).small().color(dim));
+                        if let Some(p) = &offer.pack {
+                            // Sprachpaket (#368): nur bei geändertem SHA-256 geladen, nach dem Programm installiert.
+                            ui.label(RichText::new(format!(
+                                "{} {} ({}) · {}",
+                                lang.t("Sprachpaket:", "Language pack:"),
+                                p.name,
+                                fmt_mb(p.size),
+                                lang.t("wird nur geladen, wenn es sich geändert hat (SHA-256); scheitert es, bleibt das bisherige", "downloaded only if it changed (SHA-256); if that fails, the current one stays")
+                            )).small().color(dim));
+                        }
                         ui.label(RichText::new(if self.settings.remember_sessions {
                             lang.t(
                                 "Laufende Terminals werden beim Neustart beendet; die Sitzungen werden danach wiederhergestellt.",
@@ -260,7 +297,8 @@ impl App {
                     ui.add_space(S1);
                     let frac = if t > 0 { d as f32 / t as f32 } else { 0.0 };
                     let fill = crate::style::bar_fill(frac, ui.visuals().selection.bg_fill);
-                    ui.add(egui::ProgressBar::new(frac).text(format!("{} / {}", fmt_mb(d), fmt_mb(t))).fill(fill));
+                    let what = if self.updater.pack_downloading() { format!("{} ", lang.t("Sprachpaket:", "Language pack:")) } else { String::new() };
+                    ui.add(egui::ProgressBar::new(frac).text(format!("{what}{} / {}", fmt_mb(d), fmt_mb(t))).fill(fill));
                 }
                 if phase == Phase::Installing {
                     ui.add_space(S1);
@@ -275,6 +313,10 @@ impl App {
                 } else if let Some(i) = &self.updater.info {
                     ui.add_space(S1);
                     ui.label(RichText::new(i).color(dim));
+                }
+                if let Some(n) = &self.updater.pack_note {
+                    ui.add_space(S1);
+                    ui.label(RichText::new(n).small().color(dim));
                 }
                 ui.add_space(S2);
                 ui.horizontal(|ui| {
@@ -308,7 +350,7 @@ impl App {
             });
         if go {
             if phase != Phase::Ready {
-                self.updater.start_download(lang, ctx);
+                self.updater.start_download(self.exe.clone(), lang, ctx);
             } else if self.running_sessions() == 0 {
                 // Ausdrücklich „Neu starten und aktualisieren“ geklickt, kein Terminal läuft: das ist die Bestätigung.
                 self.update_install_now(ctx);
@@ -377,6 +419,9 @@ impl App {
             }
             if major {
                 ui.label(RichText::new(lang.t("Vorher wird die Datenbank gesichert.", "The database is backed up first.")).small().color(style::dim(ui)));
+            }
+            if self.updater.prepared_pack.is_some() {
+                ui.label(RichText::new(lang.t("Das Sprachpaket wird mit ersetzt; laufende Sprachserver enden dafür kurz.", "The language pack is replaced too; running language servers stop briefly for that.")).small().color(style::dim(ui)));
             }
             ui.add_space(S2);
             ui.horizontal(|ui| {

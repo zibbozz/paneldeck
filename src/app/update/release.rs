@@ -203,6 +203,9 @@ pub struct Offer {
     pub version: Version,
     pub plan: Plan,
     pub major: bool,
+    /// ZIP mit Sprachpaket (#368), nur wenn neben der .exe ein Paket installiert ist (Windows); geladen wird es erst,
+    /// wenn sein SHA-256 von dem des installierten abweicht (`pack::needed`).
+    pub pack: Option<Asset>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -234,7 +237,7 @@ pub fn evaluate(current: &Version, rel: &Release, flavor: Option<Flavor>, skip_v
             }
         }
     };
-    let offer = Offer { version: rel.version.clone(), plan, major: current.is_major_jump(&rel.version) };
+    let offer = Offer { version: rel.version.clone(), plan, major: current.is_major_jump(&rel.version), pack: None };
     Outcome::Newer { skipped: !skip_version.is_empty() && skip_version == rel.version.to_string(), offer }
 }
 
