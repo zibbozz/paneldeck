@@ -68,6 +68,28 @@ def get(url):
         return r.read()
 
 
+def verify(v, data):
+    """Archiv gegen das gepinnte SHA-256, den GitHub-Digest und die Größe prüfen (bricht sonst ab)."""
+    h = sha256(data)
+    if h != v["sha256"]:
+        sys.exit(f"{v['name']}: SHA-256 {h} passt nicht zum gepinnten Wert {v['sha256']}")
+    if h != v.get("upstream_sha256", ""):
+        sys.exit(f"{v['name']}: SHA-256 passt nicht zum GitHub-Digest")
+    if v.get("size") and len(data) != v["size"]:
+        sys.exit(f"{v['name']}: Größe {len(data)} statt {v['size']}")
+    return h
+
+
+def verified_archive(conf, v):
+    """Archiv aus dem Cache lesen und bei jedem Gebrauch neu prüfen (nie ungeprüft weiterverwenden)."""
+    p = archive_path(conf, v)
+    if not p.is_file():
+        sys.exit(f"{v['asset']} fehlt im Cache – zuerst: python tools/llamacpp.py fetch")
+    data = p.read_bytes()
+    verify(v, data)
+    return p, data
+
+
 def fetch(locked):
     conf = load()
     for v in conf["variants"]:
@@ -77,16 +99,19 @@ def fetch(locked):
         if p.is_file():
             data = p.read_bytes()
         else:
-            p.parent.mkdir(parents=True, exist_ok=False)  # je Archiv ein eigener neuer Ordner
+            # Je Archiv ein eigener Ordner, der nur dieses Archiv enthält (ein früherer, abgebrochener Download darf ihn
+            # schon angelegt haben – dann ist er leer bzw. enthält nur ein .part).
+            p.parent.mkdir(parents=True, exist_ok=True)
+            other = [f.name for f in p.parent.iterdir() if f.name != p.name + ".part"]
+            if other:
+                sys.exit(f"{p.parent} enthält schon anderes ({', '.join(other)}) – Ordner prüfen und leeren")
             data = get(v["url"])
-            p.write_bytes(data)
-        h = sha256(data)
-        if h != v["sha256"]:
-            sys.exit(f"{v['name']}: SHA-256 {h} passt nicht zum gepinnten Wert {v['sha256']}")
-        if h != v.get("upstream_sha256", ""):
-            sys.exit(f"{v['name']}: SHA-256 passt nicht zum GitHub-Digest")
-        if v.get("size") and len(data) != v["size"]:
-            sys.exit(f"{v['name']}: Größe {len(data)} statt {v['size']}")
+            # Erst prüfen, dann schreiben (ein falsches Archiv landet nie im Cache).
+            verify(v, data)
+            part = p.with_name(p.name + ".part")
+            part.write_bytes(data)
+            part.replace(p)
+        verify(v, data)
         print(f"{v['asset']}: ok (pinned sha256 = upstream digest), {len(data) // 1024} KB")
 
 
@@ -98,19 +123,30 @@ def scan():
     sys.exit(r.returncode)
 
 
+def safe_member(base, name):
+    """Liegt der ZIP-Eintrag `name` sicher unter `base`? (kein absoluter Pfad, kein Laufwerk, kein `..` hinaus –
+    geprüft per Pfadvergleich, nicht per Textanfang: `x.tmp-evil` beginnt auch mit `x.tmp`)."""
+    if not name or name.startswith(("/", "\\")) or ":" in name:
+        return False
+    base = base.resolve()
+    t = (base / name).resolve()
+    return t == base or base in t.parents
+
+
 def extracted(conf, v):
-    """Archiv auspacken nach <cache>/<build>/win-<name>-x64/x/ (sichere Pfade)."""
-    p = archive_path(conf, v)
+    """Archiv frisch auspacken nach <cache>/<build>/win-<name>-x64/x/ (sichere Pfade). Das Archiv wird vorher neu
+    geprüft und ein älterer Auspack-Ordner nie weiterverwendet (er könnte verändert sein)."""
+    p, _ = verified_archive(conf, v)
     out = p.parent / "x"
-    if out.is_dir():
-        return out
     tmp = p.parent / "x.tmp"
+    shutil.rmtree(out, ignore_errors=True)
     shutil.rmtree(tmp, ignore_errors=True)
+    if out.exists() or tmp.exists():
+        sys.exit(f"{out} bzw. {tmp} ließ sich nicht entfernen")
     tmp.mkdir()
     with zipfile.ZipFile(p) as z:
         for i in z.infolist():
-            t = (tmp / i.filename).resolve()
-            if not str(t).startswith(str(tmp.resolve())):
+            if not safe_member(tmp, i.filename):
                 sys.exit(f"{v['asset']}: unsicherer Pfad im ZIP: {i.filename}")
         z.extractall(tmp)
     tmp.rename(out)

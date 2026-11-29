@@ -133,14 +133,10 @@ if grep -a -q 'PANELDECK_README_SHOTS_BUILD' "dist/paneldeck-$V.exe"; then
   echo "Programmdatei enthält die Screenshot-Startansichten (Feature readme-shots) – so nicht veröffentlichen"; exit 1
 fi
 
-# Defender-Prüfung auf Fehlalarme (Windows): paneldeck.exe (steckt unverändert auch im ZIP) und der Installer.
-if [ "$IS_WIN" = 1 ]; then
-  echo "== Defender-Prüfung (tools/defender-scan.ps1)"
-  DEF_FILES=("$(abspath "dist/paneldeck-$V.exe")")
-  [ -f "dist/Paneldeck-Setup-$V.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V.exe")")
-  [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V-full.exe")")
+# Defender-Prüfung der übergebenen Dateien (Windows): bei einem Treffer Abbruch (außer --ignore-defender).
+defender_scan() {
   set +e
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/defender-scan.ps1 "${DEF_FILES[@]}"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/defender-scan.ps1 "$@"
   DEF_RC=$?
   set -e
   if [ "$DEF_RC" = 1 ]; then
@@ -154,6 +150,15 @@ if [ "$IS_WIN" = 1 ]; then
   elif [ "$DEF_RC" != 0 ]; then
     echo "WARNUNG: Defender-Prüfung nicht möglich (Exit $DEF_RC) – bitte von Hand prüfen: tools/defender-scan.ps1 <Dateien>"
   fi
+}
+
+# Defender-Prüfung auf Fehlalarme (Windows): paneldeck.exe (steckt unverändert auch im ZIP) und der Installer.
+if [ "$IS_WIN" = 1 ]; then
+  echo "== Defender-Prüfung (tools/defender-scan.ps1)"
+  DEF_FILES=("$(abspath "dist/paneldeck-$V.exe")")
+  [ -f "dist/Paneldeck-Setup-$V.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V.exe")")
+  [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && DEF_FILES+=("$(abspath "dist/Paneldeck-Setup-$V-full.exe")")
+  defender_scan "${DEF_FILES[@]}"
 fi
 
 # Ende-zu-Ende-Test der gebauten .exe (Windows): startet sie in einem Temp-Ordner und prüft die Agenten-Schnittstelle.
@@ -182,6 +187,11 @@ if [ "$NOGIT" = 0 ]; then
 fi
 
 LLAMA_DIR="$LLAMA_DIR" tools/package.sh "$V"
+# Das ZIP mit llama.cpp (#404) entsteht erst hier: ebenfalls mit Defender prüfen, bevor etwas veröffentlicht wird.
+if [ "$IS_WIN" = 1 ] && [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ]; then
+  echo "== Defender-Prüfung des ZIPs mit llama.cpp"
+  defender_scan "$(abspath "dist/paneldeck-$V-windows-x64-llamacpp.zip")"
+fi
 
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
 # Format wie `sha256sum` (`<hex>  <datei>`); der Asset-Name muss genau SHA256SUMS.txt sein, daher ein eigener Ordner je Version.
