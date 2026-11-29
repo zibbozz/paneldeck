@@ -15,3 +15,4 @@
 3.1.0|Paneldeck 3.1.0 – Syntax colours, and background commands, questions, images, plan mode and compaction for local chats
 3.2.0|Paneldeck 3.2.0 – Time tab, editor menu bar, formatting and diff, session environment variables, project access
 3.3.0|Paneldeck 3.3.0 – Smart mode, multiple cursors and a new settings window
+3.3.1|Paneldeck 3.3.1 – macOS packages for 3.3
