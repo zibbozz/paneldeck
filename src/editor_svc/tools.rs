@@ -402,8 +402,8 @@ fn schema(props: Value, required: &[&str]) -> Value {
 
 /// Bekommt ein Chat-Modell dieses Werkzeug angeboten? Schreibende Editor-Werkzeuge nur, wenn ihr Schalter an ist
 /// (`bits` = [`super::settings::AGENT_SWITCHES`]) – sonst wären sie nur Platz im Kontext kleiner Modelle und lieferten
-/// immer `forbidden`. Lesen, Bearbeiten und Speichern außerdem nur, solange im Editor ein Dokument offen ist
-/// ([`super::settings::DOCS_OPEN`]). Externe Agenten sehen sie immer (mit einer Meldung, die den Schalter nennt).
+/// immer `forbidden`. Bearbeiten und Speichern außerdem nur, solange im Editor ein Dokument offen ist
+/// ([`super::settings::DOCS_OPEN`]); `editor_list` und `editor_read` immer (#414). Externe Agenten sehen sie immer (mit einer Meldung, die den Schalter nennt).
 ///
 /// Werkzeuge nachladen (#393): Platz im Chat-Prompt ist kein Grund mehr, ein Werkzeug hier zu sperren – die Kurzfassung
 /// listet nur den Kern, alles Erlaubte erreicht ein kleiner Kontext über `more_tools`. `editor_diff` (#385) und
@@ -414,7 +414,9 @@ pub fn offered_to_chats(name: &str, bits: u8) -> bool {
         "editor_open" => bits & 1 != 0,
         "editor_edit" => docs && bits & 2 != 0,
         "editor_save" => docs && bits & 4 != 0,
-        "editor_list" | "editor_read" => docs,
+        // #414: Lesen immer anbieten, auch ohne offenes Dokument (die Antwort sagt dann „nichts offen“). Sonst sah ein Modell
+        // nur `editor_open`, hielt den Editor für nicht lesbar und konnte nicht einmal feststellen, dass nichts offen ist.
+        "editor_list" | "editor_read" => true,
         // Wie bei externen Agenten (Entscheidung des Nutzers, 3.2.0): `validate` ab Stufe Lesen ohne Schalter; formatieren,
         // minifizieren und sortieren erst mit Steuern und dem Schalter *Agenten dürfen formatieren* – das prüft
         // `chat::tools::ToolPolicy::check` vor der Freigabe-Frage (und der Hub beim Ausführen). Wie die übrigen Editor-
@@ -1354,7 +1356,7 @@ mod tests {
         assert!(offered_to_chats("editor_diff", DOCS_OPEN) && !offered_to_chats("editor_diff", 7));
         assert!(offered_to_chats("list_save_actions", 0));
         assert!(offered_to_chats("list_sessions", 0));
-        assert!(!offered_to_chats("editor_list", 0) && !offered_to_chats("editor_read", 0), "ohne offene Dokumente nichts zu lesen");
+        assert!(offered_to_chats("editor_list", 0) && offered_to_chats("editor_read", 0), "#414: Lesen auch ohne offenes Dokument");
         assert!(!offered_to_chats("editor_open", DOCS_OPEN) && !offered_to_chats("editor_edit", DOCS_OPEN) && !offered_to_chats("editor_save", DOCS_OPEN));
         let bits = crate::editor_svc::settings::switch_bits(&EditorSettings { agent_edit: true, ..Default::default() });
         assert_eq!(bits, 2);

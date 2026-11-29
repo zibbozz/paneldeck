@@ -35,6 +35,9 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Editor: **actions on save** are now **off by default** (*Settings → Editor → Actions on save → Run actions on save*) when there is no `save-actions.json` yet; an existing file keeps its switch, and a file from an older version without it keeps running as before. While the switch is off and rules exist, the settings page and the rule dialog (also after *Format → Format on save …*) show a hint with **Turn on** – Paneldeck never turns it on by itself.
 - Docs: the default port of llama.cpp's server in the chat guide is now **9931** (it said 8080) (#404).
 
+### Fixed
+- Chats: `editor_list` and `editor_read` are now offered to a chat model even when no document is open in the editor (they answer that nothing is open). Before, a model with *Editor → Agents may open files* saw only `editor_open` and claimed it could not read the editor (#414).
+
 ### Security
 
 - llama.cpp: `llama-server` always runs with `--cors-origins localhost` and `--no-cors-credentials`, so no web page in the browser can use the model or read `/props` (llama.cpp otherwise allows every origin); programs on this computer are not affected and no hidden API key is set (#404).

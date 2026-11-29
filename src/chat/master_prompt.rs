@@ -2142,11 +2142,13 @@ mod tests {
     fn editor_tools_follow_switches_and_open_documents() {
         use crate::editor_svc::settings::DOCS_OPEN;
         let names = |p: &ToolPolicy| p.specs().into_iter().map(|s| s.name).filter(|n| n.starts_with("editor_")).collect::<Vec<_>>();
-        assert!(names(&policy(McpLevel::Control, false).with_editor_switches(0)).is_empty());
+        // #414: Lesen ist auch ohne offenes Dokument da (Bonsai/llama.cpp sah sonst nur `editor_open`).
+        assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(0)), ["editor_list", "editor_read"]);
+        assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(1)), ["editor_list", "editor_read", "editor_open"], "#414: Öffnen an, nichts offen");
         assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(DOCS_OPEN)), ["editor_list", "editor_read"]);
         assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(DOCS_OPEN | 7)), ["editor_list", "editor_read", "editor_open", "editor_edit", "editor_save"]);
         assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(DOCS_OPEN | 2)), ["editor_list", "editor_read", "editor_edit"]);
-        assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(7)), ["editor_open"], "ohne offene Dokumente nur Öffnen");
+        assert_eq!(names(&policy(McpLevel::Control, false).with_editor_switches(7)), ["editor_list", "editor_read", "editor_open"], "ohne offene Dokumente kein Bearbeiten/Speichern");
         assert_eq!(names(&policy(McpLevel::Read, false).with_editor_switches(DOCS_OPEN | 7)), ["editor_list", "editor_read"]);
         // Kurzfassung: knappe Schemas ohne Felder, deren Vorgabe genügt
         let min = minimal_specs(policy(McpLevel::Control, false).with_editor_switches(DOCS_OPEN | 7).specs());
@@ -2314,6 +2316,9 @@ mod tests {
                 // Agenten-Werkzeuge: Pflichtfelder und die wichtigsten optionalen Felder (#338)
                 assert!(props.keys().all(|k| full_keys.contains(&k)), "{}", m.name);
                 assert!(req(&f.parameters).iter().all(|r| props.contains_key(r.as_str().unwrap())), "{}", m.name);
+            } else if m.name == "editor_read" {
+                // #414: jetzt auch ohne offenes Dokument dabei; die Kurzfassung lässt `limit` weg (siehe editor_tools_follow_switches…)
+                assert!(props.keys().all(|k| full_keys.contains(&k)) && props.contains_key("doc"), "{}", m.name);
             } else {
                 assert_eq!(props.keys().collect::<Vec<_>>(), full_keys);
             }

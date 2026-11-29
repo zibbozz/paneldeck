@@ -94,8 +94,9 @@ fn the_list_names_only_tools_the_level_mode_switches_and_selection_allow() {
     p.cfg.disabled_tools = vec!["rename_session".into(), "screenshot".into()];
     let l = list(&p);
     assert!(!l.contains(&"rename_session".to_string()) && !l.contains(&"screenshot".to_string()) && l.contains(&"focus_session".to_string()));
-    // Editor-Schalter: ohne offene Dokumente nichts zu lesen, schreibend nur mit Schalter
-    assert!(!list(&policy(McpLevel::Control, false)).iter().any(|n| n.starts_with("editor_")));
+    // Editor-Schalter: Lesen (#414) immer, schreibend nur mit Schalter und offenem Dokument
+    let none = list(&policy(McpLevel::Control, false));
+    assert!(none.contains(&"editor_read".to_string()) && none.contains(&"editor_list".to_string()) && !none.contains(&"editor_edit".to_string()));
     let ed = list(&policy(McpLevel::Control, false).with_editor_switches(DOCS_OPEN | 2));
     assert!(ed.contains(&"editor_read".to_string()) && ed.contains(&"editor_edit".to_string()) && !ed.contains(&"editor_save".to_string()), "{ed:?}");
     // Agenten-Werkzeuge nur mit Projektordner
