@@ -458,8 +458,8 @@ pub const DOCS: &[ToolDoc] = &[
     },
     ToolDoc {
         name: "list_clocks",
-        purpose: "Reads the world clocks: zone, time and date there, offset to local time.",
-        usage: &["Read-only: clocks cannot be added or changed by agents."],
+        purpose: "Reads the world clocks: zone, time and date there, offset to local time and the current time zone abbreviation.",
+        usage: &["Read-only: clocks cannot be added or changed by agents.", "`abbreviation` (e.g. `PST`, `CEST`) switches with daylight saving time; it is null for zones without a real abbreviation."],
         examples: &[("{}", "all world clocks")],
     },
     ToolDoc {

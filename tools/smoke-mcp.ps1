@@ -2591,6 +2591,11 @@ c.close()
   Check 'Stoppuhr steht: Runde -> not_running' ((Code (Tool 'control_stopwatch' @{ stopwatch = $cs.data.stopwatch.id; action = 'lap' })) -eq 'not_running')
   $lc = Tool 'list_clocks'; $lb = Tool 'list_birthdays'
   Check 'list_clocks und list_birthdays lesbar' (-not $lc.err -and -not $lb.err -and $null -ne $lc.data.clocks -and $null -ne $lb.data.birthdays) "$($lc.text) / $($lb.text)"
+  # #412: additives Feld abbreviation (Kuerzel wie PST/CEST oder null, nie numerisch wie +03); Agenten legen keine Weltuhren an,
+  # darum pruefen wir die Werkzeugbeschreibung immer und das Feld je vorhandener Uhr
+  $lcDesc = [string](@((Rpc 'tools/list').result.tools | Where-Object { $_.name -eq 'list_clocks' })[0].description)
+  $badAbbr = @(@($lc.data.clocks) | Where-Object { $null -ne $_ -and (-not ($_.PSObject.Properties.Name -contains 'abbreviation') -or ($null -ne $_.abbreviation -and [string]$_.abbreviation -notmatch '^[A-Za-z]{2,5}$')) })
+  Check 'list_clocks (#412): Feld abbreviation beschrieben, je Uhr Kuerzel oder null (nie numerisch)' ($lcDesc -match 'abbreviation' -and $badAbbr.Count -eq 0) "$lcDesc / $($lc.text)"
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Zeit: Aufrufe im Agenten-Protokoll' ($log -match 'create_timer' -and $log -match 'control_stopwatch') ''
   $script:prestart = $null

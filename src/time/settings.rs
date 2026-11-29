@@ -35,6 +35,8 @@ pub struct TimeSettings {
     pub ticket_booking: bool,
     /// Sekunden in Weltuhren zeigen.
     pub clock_seconds: bool,
+    /// Zeitzonen-Kürzel in Weltuhren zeigen („14:05 PST“, #412, seit 3.5.0; fehlt = an). Die Kürzel-Suche ist immer aktiv.
+    pub clock_abbreviations: bool,
 }
 
 impl Default for TimeSettings {
@@ -53,6 +55,7 @@ impl Default for TimeSettings {
             ring_minutes: 10,
             ticket_booking: false,
             clock_seconds: false,
+            clock_abbreviations: true,
         }
     }
 }
@@ -77,6 +80,7 @@ impl TimeSettings {
             ring_minutes: num("ring_minutes", d.ring_minutes, RING_MINUTES_RANGE),
             ticket_booking: flag("ticket_booking", d.ticket_booking),
             clock_seconds: flag("clock_seconds", d.clock_seconds),
+            clock_abbreviations: flag("clock_abbreviations", d.clock_abbreviations),
         }
     }
 
@@ -136,6 +140,11 @@ mod tests {
         // Rundweg über serde
         let txt = serde_json::to_string(&s).unwrap();
         assert_eq!(TimeSettings::from_value(&serde_json::from_str::<Value>(&txt).unwrap()), s);
+        // #412: Kürzel in Weltuhren standardmäßig an; Dateien älterer Versionen (ohne das Feld) ebenso
+        assert!(d.clock_abbreviations);
+        assert!(TimeSettings::from_value(&json!({"clock_seconds": true})).clock_abbreviations);
+        assert!(!TimeSettings::from_value(&json!({"clock_abbreviations": false})).clock_abbreviations);
+        assert!(TimeSettings::from_value(&json!({"clock_abbreviations": "nein"})).clock_abbreviations, "falscher Typ → Standard");
         assert!(d.toast(Kind::Alarm) && d.toast(Kind::Reminder) && d.toast(Kind::Birthday) && !d.sound(Kind::Birthday));
     }
 }
