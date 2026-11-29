@@ -491,6 +491,18 @@ pub fn offered(d: &AgentDef, env: &AgentEnv) -> Result<(), String> {
     }
 }
 
+/// Was einem Agenten-Werkzeug fehlt, wenn [`offered`] es ablehnt – als kurze Überschrift ohne Werkzeugnamen (#414: die
+/// volle Fassung des Prompts fasst die Werkzeuge, die gerade nicht laufen, danach zusammen).
+pub fn missing_label(d: &AgentDef) -> &'static str {
+    match d.needs {
+        Needs::Nothing => "",
+        Needs::Root => "Need a project folder (only the user can give a chat one)",
+        Needs::WebFetch => "Switched off in Settings → Models → Tools in chats (only the user can switch it on)",
+        Needs::WebSearch => "Need a search service (only the user can set one up)",
+        Needs::Background => "Need a background command (start one with run_command and background: true)",
+    }
+}
+
 /// Pfad-Argumente eines Aufrufs (für sensible Dateien und die Freigabe-Zeile).
 fn path_of(call: &ToolCall) -> Option<&str> {
     str_arg(&call.arguments, "path").map(str::trim).filter(|p| !p.is_empty())

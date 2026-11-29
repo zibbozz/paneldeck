@@ -434,8 +434,9 @@ pub fn chat_blocked(name: &str, bits: u8) -> Option<(&'static str, String)> {
     }
 }
 
-/// Läuft dieses Werkzeug für einen Chat gerade (Schalter und Zustand, siehe [`chat_blocked`])? Bestimmt nur noch Sätze im
-/// Chat-Prompt (#414: gelistet wird es trotzdem).
+/// Läuft dieses Werkzeug für einen Chat gerade (Schalter und Zustand, siehe [`chat_blocked`])? Nur noch für Tests – Chats
+/// fragen `chat::tools::ToolPolicy::ready` (#414: Stufe, Bereich und Schalter zusammen).
+#[cfg(test)]
 pub fn ready_for_chats(name: &str, bits: u8) -> bool {
     chat_blocked(name, bits).is_none()
 }

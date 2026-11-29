@@ -1940,7 +1940,11 @@ mod tests {
         // … der Aufruf selbst bleibt abgelehnt, ohne Freigabe-Frage und ohne Ausführung.
         assert!(res[1].status == Some(ToolStatus::Denied) && res[1].content.contains("forbidden") && res[1].content.contains("Only the user can raise it"), "{}", res[1].content);
         assert!(c.pending_approval().is_none());
-        assert_eq!(super::super::more_tools::loaded(c.messages()), ["rename_session"], "geladen heißt nur gelistet, nicht erlaubt");
+        // Review #414: eine Karte mit `not_usable_now` lädt nichts (kein Platz der Kurzfassung für ein abgelehntes Werkzeug);
+        // „geladen heißt nur gelistet, nicht erlaubt“ prüft `more_tools::tests` mit `with_loaded`.
+        let loaded = super::super::more_tools::loaded(c.messages());
+        assert!(loaded.is_empty(), "{loaded:?}");
+        assert!(!policy(crate::mcp::McpLevel::Read, 10).with_loaded(loaded).listed_specs().iter().any(|s| s.name == "rename_session"));
         consistent(&c);
         // Steuern: Freigabe wie bei einem gelisteten Werkzeug
         let b = Script::new(vec![vec![tc("c", "rename_session", json!({"session": 1, "name": "x"})), TurnEvent::Done], vec![TurnEvent::Delta("ok".into()), TurnEvent::Done]]);
