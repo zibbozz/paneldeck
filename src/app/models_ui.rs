@@ -707,6 +707,19 @@ fn default_off_hint(lang: Lang) -> &'static str {
     )
 }
 
+/// Kennzeichen eines Werkzeugs über der Stufe des Modells in der Liste der Werkzeuge je Modell (#414).
+fn above_level_mark(lang: Lang) -> &'static str {
+    lang.t("(braucht Steuern)", "(needs Control)")
+}
+
+/// Tooltip-Zusatz zu [`above_level_mark`].
+fn above_level_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Das Modell kennt dieses Werkzeug, solange es angehakt ist, kann es bei seiner Stufe aber nicht nutzen: Ein Aufruf wird abgelehnt und das Modell erfährt, dass die Stufe Steuern nötig ist. Abwählen nimmt es ganz aus der Liste des Modells.",
+        "The model knows this tool while it is checked, but cannot use it at its level: a call is refused and the model is told that the level Control is needed. Uncheck it to remove it from the model's list entirely.",
+    )
+}
+
 /// Anzeige neben dem gesperrten Regler, solange der Server-Standard gilt.
 fn context_default_label(detected: Option<u32>, lang: Lang) -> String {
     let (head, n) = match detected {
@@ -848,27 +861,36 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
         }
         if cfg.level != McpLevel::Off {
             ui.label(RichText::new(lang.t("Werkzeuge (abgewählte darf das Modell nicht nutzen):", "Tools (unchecked ones are not available to the model):")).small().color(style::dim(ui)));
-            // Paneldeck-Werkzeuge, darunter die Agenten-Werkzeuge der Chats (#338; `run_command` steht nur dort).
-            let tools: Vec<(&str, String)> = crate::mcp::tools().into_iter().filter(|t| t.level <= cfg.level && t.group.available(expert) && !crate::chat::agent::is_agent_tool(t.name)).map(|t| (t.name, t.description.chars().take(300).collect())).collect();
-            let agent: Vec<(&str, String)> = crate::chat::agent::defs().into_iter().filter(|d| d.level <= cfg.level).map(|d| (d.name, d.description.to_string())).collect();
+            // Paneldeck-Werkzeuge, darunter die Agenten-Werkzeuge der Chats (#338; `run_command` steht nur dort). Seit #414
+            // kennt das Modell jedes angehakte Werkzeug seines To-do-Modus, auch über seiner Stufe (der Aufruf wird dann
+            // abgelehnt) – darum stehen hier alle, die über der Stufe mit Kennzeichen; abwählen nimmt sie aus der Liste.
+            let tools: Vec<(&str, String, McpLevel)> = crate::mcp::tools().into_iter().filter(|t| t.group.available(expert) && !crate::chat::agent::is_agent_tool(t.name)).map(|t| (t.name, t.description.chars().take(300).collect(), t.level)).collect();
+            let agent: Vec<(&str, String, McpLevel)> = crate::chat::agent::defs().into_iter().map(|d| (d.name, d.description.to_string(), d.level)).collect();
             for (title, list, salt) in [(None, tools, "llm_tools"), (Some(lang.t("Agenten-Werkzeuge (Dateien, Suche, Befehle, Git, Web, To-dos):", "Agent tools (files, search, commands, git, web, to-dos):")), agent, "llm_agent_tools")] {
                 if let Some(t) = title {
                     ui.add_space(S1);
                     ui.label(RichText::new(t).small().color(style::dim(ui)));
                 }
                 egui::Grid::new((salt, s.id.as_str(), name)).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
-                    for (k, (tool, desc)) in list.iter().enumerate() {
+                    for (k, (tool, desc, level)) in list.iter().enumerate() {
+                        let above = *level > cfg.level;
                         // Neue Werkzeuge von 3.2.0 sind für Chats standardmäßig aus (#393): sie stehen ohne Häkchen da und
                         // sind als solche gekennzeichnet; anhaken schaltet sie für dieses Modell ein.
                         let mut on = crate::chat::tools::tool_checked(&cfg, tool);
                         let off_default = crate::chat::tools::default_off(tool);
                         ui.horizontal(|ui| {
-                            let hover = if off_default { format!("{desc}\n\n{}", default_off_hint(lang)) } else { desc.clone() };
+                            let mut hover = if off_default { format!("{desc}\n\n{}", default_off_hint(lang)) } else { desc.clone() };
+                            if above {
+                                hover = format!("{hover}\n\n{}", above_level_hint(lang));
+                            }
                             if ui.checkbox(&mut on, RichText::new(*tool).monospace().size(12.0)).on_hover_text(hover).changed() {
                                 crate::chat::tools::set_tool_checked(&mut cfg, tool, on);
                             }
                             if off_default {
                                 ui.label(RichText::new(default_off_mark(lang)).small().color(style::dim(ui)));
+                            }
+                            if above {
+                                ui.label(RichText::new(above_level_mark(lang)).small().color(style::dim(ui)));
                             }
                         });
                         if !k.is_multiple_of(2) {
@@ -1327,13 +1349,14 @@ mod tests {
             assert!(servers[0].model_cfg("llama3").level_chosen, "Wahl im Reiter gilt als getroffen");
             h.run(vec![], |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false));
             assert!(h.has("list_sessions"), "Werkzeugliste bei Stufe Lesen");
-            assert!(!h.has("send_text"), "Schreib-Werkzeuge erst bei Steuern");
+            // #414: auch die Schreib-Werkzeuge stehen da (das Modell kennt sie), gekennzeichnet als „braucht Steuern“
+            assert!(h.has("send_text") && h.has(above_level_mark(lang)), "Schreib-Werkzeuge gelistet und gekennzeichnet: {:?}", h.texts);
             // Stufe Steuern
             let o = h.click(lang.t("Steuern", "Control"), |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false), merge_models);
             assert!(o.changed);
             assert_eq!(servers[0].model_cfg("llama3").level, McpLevel::Control);
             h.run(vec![], |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false));
-            assert!(h.has("send_text"), "{:?}", h.texts);
+            assert!(h.has("send_text") && !h.has(above_level_mark(lang)), "{:?}", h.texts);
             // Werkzeug abwählen
             let o = h.click("list_sessions", |ui| models_tab(ui, lang, &mut servers, &mut st, &conn, false), merge_models);
             assert!(o.changed);
