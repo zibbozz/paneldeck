@@ -188,9 +188,11 @@ fn absolute_local(p: &str) -> bool {
     }
 }
 
-/// Pfad für `--add-dir`/`--mcp-config` gültig (nur die Form, ohne Dateisystem; siehe [`check_path`])?
+/// Pfad für `--add-dir`/`--mcp-config` gültig (nur die Form, ohne Dateisystem; siehe [`check_path`])? Unter Windows
+/// auch eine WSL-Freigabe (`\\wsl.localhost\<Distro>\…`, `\\wsl$\<Distro>\…`, #421; streng geprüft:
+/// `pathfmt::wsl_unc_form`) – nie andere UNC-Pfade.
 pub fn valid_path(p: &str) -> bool {
-    plain(p, MAX_PATH_LEN) && absolute_local(p)
+    plain(p, MAX_PATH_LEN) && (absolute_local(p) || (cfg!(windows) && crate::pathfmt::wsl_unc_form(p)))
 }
 
 /// Linux-Pfad für eine WSL-Sitzung (nur unter Windows; sonst ist `/…` ohnehin ein lokaler Pfad, [`valid_path`]):
@@ -295,33 +297,64 @@ pub fn valid_autocompact(s: &str) -> bool {
 /// Warum ein Pfad (beim Start bzw. in der Oberfläche) nicht verwendet wird.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathIssue {
-    /// Form ungültig (nicht absolut, Netzwerkform, unerlaubte Zeichen, zu lang).
+    /// Form ungültig (nicht absolut, unerlaubte Zeichen, zu lang).
     Invalid,
-    /// Netzwerklaufwerk oder Verknüpfung auf eine Netzwerkfreigabe.
+    /// Netzwerkfreigabe (UNC-Pfad, Netzlaufwerk oder Verknüpfung darauf), die keine lokale WSL-Freigabe ist.
     Network,
     /// Existiert nicht (bzw. kein Ordner/keine Datei).
     Missing,
 }
 
+/// Warum die Form eines Pfads nicht passt (für Pfade, bei denen [`valid_path`] `false` ist): ein UNC- oder Gerätepfad
+/// (`\\server\share`, `//server/share`, `\\?\UNC\…`) ist [`PathIssue::Network`] – die Meldung sagt dann, dass nur
+/// WSL-Freigaben gehen –, alles andere [`PathIssue::Invalid`]. Ohne Dateisystem.
+pub fn form_issue(p: &str) -> PathIssue {
+    if cfg!(windows) && plain(p, MAX_PATH_LEN) && (p.starts_with("\\\\") || p.starts_with("//")) {
+        PathIssue::Network
+    } else {
+        PathIssue::Invalid
+    }
+}
+
+/// Wo ein Pfad liegt, der nicht verboten ist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// Lokales Laufwerk: weiter prüfen.
+    Local,
+    /// In einer lokalen WSL-Freigabe (#421): nicht weiter geprüft.
+    Wsl,
+}
+
 /// Pfad prüfen: Form, lokales Laufwerk, jede Verknüpfung (Symlink/Junction) im Pfad zeigt auf ein lokales Ziel (gelesen
 /// mit `read_link`, bevor ihr gefolgt wird – eine Netzwerkfreigabe wird nie berührt), existiert als Ordner (`dir`) bzw.
 /// Datei.
+///
+/// Netzwerkfreigaben bleiben verboten: Schon das Prüfen eines Pfads auf einem fremden Rechner baut eine SMB-Verbindung
+/// auf (NTLM-Hash-Leak, Hänger), und Claude bekäme Zugriff auf einen anderen Rechner. Ausnahme (#421): lokale
+/// WSL-Freigaben (die Daten liegen in WSL auf diesem Rechner) – direkt als `\\wsl.localhost\<Distro>\…`/`\\wsl$\…`,
+/// über ein Netzlaufwerk oder `subst`-Laufwerk, dessen Ziel eine solche Freigabe ist (Ziel aus lokalen Tabellen ermittelt,
+/// bevor irgendetwas geöffnet wird), oder über eine Verknüpfung dorthin. Ob es den Pfad dort gibt, wird wie überall im
+/// Programm nicht geprüft (das könnte die WSL-VM starten und die Oberfläche blockieren); Claude meldet es selbst.
 pub fn check_path(p: &str, dir: bool) -> Result<(), PathIssue> {
     if !valid_path(p) {
-        return Err(PathIssue::Invalid);
+        return Err(form_issue(p));
     }
-    if is_remote_drive(p) {
-        return Err(PathIssue::Network);
+    if crate::pathfmt::wsl_unc_form(p) {
+        // Nur mit installiertem WSL lokal – sonst wäre `\\wsl$` ein Rechner im Netz.
+        return if crate::pathfmt::is_local_wsl_unc(p) { Ok(()) } else { Err(PathIssue::Network) };
     }
-    local_chain(Path::new(p), 8)?;
+    if drive_place(p)? == Place::Wsl || local_chain(Path::new(p), 8)? == Place::Wsl {
+        return Ok(());
+    }
     let md = std::fs::metadata(p).map_err(|_| PathIssue::Missing)?;
     if (dir && md.is_dir()) || (!dir && md.is_file()) { Ok(()) } else { Err(PathIssue::Missing) }
 }
 
 /// Jeden Teil des Pfads einzeln prüfen, ohne Verknüpfungen zu folgen (`symlink_metadata`). Eine Verknüpfung wird nur
 /// gelesen (`read_link`); ihr Ziel muss lokal sein und wird ebenso geprüft (höchstens `depth` Ebenen), erst dann geht es
-/// dort weiter.
-fn local_chain(p: &Path, depth: u8) -> Result<(), PathIssue> {
+/// dort weiter. Zeigt sie in eine lokale WSL-Freigabe (direkt oder über ein Laufwerk dorthin), endet die Prüfung mit
+/// [`Place::Wsl`] – dahinter wird nichts mehr geöffnet.
+fn local_chain(p: &Path, depth: u8) -> Result<Place, PathIssue> {
     let mut cur = PathBuf::new();
     for comp in p.components() {
         cur.push(comp);
@@ -335,6 +368,9 @@ fn local_chain(p: &Path, depth: u8) -> Result<(), PathIssue> {
         let target = std::fs::read_link(&cur).map_err(|_| PathIssue::Missing)?;
         let target = if target.is_relative() { cur.parent().map(|d| d.join(&target)).unwrap_or(target) } else { target };
         let s = target.to_string_lossy().to_string();
+        if link_to_wsl(&s) {
+            return Ok(Place::Wsl);
+        }
         let local = s.strip_prefix(r"\\?\").or_else(|| s.strip_prefix(r"\??\")).unwrap_or(&s).to_string();
         let lower = local.to_ascii_lowercase();
         if crate::pathfmt::is_remote_unc(&s) || lower.starts_with("unc\\") || local.starts_with("\\\\") || local.starts_with("//") {
@@ -344,27 +380,47 @@ fn local_chain(p: &Path, depth: u8) -> Result<(), PathIssue> {
             // Laufwerk ohne Buchstaben (Bereitstellungspunkt): lokal; nicht weiter auflösbar.
             continue;
         }
-        if depth == 0 || is_remote_drive(&local) {
+        if depth == 0 {
             return Err(PathIssue::Network);
         }
-        local_chain(Path::new(&local), depth - 1)?;
+        if drive_place(&local)? == Place::Wsl || local_chain(Path::new(&local), depth - 1)? == Place::Wsl {
+            return Ok(Place::Wsl);
+        }
         cur = PathBuf::from(local);
     }
-    Ok(())
+    Ok(Place::Local)
 }
 
-/// Liegt der Pfad auf einem Netzwerk- oder unbekannten Laufwerk? Lokal sind feste, Wechsel-, CD- und RAM-Laufwerke.
-/// Ohne Laufwerksbuchstaben (`platform::fs::DRIVE_LETTERS`) nie.
-fn is_remote_drive(p: &str) -> bool {
+/// Zeigt das Ziel einer Verknüpfung (wie `read_link` es liefert) direkt auf eine lokale WSL-Freigabe (#421)? Ein
+/// Symlink auf eine Freigabe steht als `\??\UNC\wsl$\D\…` im Dateisystem (`read_link`: `\\?\UNC\…`), sonst als
+/// `\\wsl$\D\…`; beides wird zur gewöhnlichen UNC-Form und dann streng geprüft (`pathfmt::is_local_wsl_unc`).
+fn link_to_wsl(s: &str) -> bool {
+    let body = s.strip_prefix(r"\\?\").or_else(|| s.strip_prefix(r"\??\"));
+    let unc = match body {
+        Some(b) if b.get(..4).is_some_and(|x| x.eq_ignore_ascii_case(r"UNC\")) => format!(r"\\{}", &b[4..]),
+        Some(_) => return false,
+        None => s.to_string(),
+    };
+    crate::pathfmt::is_local_wsl_unc(&unc)
+}
+
+/// Wo liegt der Pfad nach seinem Laufwerk? Lokal sind feste, Wechsel-, CD- und RAM-Laufwerke. Netzwerk- und unbekannte
+/// Laufwerke sind verboten ([`PathIssue::Network`]) – außer ihr Ziel (Netzlaufwerk bzw. `subst`, aus lokalen Tabellen
+/// gelesen, ohne Zugriff aufs Laufwerk: `pathfmt::wsl_drive_unc`) ist eine lokale WSL-Freigabe (#421). Ohne
+/// Laufwerksbuchstaben (`platform::fs::DRIVE_LETTERS`) immer lokal.
+fn drive_place(p: &str) -> Result<Place, PathIssue> {
     if !crate::platform::fs::DRIVE_LETTERS {
-        return false;
+        return Ok(Place::Local);
     }
     let b = p.as_bytes();
     if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
-        return true;
+        return Err(PathIssue::Network);
     }
     // 2 = Wechsel-, 3 = festes, 5 = CD-, 6 = RAM-Laufwerk; 4 = Netzwerk, 0/1 = unbekannt/kein Laufwerk.
-    !matches!(crate::platform::fs::drive_type(b[0] as char), Some(2 | 3 | 5 | 6))
+    if matches!(crate::platform::fs::drive_type(b[0] as char), Some(2 | 3 | 5 | 6)) {
+        return Ok(Place::Local);
+    }
+    if crate::pathfmt::wsl_drive_unc(p).is_some() { Ok(Place::Wsl) } else { Err(PathIssue::Network) }
 }
 
 /// Wie Pfade für die Shell geschrieben werden, in der Claude startet.
@@ -405,7 +461,9 @@ impl PathStyle {
 /// es unter Windows schützen).
 fn shell_path(style: PathStyle, p: &str) -> String {
     let p = match style {
-        PathStyle::Wsl => crate::pathfmt::convert("wsl", p),
+        // Ein Laufwerk, das auf eine WSL-Freigabe zeigt (`L:` → `\\wsl.localhost\Ubuntu`, #421), gibt es in WSL nicht als
+        // `/mnt/l`: über die Freigabe zum Linux-Pfad (`L:\home\x` → `/home/x`).
+        PathStyle::Wsl => crate::pathfmt::convert("wsl", &crate::pathfmt::wsl_drive_unc(p).unwrap_or_else(|| p.to_string())),
         PathStyle::Slash => p.replace('\\', "/"),
         PathStyle::Native => p.to_string(),
     };
@@ -1752,7 +1810,8 @@ mod tests {
         assert_eq!(check_path(&file, true), Err(PathIssue::Missing), "eine Datei ist kein Ordner");
         assert_eq!(check_path(&dir, false), Err(PathIssue::Missing));
         assert_eq!(check_path(&format!("{dir}{}nope", std::path::MAIN_SEPARATOR), true), Err(PathIssue::Missing));
-        assert_eq!(check_path("\\\\server\\share", true), Err(PathIssue::Invalid));
+        // UNC-Freigabe: unter Windows als Netzwerkpfad gemeldet (#421: die Meldung nennt die erlaubten WSL-Pfade).
+        assert_eq!(check_path("\\\\server\\share", true), Err(if cfg!(windows) { PathIssue::Network } else { PathIssue::Invalid }));
         assert_eq!(check_path("relative", true), Err(PathIssue::Invalid));
         let _ = std::fs::remove_dir_all(d);
     }
@@ -1785,6 +1844,85 @@ mod tests {
             assert!(t0.elapsed() < std::time::Duration::from_secs(2), "kein Netzwerkzugriff (sonst Wartezeit)");
         }
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// #421: Lokale WSL-Freigaben sind erlaubt (direkt, über Verknüpfungen, über Laufwerke – siehe
+    /// `pathfmt::tests::drives_to_wsl_shares`), echte Netzwerkfreigaben und Tricks nicht – ohne je etwas zu öffnen.
+    #[cfg(windows)]
+    #[test]
+    fn wsl_shares_are_local_network_shares_are_not() {
+        let wsl = crate::pathfmt::wsl_installed();
+        let t0 = std::time::Instant::now();
+        for p in [
+            r"\\wsl.localhost\Ubuntu\home\bastian\x3svn-claude-plugin",
+            r"\\wsl$\Ubuntu\home\u",
+            "//wsl.localhost/Ubuntu/home/u",
+            "//wsl$/Ubuntu-22.04/srv",
+            r"\\WSL.LOCALHOST\Ubuntu\Home",
+            r"\\Wsl$\my_distro.1\",
+            r"\\wsl.localhost\Ubuntu",
+        ] {
+            assert!(valid_path(p) && valid_list_path(p), "{p}");
+            // Existenz wird nie geprüft (WSL-VM): gibt es den Pfad nicht, ist das trotzdem in Ordnung.
+            assert_eq!(check_path(p, true), if wsl { Ok(()) } else { Err(PathIssue::Network) }, "{p}");
+            assert_eq!(check_path(p, false), if wsl { Ok(()) } else { Err(PathIssue::Network) }, "{p}");
+        }
+        for p in [
+            r"\\server\share\x",
+            "//server/share/x",
+            r"\\wsl.localhost.evil.com\s\x",
+            r"\\wsl\Ubuntu\x",
+            r"\\localhost\c$\x",
+            r"\\?\UNC\wsl$\Ubuntu\x",
+            r"\\?\UNC\wsl.localhost\Ubuntu\x",
+            r"\\.\UNC\wsl$\Ubuntu\x",
+            r"\??\UNC\wsl$\Ubuntu\x",
+            r"\\wsl$\..\server\share",
+            r"\\wsl$\Ubuntu\..\..\server\share",
+            r"\\wsl$\Ubuntu\.. \x",
+            r"\\wsl$\...\x",
+            r"\\wsl.localhost\Ubuntu\\server\share",
+            r"\\wsl$\\server\share",
+            r"\\wsl$\",
+            r"\\wsl$",
+            r"\\wsl$\-x\y",
+            r"\\wsl$\Ub untu\x",
+            r"\\wsl$\Ubuntu\a:b",
+            r"\\wsl$\Ubuntu\x%y",
+        ] {
+            assert!(!valid_path(p), "{p}");
+            assert_ne!(check_path(p, true), Ok(()), "{p}");
+        }
+        assert_eq!(check_path(r"\\server\share\x", true), Err(PathIssue::Network));
+        assert_eq!(check_path(r"\\?\UNC\wsl$\Ubuntu\x", true), Err(PathIssue::Network));
+        assert_eq!(check_path(r"\\wsl$\Ubuntu\x%y", true), Err(PathIssue::Invalid), "Shell-Zeichen bleiben ungültig");
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2), "kein Netzwerkzugriff");
+        // Ziele von Verknüpfungen (wie `read_link` sie liefert).
+        assert_eq!(link_to_wsl(r"\\?\UNC\wsl.localhost\Ubuntu\home"), wsl);
+        assert_eq!(link_to_wsl(r"\??\UNC\wsl$\Ubuntu\home"), wsl);
+        assert_eq!(link_to_wsl(r"\\wsl$\Ubuntu\home"), wsl);
+        for t in [r"\\?\UNC\server\share", r"\\server\share", r"\\?\C:\x", r"C:\x", r"\\?\UNC\wsl$\..\server\s", r"\\.\UNC\wsl$\Ubuntu"] {
+            assert!(!link_to_wsl(t), "{t}");
+        }
+        // Lokales Laufwerk bleibt lokal (und wird nicht als WSL-Laufwerk aufgelöst).
+        let here = std::env::current_dir().unwrap().to_string_lossy().to_string();
+        assert_eq!(drive_place(&here), Ok(Place::Local));
+        assert_eq!(form_issue("relative"), PathIssue::Invalid);
+        assert_eq!(form_issue("//server/share"), PathIssue::Network);
+    }
+
+    /// #421: In einer WSL-Sitzung wird eine WSL-Freigabe zum Linux-Pfad; in Windows-Sitzungen bleibt sie (Claude unter
+    /// Windows liest sie über die Freigabe), in Git Bash mit `/`.
+    #[cfg(windows)]
+    #[test]
+    fn wsl_shares_on_the_command_line() {
+        assert_eq!(shell_path(PathStyle::Wsl, r"\\wsl.localhost\Ubuntu\home\u\p"), "/home/u/p");
+        assert_eq!(shell_path(PathStyle::Wsl, r"\\wsl$\Ubuntu\home\u\"), "/home/u");
+        assert_eq!(shell_path(PathStyle::Native, r"\\wsl.localhost\Ubuntu\home\u\"), r"\\wsl.localhost\Ubuntu\home\u");
+        assert_eq!(shell_path(PathStyle::Slash, r"\\wsl$\Ubuntu\home\u"), "//wsl$/Ubuntu/home/u");
+        assert_eq!(quote(Kind::Pwsh, &shell_path(PathStyle::Native, r"\\wsl$\Ubuntu\x")), r"'\\wsl$\Ubuntu\x'", "`$` bleibt in '…' wörtlich");
+        let e = ExtraOpts { add_dirs: vec![r"\\wsl.localhost\Ubuntu\home\u".into(), r"\\server\share".into()], ..Default::default() };
+        assert_eq!(e.sanitized().add_dirs, [r"\\wsl.localhost\Ubuntu\home\u"], "SMB fällt schon beim Bereinigen weg");
     }
 
     #[test]

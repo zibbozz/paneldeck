@@ -17,3 +17,4 @@
 3.3.0|Paneldeck 3.3.0 – Smart mode, multiple cursors and a new settings window
 3.3.1|Paneldeck 3.3.1 – macOS packages for 3.3
 3.4.0|Paneldeck 3.4.0 – Native llama.cpp, Ctrl+Alt+S for settings and chat tools that explain refusals
+3.4.1|Paneldeck 3.4.1 – WSL paths under Access and a start command per session

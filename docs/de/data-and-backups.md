@@ -296,6 +296,10 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - Kürzel-Kennungen `ed_complete` (Strg+Leertaste), `ed_problems` (Strg+Umschalt+M), `ed_next_problem` (F8), `ed_prev_problem` (Umschalt+F8).
 - Kürzel-Kennungen `ed_next_occurrence` (Strg+D), `ed_all_occurrences` (Strg+Umschalt+D), `ed_soft_undo` (Strg+U), `ed_toggle_comment` (Strg+/), `ed_toggle_comment_alt` (keins) in den Kürzel-Einstellungen, nur im Editor-Reiter.
 
+## Neue Felder in 3.4.1
+Optional; ältere Versionen ignorieren es (und lassen es beim Speichern weg), ein fehlendes Feld heißt „kein Startbefehl“.
+- `state.json` → je Sitzung `startup` (Text, Standard leer, nur geschrieben, wenn gesetzt): der eigene [Startbefehl](terminals.md#startbefehl-je-sitzung) der Sitzung – ein Befehl je Zeile (`\n`); jede Zeile wird bei jedem Start der Sitzung nach dem Startbefehl des Profils in die Shell getippt und mit Enter abgeschickt. Nur für Terminals ohne Claude. Zeilenenden werden vereinheitlicht, Steuerzeichen (außer Tab), Leerzeichen am Zeilenende und leere Zeilen entfernt, höchstens 4000 Zeichen; ein Wert, der kein Text ist, lädt als leer. Agenten können ihn nicht setzen (kein MCP-Werkzeug hat einen Parameter dafür), und `list_sessions`/`whoami` geben ihn nicht aus.
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

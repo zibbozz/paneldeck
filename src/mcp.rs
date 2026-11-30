@@ -1704,6 +1704,29 @@ mod tests {
         assert!(read.contains(&"read_chat".to_string()) && !read.contains(&"send_chat_message".to_string()));
     }
 
+    /// #422: Den eigenen Startbefehl einer Sitzung setzt nur der Nutzer – kein Werkzeug hat einen Parameter dafür
+    /// (Agenten starten nie eigene Befehle), und die öffentliche MCP-API bleibt unverändert.
+    #[test]
+    fn no_tool_can_set_a_session_start_command() {
+        fn keys(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(Value::Object(p)) = m.get("properties") {
+                        out.extend(p.keys().cloned());
+                    }
+                    m.values().for_each(|x| keys(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| keys(x, out)),
+                _ => {}
+            }
+        }
+        for t in tools() {
+            let mut k = Vec::new();
+            keys(&t.schema, &mut k);
+            assert!(k.iter().all(|k| !k.to_ascii_lowercase().contains("startup") && !k.to_ascii_lowercase().contains("start_command")), "{}: {k:?}", t.name);
+        }
+    }
+
     #[test]
     fn focus_and_create_take_an_optional_placement() {
         let get = |n: &str| tools().into_iter().find(|t| t.name == n).unwrap();

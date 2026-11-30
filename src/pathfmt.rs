@@ -59,6 +59,87 @@ fn remote_drive(p: &str) -> bool {
     crate::platform::fs::drive_type(d) == Some(DRIVE_REMOTE)
 }
 
+/// WSL-Freigabe in der gewöhnlichen UNC-Form (#421): `\\wsl$\<Distro>\…` oder `\\wsl.localhost\<Distro>\…`, auch mit
+/// `/` und in beliebiger Groß-/Kleinschreibung. Nur die Form, ohne Dateisystem und ohne zu prüfen, ob WSL installiert
+/// ist (das macht [`is_local_wsl_unc`]). Streng, weil der Pfad sonst doch auf einen anderen Rechner zeigen könnte:
+/// keine Geräteform (`\\?\UNC\…`, `\\.\…`), ein Distributionsname aus `A–Z a–z 0–9 . _ -` (wie ihn `wsl --import`
+/// erlaubt), kein Teil aus nur Punkten/Leerzeichen (`..`, `. `), keine leeren Teile mittendrin (`\\wsl$\D\\server\…`),
+/// kein `:` (alternativer Datenstrom).
+pub fn wsl_unc_form(p: &str) -> bool {
+    let s = p.replace('/', "\\");
+    let lower = s.to_ascii_lowercase();
+    // Präfixe sind ASCII: gleiche Bytelänge in `s` und `lower`.
+    let Some(at) = [r"\\wsl.localhost\", r"\\wsl$\"].iter().find(|pre| lower.starts_with(**pre)).map(|pre| pre.len()) else {
+        return false;
+    };
+    let rest = &s[at..];
+    let rest = rest.strip_suffix('\\').unwrap_or(rest);
+    let mut parts = rest.split('\\');
+    let dots_only = |c: &str| c.trim_end_matches(['.', ' ']).is_empty();
+    let distro = parts.next().unwrap_or_default();
+    let distro_ok = distro.len() <= 64
+        && !dots_only(distro)
+        && !distro.starts_with('-')
+        && distro.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
+    distro_ok && parts.all(|c| !dots_only(c) && !c.contains(':'))
+}
+
+/// Lokale WSL-Freigabe: Form nach [`wsl_unc_form`] und WSL installiert (sonst wäre `\\wsl$` ein Rechner im Netz,
+/// [`is_remote_unc`]).
+pub fn is_local_wsl_unc(p: &str) -> bool {
+    wsl_unc_form(p) && !is_remote_unc(p)
+}
+
+/// Liegt ein Laufwerkspfad (`L:\home\x`) auf einem Netzlaufwerk oder `subst`-Laufwerk, das auf eine lokale WSL-Freigabe
+/// zeigt (#421)? Dann der Pfad als WSL-UNC-Pfad (`\\wsl.localhost\Ubuntu\home\x`). Das Ziel des Laufwerks kommt aus
+/// lokalen Tabellen (`platform::fs::drive_target`: `WNetGetConnectionW`, `QueryDosDeviceW`) – es gibt keinen Zugriff
+/// aufs Netz und keinen aufs Laufwerk. Lokale Laufwerke (fest, Wechsel-, CD-, RAM-Laufwerk) fragt es gar nicht erst ab.
+pub fn wsl_drive_unc(p: &str) -> Option<String> {
+    if !crate::platform::fs::DRIVE_LETTERS {
+        return None;
+    }
+    let lookup = |d: char| {
+        if matches!(crate::platform::fs::drive_type(d), Some(2 | 3 | 5 | 6)) {
+            return None;
+        }
+        crate::platform::fs::drive_target(d)
+    };
+    wsl_drive_unc_with(p, &lookup).filter(|u| !is_remote_unc(u))
+}
+
+/// Wie [`wsl_drive_unc`] mit eigener Abfrage `target` (Laufwerksbuchstabe → Ziel, wie `drive_target` es meldet) und ohne
+/// zu prüfen, ob WSL installiert ist – damit die Entscheidung ohne echtes Netzlaufwerk testbar ist. Ziele: UNC
+/// (`\\wsl.localhost\Ubuntu`, Netzlaufwerk), NT-Form (`\??\UNC\wsl$\Ubuntu\x`, `subst` auf eine Freigabe) oder ein
+/// anderes Laufwerk (`\??\L:\x`, `subst` auf ein Netzlaufwerk; höchstens 4 Stufen). Alles andere (`\Device\…`,
+/// `\\server\share`) ist keine WSL-Freigabe.
+pub fn wsl_drive_unc_with(p: &str, target: &dyn Fn(char) -> Option<String>) -> Option<String> {
+    let mut cur = p.replace('/', "\\");
+    for _ in 0..4 {
+        let (d, rest) = drive_split(&cur)?;
+        if !(rest.is_empty() || rest.starts_with('\\')) {
+            // Laufwerksrelativ (`L:x`) oder `L::…`: nie.
+            return None;
+        }
+        let rest = rest.to_string();
+        let t = target(d.to_ascii_uppercase())?;
+        let t = t.trim_end_matches('\\');
+        let dev = t.strip_prefix(r"\??\").or_else(|| t.strip_prefix(r"\\?\"));
+        let unc = match dev {
+            Some(body) if body.get(..4).is_some_and(|x| x.eq_ignore_ascii_case(r"UNC\")) => format!(r"\\{}", &body[4..]),
+            Some(body) if drive_split(body).is_some() => {
+                cur = format!("{body}{rest}");
+                continue;
+            }
+            Some(_) => return None,
+            None if t.starts_with(r"\\") => t.to_string(),
+            None => return None,
+        };
+        let full = format!("{unc}{rest}");
+        return wsl_unc_form(&full).then_some(full);
+    }
+    None
+}
+
 /// Gibt es den Ordner? Ohne den Aufrufer (oft den UI-Thread) lange zu blockieren (#216): Ein `\\wsl$`-Pfad wird nie
 /// geprüft (das könnte die WSL-VM starten) – `None`; ein Netzwerkpfad ([`is_remote`], auch Netzlaufwerk) wird in einem Hilfsthread
 /// geprüft, auf den höchstens `wait` gewartet wird – kommt die Antwort nicht rechtzeitig, `None` (der Thread läuft
@@ -241,5 +322,50 @@ mod tests {
             assert!(!is_remote(drive) && !is_remote(&here) && !is_remote(&format!(r"\\?\{here}")));
         }
         assert!(is_remote(r"\\server\share"));
+        // Lokales Laufwerk: keine WSL-Freigabe (#421)
+        assert_eq!(wsl_drive_unc(&here), None);
+    }
+
+    /// #421: Laufwerke (Netzlaufwerk, `subst`) auf eine WSL-Freigabe – die Entscheidung ohne echtes Netzlaufwerk,
+    /// mit Zielen, wie `WNetGetConnectionW`/`QueryDosDeviceW` sie melden.
+    #[test]
+    fn drives_to_wsl_shares() {
+        let target = |d: char| -> Option<String> {
+            Some(match d {
+                'L' => r"\\wsl.localhost\Ubuntu",
+                'M' => r"\\WSL$\Debian\home\",
+                'S' => r"\??\UNC\wsl.localhost\Ubuntu\srv",
+                'T' => r"\??\L:\home",
+                'U' => r"\??\T:\b",
+                'Q' => r"\??\Q:\loop",
+                'Z' => r"\\server\share",
+                'Y' => r"\Device\LanmanRedirector\;Y:0000000000012345\server\share",
+                'X' => r"\??\UNC\server\share",
+                'W' => r"\\wsl$\Ubuntu\..\..\server\share",
+                'V' => r"\\wsl.localhost.evil.com\Ubuntu",
+                'R' => r"\\.\UNC\wsl$\Ubuntu",
+                'C' => r"\Device\HarddiskVolume3",
+                _ => return None,
+            }.to_string())
+        };
+        let r = |p: &str| wsl_drive_unc_with(p, &target);
+        assert_eq!(r(r"L:\home\bastian\development\x3svn-claude-plugin").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\bastian\development\x3svn-claude-plugin"));
+        assert_eq!(r("L:/home/x").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\x"));
+        assert_eq!(r("l:/home/x").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\x"), "Kleinbuchstabe");
+        assert_eq!(r(r"L:\").as_deref(), Some(r"\\wsl.localhost\Ubuntu\"));
+        assert_eq!(r("L:").as_deref(), Some(r"\\wsl.localhost\Ubuntu"));
+        assert_eq!(r(r"M:\a").as_deref(), Some(r"\\WSL$\Debian\home\a"));
+        assert_eq!(r(r"S:\a").as_deref(), Some(r"\\wsl.localhost\Ubuntu\srv\a"), "subst auf eine Freigabe");
+        assert_eq!(r(r"T:\a").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\a"), "subst auf ein WSL-Netzlaufwerk");
+        assert_eq!(r(r"U:\a").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\b\a"), "zwei Stufen");
+        for p in ["Lx", "L:x", r"L:\..\..\server\share", r"L:\a\..\b", r"Q:\x", r"Z:\x", r"Y:\x", r"X:\x", r"W:\x", r"V:\x", r"R:\x", r"C:\x", r"K:\x", r"\\wsl$\Ubuntu\x", "/home/x"] {
+            assert_eq!(r(p), None, "{p}");
+        }
+        // Form der Freigabe (die strengen Fälle stehen in `claude_opts`).
+        assert!(wsl_unc_form(r"\\wsl.localhost\Ubuntu\x") && wsl_unc_form("//wsl$/Ubuntu/x") && wsl_unc_form(r"\\WSL$\Ubuntu"));
+        assert!(!wsl_unc_form(r"\\?\UNC\wsl$\Ubuntu\x") && !wsl_unc_form(r"\\wsl$\..\x") && !wsl_unc_form(r"\\server\s"));
+        assert!(!wsl_unc_form("\\\\wsl$\\Ub\u{00FC}ntu\\x"), "nur ASCII im Distributionsnamen");
+        assert_eq!(wsl_drive_unc_with("\u{00FC}:\\x", &target), None);
+        assert_eq!(wsl_drive_unc_with(r"L:\x", &|_| Some("\\??\\\u{00FC}NC\\x".to_string())), None, "kein Absturz an Zeichengrenzen");
     }
 }
