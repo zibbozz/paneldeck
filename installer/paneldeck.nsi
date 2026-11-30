@@ -4,6 +4,21 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "Sections.nsh"
+!include "FileFunc.nsh"
+!include "StrFunc.nsh"
+; StrFunc: Funktion einmal außerhalb von Functions deklarieren (für /WITH= in .onInit; nur, wenn es Komponenten gibt –
+; sonst warnt makensis über ungenutzten Code)
+!ifdef LLAMACPP
+  !define HAS_COMPONENTS
+!endif
+!ifdef LANGPACK
+  !ifndef HAS_COMPONENTS
+    !define HAS_COMPONENTS
+  !endif
+!endif
+!ifdef HAS_COMPONENTS
+${StrStr}
+!endif
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -171,8 +186,9 @@ Section "$(NAME_Main)" SecMain
 SectionEnd
 
 !ifdef LANGPACK
-; Sprachpaket (#368): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente.
-Section /o "$(NAME_Pack)" SecPack
+; Sprachpaket (#368): nur im Full-Installer (-DLANGPACK -DFULL), dort standardmäßig angehakt (abwählbar); NSIS zeigt die Größe.
+; Der Lite-Installer (ohne -DLANGPACK) fasst einen vorhandenen Ordner langpack\ bei einem Update nie an (nur die Deinstallation räumt ihn weg).
+Section "$(NAME_Pack)" SecPack
   ; altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen
   RMDir /r "$INSTDIR\langpack"
   SetOutPath "$INSTDIR\langpack"
@@ -188,11 +204,50 @@ FunctionEnd
 !endif
 
 !ifdef LLAMACPP
-; llama.cpp (#404): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente. Die Builds werden
-; ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
+; llama.cpp (#404): in Lite und Full (-DLLAMACPP); Lite: standardmäßig nicht angehakt, Full (-DFULL): angehakt (abwählbar); NSIS zeigt
+; die Größe der Komponente. Die Builds werden ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
+!ifdef FULL
+Section "$(NAME_Llama)" SecLlama
+!else
 Section /o "$(NAME_Llama)" SecLlama
+!endif
+  ; W3: Läuft noch ein llama-server aus der Komponente (Paneldeck beendet seine eigenen vorher; einen von Hand gestarteten
+  ; nicht), sind seine Dateien gesperrt: bis zu 10 s warten. Bleibt er, wird die Komponente nicht angefasst – lieber der alte
+  ; Build als ein gemischter Stand aus alten und neuen Dateien.
+  StrCpy $R9 0
+llama_busy_check:
+  StrCpy $R8 ""
+  ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\llama-server.exe"
+    ClearErrors
+    FileOpen $R7 "$INSTDIR\llamacpp\cpu\llama-server.exe" a
+    ${If} ${Errors}
+      StrCpy $R8 "busy"
+    ${Else}
+      FileClose $R7
+    ${EndIf}
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\llamacpp\vulkan\llama-server.exe"
+    ClearErrors
+    FileOpen $R7 "$INSTDIR\llamacpp\vulkan\llama-server.exe" a
+    ${If} ${Errors}
+      StrCpy $R8 "busy"
+    ${Else}
+      FileClose $R7
+    ${EndIf}
+  ${EndIf}
+  ${If} $R8 == "busy"
+    IntOp $R9 $R9 + 1
+    ${If} $R9 < 20
+      Sleep 500
+      Goto llama_busy_check
+    ${EndIf}
+    DetailPrint "llama.cpp: llama-server is running – component left unchanged"
+    Goto llama_done
+  ${EndIf}
   RMDir /r "$INSTDIR\llamacpp\cpu"
   RMDir /r "$INSTDIR\llamacpp\vulkan"
+  ; Inhalts-Hash des zuletzt von Paneldeck selbst installierten Stands („llama.cpp installieren“): gilt nach diesem Ersetzen nicht mehr
+  Delete "$INSTDIR\llamacpp\.content-sha256"
   SetOutPath "$INSTDIR\llamacpp\cpu"
   File /r "${LLAMACPP}\cpu\*.*"
   SetOutPath "$INSTDIR\llamacpp\vulkan"
@@ -202,6 +257,7 @@ Section /o "$(NAME_Llama)" SecLlama
   File "${LLAMACPP}\LICENSES.txt"
   CreateDirectory "$INSTDIR\llamacpp\cuda12"
   CreateDirectory "$INSTDIR\llamacpp\cuda13"
+llama_done:
   SetOutPath "$INSTDIR"
 SectionEnd
 
@@ -273,9 +329,12 @@ Function .onInit
       !insertmacro UnselectSection ${SecContext}
     ${EndIf}
 !ifdef LANGPACK
-    ; installiertes Sprachpaket beim stillen Update mitnehmen
+    ; Full: Sprachpaket ist standardmäßig angehakt; bei einem stillen Update über eine Installation ohne Paket bleibt es weg,
+    ; mit installiertem Paket wird es mitgenommen. (Lite hat diese Komponente nicht und lässt langpack\ unberührt.)
     ${If} ${FileExists} "$INSTDIR\langpack\tools\*.*"
       !insertmacro SelectSection ${SecPack}
+    ${Else}
+      !insertmacro UnselectSection ${SecPack}
     ${EndIf}
 !endif
 !ifdef LLAMACPP
@@ -283,6 +342,30 @@ Function .onInit
     ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\llama-server.exe"
     ${OrIf} ${FileExists} "$INSTDIR\llamacpp\vulkan\llama-server.exe"
       !insertmacro SelectSection ${SecLlama}
+!ifdef FULL
+    ${Else}
+      !insertmacro UnselectSection ${SecLlama}
+!endif
+    ${EndIf}
+!endif
+  ${EndIf}
+  ; Fehlende Komponenten zusätzlich wählen (Selbst-Update mit den Häkchen „nachinstallieren“): /WITH=llamacpp,langpack vor
+  ; /D=. Ohne den Schalter bleibt es genau wie oben (still: nur schon installierte Komponenten); eine Komponente, die dieser
+  ; Installer nicht enthält (Sprachpaket im normalen Installer), wird übergangen.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/WITH=" $R1
+  ${IfNot} ${Errors}
+!ifdef LLAMACPP
+    ${StrStr} $R2 ",$R1," ",llamacpp,"
+    ${If} $R2 != ""
+      !insertmacro SelectSection ${SecLlama}
+    ${EndIf}
+!endif
+!ifdef LANGPACK
+    ${StrStr} $R2 ",$R1," ",langpack,"
+    ${If} $R2 != ""
+      !insertmacro SelectSection ${SecPack}
     ${EndIf}
 !endif
   ${EndIf}
@@ -311,14 +394,20 @@ Section "Uninstall"
   Delete "$INSTDIR\licenses\LICENSE-ConPTY.txt"
   Delete "$INSTDIR\licenses\NOTICE-ConPTY.md"
   RMDir "$INSTDIR\licenses"
-  ; Sprachpaket (#368): der Ordner gehört Paneldeck
+  ; Sprachpaket (#368): der Ordner gehört Paneldeck, ebenso Reste eines abgebrochenen bzw. nicht aufgeräumten Tauschs (G4)
   RMDir /r /REBOOTOK "$INSTDIR\langpack"
+  RMDir /r /REBOOTOK "$INSTDIR\langpack.old"
+  RMDir /r /REBOOTOK "$INSTDIR\langpack.new"
   ; llama.cpp-Komponente (#404; auch wenn zuletzt der normale Installer lief). Selbst gefüllte CUDA-Ordner bleiben, wenn
   ; darin etwas liegt (Dateien des Nutzers).
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu"
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan"
   Delete "$INSTDIR\llamacpp\llamacpp.json"
   Delete "$INSTDIR\llamacpp\LICENSES.txt"
+  Delete "$INSTDIR\llamacpp\.content-sha256"
+  ; Zwischenordner von „llama.cpp installieren“ bzw. dem Update (enthalten nie die CUDA-Ordner des Nutzers)
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp.old"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp.new"
   RMDir "$INSTDIR\llamacpp\cuda12"
   RMDir "$INSTDIR\llamacpp\cuda13"
   RMDir "$INSTDIR\llamacpp"

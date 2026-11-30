@@ -82,6 +82,13 @@ impl ResolveError {
             (ResolveError::NotFound, _) => lang.t("llama-server nicht gefunden: die Komponente „llama.cpp“ installieren, llama.cpp selbst installieren (winget install llama.cpp, brew install llama.cpp) oder den Pfad in den Einstellungen des Servers eintragen.", "llama-server not found: install the component “llama.cpp”, install llama.cpp yourself (winget install llama.cpp, brew install llama.cpp) or enter its path in the server settings.").into(),
         }
     }
+
+    /// Ist `text` die Meldung „llama-server nicht gefunden“ bzw. „Vulkan-Build nicht installiert“ (in einer der Sprachen)?
+    /// Dann bietet der Hinweis im Chat „llama.cpp installieren“ an (#404).
+    pub fn is_missing_component(text: &str) -> bool {
+        use crate::state::Lang;
+        [ResolveError::NotFound, ResolveError::NoVulkan].iter().any(|e| [Lang::De, Lang::En].iter().any(|l| e.text(*l) == text))
+    }
 }
 
 /// Was die Suche braucht (in Tests ersetzbar).
@@ -404,7 +411,12 @@ mod tests {
         assert_eq!(resolve("", Backend::Vulkan, false, &l4), Err(ResolveError::NoVulkan));
         for e in [ResolveError::NotFound, ResolveError::NoCuda, ResolveError::NoVulkan, ResolveError::OwnMissing("x".into()), ResolveError::Wrapper("y".into()), ResolveError::Relative("z".into())] {
             assert_ne!(e.text(crate::state::Lang::De), e.text(crate::state::Lang::En));
+            // „llama.cpp installieren“ im Hinweis nur, wenn die Komponente helfen würde
+            let missing = matches!(e, ResolveError::NotFound | ResolveError::NoVulkan);
+            assert_eq!(ResolveError::is_missing_component(&e.text(crate::state::Lang::De)), missing, "{e:?}");
+            assert_eq!(ResolveError::is_missing_component(&e.text(crate::state::Lang::En)), missing, "{e:?}");
         }
+        assert!(!ResolveError::is_missing_component(""));
     }
 
     #[test]

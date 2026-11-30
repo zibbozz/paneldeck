@@ -1,5 +1,5 @@
 #!/bin/bash
-# Verwendung: tools/release.sh <version> [--publish] [--skip-smoke] [--no-git] [--ignore-defender]
+# Verwendung: tools/release.sh <version> [--publish] [--skip-smoke] [--no-git] [--ignore-defender] [--no-langpack] [--no-llamacpp]
 #
 # Release-Lauf für den Branch release/x.y (siehe CLAUDE.md, „Branching- und Release-Strategie“). Dieses Skript committet NICHT:
 # Versionsnummer, Changelog-Datum und Titel kommen vorher über einen Pull Request in release/x.y (tools/release-prep.sh).
@@ -9,6 +9,10 @@
 #                    an (#149, #150)
 #   --no-git         nur bauen und packen (Probelauf auf jedem Branch; kein Tag, kein Push)
 #   --skip-smoke     Smoke-Test und Update-Test (tools/smoke-mcp.ps1, tools/update-test.ps1; nur Windows) überspringen
+#   --no-langpack    Sprachpaket (#368) weglassen (= SKIP_LANGPACK=1): kein ZIP mit Sprachpaket, keine Installer-Komponente; Probelauf ohne Cache/Netz
+#   --no-llamacpp    llama.cpp (#404) weglassen (= SKIP_LLAMACPP=1); beide Optionen zusammen bauen nur Setup.exe und das kleine ZIP
+#                    In GitHub Actions (GITHUB_ACTIONS=true) werden beide Pakete automatisch ausgelassen: der Cache liegt nur auf dem
+#                    Build-Rechner und CI lädt nichts (kostenlos, kein Netz). Das Release baut der Nutzer lokal mit --publish.
 #   --ignore-defender  trotz Defender-Treffer weitermachen (nur nach Rücksprache mit dem Nutzer; Fehlalarm vorher bei Microsoft melden)
 # Defender-Prüfung (Windows, Vorgabe des Nutzers): paneldeck.exe und Installer werden vor Tag/Veröffentlichung mit
 #   tools/defender-scan.ps1 geprüft; bei einem Treffer bricht das Skript ab und gibt die Werte für das Microsoft-Formular aus.
@@ -21,16 +25,24 @@ cd "$(dirname "$0")/.."
 source tools/common.sh
 
 V="${1:?Version fehlt}"; shift
-PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; IGNORE_DEFENDER=0
+PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; IGNORE_DEFENDER=0; SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
 for a in "$@"; do
   case "$a" in
     --publish) PUBLISH=1 ;;
     --ignore-defender) IGNORE_DEFENDER=1 ;;
     --no-git) NOGIT=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
+    --no-langpack) SKIP_LANGPACK=1 ;;
+    --no-llamacpp) SKIP_LLAMACPP=1 ;;
     *) echo "Unbekannte Option: $a"; exit 1 ;;
   esac
 done
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  # CI hat keinen lokalen Cache der optionalen großen Pakete und lädt nichts: sauber auslassen (kein Fehler).
+  echo "Hinweis: GitHub Actions – Sprachpaket (#368) und llama.cpp (#404) werden ausgelassen (Cache nur auf dem Build-Rechner); es entstehen nur Setup.exe und das kleine ZIP."
+  SKIP_LANGPACK=1; SKIP_LLAMACPP=1
+fi
+export SKIP_LANGPACK SKIP_LLAMACPP
 [ "$PUBLISH" = 1 ] && [ "$NOGIT" = 1 ] && { echo "--publish und --no-git passen nicht zusammen"; exit 1; }
 [ "$PUBLISH" = 1 ] && [ -z "$GH" ] && { echo "gh (GitHub CLI) nicht gefunden: winget install GitHub.cli"; exit 1; }
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Ungültige Version (erwartet x.y.z): $V"; exit 1; }
@@ -117,16 +129,15 @@ if [ "$IS_WIN" = 1 ] && [ "${SKIP_LLAMACPP:-0}" != 1 ]; then
   LLAMA_DIR="dist/llamacpp-$V/llamacpp"
 fi
 if [ -n "$MAKENSIS" ]; then
-  "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
-    -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
-  # Voll-Installer mit den Komponenten „Sprachpaket“ (#368) und „llama.cpp“ (#404) – beide standardmäßig nicht angehakt,
-  # die zweite Lizenzseite einer Komponente nur, wenn sie angehakt ist
-  if [ -n "$PACK_DIR" ] || [ -n "$LLAMA_DIR" ]; then
-    FULL_DEFS=()
-    if [ -n "$PACK_DIR" ]; then FULL_DEFS+=(-DLANGPACK="$(abspath "$PACK_DIR")"); fi
-    if [ -n "$LLAMA_DIR" ]; then FULL_DEFS+=(-DLLAMACPP="$(abspath "$LLAMA_DIR")"); fi
-    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)" \
-      "${FULL_DEFS[@]}" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
+  # Zwei Installer (ab 3.5.0): Lite (Paneldeck-Setup-<v>.exe, das Selbst-Update nimmt ihn) mit der Komponente „llama.cpp“
+  # (#404, standardmäßig NICHT angehakt) und Full (…-full.exe, -DFULL) mit „llama.cpp“ und „Sprachpaket“ (#368), beide
+  # standardmäßig angehakt (abwählbar). Die zweite Lizenzseite einer Komponente erscheint nur, wenn sie angehakt ist. Ohne
+  # Caches (GitHub Actions, --no-llamacpp/--no-langpack) fehlen die Komponenten (Probe-Build); Full gibt es nur mit Sprachpaket.
+  LITE_DEFS=()
+  if [ -n "$LLAMA_DIR" ]; then LITE_DEFS+=(-DLLAMACPP="$(abspath "$LLAMA_DIR")"); fi
+  "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"     ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
+  if [ -n "$PACK_DIR" ]; then
+    "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"       ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DFULL -DLANGPACK="$(abspath "$PACK_DIR")" -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V-full.exe")" installer/paneldeck.nsi
   fi
 else
   echo "Hinweis: makensis nicht gefunden – kein Installer (Windows: winget install NSIS.NSIS)"
@@ -204,10 +215,23 @@ if [ "$NOGIT" = 0 ]; then
 fi
 
 PACK_DIR="$PACK_DIR" LLAMA_DIR="$LLAMA_DIR" tools/package.sh "$V"
-# Das ZIP mit llama.cpp (#404) entsteht erst hier: ebenfalls mit Defender prüfen, bevor etwas veröffentlicht wird.
-if [ "$IS_WIN" = 1 ] && [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ]; then
-  echo "== Defender-Prüfung des ZIPs mit llama.cpp"
-  defender_scan "$(abspath "dist/paneldeck-$V-windows-x64-llamacpp.zip")"
+# Beide ZIPs entstehen erst hier (das normale ZIP enthält llama.cpp, das Full-ZIP zusätzlich das Sprachpaket): ebenfalls mit Defender
+# prüfen, bevor etwas veröffentlicht wird.
+if [ "$IS_WIN" = 1 ]; then
+  for z in "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip"; do
+    if [ -f "dist/$z" ]; then
+      echo "== Defender-Prüfung von $z"
+      defender_scan "$(abspath "dist/$z")"
+    fi
+  done
+fi
+# Die vier Windows-Dateien (Lite/Full-Installer, ZIP/Full-ZIP) gehören zusammen zum Release: ohne die großen Caches (CI,
+# --no-llamacpp, --no-langpack) ist das ein Probe-Build und darf nicht veröffentlicht werden.
+if [ "$PUBLISH" = 1 ]; then
+  for f in "Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip"; do
+    [ -f "dist/$f" ] || { echo "dist/$f fehlt – ohne llama.cpp und Sprachpaket (Caches) kein Release (--publish)"; exit 1; }
+  done
+  [ -d "dist/llamacpp-$V/llamacpp/cpu" ] && [ -d "dist/langpack-$V/langpack/tools" ] || { echo "llama.cpp-/Sprachpaket-Ordner fehlen in dist/ – kein Release"; exit 1; }
 fi
 
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
@@ -215,10 +239,24 @@ fi
 SUMS_DIR="dist/sums-$V"
 mkdir -p "$SUMS_DIR"
 : > "$SUMS_DIR/SHA256SUMS.txt"
-for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-langpack.zip" "paneldeck-$V-windows-x64-llamacpp.zip"; do
+for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip"; do
   [ -f "dist/$f" ] || continue
   printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
 done
+# Inhalts-Hash des Sprachpakets als Kommentarzeile (nur über die Dateien des Pakets, unabhängig von Zeitstempeln im ZIP): damit lädt das
+# Selbst-Update das Full-ZIP nur, wenn sich das Paket geändert hat (app/update/pack.rs). `sha256sum -c` und ältere Paneldeck-Versionen
+# überspringen eine #-Zeile.
+if [ -n "$PACK_DIR" ] && [ -d "$PACK_DIR/tools" ]; then
+  printf '# paneldeck-langpack-content-sha256 %s\n' "$(PYTHONUTF8=1 "$PY" tools/langpack.py content-hash "$PACK_DIR")" >> "$SUMS_DIR/SHA256SUMS.txt"
+fi
+# Ebenso der Inhalts-Hash der llama.cpp-Komponente (#404, ohne die CUDA-Ordner): „llama.cpp installieren“ prüft das Ausgepackte damit,
+# und das Selbst-Update des portablen ZIPs frischt llama.cpp nur auf, wenn er sich geändert hat (app/update/llama.rs).
+if [ -n "$LLAMA_DIR" ] && [ -d "$LLAMA_DIR/cpu" ]; then
+  # LLAMA_DIR stammt immer aus diesem Lauf (oben neu gebaut); nur einen gültigen Hash schreiben
+  LLAMA_HASH="$(PYTHONUTF8=1 "$PY" tools/llamacpp.py content-hash "$LLAMA_DIR")"
+  [[ "$LLAMA_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "Inhalts-Hash von llama.cpp ungültig: $LLAMA_HASH"; exit 1; }
+  printf '# paneldeck-llamacpp-content-sha256 %s\n' "$LLAMA_HASH" >> "$SUMS_DIR/SHA256SUMS.txt"
+fi
 (cd dist && sha256sum -c --quiet "sums-$V/SHA256SUMS.txt") || { echo "SHA256SUMS.txt passt nicht zu den Dateien in dist/"; exit 1; }
 cat "$SUMS_DIR/SHA256SUMS.txt"
 
@@ -280,10 +318,8 @@ if [ "$PUBLISH" = 1 ]; then
   ci_assets macos "$MACOS_DIR" SHA256SUMS-macos.txt "${MACOS_FILES[@]}"
   cat "$SUMS_DIR/SHA256SUMS.txt"
   ASSETS=("dist/paneldeck-$V-windows-x64.zip")
-  # Sprachpaket (#368): ZIP mit Sprachpaket und Voll-Installer
-  [ -f "dist/paneldeck-$V-windows-x64-langpack.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-langpack.zip")
-  # llama.cpp (#404): ZIP mit llama.cpp und Voll-Installer
-  [ -f "dist/paneldeck-$V-windows-x64-llamacpp.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-llamacpp.zip")
+  # Windows (ab 3.5.0): ZIP (mit llama.cpp), Full-ZIP (zusätzlich Sprachpaket), Lite- und Full-Installer
+  [ -f "dist/paneldeck-$V-windows-x64-full.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-full.zip")
   [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V-full.exe")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V.exe")
   for f in "${LINUX_FILES[@]}"; do ASSETS+=("$LINUX_DIR/$f"); done

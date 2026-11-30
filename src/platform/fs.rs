@@ -51,6 +51,29 @@ pub fn drive_type(letter: char) -> Option<u32> {
     }
 }
 
+/// Free bytes for the current user on the drive of `dir` (`GetDiskFreeSpaceExW`; quota-aware). `None` if unknown (other
+/// platforms, error) – callers then go ahead (the write itself still fails cleanly).
+pub fn free_space(dir: &std::path::Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
+        }
+        let w: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        // SAFETY: nullterminierter Pfad und drei gültige Ausgabezeiger, die während des Aufrufs leben.
+        let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) };
+        (ok != 0).then_some(avail)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 /// Replace `target` by `replacement` (same folder) in one step, for atomic saving. Windows: `ReplaceFileW` when the
 /// target exists (keeps attributes such as hidden, the ACL and the creation time of the target), else a move.
 /// Elsewhere: `rename` (atomic on the same file system; the caller copies the permissions beforehand).

@@ -12,6 +12,8 @@
 
 pub(super) mod http;
 pub mod install;
+/// llama.cpp-Komponente: Knopf „llama.cpp installieren“ und Auffrischen beim portablen Update (#404).
+pub(crate) mod llama;
 /// Sprachpaket im Selbst-Update (#368).
 pub(crate) mod pack;
 pub(super) mod release;
@@ -66,6 +68,8 @@ enum Msg {
     Checked { manual: bool, res: Result<Outcome, String> },
     /// Sprachpaket (#368), vor `Downloaded` gemeldet.
     Pack(PackDl),
+    /// llama.cpp-Komponente im portablen ZIP (#404), vor `Downloaded` gemeldet (`Ready` nennt das ZIP des Programms selbst).
+    Llama(PackDl),
     /// Geprüfte Datei samt erwarteter Prüfsumme (wird vor der Installation erneut verglichen).
     Downloaded(Result<(PathBuf, [u8; 32]), String>),
     /// Fertig; `Some` = das Programm ist aktualisiert, das Sprachpaket aber nicht (Meldung vor dem Neustart).
@@ -77,10 +81,10 @@ enum Msg {
 pub(super) enum PackDl {
     /// Kein Paket installiert bzw. keins im Release: nichts zu tun.
     Skipped,
-    /// Installiertes Paket hat schon diesen SHA-256: nicht geladen.
+    /// Installiertes Paket hat schon diesen Inhalts-Hash: nicht geladen.
     Current,
-    /// Geladen und geprüft (Datei, SHA-256).
-    Ready(PathBuf, [u8; 32]),
+    /// Geladen und geprüft (Datei, erwartete Hashes von ZIP und Inhalt).
+    Ready(PathBuf, pack::Want),
     /// Nicht geladen bzw. verworfen (Text); das alte Paket bleibt.
     Failed(String),
 }
@@ -112,9 +116,17 @@ pub struct Updater {
     /// Heruntergeladene, geprüfte Datei und ihre erwartete SHA-256-Prüfsumme.
     prepared: Option<(PathBuf, [u8; 32])>,
     /// Sprachpaket (#368): geladenes, geprüftes ZIP; Hinweis zum Paket (aktuell, gescheitert); Download läuft gerade.
-    pub(super) prepared_pack: Option<(PathBuf, [u8; 32])>,
+    pub(super) prepared_pack: Option<(PathBuf, pack::Want)>,
     pub(super) pack_note: Option<String>,
     pack_stage: Arc<AtomicBool>,
+    /// llama.cpp (#404, nur portabel): wird aus dem geladenen ZIP mit ersetzt (Datei = `prepared`), Hinweis dazu.
+    pub(super) prepared_llama: Option<(PathBuf, pack::Want)>,
+    pub(super) llama_note: Option<String>,
+    /// Häkchen im Dialog: fehlende Komponenten mit dem Update nachinstallieren (Standard aus, je Angebot neu).
+    pub(super) want_llama: bool,
+    pub(super) want_pack: bool,
+    /// Schalter `/WITH=` für das stille Setup aus der Auswahl beim Download.
+    setup_with: Vec<&'static str>,
     /// Programm installiert, Sprachpaket nicht: Meldung mit *Neu starten* (der Neustart wartet auf den Klick).
     pub(super) restart_note: Option<String>,
     retry_at: i64,
@@ -149,6 +161,11 @@ impl Updater {
             prepared_pack: None,
             pack_note: None,
             pack_stage: Arc::new(AtomicBool::new(false)),
+            prepared_llama: None,
+            llama_note: None,
+            want_llama: false,
+            want_pack: false,
+            setup_with: Vec::new(),
             restart_note: None,
             retry_at: 0,
             // Erste automatische Prüfung kurz nach dem Start (nicht im ersten Frame, damit der Start nicht wartet).
@@ -211,17 +228,32 @@ impl Updater {
     }
 
     /// Download der angebotenen Version starten; ist neben `exe` ein Sprachpaket installiert und hat es sich geändert,
-    /// danach auch das ZIP mit Sprachpaket (#368).
+    /// danach auch das ZIP mit Sprachpaket (#368). Angehakte fehlende Komponenten bestimmen die Datei
+    /// ([`release::choose`]): mit Sprachpaket die große Variante, sonst die kleine.
     pub(super) fn start_download(&mut self, exe: PathBuf, lang: Lang, ctx: &eframe::egui::Context) {
-        let Some(Offer { plan: Plan::Install { asset, sums }, pack, .. }) = self.offer.clone() else { return };
+        let Some(offer) = self.offer.clone() else { return };
+        let Offer { plan: Plan::Install { sums, .. }, pack, .. } = offer.clone() else { return };
         if self.busy() {
             return;
         }
-        let version = self.offer.as_ref().map(|o| o.version.clone()).unwrap_or(Version::new(0, 0, 0));
+        let flavor = self.flavor(&exe);
+        let Some(choice) = release::choose(&offer, flavor, self.want_llama, self.want_pack) else {
+            self.error = Some(lang.t("Die große Variante mit Sprachpaket fehlt in diesem Release – ohne Sprachpaket aktualisieren oder von der Release-Seite laden.", "The large variant with the language pack is missing in this release – update without the language pack or download it from the release page.").into());
+            return;
+        };
+        let version = offer.version.clone();
+        let asset = choice.asset.clone();
+        self.setup_with = choice.setup_with.clone();
+        // llama.cpp steckt im portablen ZIP; der Installer nimmt eine installierte Komponente selbst mit (#404).
+        let llama_check = flavor == Some(Flavor::Portable);
+        // Paket aus der großen Variante neu installieren: dann kein eigener Download für ein (nicht installiertes) Paket
+        let pack = pack.filter(|_| !choice.pack_from_zip);
         self.phase = Phase::Downloading;
         self.error = None;
         self.info = None;
         self.pack_note = None;
+        self.llama_note = None;
+        self.prepared_llama = None;
         self.deferred = false;
         self.cancel.store(false, Ordering::Relaxed);
         self.pack_stage.store(false, Ordering::Relaxed);
@@ -259,6 +291,31 @@ impl Updater {
                 }
                 let _ = tx.send(Msg::Pack(p));
             }
+            // Komponenten aus dem geladenen ZIP (portabel): angehakte müssen klappen, sonst gibt es kein halbes Update
+            let mut res = res;
+            if let Ok((path, _)) = &res
+                && (llama_check || choice.pack_from_zip)
+            {
+                let extra = fetch_sums_text(t.as_ref(), &sums, lang, &cancel).and_then(|text| {
+                    let p = if choice.pack_from_zip { Some(pack_in_zip(&text, &asset.name, path, lang)?) } else { None };
+                    let l = llama_in_zip(&exe, &asset.name, &text, path, lang, choice.llama_from_zip)?;
+                    Ok((p, l))
+                });
+                match extra {
+                    Ok((p, l)) => {
+                        if let Some(p) = p {
+                            let _ = tx.send(Msg::Pack(p));
+                        }
+                        let _ = tx.send(Msg::Llama(l));
+                    }
+                    Err(e) => {
+                        if let Some(d) = path.parent() {
+                            let _ = std::fs::remove_dir_all(d);
+                        }
+                        res = Err(e);
+                    }
+                }
+            }
             let _ = tx.send(Msg::Downloaded(res));
             ctx.request_repaint();
         });
@@ -268,8 +325,10 @@ impl Updater {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
-    /// Installation starten (nach der Bestätigung). `backup` = (Datenbank, Sicherungsordner) für eine Hauptversion.
-    pub(super) fn start_install(&mut self, exe: PathBuf, backup: Option<(PathBuf, PathBuf)>, lang: Lang, ctx: &eframe::egui::Context) {
+    /// Installation starten (nach der Bestätigung). `backup` = (Datenbank, Sicherungsordner) für eine Hauptversion. Wird das
+    /// Sprachpaket mit ersetzt, hat der Aufrufer die Sprachserver beendet: `stops` = die Fäden, die sie beenden (auf sie wird
+    /// vor dem Tausch gewartet), `guard` = Startsperre bis zum Ende der Installation (W1).
+    pub(super) fn start_install(&mut self, exe: PathBuf, backup: Option<(PathBuf, PathBuf)>, lang: Lang, ctx: &eframe::egui::Context, stops: Vec<std::thread::JoinHandle<()>>, guard: Option<crate::lsp::langpack::SwapGuard>) {
         let (Some((file, want)), Some(offer)) = (self.prepared.clone(), self.offer.clone()) else { return };
         if self.phase != Phase::Ready {
             return;
@@ -278,10 +337,29 @@ impl Updater {
         self.error = None;
         let flavor = self.flavor(&exe);
         let pack = self.prepared_pack.clone();
+        let llama = self.prepared_llama.clone();
+        let setup_with = self.setup_with.clone();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            // Erst das Programm; das Sprachpaket danach und nur nach bestem Bemühen (#368).
-            let res = install(&exe, flavor, &file, &want, &offer, backup, lang).map(|()| pack.and_then(|(pf, pw)| install_pack(&exe, &pf, &pw, &offer.version, lang)));
+            let _guard = guard;
+            // W3: das stille Setup ersetzt `llamacpp\cpu|vulkan` – laufende verwaltete Server der Komponente vorher beenden
+            // (synchron) und bis zum Ende der Installation keine neuen starten (danach startet Paneldeck ohnehin neu).
+            let _llama_hold = (flavor == Some(Flavor::Installed)).then(llama::Hold::stop_bundled);
+            // Erst das Programm; Sprachpaket und llama.cpp danach und nur nach bestem Bemühen (#368, #404).
+            let res = install(&exe, flavor, &file, &want, &offer, backup, lang, &setup_with).map(|()| {
+                let p = pack.and_then(|(pf, pw)| {
+                    // Die Sprachserver sind beendet, wenn ihre Fäden enden (höchstens etwa eine Sekunde).
+                    for h in stops {
+                        let _ = h.join();
+                    }
+                    install_pack(&exe, &pf, &pw, &offer.version, lang)
+                });
+                let l = llama.and_then(|(lf, lw)| install_llama(&exe, &lf, &lw, &offer.version, lang));
+                match (p, l) {
+                    (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+                    (a, b) => a.or(b),
+                }
+            });
             let _ = tx.send(Msg::Installed(res));
             ctx.request_repaint();
         });
@@ -314,6 +392,10 @@ impl Updater {
                                 if self.offer.as_ref().map(|o| &o.version) != Some(&offer.version) {
                                     self.prepared = None;
                                     self.prepared_pack = None;
+                                    self.prepared_llama = None;
+                                    // Häkchen gelten je Angebot (Standard aus)
+                                    self.want_llama = false;
+                                    self.want_pack = false;
                                 }
                                 self.offer = Some(offer);
                             }
@@ -327,7 +409,7 @@ impl Updater {
                 Msg::Pack(p) => match p {
                     PackDl::Ready(f, w) => {
                         self.prepared_pack = Some((f, w));
-                        self.pack_note = Some(lang.t("Das Sprachpaket wird mit ersetzt.", "The language pack is replaced too.").into());
+                        self.pack_note = Some(lang.t("Das Sprachpaket wird mit installiert bzw. ersetzt.", "The language pack is installed or replaced too.").into());
                     }
                     PackDl::Current => {
                         self.prepared_pack = None;
@@ -340,6 +422,17 @@ impl Updater {
                             "{}: {e}",
                             lang.t("Sprachpaket nicht aktualisiert (das bisherige bleibt; das Programm-Update geht weiter)", "Language pack not updated (the current one stays; the program update goes on)")
                         ));
+                    }
+                },
+                Msg::Llama(p) => match p {
+                    PackDl::Ready(f, w) => {
+                        self.prepared_llama = Some((f, w));
+                        self.llama_note = Some(lang.t("llama.cpp wird mit installiert bzw. ersetzt (aus demselben ZIP).", "llama.cpp is installed or replaced too (from the same ZIP).").into());
+                    }
+                    PackDl::Current | PackDl::Skipped => self.prepared_llama = None,
+                    PackDl::Failed(e) => {
+                        self.prepared_llama = None;
+                        self.llama_note = Some(format!("{}: {e}", lang.t("llama.cpp wird nicht aufgefrischt (das bisherige bleibt; das Programm-Update geht weiter)", "llama.cpp is not refreshed (the current one stays; the program update goes on)")));
                     }
                 },
                 Msg::Downloaded(res) => match res {
@@ -363,8 +456,9 @@ impl Updater {
                 Msg::Installed(res) => match res {
                     Ok(None) => installed = true,
                     Ok(Some(note)) => {
-                        // Programm installiert, Paket nicht: melden, der Neustart wartet auf den Klick.
+                        // Programm installiert, Paket bzw. llama.cpp nicht: melden, der Neustart wartet auf den Klick.
                         self.prepared_pack = None;
+                        self.prepared_llama = None;
                         self.restart_note = Some(note);
                     }
                     Err(InstallFail::Retry(e)) => {
@@ -396,6 +490,8 @@ impl Updater {
 
     /// Vorbereitete Datei vergessen und samt (dann leerem) Download-Ordner löschen.
     fn discard_prepared(&mut self) {
+        // llama.cpp kommt aus der Datei des Programms (unten gelöscht)
+        self.prepared_llama = None;
         if let Some((p, _)) = self.prepared_pack.take() {
             let _ = std::fs::remove_file(&p);
         }
@@ -429,7 +525,7 @@ impl Updater {
 /// Abfrage der API und Entscheidung.
 fn check(exe: &Path, skip: &str, lang: Lang, cancel: &AtomicBool) -> Result<Outcome, String> {
     let t = http::system_transport().map_err(|e| e.text(lang))?;
-    check_full(t.as_ref(), &Version::current(), install::detect(exe), skip, lang, cancel, pack::installed(exe))
+    check_components(t.as_ref(), &Version::current(), install::detect(exe), skip, lang, cancel, pack::installed(exe), llama::installed(exe))
 }
 
 #[cfg(test)]
@@ -438,17 +534,29 @@ fn check_with(t: &dyn http::Transport, current: &Version, flavor: Option<Flavor>
 }
 
 /// Abfrage und Entscheidung; `pack_installed` = neben der .exe liegt ein Sprachpaket (#368): dann gehört das ZIP mit
-/// Sprachpaket zum Angebot (Windows, installierbar), geladen wird es erst bei geändertem SHA-256.
+/// Sprachpaket zum Angebot (Windows, installierbar), geladen wird es erst bei geändertem SHA-256. (Tests; die App nimmt
+/// [`check_components`].)
+#[cfg(test)]
 fn check_full(t: &dyn http::Transport, current: &Version, flavor: Option<Flavor>, skip: &str, lang: Lang, cancel: &AtomicBool, pack_installed: bool) -> Result<Outcome, String> {
+    check_components(t, current, flavor, skip, lang, cancel, pack_installed, true)
+}
+
+/// Wie [`check_full`]; `llama_installed` = die llama.cpp-Komponente liegt schon neben der .exe. Nicht installierte
+/// Komponenten bietet das Angebot zum Nachinstallieren an (`Offer::extras`, das Sprachpaket nur mit großer Variante).
+#[allow(clippy::too_many_arguments)]
+fn check_components(t: &dyn http::Transport, current: &Version, flavor: Option<Flavor>, skip: &str, lang: Lang, cancel: &AtomicBool, pack_installed: bool, llama_installed: bool) -> Result<Outcome, String> {
     let json = http::fetch_bytes(t, release::LATEST_URL, "application/vnd.github+json", release::MAX_JSON, cancel).map_err(|e| e.text(lang))?;
     let rel = release::parse_latest(&json).map_err(|e| format!("{}: {e}", lang.t("Unerwartete Antwort von GitHub", "Unexpected answer from GitHub")))?;
     let mut out = release::evaluate(current, &rel, flavor, skip);
     if let Outcome::Newer { offer, .. } = &mut out
-        && pack_installed
         && matches!(flavor, Some(Flavor::Installed | Flavor::Portable))
         && matches!(offer.plan, Plan::Install { .. })
     {
-        offer.pack = pack::pack_asset(&rel);
+        if pack_installed {
+            offer.pack = pack::pack_asset(&rel);
+        }
+        offer.full = release::full_asset(&rel, flavor);
+        offer.extras = release::Extras { llama: !llama_installed, pack: !pack_installed && offer.full.is_some() };
     }
     Ok(out)
 }
@@ -533,9 +641,12 @@ fn download(
     let dir = fresh_download_dir(root).map_err(|e| save_err(&e, root))?;
     let path = dir.join(&asset.name);
     let res = (|| {
+        // Platz vorher prüfen (die große Variante ist gut 1 GB): Datei plus Reserve
+        pack::ensure_space(&dir, asset.size.saturating_add(64 << 20)).map_err(|e| format!("{}: {e}", lang.t("Zu wenig Speicherplatz für den Download", "Not enough disk space for the download")))?;
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| save_err(&e, &path))?;
         let mut h = sha256::Sha256::new();
-        http::fetch(t, &asset.url, "application/octet-stream", release::MAX_ASSET, cancel, progress, &mut |b| {
+        let max = if release::is_full_name(&asset.name) { release::MAX_FULL } else { release::MAX_ASSET };
+        http::fetch(t, &asset.url, "application/octet-stream", max, cancel, progress, &mut |b| {
             h.update(b);
             f.write_all(b).map_err(|e| save_err(&e, &path))
         })
@@ -545,7 +656,11 @@ fn download(
         if h.finish() != want {
             return Err(lang.t("Prüfsumme stimmt nicht – der Download wurde verworfen.", "Checksum mismatch – the download was discarded.").to_string());
         }
-        if asset.name.ends_with(".zip") {
+        if asset.name.ends_with(".zip") && release::is_full_name(&asset.name) {
+            // große Variante: nur die Programmdatei probehalber auspacken (das Archiv bleibt auf der Platte)
+            let f = std::fs::File::open(&path).map_err(|e| save_err(&e, &path))?;
+            check_exe(&program_files_from(&f, version, &dir.join("probe")).map_err(|e| zip_err(e, lang))?.0, lang)?;
+        } else if asset.name.ends_with(".zip") {
             let z = std::fs::read(&path).map_err(|e| save_err(&e, &path))?;
             check_exe(&zip::extract(&z, &release::zip_exe_entry(version), release::MAX_ASSET as usize).map_err(|e| zip_err(e, lang))?, lang)?;
         }
@@ -562,9 +677,54 @@ fn download(
 
 /// `SHA256SUMS.txt` laden und lesen.
 fn fetch_sums(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<Vec<([u8; 32], String)>, String> {
+    fetch_sums_pack(t, sums, lang, cancel).map(|(list, _)| list)
+}
+
+/// `SHA256SUMS.txt` als Text laden.
+fn fetch_sums_text(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<String, String> {
     let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
         .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
-    Ok(release::parse_sums(&String::from_utf8_lossy(&text)))
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// llama.cpp im geladenen, geprüften portablen ZIP `name` (`path`, #404). Ohne `install` (nicht angehakt) nur, wenn neben `exe`
+/// die Komponente installiert ist und ihr Inhalts-Hash (Kommentarzeile in `SHA256SUMS.txt`) von dem des installierten Stands
+/// abweicht – nie ungefragt neu; fehlt dann der Hash, nur ein Hinweis. Mit `install` (angehakt) wird sie in jedem Fall installiert;
+/// fehlt der Inhalts-Hash, ist das ein Fehler (kein halbes Update).
+fn llama_in_zip(exe: &Path, name: &str, sums_text: &str, path: &Path, lang: Lang, install: bool) -> Result<PackDl, String> {
+    let sums = release::parse_sums(sums_text);
+    let content = release::parse_content_hash(sums_text, release::LLAMA_HASH_KEY);
+    let no_hash = || lang.t("Die Prüfsummen-Datei nennt keinen Inhalts-Hash für llama.cpp.", "The checksum file has no content checksum for llama.cpp.").to_string();
+    if install && !llama::installed(exe) {
+        let (Some(zip), Some(content)) = (release::expected_hash(&sums, name), content) else { return Err(no_hash()) };
+        return Ok(PackDl::Ready(path.to_path_buf(), pack::Want { zip, content }));
+    }
+    Ok(match llama::needed(exe, name, &sums, content) {
+        pack::Need::NotInstalled => PackDl::Skipped,
+        pack::Need::Current => PackDl::Current,
+        pack::Need::NoChecksum => PackDl::Failed(no_hash()),
+        pack::Need::Update(w) => PackDl::Ready(path.to_path_buf(), w),
+    })
+}
+
+/// Sprachpaket aus der geladenen, geprüften großen Variante `name` (`path`, portabel) neu installieren (angehakt): Prüfsumme des
+/// ZIPs und Inhalts-Hash des Pakets müssen in `SHA256SUMS.txt` stehen, sonst gibt es kein halbes Update.
+fn pack_in_zip(sums_text: &str, name: &str, path: &Path, lang: Lang) -> Result<PackDl, String> {
+    let zip = release::expected_hash(&release::parse_sums(sums_text), name);
+    let content = release::parse_pack_hash(sums_text);
+    let (Some(zip), Some(content)) = (zip, content) else {
+        return Err(lang.t("Die Prüfsummen-Datei nennt keinen Inhalts-Hash für das Sprachpaket – das Update wurde nicht installiert.", "The checksum file has no content checksum for the language pack – the update was not installed.").into());
+    };
+    Ok(PackDl::Ready(path.to_path_buf(), pack::Want { zip, content }))
+}
+
+/// Wie [`fetch_sums`], dazu der Inhalts-Hash des Sprachpakets (Kommentarzeile, `release::parse_pack_hash`).
+#[allow(clippy::type_complexity)]
+fn fetch_sums_pack(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<(Vec<([u8; 32], String)>, Option<[u8; 32]>), String> {
+    let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
+        .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
+    let text = String::from_utf8_lossy(&text);
+    Ok((release::parse_sums(&text), release::parse_pack_hash(&text)))
 }
 
 /// Sprachpaket (#368) nach der Programmdatei in denselben Ordner `dir` laden – nur wenn neben `exe` ein Paket liegt und
@@ -582,18 +742,17 @@ fn download_pack(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> PackDl {
-    use std::io::Write;
     if asset.name != pack::langpack_zip_name(version) || asset.name.contains(['/', '\\']) || asset.name.contains("..") {
         return PackDl::Failed(format!("{} ({})", lang.t("Ungültiger Dateiname im Release", "Invalid file name in the release"), asset.name));
     }
     if asset.size > pack::MAX_PACK_ZIP {
         return PackDl::Failed(lang.t("Das Sprachpaket ist größer als erlaubt.", "The language pack is larger than allowed.").into());
     }
-    let list = match fetch_sums(t, sums, lang, cancel) {
+    let (list, content) = match fetch_sums_pack(t, sums, lang, cancel) {
         Ok(l) => l,
         Err(e) => return PackDl::Failed(e),
     };
-    let want = match pack::needed(exe, &asset.name, &list) {
+    let want = match pack::needed(exe, &asset.name, &list, content) {
         pack::Need::NotInstalled => return PackDl::Skipped,
         pack::Need::Current => return PackDl::Current,
         pack::Need::NoChecksum => {
@@ -602,32 +761,42 @@ fn download_pack(
         pack::Need::Update(w) => w,
     };
     let path = dir.join(&asset.name);
+    if let Err(e) = pack::ensure_space(dir, asset.size.saturating_add(64 << 20)) {
+        return PackDl::Failed(format!("{}: {e}", lang.t("Zu wenig Speicherplatz für den Download", "Not enough disk space for the download")));
+    }
+    match fetch_to_file(t, &asset.url, pack::MAX_PACK_ZIP, &path, &want.zip, lang, cancel, progress) {
+        Ok(()) => PackDl::Ready(path, want),
+        Err(e) => PackDl::Failed(e),
+    }
+}
+
+/// `url` nach `path` laden (neue Datei, höchstens `max` Bytes) und gegen `want` prüfen; bei einem Fehler wird die Datei gelöscht.
+#[allow(clippy::too_many_arguments)]
+fn fetch_to_file(t: &dyn http::Transport, url: &str, max: u64, path: &Path, want: &[u8; 32], lang: Lang, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<(), String> {
+    use std::io::Write;
     let save_err = |e: &dyn std::fmt::Display| format!("{} ({}: {e})", lang.t("Download konnte nicht gespeichert werden", "Could not save the download"), path.display());
     let res = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| save_err(&e))?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| save_err(&e))?;
         let mut h = sha256::Sha256::new();
-        http::fetch(t, &asset.url, "application/octet-stream", pack::MAX_PACK_ZIP, cancel, progress, &mut |b| {
+        http::fetch(t, url, "application/octet-stream", max, cancel, progress, &mut |b| {
             h.update(b);
             f.write_all(b).map_err(|e| save_err(&e))
         })
         .map_err(|e| e.text(lang))?;
         f.sync_all().map_err(|e| save_err(&e))?;
-        if h.finish() != want {
+        if h.finish() != *want {
             return Err(lang.t("Prüfsumme stimmt nicht – der Download wurde verworfen.", "Checksum mismatch – the download was discarded.").to_string());
         }
         Ok(())
     })();
-    match res {
-        Ok(()) => PackDl::Ready(path, want),
-        Err(e) => {
-            let _ = std::fs::remove_file(&path);
-            PackDl::Failed(e)
-        }
+    if res.is_err() {
+        let _ = std::fs::remove_file(path);
     }
+    res
 }
 
 /// Sprachpaket nach dem Programm installieren (#368). `None` = ersetzt; sonst die Meldung (das alte Paket bleibt).
-fn install_pack(exe: &Path, file: &Path, want: &[u8; 32], v: &Version, lang: Lang) -> Option<String> {
+fn install_pack(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang) -> Option<String> {
     match pack::install(exe, file, want, v) {
         Ok(_) => None,
         Err(e) => Some(format!(
@@ -640,20 +809,59 @@ fn install_pack(exe: &Path, file: &Path, want: &[u8; 32], v: &Version, lang: Lan
     }
 }
 
+/// llama.cpp nach dem Programm auffrischen (#404, portabel). `None` = ersetzt; sonst die Meldung (der bisherige Stand bleibt).
+fn install_llama(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang) -> Option<String> {
+    match llama::install_guarded(exe, file, want, v) {
+        Ok(_) => None,
+        Err(e) => Some(format!(
+            "{} ({e})",
+            lang.t(
+                "Paneldeck ist aktualisiert, llama.cpp aber nicht – das bisherige bleibt. Es wird mit dem nächsten Update erneut versucht",
+                "Paneldeck is updated, but llama.cpp is not – the current one stays. The next update tries again"
+            )
+        )),
+    }
+}
+
 /// Mitgelieferte Dateien neben `paneldeck.exe` (ConPTY) aus dem geprüften ZIP ersetzen – nur als Paar und gemeinsam
 /// (`install::swap_files`, alles oder nichts). Läuft vor dem Tausch der .exe und nur nach bestem Bemühen: fehlt eine Datei,
 /// ist sie unbrauchbar oder klappt der Tausch nicht, bleiben die bisherigen (bzw. Paneldeck nutzt die ConPTY von Windows).
 /// Eine neue ConPTY neben der alten .exe ist unbedenklich, falls danach der Tausch der .exe scheitert.
 fn swap_companions(exe: &Path, zip_data: &[u8], v: &Version) {
-    let Some(dir) = exe.parent() else { return };
-    let mut items = Vec::new();
+    let mut found = Vec::new();
     for name in install::COMPANIONS {
         match zip::extract(zip_data, &release::zip_entry(v, name), release::MAX_ASSET as usize) {
-            Ok(bytes) if bytes.len() >= 1024 && bytes.starts_with(b"MZ") => items.push((dir.join(name), bytes)),
+            Ok(bytes) => found.push((name.to_string(), bytes)),
             _ => return,
         }
     }
+    swap_companion_files(exe, found);
+}
+
+/// Wie [`swap_companions`], mit schon gelesenen Dateien (Name, Inhalt): nur vollständig und nur echte Programmdateien.
+fn swap_companion_files(exe: &Path, files: Vec<(String, Vec<u8>)>) {
+    let Some(dir) = exe.parent() else { return };
+    if files.len() != install::COMPANIONS.len() || files.iter().any(|(_, b)| b.len() < 1024 || !b.starts_with(b"MZ")) {
+        return;
+    }
+    let items: Vec<(PathBuf, Vec<u8>)> = files.into_iter().map(|(n, b)| (dir.join(n), b)).collect();
     let _ = install::swap_files(&items);
+}
+
+/// `paneldeck.exe` und die mitgelieferten Dateien (ConPTY) aus einem großen ZIP (Full-ZIP) lesen, ohne das Archiv in den
+/// Speicher zu laden: nur diese Einträge werden nach `tmp` ausgepackt (alle anderen geprüft, aber übergangen), gelesen und `tmp`
+/// wieder gelöscht.
+fn program_files_from(f: &std::fs::File, v: &Version, tmp: &Path) -> Result<(Vec<u8>, Vec<(String, Vec<u8>)>), String> {
+    let src = zip::FileSource::new(f.try_clone().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(tmp);
+    let wanted = |rel: &str| rel == "paneldeck.exe" || install::COMPANIONS.contains(&rel);
+    let res = zip::extract_tree_filtered(&src, &format!("paneldeck-{v}/"), tmp, release::MAX_ASSET, pack::MAX_ENTRIES, &|rel| !wanted(rel)).and_then(|_| {
+        let exe = std::fs::read(tmp.join("paneldeck.exe")).map_err(|_| format!("zip: paneldeck-{v}/paneldeck.exe not found"))?;
+        let comps = install::COMPANIONS.iter().filter_map(|n| std::fs::read(tmp.join(n)).ok().map(|b| (n.to_string(), b))).collect();
+        Ok((exe, comps))
+    });
+    let _ = std::fs::remove_dir_all(tmp);
+    res
 }
 
 fn zip_err(e: String, lang: Lang) -> String {
@@ -688,16 +896,30 @@ pub(super) enum InstallFail {
 /// vergleichen, bei einer Hauptversion vorher die Datenbank sichern (scheitert das, wird nicht aktualisiert), dann Setup still
 /// ausführen (die Sperre hält, bis es endet) bzw. die Programmdatei tauschen.
 #[allow(clippy::too_many_arguments)]
-fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], offer: &Offer, backup: Option<(PathBuf, PathBuf)>, lang: Lang) -> Result<(), InstallFail> {
+fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], offer: &Offer, backup: Option<(PathBuf, PathBuf)>, lang: Lang, setup_with: &[&str]) -> Result<(), InstallFail> {
     use InstallFail::*;
-    let (data, lock) = install::read_locked(file).map_err(|e| {
-        Discard(format!("{} ({}: {e})", lang.t("Die heruntergeladene Datei fehlt – bitte erneut aktualisieren", "The downloaded file is missing – please update again"), file.display()))
-    })?;
-    if sha256::digest(&data) != *want {
-        drop(lock);
-        let _ = std::fs::remove_file(file);
-        return Err(Discard(lang.t("Die heruntergeladene Datei wurde verändert – bitte erneut aktualisieren.", "The downloaded file was changed – please update again.").into()));
-    }
+    let missing = |e: &dyn std::fmt::Display| Discard(format!("{} ({}: {e})", lang.t("Die heruntergeladene Datei fehlt – bitte erneut aktualisieren", "The downloaded file is missing – please update again"), file.display()));
+    let changed = || Discard(lang.t("Die heruntergeladene Datei wurde verändert – bitte erneut aktualisieren.", "The downloaded file was changed – please update again.").into());
+    // Große Variante (gut 1 GB): in Stücken prüfen und nie ganz in den Speicher lesen; die Sperre hält genauso.
+    let big = file.file_name().is_some_and(|n| release::is_full_name(&n.to_string_lossy()));
+    let (data, lock) = if big {
+        match pack::open_verified(file, want) {
+            Ok(f) => (Vec::new(), f),
+            Err(e) if e.contains("checksum") => {
+                let _ = std::fs::remove_file(file);
+                return Err(changed());
+            }
+            Err(e) => return Err(missing(&e)),
+        }
+    } else {
+        let (data, lock) = install::read_locked(file).map_err(|e| missing(&e))?;
+        if sha256::digest(&data) != *want {
+            drop(lock);
+            let _ = std::fs::remove_file(file);
+            return Err(changed());
+        }
+        (data, lock)
+    };
     if offer.major {
         if let Some((db, dir)) = backup {
             crate::backup::create(&db, &dir, crate::backup::Kind::Manual).map_err(|e| Retry(format!("{} ({e})", lang.t("Sicherung fehlgeschlagen – Update abgebrochen", "Backup failed – update cancelled"))))?;
@@ -707,7 +929,7 @@ fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], off
         Some(Flavor::Installed) => {
             let fail = lang.t("Installation fehlgeschlagen", "Installation failed");
             let dir = exe.parent().ok_or_else(|| Retry(format!("{fail} ({})", lang.t("Programmordner nicht gefunden", "program folder not found"))))?;
-            match install::run_setup(file, dir, SETUP_WAIT) {
+            match install::run_setup(file, dir, SETUP_WAIT, setup_with) {
                 Ok(()) => Ok(()),
                 Err(install::SetupError::StillRunning) => Err(StillRunning(
                     lang.t(
@@ -721,9 +943,17 @@ fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], off
             }
         }
         Some(Flavor::Portable) => {
-            let bytes = zip::extract(&data, &release::zip_exe_entry(&offer.version), release::MAX_ASSET as usize).map_err(|e| Discard(zip_err(e, lang)))?;
-            check_exe(&bytes, lang).map_err(Discard)?;
-            swap_companions(exe, &data, &offer.version);
+            let bytes = if big {
+                let (bytes, comps) = program_files_from(&lock, &offer.version, &file.with_extension("unpacked")).map_err(|e| Discard(zip_err(e, lang)))?;
+                check_exe(&bytes, lang).map_err(Discard)?;
+                swap_companion_files(exe, comps);
+                bytes
+            } else {
+                let bytes = zip::extract(&data, &release::zip_exe_entry(&offer.version), release::MAX_ASSET as usize).map_err(|e| Discard(zip_err(e, lang)))?;
+                check_exe(&bytes, lang).map_err(Discard)?;
+                swap_companions(exe, &data, &offer.version);
+                bytes
+            };
             install::swap_exe(exe, &bytes).map_err(|e| Retry(format!("{} ({e})", lang.t("paneldeck.exe konnte nicht ersetzt werden", "Could not replace paneldeck.exe"))))
         }
         Some(Flavor::AppImage) => {
@@ -837,8 +1067,8 @@ mod tests {
         // Portabel installieren: exe getauscht, alte als .old
         let exe = d.join("paneldeck.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        let offer = Offer { version: v.clone(), plan: Plan::Install { asset, sums }, major: false, pack: None };
-        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap();
+        let offer = Offer { version: v.clone(), plan: Plan::Install { asset, sums }, major: false, pack: None, full: None, extras: release::Extras::default() };
+        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
         assert_eq!(std::fs::read(d.join("paneldeck.exe.old")).unwrap(), b"MZ old");
         // Dieses ZIP enthält keine ConPTY: nichts angelegt.
@@ -893,13 +1123,13 @@ mod tests {
         std::fs::write(&p, b).unwrap();
         let exe = d.join("paneldeck.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        let offer = Offer { version: v, plan: Plan::Install { asset, sums }, major: false, pack: None };
-        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap_err();
+        let offer = Offer { version: v, plan: Plan::Install { asset, sums }, major: false, pack: None, full: None, extras: release::Extras::default() };
+        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap_err();
         assert!(matches!(&e, InstallFail::Discard(t) if t.contains("was changed")), "{e:?}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         assert!(!p.exists());
         // Datei fehlt ganz: ebenfalls verwerfen (neuer Download nötig)
-        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap_err();
+        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap_err();
         assert!(matches!(&e, InstallFail::Discard(t) if t.contains("missing")), "{e:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -971,19 +1201,19 @@ mod tests {
         std::fs::write(&exe, b"MZ old").unwrap();
         let v = Version::new(10, 0, 0);
         let a = release::Asset { name: "x".into(), url: String::new(), size: 0 };
-        let offer = Offer { version: v, plan: Plan::Install { asset: a.clone(), sums: a }, major: true, pack: None };
+        let offer = Offer { version: v, plan: Plan::Install { asset: a.clone(), sums: a }, major: true, pack: None, full: None, extras: release::Extras::default() };
         // Eine (unbrauchbare) heruntergeladene Datei mit passender Prüfsumme
         let file = d.join("none.zip");
         std::fs::write(&file, b"not a zip").unwrap();
         let want = sha256::digest(b"not a zip");
         // Datenbank fehlt → Sicherung scheitert → nichts wird angefasst
-        let e = install(&exe, Some(Flavor::Portable), &file, &want, &offer, Some((d.join("missing.db"), d.join("backups"))), Lang::En).unwrap_err();
+        let e = install(&exe, Some(Flavor::Portable), &file, &want, &offer, Some((d.join("missing.db"), d.join("backups"))), Lang::En, &[]).unwrap_err();
         assert!(matches!(&e, InstallFail::Retry(t) if t.contains("Backup failed")), "{e:?}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         // Mit echter Datenbank wird gesichert
         let db = d.join("paneldeck.db");
         rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);").unwrap();
-        let _ = install(&exe, Some(Flavor::Portable), &file, &want, &offer, Some((db, d.join("backups"))), Lang::En);
+        let _ = install(&exe, Some(Flavor::Portable), &file, &want, &offer, Some((db, d.join("backups"))), Lang::En, &[]);
         assert_eq!(crate::backup::list(&d.join("backups")).len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1005,7 +1235,7 @@ mod tests {
             if flavor == Flavor::Portable {
                 let exe = d.join("paneldeck.exe");
                 std::fs::write(&exe, b"MZ old").unwrap();
-                install(&exe, Some(flavor), &p, &want, &offer, None, Lang::En).unwrap();
+                install(&exe, Some(flavor), &p, &want, &offer, None, Lang::En, &[]).unwrap();
                 assert_eq!(&std::fs::read(&exe).unwrap()[..2], b"MZ");
                 assert!(d.join("paneldeck.exe.old").is_file());
             }
@@ -1057,7 +1287,9 @@ mod tests {
         let rel = release::parse_latest(json.as_bytes()).unwrap();
         let sums_asset = rel.asset(release::SUMS_NAME).unwrap().clone();
         let main_asset = rel.asset(&release::zip_name(&v)).unwrap().clone();
-        let sums_for = |p: &[u8]| format!("{}  paneldeck-9.1.0-windows-x64.zip\n{}  {pname}\n", sha256::hex(&sha256::digest(&main)), sha256::hex(&sha256::digest(p)));
+        let content_of = |n: u8| sha256::hex(&pack::tests::content_hash_of(format!(r#"{{"n": {n}}}"#).as_bytes()));
+        // Inhalts-Hash als Kommentarzeile (ältere Leser überspringen sie)
+        let sums_for = |p: &[u8], n: u8| format!("{}  paneldeck-9.1.0-windows-x64.zip\n{}  {pname}\n# {} {}\n", sha256::hex(&sha256::digest(&main)), sha256::hex(&sha256::digest(p)), release::PACK_HASH_KEY, content_of(n));
         let fake = |served_pack: &[u8], sums: String| {
             Fake::default()
                 .with(release::LATEST_URL, Canned::ok(json.clone()))
@@ -1065,7 +1297,7 @@ mod tests {
                 .with(&main_asset.url, Canned::ok(main.clone()))
                 .with(&purl, Canned::ok(served_pack.to_vec()))
         };
-        let t = fake(&packz, sums_for(&packz));
+        let t = fake(&packz, sums_for(&packz, 1));
         let cancel = AtomicBool::new(false);
         // Angebot: nur mit installiertem Paket, nur unter Windows (installiert/portabel)
         let offer_pack = |installed: bool, flavor: Flavor| {
@@ -1086,8 +1318,8 @@ mod tests {
         let PackDl::Ready(pf, pw) = download_pack(&t, &exe, &pa, &sums_asset, &v, &dir, Lang::En, &cancel, &mut |n, _| last = n) else { panic!("nicht geladen") };
         assert!(pf.starts_with(&dir) && pf.is_file() && last == packz.len() as u64);
         // Installieren: erst das Programm, dann das Paket
-        let offer = Offer { version: v.clone(), plan: Plan::Install { asset: main_asset.clone(), sums: sums_asset.clone() }, major: false, pack: Some(pa.clone()) };
-        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En).unwrap();
+        let offer = Offer { version: v.clone(), plan: Plan::Install { asset: main_asset.clone(), sums: sums_asset.clone() }, major: false, pack: Some(pa.clone()), full: None, extras: release::Extras::default() };
+        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap();
         assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En), None);
         assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
         assert_eq!(std::fs::read(d.join("app").join("langpack").join("tools").join("x").join("tool.json")).unwrap(), br#"{"n": 1}"#);
@@ -1100,7 +1332,7 @@ mod tests {
         let mut bad = newer.clone();
         let n = bad.len() / 2;
         bad[n] ^= 1;
-        let t2 = fake(&bad, sums_for(&newer));
+        let t2 = fake(&bad, sums_for(&newer, 2));
         let PackDl::Failed(e) = download_pack(&t2, &exe, &pa, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}) else { panic!() };
         assert!(e.contains("Checksum mismatch"), "{e}");
         assert!(!dir2.join(&pname).exists(), "verworfen");
@@ -1116,7 +1348,7 @@ mod tests {
         big.size = pack::MAX_PACK_ZIP + 1;
         assert!(matches!(download_pack(&t, &exe, &big, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Failed(_)));
         // Installation des Pakets scheitert (falsche Prüfsumme): Meldung, das bisherige Paket bleibt
-        let note = install_pack(&exe, &pf, &[0u8; 32], &v, Lang::En).unwrap();
+        let note = install_pack(&exe, &pf, &pack::Want { zip: [0u8; 32], content: pw.content }, &v, Lang::En).unwrap();
         assert!(note.contains("language pack is not"), "{note}");
         assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
         let _ = std::fs::remove_dir_all(&d);
@@ -1169,7 +1401,7 @@ mod tests {
         u.poll(&mut s);
         assert!(u.phase == Phase::Ready && u.prepared_pack.is_none() && u.error.is_none());
         assert!(u.pack_note.as_deref().is_some_and(|n| n.contains("offline") && n.contains("current one stays")));
-        u.tx.send(Msg::Pack(PackDl::Ready(PathBuf::from("p.zip"), [1; 32]))).unwrap();
+        u.tx.send(Msg::Pack(PackDl::Ready(PathBuf::from("p.zip"), pack::Want { zip: [1; 32], content: [2; 32] }))).unwrap();
         u.poll(&mut s);
         assert!(u.prepared_pack.is_some());
         u.tx.send(Msg::Pack(PackDl::Current)).unwrap();
@@ -1214,5 +1446,69 @@ mod tests {
         u.tx.send(Msg::Installed(Ok(Some("pack failed".into())))).unwrap();
         assert!(!u.poll(&mut s));
         assert_eq!(u.restart_note.as_deref(), Some("pack failed"));
+    }
+
+    /// Häkchen im Update-Dialog (portabel): „Sprachpaket“ zieht das Full-ZIP; daraus kommen Programm, Paket und – auch angehakt –
+    /// llama.cpp (ohne CUDA-Ordner). Fehlt ein Inhalts-Hash in SHA256SUMS.txt, gibt es kein halbes Update.
+    #[test]
+    fn portable_update_with_extra_components_from_the_full_zip() {
+        let d = tmp("extras");
+        let v = Version::new(9, 1, 0);
+        std::fs::create_dir_all(d.join("app")).unwrap();
+        let exe = d.join("app").join("paneldeck.exe");
+        std::fs::write(&exe, b"MZ old").unwrap();
+        let fname = release::zip_full_name(&v);
+        let p = |s: &str| format!("paneldeck-9.1.0/{s}");
+        let names = [p("paneldeck.exe"), p("langpack/tools/x/tool.json"), p("langpack/pack.json"), p("llamacpp/cpu/llama-server.exe"), p("llamacpp/cuda12/")];
+        let fexe = fake_exe();
+        let data: [&[u8]; 5] = [&fexe, b"{}", b"{}", b"S", b""];
+        let files: Vec<(&str, &[u8], bool)> = names.iter().zip(data).map(|(n, b)| (n.as_str(), b, true)).collect();
+        let full = zip::tests::make_zip(&files);
+        let furl = format!("{}v9.1.0/{fname}", release::DOWNLOAD_PREFIX);
+        let json = feed("v9.1.0", true).replacen(r#""assets":["#, &format!(r#""assets":[{{"name":"{fname}","size":{},"browser_download_url":"{furl}"}},"#, full.len()), 1);
+        let rel = release::parse_latest(json.as_bytes()).unwrap();
+        let sums_asset = rel.asset(release::SUMS_NAME).unwrap().clone();
+        let pack_content = pack::tests::content_hash_of(b"{}");
+        let lc = d.join("lc");
+        std::fs::create_dir_all(lc.join("cpu")).unwrap();
+        std::fs::write(lc.join("cpu").join("llama-server.exe"), b"S").unwrap();
+        let llama_content = llama::content_hash(&lc).unwrap();
+        let zhex = sha256::hex(&sha256::digest(&full));
+        let sums_ok = format!("{zhex}  {fname}\n# {} {}\n# {} {}\n", release::PACK_HASH_KEY, sha256::hex(&pack_content), release::LLAMA_HASH_KEY, sha256::hex(&llama_content));
+        let t = Fake::default().with(release::LATEST_URL, Canned::ok(json.clone())).with(&sums_asset.url, Canned::ok(sums_ok.clone().into_bytes())).with(&furl, Canned::ok(full.clone()));
+        let cancel = AtomicBool::new(false);
+        // beide fehlen: angeboten, die große Variante ist bekannt; installiert: nicht angeboten
+        let Outcome::Newer { offer, .. } = check_components(&t, &Version::new(9, 0, 0), Some(Flavor::Portable), "", Lang::En, &cancel, false, false).unwrap() else { panic!() };
+        assert_eq!(offer.extras, release::Extras { llama: true, pack: true });
+        assert_eq!(offer.full.as_ref().map(|a| a.name.clone()), Some(fname.clone()));
+        let Outcome::Newer { offer: o2, .. } = check_components(&t, &Version::new(9, 0, 0), Some(Flavor::Portable), "", Lang::En, &cancel, true, true).unwrap() else { panic!() };
+        assert_eq!(o2.extras, release::Extras::default());
+        let Outcome::Newer { offer: o3, .. } = check_components(&t, &Version::new(9, 0, 0), Some(Flavor::AppImage), "", Lang::En, &cancel, false, false).unwrap() else { panic!() };
+        assert_eq!((o3.extras, o3.full), (release::Extras::default(), None), "nur Windows");
+        let choice = release::choose(&offer, Some(Flavor::Portable), true, true).unwrap();
+        assert_eq!(choice.asset.name, fname);
+        let (path, want) = download(&t, &choice.asset, &sums_asset, &v, &d.join("dl"), Lang::En, &cancel, &mut |_, _| {}).unwrap();
+        let text = fetch_sums_text(&t, &sums_asset, Lang::En, &cancel).unwrap();
+        let PackDl::Ready(pf, pw) = pack_in_zip(&text, &fname, &path, Lang::En).unwrap() else { panic!() };
+        let PackDl::Ready(lf, lw) = llama_in_zip(&exe, &fname, &text, &path, Lang::En, true).unwrap() else { panic!() };
+        assert_eq!(llama_in_zip(&exe, &fname, &text, &path, Lang::En, false).unwrap(), PackDl::Skipped, "nicht angehakt: nie ungefragt");
+        install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), fexe, "Programm aus dem Full-ZIP (in Stücken gelesen)");
+        assert!(!path.with_extension("unpacked").exists());
+        assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En), None);
+        assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
+        llama::install(&exe, &lf, &lw, &v).unwrap();
+        assert!(d.join("app").join("llamacpp").join("cpu").join("llama-server.exe").is_file());
+        assert!(!d.join("app").join("llamacpp").join("cuda12").exists());
+        // ohne Inhalts-Hashes: Fehler statt halbem Update
+        let bare = format!("{zhex}  {fname}\n");
+        assert!(pack_in_zip(&bare, &fname, &path, Lang::En).is_err());
+        assert!(llama_in_zip(&d.join("other").join("paneldeck.exe"), &fname, &bare, &path, Lang::En, true).is_err());
+        // verändertes Full-ZIP: beim Installieren verworfen (Prüfung in Stücken)
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut f, b"XX").unwrap();
+        drop(f);
+        assert!(matches!(install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]), Err(InstallFail::Discard(_))));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

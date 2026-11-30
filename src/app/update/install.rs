@@ -401,13 +401,27 @@ pub enum SetupError {
     Wait(String),
 }
 
+/// Argumente des stillen Setups: `/S`, bei nachinstallierten Komponenten `/WITH=llamacpp,langpack` (nur diese Kennungen, je
+/// einmal), dann `/D=<ordner>` – der muss als Letztes und roh übergeben werden (zweiter Wert). Ohne `with` genau wie bisher.
+pub fn setup_args(dir: &Path, with: &[&str]) -> Result<(Vec<String>, String), String> {
+    let known = [super::release::WITH_LLAMACPP, super::release::WITH_LANGPACK];
+    let mut args = vec!["/S".to_string()];
+    if !with.is_empty() {
+        if with.iter().any(|w| !known.contains(w)) || with.iter().enumerate().any(|(i, w)| with[..i].contains(w)) {
+            return Err(format!("/WITH={}: {}", with.join(","), crate::state::t("unbekannte Komponente", "unknown component")));
+        }
+        args.push(format!("/WITH={}", with.join(",")));
+    }
+    Ok((args, nsis_dir_arg(dir)?))
+}
+
 /// Setup still (`/S`) in den Ordner `dir` ausführen und auf das Ende warten. Der Installer kommt mit einer laufenden Instanz
-/// zurecht (benennt die gesperrte .exe um) und behält die bisherige Auswahl (Desktop-Verknüpfung, Kontextmenü) bei. Der Aufrufer
-/// hält die Datei dabei mit `read_locked` gesperrt.
-pub fn run_setup(setup: &Path, dir: &Path, timeout: std::time::Duration) -> Result<(), SetupError> {
+/// zurecht (benennt die gesperrte .exe um) und behält die bisherige Auswahl (Desktop-Verknüpfung, Kontextmenü, installierte
+/// Komponenten) bei; `with` wählt fehlende Komponenten zusätzlich ([`setup_args`]). Der Aufrufer hält die Datei dabei gesperrt.
+pub fn run_setup(setup: &Path, dir: &Path, timeout: std::time::Duration, with: &[&str]) -> Result<(), SetupError> {
     let mut cmd = std::process::Command::new(setup);
-    cmd.arg("/S");
-    let d = nsis_dir_arg(dir).map_err(SetupError::Start)?;
+    let (args, d) = setup_args(dir, with).map_err(SetupError::Start)?;
+    cmd.args(&args);
     crate::platform::process::raw_arg(&mut cmd, d);
     let mut child = cmd.spawn().map_err(|e| SetupError::Start(format!("{}: {e}", setup.display())))?;
     // Auch nach der Wartezeit nicht beenden: `child` wird ohne kill() freigegeben, das Setup läuft weiter.
@@ -598,6 +612,26 @@ mod tests {
         assert!(nsis_dir_arg(Path::new("")).is_err());
     }
 
+    /// Schalter für das stille Setup: ohne Auswahl genau wie bisher, sonst `/WITH=` vor `/D=` (das als Letztes kommt).
+    #[test]
+    fn setup_switches_for_extra_components() {
+        let d = Path::new(r"C:\P\Paneldeck");
+        assert_eq!(setup_args(d, &[]).unwrap(), (vec!["/S".to_string()], r"/D=C:\P\Paneldeck".to_string()));
+        assert_eq!(setup_args(d, &["llamacpp"]).unwrap().0, vec!["/S", "/WITH=llamacpp"]);
+        assert_eq!(setup_args(d, &["langpack"]).unwrap().0, vec!["/S", "/WITH=langpack"]);
+        assert_eq!(setup_args(d, &["llamacpp", "langpack"]).unwrap(), (vec!["/S".to_string(), "/WITH=llamacpp,langpack".to_string()], r"/D=C:\P\Paneldeck".to_string()));
+        assert!(setup_args(d, &["evil"]).is_err(), "nur bekannte Kennungen");
+        assert!(setup_args(d, &["llamacpp /D=C:\\x"]).is_err());
+        assert!(setup_args(d, &["llamacpp", "llamacpp"]).is_err(), "nicht doppelt");
+        assert!(setup_args(Path::new("C:\\a\"b"), &["llamacpp"]).is_err());
+        // die Kennungen, die der Installer kennt (installer/paneldeck.nsi prüft genau diese Wörter)
+        let nsi = include_str!("../../../installer/paneldeck.nsi");
+        for w in [super::super::release::WITH_LLAMACPP, super::super::release::WITH_LANGPACK] {
+            assert!(nsi.contains(&format!("\",{w},\"")), "{w} fehlt im Installer");
+        }
+        assert!(nsi.contains("\"/WITH=\""));
+    }
+
     #[cfg(windows)]
     #[test]
     fn locked_setup_can_run_but_not_change() {
@@ -611,7 +645,7 @@ mod tests {
         assert!(std::fs::rename(&exe, d.join("x.exe")).is_err());
         assert!(std::fs::remove_file(&exe).is_err());
         // … aber starten lässt sie sich (whoami lehnt /S ab: Fehlercode statt Startfehler)
-        let r = run_setup(&exe, &d, std::time::Duration::from_secs(20));
+        let r = run_setup(&exe, &d, std::time::Duration::from_secs(20), &[]);
         assert!(matches!(r, Err(SetupError::Exit(_))), "{r:?}");
         drop(lock);
         std::fs::remove_file(&exe).unwrap();

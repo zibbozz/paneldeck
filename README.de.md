@@ -31,7 +31,7 @@ Paneldeck arbeitet **offline**: Es meldet sich nur bei GitHub, wenn du selbst na
 <p align="center"><img src="docs/images/de/kosten.png" alt="Kosten-Übersicht" width="85%"><br><sub>Kosten-Übersicht: heute, 7 Tage, Gesamt, Tagesbudget und teuerste Sitzungen.</sub></p>
 
 ## Download
-Paneldeck gibt es nur über **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – je Release ein Installer (`Paneldeck-Setup-<Version>.exe`), ein portables ZIP (`paneldeck-<Version>-windows-x64.zip`) und ab 2.1.0 `SHA256SUMS.txt` mit den Prüfsummen beider Dateien, alles aus diesem Repository gebaut.
+Paneldeck gibt es nur über **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – je Release ein Installer (`Paneldeck-Setup-<Version>.exe`, mit llama.cpp als optionaler Komponente, standardmäßig nicht angehakt), ein portables ZIP (`paneldeck-<Version>-windows-x64.zip`, mit llama.cpp) und ab 2.1.0 `SHA256SUMS.txt` mit den Prüfsummen; ab 3.5.0 außerdem der **Full-Installer** (`Paneldeck-Setup-<Version>-full.exe`: llama.cpp und das Sprachpaket für den Editor, beide standardmäßig angehakt) und das **Full-ZIP** (`paneldeck-<Version>-windows-x64-full.zip`: alles), alles aus diesem Repository gebaut.
 
 **Linux** (ab 2.5.0, x86_64; Ubuntu 22.04 / Debian 12 / Fedora 39 oder neuer): eine AppImage (aktualisiert sich selbst), ein `.deb`, ein `.rpm` und ein Tarball, gebaut von GitHub Actions; ihre Prüfsummen stehen in derselben `SHA256SUMS.txt`. Installation, Datenordner und Desktop-Integration: [Linux](docs/de/linux.md).
 

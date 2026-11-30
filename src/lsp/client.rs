@@ -870,13 +870,19 @@ impl Client {
     /// Server ordentlich beenden (`shutdown`, `exit`), ohne den UI-Thread warten zu lassen: ein Hilfsfaden gibt ihm
     /// kurz Zeit und beendet ihn dann hart über das Job Object.
     pub fn stop(&mut self) {
+        let _ = self.stop_handle();
+    }
+
+    /// Wie [`Client::stop`]; liefert den Faden, der den Prozess beendet (`None`, wenn er schon beendet war). Wer auf das Ende
+    /// warten muss (Paket-Tausch, W1), wartet darauf – höchstens etwa 800 ms plus das harte Beenden.
+    pub fn stop_handle(&mut self) -> Option<std::thread::JoinHandle<()>> {
         if matches!(self.state, State::Exited(_)) {
-            return;
+            return None;
         }
         self.request(Pending::Shutdown, "shutdown", Value::Null);
         self.send(proto::notification("exit", Value::Null));
         let (mut process, job) = (self.process.take(), self.job.take());
-        std::thread::spawn(move || {
+        let h = std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_millis(800);
             while Instant::now() < until {
                 if process.as_mut().is_none_or(|p| p.try_wait().ok().flatten().is_some()) {
@@ -893,6 +899,7 @@ impl Client {
             }
         });
         self.exited("stopped".into());
+        Some(h)
     }
 
     fn kill(&mut self) {

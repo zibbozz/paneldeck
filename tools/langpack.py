@@ -12,6 +12,10 @@ Verwendung (immer mit PYTHONUTF8=1):
   python tools/langpack.py build <ziel> --version <v> [--paneldeck-ls <exe>]
                                                <ziel>/langpack/ zusammenstellen: tools/<name>/ (ausgepackt, ohne Installer),
                                                tool.json, LICENSE/NOTICE je Werkzeug, pack.json (mit Größe), LICENSES.txt
+  python tools/langpack.py content-hash <langpack>
+                                               Inhalts-Hash des Pakets (SHA-256 über die sortierten Zeilen "<sha256>  <pfad>" aller Dateien, ohne
+                                               .content-sha256/.source-sha256) – genauso rechnet app/update/pack.rs::content_hash; release.sh
+                                               schreibt ihn als Kommentarzeile "# paneldeck-langpack-content-sha256 <hex>" in SHA256SUMS.txt
   python tools/langpack.py licenses <langpack> [--check]
                                                LICENSES.txt aus den tool.json erzeugen bzw. prüfen
 
@@ -48,6 +52,28 @@ def cache_dir():
     if os.name == "nt":
         return pathlib.Path(r"E:\paneldeck-test\langpack-cache")
     return pathlib.Path.home() / ".cache" / "paneldeck-langpack"
+
+
+def content_hash(pack):
+    """Inhalts-Hash eines Paketordners (siehe Kopf der Datei): unabhängig von Zeitstempeln und Reihenfolge."""
+    pack = pathlib.Path(pack)
+    lines = []
+    for p in pack.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            rel = p.relative_to(pack).as_posix()
+            if rel in (".content-sha256", ".source-sha256"):
+                continue
+            lines.append((rel.encode("utf-8"), hashlib.sha256(p.read_bytes()).hexdigest() if p.stat().st_size < (256 << 20) else file_sha256(p), rel))
+    lines.sort(key=lambda x: x[0])
+    return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
+
+
+def file_sha256(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def load():
@@ -164,6 +190,9 @@ def fetch_one(t, conf):
     if t["source"]["type"] == "build":
         return
     if not t.get("url") or not t.get("version"):
+        if LOCKED and t.get("optional"):
+            print(f"{t['name']}: nicht gepinnt, optional – wird im Sprachpaket ausgelassen")
+            return
         if LOCKED:
             sys.exit(f"{t['name']}: nicht gepinnt – vor dem Release pinnen (pin + fetch, dann von Hand prüfen)")
         print(f"{t['name']}: nicht gepinnt (python tools/langpack.py pin {t['name']})")
@@ -229,7 +258,7 @@ def license_dir(t):
 
 def fetch_license(t):
     """Lizenztext aus dem Repository des Projekts zum Stand des Releases (für Archive ohne LICENSE), einmal je Version."""
-    if t["source"]["type"] == "github":
+    if t["source"]["type"] in ("github", "url") and t["source"].get("repo"):
         repo = t["source"]["repo"]
     elif t["source"]["type"] == "npm" and t.get("source_url", "").startswith("https://github.com/"):
         repo = t["source_url"][len("https://github.com/"):].strip("/")
@@ -448,6 +477,8 @@ def main():
         ls = rest[rest.index("--paneldeck-ls") + 1] if "--paneldeck-ls" in rest else None
         only = rest[rest.index("--only") + 1].split(",") if "--only" in rest else None
         build(out, version, ls, only)
+    elif cmd == "content-hash":
+        print(content_hash(rest[0]))
     elif cmd == "licenses":
         pack = pathlib.Path(rest[0])
         text = licenses_text(pack)

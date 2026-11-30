@@ -19,6 +19,30 @@ use std::time::Duration;
 
 /// Name des Ordners neben der .exe.
 pub const PACK_DIR: &str = "langpack";
+
+/// Wird das Paket gerade ersetzt (Selbst-Update, #368/W1)? Solange starten keine Sprachserver (`Servers::ensure`).
+static SWAPPING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn swapping() -> bool {
+    SWAPPING.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// Startsperre für Sprachserver, solange der Wert lebt (wird beim Fallenlassen aufgehoben, auch nach einem Fehler).
+pub struct SwapGuard(());
+
+impl SwapGuard {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> SwapGuard {
+        SWAPPING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        SwapGuard(())
+    }
+}
+
+impl Drop for SwapGuard {
+    fn drop(&mut self) {
+        SWAPPING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 /// Höchstens so viele Werkzeuge bzw. Bytes je `tool.json`.
 const MAX_TOOLS: usize = 500;
 const MAX_TOOL_JSON: u64 = 64 * 1024;

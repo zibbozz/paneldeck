@@ -14,6 +14,12 @@ Verwendung (immer mit PYTHONUTF8=1):
   python tools/llamacpp.py licenses <llamacpp> [--check]
                                               LICENSES.txt erzeugen bzw. prüfen (bricht ab, wenn eine Lizenz fehlt oder im
                                               Archiv eine Lizenzdatei liegt, die tools/llamacpp.json nicht nennt)
+  python tools/llamacpp.py content-hash <llamacpp>
+                                              Inhalts-Hash der Komponente (SHA-256 über die sortierten Zeilen
+                                              `<sha256>  <pfad>` aller Dateien, ohne CUDA-Ordner und ohne .content-sha256/
+                                              .source-sha256) – genauso rechnet app/update/llama.rs::content_hash; release.sh
+                                              schreibt ihn als `# paneldeck-llamacpp-content-sha256 <hex>` in SHA256SUMS.txt
+                                              (#404: das Selbst-Update frischt llama.cpp nur auf, wenn er sich ändert)
 
 Cache: PANELDECK_LLAMACPP_CACHE, sonst E:\\paneldeck-test\\llamacpp-cache (Windows) bzw. ~/.cache/paneldeck-llamacpp.
 Lizenztexte: tools/license-extra/llamacpp/ (aus dem Repository von llama.cpp zum gepinnten Commit bzw. aus den Archiven).
@@ -157,6 +163,29 @@ def is_license(name):
     return name.lower().startswith(LICENSE_NAMES)
 
 
+def is_cuda(rel):
+    """Liegt der relative Pfad (mit /) in einem CUDA-Ordner des Nutzers (erster Teil beginnt mit cuda)?"""
+    return rel.split("/", 1)[0].lower().startswith("cuda")
+
+
+def content_hash(comp):
+    """Inhalts-Hash der Komponente (siehe Kopf): unabhängig von Zeitstempeln, Reihenfolge und den CUDA-Ordnern."""
+    comp = pathlib.Path(comp)
+    lines = []
+    for p in comp.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            rel = p.relative_to(comp).as_posix()
+            if rel in (".content-sha256", ".source-sha256") or is_cuda(rel):
+                continue
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            lines.append((rel.encode("utf-8"), h.hexdigest(), rel))
+    lines.sort(key=lambda x: x[0])
+    return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
+
+
 def dir_size(d):
     return sum(f.stat().st_size for f in pathlib.Path(d).rglob("*") if f.is_file())
 
@@ -190,7 +219,8 @@ def build(out, version):
     # Leere Ordner für selbst ausgepackte CUDA-Builds (bleiben bei Updates erhalten).
     for c in conf["cuda_dirs"]:
         (comp / c).mkdir()
-    (comp / "llamacpp.json").write_text(json.dumps({"format": 1, "build": conf["build"], "release": conf["release"], "commit": conf["commit"], "source_url": conf["source_url"], "variants": [v["name"] for v in conf["variants"]], "paneldeck": version, "size_bytes": dir_size(comp)}, indent=2), encoding="utf-8")
+    # Ohne Paneldeck-Version: llamacpp.json gehört zum Inhalts-Hash (content-hash), der sich nur mit llama.cpp selbst ändern soll.
+    (comp / "llamacpp.json").write_text(json.dumps({"format": 1, "build": conf["build"], "release": conf["release"], "commit": conf["commit"], "source_url": conf["source_url"], "variants": [v["name"] for v in conf["variants"]], "size_bytes": dir_size(comp)}, indent=2), encoding="utf-8")
     (comp / "LICENSES.txt").write_text(licenses_text(), encoding="utf-8")
     print(f"llama.cpp-Komponente: {dir_size(comp) / 1048576:.1f} MB in {comp}")
 
@@ -223,6 +253,8 @@ def main():
         scan()
     elif cmd == "build":
         build(rest[0], rest[rest.index("--version") + 1])
+    elif cmd == "content-hash":
+        print(content_hash(rest[0]))
     elif cmd == "licenses":
         d = pathlib.Path(rest[0])
         text = licenses_text()
