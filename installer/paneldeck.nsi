@@ -146,6 +146,10 @@ LangString STR_LlamaLicTitle ${LANG_ENGLISH} "llama.cpp licenses"
 LangString STR_LlamaLicTitle ${LANG_GERMAN} "Lizenzen von llama.cpp"
 LangString STR_LlamaLicSub ${LANG_ENGLISH} "llama.cpp is a separate program under its own licenses."
 LangString STR_LlamaLicSub ${LANG_GERMAN} "llama.cpp ist ein eigenes Programm unter eigenen Lizenzen."
+LangString STR_LlamaBusy ${LANG_ENGLISH} "llama.cpp is in use (is a llama-server running?). The previous llama.cpp was kept unchanged. Quit Paneldeck (and llama-server) and run this installer again to update llama.cpp."
+LangString STR_LlamaBusy ${LANG_GERMAN} "llama.cpp wird gerade benutzt (läuft ein llama-server?). Das bisherige llama.cpp bleibt unverändert. Paneldeck (und llama-server) beenden und diesen Installer erneut starten, um llama.cpp zu aktualisieren."
+LangString STR_LlamaFail ${LANG_ENGLISH} "llama.cpp could not be written completely (disk full?). The previous llama.cpp was kept unchanged."
+LangString STR_LlamaFail ${LANG_GERMAN} "llama.cpp ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige llama.cpp bleibt unverändert."
 
 Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
@@ -284,24 +288,105 @@ llama_busy_check:
       Goto llama_busy_check
     ${EndIf}
     DetailPrint "llama.cpp: llama-server is running – component left unchanged"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaBusy)" /SD IDOK
     Goto llama_done
   ${EndIf}
-  RMDir /r "$INSTDIR\llamacpp\cpu"
-  RMDir /r "$INSTDIR\llamacpp\vulkan"
-  ; Inhalts-Hash des zuletzt von Paneldeck selbst installierten Stands („llama.cpp installieren“): gilt nach diesem Ersetzen nicht mehr
-  Delete "$INSTDIR\llamacpp\.content-sha256"
-  SetOutPath "$INSTDIR\llamacpp\cpu"
+  ; G14: nie ein halber Build. Erst alles nach cpu.new\, vulkan.new\ (und *.new-Dateien) auspacken; klappt das nicht (Datenträger
+  ; voll; im stillen Modus bricht NSIS bei Schreibfehlern nicht ab), bleibt der bisherige Stand und eine Meldung sagt es. Dann je
+  ; Ordner tauschen (X -> X.old, X.new -> X), bei einem Fehler alles zurück. Die CUDA-Ordner werden nie angefasst. Reste eines
+  ; Abbruchs räumt Paneldeck beim Start weg (app/update/llama.rs, recover).
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\llamacpp\cpu.new"
+  RMDir /r "$INSTDIR\llamacpp\vulkan.new"
+  RMDir /r "$INSTDIR\llamacpp\cpu.old"
+  RMDir /r "$INSTDIR\llamacpp\vulkan.old"
+  Delete "$INSTDIR\llamacpp\llamacpp.json.new"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
+  ClearErrors
+  SetOutPath "$INSTDIR\llamacpp\cpu.new"
   File /r "${LLAMACPP}\cpu\*.*"
-  SetOutPath "$INSTDIR\llamacpp\vulkan"
+  SetOutPath "$INSTDIR\llamacpp\vulkan.new"
   File /r "${LLAMACPP}\vulkan\*.*"
   SetOutPath "$INSTDIR\llamacpp"
-  File "${LLAMACPP}\llamacpp.json"
-  File "${LLAMACPP}\LICENSES.txt"
+  File "/oname=llamacpp.json.new" "${LLAMACPP}\llamacpp.json"
+  File "/oname=LICENSES.txt.new" "${LLAMACPP}\LICENSES.txt"
+  SetOutPath "$INSTDIR"
+  ${If} ${Errors}
+    Call LlamaDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaFail)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; Inhalts-Hash des zuletzt von Paneldeck selbst installierten Stands („llama.cpp installieren“): gilt nach diesem Ersetzen nicht mehr
+  Delete "$INSTDIR\llamacpp\.content-sha256"
+  ; cpu
+  ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\*.*"
+    ClearErrors
+    Rename "$INSTDIR\llamacpp\cpu" "$INSTDIR\llamacpp\cpu.old"
+    ${If} ${Errors}
+      Call LlamaDropNew
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaBusy)" /SD IDOK
+      Goto llama_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\llamacpp\cpu.new" "$INSTDIR\llamacpp\cpu"
+  ${If} ${Errors}
+    Rename "$INSTDIR\llamacpp\cpu.old" "$INSTDIR\llamacpp\cpu"
+    Call LlamaDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaFail)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; vulkan (scheitert es, kommt auch cpu zurück: beide Builds bleiben vom selben Stand)
+  ${If} ${FileExists} "$INSTDIR\llamacpp\vulkan\*.*"
+    ClearErrors
+    Rename "$INSTDIR\llamacpp\vulkan" "$INSTDIR\llamacpp\vulkan.old"
+    ${If} ${Errors}
+      Call LlamaUndoCpu
+      Call LlamaDropNew
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaBusy)" /SD IDOK
+      Goto llama_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\llamacpp\vulkan.new" "$INSTDIR\llamacpp\vulkan"
+  ${If} ${Errors}
+    Rename "$INSTDIR\llamacpp\vulkan.old" "$INSTDIR\llamacpp\vulkan"
+    Call LlamaUndoCpu
+    Call LlamaDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaFail)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; Beschreibung und Lizenzen (kleine Dateien, gerade selbst geschrieben)
+  Delete "$INSTDIR\llamacpp\llamacpp.json"
+  Rename "$INSTDIR\llamacpp\llamacpp.json.new" "$INSTDIR\llamacpp\llamacpp.json"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt"
+  Rename "$INSTDIR\llamacpp\LICENSES.txt.new" "$INSTDIR\llamacpp\LICENSES.txt"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu.old"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.old"
   CreateDirectory "$INSTDIR\llamacpp\cuda12"
   CreateDirectory "$INSTDIR\llamacpp\cuda13"
 llama_done:
   SetOutPath "$INSTDIR"
 SectionEnd
+
+; Ausgepackte, nicht getauschte Teile verwerfen (G14).
+Function LlamaDropNew
+  RMDir /r "$INSTDIR\llamacpp\cpu.new"
+  RMDir /r "$INSTDIR\llamacpp\vulkan.new"
+  Delete "$INSTDIR\llamacpp\llamacpp.json.new"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
+FunctionEnd
+
+; cpu ist schon getauscht, vulkan nicht: den bisherigen cpu-Build zurückholen (G14).
+Function LlamaUndoCpu
+  ${If} ${FileExists} "$INSTDIR\llamacpp\cpu.old\*.*"
+    ClearErrors
+    Rename "$INSTDIR\llamacpp\cpu" "$INSTDIR\llamacpp\cpu.new"
+    ${IfNot} ${Errors}
+      Rename "$INSTDIR\llamacpp\cpu.old" "$INSTDIR\llamacpp\cpu"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 Function LlamaLicensePre
   ${IfNot} ${SectionIsSelected} ${SecLlama}
@@ -452,6 +537,13 @@ Section "Uninstall"
   ; Zwischenordner von „llama.cpp installieren“ bzw. dem Update (enthalten nie die CUDA-Ordner des Nutzers)
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp.old"
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp.new"
+  ; Reste eines abgebrochenen Tauschs dieses Installers (G14)
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu.new"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu.old"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.new"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.old"
+  Delete "$INSTDIR\llamacpp\llamacpp.json.new"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
   RMDir "$INSTDIR\llamacpp\cuda12"
   RMDir "$INSTDIR\llamacpp\cuda13"
   RMDir "$INSTDIR\llamacpp"
