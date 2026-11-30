@@ -94,7 +94,7 @@ Nur im Voll-Installer (Komponente „Sprachpaket“) und im ZIP mit Sprachpaket,
 | sqruff | linter (sql) | Apache-2.0 | https://github.com/quarylabs/sqruff |
 | stylelint | linter (css, scss, less) | MIT | https://github.com/stylelint/stylelint |
 | htmlhint | linter (html) | MIT | https://github.com/htmlhint/HTMLHint |
-| checkmake | linter (makefile) | MIT | https://github.com/mrtazz/checkmake |
+| checkmake | linter (makefile) | MIT | https://github.com/checkmake/checkmake |
 | pasfmt | formatter (pascal) | LGPL-3.0-only | https://github.com/integrated-application-development/pasfmt |
 
 ## Optionale Komponente llama.cpp (ab 3.4.0, #404)
