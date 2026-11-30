@@ -24,7 +24,7 @@
 # Prüfungen (außer mit --no-git): Branch ist release/<x.y> passend zur Version · Arbeitsbaum sauber · Stand == origin/release/<x.y> ·
 #   Cargo.toml-Version · Changelog-Abschnitt mit heutigem Datum (= Tag-Datum) in Changelog.md und Changelog.de.md · englischer Text docs/release-notes/<v>.en.md · Titel.
 # Das GitHub-Release ist ein normales Release (Pre-release nur, wenn die Version ein „-“ enthält; Release Candidates nutzen wir nicht).
-# Windows: nativer MSVC-Build (target/release), Installer mit NSIS (makensis). Linux: Cross-Build nach windows-gnu.
+# Windows: nativer MSVC-Build (target/release bzw. $CARGO_TARGET_DIR/release), Installer mit NSIS (makensis). Linux: Cross-Build nach windows-gnu.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source tools/common.sh
@@ -84,11 +84,25 @@ grep -q "^$V|" tools/titles.txt || { echo "tools/titles.txt hat keinen (englisch
 # erst nach allen lokalen Prüfungen (Tests, Build, Defender) gepusht – nie vorher, ein gepushtes Tag wird nie verschoben.
 # Herkunftsnachweis dieser Pakete: gleicher Workflow, Ref release/x.y und genau der Commit des Tags (--source-digest).
 # Klappt der frühe Start nicht (oder hat das Tag einen anderen Commit), wird wie bisher auf den Build des Tags gewartet.
+# Ein zweiter Lauf von release.sh (z. B. nach einem Abbruch) startet NICHT erneut: Gibt es für denselben Commit auf release/x.y
+# schon einen laufenden oder erfolgreichen workflow_dispatch-Lauf, wird er wiederverwendet. Ein neuer Start würde über die
+# Concurrency von release-build.yml (eine Warteschlange je Commit) einen wartenden Lauf abbrechen – ein so abgebrochener Lauf
+# hat keine Jobs, und auf ihn wurde früher bis zu 1 h gewartet.
+# build_runs <sha> <filter>: Läufe von release-build.yml für genau diesen Commit, neueste zuerst, als „<id> <ereignis>“.
+# filter: active = laufend/wartend oder erfolgreich; nur Läufe auf release/x.y (workflow_dispatch) bzw. auf dem Tag v<V> (push).
+build_runs() {
+  local sha="$1"
+  "$GH" run list --workflow release-build.yml --limit 30 --json databaseId,headSha,headBranch,event,status,conclusion \
+    --jq ".[] | select(.headSha==\"$sha\") | select((.event==\"workflow_dispatch\" and .headBranch==\"$BRANCH_WANT\") or (.event==\"push\" and .headBranch==\"v$V\")) | select(.status!=\"completed\" or .conclusion==\"success\") | \"\\(.databaseId) \\(.event)\"" 2>/dev/null || true
+}
 EARLY_SHA=""; EARLY_RUN=""
 if [ "$PUBLISH" = 1 ]; then
   EARLY_SHA="$(git rev-parse HEAD)"
   EARLY_SINCE="$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"
-  if "$GH" workflow run release-build.yml --ref "$BRANCH_WANT" >/dev/null 2>&1; then
+  EARLY_RUN="$(build_runs "$EARLY_SHA" | awk '$2=="workflow_dispatch"{print $1; exit}')"
+  if [ -n "$EARLY_RUN" ]; then
+    echo "Linux-/macOS-Pakete: vorhandenen Lauf $EARLY_RUN für Commit $EARLY_SHA wiederverwenden (kein neuer Start)"
+  elif "$GH" workflow run release-build.yml --ref "$BRANCH_WANT" >/dev/null 2>&1; then
     for _ in $(seq 1 24); do
       EARLY_RUN="$("$GH" run list --workflow release-build.yml --event workflow_dispatch --limit 10 --json databaseId,headSha,createdAt \
         --jq ".[] | select(.headSha==\"$EARLY_SHA\" and .createdAt >= \"$EARLY_SINCE\") | .databaseId" | head -1)"
@@ -97,7 +111,7 @@ if [ "$PUBLISH" = 1 ]; then
     done
   fi
   if [ -n "$EARLY_RUN" ]; then
-    echo "Linux-/macOS-Pakete früh gestartet (Lauf $EARLY_RUN, Commit $EARLY_SHA)"
+    echo "Linux-/macOS-Pakete früh gestartet bzw. vorhanden (Lauf $EARLY_RUN, Commit $EARLY_SHA)"
   else
     echo "Hinweis: früher Start der Linux-/macOS-Pakete nicht möglich – sie werden nach dem Push des Tags gebaut"
   fi
@@ -239,7 +253,9 @@ sha256sum "dist/paneldeck-$V.exe" | tee "dist/paneldeck-$V.sha256"
 PROG_FILES=("dist/paneldeck-$V.exe"); [ -f "dist/paneldeck-ls-$V.exe" ] && PROG_FILES+=("dist/paneldeck-ls-$V.exe")
 for f in "${PROG_FILES[@]}"; do
   if [ "$IS_WIN" = 1 ]; then
-    n="$(grep -a -c -i -E 'C:\\Users|E:\\claude|E:\\paneldeck' "$f" || true)"
+    # -F statt -E: Unter Git Bash fand der frühere Ausdruck mit doppeltem Backslash ('E:\\paneldeck') nie etwas (stillschweigend
+    # 0 Treffer, auch bei echten Pfaden in der .exe). Feste Zeichenketten treffen zuverlässig.
+    n="$(grep -a -c -i -F -e 'C:\Users' -e 'E:\claude' -e 'E:\paneldeck' "$f" || true)"
     [ "$n" = 0 ] || { echo "$f enthält Pfade des Build-Rechners ($n Treffer)"; exit 1; }
   fi
   # Der lokale Test-Feed des Selbst-Updates (Cargo-Feature update-test-feed) darf nie im Release stecken.
@@ -409,15 +425,39 @@ if [ "$PUBLISH" = 1 ]; then
     sleep 10
   done
   [ -n "$RUN" ] || { echo "Release-Build für v$V nicht gefunden (GitHub Actions)"; exit 1; }
+  # Ausweichen, wenn der Lauf abgebrochen wurde (Concurrency) oder ohne den Job endete: ein anderer laufender oder erfolgreicher
+  # Lauf von release-build.yml für genau den Commit des Tags (auf release/x.y oder dem Tag); SRC_REF passend für den Nachweis.
+  other_run() {
+    local id ev
+    while read -r id ev; do
+      [ -n "$id" ] && [ "$id" != "$RUN" ] || continue
+      RUN="$id"
+      if [ "$ev" = workflow_dispatch ]; then SRC_REF="refs/heads/$BRANCH_WANT"; else SRC_REF="refs/tags/v$V"; fi
+      return 0
+    done < <(build_runs "$SHA_TAG")
+    return 1
+  }
   # ci_assets <job> <ordner> <prüfsummen-datei> <datei>…: auf den Job warten, Artefakt `paneldeck-<v>-<job>` laden und prüfen.
   ci_assets() {
     local job="$1" dir="$2" sums="$3"; shift 3
     echo "Warte auf den Build \`$job\` (Lauf $RUN) …"
-    local concl=""
+    local concl="" runst=""
     for _ in $(seq 1 360); do
-      concl="$("$GH" run view "$RUN" --json jobs --jq ".jobs[] | select(.name==\"$job\") | .status + \":\" + (.conclusion // \"\")")"
+      runst="$("$GH" run view "$RUN" --json status,conclusion --jq '.status + ":" + (.conclusion // "")' 2>/dev/null || true)"
+      concl="$("$GH" run view "$RUN" --json jobs --jq ".jobs[] | select(.name==\"$job\") | .status + \":\" + (.conclusion // \"\")" 2>/dev/null || true)"
       case "$concl" in
         completed:success) break ;;
+        completed:cancelled|completed:skipped|"")
+          # Abgebrochener Lauf (z. B. von einem neueren Lauf desselben Commits verdrängt) bzw. Lauf ohne diesen Job: nicht bis
+          # zum Zeitlimit warten, sondern sofort ausweichen oder abbrechen. Ein leerer Job bei laufendem Lauf: Jobs noch nicht da.
+          if [ -n "$concl" ] || [[ "$runst" == completed:* ]]; then
+            if other_run; then
+              echo "Lauf beendet ($runst, Job \`$job\`: ${concl:-fehlt}) – weiche auf Lauf $RUN desselben Commits aus"
+              continue
+            fi
+            echo "Build \`$job\` nicht verfügbar: Lauf $RUN beendet ($runst, Job: ${concl:-fehlt}), kein anderer laufender oder erfolgreicher Lauf für $SHA_TAG – siehe gh run view $RUN"
+            exit 1
+          fi ;;
         completed:*) echo "Build \`$job\` fehlgeschlagen ($concl) – siehe gh run view $RUN"; exit 1 ;;
       esac
       sleep 10

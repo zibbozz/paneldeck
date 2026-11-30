@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.."
 source tools/common.sh
 V="${1:?Version fehlt (z. B. 9.9.9)}"
 FEED="${2:?Feed-Ordner fehlt}"
-EXE="${3:-${CARGO_TARGET_DIR:-target}/release/paneldeck.exe}"
+EXE="${3:-$EXE_SRC}"   # tools/common.sh: Ordner, in den `cargo build` schreibt (beachtet CARGO_TARGET_DIR)
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Ungültige Version: $V"; exit 1; }
 [ -f "$EXE" ] || { echo "Programmdatei fehlt: $EXE"; exit 1; }
 LS="${LS_EXE:-$(dirname "$EXE")/paneldeck-ls.exe}"
