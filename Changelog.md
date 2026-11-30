@@ -33,8 +33,8 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Tutorial: steps for the outline and for agents in smart mode (#397).
 - Editor, smart mode: **project servers** – a trusted folder can use its own language servers (`node_modules/.bin`, `.venv`, `vendor/bin`). A bar above the text asks once per folder “Use the project version?” with path and version (read from the package metadata – nothing from the project runs before *Use*); *Not for this folder* and × (asks again later) are the other answers. Order: own path > project (if allowed) > language pack > PATH. The answers are listed in *Settings → Editor → Smart mode → Project servers* and can be revoked; revoking trust takes them back at once (#397).
 - Tutorial: steps for the project servers and the language-pack update (#397, #368).
-
 - **Time zone abbreviations in world clocks:** every clock shows its current abbreviation small after the time – in the list ("14:05 PST"), in the details (digital and analog), in the info line and in the local "Here:" line – and it switches with daylight saving time by itself (CET/CEST, PST/PDT); a tooltip explains meaning, both forms and offsets. Zones with only a numeric abbreviation in the time-zone database show a common one where Paneldeck knows it (Riyadh AST, Dubai GST, Singapore SGT …), otherwise none. The zone search finds abbreviations ("PST", "CEST", "IST"; also MEZ/MESZ …) in a new "Abbreviations" section, with one line per meaning for ambiguous ones (IST: India, Israel, Ireland) and "▸ more cities"; the list filter matches abbreviations too. New switch *Options → Time zone abbreviations in world clocks* (on by default; new optional field `clock_abbreviations` in `settings.json → time`). Agent interface: `list_clocks` returns the additive field `abbreviation` (string, `null` without an abbreviation) (#412).
+
 ### Changed
 
 - Editor: in smart mode *Format* (Alt+Shift+F) and the on-save action *Format* use the language server for every language it formats, not only JSON and XML (#397).
@@ -73,6 +73,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Data folder: new optional fields in `settings.json` – `llm_servers[].kind = "llamacpp"`, `llm_servers[].llamacpp` (`program`, `model_dirs`, `max_loaded`, `idle_minutes`), `llm_servers[].models[].llamacpp` (the GGUF file and the fixed fields above; defaults are not written) and `llamacpp_hint_dismissed`; older versions keep such a server entry unchanged (#404).
 
 - **Ctrl+Alt+S opens the settings** everywhere in the app (terminal, editor, chats, the other tabs, detached windows; in the settings window itself it just brings it to the front). The shortcut is built in and cannot be changed or assigned to another action: *Settings → Shortcuts* lists it as fixed, recording it for another action is refused with a note, and an old saved binding on it is ignored. Ctrl+Alt is AltGr on Windows: where the key types a character on your keyboard layout (e.g. AltGr+S = "ś" on Polish), the character is typed and the settings do not open. The terminal does not receive the key when the shortcut fires (#413).
+
 ### Changed
 
 - Editor: the **menu bar** (*Settings → Editor → General → Menu bar*) is now **off by default**. Whoever has used Paneldeck so far keeps their saved setting. The tutorial shows the menu bar for its menu-bar steps even when it is off, and these steps say where to turn it on.
