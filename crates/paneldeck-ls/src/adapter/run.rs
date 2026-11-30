@@ -1,5 +1,6 @@
-//! Ein Werkzeug ausführen: Temp-Datei im selben Ordner (für ungespeicherte Änderungen bzw. Werkzeuge, die die Datei
-//! ändern), stdin, Zeitgrenze, Abbruch, Größengrenzen der Ausgabe, eigenes Job Object unter Windows, kein Fenster,
+//! Ein Werkzeug ausführen: stdin oder die gespeicherte Datei (Linter ohne stdin prüfen nur den gespeicherten Stand –
+//! keine Temp-Dateien im Projekt bei jeder Tipp-Pause), Temp-Datei im selben Ordner nur für Formatierer, die die Datei
+//! ändern, Zeitgrenze, Abbruch, Größengrenzen der Ausgabe, eigenes Job Object unter Windows, kein Fenster,
 //! `.cmd`/`.bat` sicher über cmd.exe.
 
 use super::parse::{self, Raw};
@@ -23,6 +24,24 @@ pub struct Done {
 /// Zeichen, die cmd in der Zeile von `/c` anders liest – dann startet das Werkzeug nicht.
 const CMD_SPECIAL: &str = "&|<>()%!^\"";
 
+/// Anfang der Fehlermeldung, wenn ein `.cmd`/`.bat`-Werkzeug wegen [`CMD_SPECIAL`] nicht startet ([`explain`]).
+pub const CMD_SPECIAL_ERROR: &str = "cmd special characters";
+
+/// Fehler eines Werkzeugs für den Nutzer (Problemfenster, Meldung beim Formatieren). Review 3.5.0: Lehnt Paneldeck ein
+/// `.cmd`/`.bat`-Werkzeug wegen Sonderzeichen ab (oft nur, weil der Ordner z. B. „Projekte (alt)“ heißt), sagt der Text,
+/// warum und was hilft – statt der knappen technischen Meldung.
+pub fn explain(e: &str, ui: crate::i18n::Lang) -> String {
+    if e.starts_with(CMD_SPECIAL_ERROR) {
+        return ui
+            .t(
+                "Das Werkzeug ist eine .cmd/.bat-Datei, und cmd.exe kann Pfade oder Argumente mit den Zeichen ( ) & % ! ^ | < > \" nicht sicher übergeben – Paneldeck startet es darum nicht. Abhilfe: Datei bzw. Werkzeug in einen Ordner ohne diese Zeichen legen (z. B. nicht „Projekte (alt)“) oder als eigenen Pfad ein .exe-Programm eintragen.",
+                "The tool is a .cmd/.bat file, and cmd.exe cannot pass paths or arguments containing ( ) & % ! ^ | < > \" safely – so Paneldeck does not start it. Fix: move the file or the tool to a folder without these characters (e.g. not “Projects (old)”) or enter an .exe program as its own path.",
+            )
+            .to_string();
+    }
+    e.to_string()
+}
+
 fn command_for(program: &Path, args: &[String]) -> Result<Command, String> {
     let ext = program.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if ext == "cmd" || ext == "bat" {
@@ -30,7 +49,7 @@ fn command_for(program: &Path, args: &[String]) -> Result<Command, String> {
         {
             use std::os::windows::process::CommandExt;
             if program.to_string_lossy().chars().any(|c| CMD_SPECIAL.contains(c)) || args.iter().any(|a| a.chars().any(|c| CMD_SPECIAL.contains(c) || c.is_control())) {
-                return Err("arguments or path contain cmd special characters (& | < > ( ) % ! ^ \")".into());
+                return Err(format!("{CMD_SPECIAL_ERROR} in arguments or path (& | < > ( ) % ! ^ \")"));
             }
             let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("cmd.exe");
             let mut line = format!("\"\"{}\"", program.display());
@@ -159,6 +178,7 @@ pub fn exec(program: &Path, args: &[String], cwd: &Path, input: Option<&str>, ti
 }
 
 /// Temp-Datei im Ordner der Datei (damit das Werkzeug dieselbe Konfiguration findet): `.<name>.paneldeck-<n>.<ext>`.
+/// Nur noch für Formatierer, die eine Datei ändern (Ausgabe `file`), und nur auf ausdrücklichen Wunsch (Formatieren).
 struct Temp(PathBuf);
 
 impl Temp {
@@ -195,10 +215,24 @@ fn check_exit(t: &ToolCfg, d: &Done) -> Result<(), String> {
     }
 }
 
-/// Linter: Funde für die Datei. `saved` = Text entspricht der Platte (dann ohne Temp-Datei).
-pub fn lint(t: &ToolCfg, doc: &Doc, path: &Path, saved: bool, root: Option<&Path>, cancelled: &dyn Fn() -> bool) -> Result<Vec<Diag>, String> {
-    let temp = if t.stdin || saved { None } else { Some(Temp::new(path, &doc.text)?) };
-    let target = temp.as_ref().map(|x| x.0.clone()).unwrap_or_else(|| path.to_path_buf());
+/// Größte Datei, die für „Text wie auf der Platte?“ gelesen wird.
+const SAME_MAX: u64 = 16 * 1024 * 1024;
+
+/// Entspricht der Text der Datei auf der Platte (ohne BOM, Zeilenenden egal)?
+fn same_as_disk(path: &Path, text: &str) -> bool {
+    let norm = |s: &str| s.strip_prefix('\u{feff}').unwrap_or(s).replace("\r\n", "\n");
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= SAME_MAX) && std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()).is_some_and(|d| norm(&d) == norm(text))
+}
+
+/// Linter: Funde für die Datei. Werkzeuge mit stdin bekommen den Text des Editors. Ohne stdin prüft das Werkzeug die
+/// Datei selbst – nur, wenn der Text dem gespeicherten Stand entspricht (`saved` bzw. gleich der Platte); sonst
+/// `Ok(None)`: übersprungen, die bisherigen Funde bleiben bis zum Speichern (Review 3.5.0: früher eine Temp-Datei
+/// neben der Datei bei jeder Tipp-Pause – das stieß Dateiüberwachungen an und hinterließ bei einem Absturz Reste).
+pub fn lint(t: &ToolCfg, doc: &Doc, path: &Path, saved: bool, root: Option<&Path>, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<Diag>>, String> {
+    if !t.stdin && !saved && !same_as_disk(path, &doc.text) {
+        return Ok(None);
+    }
+    let target = path.to_path_buf();
     let d = exec(&t.program, &t.argv(&target), &cwd_for(path, root), t.stdin.then_some(doc.text.as_str()), t.timeout, cancelled)?;
     check_exit(t, &d)?;
     let both = format!("{}\n{}", d.stdout, d.stderr);
@@ -223,8 +257,7 @@ pub fn lint(t: &ToolCfg, doc: &Doc, path: &Path, saved: bool, root: Option<&Path
         Output::OwnRegex(r) => parse::regex(r, &both, Severity::Warning)?,
         Output::Text | Output::FileText => return Err("not a linter".into()),
     };
-    let alias = temp.as_ref().map(|x| x.0.to_string_lossy().to_string());
-    Ok(parse::into_diags(doc, &t.name, raws, t.columns, &path.to_string_lossy(), alias.as_deref()))
+    Ok(Some(parse::into_diags(doc, &t.name, raws, t.columns, &path.to_string_lossy(), None)))
 }
 
 /// Formatierer: formatierter Text (stdout bzw. Inhalt der Temp-Datei danach).
@@ -277,16 +310,25 @@ mod tests {
         let (p, a) = printer(&out);
         let t = cfg(p, a, Output::Checkstyle, false);
         let doc = Doc::new(&crate::uri::path_to_uri(&file), 3, "<?php\n$x = 1;\n".into());
-        let d = lint(&t, &doc, &file, true, Some(&dir), &|| false).unwrap();
+        let d = lint(&t, &doc, &file, true, Some(&dir), &|| false).unwrap().unwrap();
         assert_eq!(d.len(), 1, "nur die eigene Datei");
         assert_eq!(d[0].message, "bad [r1]");
         assert_eq!(d[0].source, "fake");
         assert_eq!(doc.line_of(d[0].span.start), 1, "Bereich in Zeile 2");
-        // ungespeichert ohne stdin: Temp-Datei im selben Ordner, danach weg
-        let d = lint(&t, &doc, &file, false, Some(&dir), &|| false).unwrap();
+        // ohne stdin, nach der Tipp-Pause: Text wie auf der Platte (auch mit CRLF/BOM dort) → die Datei selbst
+        let d = lint(&t, &doc, &file, false, Some(&dir), &|| false).unwrap().unwrap();
         assert_eq!(d.len(), 1);
+        std::fs::write(&file, "\u{feff}<?php\r\n$x = 1;\r\n").unwrap();
+        assert_eq!(lint(&t, &doc, &file, false, Some(&dir), &|| false).unwrap().map(|d| d.len()), Some(1));
+        // ungespeicherte Änderungen ohne stdin: übersprungen, keine Temp-Datei im Projekt (Review 3.5.0)
+        let changed = Doc::new(&crate::uri::path_to_uri(&file), 4, "<?php\n$x = 11;\n".into());
+        assert_eq!(lint(&t, &changed, &file, false, Some(&dir), &|| false).unwrap(), None);
         let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".paneldeck-")).collect();
-        assert!(leftovers.is_empty(), "Temp-Datei aufgeräumt");
+        assert!(leftovers.is_empty(), "keine Temp-Datei");
+        // mit stdin: der Text des Editors, ohne Datei
+        let mut with_stdin = t.clone();
+        with_stdin.stdin = true;
+        assert!(lint(&with_stdin, &changed, &file, false, Some(&dir), &|| false).unwrap().is_some());
         // Formatierer über stdout
         let fmt = dir.join("fmt.txt");
         std::fs::write(&fmt, "<?php\n$x = 2;\n").unwrap();
@@ -297,7 +339,7 @@ mod tests {
         let mut bad = cfg(PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| "/bin/sh".into())), if cfg!(windows) { vec!["/d".into(), "/c".into(), "exit".into(), "3".into()] } else { vec!["-c".into(), "exit 3".into()] }, Output::Checkstyle, false);
         assert!(lint(&bad, &doc, &file, true, Some(&dir), &|| false).unwrap_err().contains("exit code 3"));
         bad.exit_ok = vec![0, 3];
-        assert!(lint(&bad, &doc, &file, true, Some(&dir), &|| false).unwrap().is_empty());
+        assert!(lint(&bad, &doc, &file, true, Some(&dir), &|| false).unwrap().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -322,9 +364,15 @@ mod tests {
         std::fs::write(&w, "@echo %~1\r\n").unwrap();
         let ok = exec(&w, &["hallo".into()], &dir, None, Duration::from_secs(20), &|| false).unwrap();
         assert_eq!(ok.stdout.trim(), "hallo");
-        for bad in ["a&calc", "%PATH%", "x|y", "\"q\""] {
-            assert!(exec(&w, &[bad.into()], &dir, None, Duration::from_secs(5), &|| false).is_err(), "{bad}");
+        for bad in ["a&calc", "%PATH%", "x|y", "\"q\"", r"C:\Projekte (alt)\a.php"] {
+            let e = exec(&w, &[bad.into()], &dir, None, Duration::from_secs(5), &|| false).err().unwrap_or_default();
+            assert!(e.starts_with(CMD_SPECIAL_ERROR), "{bad}: {e}");
+            // Review 3.5.0: verständliche Meldung in beiden Sprachen
+            let (de, en) = (explain(&e, crate::i18n::Lang::De), explain(&e, crate::i18n::Lang::En));
+            assert!(de.contains(".cmd/.bat") && de.contains("( ) & % ! ^") && de.contains("Abhilfe"), "{de}");
+            assert!(en.contains(".cmd/.bat") && en.contains("( ) & % ! ^") && en.contains("Fix"), "{en}");
         }
+        assert_eq!(explain("exit code 3", crate::i18n::Lang::De), "exit code 3", "andere Fehler unverändert");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

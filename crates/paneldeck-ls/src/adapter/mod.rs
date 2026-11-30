@@ -243,9 +243,12 @@ impl Adapter {
                     return;
                 }
                 let diags = match r {
-                    Ok(d) => d,
+                    Ok(Some(d)) => d,
+                    // ohne stdin und ungespeichert: übersprungen, die bisherigen Funde bleiben
+                    Ok(None) => return,
                     Err(e) => {
                         let _ = tx.send(Event::Log(format!("{}: {e}", t.name)));
+                        let e = run::explain(&e, ui);
                         vec![Diag { span: crate::text::Span::new(0, 0), severity: Severity::Information, code: "tool-failed", message: format!("{} {}: {e}", t.name, ui.t("lief nicht", "did not run")), group: crate::core::Group::Check, source: t.name.clone() }]
                     }
                 };
@@ -261,12 +264,12 @@ impl Adapter {
             return;
         };
         let (g, mine) = self.next_gen(&doc.uri, &format!("fmt:{}", t.name));
-        let (doc, path, tx, root) = (doc.clone(), path.to_path_buf(), tx.clone(), self.root.clone());
+        let (doc, path, tx, root, ui) = (doc.clone(), path.to_path_buf(), tx.clone(), self.root.clone(), self.ui);
         std::thread::spawn(move || {
             let r = run::format(&t, &doc, &path, root.as_deref(), &|| g.load(Ordering::SeqCst) != mine);
             let resp = match r {
                 Ok(new) => Response::new_ok(id, crate::core::text_edits(&doc, &new, enc)),
-                Err(e) => Response::new_err(id, lsp_server::ErrorCode::RequestFailed as i32, format!("{}: {e}", t.name)),
+                Err(e) => Response::new_err(id, lsp_server::ErrorCode::RequestFailed as i32, format!("{}: {}", t.name, run::explain(&e, ui))),
             };
             let _ = tx.send(Event::Reply(resp));
         });

@@ -34,7 +34,12 @@ pub(super) fn trust_bar(ui: &mut Ui, r: Rect, root: &Path, lang: Lang, cmds: &mu
         } else {
             format!("Smart mode: a language server reads and runs files of this project. Trust the folder “{}”? Until then: Syntax mode.", root.display())
         };
-        ui.add(egui::Label::new(RichText::new(t).small()).truncate());
+        // Review 3.5.0: ausführlich im Tooltip – eingeschaltete Werkzeuge laufen nur hier, manche führen Skript-Befehle aus.
+        let more = lang.t(
+            "Vertrauen heißt: Sprachserver und eingeschaltete Formatierer/Linter laufen für Dateien dieses Ordners und lesen dessen Konfiguration. ISCC (#expr Exec) und makensis (!system, !execute) führen beim Prüfen Befehle aus dem Skript aus – nur Ordnern vertrauen, deren Inhalt du kennst.",
+            "Trust means: language servers and switched-on formatters/linters run for files of this folder and read its configuration. ISCC (#expr Exec) and makensis (!system, !execute) run commands from the script while checking – only trust folders whose content you know.",
+        );
+        ui.add(egui::Label::new(RichText::new(t).small()).truncate()).on_hover_text(more);
     });
 }
 

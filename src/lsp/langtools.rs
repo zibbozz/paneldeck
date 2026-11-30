@@ -70,8 +70,8 @@ fn preset_languages(preset: &str) -> &'static [&'static str] {
 
 /// Installierte Programme außerhalb des Pakets: (Werkzeug, Unterpfade unter „Programme“, Beschreibung DE/EN).
 pub const SYSTEM_TOOLS: &[(&str, &[&str], &str, &str)] = &[
-    ("iscc", &["Inno Setup 6\\ISCC.exe", "Inno Setup 5\\ISCC.exe"], "Inno-Setup-Compiler (Ausgabe als Diagnosen beim Speichern)", "Inno Setup compiler (output as diagnostics on save)"),
-    ("makensis", &["NSIS\\makensis.exe"], "NSIS-Compiler (Ausgabe als Diagnosen beim Speichern)", "NSIS compiler (output as diagnostics on save)"),
+    ("iscc", &["Inno Setup 6\\ISCC.exe", "Inno Setup 5\\ISCC.exe"], "Inno-Setup-Compiler (Ausgabe als Diagnosen beim Speichern; führt dabei Befehle des Skripts aus, z. B. #expr Exec)", "Inno Setup compiler (output as diagnostics on save; runs commands of the script, e.g. #expr Exec)"),
+    ("makensis", &["NSIS\\makensis.exe"], "NSIS-Compiler (Ausgabe als Diagnosen beim Speichern; führt dabei Befehle des Skripts aus: !system, !execute)", "NSIS compiler (output as diagnostics on save; runs commands of the script: !system, !execute)"),
     ("au3check", &["AutoIt3\\Au3Check.exe"], "AutoIt-Syntaxprüfung (beim Speichern)", "AutoIt syntax check (on save)"),
     ("tidy", &["AutoIt3\\SciTE\\Tidy\\Tidy.exe"], "AutoIt Tidy (Formatieren)", "AutoIt Tidy (formatting)"),
 ];
