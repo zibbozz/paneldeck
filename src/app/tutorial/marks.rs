@@ -120,6 +120,8 @@ spots! {
     EditorLangpack = "settings.editor.langpack",
     // Server des Projekts in vertrauenswürdigen Ordnern (#397, 3.5.0)
     EditorProjectServers = "settings.editor.project_servers",
+    // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
+    NewSessionStartup = "dialog.new_session.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

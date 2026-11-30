@@ -118,6 +118,9 @@ pub(super) enum Prep {
     EditorSearch(bool),
     /// Reiter „Zeit“ mit diesem Unterreiter zeigen (#164).
     Time(super::super::time_ui::Sub),
+    /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
+    /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
+    NewDialog,
 }
 
 /// Voraussetzung eines Schritts.
@@ -1442,6 +1445,20 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Eigener Startbefehl je Sitzung (#422, 3.4.1).
+        id: "data.startup",
+        since: "3.4.1",
+        spot: Some(Spot::NewSessionStartup),
+        title: tx("Startbefehl je Sitzung", "Start command per session"),
+        body: tx(
+            "Ein Terminal kann einen eigenen Startbefehl haben: Jede Zeile hier wird bei jedem Start der Sitzung in die Shell getippt und mit Enter abgeschickt – auch nach einem Neustart von Paneldeck und bei „Neu laden“, nach dem Startbefehl des Profils. Ändern lässt er sich später in den Einstellungen der Sitzung; für Claude-Sitzungen gibt es ihn nicht. Trag z. B. „echo Hallo“ ein und klick „Erstellen“, um weiterzumachen.",
+            "A terminal can have its own start command: each line here is typed into the shell and sent with Enter on every start of the session – also after Paneldeck restarts and on “Reload”, after the profile's start command. You can change it later in the session settings; Claude sessions don't have one. Enter e.g. “echo hello” and click “Create” to continue.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialog],
+        done: Some(sessions_grew),
+        need: None,
+    },
+    Step {
         id: "data.folder",
         since: "2.1.0",
         spot: Some(Spot::AboutInfo),
@@ -1612,7 +1629,7 @@ pub(super) static TOURS: &[Tour] = &[
     Tour { id: "claude", title: tx("Claude Code im Detail", "Claude Code in detail"), summary: tx("Claude-Modus, Status, Kosten und Budget, Verlauf, Prompts, Warteschlange", "Claude mode, status, costs and budget, history, prompts, queue"), steps: CLAUDE },
     Tour { id: "chat", title: tx("Chats mit lokalen Modellen", "Chats with local models"), summary: tx("Ollama einrichten, Modelle verbinden, Stufen und Freigaben", "Set up Ollama, connect models, levels and approvals"), steps: CHAT },
     Tour { id: "mcp", title: tx("Agenten-Schnittstelle (MCP)", "Agent interface (MCP)"), summary: tx("Stufen, in Claude Code eintragen, Systemprompt", "Levels, register with Claude Code, system prompt"), steps: MCP },
-    Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, --profile, --data-dir, Sicherungen, Updates", "Profiles, --profile, --data-dir, backups, updates"), steps: DATA },
+    Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, Startbefehl je Sitzung, --profile, --data-dir, Sicherungen, Updates", "Profiles, start command per session, --profile, --data-dir, backups, updates"), steps: DATA },
     Tour { id: "tools", title: tx("Weitere Werkzeuge", "More tools"), summary: tx("Dateibaum, Änderungen, Vorlagen, Prozesse, Themes", "File tree, changes, templates, processes, themes"), steps: TOOLS },
 ];
 

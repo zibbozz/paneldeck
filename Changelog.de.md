@@ -61,6 +61,17 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Agenten-Schnittstelle: `format_file` ändert keine Dateien im Datenordner von Paneldeck mehr – `format`, `minify` und `sort_keys` (auch über den Sprachserver) liefern `forbidden`, `validate` geht weiter – wie bei `editor_edit`, `editor_save` und `fix_all` (#381, #397).
 - Beim Auspacken von Sprachpaket und llama.cpp werden Windows-Gerätenamen (`CON`, `NUL`, `COM1` …), Namen mit Punkt oder Leerzeichen am Ende, unter Windows verbotene Zeichen und Einträge, die sich nur in der Schreibweise unterscheiden, abgelehnt (#368, #404).
 
+## [3.4.1] - 2026-11-30
+
+### Added
+
+- Terminals: **eigener Startbefehl je Sitzung** – *Neue Sitzung* (ohne Claude) hat ein Feld *Startbefehl*: eine oder mehrere Zeilen, die bei jedem Start der Sitzung in die Shell getippt und je mit Enter abgeschickt werden – beim Anlegen, wenn Paneldeck sie nach einem Neustart wiederherstellt, und bei *Neu laden*/*Neu starten* –, nach dem Startbefehl des Profils. Er lässt sich später in den *Einstellungen der Sitzung* ändern (wirkt ab dem nächsten Start), *Duplizieren* übernimmt ihn, und er steht je Sitzung in `state.json` (`startup`, nur geschrieben, wenn gesetzt). Standardmäßig leer; für Claude-Sitzungen nicht angeboten, und Agenten können ihn weder setzen noch lesen (#422).
+- Tutorial: neuer Schritt *Startbefehl je Sitzung* im Kapitel *Profile, Kommandozeile & Datenordner* (auch in *Was ist neu*); er öffnet *Neue Sitzung* für ein Terminal ohne Claude und zeigt auf das Feld (#422).
+
+### Fixed
+
+- Sitzungseinstellungen, Reiter *Zugriff*: Zusätzliche Ordner, Plugin-Ordner und MCP-Konfigurationsdateien, die in **WSL** liegen, werden nicht mehr als „Netzwerkpfad“ abgelehnt – als WSL-Freigabe (`\\wsl.localhost\<Distribution>\…`, `\\wsl$\<Distribution>\…`, auch mit `/`) und auf einem Netzlaufwerk oder `subst`-Laufwerk, das darauf zeigt (z. B. `L:` → `\\wsl.localhost\Ubuntu`), auch über eine symbolische Verknüpfung oder Junction. Eine Windows-Sitzung bekommt den Pfad unverändert, eine WSL-Sitzung den Linux-Pfad (`L:\home\x` → `/home/x`); ein im Dialog gewählter WSL-Ordner bleibt für eine Windows-Sitzung erhalten, statt abgelehnt zu werden. Ob es einen solchen Pfad gibt, wird nicht geprüft (das könnte die WSL-VM starten). Echte Netzwerkfreigaben (`\\server\freigabe`, Netzlaufwerke auf andere Rechner, `\\?\UNC\…`) bleiben verboten; die Meldung sagt jetzt, dass WSL-Pfade erlaubt sind (#421).
+
 ## [3.4.0] - 2026-11-29
 
 ### Added
@@ -740,7 +751,8 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
-[3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...HEAD
+[3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...HEAD
+[3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0

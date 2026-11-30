@@ -61,6 +61,17 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Agent interface: `format_file` no longer changes files in Paneldeck's data folder – `format`, `minify` and `sort_keys` (also through the language server) return `forbidden`, `validate` still works – like `editor_edit`, `editor_save` and `fix_all` (#381, #397).
 - Unpacking the language pack and llama.cpp rejects Windows device names (`CON`, `NUL`, `COM1` …), names ending in a dot or space, characters not allowed on Windows, and entries that differ only in case (#368, #404).
 
+## [3.4.1] - 2026-11-30
+
+### Added
+
+- Terminals: **own start command per session** – *New session* (without Claude) has a field *Start command*: one or more lines that are typed into the shell, each with Enter, on every start of the session – when it is created, when Paneldeck restores it after a restart and on *Reload*/*Restart* –, after the profile's start command. It can be changed later in the *Session settings* (applies from the next start), *Duplicate* copies it, and it is stored per session in `state.json` (`startup`, only written when set). Empty by default; not offered for Claude sessions, and agents can neither set nor read it (#422).
+- Tutorial: new step *Start command per session* in the chapter *Profiles, command line & data folder* (also in *What's new*); it opens *New session* for a terminal without Claude and points at the field (#422).
+
+### Fixed
+
+- Session settings, *Access* tab: additional folders, plugin folders and MCP configuration files that lie in **WSL** are no longer rejected as "network paths" – both as a WSL share (`\\wsl.localhost\<distro>\…`, `\\wsl$\<distro>\…`, also with `/`) and on a network drive or `subst` drive that points to one (e.g. `L:` → `\\wsl.localhost\Ubuntu`), also through a symbolic link or junction. A Windows session gets the path as it is, a WSL session the Linux path (`L:\home\x` → `/home/x`); a WSL folder picked in the dialog for a Windows session is kept instead of being refused. Whether such a path exists is not checked (that could start the WSL VM). Real network shares (`\\server\share`, network drives to other computers, `\\?\UNC\…`) stay forbidden, and the message now says that WSL paths are allowed (#421).
+
 ## [3.4.0] - 2026-11-29
 
 ### Added
@@ -740,7 +751,8 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...HEAD
+[3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...HEAD
+[3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/zibbozz/paneldeck/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/zibbozz/paneldeck/compare/v3.2.0...v3.3.0

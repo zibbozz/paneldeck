@@ -282,6 +282,8 @@ pub(super) struct FormValues {
     pub(super) resume_mode: ResumeMode,
     /// Claude-Optionen (#161): wirksame Werte der Sitzung (auch alte aus `claude_args`).
     pub(super) copts: ClaudeOpts,
+    /// Eigener Startbefehl (#422; nur ohne Claude angeboten).
+    pub(super) startup: String,
 }
 
 impl FormValues {
@@ -298,6 +300,7 @@ impl FormValues {
             claude: meta.claude,
             resume_mode: meta.resume_mode(),
             copts: meta.claude_opts_eff().0,
+            startup: meta.startup.clone(),
         }
     }
 }
@@ -443,6 +446,12 @@ impl SessionForm {
             || v.cwd.trim() != o.cwd.trim()
             || v.claude != o.claude
             || (v.claude && v.copts != o.copts)
+            || (!v.claude && Self::startup_changed(v, o))
+    }
+
+    /// Startbefehl geändert (#422; bereinigt verglichen – Leerzeichen am Zeilenende oder Leerzeilen zählen nicht).
+    fn startup_changed(v: &FormValues, o: &FormValues) -> bool {
+        state::clean_session_startup(&v.startup) != state::clean_session_startup(&o.startup)
     }
 
     /// Übernehmen – nur die Felder, die der Nutzer im Dialog geändert hat. Der Ordner im Baum wird bereinigt
@@ -492,6 +501,10 @@ impl SessionForm {
             }
             if v.resume_mode != o.resume_mode {
                 meta.set_resume_mode(v.resume_mode);
+            }
+            if Self::startup_changed(v, o) {
+                // Wirkt ab dem nächsten Start der Shell (#422).
+                meta.startup = state::clean_session_startup(&v.startup);
             }
             if v.copts != o.copts {
                 // Nur für diese Sitzung (auch bypassPermissions als ausdrückliche Wahl); nie als Vorauswahl gemerkt.
@@ -730,11 +743,21 @@ pub(super) fn session_form_ui(ctx: &egui::Context, f: &mut SessionForm, shells: 
                         mark(ui, "worktree", &r);
                         ui.end_row();
                     }
+                    if !f.v.claude {
+                        // Eigener Startbefehl (#422): nur für Terminals ohne Claude; wirkt ab dem nächsten Start.
+                        ui.label(lang.t("Startbefehl", "Start command"));
+                        let r = super::dialogs::startup_edit(ui, SALT, &mut f.v.startup, lang);
+                        mark(ui, "startup", &r);
+                        ui.end_row();
+                        ui.label("");
+                        super::dialogs::hint_label(ui, super::dialogs::startup_hint(lang), style::dim(ui));
+                        ui.end_row();
+                    }
                     ui.label("");
                     let prof = profiles.iter().find(|p| p.id == f.v.profile);
                     let start_note = match prof {
                         Some(p) if !p.startup.trim().is_empty() || !p.env.trim().is_empty() => format!("{} {} {}", lang.t("Startbefehl und Umgebungsvariablen kommen aus dem Profil", "Start command and environment variables come from the profile"), lang.q(&p.name), lang.t("– eigene Variablen der Sitzung im Reiter „Umgebung“.", "– the session's own variables are in the “Environment” tab.")),
-                        _ => lang.t("Den Startbefehl legt ein Profil fest (Einstellungen → Terminal → Profile); eigene Umgebungsvariablen stehen im Reiter „Umgebung“.", "A profile sets the start command (Settings → Terminal → Profiles); the session's own environment variables are in the “Environment” tab.").to_string(),
+                        _ => lang.t("Ein Profil kann einen weiteren Startbefehl und Umgebungsvariablen vorgeben (Einstellungen → Terminal → Profile); eigene Umgebungsvariablen stehen im Reiter „Umgebung“.", "A profile can add a start command and environment variables (Settings → Terminal → Profiles); the session's own environment variables are in the “Environment” tab.").to_string(),
                     };
                     super::dialogs::hint_label(ui, &start_note, style::dim(ui));
                     ui.end_row();
@@ -751,7 +774,7 @@ pub(super) fn session_form_ui(ctx: &egui::Context, f: &mut SessionForm, shells: 
             }
             if reload_hint {
                 ui.add_space(S1);
-                ui.label(RichText::new(lang.t("Profil, Shell, Arbeitsordner, Claude und die Claude-Optionen wirken erst nach einem Neu laden.", "Profile, shell, working folder, Claude and the Claude options take effect after a reload.")).small().color(style::dim(ui)));
+                ui.label(RichText::new(lang.t("Profil, Shell, Arbeitsordner, Startbefehl, Claude und die Claude-Optionen wirken erst nach einem Neu laden.", "Profile, shell, working folder, start command, Claude and the Claude options take effect after a reload.")).small().color(style::dim(ui)));
             }
             for p in &f.problems {
                 ui.colored_label(crate::style::ui().error, p.text(lang));
@@ -1409,6 +1432,34 @@ mod tests {
         f.v.cwd = "C:\\elsewhere".into();
         f.apply(&mut m, &p, "pwsh");
         assert_eq!(m.cwd, "C:\\wt");
+    }
+
+    /// #422: Startbefehl nachträglich ändern – wirkt ab dem nächsten Start (Neu laden angeboten), wird bereinigt
+    /// gespeichert; bloße Leerzeichen am Zeilenende zählen nicht als Änderung.
+    #[test]
+    fn the_start_command_is_saved_and_needs_a_reload() {
+        let p = profiles();
+        let mut m = SessionMeta { id: 5, shell_id: "pwsh".into(), ..SessionMeta::default() };
+        let mut f = form(&m);
+        assert_eq!(f.v.startup, "");
+        f.v.startup = "cd src\r\n\r\nnpm run dev  ".into();
+        assert!(f.needs_reload(&p, "pwsh"));
+        assert!(f.apply(&mut m, &p, "pwsh"));
+        assert_eq!(m.startup, "cd src\nnpm run dev");
+        let mut f = form(&m);
+        assert_eq!(f.v.startup, "cd src\nnpm run dev");
+        f.v.startup.push_str("  \n");
+        assert!(!f.needs_reload(&p, "pwsh"), "nur Leerraum");
+        f.v.startup.clear();
+        assert!(f.apply(&mut m, &p, "pwsh"));
+        assert_eq!(m.startup, "", "leeren entfernt ihn");
+        // Claude-Sitzung: das Feld ist ausgeblendet, kein Neu laden deswegen.
+        let mut m = claude_meta(false, ResumeMode::Continue);
+        let mut f = form(&m);
+        f.v.startup = "x".into();
+        assert!(!f.needs_reload(&p, "pwsh"));
+        f.apply(&mut m, &p, "pwsh");
+        assert_eq!(super::super::claude_status::session_startup(&m), None, "läuft in einer Claude-Sitzung nie");
     }
 
     #[test]

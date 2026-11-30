@@ -296,6 +296,10 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Shortcut ids `ed_complete` (Ctrl+Space), `ed_problems` (Ctrl+Shift+M), `ed_next_problem` (F8), `ed_prev_problem` (Shift+F8).
 - Shortcut ids `ed_next_occurrence` (Ctrl+D), `ed_all_occurrences` (Ctrl+Shift+D), `ed_soft_undo` (Ctrl+U), `ed_toggle_comment` (Ctrl+/), `ed_toggle_comment_alt` (none) in the shortcut settings, Editor tab only.
 
+## New fields in 3.4.1
+Optional; older versions ignore it (and drop it when they save), a missing field means "no start command".
+- `state.json` → per session `startup` (text, default empty, only written when set): the session's own [start command](terminals.md#start-command-per-session) – one command per line (`\n`); each line is typed into the shell with Enter on every start of the session, after the profile's start command. Only used for terminals without Claude. Line ends are normalised, control characters (except Tab), trailing spaces and empty lines are removed, at most 4000 characters; a value that is not a text loads as empty. Agents cannot set it (no MCP tool has a parameter for it), and `list_sessions`/`whoami` do not return it.
+
 ## New fields in 3.5.0
 All fields are optional; older versions ignore them, and missing fields mean the defaults.
 - `settings.json` → `editor.ai` ([AI inline completion](editor.md#ai-inline-completion)): `enabled` (`false`; only `true` switches it on), `server` (id from `llm_servers`, also a llama.cpp server started by Paneldeck), `model`, `api` (`auto`, `ollama`, `openai` or `infill`), `delay_ms` (300, 100–2000), `before_tokens` (1500), `after_tokens` (500), `max_lines` (8), `max_tokens` (128), `stop_at_empty_line` (`true`), `exclude` (gitignore patterns, default `[".env", ".env.*", "*.pem", "*.key", "id_*", "*.p12", "*.pfx", "*.kdbx", "*.asc", "*.gpg", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials*", "secrets.*"]`; an empty list excludes nothing, the data folder always stays excluded), `exclude_gitignored` (`true`), `hint_hosts` (servers – scheme, host and port – for which the hint “file content goes to …” was confirmed).

@@ -115,6 +115,32 @@ pub(super) fn launch_lines(initial: Option<&str>) -> u64 {
     initial.map_or(0, |i| i.bytes().filter(|b| *b == b'\r').count() as u64)
 }
 
+/// Eigener Startbefehl einer Sitzung (#422), der bei diesem Start läuft: nur bei Terminals ohne Claude (auch wenn
+/// Claude gerade nicht gestartet wird, etwa im ausgeschalteten Claude-Modus), nie in Chats; leer = keiner.
+pub(super) fn session_startup(meta: &crate::state::SessionMeta) -> Option<&str> {
+    let s = meta.startup.as_str();
+    (!meta.claude && meta.kind == crate::state::SessionKind::Terminal && !s.trim().is_empty()).then_some(s)
+}
+
+/// Eingabe beim Start einer Shell: zuerst der Startbefehl des Profils, dann der eigene der Sitzung (jede nicht leere
+/// Zeile), dann `claude …` (`claude_cmd`, endet schon mit Enter) – jede Zeile mit Enter abgeschickt. `None` = nichts.
+pub(super) fn startup_input(profile: &str, session: Option<&str>, claude_cmd: Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let profile = profile.trim();
+    if !profile.is_empty() {
+        out.push_str(profile);
+        out.push('\r');
+    }
+    for line in session.unwrap_or_default().lines().map(str::trim_end).filter(|l| !l.trim().is_empty()) {
+        out.push_str(line);
+        out.push('\r');
+    }
+    if let Some(c) = claude_cmd {
+        out.push_str(&c);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// Prompt-Zähler der Shell: OSC 133;A (PowerShell, bash), sonst die Ordnermeldung, die cmd mit jedem Prompt schickt.
 fn shell_seq(st: &crate::terminal::ShellState) -> u64 {
     if st.prompt_seq > 0 { st.prompt_seq } else { st.cwd_seq }
@@ -607,6 +633,36 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #422: Reihenfolge Profil → Sitzung → Claude, jede Zeile mit Enter; ohne alles keine Eingabe.
+    #[test]
+    fn startup_input_runs_profile_then_session_lines() {
+        assert_eq!(startup_input("", None, None), None);
+        assert_eq!(startup_input("  ", Some("\n  \n"), None), None);
+        assert_eq!(startup_input(" conda activate x ", None, None).as_deref(), Some("conda activate x\r"));
+        assert_eq!(startup_input("", Some("cd src\nnpm run dev"), None).as_deref(), Some("cd src\rnpm run dev\r"));
+        let both = startup_input("conda activate x", Some("cd src  \r\n\nnpm run dev"), None).unwrap();
+        assert_eq!(both, "conda activate x\rcd src\rnpm run dev\r", "Profil zuerst, dann die Zeilen der Sitzung");
+        assert_eq!(launch_lines(Some(&both)), 3);
+        // Wie bisher: Profil + claude (der Claude-Befehl bringt sein Enter selbst mit).
+        assert_eq!(startup_input("p", None, Some("claude\r".into())).as_deref(), Some("p\rclaude\r"));
+        assert_eq!(startup_input("", None, Some("claude\r".into())).as_deref(), Some("claude\r"));
+    }
+
+    /// #422: Der Startbefehl der Sitzung läuft nie bei Claude-Sitzungen (auch nicht, wenn Claude gerade nicht startet)
+    /// und nie in Chats.
+    #[test]
+    fn session_startup_only_for_terminals_without_claude() {
+        let term = SessionMeta { id: 1, startup: "npm run dev".into(), ..SessionMeta::default() };
+        assert_eq!(session_startup(&term), Some("npm run dev"));
+        assert_eq!(session_startup(&SessionMeta { startup: "  ".into(), ..term.clone() }), None);
+        let claude = SessionMeta { claude: true, ..term.clone() };
+        assert_eq!(session_startup(&claude), None);
+        let chat = SessionMeta { kind: crate::state::SessionKind::Chat, ..term.clone() };
+        assert_eq!(session_startup(&chat), None);
+        // Ganze Eingabe einer Claude-Sitzung: nur Profil und claude, nie die Zeilen der Sitzung.
+        assert_eq!(startup_input("p", session_startup(&claude), Some("claude\r".into())).as_deref(), Some("p\rclaude\r"));
+    }
 
     fn claude_entry() -> Entry {
         let mut e = Entry::new(SessionMeta { id: 1, claude: true, ..SessionMeta::default() });
