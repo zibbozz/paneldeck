@@ -18,6 +18,8 @@ Unicode true
 !ifndef CONPTY_DIR
   !define CONPTY_DIR "..\dist\conpty"
 !endif
+; Eigener Sprachserver paneldeck-ls (#368, Grundpaket seit 3.5.0: neben paneldeck.exe, in Lite und Full): -DLS_EXE=<pfad>.
+; Ohne -DLS_EXE (Probe-Installer, alte Aufrufe) fehlt er; release.sh übergibt ihn immer.
 
 ; Programmdatei ersetzen, auch wenn Paneldeck läuft: die laufende paneldeck.exe, eine geladene conpty.dll bzw. laufende
 ; OpenConsole.exe (je Terminal eine) lassen sich nicht überschreiben, aber umbenennen. Die bisherige wird zu NAME.old;
@@ -117,6 +119,10 @@ LangString STR_PackLicTitle ${LANG_ENGLISH} "Language pack licenses"
 LangString STR_PackLicTitle ${LANG_GERMAN} "Lizenzen des Sprachpakets"
 LangString STR_PackLicSub ${LANG_ENGLISH} "The tools of the language pack are separate programs under their own licenses."
 LangString STR_PackLicSub ${LANG_GERMAN} "Die Werkzeuge des Sprachpakets sind eigene Programme unter ihren eigenen Lizenzen."
+LangString STR_PackBusy ${LANG_ENGLISH} "The language pack is in use (is Paneldeck running with Smart mode?). The previous language pack was kept unchanged. Quit Paneldeck and run this installer again to update the language pack."
+LangString STR_PackBusy ${LANG_GERMAN} "Das Sprachpaket wird gerade benutzt (läuft Paneldeck mit Smart-Modus?). Das bisherige Sprachpaket bleibt unverändert. Paneldeck beenden und diesen Installer erneut starten, um das Sprachpaket zu aktualisieren."
+LangString STR_PackFail ${LANG_ENGLISH} "The language pack could not be written completely (disk full?). The previous language pack was kept unchanged."
+LangString STR_PackFail ${LANG_GERMAN} "Das Sprachpaket ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige Sprachpaket bleibt unverändert."
 LangString NAME_Llama ${LANG_ENGLISH} "llama.cpp (local models, CPU and Vulkan)"
 LangString NAME_Llama ${LANG_GERMAN} "llama.cpp (lokale Modelle, CPU und Vulkan)"
 LangString DESC_Llama ${LANG_ENGLISH} "llama-server (CPU and Vulkan build) for chats with local GGUF models, which Paneldeck starts itself; in the folder llamacpp. Models are not included. Empty folders llamacpp\cuda12 and llamacpp\cuda13 take a CUDA build you unpack yourself."
@@ -138,6 +144,10 @@ Section "$(NAME_Main)" SecMain
   ; bricht die .exe ab, läuft die bisherige mit der neuen ConPTY (verträglich); nie eine neue .exe ohne ihre ConPTY.
   !insertmacro InstallBusyFile "${CONPTY_DIR}\conpty.dll" "conpty.dll"
   !insertmacro InstallBusyFile "${CONPTY_DIR}\OpenConsole.exe" "OpenConsole.exe"
+!ifdef LS_EXE
+  ; paneldeck-ls läuft ggf. als Sprachserver: wie die übrigen Programmdateien per Umbenennen ersetzen
+  !insertmacro InstallBusyFile "${LS_EXE}" "paneldeck-ls.exe"
+!endif
   !insertmacro InstallBusyFile "${EXE}" "paneldeck.exe"
   File "..\README.md"
   File "..\README.de.md"
@@ -174,10 +184,42 @@ SectionEnd
 ; Sprachpaket (#368): nur im Full-Installer (-DLANGPACK -DFULL), dort standardmäßig angehakt (abwählbar); NSIS zeigt die Größe.
 ; Der Lite-Installer (ohne -DLANGPACK) fasst einen vorhandenen Ordner langpack\ bei einem Update nie an (nur die Deinstallation räumt ihn weg).
 Section "$(NAME_Pack)" SecPack
-  ; altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen
-  RMDir /r "$INSTDIR\langpack"
-  SetOutPath "$INSTDIR\langpack"
+  ; Altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen.
+  ; Nie ein halbes Paket (G9): erst vollständig nach langpack.new auspacken, dann tauschen (langpack -> langpack.old,
+  ; langpack.new -> langpack). Läuft Paneldeck mit Smart-Modus, halten Sprachserver Dateien im alten Ordner offen und
+  ; Windows verweigert das Umbenennen: dann bleibt das bisherige Paket unverändert, und eine Meldung sagt, was zu tun ist.
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\langpack.new"
+  RMDir /r "$INSTDIR\langpack.old"
+  ClearErrors
+  SetOutPath "$INSTDIR\langpack.new"
   File /r "${LANGPACK}\*.*"
+  SetOutPath "$INSTDIR"
+  ${If} ${Errors}
+    RMDir /r "$INSTDIR\langpack.new"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_PackFail)" /SD IDOK
+    Goto pack_done
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\langpack\*.*"
+    ClearErrors
+    Rename "$INSTDIR\langpack" "$INSTDIR\langpack.old"
+    ${If} ${Errors}
+      RMDir /r "$INSTDIR\langpack.new"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_PackBusy)" /SD IDOK
+      Goto pack_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\langpack.new" "$INSTDIR\langpack"
+  ${If} ${Errors}
+    ; sehr unwahrscheinlich (gerade selbst angelegt): bisherigen Stand zurück
+    Rename "$INSTDIR\langpack.old" "$INSTDIR\langpack"
+    RMDir /r "$INSTDIR\langpack.new"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_PackFail)" /SD IDOK
+    Goto pack_done
+  ${EndIf}
+  RMDir /r /REBOOTOK "$INSTDIR\langpack.old"
+  pack_done:
   SetOutPath "$INSTDIR"
 SectionEnd
 
@@ -310,6 +352,8 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\conpty.dll.old*"
   Delete /REBOOTOK "$INSTDIR\OpenConsole.exe"
   Delete /REBOOTOK "$INSTDIR\OpenConsole.exe.old*"
+  Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe"
+  Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe.old*"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\README.de.md"
   Delete "$INSTDIR\Changelog.md"
