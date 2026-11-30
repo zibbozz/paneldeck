@@ -320,6 +320,8 @@ pub(super) struct TextCx<'a> {
     pub bulb: Option<bool>,
     /// Einträge des Smart-Modus im Kontextmenü (#397; `None` = nicht im Smart-Modus).
     pub smart_menu: Option<&'a SmartMenu>,
+    /// Wort, das bei gedrückter Strg-Taste als Link gilt (#428): Unterstreichung und Hand.
+    pub link: Option<std::ops::Range<usize>>,
 }
 
 /// Einträge des Smart-Modus im Kontextmenü (#397): Umbenennen, Quick-Fix, die Code-Aktionen der Cursorzeile.
@@ -366,6 +368,8 @@ pub(super) struct TextOut {
     pub ctrl_click: bool,
     /// Zeichen unter der Maus und der Punkt (#397: Hover), solange die Maus über dem Text ist.
     pub pointer_char: Option<(usize, Pos2)>,
+    /// Zeichen genau unter der Maus (nicht die nächste Zeichengrenze; #428: Strg+Klick als Link).
+    pub pointer_under: Option<usize>,
     /// Oberkante des Hauptcursors (#397: Signaturhilfe über der Zeile).
     pub caret_top: Option<Pos2>,
     /// Klick auf die Glühbirne (#397): Unterkante links der Glühbirne (Anker des Menüs).
@@ -539,6 +543,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     }
     // Smart-Modus (#367): Wellenlinien der Diagnosen, Meldung beim Überfahren.
     let scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
+    // Strg+Klick als Link (#428): das Wort wie einen Link unterstreichen.
+    if let Some(r) = cx.link.clone().filter(|r| !r.is_empty() && r.end <= doc.len_chars()) {
+        let p = ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0)));
+        paint_underline(&p, doc, &geo, &rows, r, scroll, style::accent());
+    }
     if let Some(list) = cx.diags.filter(|l| !l.is_empty()) {
         let u = style::ui();
         let p = ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0)));
@@ -576,6 +585,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         && resp.hovered()
     {
         out.pointer_char = Some((pos_at(doc, view, &geo, &rows, pp).0, pp));
+        out.pointer_under = Some(pos_at(doc, view, &geo, &rows, pp - Vec2::new(geo.cw * 0.5, 0.0)).0);
     }
     if let Some(line) = cx.popup_line
         && let Some(r) = rows.iter().rfind(|r| r.line == line)
@@ -677,7 +687,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     out.edited = edited;
     out.typed = edited && typed;
     if resp.hovered() && view.drag.is_none() && !ui.rect_contains_pointer(gutter) && !ui.rect_contains_pointer(scrollbar) && minimap.is_none_or(|m| !ui.rect_contains_pointer(m)) {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        // Strg über einem Link (#428): Hand statt Textcursor.
+        let hand = ui.input(|i| i.modifiers.ctrl) && out.pointer_under.is_some_and(|c| cx.link.as_ref().is_some_and(|r| c >= r.start && c < r.end));
+        ui.ctx().set_cursor_icon(if hand { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Text });
     }
     out
 }
@@ -1571,6 +1583,23 @@ fn caret_pos(doc: &Document, g: &Geo, rows: &[Row], pos: usize, scroll: f32) -> 
     }
     let v = vcol(doc, r.line, lc.col, g.tab);
     Some(Pos2::new(g.x_of(r, v, scroll) - 1.0, r.y))
+}
+
+/// Gerade Unterstreichung (Link bei gedrückter Strg-Taste, #428) unter `range`.
+fn paint_underline(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: std::ops::Range<usize>, scroll: f32, col: Color32) {
+    for r in rows {
+        let base = doc.line_to_char(r.line);
+        let (rs, re) = (base + r.start, base + r.end);
+        if range.end <= rs || range.start > re {
+            continue;
+        }
+        let a = range.start.max(rs) - base;
+        let b = range.end.min(re).max(range.start.max(rs)) - base;
+        let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
+        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll).max(x0 + g.cw * 0.6);
+        let y = r.y + g.row_h - 2.5;
+        p.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(1.0_f32, col));
+    }
 }
 
 /// Wellenlinie (Diagnose, #367) unter `range`; `dotted` = Hinweis bzw. unnötiger Code (gepunktet), `strike` = veraltet

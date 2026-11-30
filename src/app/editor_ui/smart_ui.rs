@@ -337,10 +337,14 @@ pub(super) fn servers_window(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang)
 
 /// Verweisliste (#397, Umschalt+F12): unten wie die Problemliste; Klick springt hin (Datei bei Bedarf geöffnet).
 pub(super) fn references_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
+    let scroll_sel = ed.smart.nav.refs.as_mut().is_some_and(|l| std::mem::take(&mut l.scroll));
     let Some(l) = ed.smart.nav.refs.as_ref() else { return };
     ui.horizontal(|ui| {
-        let head = if l.title.is_empty() { lang.t("Verweise", "References").to_string() } else { format!("{} „{}“", lang.t("Verweise auf", "References to"), l.title) };
+        let head = if l.title.is_empty() { lang.t("Verweise", "References").to_string() } else { format!("{} „{}“", if l.kbd { lang.t("Verwendungen von", "Usages of") } else { lang.t("Verweise auf", "References to") }, l.title) };
         ui.label(RichText::new(format!("{head} ({})", l.items.len())).strong());
+        if l.kbd {
+            ui.label(RichText::new(lang.t("↑↓ wählen · Eingabe öffnet · Esc schließt", "↑↓ select · Enter opens · Esc closes")).small().color(style::dim(ui)));
+        }
         if l.waiting {
             ui.spinner();
         }
@@ -363,6 +367,13 @@ pub(super) fn references_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds:
                 }
                 ui.label(RichText::new(it.preview.as_deref().unwrap_or("…")).small().monospace());
             });
+            // Verwendungsliste (#429): gewählter Eintrag für die Tastatur.
+            if l.kbd && l.sel == i {
+                ui.painter().rect_filled(r.response.rect.expand2(Vec2::new(2.0, 0.0)), 2.0, style::accent().gamma_multiply(0.22));
+                if scroll_sel {
+                    ui.scroll_to_rect(r.response.rect, None);
+                }
+            }
             let hover = match &it.loc.path {
                 Some(p) => super::smart_nav::short_path(Some(p)),
                 None => format!("{} {}", lang.t("Nicht zu öffnen:", "Cannot be opened:"), it.loc.uri),
