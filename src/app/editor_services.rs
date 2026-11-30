@@ -387,6 +387,12 @@ impl App {
         srow(ui, cx, "smart_hover", |ui| {
             style::toggle(ui, &mut s.hover);
             ui.add_enabled(s.hover, egui::DragValue::new(&mut s.hover_delay_ms).range(lsp::HOVER_DELAY_RANGE.0..=lsp::HOVER_DELAY_RANGE.1).suffix(" ms"));
+            // #427: Größe des Popups – gezogen wird am Popup selbst, hier nur zurücksetzen.
+            let custom = (s.hover_width, s.hover_height) != (lsp::HOVER_WIDTH_DEFAULT, lsp::HOVER_HEIGHT_DEFAULT);
+            if ui.add_enabled(custom, egui::Button::new(cx.lang.t("Standardgröße", "Default size")).small()).on_hover_text(cx.lang.t("Größe des Hover-Popups zurücksetzen (gezogen wird am Rand des Popups)", "Reset the size of the hover popup (drag its edge to resize)")).clicked() {
+                s.hover_width = lsp::HOVER_WIDTH_DEFAULT;
+                s.hover_height = lsp::HOVER_HEIGHT_DEFAULT;
+            }
         });
         srow(ui, cx, "smart_signature", |ui| {
             style::toggle(ui, &mut s.signature_auto);
@@ -833,6 +839,7 @@ impl App {
             multi: super::editor_ui::MultiPrefs { on: e.multi_cursor, alt_click: e.multi_cursor_alt_click, middle: e.multi_cursor_middle },
             smart_auto: e.smart.auto_complete,
             smart_hover: e.smart.hover.then(|| std::time::Duration::from_millis(e.smart.hover_delay_ms as u64)),
+            smart_hover_size: (e.smart.hover_width, e.smart.hover_height),
             smart_signature: e.smart.signature_auto,
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },

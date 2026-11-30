@@ -56,6 +56,10 @@ pub struct SmartSettings {
     pub hover: bool,
     /// … nach so vielen ms, Standard 300.
     pub hover_delay_ms: u32,
+    /// Größe des Hover-Popups (#427, ab 3.5.1): Breite und Höhe der Fläche in Punkten, vom Nutzer mit der Maus
+    /// gezogen. Standard 560 × 320 (= die bisherige Obergrenze, das Popup schrumpft dann wie früher auf den Inhalt).
+    pub hover_width: u32,
+    pub hover_height: u32,
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397), Standard an.
     pub signature_auto: bool,
     /// Die Gliederung im linken Bereich folgt dem Cursor (hebt das Symbol hervor und rollt hin, #397), Standard an.
@@ -100,6 +104,11 @@ pub const TYPING_PAUSE_RANGE: (u32, u32) = (50, 10_000);
 pub const CRASH_MAX_RANGE: (u32, u32) = (1, 100);
 pub const CRASH_WINDOW_RANGE: (u32, u32) = (1, 1440);
 pub const HOVER_DELAY_RANGE: (u32, u32) = (100, 3000);
+pub const HOVER_WIDTH_RANGE: (u32, u32) = (200, 2000);
+pub const HOVER_HEIGHT_RANGE: (u32, u32) = (80, 1500);
+/// Standardgröße des Hover-Popups (#427).
+pub const HOVER_WIDTH_DEFAULT: u32 = 560;
+pub const HOVER_HEIGHT_DEFAULT: u32 = 320;
 pub const CODE_ACTION_DELAY_RANGE: (u32, u32) = (100, 3000);
 pub const FORMAT_SAVE_WAIT_RANGE: (u32, u32) = (100, 10_000);
 
@@ -115,6 +124,8 @@ impl Default for SmartSettings {
             trace: false,
             hover: true,
             hover_delay_ms: 300,
+            hover_width: HOVER_WIDTH_DEFAULT,
+            hover_height: HOVER_HEIGHT_DEFAULT,
             signature_auto: true,
             outline_follow: true,
             idle_minutes: 10,
@@ -149,6 +160,8 @@ impl SmartSettings {
             trace: o.get("trace").and_then(Value::as_bool) == Some(true),
             hover: o.get("hover").and_then(Value::as_bool) != Some(false),
             hover_delay_ms: num("hover_delay_ms", d.hover_delay_ms, HOVER_DELAY_RANGE),
+            hover_width: num("hover_width", d.hover_width, HOVER_WIDTH_RANGE),
+            hover_height: num("hover_height", d.hover_height, HOVER_HEIGHT_RANGE),
             signature_auto: o.get("signature_auto").and_then(Value::as_bool) != Some(false),
             outline_follow: o.get("outline_follow").and_then(Value::as_bool) != Some(false),
             idle_minutes: num("idle_minutes", d.idle_minutes, IDLE_MINUTES_RANGE),
@@ -195,6 +208,8 @@ impl SmartSettings {
             "trace": self.trace,
             "hover": self.hover,
             "hover_delay_ms": self.hover_delay_ms,
+            "hover_width": self.hover_width,
+            "hover_height": self.hover_height,
             "signature_auto": self.signature_auto,
             "outline_follow": self.outline_follow,
             "idle_minutes": self.idle_minutes,
@@ -546,6 +561,17 @@ mod tests {
         assert!(!h.hover && !h.signature_auto && h.hover_delay_ms == HOVER_DELAY_RANGE.0);
         assert!(!SmartSettings::from_value(Some(&json!({"outline_follow": false}))).outline_follow);
         assert_eq!(SmartSettings::from_value(Some(&h.to_value())), h);
+        // #427 (3.5.1): Größe des Hover-Popups – alte Dateien ohne die Felder = bisherige Größe, Werte begrenzt, Rundreise
+        assert_eq!((d.hover_width, d.hover_height), (560, 320));
+        let old = SmartSettings::from_value(Some(&json!({"hover": true, "hover_delay_ms": 300})));
+        assert_eq!((old.hover_width, old.hover_height), (HOVER_WIDTH_DEFAULT, HOVER_HEIGHT_DEFAULT));
+        let big = SmartSettings::from_value(Some(&json!({"hover_width": 99999, "hover_height": 1})));
+        assert_eq!((big.hover_width, big.hover_height), (HOVER_WIDTH_RANGE.1, HOVER_HEIGHT_RANGE.0));
+        let bad = SmartSettings::from_value(Some(&json!({"hover_width": "breit", "hover_height": -5})));
+        assert_eq!((bad.hover_width, bad.hover_height), (HOVER_WIDTH_DEFAULT, HOVER_HEIGHT_DEFAULT));
+        let own = SmartSettings::from_value(Some(&json!({"hover_width": 700, "hover_height": 450})));
+        assert_eq!(SmartSettings::from_value(Some(&own.to_value())), own);
+        assert_eq!((own.to_value()["hover_width"].as_u64(), own.to_value()["hover_height"].as_u64()), (Some(700), Some(450)));
         // #397: Glühbirne an, Code-Aktionen nach 250 ms, beim Speichern höchstens 1 s warten, Formatierer je Sprache
         assert!(d.quick_fix_bulb && d.code_action_delay_ms == 250 && d.format_save_wait_ms == 1000 && d.formatter.is_empty());
         let f = SmartSettings::from_value(Some(&json!({"quick_fix_bulb": false, "code_action_delay_ms": 1, "format_save_wait_ms": 999_999, "formatter": {"json": "server", "rust": "builtin", "go": "auto", "xml": "prettier", "c": 3}})));

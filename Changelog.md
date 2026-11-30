@@ -9,6 +9,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ## [3.5.1] - WIP
 
+### Added
+
+- Editor, smart mode: the **hover popup can be resized** with the mouse – drag its right edge, its bottom edge or the corner (double-click the corner = default size); the content scrolls vertically, the popup stays open while the mouse is on it or is dragged, **Esc** closes it. Size limited to the screen, at least 200 × 80. The size is remembered in `settings.json` → `editor.smart` (`hover_width`, `hover_height`, default 560 × 320, optional); with the default size the popup still shrinks to its content, a size of your own is fixed. *Settings → Editor → Smart mode* has a *Default size* button (#427).
+
 ### Fixed
 
 - Editor, smart mode: **completion in JavaScript/TypeScript** no longer misses suggestions such as `console` for `con`. The language server tsgo sends all globals (over 1000) unfiltered and in random order, and Paneldeck only kept the first 500 of them – so a suggestion was missing about every second time. Paneldeck now keeps up to 2000 suggestions and, with longer lists, those that match the word typed so far; such a shortened list is requested again while you keep typing (#430).
@@ -763,7 +767,6 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

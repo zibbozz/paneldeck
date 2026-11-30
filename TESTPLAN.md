@@ -1577,3 +1577,18 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Fortschritt (#432):** großes Rust-Projekt öffnen → Statusleiste zeigt den Fortschritt von rust-analyzer, bis Laden **und** Indizieren fertig sind (verschwindet nicht nach „Fetching“).
 - [ ] **Ohne Auflösen unverändert:** Server ohne `resolveProvider` (z. B. JSON, CSS, clangd) → Vervollständigung wie bisher, keine Fehler im Fenster *Language Server*.
 - [ ] **Andere Sprachen unverändert:** in einer `.rs`/`.py`-Datei vervollständigen wie bisher (Popup, Filter, Übernehmen); keine spürbare Verzögerung beim Tippen in großen `.ts`-Dateien.
+
+## 112 · Hover-Popup größenveränderbar (#427, 3.5.1)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigenem Datenordner. Ein Projekt mit Rust-Datei im **Smart-Modus** (rust-analyzer aus Sprachpaket oder PATH), Cursor auf einer Standardfunktion mit langer Dokumentation (z. B. `Vec::push`, `HashMap`) und eine Stelle mit Diagnose.
+
+- [ ] **Standard:** Maus 300 ms auf ein Wort → Popup wie bisher (höchstens etwa 560 breit, Dokumentation scrollt ab etwa 320 Höhe); kurzer Inhalt → Popup schrumpft auf den Inhalt.
+- [ ] **Ziehen:** Maus auf den rechten Rand des Popups → Zeiger wird zum Doppelpfeil ↔; ziehen → Popup wird breiter, Text bricht neu um. Unterer Rand (↕) und Ecke unten rechts (↘) ebenso. Während des Ziehens bleibt das Popup offen, auch wenn der Zeiger kurz außerhalb liegt.
+- [ ] **Mindest-/Höchstgröße:** sehr klein ziehen → bleibt bei etwa 200 × 80; sehr groß ziehen → bleibt im Bildschirm (Rand von 40 Punkten), nie über 2000 × 1500.
+- [ ] **Scrollen:** langer Inhalt im verkleinerten Popup → Mausrad scrollt senkrecht, Scrollleiste sichtbar; Diagnose steht oben im Scrollbereich.
+- [ ] **Merken:** nach dem Loslassen Popup schließen (Esc) und über ein anderes Wort wieder öffnen → gleiche Größe, auch bei einem zweiten Editor-Reiter/Teilung; Paneldeck beenden und neu starten → Größe bleibt. `settings.json` → `editor.smart` enthält `hover_width`/`hover_height`.
+- [ ] **Standardgröße:** Doppelklick auf die Ecke → sofort wieder Standard (schrumpft auf den Inhalt); Werte in `settings.json` wieder 560/320. Ebenso *Einstellungen → Editor → Smart-Modus → Standardgröße* (Knopf nur aktiv, wenn die Größe eigen ist) und *Zurücksetzen* der Zeile *Hover*.
+- [ ] **Abwärtskompatibel:** `settings.json` ohne die beiden Felder (alte Datei) → Standardgröße, keine Fehlermeldung; Felder mit Unsinn (`"hover_width": "x"`) → Standard.
+- [ ] **Schließen:** Esc schließt das Popup; jede Taste im Editor ebenso; Maus aus Wort und Popup heraus → schließt (nicht während des Ziehens). Strg+Q (am Cursor geöffnet) lässt sich ebenfalls ziehen.
+- [ ] **Per MCP/Datei:** vor dem Start `hover_width`/`hover_height` von Hand in `settings.json` setzen (z. B. 800/200) → Popup erscheint in dieser Größe; Wert 99999 → wird begrenzt. Hell- und Dunkel-Thema: Ecken-Griff gut sichtbar.
+- [ ] **Kein Tutorial-Schritt nötig:** reine Eigenschaft eines bestehenden Popups.
