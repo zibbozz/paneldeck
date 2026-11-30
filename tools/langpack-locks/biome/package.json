@@ -1,0 +1,7 @@
+{
+  "name": "paneldeck-langpack-biome",
+  "private": true,
+  "dependencies": {
+    "@biomejs/cli-win32-x64": "2.6.9"
+  }
+}

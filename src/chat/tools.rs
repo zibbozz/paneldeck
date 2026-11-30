@@ -85,7 +85,7 @@ pub struct ToolPolicy {
 pub const NOT_FOR_CHATS: &[&str] = &[];
 
 /// Werkzeuge, die Chats nur bekommen, wenn der Nutzer sie für das Modell anhakt (*Einstellungen → Modelle → Server & Modelle*, Liste der
-/// Werkzeuge; `LlmModel::enabled_tools`, #393). Alle neu in 3.2.0; die Stelle, an der ein Standard umgestellt wird – ein
+/// Werkzeuge; `LlmModel::enabled_tools`, #393). Alle neu in 3.2.0 (dazu ab 3.5.0 `get_diagnostics`/`fix_all`, #397); die Stelle, an der ein Standard umgestellt wird – ein
 /// Werkzeug aus der Liste nehmen = für alle Modelle an (abwählbar wie jedes andere über `disabled_tools`).
 ///
 /// Angehakt gelten für sie dieselben Regeln wie für jedes andere Werkzeug: Stufe und Modus, Schalter (Editor, „Projekte
@@ -112,6 +112,9 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "format_file",
     "editor_diff",
     "list_save_actions",
+    // Editor im Smart-Modus (#397, 3.5.0): Diagnosen, Korrekturen des Sprachservers
+    "get_diagnostics",
+    "fix_all",
     // Projekte anlegen, Papierkorb, Kommentare von Agenten (#386; dazu ihre Schalter in *Einstellungen → Agenten → Zugriff*)
     "create_project",
     "delete_ticket",
@@ -1150,8 +1153,8 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 22, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 4 aus #386 + load_model (#404)");
-        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model"].iter()) {
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 24, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404)");
+        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model"].iter()) {
             assert!(default_off(t), "{t}");
         }
         let mut seen = std::collections::HashSet::new();
@@ -1239,6 +1242,37 @@ mod tests {
             assert_eq!(all_checked(policy(McpLevel::Read, &[], false)).with_editor_switches(docs).check(&call(t, args)), Ok(false), "{t}: liest, ohne Freigabe");
             assert!(crate::chat::plan::is_read_only(t), "{t}: Plan-Modus");
         }
+    }
+
+    /// #397: `get_diagnostics` und `fix_all` angehakt: Diagnosen wie `editor_read` (Stufe Lesen, nur mit offenem Dokument,
+    /// ohne Freigabe, im Plan-Modus erlaubt); `fix_all` nur bei Steuern, mit dem Schalter „Agenten dürfen formatieren“
+    /// (geteilt mit `format_file`) und offenem Dokument, immer mit Freigabe. #414: angehakt immer gelistet; ob ein Aufruf
+    /// laufen kann, sagt `ready` (und `check` lehnt ihn sonst vor der Freigabe ab).
+    #[test]
+    fn checked_diagnostics_and_fix_all_follow_the_editor_rules() {
+        use crate::editor_svc::settings::{DOCS_OPEN, FORMAT};
+        let p = |level, bits| all_checked(policy(level, &[], false)).with_editor_switches(bits);
+        for (level, bits) in [(McpLevel::Read, DOCS_OPEN | FORMAT), (McpLevel::Control, DOCS_OPEN), (McpLevel::Control, FORMAT), (McpLevel::Control, 0)] {
+            let n = names(&p(level, bits));
+            assert!(n.contains(&"get_diagnostics".to_string()) && n.contains(&"fix_all".to_string()), "angehakt: gelistet ({level:?}, {bits})");
+        }
+        let read = p(McpLevel::Read, DOCS_OPEN | FORMAT);
+        assert!(read.ready("get_diagnostics") && !read.ready("fix_all"));
+        let ctl = p(McpLevel::Control, DOCS_OPEN | FORMAT);
+        assert!(ctl.ready("get_diagnostics") && ctl.ready("fix_all"));
+        let no_switch = p(McpLevel::Control, DOCS_OPEN);
+        assert!(no_switch.ready("get_diagnostics") && !no_switch.ready("fix_all"), "fix_all nur mit dem Schalter");
+        let no_docs = p(McpLevel::Control, FORMAT);
+        assert!(!no_docs.ready("get_diagnostics") && !no_docs.ready("fix_all"), "nur mit offenem Dokument");
+        assert!(matches!(no_docs.check(&call("get_diagnostics", json!({}))), Err((ToolStatus::Error, b)) if b.contains("not_available")), "ohne Dokument: not_available");
+        assert!(!names(&policy(McpLevel::Control, &[], false).with_editor_switches(DOCS_OPEN | FORMAT)).contains(&"get_diagnostics".to_string()), "standardmäßig aus");
+        assert_eq!(p(McpLevel::Read, DOCS_OPEN).check(&call("get_diagnostics", json!({"min_severity": "error"}))), Ok(false), "liest, ohne Freigabe");
+        assert!(crate::chat::plan::is_read_only("get_diagnostics") && !crate::chat::plan::is_read_only("fix_all"));
+        let r = p(McpLevel::Control, DOCS_OPEN).check(&call("fix_all", json!({"doc": 1})));
+        assert!(matches!(&r, Err((ToolStatus::Denied, b)) if b.contains("Agents may format")), "{r:?}");
+        assert_eq!(p(McpLevel::Control, DOCS_OPEN | FORMAT).check(&call("fix_all", json!({"doc": 1}))), Ok(true), "mit Freigabe");
+        assert!(matches!(p(McpLevel::Read, DOCS_OPEN | FORMAT).check(&call("fix_all", json!({"doc": 1}))), Err((ToolStatus::Denied, _))), "Stufe Lesen");
+        assert!(matches!(p(McpLevel::Read, DOCS_OPEN).check(&call("get_diagnostics", json!({"limit": "x"}))), Err((ToolStatus::Error, _))), "Schema");
     }
 
     /// #386 mit #393: Projekte anlegen, Papierkorb und Kommentare ändern sind für Chats standardmäßig aus. Angehakt gelten

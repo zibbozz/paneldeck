@@ -1,0 +1,1 @@
+[{"source":"C:\\proj\\a.css","deprecations":[],"invalidOptionWarnings":[],"parseErrors":[],"errored":true,"warnings":[{"line":2,"column":3,"endLine":2,"endColumn":7,"rule":"property-no-unknown","severity":"error","text":"Unexpected unknown property \"colr\" (property-no-unknown)"}]}]

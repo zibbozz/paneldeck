@@ -1,6 +1,7 @@
 """Erzeugt die Release-Texte für GitHub (zweisprachig: Englisch oben, Deutsch darunter).
 
-Englisch: docs/release-notes/<version>.en.md (von Hand geschrieben, Pflicht)   Deutsch: Abschnitt [<version>] aus Changelog.de.md
+Englisch: docs/release-notes/<version>.en.md (von Hand geschrieben, Pflicht)
+Deutsch: Einleitung + Hinweise aus docs/release-notes/<version>.de.md (Pflicht seit 3.4.1), darunter Abschnitt [<version>] aus Changelog.de.md
 (Changelog.md ist der englische Changelog; der englische Release-Text bleibt der eigene, ausführlichere Text oben.)
 Titel: tools/titles.txt (englisch).   Ausgabe: dist/gh-title-<v>.txt, dist/gh-notes-<v>.md, dist/release-notes-<v>.md
 """
@@ -30,9 +31,17 @@ en_path = f"docs/release-notes/{v}.en.md"
 if not os.path.exists(en_path):
     sys.exit(f"{en_path} fehlt (englischer Release-Text, Pflicht seit 1.0.0)")
 en = rd(en_path).strip()
+# Deutsche Einleitung samt Hinweisen (Pflicht seit 3.4.1, Vorgabe des Nutzers: Release-Texte immer englisch UND deutsch);
+# darunter folgt der deutsche Changelog-Abschnitt.
+de_intro_path = f"docs/release-notes/{v}.de.md"
+if not os.path.exists(de_intro_path):
+    sys.exit(f"{de_intro_path} fehlt (deutsche Einleitung des Release-Texts, Pflicht seit 3.4.1)")
+de_intro = rd(de_intro_path).strip()
+if "### " in de_intro:
+    sys.exit(f"{de_intro_path}: nur Einleitung und Hinweise – der deutsche Changelog-Abschnitt wird aus Changelog.de.md angehängt")
 title = titles.get(v, "Paneldeck " + v)
 sha = subprocess.run(["git", "rev-list", "-n", "1", f"v{v}"], capture_output=True, text=True).stdout.strip()
-body = f"**English** · [Deutsch](#deutsch)\n\n{en}\n\n---\n\n## Deutsch\n\n{de}\n"
+body = f"**English** · [Deutsch](#deutsch)\n\n{en}\n\n---\n\n## Deutsch\n\n{de_intro}\n\n{de}\n"
 wr(f"dist/gh-title-{v}.txt", title)
 wr(f"dist/gh-notes-{v}.md", body)
 wr(f"dist/release-notes-{v}.md", f"# Release v{v}\n\n**Tag:** `v{v}` (Commit `{sha}`)\n\n**Title:** {title}\n\n{body}")

@@ -70,6 +70,33 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_problems", "Ctrl+Shift+M"),
     ("ed_next_problem", "F8"),
     ("ed_prev_problem", "Shift+F8"),
+    // Smart-Modus, Navigation (#397): Gehe zu Definition, Vorschau, Verweise, zurück/vor – je mit leerer zweiter
+    // Belegung (Strg+Klick und die Maus-Seitentasten sind fest).
+    ("ed_goto_definition", "F12"),
+    ("ed_goto_definition_alt", ""),
+    ("ed_peek", "Alt+F12"),
+    ("ed_peek_alt", ""),
+    ("ed_references", "Shift+F12"),
+    ("ed_references_alt", ""),
+    ("ed_back", "Alt+Left"),
+    ("ed_back_alt", ""),
+    ("ed_forward", "Alt+Right"),
+    ("ed_forward_alt", ""),
+    // Hover am Cursor und Signaturhilfe (#397), je mit leerer zweiter Belegung.
+    ("ed_hover", "Ctrl+Q"),
+    ("ed_hover_alt", ""),
+    ("ed_signature", "Ctrl+Shift+Space"),
+    ("ed_signature_alt", ""),
+    // Umbenennen und Quick-Fixes (#397), je mit leerer zweiter Belegung.
+    ("ed_rename", "F2"),
+    ("ed_rename_alt", ""),
+    ("ed_quick_fix", "Ctrl+Period"),
+    ("ed_quick_fix_alt", ""),
+    // Sprungliste der Gliederung mit Suche (#397), mit leerer zweiter Belegung.
+    ("ed_outline", "Ctrl+R"),
+    ("ed_outline_alt", ""),
+    // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
+    ("ed_ai_complete", ""),
 ];
 
 /// Fest eingebautes Kürzel „Einstellungen öffnen“ (#413): Strg+Alt+S, nicht umbelegbar und nicht belegbar.
@@ -224,6 +251,27 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_problems" => ("Editor: Problemliste ein/aus", "Editor: toggle problem list"),
         "ed_next_problem" => ("Editor: nächstes Problem", "Editor: next problem"),
         "ed_prev_problem" => ("Editor: voriges Problem", "Editor: previous problem"),
+        "ed_goto_definition" => ("Editor: Gehe zu Definition (Smart-Modus)", "Editor: go to definition (smart mode)"),
+        "ed_goto_definition_alt" => ("Editor: Gehe zu Definition (zweite Belegung)", "Editor: go to definition (alternative)"),
+        "ed_peek" => ("Editor: Definition als Vorschau (Smart-Modus)", "Editor: peek definition (smart mode)"),
+        "ed_peek_alt" => ("Editor: Definition als Vorschau (zweite Belegung)", "Editor: peek definition (alternative)"),
+        "ed_references" => ("Editor: alle Verweise (Smart-Modus)", "Editor: find all references (smart mode)"),
+        "ed_references_alt" => ("Editor: alle Verweise (zweite Belegung)", "Editor: find all references (alternative)"),
+        "ed_back" => ("Editor: zurück (Navigation)", "Editor: go back (navigation)"),
+        "ed_back_alt" => ("Editor: zurück (zweite Belegung)", "Editor: go back (alternative)"),
+        "ed_forward" => ("Editor: vor (Navigation)", "Editor: go forward (navigation)"),
+        "ed_forward_alt" => ("Editor: vor (zweite Belegung)", "Editor: go forward (alternative)"),
+        "ed_hover" => ("Editor: Information am Cursor (Hover, Smart-Modus)", "Editor: information at the cursor (hover, smart mode)"),
+        "ed_hover_alt" => ("Editor: Information am Cursor (zweite Belegung)", "Editor: information at the cursor (alternative)"),
+        "ed_signature" => ("Editor: Signaturhilfe (Smart-Modus)", "Editor: signature help (smart mode)"),
+        "ed_signature_alt" => ("Editor: Signaturhilfe (zweite Belegung)", "Editor: signature help (alternative)"),
+        "ed_rename" => ("Editor: Symbol umbenennen (Smart-Modus)", "Editor: rename symbol (smart mode)"),
+        "ed_rename_alt" => ("Editor: Symbol umbenennen (zweite Belegung)", "Editor: rename symbol (alternative)"),
+        "ed_quick_fix" => ("Editor: Quick-Fix (Smart-Modus)", "Editor: quick fix (smart mode)"),
+        "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
+        "ed_outline" => ("Editor: Gehe zu Symbol (Gliederung, Smart-Modus)", "Editor: go to symbol (outline, smart mode)"),
+        "ed_outline_alt" => ("Editor: Gehe zu Symbol (zweite Belegung)", "Editor: go to symbol (alternative)"),
+        "ed_ai_complete" => ("Editor: KI-Vorschlag anfragen", "Editor: request AI suggestion"),
         _ => ("?", "?"),
     };
     if de { d } else { e }

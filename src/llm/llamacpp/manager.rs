@@ -20,7 +20,7 @@ use crate::state::Lang;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -167,6 +167,10 @@ pub enum Why {
     User,
     /// Ein Agent (Name für den Hinweis an den Nutzer).
     Agent(String),
+    /// KI-Inline-Vervollständigung von selbst (Tipp-Pause, #397): wie `Preload`, startet außerdem nie ein vom Nutzer
+    /// gestopptes Modell neu und verdrängt nie ein anderes – lädt nur, wenn neben den geladenen Modellen desselben
+    /// Servers Platz ist (Review 3.5.0).
+    Inline,
 }
 
 /// Alles für den Start eines Modells (von der App aus den Einstellungen gebaut).
@@ -322,6 +326,8 @@ pub struct Entry {
     ignore_memory: bool,
     /// Zuletzt per Agent geladen (für den Hinweis).
     pub by_agent: Option<String>,
+    /// Vom Nutzer gestoppt (seit dem letzten Start): [`Why::Inline`] lädt es dann nicht von selbst neu.
+    user_stopped: bool,
 }
 
 impl Entry {
@@ -353,6 +359,7 @@ impl Entry {
             force_cpu: false,
             ignore_memory: false,
             by_agent: None,
+            user_stopped: false,
         }
     }
 
@@ -409,6 +416,9 @@ struct Inner {
 pub struct Manager {
     inner: Mutex<Inner>,
     cv: Condvar,
+    /// Keine neuen Prozesse starten, solange > 0 (die Komponente wird ersetzt, [`Manager::hold_starts`]; ein Zähler, weil sich
+    /// Sperren überlappen können – Update und Knopf „llama.cpp installieren“, G12).
+    hold: AtomicUsize,
     /// Arbeitsordner der Prozesse (Datenordner).
     work_dir: Mutex<Option<PathBuf>>,
     /// Programmsuche (Tests ersetzen sie).
@@ -439,6 +449,7 @@ impl Manager {
         Manager {
             inner: Mutex::new(Inner { next_no: 1, ..Default::default() }),
             cv: Condvar::new(),
+            hold: AtomicUsize::new(0),
             work_dir: Mutex::new(None),
             resolver: Mutex::new(Arc::new(program::resolve_system)),
             free_mem: Mutex::new(Arc::new(system_free)),
@@ -501,11 +512,21 @@ impl Manager {
             }
         };
         let key = spec.key.clone();
+        // KI-Inline von selbst: Belegen die anderen Modelle dieses Servers schon alle Plätze?
+        let full = why == Why::Inline && {
+            let max = spec.max_loaded.clamp(1, opts::MAX_LOADED) as usize;
+            g.entries.iter().enumerate().filter(|(j, x)| *j != i && x.spec.key.server == key.server && x.phase.active()).count() >= max
+        };
         let e = &mut g.entries[i];
         // Läuft schon: nur „benutzt“ merken. Andere Einstellungen gelten erst nach einem Neustart (Hinweis in den
         // Einstellungen; ein laufender Server wird nie still ersetzt).
         if e.phase.active() && e.phase != Phase::Stopping {
             e.last_used = Instant::now();
+            return e.phase.clone();
+        }
+        // KI-Inline von selbst (Review 3.5.0): kein Neustart eines vom Nutzer gestoppten Modells (auch nicht nach dem
+        // Beenden), kein Verdrängen eines anderen.
+        if why == Why::Inline && (e.user_stopped || full) {
             return e.phase.clone();
         }
         // Wird gerade beendet: danach mit diesen Angaben neu starten (der alte Prozess gibt erst Port und Speicher frei).
@@ -518,7 +539,7 @@ impl Manager {
             }
             return Phase::Stopping;
         }
-        if why == Why::Preload && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
+        if matches!(why, Why::Preload | Why::Inline) && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
             return e.phase.clone();
         }
         // Speicher-Warnung bleibt, bis jemand ausdrücklich „trotzdem“ lädt.
@@ -527,6 +548,7 @@ impl Manager {
         }
         e.spec = spec;
         e.ignore_memory = ignore_memory;
+        e.user_stopped = false;
         e.phase = Phase::Queued;
         e.queued_at = Instant::now();
         e.message = None;
@@ -544,6 +566,10 @@ impl Manager {
 
     /// Wartende starten, soweit die Grenze es erlaubt (entlädt dafür unbenutzte Modelle desselben Servers).
     fn pump(&'static self) {
+        // Die Komponente wird gerade ersetzt (#404): Wartende bleiben in der Warteschlange, bis `hold_starts(false)`.
+        if self.hold.load(Ordering::SeqCst) > 0 {
+            return;
+        }
         let mut g = self.lock();
         let mut order: Vec<usize> = (0..g.entries.len()).filter(|&i| g.entries[i].phase == Phase::Queued).collect();
         order.sort_by_key(|&i| g.entries[i].queued_at);
@@ -606,6 +632,9 @@ impl Manager {
         let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else { return false };
         // Ausdrücklich gestoppt: auch ein anstehender Neustart entfällt.
         e.restart_spec = None;
+        if why == StopReason::User {
+            e.user_stopped = true;
+        }
         if e.phase == Phase::Stopping {
             e.stop_reason = Some(why);
         }
@@ -696,6 +725,43 @@ impl Manager {
         self.cv.notify_all();
     }
 
+    /// Starts zurückhalten (`true`, eine Sperre mehr) bzw. eine Sperre aufheben (`false`), während die Komponente `llamacpp\`
+    /// ersetzt wird (#404). Angefragte Modelle warten in der Warteschlange und starten erst, wenn die letzte Sperre endet (G12).
+    /// Aufrufe kommen paarweise (`llama::Hold`).
+    pub fn hold_starts(&'static self, on: bool) {
+        let left = if on {
+            self.hold.fetch_add(1, Ordering::SeqCst) + 1
+        } else {
+            // nie unter 0 (ein überzähliges Aufheben gibt nur frei)
+            let mut cur = self.hold.load(Ordering::SeqCst);
+            loop {
+                match self.hold.compare_exchange(cur, cur.saturating_sub(1), Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break cur.saturating_sub(1),
+                    Err(now) => cur = now,
+                }
+            }
+        };
+        if left == 0 {
+            self.pump();
+            self.cv.notify_all();
+        }
+    }
+
+    /// Server beenden, die (womöglich) ein Programm der mitgelieferten Komponente nutzen – auch solche, deren Programm noch
+    /// gesucht wird. Server aus einem CUDA-Ordner, einem eigenen Pfad oder dem PATH laufen weiter. Liefert die Zahl.
+    pub fn stop_bundled(&self) -> usize {
+        let mut g = self.lock();
+        let mut n = 0;
+        for e in g.entries.iter_mut().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) && matches!(e.origin, None | Some(Origin::Bundled))) {
+            e.restart_spec = None;
+            Self::stop_locked(e, StopReason::Settings);
+            n += 1;
+        }
+        drop(g);
+        self.cv.notify_all();
+        n
+    }
+
     /// Warten, bis alle Prozesse beendet sind (höchstens `max`).
     pub fn wait_all_stopped(&self, max: Duration) {
         let end = Instant::now() + max;
@@ -784,22 +850,32 @@ impl Manager {
             if cancel.load(Ordering::SeqCst) {
                 return Err(WaitError::Cancelled);
             }
-            let Some(e) = g.entries.iter().find(|e| &e.spec.key == key) else { return Err(WaitError::Failed(lang.t("Das Modell ist nicht mehr eingerichtet.", "The model is no longer set up.").into())) };
-            match &e.phase {
-                Phase::Ready => return Ok(Ready { port: e.port.unwrap_or(0), api_key: e.spec.api_key.clone(), n_ctx: e.n_ctx }),
-                Phase::Failed => return Err(WaitError::Failed(failure_text(e, lang))),
-                Phase::Crashed => return Err(WaitError::Failed(failure_text(e, lang))),
-                Phase::MemoryWarning(m) => return Err(WaitError::Memory(m.clone())),
-                Phase::Stopped(r) => {
-                    return Err(WaitError::Failed(match lang {
-                        Lang::De => format!("Der llama.cpp-Server wurde beendet ({}).", r.label(lang)),
-                        Lang::En => format!("The llama.cpp server was ended ({}).", r.label(lang)),
-                    }))
-                }
-                _ => {}
+            if let Some(r) = Self::outcome(&g, key, lang) {
+                return r;
             }
             g = self.cv.wait_timeout(g, Duration::from_millis(200)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         }
+    }
+
+    /// Wie [`Manager::wait_ready`], ohne zu warten (UI-Thread, KI-Inline-Vervollständigung #397): `None`, solange der
+    /// Server noch unterwegs ist (wartet, startet, lädt, wird für einen Neustart beendet).
+    pub fn try_ready(&self, key: &Key, lang: Lang) -> Option<Result<Ready, WaitError>> {
+        Self::outcome(&self.lock(), key, lang)
+    }
+
+    /// Ergebnis für einen Wartenden (`None` = noch unterwegs).
+    fn outcome(g: &Inner, key: &Key, lang: Lang) -> Option<Result<Ready, WaitError>> {
+        let Some(e) = g.entries.iter().find(|e| &e.spec.key == key) else { return Some(Err(WaitError::Failed(lang.t("Das Modell ist nicht mehr eingerichtet.", "The model is no longer set up.").into()))) };
+        Some(match &e.phase {
+            Phase::Ready => Ok(Ready { port: e.port.unwrap_or(0), api_key: e.spec.api_key.clone(), n_ctx: e.n_ctx }),
+            Phase::Failed | Phase::Crashed => Err(WaitError::Failed(failure_text(e, lang))),
+            Phase::MemoryWarning(m) => Err(WaitError::Memory(m.clone())),
+            Phase::Stopped(r) => Err(WaitError::Failed(match lang {
+                Lang::De => format!("Der llama.cpp-Server wurde beendet ({}).", r.label(lang)),
+                Lang::En => format!("The llama.cpp server was ended ({}).", r.label(lang)),
+            })),
+            Phase::Queued | Phase::Starting | Phase::Loading | Phase::Stopping => return None,
+        })
     }
 
     /// Momentaufnahme aller Server (Reiter „Prozesse“, MCP).
@@ -1390,6 +1466,32 @@ pub fn banner(st: &Status, lang: Lang, log: &[String]) -> Option<(String, bool)>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// G12: Zwei Sperren überlappen (Update-Setup und Knopf „llama.cpp installieren“): endet die erste, bleibt ein wartendes
+    /// Modell in der Warteschlange; erst nach der letzten startet es.
+    #[test]
+    fn overlapping_holds_keep_starts_back_until_the_last_ends() {
+        let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
+        let spec = LaunchSpec { key: Key::new("srv-hold", "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
+        m.hold_starts(true);
+        m.hold_starts(true);
+        let mut e = Entry::new(1, spec.clone());
+        e.phase = Phase::Queued;
+        m.lock().entries.push(e);
+        m.pump();
+        assert_eq!(m.phase(&spec.key), Some(Phase::Queued));
+        m.hold_starts(false);
+        assert_eq!(m.phase(&spec.key), Some(Phase::Queued), "eine Sperre besteht noch");
+        m.hold_starts(false);
+        assert_ne!(m.phase(&spec.key), Some(Phase::Queued), "letzte Sperre weg: Start versucht");
+        // überzähliges Aufheben bleibt bei 0 (keine Sperre „auf Vorrat“)
+        m.hold_starts(false);
+        assert_eq!(m.hold.load(Ordering::SeqCst), 0);
+        m.hold_starts(true);
+        assert_eq!(m.hold.load(Ordering::SeqCst), 1);
+        m.hold_starts(false);
+    }
 
     #[test]
     fn log_ring_ports_and_chunked_bodies() {

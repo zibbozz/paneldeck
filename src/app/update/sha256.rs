@@ -111,7 +111,6 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
 }
 
 /// Kleinbuchstaben-Hex wie bei `sha256sum`.
-#[cfg(test)]
 pub fn hex(d: &[u8; 32]) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }

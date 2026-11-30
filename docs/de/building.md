@@ -21,20 +21,24 @@ Möglich, wird aber nicht regelmäßig getestet:
     cargo build --release --target x86_64-pc-windows-gnu
 
 ## Release-Dateien
-Releases entstehen auf einem Branch `release/x.y` mit `tools/release.sh <version>` (Ablauf siehe `CLAUDE.md`, Branching- und Release-Strategie) – unter Windows aus Git Bash; braucht Python 3 und für den Installer NSIS (`makensis`). Es führt die Tests aus, baut Programm und Installer, prüft beide mit Microsoft Defender (`tools/defender-scan.ps1`), führt die Ende-zu-Ende-Tests aus und packt drei Release-Dateien:
+Releases entstehen auf einem Branch `release/x.y` mit `tools/release.sh <version>` (Ablauf siehe `CLAUDE.md`, Branching- und Release-Strategie) – unter Windows aus Git Bash; braucht Python 3 und für die Installer NSIS (`makensis`). Es führt die Tests aus, baut `paneldeck.exe` und `paneldeck-ls.exe`, llama.cpp (`tools/llamacpp.py`) und das Sprachpaket (`tools/langpack.py`), die Installer und ZIPs, prüft alles mit Microsoft Defender (`tools/defender-scan.ps1`, Kopien außerhalb der Defender-Ausnahme), prüft die Größen, führt die Ende-zu-Ende-Tests aus und setzt erst dann das Tag. Ab 3.5.0 gibt es vier Windows-Release-Dateien und die Prüfsummen:
 
 | Datei | Inhalt |
 |---|---|
-| `Paneldeck-Setup-<Version>.exe` | Installer (pro Benutzer, ohne Administratorrechte) |
-| `paneldeck-<Version>-windows-x64.zip` | portables ZIP: Ordner `paneldeck-<Version>/` mit `paneldeck.exe`, `conpty.dll`, `OpenConsole.exe`, Lizenzen, README und Changelog |
-| `SHA256SUMS.txt` | SHA-256-Prüfsummen beider Dateien (für das [Selbst-Update](updates.md)) |
+| `Paneldeck-Setup-<Version>.exe` | Installer „Lite“ (pro Benutzer, ohne Administratorrechte; das Selbst-Update startet ihn): Paneldeck mit `paneldeck-ls.exe`, Komponente llama.cpp (standardmäßig nicht angehakt) |
+| `Paneldeck-Setup-<Version>-full.exe` | Full-Installer: zusätzlich das Sprachpaket; llama.cpp und Sprachpaket standardmäßig angehakt |
+| `paneldeck-<Version>-windows-x64.zip` | portables ZIP: Ordner `paneldeck-<Version>/` mit `paneldeck.exe`, `paneldeck-ls.exe`, `conpty.dll`, `OpenConsole.exe`, `llamacpp/`, Lizenzen, README und Changelog |
+| `paneldeck-<Version>-windows-x64-full.zip` | dasselbe plus `paneldeck-<Version>/langpack/` (auch die Quelle des Selbst-Updates des Sprachpakets) |
+| `SHA256SUMS.txt` | SHA-256-Prüfsummen der vier Dateien (Format von `sha256sum`) und die Kommentarzeilen `# paneldeck-langpack-content-sha256 <hex>` und `# paneldeck-llamacpp-content-sha256 <hex>` mit den Inhalts-Prüfsummen des Sprachpakets und von llama.cpp (für das [Selbst-Update](updates.md); `sha256sum -c` überspringt sie) |
 
-Mit `--publish` wird zusätzlich das Tag gepusht und das GitHub-Release angelegt (GitHub CLI `gh`, angemeldet), mit `--no-git` nur gebaut und gepackt.
+- **Sprachpaket:** Jedes Werkzeug ist in `tools/langpack.json` gepinnt (Version, URL, SHA-256, nur offizielle Upstream-Quellen); die npm-Werkzeuge haben dazu ein eingechecktes Lockfile `tools/langpack-locks/<werkzeug>/package-lock.json` (jede Abhängigkeit von `registry.npmjs.org` mit Integrity), installiert per `npm ci --ignore-scripts` ohne Benutzer-/globale `.npmrc`. Neue Versionen: `langpack.py pin`, `langpack.py lock <werkzeug>` (npm), `fetch`, von Hand prüfen. Das Paket hängt nicht von der Programmversion ab (eigene Paketkennung in `pack.json`): Ein unverändertes `langpack.json` ergibt dieselbe Inhalts-Prüfsumme, das Selbst-Update lädt es dann nicht erneut. `langpack.py selftest` prüft das ohne Netz.
+- **Größen:** Installer und ZIP über 64 MiB ergeben eine deutliche Warnung (Paneldeck bis 3.4.0 kann sich dann nicht selbst auf diese Version aktualisieren; für 3.5.0 hingenommen), eine Datei über 2 GiB (Grenze von GitHub je Release-Datei) bricht den Lauf vor dem Tag ab.
+- Mit `--publish` wird zusätzlich das Tag gepusht und das GitHub-Release angelegt (GitHub CLI `gh`, angemeldet); `--no-langpack`/`--no-llamacpp` lehnt es dann ab. Mit `--no-git` wird nur gebaut und gepackt.
 
 ## Tests
 - `cargo test --release` – Unit-Tests und Oberflächen-Tests ohne Fenster.
 - `tools/smoke-mcp.ps1` – Ende-zu-Ende-Test der Agenten-Schnittstelle gegen eine Kopie der gebauten `paneldeck.exe` mit eigenem temporärem Datenordner.
 - `tools/update-test.ps1` – installiert eine ältere Version in einen Temp-Ordner mit Schein-Benutzerprofil und aktualisiert sie mit dem neuen Installer.
-- `tools/update-feed.sh <version> <ordner>` – legt ein lokales Schein-Release an (mit `latest.json`, ZIP, Installer und `SHA256SUMS.txt`), um das Selbst-Update mit einem Build mit dem Cargo-Feature `update-test-feed` zu testen (gestartet mit `PANELDECK_UPDATE_TEST_FEED=<ordner>`; siehe [Updates](updates.md#selbst-update-testen-entwicklung)); veröffentlicht wird nichts.
+- `tools/update-feed.sh <version> <ordner>` – legt ein lokales Schein-Release an (mit `latest.json`, ZIP, Installer und `SHA256SUMS.txt`), um das Selbst-Update mit einem Build mit dem Cargo-Feature `update-test-feed` zu testen (gestartet mit `PANELDECK_UPDATE_TEST_FEED=<ordner>`; den Konsolen-Host bekommt der Installer aus `CONPTY_DIR` bzw. `dist/conpty`; siehe [Updates](updates.md#selbst-update-testen-entwicklung)); veröffentlicht wird nichts.
 
 Der manuelle Testplan ist `TESTPLAN.md` (Deutsch).

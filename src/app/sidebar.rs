@@ -305,6 +305,7 @@ impl App {
         let mut job = egui::text::LayoutJob::simple_singleline(state::folder_leaf(&f.path).to_string(), FontId::proportional(13.0), if resp.hovered() { strong_c } else { text_c });
         job.wrap = egui::text::TextWrapping { max_width: (right - rect.min.x - 48.0).max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
         let g = p.layout_job(job);
+        let name_cut = g.elided;
         p.galley(Pos2::new(rect.min.x + 42.0, cy - g.size().y / 2.0), g, text_c);
         if let Some(b) = trash {
             // Leer = keine Sitzungen in irgendeinem Fenster und keine Unterordner: nur dann ohne Rückfrage (#276).
@@ -329,7 +330,8 @@ impl App {
             actions.push(Action::FolderToggle(f.path.clone()));
         }
         let path = f.path.clone();
-        let resp = resp.on_hover_text(format!("{}\n{}", f.path, if f.cwd.is_empty() { String::new() } else { format!("{}: {}", lang.t("Arbeitsordner", "Working folder"), f.cwd) }).trim().to_string());
+        let folder_tip = format!("{}\n{}", f.path, if f.cwd.is_empty() { String::new() } else { format!("{}: {}", lang.t("Arbeitsordner", "Working folder"), f.cwd) });
+        let resp = resp.full_tip(name_cut, state::folder_leaf(&f.path), &folder_tip); // gekürzter Name: voll oben (#423)
         resp.context_menu(|ui| {
             if ui.button(lang.t("Neue Sitzung hier …", "New session here …")).clicked() {
                 actions.push(Action::FolderNewSession(path.clone(), false));
@@ -637,6 +639,8 @@ impl App {
         }
         let text_clip = Rect::from_min_max(Pos2::new(text_x, rect.min.y), Pos2::new(mark_x.max(text_x + 20.0), rect.max.y));
 
+        // Abgeschnittener Name bzw. Statuszeile: voller Text im Tooltip (#423)
+        let mut clipped_full: Vec<String> = Vec::new();
         if let Some((_, buf)) = self.rename.as_mut().filter(|(rid, _)| *rid == id) {
             let edit_rect = Rect::from_min_max(Pos2::new(text_x - 4.0, rect.min.y + 5.0), Pos2::new(right_x, rect.min.y + 29.0));
             let te = ui.put(edit_rect, egui::TextEdit::singleline(buf));
@@ -672,6 +676,9 @@ impl App {
                 style::paint_icon(&p, SIcon::Chat, Pos2::new(nx + 6.0, name_y), weak_c);
                 nx += 18.0;
             }
+            if afford::is_clipped(nx + g.size().x, text_clip.right()) {
+                clipped_full.push(g.text().to_string());
+            }
             p.with_clip_rect(text_clip).galley(Pos2::new(nx, name_y - g.size().y / 2.0), g, name_col);
             let mut sx = text_x;
             for (i, (txt, col)) in segs.iter().enumerate() {
@@ -685,17 +692,17 @@ impl App {
                 p.with_clip_rect(text_clip).galley(Pos2::new(sx, sub_y - g.size().y / 2.0), g, *col);
                 sx += w + 5.0;
             }
+            if afford::is_clipped(sx - 5.0, text_clip.right()) {
+                clipped_full.push(segs.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" · "));
+            }
             if let Some(a) = closing::session_row_click(&resp, id) {
                 actions.push(a);
             }
         }
 
         // Den Hinweis auf den Mittelklick nur an einen vorhandenen Tooltip hängen (Zeilen ohne Tooltip bleiben ohne).
-        let resp = if status_tip.is_empty() {
-            resp
-        } else {
-            resp.on_hover_text(format!("{status_tip}\n{}", lang.t("Mittelklick schließt die Sitzung.", "Middle-click closes the session.")))
-        };
+        let existing_tip = if status_tip.is_empty() { String::new() } else { format!("{status_tip}\n{}", lang.t("Mittelklick schließt die Sitzung.", "Middle-click closes the session.")) };
+        let resp = resp.full_tip(!clipped_full.is_empty(), &clipped_full.join("\n"), &existing_tip);
         // Nur Ordner des Projekts dieser Sitzung (und Gruppen dieses Fensters) – ein Ordner eines anderen Projekts würde
         // still im Projekt der Sitzung angelegt (#258).
         let own_project = self.entries.get(&id).map(|e| e.meta.project).unwrap_or(self.active_project);

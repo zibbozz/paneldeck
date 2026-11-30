@@ -108,6 +108,8 @@ pub(super) enum Prep {
     Editor,
     /// Ordnerbaum des Editors einblenden.
     EditorTree,
+    /// Linken Bereich des Editors mit dem Reiter „Gliederung“ zeigen (#397).
+    EditorOutline,
     /// Beispieldatei der Tour im Editor öffnen und zeigen (eine eigene Datei im Temp-Ordner, nie eine des Nutzers).
     EditorFile,
     /// Suchleiste des Editors offen (mit Ersetzen) bzw. geschlossen.
@@ -116,6 +118,9 @@ pub(super) enum Prep {
     EditorSearch(bool),
     /// Reiter „Zeit“ mit diesem Unterreiter zeigen (#164).
     Time(super::super::time_ui::Sub),
+    /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
+    /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
+    NewDialog,
 }
 
 /// Voraussetzung eines Schritts.
@@ -643,6 +648,71 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.smart_nav",
+        since: "3.5.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: springen und nachsehen", "Smart mode: jump and look up"),
+        body: tx(
+            "Im Smart-Modus springt {key:ed_goto_definition} oder Strg+Klick zur Definition (die Datei öffnet sich bei Bedarf), {key:ed_peek} zeigt sie als Vorschau im Text, {key:ed_references} listet alle Verweise unten. {key:ed_back} / {key:ed_forward} und die Maus-Seitentasten gehen zurück und vor. Ruht die Maus auf einem Namen, zeigt ein Popup Diagnose und Dokumentation ({key:ed_hover} am Cursor); nach „(“ erscheint die Signaturhilfe ({key:ed_signature}).",
+            "In smart mode {key:ed_goto_definition} or Ctrl+click jumps to the definition (opening its file if needed), {key:ed_peek} shows it as a preview inside the text, {key:ed_references} lists all references at the bottom. {key:ed_back} / {key:ed_forward} and the mouse side buttons go back and forward. When the mouse rests on a name, a popup shows the diagnostic and documentation ({key:ed_hover} at the cursor); after “(” signature help appears ({key:ed_signature}).",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_edit",
+        since: "3.5.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: umbenennen, Quick-Fixes, formatieren", "Smart mode: rename, quick fixes, format"),
+        body: tx(
+            "{key:ed_rename} benennt das Symbol am Cursor um: Betrifft es nur diese Datei, ist es sofort ein Rückgängig-Schritt, sonst zeigt eine Vorschau jede Datei als Diff mit Häkchen (geschlossene Dateien werden geöffnet, aber nicht gespeichert). Steht auf der Cursorzeile eine Diagnose mit Quick-Fix, erscheint links eine Glühbirne – Klick oder {key:ed_quick_fix} öffnet die Aktionen, auch im Kontextmenü. {key:ed_format} formatiert im Smart-Modus über den Sprachserver (mit Vorschau); JSON und XML bleiben beim eingebauten Formatierer.",
+            "{key:ed_rename} renames the symbol at the cursor: if only this file is affected it is one undo step right away, otherwise a preview shows every file as a diff with a checkbox (closed files are opened but not saved). When the cursor line has a diagnostic with a quick fix, a light bulb appears on the left – a click or {key:ed_quick_fix} opens the actions, also in the context menu. {key:ed_format} formats through the language server in smart mode (with a preview); JSON and XML stay with the built-in formatter.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.outline",
+        since: "3.5.0",
+        spot: Some(Spot::EditorOutline),
+        title: tx("Smart-Modus: Gliederung", "Smart mode: outline"),
+        body: tx(
+            "Links schaltet der Umschalter zwischen „Dateien“ und „Gliederung“. Die Gliederung zeigt die Symbole der Datei vom Sprachserver (Klassen, Funktionen …), folgt dem Cursor, lässt sich über das Filterfeld eingrenzen, und ein Klick springt hin ({key:ed_back} kommt zurück). {key:ed_outline} öffnet dieselbe Liste als Sprungliste mit Suche: tippen, mit den Pfeilen wählen, Enter springt, Esc schließt. Ohne Smart-Modus steht dort, warum es keine Gliederung gibt.",
+            "On the left, the switch toggles between “Files” and “Outline”. The outline shows the symbols of the file from the language server (classes, functions …), follows the cursor, can be narrowed with the filter field, and a click jumps there ({key:ed_back} comes back). {key:ed_outline} opens the same list as a jump list with search: type, choose with the arrows, Enter jumps, Esc closes. Without smart mode it says why there is no outline.",
+        ),
+        prep: &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::EditorSearch(false), Prep::Editor, Prep::EditorFile, Prep::EditorFind(false), Prep::EditorOutline],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_project",
+        since: "3.5.0",
+        spot: Some(Spot::EditorProjectServers),
+        title: tx("Smart-Modus: Server des Projekts", "Smart mode: project servers"),
+        body: tx(
+            "Bringt ein vertrauenswürdiger Ordner eigene Sprachserver mit (node_modules/.bin, .venv, vendor/bin), fragt eine Leiste über dem Text einmal je Ordner „Projektversion verwenden?“ – mit Pfad und Version. Vorher wird nichts aus dem Projekt gestartet; bis dahin läuft der Server aus Sprachpaket bzw. PATH. Hier stehen die Antworten neben den vertrauenswürdigen Ordnern; „Entziehen“ beendet die Server des Projekts sofort.",
+            "When a trusted folder brings its own language servers (node_modules/.bin, .venv, vendor/bin), a bar above the text asks once per folder “Use the project version?” – with path and version. Nothing from the project is started before that; until then the server from the language pack or PATH runs. Here the answers are listed next to the trusted folders; “Revoke” stops the project servers at once.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.ai",
+        since: "3.5.0",
+        spot: Some(Spot::EditorStatus),
+        title: tx("KI-Vervollständigung", "AI completion"),
+        body: tx(
+            "Standardmäßig aus: Einstellungen → Editor → KI-Vervollständigung wählt einen deiner LLM-Server und ein Modell (FIM-fähige sind markiert, „Testen“ prüft es). Dann schlägt der Editor nach einer kurzen Tipp-Pause grauen Text hinter dem Cursor vor – in jedem Modus. Tab übernimmt alles, Strg+→ Wort für Wort, Esc verwirft; von Hand fragt das Kürzel „Editor: KI-Vorschlag anfragen“ (jetzt: {key:ed_ai_complete}). Gesendet wird nur ein Ausschnitt der aktuellen Datei an diesen Server; .env, Schlüssel und von .gitignore Ausgeschlossenes nie. Der Chip „KI“ in der Statusleiste zeigt Modell, Antwortzeit und Anfragen heute.",
+            "Off by default: Settings → Editor → AI completion picks one of your LLM servers and a model (FIM-capable ones are marked, “Test” checks it). The editor then suggests grey text after the cursor after a short typing pause – in every mode. Tab accepts everything, Ctrl+→ word by word, Esc discards; the shortcut “Editor: request AI suggestion” (now: {key:ed_ai_complete}) asks manually. Only an excerpt of the current file is sent to that server; never .env, keys or what .gitignore excludes. The “AI” chip in the status bar shows the model, response time and requests today.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.selection_menu",
         since: "3.3.0",
         spot: Some(Spot::EditorMenuBar),
@@ -812,6 +882,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.langpack",
+        since: "3.5.0",
+        spot: Some(Spot::EditorLangpack),
+        title: tx("Sprachpaket und Werkzeuge", "Language pack and tools"),
+        body: tx(
+            "Das Sprachpaket (Voll-Installer oder ZIP mit Sprachpaket) bringt Sprachserver, Formatierer und Linter mit – auch Paneldecks eigenen Server für Batch, INI, Makefile, Inno Setup, VB, AutoIt und Pascal. Hier stehen Version und Herkunft jedes Werkzeugs, ein eigener Pfad je Werkzeug, eigene Werkzeuge und der Regel-Browser je Projekt. Formatierer und Linter sind standardmäßig aus.",
+            "The language pack (full installer or ZIP with the language pack) brings language servers, formatters and linters – including Paneldeck's own server for Batch, INI, Makefile, Inno Setup, VB, AutoIt and Pascal. Here you see the version and origin of every tool, an own path per tool, own tools and the rule browser per project. Formatters and linters are off by default.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorPack)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.agents",
         since: "3.0.0",
         spot: Some(Spot::EditorAgentSwitches),
@@ -819,6 +902,19 @@ const EDITOR: &[Step] = &[
         body: tx(
             "Agenten dürfen offene Dateien ab der Stufe „Nur lesen“ lesen. Öffnen, Bearbeiten und Speichern brauchen die Stufe „Steuern“ und je einen eigenen Schalter hier – alle standardmäßig aus. Änderungen eines Agenten bleiben ungespeichert und lassen sich rückgängig machen; die Tastatur nimmt ein Agent dir nie.",
             "Agents may read open files from level “Read only”. Opening, editing and saving need level “Control” plus their own switch here – all off by default. Changes by an agent stay unsaved and can be undone; an agent never takes your keyboard focus.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::AgentsEditor)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.agents_smart",
+        since: "3.5.0",
+        spot: Some(Spot::EditorAgentSwitches),
+        title: tx("Agenten und der Smart-Modus", "Agents and smart mode"),
+        body: tx(
+            "Im Smart-Modus lesen Agenten ab der Stufe „Nur lesen“ die Diagnosen des Sprachservers. Mit „Agenten dürfen formatieren“ formatieren sie auch über den Server und wenden seine Korrekturen an – nur im offenen Dokument, nie mit Befehlen des Servers, ungespeichert und als ein Rückgängig-Schritt.",
+            "In smart mode agents read the language server's diagnostics from level “Read only”. With “Agents may format” they also format through the server and apply its fixes – only in the open document, never with server commands, unsaved and as one undo step.",
         ),
         prep: &[Prep::Editor, Prep::Settings(Page::AgentsEditor)],
         done: None,
@@ -1349,6 +1445,20 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Eigener Startbefehl je Sitzung (#422, 3.4.1).
+        id: "data.startup",
+        since: "3.4.1",
+        spot: Some(Spot::NewSessionStartup),
+        title: tx("Startbefehl je Sitzung", "Start command per session"),
+        body: tx(
+            "Ein Terminal kann einen eigenen Startbefehl haben: Jede Zeile hier wird bei jedem Start der Sitzung in die Shell getippt und mit Enter abgeschickt – auch nach einem Neustart von Paneldeck und bei „Neu laden“, nach dem Startbefehl des Profils. Ändern lässt er sich später in den Einstellungen der Sitzung; für Claude-Sitzungen gibt es ihn nicht. Trag z. B. „echo Hallo“ ein und klick „Erstellen“, um weiterzumachen.",
+            "A terminal can have its own start command: each line here is typed into the shell and sent with Enter on every start of the session – also after Paneldeck restarts and on “Reload”, after the profile's start command. You can change it later in the session settings; Claude sessions don't have one. Enter e.g. “echo hello” and click “Create” to continue.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialog],
+        done: Some(sessions_grew),
+        need: None,
+    },
+    Step {
         id: "data.folder",
         since: "2.1.0",
         spot: Some(Spot::AboutInfo),
@@ -1395,6 +1505,19 @@ const DATA: &[Step] = &[
         body: tx(
             "Paneldeck fragt GitHub nur nach Updates, wenn du es willst oder die automatische Prüfung einschaltest. Installierte und portable Fassung aktualisieren sich selbst; Downloads werden gegen SHA256SUMS geprüft.",
             "Paneldeck only asks GitHub for updates when you want it to or switch on the automatic check. Installed and portable copies update themselves; downloads are checked against SHA256SUMS.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AboutUpdates)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "data.updates_pack",
+        since: "3.5.0",
+        spot: Some(Spot::AboutUpdates),
+        title: tx("Updates mit Sprachpaket", "Updates with the language pack"),
+        body: tx(
+            "Liegt neben Paneldeck ein Sprachpaket, lädt das Update es nur mit, wenn es sich geändert hat (SHA-256 aus SHA256SUMS), und ersetzt es nach dem Programm. Scheitert das, bleibt das bisherige Paket – das Programm-Update läuft trotzdem durch, und eine Meldung sagt warum.",
+            "If a language pack sits next to Paneldeck, the update downloads it too only when it changed (SHA-256 from SHA256SUMS) and replaces it after the program. If that fails, the current pack stays – the program update still goes through, and a message says why.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::AboutUpdates)],
         done: None,
@@ -1506,13 +1629,13 @@ pub(super) static TOURS: &[Tour] = &[
     Tour { id: "claude", title: tx("Claude Code im Detail", "Claude Code in detail"), summary: tx("Claude-Modus, Status, Kosten und Budget, Verlauf, Prompts, Warteschlange", "Claude mode, status, costs and budget, history, prompts, queue"), steps: CLAUDE },
     Tour { id: "chat", title: tx("Chats mit lokalen Modellen", "Chats with local models"), summary: tx("Ollama einrichten, Modelle verbinden, Stufen und Freigaben", "Set up Ollama, connect models, levels and approvals"), steps: CHAT },
     Tour { id: "mcp", title: tx("Agenten-Schnittstelle (MCP)", "Agent interface (MCP)"), summary: tx("Stufen, in Claude Code eintragen, Systemprompt", "Levels, register with Claude Code, system prompt"), steps: MCP },
-    Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, --profile, --data-dir, Sicherungen, Updates", "Profiles, --profile, --data-dir, backups, updates"), steps: DATA },
+    Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, Startbefehl je Sitzung, --profile, --data-dir, Sicherungen, Updates", "Profiles, start command per session, --profile, --data-dir, backups, updates"), steps: DATA },
     Tour { id: "tools", title: tx("Weitere Werkzeuge", "More tools"), summary: tx("Dateibaum, Änderungen, Vorlagen, Prozesse, Themes", "File tree, changes, templates, processes, themes"), steps: TOOLS },
 ];
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.3.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.5.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

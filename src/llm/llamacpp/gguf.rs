@@ -99,6 +99,10 @@ pub struct GgufInfo {
     /// Bild-Projektor (`general.architecture = clip`) mit Bild- bzw. Ton-Teil.
     pub clip_vision: Option<bool>,
     pub clip_audio: Option<bool>,
+    /// Die Datei nennt alle drei FIM-Tokens (Präfix, Suffix, Mitte – `tokenizer.ggml.fim_pre/suf/mid_token_id` bzw. die
+    /// älteren `prefix/suffix/middle_token_id`) für die KI-Inline-Vervollständigung (#397). `false` heißt nicht „kein
+    /// FIM“: llama.cpp erkennt FIM-Tokens auch am Text des Vokabulars.
+    pub fim_tokens: bool,
 }
 
 impl GgufInfo {
@@ -381,6 +385,8 @@ pub fn read<R: Read + Seek>(r: R, lim: Limits) -> Result<GgufInfo, GgufError> {
     let mut info = GgufInfo { version, tensor_count, kv_count, ..Default::default() };
     // Schlüssel mit Architektur-Vorsatz (`llama.context_length`); die Architektur kann später kommen.
     let mut arch_keys: Vec<(String, Val)> = Vec::new();
+    // FIM-Tokens: Bit 0 = Präfix, 1 = Suffix, 2 = Mitte.
+    let mut fim = 0u8;
     const ARCH_SUFFIXES: [&str; 7] = [".context_length", ".block_count", ".embedding_length", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length"];
     for _ in 0..kv_count {
         let key = rd.string()?.ok_or(GgufError::TooLarge("key"))?;
@@ -412,10 +418,14 @@ pub fn read<R: Read + Seek>(r: R, lim: Limits) -> Result<GgufInfo, GgufError> {
                     info.template_tools = true;
                 }
             }
+            "tokenizer.ggml.fim_pre_token_id" | "tokenizer.ggml.prefix_token_id" if v.as_u64().is_some() => fim |= 1,
+            "tokenizer.ggml.fim_suf_token_id" | "tokenizer.ggml.suffix_token_id" if v.as_u64().is_some() => fim |= 2,
+            "tokenizer.ggml.fim_mid_token_id" | "tokenizer.ggml.middle_token_id" if v.as_u64().is_some() => fim |= 4,
             k if ARCH_SUFFIXES.iter().any(|s| k.ends_with(s)) => arch_keys.push((key, v)),
             _ => {}
         }
     }
+    info.fim_tokens = fim == 7;
     let get = |suffix: &str| arch_keys.iter().find(|(k, _)| *k == format!("{}{suffix}", info.arch)).and_then(|(_, v)| v.as_u64());
     info.context_length = get(".context_length");
     info.block_count = get(".block_count");
@@ -558,6 +568,17 @@ pub(crate) mod tests {
         assert!((i.sampling.temp.unwrap() - 0.6).abs() < 1e-6);
         assert_eq!(i.sampling.top_k, Some(20));
         assert_eq!(i.sampling.top_p, None);
+    }
+
+    #[test]
+    fn fim_tokens_need_all_three_ids() {
+        assert!(!read(Cursor::new(llama_header()), Limits::default()).unwrap().fim_tokens, "Chat-Modell ohne FIM-Tokens");
+        let h = Builder::default().str("general.architecture", "qwen2").u32("tokenizer.ggml.fim_pre_token_id", 1).u32("tokenizer.ggml.fim_suf_token_id", 2).u32("tokenizer.ggml.fim_mid_token_id", 3).build();
+        assert!(read(Cursor::new(h), Limits::default()).unwrap().fim_tokens);
+        let h = Builder::default().str("general.architecture", "llama").u32("tokenizer.ggml.prefix_token_id", 1).u32("tokenizer.ggml.suffix_token_id", 2).u32("tokenizer.ggml.middle_token_id", 3).build();
+        assert!(read(Cursor::new(h), Limits::default()).unwrap().fim_tokens, "ältere Schlüssel (Code Llama)");
+        let h = Builder::default().str("general.architecture", "qwen2").u32("tokenizer.ggml.fim_pre_token_id", 1).u32("tokenizer.ggml.fim_suf_token_id", 2).build();
+        assert!(!read(Cursor::new(h), Limits::default()).unwrap().fim_tokens, "Mitte fehlt");
     }
 
     #[test]

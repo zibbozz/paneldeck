@@ -2328,7 +2328,9 @@ c.close()
   Check 'Prozesse: start_process group -> Reihenfolge Http, Ping' (-not $s.err -and ($s.data.processes.name -join ',') -eq 'Http,Ping') $s.text
   $p = Wait-Proc 'Http' @('running') 5
   $t0 = Get-Date
-  while (-not @($p.urls).Count -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 400; $p = Get-Proc 'Http' }
+  # Adresse und Fehlerzeile kommen als zwei Ausgabezeilen (evtl. in getrennten Bloecken): auf beide warten, sonst ist
+  # error_lines je nach Zeitpunkt noch 0 (wackelte in einem von zwei Laeufen)
+  while ((-not @($p.urls).Count -or -not ($p.error_lines -ge 1)) -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 400; $p = Get-Proc 'Http' }
   $url = @($p.urls) | Select-Object -First 1
   Check 'Prozesse: lokale Adresse erkannt (urls)' ($url -match '^http://127\.0\.0\.1:\d+/$') ($p | ConvertTo-Json -Compress)
   Check 'Prozesse: Fehlerzeile gezaehlt (error_lines)' ($p.error_lines -ge 1) "error_lines=$($p.error_lines)"
@@ -2410,6 +2412,11 @@ c.close()
   Check 'Format, Nur lesen: format_file in tools/list' ($names -contains 'format_file') ($names -join ',')
   Check 'Format, Nur lesen: format_file op=format verboten (Stufe)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'format' })) -eq 'forbidden')
   Check 'Format, Nur lesen: format_file op=validate erlaubt (Datei nicht offen -> not_found)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'validate' })) -eq 'not_found')
+  # Smart-Modus fuer Agenten (#397): get_diagnostics ab Lesen, fix_all erst bei Steuern.
+  Check 'Diagnosen, Nur lesen: get_diagnostics in tools/list, fix_all nicht' ($names -contains 'get_diagnostics' -and $names -notcontains 'fix_all') ($names -join ',')
+  $gd0 = Tool 'get_diagnostics'
+  Check 'Diagnosen, Nur lesen: get_diagnostics ohne offene Dokumente -> leere Liste' (-not $gd0.err -and @($gd0.data.docs).Count -eq 0 -and $gd0.data.note -match 'untrusted|vertrauensw') $gd0.text
+  Check 'Diagnosen, Nur lesen: fix_all verboten (Stufe)' ((Code (Tool 'fix_all' @{ path = $edA })) -eq 'forbidden')
   # Stufe Steuern, Schalter aus: forbidden mit Hinweis auf den Schalter.
   $script:edSw = @{ open = $false; edit = $false; save = $false; format = $false }
   Set-Level 'Control' -Empty
@@ -2424,6 +2431,9 @@ c.close()
   $ff = Tool 'format_file' @{ path = $edJ; op = 'format' }
   Check 'Format, Schalter aus: format_file op=format forbidden mit Hinweis auf den Schalter' ((Code $ff) -eq 'forbidden' -and $ff.text -match 'Agents may format|Agenten d') $ff.text
   Check 'Format: format_file ohne op -> bad_args' ((Code (Tool 'format_file' @{ path = $edJ })) -eq 'bad_args')
+  Check 'Diagnosen, Steuern: get_diagnostics und fix_all in tools/list' ($names -contains 'get_diagnostics' -and $names -contains 'fix_all') ($names -join ',')
+  $fa0 = Tool 'fix_all' @{ path = $edA }
+  Check 'Diagnosen, Schalter aus: fix_all forbidden mit Hinweis auf den Schalter' ((Code $fa0) -eq 'forbidden' -and $fa0.text -match 'Agents may format|Agenten d') $fa0.text
   # 3.4.0: ohne save-actions.json ist der Hauptschalter der Aktionen beim Speichern aus.
   $lsa = Tool 'list_save_actions'
   Check 'list_save_actions: Hauptschalter standardmaessig aus (3.4.0), keine Regeln' (-not $lsa.err -and $lsa.data.enabled -eq $false -and @($lsa.data.rules).Count -eq 0) $lsa.text
@@ -2484,6 +2494,19 @@ c.close()
   Check 'Format: validate -> valid, nichts geaendert' (-not $fv.err -and $fv.data.valid -eq $true -and $fv.data.changed -eq $false -and $fv.data.kind -eq 'json' -and $fv.data.dirty -eq $false) $fv.text
   $fm = Tool 'format_file' @{ doc = $J; op = 'format' }
   Check 'Format: format -> geaendert, ungespeichert, vom Agenten markiert' (-not $fm.err -and $fm.data.changed -eq $true -and $fm.data.dirty -eq $true -and $fm.data.agent_edited -eq $true -and $fm.data.lines -gt 2) $fm.text
+  Check 'Format: JSON ohne Smart-Modus -> engine builtin (#397)' ($fm.data.engine -eq 'builtin') $fm.text
+  # Smart-Modus fuer Agenten (#397): Dokumente im Textmodus sind nicht im Smart-Modus.
+  $gdA = Tool 'get_diagnostics' @{ path = $edA }
+  Check 'Diagnosen: Textdatei -> state not_smart mit reason off' (-not $gdA.err -and @($gdA.data.docs).Count -eq 1 -and $gdA.data.docs[0].state -eq 'not_smart' -and $gdA.data.docs[0].reason -eq 'off' -and $gdA.data.docs[0].message) $gdA.text
+  $gdAll = Tool 'get_diagnostics' @{ min_severity = 'warning'; limit = 50 }
+  Check 'Diagnosen: ohne Ziel nur Smart-Dokumente, die uebrigen in not_smart' (-not $gdAll.err -and @($gdAll.data.docs).Count -eq 0 -and $gdAll.data.not_smart -ge 1 -and $gdAll.data.truncated -eq $false) $gdAll.text
+  Check 'Diagnosen: path und doc zugleich -> bad_args' ((Code (Tool 'get_diagnostics' @{ path = $edA; doc = $A })) -eq 'bad_args')
+  Check 'Diagnosen: unbekannte min_severity -> bad_args' ((Code (Tool 'get_diagnostics' @{ min_severity = 'fatal' })) -eq 'bad_args')
+  Check 'Diagnosen: unbekanntes Feld -> bad_args' ((Code (Tool 'get_diagnostics' @{ severity = 'error' })) -eq 'bad_args')
+  $faA = Tool 'fix_all' @{ path = $edA }
+  Check 'Diagnosen: fix_all auf Textdatei -> not_smart, nichts geaendert' ((Code $faA) -eq 'not_smart' -and $faA.text -match 'off') $faA.text
+  Check 'Diagnosen: fix_all ohne Ziel -> bad_args' ((Code (Tool 'fix_all')) -eq 'bad_args')
+  Check 'Diagnosen: fix_all auf nicht offene Datei -> not_found' ((Code (Tool 'fix_all' @{ path = (Join-Path $edDir 'fehlt.rs') })) -eq 'not_found')
   Check 'Format: Datei auf der Platte unveraendert' ([IO.File]::ReadAllText($edJ) -eq "{`"b`":1,`"a`":[1,2]}`n")
   $fs = Tool 'format_file' @{ doc = $J; op = 'sort_keys' }
   $tj = (Tool 'editor_read' @{ doc = $J }).data.text
@@ -2524,6 +2547,7 @@ c.close()
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Editor: mcp-log.jsonl nennt editor_*, aber keinen Dateiinhalt' ($log -match 'editor_edit' -and $log -notmatch 'BETA' -and $log -notmatch 'draft') ''
   Check 'Format: mcp-log.jsonl nennt format_file, aber keinen Dateiinhalt' ($log -match 'format_file' -and $log -notmatch 'keep me') ''
+  Check 'Diagnosen: mcp-log.jsonl nennt get_diagnostics und fix_all' ($log -match 'get_diagnostics' -and $log -match 'fix_all') ''
   $script:prestart = $null
 
   Write-Host "== Reiter Zeit (#164): Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage ueber MCP" -ForegroundColor Cyan
@@ -2569,36 +2593,52 @@ c.close()
   Check 'Stoppuhr steht: Runde -> not_running' ((Code (Tool 'control_stopwatch' @{ stopwatch = $cs.data.stopwatch.id; action = 'lap' })) -eq 'not_running')
   $lc = Tool 'list_clocks'; $lb = Tool 'list_birthdays'
   Check 'list_clocks und list_birthdays lesbar' (-not $lc.err -and -not $lb.err -and $null -ne $lc.data.clocks -and $null -ne $lb.data.birthdays) "$($lc.text) / $($lb.text)"
+  # #412: additives Feld abbreviation (Kuerzel wie PST/CEST oder null, nie numerisch wie +03); Agenten legen keine Weltuhren an,
+  # darum pruefen wir die Werkzeugbeschreibung immer und das Feld je vorhandener Uhr
+  $lcDesc = [string](@((Rpc 'tools/list').result.tools | Where-Object { $_.name -eq 'list_clocks' })[0].description)
+  $badAbbr = @(@($lc.data.clocks) | Where-Object { $null -ne $_ -and (-not ($_.PSObject.Properties.Name -contains 'abbreviation') -or ($null -ne $_.abbreviation -and [string]$_.abbreviation -notmatch '^[A-Za-z]{2,5}$')) })
+  Check 'list_clocks (#412): Feld abbreviation beschrieben, je Uhr Kuerzel oder null (nie numerisch)' ($lcDesc -match 'abbreviation' -and $badAbbr.Count -eq 0) "$lcDesc / $($lc.text)"
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Zeit: Aufrufe im Agenten-Protokoll' ($log -match 'create_timer' -and $log -match 'control_stopwatch') ''
   $script:prestart = $null
   Write-Host "== Kalender (#164): list/create/update_calendar_event" -ForegroundColor Cyan
+  # Testwoche relativ zu heute (frueher ein festes Datum, das mit der Zeit veraltete): naechster Montag ab morgen, damit alle 10 Termine
+  # der Serie in der Zukunft liegen (5 naechste Termine). Liegt ein 13. in der Woche, eine Woche weiter: Der ODER-Fall
+  # (13. oder Freitag) traefe sonst zweimal, und sein Termin um 00:00 stuende vor der Serie.
+  $calD = (Get-Date).Date.AddDays(1)
+  while ($calD.DayOfWeek -ne [DayOfWeek]::Monday) { $calD = $calD.AddDays(1) }
+  while (@(0..6 | Where-Object { $calD.AddDays($_).Day -eq 13 }).Count -gt 0) { $calD = $calD.AddDays(7) }
+  $calInv = [Globalization.CultureInfo]::InvariantCulture
+  $calMon = $calD.ToString('yyyy-MM-dd', $calInv)
+  $calTue = $calD.AddDays(1).ToString('yyyy-MM-dd', $calInv)
+  $calWed = $calD.AddDays(2).ToString('yyyy-MM-dd', $calInv)
+  $calSun = $calD.AddDays(6).ToString('yyyy-MM-dd', $calInv)
   Set-Level 'Read' -Empty
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Kalender, Nur lesen: list_calendar_events ja, create/update nein' ($names -contains 'list_calendar_events' -and $names -notcontains 'create_calendar_event' -and $names -notcontains 'update_calendar_event') ($names -join ',')
-  $cl = Tool 'list_calendar_events' @{ from = '2026-11-23'; to = '2026-11-29' }
+  $cl = Tool 'list_calendar_events' @{ from = $calMon; to = $calSun }
   Check 'Kalender, Nur lesen: leere Woche, Zeitzone gemeldet' (-not $cl.err -and $cl.data.total -eq 0 -and [string]$cl.data.timezone -ne '') $cl.text
-  Check 'Kalender, Nur lesen: create_calendar_event verboten' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = '2026-11-23T09:00' })) -eq 'forbidden')
+  Check 'Kalender, Nur lesen: create_calendar_event verboten' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = "${calMon}T09:00" })) -eq 'forbidden')
   Set-Level 'Control' -Empty
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Kalender, Steuern: alle drei Werkzeuge, kein Loeschen' (@('list_calendar_events', 'create_calendar_event', 'update_calendar_event' | Where-Object { $names -contains $_ }).Count -eq 3 -and -not ($names | Where-Object { $_ -match 'delete.*calendar' })) ($names -join ',')
-  $cc = Tool 'create_calendar_event' @{ title = 'Smoke-Standup'; start = '2026-11-23T09:00'; duration_minutes = 15; cron = '0 9 * * MON-FRI'; count = 10; note = 'geheime Notiz' }
+  $cc = Tool 'create_calendar_event' @{ title = 'Smoke-Standup'; start = "${calMon}T09:00"; duration_minutes = 15; cron = '0 9 * * MON-FRI'; count = 10; note = 'geheime Notiz' }
   Check 'create_calendar_event: Serie mit 5 naechsten Terminen' (-not $cc.err -and $cc.data.event.recurrence.cron -eq '0 9 * * MON-FRI' -and @($cc.data.next_occurrences).Count -eq 5 -and $cc.data.event.origin -eq 'agent') $cc.text
   $cid = $cc.data.event.event_id
   $co = Tool 'create_calendar_event' @{ title = 'Smoke-Odd'; start = '2026-11-13T00:00'; cron = '0 0 13 * FRI' }
   Check 'create_calendar_event: ODER-Fall mit warning' (-not $co.err -and [string]$co.data.warning -ne '') $co.text
-  $ca = Tool 'create_calendar_event' @{ title = 'Smoke-Trip'; start = '2026-11-25'; days = 3 }
+  $ca = Tool 'create_calendar_event' @{ title = 'Smoke-Trip'; start = $calWed; days = 3 }
   Check 'create_calendar_event: ganztaegig ueber mehrere Tage' ($ca.data.event.all_day -eq $true -and $ca.data.event.duration_minutes -eq 4320) $ca.text
-  $cl = Tool 'list_calendar_events' @{ from = '2026-11-23'; to = '2026-11-29'; limit = 3 }
+  $cl = Tool 'list_calendar_events' @{ from = $calMon; to = $calSun; limit = 3 }
   Check 'list_calendar_events: Woche mit Serie, Reise und ODER-Fall, seitenweise' ($cl.data.total -eq 7 -and @($cl.data.items).Count -eq 3 -and $cl.data.more -eq $true -and $cl.data.items[0].event_id -eq $cid) $cl.text
-  $cu = Tool 'update_calendar_event' @{ event = $cid; title = 'Smoke-Daily'; exceptions = @('2026-11-24') }
-  Check 'update_calendar_event: Titel und Ausnahme, Rest unveraendert' (-not $cu.err -and $cu.data.event.title -eq 'Smoke-Daily' -and $cu.data.event.duration_minutes -eq 15 -and @($cu.data.event.recurrence.exceptions)[0] -eq '2026-11-24') $cu.text
+  $cu = Tool 'update_calendar_event' @{ event = $cid; title = 'Smoke-Daily'; exceptions = @($calTue) }
+  Check 'update_calendar_event: Titel und Ausnahme, Rest unveraendert' (-not $cu.err -and $cu.data.event.title -eq 'Smoke-Daily' -and $cu.data.event.duration_minutes -eq 15 -and @($cu.data.event.recurrence.exceptions)[0] -eq $calTue) $cu.text
   Check 'update_calendar_event: unbekannte Kennung -> not_found' ((Code (Tool 'update_calendar_event' @{ event = 99999; title = 'x' })) -eq 'not_found')
-  Check 'create_calendar_event: kaputter Ausdruck -> bad_args' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = '2026-11-23T09:00'; cron = '61 * * * *' })) -eq 'bad_args')
+  Check 'create_calendar_event: kaputter Ausdruck -> bad_args' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = "${calMon}T09:00"; cron = '61 * * * *' })) -eq 'bad_args')
   Check 'list_calendar_events: mehr als 366 Tage -> bad_args' ((Code (Tool 'list_calendar_events' @{ from = '2026-01-01'; to = '2027-06-01' })) -eq 'bad_args')
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Kalender: mcp-log.jsonl nennt die Werkzeuge, aber keine Notiz' ($log -match 'create_calendar_event' -and $log -notmatch 'geheime Notiz') ''

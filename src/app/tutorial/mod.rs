@@ -81,6 +81,9 @@ pub(super) struct Tut {
     /// Zahlen aus der Datenbank (To-dos, erledigte, Tickets) und wann sie zuletzt gelesen wurden.
     db_counts: (usize, usize, usize),
     db_at: Option<Instant>,
+    /// Die Tour hat den Dialog „Neue Sitzung“ geöffnet (`Prep::NewDialog`, #422): beim nächsten Schritt ohne diese
+    /// Vorbereitung und am Ende wieder schließen.
+    new_dialog: bool,
     #[cfg(feature = "tutorial-test")]
     hook: hook::Hook,
 }
@@ -390,6 +393,10 @@ impl App {
             self.plan.set_expert(db, before);
         }
         self.palette = None;
+        // Von der Tour geöffneten Dialog „Neue Sitzung“ schließen (#422).
+        if std::mem::take(&mut self.tut.new_dialog) {
+            self.new_dialog = None;
+        }
         // Beispieldatei des Editors: ohne eigene Änderungen gleich weg, sonst entscheidet die Rückfrage.
         self.tut_drop_sample(false);
         self.tut_save();
@@ -543,6 +550,11 @@ impl App {
 
     /// Vorbereitungen eines Schritts anwenden (nur, was nicht schon passt).
     fn tut_prep(&mut self, ctx: &egui::Context, preps: &[Prep]) {
+        // Den Dialog „Neue Sitzung“ eines vorigen Schritts (#422) nicht in den nächsten mitnehmen.
+        let ours = std::mem::take(&mut self.tut.new_dialog);
+        if ours && !preps.contains(&Prep::NewDialog) {
+            self.new_dialog = None;
+        }
         for p in preps {
             match *p {
                 Prep::Terminals => self.set_mode(titlebar::Mode::Terminals),
@@ -604,12 +616,29 @@ impl App {
                     self.time.sub = sub;
                 }
                 Prep::EditorTree => self.editor_show_tree(),
+                Prep::EditorOutline => self.editor_show_outline(),
                 Prep::EditorFile => self.tut_editor_sample(),
                 Prep::EditorFind(open) => self.editor_find_bar(open),
                 Prep::EditorSearch(open) => {
                     self.editor_svc.search_open = open;
                     if !open {
                         self.editor_svc.find.cancel();
+                    }
+                }
+                Prep::NewDialog => {
+                    // Wie „+“ in der Seitenleiste, aber immer ohne Claude: nur dann zeigt der Dialog das Feld „Startbefehl“.
+                    // Ein schon offener Dialog bleibt (mit seinen Eingaben) und springt auf „Allgemein“; einen, den der
+                    // Nutzer selbst geöffnet hat, schließt die Tour später nicht.
+                    match self.new_dialog.as_mut() {
+                        Some(d) => {
+                            d.claude = false;
+                            d.focus = true;
+                            self.tut.new_dialog = ours;
+                        }
+                        None => {
+                            self.new_dialog = Some(NewDialog::new(self.settings.default_shell.clone(), false, self.dialog_claude_opts()));
+                            self.tut.new_dialog = true;
+                        }
                     }
                 }
             }

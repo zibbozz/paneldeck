@@ -1,0 +1,4 @@
+AutoIt3 Syntax Checker v3.3.16.1
+"C:\proj\a.au3"(5,11) : error: undefined function.
+"C:\proj\a.au3"(9,1) : warning: $x: declared, but not used in func.
+C:\proj\a.au3 - 1 error(s), 1 warning(s)

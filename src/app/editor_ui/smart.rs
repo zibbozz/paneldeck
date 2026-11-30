@@ -14,6 +14,7 @@ use super::{EditorPrefs, EditorUi};
 use crate::editor::syntax::Mode;
 use crate::editor::{EditOrigin, Selection, Selections, TextEdit};
 use crate::lsp::{self, client, proto, servers, trust::Trust};
+use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ pub(super) const AUTO_PAUSE: Duration = Duration::from_millis(100);
 pub(super) const POPUP_ROWS: usize = 12;
 /// So lange gilt die Suche nach dem Server einer Sprache (danach neu, z. B. nach einer Installation).
 const RESOLVE_TTL: Duration = Duration::from_secs(30);
+/// So lange gilt das geladene Sprachpaket (#368; danach neu gelesen, z. B. nach dem Auspacken).
+const PACK_TTL: Duration = Duration::from_secs(30);
 
 /// Warum ein Dokument (nicht) im Smart-Modus läuft – für Statusleiste und Hinweisleiste.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +60,9 @@ pub(crate) struct Shown {
     pub message: String,
     pub unnecessary: bool,
     pub deprecated: bool,
+    /// Quelle und Code des Servers (#397, MCP `get_diagnostics`).
+    pub source: Option<String>,
+    pub code: Option<String>,
 }
 
 struct DocLsp {
@@ -68,7 +74,7 @@ struct DocLsp {
 }
 
 /// Vervollständigen: offenes Popup.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Popup {
     pub doc: u64,
     pub group: u64,
@@ -82,6 +88,11 @@ pub(crate) struct Popup {
     pub waiting: bool,
     /// Liste des Servers unvollständig (`isIncomplete`): beim Weitertippen neu fragen.
     pub incomplete: bool,
+    /// Stand des Dokuments und Cursor beim Öffnen bzw. nach dem letzten Tippen (Klicktest 3.5.0): ändert sich eins davon
+    /// ohne Tippen (Klick, Pfeile, Rückgängig, Änderung des Servers oder Agenten), schließt das Popup.
+    pub at: (u64, usize),
+    /// Fläche des Popups im letzten Bild (ein Klick darauf schließt es nicht wegen des Fokus).
+    pub rect: Option<egui::Rect>,
 }
 
 /// Laufendes Snippet: die übrigen Tab-Stopps (als Auswahlen, sie folgen dem Text).
@@ -95,13 +106,20 @@ pub(crate) struct Snippet {
 pub(crate) struct SmartUi {
     pub servers: lsp::Servers,
     pub trust: Option<Trust>,
+    /// Datenordner (aus [`EditorUi::smart_tick`]): Bearbeitungen des Servers ändern dort nie Dateien (Review 3.5.0).
+    pub data_dir: Option<PathBuf>,
     docs: HashMap<u64, DocLsp>,
     pub state: HashMap<u64, State>,
     pub shown: HashMap<u64, Vec<Shown>>,
     /// Projektwurzel je (Datei, Sprache) und Server je (Sprache, Wurzel): im Hintergrund ermittelt (nie im UI-Thread).
     roots: HashMap<(PathBuf, String), Job<Option<Root>>>,
-    found: HashMap<(String, PathBuf), Job<Option<(String, servers::Launch)>>>,
+    found: HashMap<(String, PathBuf), Job<Resolved>>,
     pub not_now: HashSet<PathBuf>,
+    /// Server des Projekts (#397) je Dokument, für den der Ordner noch keine Antwort hat: (Projektwurzel, Fund) –
+    /// Hinweisleiste „Projektversion verwenden?“. Je Bild neu ermittelt.
+    pub project_bar: HashMap<u64, (PathBuf, lsp::project::Found)>,
+    /// Hinweisleiste geschlossen (×): in dieser Sitzung nicht mehr fragen, beim nächsten Start wieder (kein „Ja“).
+    pub project_later: HashSet<PathBuf>,
     pub problems_open: bool,
     pub window_open: bool,
     pub window_sel: Option<lsp::Key>,
@@ -112,9 +130,34 @@ pub(crate) struct SmartUi {
     ticket: u64,
     /// Zwischenspeicher des Protokolls im Fenster „Language Server“: (Server, Stand, Text).
     pub(super) log_cache: Option<(lsp::Key, u64, String)>,
+    /// Navigation (#397): Verlauf, Vorschau, Verweisliste.
+    pub nav: super::smart_nav::Nav,
+    /// Hover und Signaturhilfe (#397).
+    pub info: super::smart_info::Info,
+    /// Umbenennen, Quick-Fixes, Formatieren über den Server, Vorschau der Änderungen (#397).
+    pub edit: super::smart_edit::EditState,
+    /// Gliederung im linken Bereich und Sprungliste (#397).
+    pub outline: super::smart_outline::Outline,
+    /// Läufe für MCP (#397): Formatieren über den Server, `fix_all`.
+    pub agent: super::smart_agent::Agent,
+    /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
+    pub last_caret: HashMap<u64, eframe::egui::Pos2>,
     /// Ersatz für die Server-Suche (Tests).
     #[cfg(test)]
     pub test_resolve: Option<servers::Launch>,
+    /// Sprachpaket (#368), im Hintergrund geladen.
+    pack: HashMap<u8, Job<std::sync::Arc<lsp::langpack::Pack>>>,
+    /// Ordner des Sprachpakets (für Hinweise) und ob es da ist (`None` = noch nicht geladen).
+    pub pack_present: Option<(PathBuf, bool)>,
+    /// Sprachen mit eigenem Server-Pfad (für „Smart ausgegraut“).
+    pub own_langs: HashSet<String>,
+    /// Eigene Werkzeug-Definitionen und installierte Compiler (#368), im Hintergrund gelesen.
+    tooldefs: HashMap<u8, Job<std::sync::Arc<(Vec<lsp::langtools::OwnTool>, Vec<String>, std::collections::BTreeMap<String, PathBuf>)>>>,
+    /// Zusätzlicher Adapter-Server (`paneldeck-ls tools`) je Dokument, wenn eingeschaltete Formatierer/Linter die
+    /// Sprache abdecken und der Hauptserver nicht schon paneldeck-ls ist.
+    extra: HashMap<u64, DocLsp>,
+    /// Start von `paneldeck-ls tools` je Projektwurzel (im Hintergrund gesucht).
+    tools_found: HashMap<PathBuf, Job<Option<servers::Launch>>>,
 }
 
 /// Projektwurzel einer Datei: Ordner (Vertrauen, Schlüssel) und unter WSL zusätzlich (Distribution, Linux-Pfad).
@@ -122,6 +165,28 @@ pub(crate) struct SmartUi {
 pub(crate) struct Root {
     pub dir: PathBuf,
     pub wsl: Option<(String, String)>,
+}
+
+/// Ergebnis der Server-Suche für (Sprache, Wurzel): der Server samt Herkunft und – solange der Ordner keine Antwort
+/// hat – ein gefundener Server des Projekts (#397) für die Hinweisleiste.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Resolved {
+    pub server: Option<(String, servers::Launch, servers::Origin)>,
+    pub offer: Option<lsp::project::Found>,
+}
+
+/// Hintergrund: Server des Projekts nach der Antwort `answer` des Ordners (#397). Ohne Antwort wird nur gesucht
+/// (für die Frage) und nichts davon verwendet; mit „Nein“, eigenem Pfad oder in WSL wird gar nicht gesucht.
+/// Liefert (zu verwenden, anzubieten).
+pub(crate) fn project_lookup(root: &Path, lang: &str, disabled: &[String], own: bool, wsl: bool, answer: Option<bool>) -> (Option<(String, servers::Launch)>, Option<lsp::project::Found>) {
+    if own || wsl || answer == Some(false) {
+        return (None, None);
+    }
+    let Some(f) = lsp::project::find(root, lang, disabled, &servers::system32()) else { return (None, None) };
+    match answer {
+        Some(true) => (Some((f.id.clone(), f.launch.clone())), None),
+        _ => (None, Some(f)),
+    }
 }
 
 /// Arbeit im Hintergrund mit Ergebnis.
@@ -183,6 +248,63 @@ impl SmartUi {
         self.trust.get_or_insert_with(|| Trust::load(data))
     }
 
+    /// Sprachpaket (im Hintergrund geladen, gilt [`PACK_TTL`]); `None`, solange es lädt.
+    pub fn pack_now(&mut self, now: Instant) -> Option<std::sync::Arc<lsp::langpack::Pack>> {
+        let p = job(&mut self.pack, &0, now, Some(PACK_TTL), || std::sync::Arc::new(lsp::langpack::Pack::load_default()))?;
+        self.pack_present = Some((p.dir.clone(), p.present));
+        Some(p)
+    }
+
+    /// Sprachpaket beim nächsten Bild neu lesen (Einstellungen: *Paket neu lesen*).
+    pub fn reload_pack(&mut self) {
+        self.pack.clear();
+        self.found.clear();
+        self.tooldefs.clear();
+        self.tools_found.clear();
+    }
+
+    /// Gefundene installierte Compiler (ISCC, makensis, Au3Check, Tidy) – für die Einstellungen.
+    pub fn system_tools_found(&self) -> std::collections::BTreeMap<String, PathBuf> {
+        match self.tooldefs.get(&0) {
+            Some(Job::Done(_, v)) => v.2.clone(),
+            _ => Default::default(),
+        }
+    }
+
+    /// Fehler der eigenen Werkzeug-Definitionen (für die Einstellungen).
+    pub fn tooldef_errors(&self) -> Vec<String> {
+        match self.tooldefs.get(&0) {
+            Some(Job::Done(_, v)) => v.1.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Server zum Formatieren eines Dokuments (#368): der Adapter, wenn ein eingeschalteter Formatierer die Sprache
+    /// abdeckt, sonst der Hauptserver. Für das Formatieren über LSP (#397) gedacht.
+    #[allow(dead_code)]
+    pub fn format_server(&self, doc: u64) -> Option<(lsp::Key, String)> {
+        self.extra.get(&doc).or_else(|| self.docs.get(&doc)).map(|d| (d.key.clone(), d.uri.clone()))
+    }
+
+    /// Smart für eine Sprache nicht wählbar (#368: ohne Sprachpaket, ohne eigenen Pfad und ohne Server im PATH):
+    /// Hinweis mit dem genauen Ordner des Pakets.
+    pub fn smart_unavailable(&self, lang: &str, ui: crate::state::Lang) -> Option<String> {
+        let (dir, present) = self.pack_present.clone()?;
+        if present || self.own_langs.contains(lang) || !servers::known(lang).is_empty() {
+            return None;
+        }
+        Some(format!("{} {}", ui.t("Ohne Sprachpaket gibt es für diese Sprache keinen Server. Das Paket gehört in den Ordner", "Without the language pack there is no server for this language. The pack belongs in the folder"), dir.display()))
+    }
+
+    /// Text für „kein Server“: mit dem Ordner des Pakets, falls es fehlt.
+    pub fn no_server_hint(&self, ui: crate::state::Lang) -> String {
+        let base = ui.t("Für diese Sprache gibt es keinen Sprachserver (Sprachpaket, eigener Pfad, PATH – Einstellungen → Editor → Smart-Modus).", "There is no language server for this language (language pack, own path, PATH – Settings → Editor → Smart mode).");
+        match &self.pack_present {
+            Some((dir, false)) => format!("{base} {} {}", ui.t("Das Sprachpaket fehlt; es gehört in den Ordner", "The language pack is missing; it belongs in the folder"), dir.display()),
+            _ => base.to_string(),
+        }
+    }
+
     pub fn state_of(&self, doc: u64) -> State {
         self.state.get(&doc).cloned().unwrap_or(State::Off)
     }
@@ -220,12 +342,35 @@ impl EditorUi {
     /// der Vervollständigung einsortieren. Liefert, ob bald neu gezeichnet werden soll.
     pub(crate) fn smart_tick(&mut self, prefs: &EditorPrefs, settings: &lsp::SmartSettings, data: &Path) -> bool {
         let now = Instant::now();
+        if self.smart.data_dir.as_deref() != Some(data) {
+            self.smart.data_dir = Some(data.to_path_buf());
+        }
         let mut busy = self.smart.servers.tick();
+        // Sprachpaket (#368) und Optionen für paneldeck-ls (Sprache, Stilprüfungen, Werkzeuge des Adapters)
+        let pack = self.smart.pack_now(now);
+        self.smart.own_langs = settings.own_paths.keys().cloned().collect();
+        let data2 = data.to_path_buf();
+        let defs = job(&mut self.smart.tooldefs, &0, now, Some(PACK_TTL), move || {
+            let (own, errs) = lsp::langtools::load_own(&data2);
+            let sys = lsp::langtools::SYSTEM_TOOLS.iter().filter_map(|(n, _, _, _)| lsp::langtools::find_system_tool(n, &std::collections::BTreeMap::new()).map(|p| (n.to_string(), p))).collect();
+            std::sync::Arc::new((own, errs, sys))
+        });
+        if let Some(d) = &defs {
+            let mut sys = d.2.clone();
+            for (k, v) in &settings.langpack.tool_paths {
+                if lsp::langtools::SYSTEM_TOOLS.iter().any(|(n, _, _, _)| n == k) {
+                    sys.insert(k.clone(), v.clone());
+                }
+            }
+            lsp::langpack::set_ls_options(lsp::langpack::ls_init(settings, pack.as_deref(), crate::state::lang().t("de", "en"), &d.0, &sys));
+        }
+        let adapter_langs = lsp::langtools::adapter_languages();
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
         let ids: Vec<u64> = self.docs.keys().copied().collect();
         let mut alive: HashSet<u64> = HashSet::new();
         for id in ids {
             let Some(e) = self.docs.get_mut(&id) else { continue };
+            self.smart.project_bar.remove(&id);
             let (lang, path) = match wanted(e, prefs, settings) {
                 Ok(x) => x,
                 Err(s) => {
@@ -265,25 +410,59 @@ impl EditorUi {
             let test_launch = self.smart.test_resolve.clone();
             let (own, own_args) = (settings.own_paths.get(&lang).cloned(), settings.own_args.get(&lang).cloned().unwrap_or_default());
             let (l3, r3, info3) = (lang.clone(), root.clone(), root_info.clone());
+            let Some(pack3) = pack.clone() else {
+                self.smart.state.insert(id, State::Resolving);
+                busy = true;
+                continue;
+            };
+            let tool_paths = settings.langpack.tool_paths.clone();
+            let data3 = data.to_path_buf();
+            // Antwort des Ordners zu den Servern des Projekts (#397), nur im Speicher gelesen.
+            let answer = self.smart.trust.as_ref().and_then(|t| t.project_answer(&root));
             let Some(found) = job(&mut self.smart.found, &fk, now, ttl, move || {
+                // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt (#368)
+                lsp::langtools::scan_root(&data3, &r3);
+                // Server des Projekts (#397): nie ausgeführt, solange der Nutzer nicht „Verwenden“ gesagt hat.
+                let (proj, offer) = project_lookup(&r3, &l3, &disabled, own.is_some(), info3.wsl.is_some(), answer);
                 #[cfg(test)]
-                {
-                    let _ = (&own, &own_args, &r3, &info3, &disabled, &l3);
-                    test_launch.map(|l| ("test".to_string(), l))
-                }
+                let server = {
+                    let _ = (&own_args, &pack3, &tool_paths);
+                    match proj {
+                        Some((pid, l)) => Some((pid, l, servers::Origin::Project)),
+                        None => test_launch.map(|l| ("test".to_string(), l, servers::Origin::Path)),
+                    }
+                };
                 #[cfg(not(test))]
-                match &info3.wsl {
-                    Some((distro, linux)) => wsl_server(distro, linux, &l3, &disabled),
+                let server = match &info3.wsl {
+                    Some((distro, linux)) => wsl_server(distro, linux, &l3, &disabled).map(|(i, l)| (i, l, servers::Origin::Path)),
                     None => {
                         let env = servers::Env::system(Some(&r3));
-                        servers::resolve(&l3, own.as_deref(), &own_args, &disabled, &env)
+                        let lookup = move |_: &str, _: &[String]| proj.clone();
+                        // Reihenfolge (#368/#397): eigener Pfad > Projekt (wenn erlaubt) > Sprachpaket > PATH
+                        servers::resolve_full(&l3, own.as_deref(), &own_args, &disabled, Some(&lookup), Some((&pack3, &tool_paths)), &env)
                     }
-                }
+                };
+                Resolved { server, offer }
             }) else {
                 self.smart.state.insert(id, State::Resolving);
                 busy = true;
                 continue;
             };
+            // Ergebnis aus der Zeit vor einer geänderten Antwort: ein Server des Projekts nur mit „Verwenden“.
+            let answer_now = self.smart.trust.as_ref().and_then(|t| t.project_answer(&root));
+            if found.server.as_ref().is_some_and(|s| s.2 == servers::Origin::Project) && answer_now != Some(true) {
+                self.smart.found.remove(&fk);
+                self.smart.state.insert(id, State::Resolving);
+                busy = true;
+                continue;
+            }
+            if let Some(o) = found.offer.clone()
+                && answer_now.is_none()
+                && !self.smart.project_later.contains(&root)
+            {
+                self.smart.project_bar.insert(id, (root.clone(), o));
+            }
+            let found = found.server.map(|(i, l, _)| (i, l));
             let uri_path = match &root_info.wsl {
                 Some(_) => crate::wsl::unc_to_linux(&lsp::trust::normalize(&path).to_string_lossy()).map(|(_, l)| l).unwrap_or_default(),
                 None => lsp::trust::normalize(&path).to_string_lossy().to_string(),
@@ -306,6 +485,53 @@ impl EditorUi {
             };
             self.smart.state.insert(id, State::Running(key.clone()));
             alive.insert(id);
+            // Adapter-Server für eingeschaltete Formatierer/Linter (nicht in WSL, nicht doppelt bei paneldeck-ls)
+            if adapter_langs.contains(&lang) && key.0 != servers::PANELDECK_LS && root_info.wsl.is_none() {
+                let (pack4, tp4, r4) = (pack.clone(), settings.langpack.tool_paths.clone(), root.clone());
+                #[cfg(test)]
+                let test4 = self.smart.test_resolve.clone();
+                if let Some(Some(tl)) = job(&mut self.smart.tools_found, &root, now, Some(RESOLVE_TTL), move || {
+                    #[cfg(test)]
+                    {
+                        let _ = (&pack4, &tp4, &r4);
+                        test4
+                    }
+                    #[cfg(not(test))]
+                    {
+                        let env = servers::Env::system(Some(&r4));
+                        servers::tools_server(pack4.as_deref().map(|p| (p, &tp4)), &env)
+                    }
+                }) && let lsp::Ensure::Running(tk) = self.smart.servers.ensure(&format!("tools:{lang}"), &root, settings, &|_| Some((servers::PANELDECK_LS_TOOLS.to_string(), tl.clone())))
+                    && let Some(e) = self.docs.get(&id)
+                    && let Some(doc) = e.doc.as_ref()
+                {
+                    let rev = doc.revision();
+                    let uri = proto::path_to_uri(&uri_path);
+                    let cur = self.smart.extra.get(&id).map(|x| (x.key.clone(), x.sent_rev));
+                    if let Some(c) = self.smart.servers.client(&tk) {
+                        match cur {
+                            Some((k, r)) if k == tk => {
+                                if r != rev {
+                                    c.change(&uri, &doc.text());
+                                    if let Some(x) = self.smart.extra.get_mut(&id) {
+                                        x.sent_rev = rev;
+                                        x.edited_at = now;
+                                    }
+                                }
+                            }
+                            _ => {
+                                c.open(&uri, &lang, &doc.text());
+                                let encoding = c.caps.encoding;
+                                self.smart.extra.insert(id, DocLsp { key: tk.clone(), uri, sent_rev: rev, edited_at: now - settings.typing_pause(), encoding });
+                            }
+                        }
+                    }
+                }
+            } else if let Some(old) = self.smart.extra.remove(&id)
+                && let Some(c) = self.smart.servers.client(&old.key)
+            {
+                c.close(&old.uri);
+            }
             let Some(e) = self.docs.get(&id) else { continue };
             let Some(doc) = e.doc.as_ref() else { continue };
             let rev = doc.revision();
@@ -336,6 +562,14 @@ impl EditorUi {
         // Server ohne offenes Dokument enden nach der Leerlaufzeit.
         self.smart.servers.end_idle(settings.idle());
         // Dokumente, die nicht mehr im Smart-Modus laufen (geschlossen, anderer Modus): beim Server schließen.
+        let gone_extra: Vec<u64> = self.smart.extra.keys().filter(|d| !alive.contains(d)).copied().collect();
+        for id in gone_extra {
+            if let Some(old) = self.smart.extra.remove(&id)
+                && let Some(c) = self.smart.servers.client(&old.key)
+            {
+                c.close(&old.uri);
+            }
+        }
         let gone: Vec<u64> = self.smart.docs.keys().filter(|d| !alive.contains(d)).copied().collect();
         for id in gone {
             if let Some(old) = self.smart.docs.remove(&id)
@@ -346,6 +580,7 @@ impl EditorUi {
             self.smart.shown.remove(&id);
         }
         self.smart.state.retain(|id, _| self.docs.contains_key(id));
+        self.smart.project_bar.retain(|id, _| self.docs.contains_key(id));
         // Diagnosen übernehmen (nach der Pause, nur zum aktuellen Stand).
         let ids: Vec<u64> = self.smart.docs.keys().copied().collect();
         for id in ids {
@@ -359,15 +594,27 @@ impl EditorUi {
             }
             let Some(c) = self.smart.servers.client(&key) else { continue };
             let cur = c.version(&uri);
-            let Some(fd) = c.diagnostics.get(&uri) else {
+            let main = c.diagnostics.get(&uri).cloned();
+            // Funde des Adapter-Servers (#368) kommen dazu
+            let extra = self.smart.extra.get(&id).map(|x| (x.key.clone(), x.uri.clone(), x.encoding));
+            let extra_fd = extra.and_then(|(k, u, e)| {
+                let c = self.smart.servers.client(&k)?;
+                let v = c.version(&u);
+                c.diagnostics.get(&u).filter(|fd| fd.version.is_none_or(|x| Some(x) == v)).cloned().map(|fd| (fd, e))
+            });
+            if main.is_none() && extra_fd.is_none() {
                 self.smart.shown.remove(&id);
                 continue;
-            };
-            if fd.version.is_some_and(|v| Some(v) != cur) {
+            }
+            if main.as_ref().is_some_and(|fd| fd.version.is_some_and(|v| Some(v) != cur)) {
                 continue;
             }
             let Some(doc) = self.docs.get(&id).and_then(|e| e.doc.as_ref()) else { continue };
-            self.smart.shown.insert(id, to_shown(doc, &fd.items, enc));
+            let mut list = main.map(|fd| to_shown(doc, &fd.items, enc)).unwrap_or_default();
+            if let Some((fd, e)) = extra_fd {
+                list.extend(to_shown(doc, &fd.items, e));
+            }
+            self.smart.shown.insert(id, list);
         }
         // Antworten der Vervollständigung
         let mut replies: Vec<client::Reply> = Vec::new();
@@ -377,6 +624,9 @@ impl EditorUi {
             }
         }
         for r in replies {
+            if self.nav_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) {
+                continue;
+            }
             match r {
                 client::Reply::Completions { ticket, items, incomplete } => {
                     if let Some(p) = self.smart.popup.as_mut()
@@ -393,8 +643,17 @@ impl EditorUi {
                         self.smart.popup = None;
                     }
                 }
+                // #397: Hover, Gehe zu, Umbenennen … – die Oberfläche folgt (Protokoll-Schicht schon in `crate::lsp`).
+                client::Reply::Feature { .. } => {}
             }
         }
+        busy |= self.nav_tick();
+        busy |= self.outline_tick(now, settings);
+        // MCP-Läufe (#397) nach dem Einsortieren der Antworten: abgebrochene Anfragen erkennen.
+        busy |= self.agent_tick();
+        busy |= self.edit_tick(prefs, now);
+        self.signature_tick();
+        busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
         // Von selbst fragen, wenn die Pause um ist
         if let Some((doc, g, due)) = self.smart.auto {
             if now >= due {
@@ -425,6 +684,13 @@ impl EditorUi {
         if let Some(c) = self.smart.servers.client(&key) {
             c.saved(&uri, &text);
         }
+        // teure Analysen des Adapters laufen beim Speichern (#368)
+        if let Some(x) = self.smart.extra.get(&doc) {
+            let (k, u) = (x.key.clone(), x.uri.clone());
+            if let Some(c) = self.smart.servers.client(&k) {
+                c.saved(&u, &text);
+            }
+        }
     }
 
     /// *Erneut versuchen* nach der Absturz-Regel: Smart für die Sprache wieder an.
@@ -441,18 +707,55 @@ impl EditorUi {
         self.smart.window_open = true;
     }
 
-    /// Vertrauen entziehen: die Server dort enden sofort.
+    /// Vertrauen entziehen: die Server dort enden sofort; die Antworten zu Servern des Projekts darunter fallen weg.
     pub(crate) fn smart_revoke(&mut self, folder: &Path, data: &Path) -> Result<(), String> {
         let t = self.smart.trust(data);
         t.remove(folder);
         t.save(data).map_err(|e| e.to_string())?;
         let t = self.smart.trust.clone().unwrap_or_default();
         self.smart.servers.stop_under(folder, &t);
+        self.smart_project_reset(folder, false);
         Ok(())
     }
 
+    /// Antwort auf „Projektversion verwenden?“ (#397) für die Projektwurzel `root` merken (`trust.json`). „Verwenden“
+    /// beendet die Server dort, damit im nächsten Bild der des Projekts startet.
+    pub(crate) fn smart_project_answer(&mut self, root: &Path, allow: bool, data: &Path) -> Result<(), String> {
+        let t = self.smart.trust(data);
+        let before = t.project_answer(root);
+        if !t.set_project(root, allow) {
+            return Err(crate::state::t("Der Ordner ist nicht (mehr) vertraut.", "The folder is not trusted (any more).").to_string());
+        }
+        t.save(data).map_err(|e| e.to_string())?;
+        self.smart_project_reset(root, allow || before == Some(true));
+        Ok(())
+    }
+
+    /// Antwort vergessen (Einstellungen: *Entziehen*): laufende Server des Projekts enden sofort, die nächste Suche
+    /// nimmt wieder Sprachpaket bzw. PATH, und die Hinweisleiste fragt erneut.
+    pub(crate) fn smart_project_forget(&mut self, root: &Path, data: &Path) -> Result<(), String> {
+        let t = self.smart.trust(data);
+        let before = t.project_answer(root);
+        if t.forget_project(root) {
+            t.save(data).map_err(|e| e.to_string())?;
+        }
+        self.smart_project_reset(root, before == Some(true));
+        Ok(())
+    }
+
+    /// Nach einer geänderten Antwort bzw. entzogenem Vertrauen: gesuchte Server unter `folder` neu suchen, Leisten weg,
+    /// mit `stop` die Server dort beenden.
+    fn smart_project_reset(&mut self, folder: &Path, stop: bool) {
+        self.smart.found.retain(|(_, r), _| !lsp::trust::within(folder, r));
+        self.smart.project_bar.retain(|_, (r, _)| !lsp::trust::within(folder, r));
+        self.smart.project_later.retain(|r| !lsp::trust::within(folder, r));
+        if stop {
+            self.smart.servers.stop_in(folder);
+        }
+    }
+
     /// Cursor (Zeile, Spalte in der Kodierung des Servers) und Adresse eines Dokuments der Gruppe `g`.
-    fn smart_pos(&mut self, doc: u64, g: u64) -> Option<(lsp::Key, String, proto::Pos, usize)> {
+    pub(super) fn smart_pos(&mut self, doc: u64, g: u64) -> Option<(lsp::Key, String, proto::Pos, usize)> {
         let d = self.smart.docs.get(&doc)?;
         let (key, uri, enc) = (d.key.clone(), d.uri.clone(), d.encoding);
         let idx = self.panes.groups.get(&g)?.active;
@@ -467,9 +770,77 @@ impl EditorUi {
         Some((key, uri, proto::Pos { line: lc.line as u32, character: enc.column_of(line, lc.col) }, head))
     }
 
+    /// Neues Ticket für eine Anfrage (Vervollständigen und #397 teilen die Zählung).
+    pub(super) fn smart_ticket(&mut self) -> u64 {
+        self.smart.ticket += 1;
+        self.smart.ticket
+    }
+
+    /// Server, Adresse und LSP-Position des Zeichens `c` eines Dokuments im Smart-Modus.
+    pub(super) fn smart_lsp_pos(&self, doc: u64, c: usize) -> Option<(lsp::Key, String, proto::Pos)> {
+        let d = self.smart.docs.get(&doc)?;
+        let docm = self.docs.get(&doc)?.doc.as_ref()?;
+        let c = c.min(docm.len_chars());
+        let lc = crate::editor::text::pos_to_linecol(docm.rope(), c);
+        let line = docm.line_string(lc.line);
+        let line = line.trim_end_matches(['\n', '\r']);
+        Some((d.key.clone(), d.uri.clone(), proto::Pos { line: lc.line as u32, character: d.encoding.column_of(line, lc.col) }))
+    }
+
+    /// Auslösezeichen der Signaturhilfe des Servers eines Dokuments: (öffnen, neu fragen).
+    pub(super) fn smart_signature_triggers(&self, doc: u64) -> (Vec<char>, Vec<char>) {
+        let caps = self.smart.docs.get(&doc).and_then(|x| self.smart.servers.entries.get(&x.key)).and_then(|en| en.client.as_ref()).map(|c| &c.caps);
+        let chars = |v: &Vec<String>| v.iter().filter_map(|t| t.chars().next()).collect::<Vec<char>>();
+        caps.filter(|c| c.signature_help).map(|c| (chars(&c.signature_triggers), chars(&c.signature_retriggers))).unwrap_or_default()
+    }
+
+    /// Kodierung der Spalten des Servers eines Dokuments im Smart-Modus.
+    pub(super) fn smart_doc_encoding(&self, doc: u64) -> Option<proto::Encoding> {
+        self.smart.docs.get(&doc).map(|d| d.encoding)
+    }
+
+    /// Server, Adresse, Kodierung und zuletzt an den Server gesendeter Stand (`revision`) eines Dokuments im
+    /// Smart-Modus (#397).
+    pub(super) fn smart_doc_info(&self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding, u64)> {
+        self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.encoding, d.sent_rev))
+    }
+
+    /// Zeitpunkt der letzten Änderung, die an den Server ging (Tipp-Pause der Gliederung, #397).
+    pub(super) fn smart_edited_at(&self, doc: u64) -> Option<Instant> {
+        self.smart.docs.get(&doc).map(|d| d.edited_at)
+    }
+
+    /// Dokument, das beim Server `key` unter `uri` offen ist (#397: Ziele einer Bearbeitung).
+    pub(super) fn smart_doc_by_uri(&self, key: &lsp::Key, uri: &str) -> Option<u64> {
+        self.smart.docs.iter().find(|(_, d)| d.key == *key && d.uri == uri).map(|(id, _)| *id)
+    }
+
+    /// Den Text eines Dokuments sofort an seinen Server senden, falls der noch einen älteren Stand hat (vor Anfragen
+    /// außerhalb des Bildtakts: Formatieren beim Speichern, später MCP). Liefert Server, Adresse und Kodierung.
+    pub(crate) fn smart_sync(&mut self, doc: u64) -> Option<(lsp::Key, String, proto::Encoding)> {
+        let (key, uri, sent) = self.smart.docs.get(&doc).map(|d| (d.key.clone(), d.uri.clone(), d.sent_rev))?;
+        let (rev, text) = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| (d.revision(), d.text()))?;
+        let c = self.smart.servers.client(&key)?;
+        if sent != rev {
+            c.change(&uri, &text)?;
+            let enc = c.caps.encoding;
+            if let Some(d) = self.smart.docs.get_mut(&doc) {
+                d.sent_rev = rev;
+                d.edited_at = Instant::now();
+                d.encoding = enc;
+            }
+            self.smart.shown.remove(&doc);
+        }
+        let enc = self.smart.docs.get(&doc).map(|d| d.encoding)?;
+        Some((key, uri, enc))
+    }
+
     /// Vervollständigung anfragen (Strg+Leertaste bzw. nach Auslösezeichen/Pause). `trigger` = Auslösezeichen.
     pub(crate) fn smart_complete(&mut self, doc: u64, g: u64, trigger: Option<char>) {
+        // Den getippten Stand zuerst senden: sonst fragt die Anfrage den Server nach einer Stelle im alten Text.
+        self.smart_sync(doc);
         let Some((key, uri, pos, head)) = self.smart_pos(doc, g) else { return };
+        let at = (self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| d.revision()).unwrap_or(0), head);
         let start = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| word_start(d, head)).unwrap_or(head);
         self.smart.ticket += 1;
         let ticket = self.smart.ticket;
@@ -477,8 +848,46 @@ impl EditorUi {
         c.cancel_completions();
         if c.complete(&uri, pos, trigger, ticket, 500) {
             let items = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.start == start).map(|p| p.items.clone()).unwrap_or_default();
-            self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false });
+            let rect = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.group == g).and_then(|p| p.rect);
+            self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false, at, rect });
             self.smart_refilter();
+        }
+    }
+
+    /// Popup der Vervollständigung schließen und eine fällige Anfrage verwerfen.
+    pub(crate) fn smart_close_completion(&mut self) {
+        self.smart.popup = None;
+        self.smart.auto = None;
+    }
+
+    /// Stand des Dokuments und Cursor der aktiven Ansicht der Gruppe `g`, wenn dort `doc` offen ist.
+    fn completion_cursor(&self, doc: u64, g: u64) -> Option<(u64, usize)> {
+        let t = self.panes.groups.get(&g)?.active_tab()?;
+        if t.doc != doc || t.diff.is_some() {
+            return None;
+        }
+        let d = self.docs.get(&doc)?.doc.as_ref()?;
+        let mut sels = t.view.sels.clone()?;
+        d.sync(&mut sels);
+        let p = sels.primary();
+        p.is_empty().then_some((d.revision(), p.head.min(d.len_chars())))
+    }
+
+    /// Je Bild (Klicktest 3.5.0): Popup schließen bei anderem Reiter, Cursor bzw. Text ohne Tippen geändert (Klick,
+    /// Pfeile, Rückgängig, Server, Agent), Auswahl, Verlust des Fokus (`focused` = Gruppe mit dem Textfokus; außer die
+    /// Maus steht über dem Popup) und sobald eine andere Aktion läuft (Umbenennen, Quick-Fix, Vorschau, Gliederung).
+    pub(crate) fn smart_completion_guard(&mut self, focused: Option<u64>, pointer: Option<egui::Pos2>) {
+        if let Some((doc, g, _)) = self.smart.auto
+            && (focused != Some(g) || self.completion_cursor(doc, g).is_none())
+        {
+            self.smart.auto = None;
+        }
+        let Some(p) = self.smart.popup.as_ref() else { return };
+        let on_popup = pointer.zip(p.rect).is_some_and(|(q, r)| r.expand(4.0).contains(q));
+        let other = self.smart.edit.rename.is_some() || self.smart.edit.fixes.as_ref().is_some_and(|f| f.menu) || self.smart.edit.preview.is_some() || self.smart.nav.peek.is_some() || self.smart.outline.jump.is_some();
+        let keep = !other && (focused == Some(p.group) || on_popup) && self.completion_cursor(p.doc, p.group) == Some(p.at);
+        if !keep {
+            self.smart_close_completion();
         }
     }
 
@@ -513,6 +922,10 @@ impl EditorUi {
                 self.smart_complete(doc, g, None);
                 return;
             } else {
+                let rev = d.revision();
+                if let Some(p) = self.smart.popup.as_mut() {
+                    p.at = (rev, head);
+                }
                 self.smart_refilter();
                 return;
             }
@@ -566,8 +979,8 @@ impl EditorUi {
         let head = sels.primary().head.min(doc.len_chars());
         let (range, raw) = match &item.text_edit {
             // Bereich des Servers nur in der Zeile des Cursors und mit Anfang vor ihm – sonst ab dem Wortanfang.
-            Some((span, text)) => (accept_range(doc, span_to_chars(doc, *span, enc), head, p.start), text.clone()),
-            None => (p.start.min(head)..head, item.insert.clone()),
+            Some((span, text)) => (accept_range(doc, Some(span_to_chars(doc, *span, enc)), head, p.start), text.clone()),
+            None => (accept_range(doc, None, head, p.start), item.insert.clone()),
         };
         let (text, stops) = if item.snippet { expand_snippet(&raw) } else { (raw.clone(), Vec::new()) };
         let mut edits = vec![TextEdit::new(range.clone(), text.clone())];
@@ -654,15 +1067,25 @@ impl EditorUi {
     }
 }
 
-/// Bereich, den ein Vorschlag ersetzt: der des Servers nur in der Zeile des Cursors und mit Anfang vor ihm (bis
-/// mindestens zum Cursor), sonst vom Wortanfang `start` bis zum Cursor.
-pub(crate) fn accept_range(doc: &crate::editor::Document, r: Range<usize>, head: usize, start: usize) -> Range<usize> {
+/// Bereich, den ein Vorschlag ersetzt: der des Servers nur in der Zeile des Cursors und mit Anfang vor ihm, sonst ab
+/// dem Wortanfang `start`; das Ende ist mindestens das Ende des Worts am Cursor. Klicktest 3.5.0: Stand der Cursor in
+/// `hel|per`, ersetzte „helper_two“ nur „hel“ – es entstand `helper_twoper`. Jetzt wird das ganze Wort ersetzt.
+pub(crate) fn accept_range(doc: &crate::editor::Document, r: Option<Range<usize>>, head: usize, start: usize) -> Range<usize> {
     let line = doc.char_to_line(head);
-    if r.start <= head && doc.char_to_line(r.start) == line && doc.char_to_line(r.end) == line {
-        r.start..r.end.max(head)
-    } else {
-        start.min(head)..head
+    let end = word_end(doc, head);
+    match r {
+        Some(r) if r.start <= head && doc.char_to_line(r.start) == line && doc.char_to_line(r.end) == line => r.start..r.end.max(end),
+        _ => start.min(head)..end,
     }
+}
+
+/// Ende des Worts ab `head` (Wortzeichen hinter dem Cursor).
+fn word_end(d: &crate::editor::Document, head: usize) -> usize {
+    let mut e = head;
+    while d.char_at(e).is_some_and(crate::editor::text::is_word_char) {
+        e += 1;
+    }
+    e
 }
 
 /// Anfang des Worts vor `head`.
@@ -675,7 +1098,7 @@ fn word_start(d: &crate::editor::Document, head: usize) -> usize {
 }
 
 /// LSP-Bereich → Zeichenbereich im Dokument (in seinen Grenzen).
-fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, enc: proto::Encoding) -> Range<usize> {
+pub(super) fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, enc: proto::Encoding) -> Range<usize> {
     let at = |p: proto::Pos| {
         let n = doc.len_lines();
         let line = (p.line as usize).min(n.saturating_sub(1));
@@ -696,7 +1119,7 @@ fn to_shown(doc: &crate::editor::Document, items: &[proto::Diagnostic], enc: pro
         .map(|d| {
             let r = span_to_chars(doc, d.range, enc);
             let lc = crate::editor::text::pos_to_linecol(doc.rope(), r.start);
-            Shown { range: r, line: lc.line, col: lc.col, severity: d.severity, message: d.message.clone(), unnecessary: d.unnecessary, deprecated: d.deprecated }
+            Shown { range: r, line: lc.line, col: lc.col, severity: d.severity, message: d.message.clone(), unnecessary: d.unnecessary, deprecated: d.deprecated, source: d.source.clone(), code: d.code.clone() }
         })
         .collect()
 }
@@ -962,15 +1385,166 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #397: Server des Projekts – erst nach „Verwenden“ gestartet (bis dahin der aus Paket/PATH, hier der Ersatz),
+    /// Antwort in `trust.json`, Entziehen fällt sofort zurück, „Nicht für diesen Ordner“ fragt nicht mehr.
+    #[test]
+    fn project_servers_start_only_after_use_and_fall_back_on_revoke() {
+        let Some(exe) = crate::lsp::client::tests::fake_server_exe() else {
+            eprintln!("fake_lsp fehlt – übersprungen");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("pd-smart-proj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let proj = dir.join("proj");
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        std::fs::write(proj.join("Cargo.toml"), "[package]\n").unwrap();
+        let file = proj.join("main.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+        // „Server des Projekts“: eine Kopie des Ersatz-Servers als `.venv`-Programm für rust-analyzer
+        let pexe = if cfg!(windows) { proj.join(".venv").join("Scripts").join("rust-analyzer.exe") } else { proj.join(".venv").join("bin").join("rust-analyzer") };
+        std::fs::create_dir_all(pexe.parent().unwrap()).unwrap();
+        std::fs::copy(&exe, &pexe).unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let prefs = EditorPrefs::default();
+        let settings = lsp::SmartSettings::default();
+        let mut ed = EditorUi::default();
+        ed.smart.test_resolve = Some(servers::Launch { program: exe.clone(), args: vec![], found: exe.clone(), rustup_proxy: false, lsp_root: None, raw_tail: None, invalid: None });
+        let id = ed.open_path(&file, false);
+        ed.docs.get_mut(&id).unwrap().ensure_loaded_now(&prefs);
+        ed.set_doc_mode(id, Some(Mode::Smart));
+        let root = lsp::trust::normalize(&proj);
+        let program = |ed: &EditorUi| -> Option<PathBuf> { ed.smart.servers.entries.values().find(|e| e.client.as_ref().is_some_and(|c| !matches!(c.state, client::State::Exited(_)))).map(|e| e.launch.program.clone()) };
+        let wait = |ed: &mut EditorUi, what: &str, ok: &dyn Fn(&EditorUi) -> bool| {
+            let t0 = Instant::now();
+            while !ok(ed) {
+                ed.smart_tick(&prefs, &settings, &data);
+                assert!(t0.elapsed() < Duration::from_secs(15), "{what}: {:?}", ed.smart.state_of(id));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait(&mut ed, "Vertrauensfrage", &|ed| ed.smart.state_of(id) == State::NeedsTrust(root.clone()));
+        assert!(ed.smart.project_bar.is_empty(), "vor dem Vertrauen keine Frage");
+        ed.smart_trust(&root, &data).unwrap();
+        // Ohne Antwort: Leiste mit Pfad, Server bleibt der Ersatz (nichts aus dem Projekt läuft)
+        wait(&mut ed, "Leiste", &|ed| ed.smart.project_bar.contains_key(&id) && matches!(ed.smart.state_of(id), State::Running(_)));
+        let (broot, found) = ed.smart.project_bar[&id].clone();
+        assert_eq!(broot, root);
+        assert_eq!(found.place, lsp::project::Place::Venv);
+        assert!(found.version.is_none(), "keine .dist-info: Version unbekannt");
+        assert_eq!(program(&ed), Some(exe.clone()));
+        // „Verwenden“: gemerkt, der Server des Projekts startet
+        ed.smart_project_answer(&root, true, &data).unwrap();
+        assert_eq!(Trust::load(&data).project_answer(&root), Some(true));
+        wait(&mut ed, "Projekt-Server", &|ed| program(ed).as_deref() == Some(pexe.as_path()) && matches!(ed.smart.state_of(id), State::Running(_)));
+        assert!(!ed.smart.project_bar.contains_key(&id), "keine Leiste mehr");
+        // Entziehen der Antwort: sofort zurück auf den Ersatz, die Leiste fragt wieder
+        ed.smart_project_forget(&root, &data).unwrap();
+        assert_ne!(program(&ed).as_deref(), Some(pexe.as_path()), "Server des Projekts endet sofort");
+        wait(&mut ed, "zurück", &|ed| program(ed).as_deref() == Some(exe.as_path()) && ed.smart.project_bar.contains_key(&id));
+        // „Nicht für diesen Ordner“: keine Leiste, Ersatz bleibt
+        ed.smart_project_answer(&root, false, &data).unwrap();
+        for _ in 0..20 {
+            ed.smart_tick(&prefs, &settings, &data);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ed.smart.project_bar.is_empty());
+        assert_eq!(program(&ed), Some(exe.clone()));
+        // Vertrauen entziehen nimmt die Antwort mit
+        ed.smart_revoke(&root, &data).unwrap();
+        assert!(Trust::load(&data).project_answers().is_empty());
+        assert_eq!(ed.smart.servers.running(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn server_ranges_are_only_taken_on_the_cursor_line_and_before_it() {
         let d = crate::editor::Document::from_text("let ab = 1;\nfoo.ba\n");
         let head = d.line_to_char(1) + 6; // nach „ba“
         let start = d.line_to_char(1) + 4;
-        assert_eq!(accept_range(&d, d.line_to_char(1) + 4..d.line_to_char(1) + 6, head, start), start..head, "passt");
-        assert_eq!(accept_range(&d, 0..3, head, start), start..head, "andere Zeile: ab Wortanfang");
-        assert_eq!(accept_range(&d, head + 1..head + 1, head, start), start..head, "hinter dem Cursor");
-        assert_eq!(accept_range(&d, d.line_to_char(1)..d.line_to_char(1) + 7, head, start), start..head, "bis in die nächste Zeile");
+        assert_eq!(accept_range(&d, Some(d.line_to_char(1) + 4..d.line_to_char(1) + 6), head, start), start..head, "passt");
+        assert_eq!(accept_range(&d, Some(0..3), head, start), start..head, "andere Zeile: ab Wortanfang");
+        assert_eq!(accept_range(&d, Some(head + 1..head + 1), head, start), start..head, "hinter dem Cursor");
+        assert_eq!(accept_range(&d, Some(d.line_to_char(1)..d.line_to_char(1) + 7), head, start), start..head, "bis in die nächste Zeile");
+        assert_eq!(accept_range(&d, None, head, start), start..head, "ohne Bereich des Servers");
+    }
+
+    /// Klicktest 3.5.0: Cursor mitten im Wort (`hel|per`, z. B. nach Rückgängig): der Vorschlag ersetzt das ganze Wort –
+    /// mit und ohne Bereich des Servers (dessen `insert`-Bereich endet am Cursor) –, nicht nur „hel“ (`helper_twoper`).
+    #[test]
+    fn accepting_inside_a_word_replaces_the_whole_word() {
+        let d = crate::editor::Document::from_text("    let total = b::helper(1, 2);\n");
+        let start = 19; // „helper“
+        let head = start + 3; // hel|per
+        assert_eq!(d.slice_string(start..start + 6), "helper");
+        assert_eq!(accept_range(&d, None, head, start), start..start + 6);
+        assert_eq!(accept_range(&d, Some(start..head), head, start), start..start + 6, "insert-Bereich des Servers");
+        assert_eq!(accept_range(&d, Some(start..start + 6), head, start), start..start + 6, "replace-Bereich des Servers");
+        // Am Wortende bleibt alles beim Alten; `(` gehört nicht zum Wort.
+        assert_eq!(accept_range(&d, None, start + 6, start), start..start + 6);
+    }
+
+    /// Ansicht mit `text` und dem Cursor bei `at`; die Vervollständigung scheint offen (ohne Server).
+    fn popup_setup(text: &str, at: usize) -> (EditorUi, u64, u64) {
+        let mut ed = EditorUi::default();
+        let id = ed.new_untitled(Some(text));
+        ed.docs.get_mut(&id).unwrap().ensure_loaded_now(&EditorPrefs::default());
+        let g = ed.panes.focused;
+        set_cursor(&mut ed, g, at);
+        let rev = ed.docs[&id].doc.as_ref().unwrap().revision();
+        ed.smart.popup = Some(Popup { doc: id, group: g, start: at - 3, waiting: true, at: (rev, at), ..Default::default() });
+        (ed, id, g)
+    }
+
+    fn set_cursor(ed: &mut EditorUi, g: u64, at: usize) {
+        let idx = ed.panes.groups[&g].active;
+        let (Some(v), Some(e)) = ed.view_doc_mut(g, idx) else { panic!("Ansicht") };
+        let d = e.doc.as_ref().unwrap();
+        v.sync(d);
+        v.sels = Some(d.new_selections(at));
+    }
+
+    /// Klicktest 3.5.0: Die Vervollständigung bleibt nur, solange Fokus, Reiter, Cursor und Text passen und keine andere
+    /// Aktion läuft.
+    #[test]
+    fn completion_closes_on_click_tab_switch_focus_loss_and_other_actions() {
+        let (mut ed, _, g) = popup_setup("let helper = 1;\n", 7);
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_some(), "nichts geändert: bleibt");
+        // Fokus woanders – außer die Maus steht über dem Popup (Klick auf einen Eintrag).
+        ed.smart.popup.as_mut().unwrap().rect = Some(egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(100.0, 40.0)));
+        ed.smart_completion_guard(None, Some(egui::pos2(20.0, 20.0)));
+        assert!(ed.smart.popup.is_some(), "Maus über dem Popup");
+        ed.smart_completion_guard(None, Some(egui::pos2(300.0, 20.0)));
+        assert!(ed.smart.popup.is_none(), "Fokus verloren");
+        // Klick an eine andere Stelle (auch im selben Wort).
+        let (mut ed, _, g) = popup_setup("let helper = 1;\n", 7);
+        set_cursor(&mut ed, g, 8);
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "Cursor bewegt");
+        // Text ohne Tippen geändert (Rückgängig, Server, Agent).
+        let (mut ed, id, g) = popup_setup("let helper = 1;\n", 7);
+        {
+            let e = ed.docs.get_mut(&id).unwrap();
+            let d = e.doc.as_mut().unwrap();
+            let mut s = d.new_selections(0);
+            d.apply_edits(&mut s, vec![TextEdit::new(0..0, "x".to_string())], EditOrigin::User).unwrap();
+        }
+        set_cursor(&mut ed, g, 7);
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "Text geändert");
+        // Anderer Reiter.
+        let (mut ed, _, g) = popup_setup("let helper = 1;\n", 7);
+        let other = ed.new_untitled(Some("other"));
+        ed.docs.get_mut(&other).unwrap().ensure_loaded_now(&EditorPrefs::default());
+        assert_ne!(ed.panes.groups[&g].active_tab().map(|t| t.doc), ed.smart.popup.as_ref().map(|p| p.doc));
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "Reiterwechsel");
+        // Eine andere Aktion (F2 Umbenennen, Vorschau, Gliederung …) beginnt.
+        let (mut ed, id, g) = popup_setup("let helper = 1;\n", 7);
+        ed.smart.edit.rename = Some(super::super::smart_edit::RenameBox::for_test(id, g));
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "andere Aktion");
     }
 
     /// `C:\\vertraut\\..\\fremd\\…` gilt nicht als vertraut, und so geöffnete Dateien bekommen ihren echten Pfad.

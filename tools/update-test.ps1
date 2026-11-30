@@ -1,12 +1,16 @@
 ﻿# Update-Test des Installers: alte Version installieren, Nutzerdaten/Autostart/Kontextmenü anlegen, neuen Installer darüberspielen.
-#   .\tools\update-test.ps1 [-Old <Setup.exe>] [-New <Setup.exe>]
+#   .\tools\update-test.ps1 [-Old <Setup.exe>] [-New <Setup.exe>] [-Ls <paneldeck-ls.exe>] [-Full <Setup-full.exe>]
+# -Ls: paneldeck-ls.exe, die der neue Installer enthalten muss (Grundpaket seit 3.5.0; Probe-Installer: die Datei neben -Exe, falls da).
+# -Full: zusätzlich der Full-Installer (Sprachpaket + llama.cpp): stilles Update ohne Komponenten bleibt ohne, mit installierten
+#   Komponenten werden sie ersetzt (CUDA-Ordner des Nutzers bleibt, kein langpack.new/.old übrig, Marker .content-sha256 da), der
+#   Lite-Installer lässt langpack\ danach unberührt, und ein Sprachpaket in Benutzung (gesperrte Datei) bleibt unverändert und heil.
 # Ohne -Old: der neueste andere Installer in dist\; gibt es keinen, wird ein "Vorgänger" aus der aktuellen .exe gebaut (mit angehängten Füllbytes).
 # Ohne -New wird aus der gebauten paneldeck.exe ein Probe-Installer gebaut (im Temp-Ordner, nicht nach dist\).
 # -Exe: die gebaute .exe (Standard: $env:CARGO_TARGET_DIR\release\paneldeck.exe, sonst target\release\paneldeck.exe).
 # -TempRoot: wo der Temp-Ordner entsteht (Standard: %TEMP%), z. B. ein vom Virenscanner ausgenommener Ordner.
 # Alles läuft in einem Temp-Ordner mit Schein-Profil (USERPROFILE); die Registry-Einträge des Installers werden am Ende entfernt.
 # Bricht ab, wenn auf dem Rechner schon eine echte Installation (Registry-Einträge von Paneldeck) existiert.
-param([string]$Old = '', [string]$New = '', [string]$Exe = '', [string]$TempRoot = '')
+param([string]$Old = '', [string]$New = '', [string]$Exe = '', [string]$TempRoot = '', [string]$Ls = '', [string]$Full = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $makensis = @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -61,11 +65,14 @@ try {
       & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\fetch-conpty.ps1" -Dest $conptyDir | Out-Host
       if ($LASTEXITCODE) { throw 'ConPTY (tools\fetch-conpty.ps1) fehlt' }
     }
-    & $makensis -V1 "-DVERSION=probe" "-DEXE=$Exe" "-DOUTFILE=$New" "-DCONPTY_DIR=$conptyDir" "$root\installer\paneldeck.nsi" | Out-Null
+    $probeLs = Join-Path (Split-Path $Exe) 'paneldeck-ls.exe'
+    if (-not $Ls -and (Test-Path $probeLs)) { $Ls = $probeLs }
+    $lsDef = @(); if ($Ls) { $lsDef = @("-DLS_EXE=$Ls") }
+    & $makensis -V1 "-DVERSION=probe" "-DEXE=$Exe" "-DOUTFILE=$New" "-DCONPTY_DIR=$conptyDir" @lsDef "$root\installer\paneldeck.nsi" | Out-Null
     if (-not (Test-Path $New)) { throw 'Probe-Installer nicht gebaut' }
   }
   if (-not $Old) {
-    $cand = Get-ChildItem (Join-Path $root 'dist\Paneldeck-Setup-*.exe') -ErrorAction SilentlyContinue | Where-Object { (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $New).Hash } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $cand = Get-ChildItem (Join-Path $root 'dist\Paneldeck-Setup-*.exe') -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-full.exe' -and (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $New).Hash } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($cand) { $Old = $cand.FullName }
     else {
       if (-not $makensis) { throw 'makensis nicht gefunden (für den Vorgänger-Installer)' }
@@ -116,6 +123,9 @@ try {
   Check 'Deinstaller vorhanden' (Test-Path "$inst\Uninstall.exe")
   Check 'Lizenzen installiert (LICENSE, THIRD_PARTY_LICENSES.txt, licenses)' ((Test-Path "$inst\LICENSE") -and (Test-Path "$inst\THIRD_PARTY_LICENSES.txt") -and (Test-Path "$inst\licenses\LICENSE-Cascadia.txt"))
   Check 'Mitgelieferte ConPTY installiert (conpty.dll, OpenConsole.exe, Lizenz, NOTICE)' ((Test-Path "$inst\conpty.dll") -and (Test-Path "$inst\OpenConsole.exe") -and (Test-Path "$inst\licenses\LICENSE-ConPTY.txt") -and (Test-Path "$inst\licenses\NOTICE-ConPTY.md"))
+  if ($Ls) {
+    Check 'paneldeck-ls.exe neben paneldeck.exe installiert (Grundpaket)' ((Test-Path "$inst\paneldeck-ls.exe") -and ((Get-FileHash "$inst\paneldeck-ls.exe").Hash -eq (Get-FileHash $Ls).Hash))
+  }
 
   Write-Host '== Update bei LAUFENDEM Hub (Datei gesperrt)'
   [void](Install $Old 'alt')   # zurück auf alt, Daten bleiben
@@ -140,6 +150,56 @@ try {
   $t0 = Get-Date; while ((Test-Path "$inst\paneldeck.exe.old") -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 300 }
   Check 'paneldeck.exe.old ist nach dem Start weg' (-not (Test-Path "$inst\paneldeck.exe.old"))
 
+  if ($Full) {
+    if (-not (Test-Path $Full)) { throw "Full-Installer fehlt: $Full" }
+    Stop-Process -Id $hub2.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800
+    Write-Host "== Full-Installer still über eine Installation ohne Komponenten ($(Split-Path -Leaf $Full))"
+    Remove-Item "$inst\langpack", "$inst\llamacpp" -Recurse -Force -ErrorAction SilentlyContinue
+    $rc = Install $Full 'full'
+    Check 'Full (still, ohne Komponenten) Exit 0' ($rc -eq 0) "rc=$rc"
+    Check 'Full still: kein Sprachpaket nachinstalliert (war nicht da)' (-not (Test-Path "$inst\langpack"))
+    Check 'Full still: kein llama.cpp nachinstalliert (war nicht da)' (-not (Test-Path "$inst\llamacpp\cpu"))
+
+    Write-Host '== Full-Installer still mit installierten Komponenten: ersetzt sie, CUDA-Ordner bleibt'
+    New-Item -ItemType Directory -Force "$inst\langpack\tools\alt-werkzeug", "$inst\llamacpp\cpu", "$inst\llamacpp\cuda12" | Out-Null
+    [IO.File]::WriteAllText("$inst\langpack\tools\alt-werkzeug\tool.json", '{"format":1,"name":"alt-werkzeug","kind":"server","command":"x.exe"}', $u8)
+    [IO.File]::WriteAllText("$inst\llamacpp\cpu\llama-server.exe", 'kein echtes Programm', $u8)
+    [IO.File]::WriteAllText("$inst\llamacpp\cuda12\nutzer-cuda.dll", 'vom Nutzer ausgepackt', $u8)
+    $fakeLlama = (Get-FileHash "$inst\llamacpp\cpu\llama-server.exe").Hash
+    $rc = Install $Full 'full'
+    Check 'Full (still, mit Komponenten) Exit 0' ($rc -eq 0) "rc=$rc"
+    Check 'Sprachpaket ersetzt (pack.json da, altes Werkzeug weg)' ((Test-Path "$inst\langpack\pack.json") -and (Test-Path "$inst\langpack\tools") -and -not (Test-Path "$inst\langpack\tools\alt-werkzeug"))
+    $marker = if (Test-Path "$inst\langpack\.content-sha256") { (Get-Content -Raw "$inst\langpack\.content-sha256").Trim() } else { '' }
+    Check 'Marker langpack\.content-sha256 mitinstalliert (kein Neuladen beim ersten Update)' ($marker -match '^[0-9a-f]{64}$') $marker
+    Check 'kein paneldeck-ls im Sprachpaket' (-not (Test-Path "$inst\langpack\tools\paneldeck-ls"))
+    Check 'kein langpack.new / langpack.old übrig' (-not (Test-Path "$inst\langpack.new") -and -not (Test-Path "$inst\langpack.old"))
+    Check 'llama.cpp ersetzt (llama-server.exe echt)' ((Test-Path "$inst\llamacpp\cpu\llama-server.exe") -and ((Get-FileHash "$inst\llamacpp\cpu\llama-server.exe").Hash -ne $fakeLlama) -and (Test-Path "$inst\llamacpp\llamacpp.json"))
+    Check 'CUDA-Ordner des Nutzers bleibt (cuda12\nutzer-cuda.dll)' (Test-Path "$inst\llamacpp\cuda12\nutzer-cuda.dll")
+    if ($Ls) { Check 'paneldeck-ls.exe (Full) neben paneldeck.exe' ((Get-FileHash "$inst\paneldeck-ls.exe").Hash -eq (Get-FileHash $Ls).Hash) }
+
+    Write-Host '== Lite-Installer still danach: langpack\ bleibt unberührt, llama.cpp bleibt'
+    [IO.File]::WriteAllText("$inst\langpack\marker-lite.txt", 'bleibt', $u8)
+    $packHash = (Get-FileHash "$inst\langpack\pack.json").Hash
+    $rc = Install $New 'neu (lite nach full)'
+    Check 'Lite (still) Exit 0' ($rc -eq 0) "rc=$rc"
+    Check 'Lite fasst langpack\ nicht an (Marker und pack.json unverändert)' ((Test-Path "$inst\langpack\marker-lite.txt") -and ((Get-FileHash "$inst\langpack\pack.json").Hash -eq $packHash))
+    Check 'llama.cpp bleibt installiert' (Test-Path "$inst\llamacpp\cpu\llama-server.exe")
+    Check 'CUDA-Ordner bleibt (Lite)' (Test-Path "$inst\llamacpp\cuda12\nutzer-cuda.dll")
+
+    Write-Host '== Full-Installer still, Sprachpaket in Benutzung (gesperrte Datei): altes Paket bleibt heil'
+    [IO.File]::WriteAllText("$inst\langpack\marker-busy.txt", 'altes Paket', $u8)
+    $lock = [IO.File]::Open("$inst\langpack\pack.json", 'Open', 'Read', 'None')
+    try {
+      $rc = Install $Full 'full (Paket gesperrt)'
+      Write-Host "      Installer-Exit: $rc"
+      Check 'Full (Paket gesperrt) endet ohne Hängen' ($rc -ne -999) "rc=$rc"
+      Check 'gesperrtes Paket: bisheriges Paket unverändert (Marker da, pack.json gleich)' ((Test-Path "$inst\langpack\marker-busy.txt") -and (Test-Path "$inst\langpack\tools"))
+      Check 'gesperrtes Paket: kein langpack.new übrig' (-not (Test-Path "$inst\langpack.new"))
+      Check 'gesperrtes Paket: Programm trotzdem aktualisiert (paneldeck.exe neu)' ((Get-FileHash "$inst\paneldeck.exe").Hash -eq $newExeHash)
+    } finally { $lock.Close() }
+    Check 'nach dem Entsperren: pack.json lesbar und gleich' ((Get-FileHash "$inst\langpack\pack.json").Hash -eq $packHash)
+  }
+
   Write-Host '== Deinstallation: Instanz-Autostart und eigene MCP-Einträge entfernen, fremde behalten'
   Stop-Process -Id $hub2.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800
   Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue   # sonst fragt der Deinstaller nach den Daten
@@ -162,6 +222,11 @@ try {
   Check 'Standard-Autostart entfernt' (-not (Reg $runKey 'Paneldeck'))
   Check 'Kontextmenü entfernt' (-not (@($regKeys | Where-Object { $_ -like '*Classes*' -and (Test-Path $_) }).Count))
   Check 'Mitgelieferte ConPTY entfernt' (-not (Test-Path "$inst\conpty.dll") -and -not (Test-Path "$inst\OpenConsole.exe") -and -not (Test-Path "$inst\licenses\LICENSE-ConPTY.txt"))
+  if ($Ls) { Check 'paneldeck-ls.exe entfernt' (-not (Test-Path "$inst\paneldeck-ls.exe")) }
+  if ($Full) {
+    Check 'Sprachpaket entfernt' (-not (Test-Path "$inst\langpack"))
+    Check 'llama.cpp-Builds entfernt, CUDA-Datei des Nutzers bleibt' (-not (Test-Path "$inst\llamacpp\cpu") -and -not (Test-Path "$inst\llamacpp\vulkan") -and (Test-Path "$inst\llamacpp\cuda12\nutzer-cuda.dll"))
+  }
   $cjAfter = (Get-Content -Raw $claudeJson) | ConvertFrom-Json
   $names = @($cjAfter.mcpServers.PSObject.Properties.Name)
   Check 'MCP: paneldeck und paneldeck-p1 (diese exe) entfernt' (-not ($names -contains 'paneldeck') -and -not ($names -contains 'paneldeck-p1')) ($names -join ',')

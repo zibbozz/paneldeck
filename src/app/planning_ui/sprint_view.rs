@@ -696,7 +696,9 @@ fn draw_rows(ui: &mut Ui, d: &DrawCx, rows: &[Row], shown: usize, sec: Section, 
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::hover());
         let resp = ui.interact(rect, Id::new(("sprint_row", id)), Sense::click_and_drag());
         if ui.is_rect_visible(rect) {
-            paint_row(ui, rect, row, selected, resp.hovered() && d.dragging.is_empty(), is_dragged);
+            let cut = paint_row(ui, rect, row, selected, resp.hovered() && d.dragging.is_empty(), is_dragged);
+            // Gekürzter Titel: voller Text beim Überfahren (#423)
+            let _ = crate::afford::FullTip::full_tip(resp.clone(), cut && d.dragging.is_empty(), &row.ticket.title, "");
         }
         if resp.hovered() && d.dragging.is_empty() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -776,7 +778,8 @@ fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32, strik
     ui.painter().layout_job(job)
 }
 
-fn paint_row(ui: &Ui, rect: Rect, row: &Row, selected: bool, hovered: bool, dragged: bool) {
+/// Zeichnet eine Zeile; `true`, wenn der Titel mit „…“ gekürzt wurde.
+fn paint_row(ui: &Ui, rect: Rect, row: &Row, selected: bool, hovered: bool, dragged: bool) -> bool {
     let v = ui.visuals();
     let fade = if dragged { 0.35 } else if row.done { 0.62 } else { 1.0 };
     let p = ui.painter();
@@ -812,10 +815,12 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Row, selected: bool, hovered: bool, drag
     p.galley(Pos2::new(kx, rect.center().y - key.size().y / 2.0), key, dim);
     let tx = kx + key_w + 10.0;
     let title = one_line(ui, &row.ticket.title, FontId::proportional(13.5), text, right - tx, row.done);
+    let cut = title.elided;
     p.galley(Pos2::new(tx, rect.center().y - title.size().y / 2.0), title, text);
     if row.ticket.flagged {
         widgets::type_icon(p, "flag", Pos2::new(rect.left() + 3.0, rect.center().y), 9.0, Color32::from_rgb(0xe0, 0x6c, 0x5b).gamma_multiply(fade));
     }
+    cut
 }
 
 /// Aktiver Sprint des Projekts (für die Unteransicht).
