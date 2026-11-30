@@ -236,8 +236,14 @@ mod tests {
         let (_, a) = analyze(&Ini, "x=1\n[Main]\nName = A\nname=B\n[Other\n[main]\nbroken line\n; ok\n");
         assert_eq!(names(&a), vec!["x", "Main", "Name", "name", "Other", "main"]);
         assert_eq!(codes(&a), vec!["outside-section", "duplicate-key", "unclosed-section", "duplicate-section", "syntax"]);
-        let (_, a) = analyze_at(&Ini, "root = true\n[*]\nindent_style = space\n", "file:///C:/p/.editorconfig");
-        assert!(codes(&a).is_empty());
+        // Adresse wie vom Editor der jeweiligen Plattform (`file:///C:/…` wird unter Linux/macOS zu einem einzigen
+        // Dateinamen `C:\p\.editorconfig`, den es dort nie gibt).
+        let ec = if cfg!(windows) { "file:///C:/p/.editorconfig" } else { "file:///p/.editorconfig" };
+        let (_, a) = analyze_at(&Ini, "root = true\n[*]\nindent_style = space\n", ec);
+        assert!(codes(&a).is_empty(), "{:?}", a.diags);
+        // ohne Sonderfall: Schlüssel vor dem ersten Abschnitt werden gemeldet
+        let (_, a) = analyze_at(&Ini, "root = true\n[*]\nindent_style = space\n", &ec.replace(".editorconfig", "x.ini"));
+        assert_eq!(codes(&a), vec!["outside-section"]);
         let (_, a) = analyze_at(&Ini, "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\X]\r\n\"Wert\"=\"a\"\r\n@=\"b\"\r\n\"Lang\"=hex:01,02,\\\r\n  03,04\r\n", "file:///C:/p/x.reg");
         assert!(codes(&a).is_empty(), "{:?}", a.diags);
     }
