@@ -179,6 +179,9 @@ impl EditorUi {
         if !matches!(self.smart.state_of(doc), State::Running(_)) {
             return false;
         }
+        // Klicktest 3.5.0: den getippten Stand zuerst senden. Sonst fragte die Anfrage im alten Text – `(` bzw. `,` vor
+        // einem schon vorhandenen `)` lag dort hinter der Klammer, der Server meldete keine Hilfe.
+        self.smart_sync(doc);
         let Some((key, uri, pos, head)) = self.smart_pos(doc, g) else { return false };
         let Some(d) = self.docs.get(&doc).and_then(|e| e.doc.as_ref()) else { return false };
         let lo = head.saturating_sub(PAREN_SCAN);

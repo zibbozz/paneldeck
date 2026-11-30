@@ -25,13 +25,15 @@ struct H {
     rect: Rect,
     prefs: EditorPrefs,
     mods: Modifiers,
+    /// Letztes Bild: (`edited`, `typed`) aus [`text::TextOut`].
+    out: (bool, bool),
 }
 
 impl H {
     fn new(text: &str) -> H {
         let mut d = DocEntry::untitled(1, None);
         d.doc = Some(Document::from_text(text));
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, d, view: View::default(), wrap: false, rect: Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(800.0, 400.0)), prefs: EditorPrefs::default(), mods: Modifiers::NONE };
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, d, view: View::default(), wrap: false, rect: Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(800.0, 400.0)), prefs: EditorPrefs::default(), mods: Modifiers::NONE, out: (false, false) };
         h.frames(2);
         h
     }
@@ -41,12 +43,15 @@ impl H {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 1000.0))), time: Some(self.t), events, modifiers: self.mods, ..Default::default() };
         let th = crate::theme::all()[0].clone();
         let (d, view, prefs, wrap, rect) = (&mut self.d, &mut self.view, &self.prefs, self.wrap, self.rect);
+        let mut res = (false, false);
         let _ = self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
                 let cx = TextCx { id: Id::new("hs_text"), font: FontId::monospace(FONT), theme: &th, prefs, wrap, minimap: false, request_focus: true, find: None, lang: crate::state::Lang::En, marks: None, popup_line: None, diags: None, bulb: None, smart_menu: None, ghost: None };
-                text::show(ui, rect, d, view, &cx);
+                let o = text::show(ui, rect, d, view, &cx);
+                res = (o.edited, o.typed);
             });
         });
+        self.out = res;
     }
 
     fn frames(&mut self, n: usize) {
@@ -516,4 +521,28 @@ fn every_cursor_line_counts_while_the_background_measurement_is_pending() {
     h.view.scroll_x = 1.0e7;
     h.frames(1);
     assert!(near(h.view.scroll_x, h.max_for(h.doc().line_len(10).max(h.doc().line_len(20)))), "nach der Messung: längste Zeile");
+}
+
+/// Klicktest 3.5.0: Nur Tippen (Zeichen, Rücktaste, Entf) zählt als `typed` und öffnet bzw. filtert die
+/// Vervollständigung; Rückgängig, Wiederholen, Einfügen und Ausschneiden nicht (danach öffnete sich die Liste von selbst).
+#[test]
+fn only_typing_counts_as_typed_not_undo_redo_or_paste() {
+    let mut h = H::new("let helper = 1;\n");
+    // Nur das eine Bild mit der Taste (`H::key` zeichnet danach noch eins).
+    let key = |h: &mut H, key: Key, modifiers: Modifiers| h.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+    h.frame(vec![Event::Text("x".into())]);
+    assert_eq!(h.out, (true, true), "Tippen");
+    key(&mut h, Key::Backspace, Modifiers::NONE);
+    assert_eq!(h.out, (true, true), "Rücktaste");
+    h.frame(vec![Event::Text("y".into())]);
+    key(&mut h, Key::Z, Modifiers::CTRL);
+    assert_eq!(h.out, (true, false), "Rückgängig");
+    key(&mut h, Key::Y, Modifiers::CTRL);
+    assert_eq!(h.out, (true, false), "Wiederholen");
+    h.frame(vec![Event::Paste("abc".into())]);
+    assert_eq!(h.out, (true, false), "Einfügen");
+    h.frame(vec![Event::Text("z".into()), Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }]);
+    assert_eq!(h.out, (true, false), "Tippen und Rückgängig im selben Bild");
+    key(&mut h, Key::ArrowLeft, Modifiers::NONE);
+    assert_eq!(h.out, (false, false), "nur bewegt");
 }

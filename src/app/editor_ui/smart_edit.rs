@@ -87,6 +87,14 @@ pub(crate) struct RenameBox {
     ticket: u64,
 }
 
+#[cfg(test)]
+impl RenameBox {
+    /// Offenes Eingabefeld ohne Server (Tests: andere Popups schließen, sobald es offen ist).
+    pub(crate) fn for_test(doc: u64, group: u64) -> Self {
+        RenameBox { doc, group, pos: Pos { line: 0, character: 0 }, rev: 0, old: String::new(), text: String::new(), waiting: false, focus: false, ticket: 0 }
+    }
+}
+
 /// Code-Aktionen der Cursorzeile.
 pub(crate) struct Fixes {
     pub doc: u64,

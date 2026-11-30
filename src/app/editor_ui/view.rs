@@ -770,7 +770,7 @@ impl super::super::App {
                 self.ed.smart_accept();
                 self.ed.want_focus = true;
             }
-            Cmd::ClosePopupCompletion => self.ed.smart.popup = None,
+            Cmd::ClosePopupCompletion => self.ed.smart_close_completion(),
             Cmd::RevertMark(doc, line) => {
                 if let Err(e) = self.ed.revert_mark(doc, line, lang) {
                     self.ed.set_hint(e);
@@ -1661,9 +1661,15 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         super::smart_edit_ui::fix_menu(ui, at, ed, g, doc_id, cx.lang, cmds);
     }
     // Smart-Modus (#367): Vervollständigen nach der Eingabe, Popup am Cursor.
+    // Klicktest 3.5.0: nur Tippen öffnet bzw. filtert die Vervollständigung und öffnet die Signaturhilfe von selbst;
+    // Rückgängig, Einfügen, Ausschneiden, Zeilenbefehle schließen das Popup.
     if out.edited {
-        ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
-        ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature);
+        if out.typed {
+            ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
+        } else {
+            ed.smart_close_completion();
+        }
+        ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature && out.typed);
         // KI-Vervollständigung (#397): Weitertippen behält einen passenden Vorschlag, sonst nach der Pause neu.
         ed.ai_after_edit(doc_id, g);
     }

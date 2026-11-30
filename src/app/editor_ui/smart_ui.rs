@@ -137,7 +137,7 @@ pub(super) fn completion_popup(ui: &mut Ui, at: Pos2, ed: &mut EditorUi, lang: L
     let Some(p) = ed.smart.popup.clone() else { return };
     let id = style::salted(egui::Id::new(("ed_completion", p.group)));
     let mut click: Option<usize> = None;
-    egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
         ui.horizontal_top(|ui| {
             // Der Rahmen übernimmt die waagerechte Anordnung der Zeile: die Liste selbst ausdrücklich untereinander.
             egui::Frame::popup(ui.style()).show(ui, |ui| ui.vertical(|ui| {
@@ -180,6 +180,10 @@ pub(super) fn completion_popup(ui: &mut Ui, at: Pos2, ed: &mut EditorUi, lang: L
             }
         });
     });
+    // Fläche merken: ein Klick auf einen Eintrag schließt das Popup nicht wegen des Fokus ([`EditorUi::smart_completion_guard`]).
+    if let Some(pp) = ed.smart.popup.as_mut() {
+        pp.rect = Some(area.response.rect);
+    }
     if let Some(row) = click
         && let Some(pp) = ed.smart.popup.as_mut()
     {
