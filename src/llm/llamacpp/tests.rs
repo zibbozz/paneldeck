@@ -45,9 +45,20 @@ pub(crate) fn model_file(tag: &str, name: &str) -> PathBuf {
     p
 }
 
-/// Freier Port für einen Test (jeder Test bekommt einen eigenen Bereich).
+/// Freier Port für einen Test. Der Port wird nach dem Suchen freigegeben und erst später vom Ersatz-Server belegt;
+/// damit parallele Tests sich nicht in die Quere kommen (Fehler 10048), vergibt der Prozess jeden Port nur einmal und
+/// hält ab ihm `PORT_TRIES` Ports frei von anderen Vergaben (der Manager weicht auf die folgenden Ports aus).
 pub(crate) fn free_port() -> u16 {
-    std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port()
+    static GIVEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+    let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let p = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let tries = super::opts::PORT_TRIES;
+        if p <= u16::MAX - tries && !given.iter().any(|g| p < g + tries && *g < p + tries) {
+            given.push(p);
+            return p;
+        }
+    }
 }
 
 pub(crate) fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
@@ -210,8 +221,8 @@ fn idle_unload_memory_warning_and_ports() {
     assert_eq!(wait_for(m2, &key, |p| *p == Phase::Ready), Phase::Ready);
     m2.stop_all();
     // Genau dieser Port, belegt: Fehler; sonst der nächste freie
-    let busy = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let bp = busy.local_addr().unwrap().port();
+    let bp = free_port();
+    let _busy = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, bp)).expect("vergebener Port ist frei");
     let mut s = spec("srv-port", "p", &model_file("port", "p.gguf"), bp);
     s.opts.exact_port = true;
     let key = s.key.clone();
