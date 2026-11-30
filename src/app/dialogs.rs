@@ -1593,6 +1593,8 @@ fn new_dialog_general(ui: &mut Ui, d: &mut NewDialog, shells: &[ShellSpec], prof
             ui.label(lang.t("Startbefehl", "Start command"));
             let r = startup_edit(ui, "newdlg", &mut d.startup, lang);
             dlg_mark(ui, "startup", &r);
+            // Ziel des Tutorial-Schritts `data.startup` (#422).
+            let _ = r.spot(Spot::NewSessionStartup);
             ui.end_row();
             ui.label("");
             hint_label(ui, startup_hint(lang), style::dim(ui));

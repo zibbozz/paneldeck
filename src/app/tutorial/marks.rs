@@ -115,6 +115,8 @@ spots! {
     EditorMenuBar = "editor.menu_bar",
     // Aktionen beim Speichern (#383, 3.2.0)
     EditorSaveActions = "settings.editor.save_actions",
+    // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
+    NewSessionStartup = "dialog.new_session.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

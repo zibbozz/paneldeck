@@ -12,6 +12,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Added
 
 - Terminals: **eigener Startbefehl je Sitzung** – *Neue Sitzung* (ohne Claude) hat ein Feld *Startbefehl*: eine oder mehrere Zeilen, die bei jedem Start der Sitzung in die Shell getippt und je mit Enter abgeschickt werden – beim Anlegen, wenn Paneldeck sie nach einem Neustart wiederherstellt, und bei *Neu laden*/*Neu starten* –, nach dem Startbefehl des Profils. Er lässt sich später in den *Einstellungen der Sitzung* ändern (wirkt ab dem nächsten Start), *Duplizieren* übernimmt ihn, und er steht je Sitzung in `state.json` (`startup`, nur geschrieben, wenn gesetzt). Standardmäßig leer; für Claude-Sitzungen nicht angeboten, und Agenten können ihn weder setzen noch lesen (#422).
+- Tutorial: neuer Schritt *Startbefehl je Sitzung* im Kapitel *Profile, Kommandozeile & Datenordner* (auch in *Was ist neu*); er öffnet *Neue Sitzung* für ein Terminal ohne Claude und zeigt auf das Feld (#422).
 
 ### Fixed
 

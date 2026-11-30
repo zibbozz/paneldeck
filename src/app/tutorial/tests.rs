@@ -163,6 +163,8 @@ enum Home {
     Editor(bool),
     /// Reiter „Zeit“ mit diesem Unterreiter (#164).
     Time(super::super::time_ui::Sub),
+    /// Dialog „Neue Sitzung“ ohne Claude (#422).
+    NewDialog,
 }
 
 fn home(s: Spot) -> Home {
@@ -199,6 +201,7 @@ fn home(s: Spot) -> Home {
         TodoInput | TodoList | ExpertToggle => Home::Tasks,
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
+        NewSessionStartup => Home::NewDialog,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
     }
@@ -226,7 +229,13 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(!file || has(Prep::EditorFile), "{}: Beispieldatei der Tour offen", s.id);
             }
             Home::Time(sub) => assert!(has(Prep::Time(sub)) && has(Prep::NoSettings), "{}: Reiter Zeit, Unterreiter {sub:?}", s.id),
+            Home::NewDialog => {
+                assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
+                assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
+            }
         }
+        // Nur Schritte mit dem Ziel im Dialog öffnen ihn (die Tour schließt ihn beim nächsten Schritt wieder).
+        assert_eq!(has(Prep::NewDialog), home(spot) == Home::NewDialog, "{}: Dialog „Neue Sitzung“", s.id);
         // Ziele, die eine Sitzung brauchen
         if matches!(spot, Spot::SessionRow | Spot::PaneSplit | Spot::PaneMinimize) {
             assert!(has(Prep::Session), "{}: braucht eine Sitzung", s.id);
@@ -315,6 +324,9 @@ fn actions_are_recognised_from_the_state() {
     assert!(done("claude.queue", &base, &Probe { composer: true, ..base.clone() }));
     assert!(done("chat.new", &base, &Probe { new_chat: true, ..base.clone() }));
     assert!(done("tools.files", &base, &Probe { files: true, ..base.clone() }));
+    // Startbefehl je Sitzung (#422): weiter, sobald die Sitzung aus dem Dialog da ist.
+    assert!(done("data.startup", &base, &Probe { sessions: 1, ..base.clone() }));
+    assert!(!done("data.startup", &Probe { sessions: 1, ..base.clone() }, &base), "Schließen zählt nicht");
     // Editor (#54)
     assert!(done("basics.editor", &base, &Probe { editor: true, ..base.clone() }));
     assert!(done("editor.intro", &base, &Probe { editor: true, ..base.clone() }));
@@ -378,6 +390,44 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert_eq!(at("tools.paths"), at("tools.files").map(|i| i + 1), "{tools:?}");
     let step = steps::tour("tools").and_then(|t| t.steps.iter().find(|s| s.id == "tools.paths")).expect("tools.paths");
     assert_eq!(step.spot, Some(Spot::SidebarFiles));
+}
+
+/// #422 (3.4.1): Der Schritt „Startbefehl je Sitzung“ steht im Kapitel „Profile, Kommandozeile & Datenordner“ hinter den
+/// Profilen, ist in „Was ist neu“ nach 3.4.0 der einzige neue Schritt und zeigt auf das Feld „Startbefehl“ im Dialog
+/// „Neue Sitzung“. Das Feld meldet sich nur bei einem Terminal ohne Claude – darum öffnet `Prep::NewDialog` den Dialog
+/// ohne Claude.
+#[test]
+fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
+    let s = step("data.startup");
+    assert_eq!((s.since, s.spot), ("3.4.1", Some(Spot::NewSessionStartup)));
+    let data: Vec<&str> = steps::tour("data").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| data.iter().position(|s| *s == id);
+    assert_eq!(at("data.startup"), at("data.profiles").map(|i| i + 1), "{data:?}");
+    let new: Vec<&str> = steps::whats_new_steps("3.4.0", "3.4.1").iter().map(|s| s.id).collect();
+    assert_eq!(new, ["data.startup"]);
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let field = lang.t("Startbefehl", "Start command");
+        assert!(text.to_lowercase().contains(&field.to_lowercase()), "{lang:?}: nennt das Feld: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::NewDialog::new("pwsh".into(), claude, crate::claude_opts::ClaudeOpts::default());
+        for i in 1..=3 {
+            marks::begin_frame(true, Some(Spot::NewSessionStartup));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let target = super::super::folder_picker::Target::Windows;
+                let _ = super::super::dialogs::new_dialog_ui(ctx, &mut d, &shells, &[], true, &Default::default(), target, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::NewSessionStartup);
+        if claude {
+            assert!(seen.is_none(), "Claude-Sitzung: kein Feld, kein Ziel");
+        } else {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+    }
+    marks::begin_frame(false, None);
 }
 
 /// Die Schritte im Editor arbeiten in einer eigenen Beispieldatei der Tour im Temp-Ordner, nie in einer des Nutzers.
