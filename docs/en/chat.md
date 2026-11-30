@@ -35,7 +35,7 @@ Everything shown about a model comes **only from the GGUF file itself** (never f
 - **Load**, **Unload** and **Restart** are at each model; settings you change while it runs apply after **Restart** (Paneldeck says so).
 - **Memory: warn, never block.** If the model does not fit by estimate (file size, context, free memory), it is not preloaded; the chat shows the warning with **Load anyway** and **Use a smaller context (16K)** (the largest context that fits by estimate; it is set as the model's context length).
 - **Crashes:** a clear message with the last lines of the server output and **Restart** / **Start with CPU** (once without the graphics card; the model's setting stays). Paneldeck never restarts a crashed server on its own. Typical causes: too little memory, a Vulkan driver problem, an architecture the llama.cpp version does not know yet, or a missing DLL (the message then names the *Microsoft Visual C++ Redistributable (x64)* or, for CUDA, the CUDA DLLs).
-- The servers are also listed in the sidebar section **Processes** (as `llama.cpp: <model>`): status, the whole output (it is the server log), **Stop**, **Restart**, **Start with CPU**.
+- The servers are also listed in the sidebar section **Processes** (as `llama.cpp: <model>`): status, the whole output (it is the server log), **Stop**, **Restart**, **Start with CPU**. A server that has ended disappears from the list by itself (since 3.5.1); a crashed one stays until you remove it with **Remove** (context menu) or load the model again.
 
 **Settings per model (fixed fields only)** – there is no free argument field. Each field has a **?** that explains what it changes:
 

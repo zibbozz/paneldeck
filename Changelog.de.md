@@ -7,6 +7,12 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Fixed
+
+- llama.cpp-Server, die Paneldeck gestartet hat, bleiben nach dem Entladen nicht mehr in der Liste *Prozesse*: Ein normal beendeter Server (gestoppt, im Leerlauf entladen, für ein anderes Modell verdrängt) verschwindet von selbst, ein abgestürzter oder nicht gestarteter bleibt mit seiner Meldung, bis er entfernt (Kontextmenü **Entfernen**) oder neu geladen wird; ein laufender Server lässt sich nicht entfernen. In `list_processes` fehlt ein beendeter Server einfach (wie ein entfernter Prozess); kein Werkzeug, Parameter oder Feld ändert sich (#431)
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +759,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
