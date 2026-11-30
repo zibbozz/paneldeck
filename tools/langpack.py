@@ -642,8 +642,29 @@ def defender(files):
     return subprocess.run(ps).returncode
 
 
+SCAN_SCRIPT_ERROR = 4
+
+
+def scan_exit(f, *args):
+    """G15: nur das Ergebnis von defender-scan.ps1 durchreichen (0 sauber, 1 Treffer, 3 nicht möglich); jeder andere Fehler
+    (sys.exit mit Text, Traceback, z. B. Platte voll beim Packen) endet mit SCAN_SCRIPT_ERROR – nie mit 1, sonst hielte
+    release.sh einen Absturz für einen Treffer (und ließe ihn mit --ignore-defender durch)."""
+    import traceback
+    try:
+        rc = f(*args)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(e.code if isinstance(e.code, str) else f"Abbruch (Exit {e.code})", file=sys.stderr)
+        sys.exit(SCAN_SCRIPT_ERROR)
+    except BaseException:
+        traceback.print_exc()
+        sys.exit(SCAN_SCRIPT_ERROR)
+    sys.exit(rc)
+
+
 def scan():
-    """Archive im Cache prüfen (W5): nicht den Cache selbst (liegt in der Ausnahme, ein Bedarfsscan dort ist wirkungslos)."""
+    """Archive im Cache prüfen (W5): nicht den Cache selbst (liegt in der Ausnahme, ein Bedarfsscan dort ist wirkungslos).
+    Liefert den Exit-Code von tools/defender-scan.ps1."""
     files = []
     for t in load()["tools"]:
         if t["source"]["type"] == "build" or not t.get("url") or not t.get("sha256"):
@@ -653,12 +674,14 @@ def scan():
             sys.exit(f"{t['name']}: Archiv fehlt im Cache ({p}) – fetch")
         files.append(p)
     print(f"Defender-Prüfung von {len(files)} Archiven (Kopien unter %TEMP%)")
-    sys.exit(defender(files))
+    return defender(files)
 
 
 def scan_pack(pack):
     """Fertiges Paket (samt der von npm ci geholten Abhängigkeiten) als ZIP neben dem Paketordner packen und die Kopie unter
-    %TEMP% prüfen (W5); das ZIP wird danach gelöscht."""
+    %TEMP% prüfen (W5); das ZIP wird danach gelöscht. Liefert den Exit-Code von tools/defender-scan.ps1."""
+    if not pack:
+        sys.exit("scan-pack <langpack>: Ordner des Pakets fehlt")
     pack = pathlib.Path(pack)
     if not (pack / "tools").is_dir():
         sys.exit(f"{pack}: kein Sprachpaket")
@@ -672,7 +695,7 @@ def scan_pack(pack):
         rc = defender([z])
     finally:
         z.unlink(missing_ok=True)
-    sys.exit(rc)
+    return rc
 
 
 # ---------------------------------------------------------------------------------------------------------------- selftest
@@ -841,9 +864,10 @@ def main():
                 fetch_one(t, conf)
                 save(conf)  # nach jedem Werkzeug: eingetragene Prüfsummen gehen bei einem späteren Abbruch nicht verloren
     elif cmd == "scan":
-        scan()
+        scan_exit(scan)
     elif cmd == "scan-pack":
-        scan_pack(rest[0])
+        # ohne Ordner nie das aktuelle Verzeichnis packen: Fehler (Exit 4)
+        scan_exit(scan_pack, rest[0] if rest and rest[0] else None)
     elif cmd == "build":
         if "--paneldeck-ls" in rest:
             sys.exit("--paneldeck-ls gibt es nicht mehr: paneldeck-ls.exe liegt seit 3.5.0 neben paneldeck.exe (Grundpaket), nicht im Sprachpaket")

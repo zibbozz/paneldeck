@@ -20,6 +20,12 @@ Verwendung (immer mit PYTHONUTF8=1):
                                               .source-sha256) – genauso rechnet app/update/llama.rs::content_hash; release.sh
                                               schreibt ihn als `# paneldeck-llamacpp-content-sha256 <hex>` in SHA256SUMS.txt
                                               (#404: das Selbst-Update frischt llama.cpp nur auf, wenn er sich ändert)
+  python tools/llamacpp.py zip-content-hash <zip> <präfix>
+                                              derselbe Hash über die Dateien unter <präfix> (z. B. paneldeck-<v>/llamacpp/)
+                                              eines ZIPs, ohne Auspacken (H18: Gegenprobe in release.sh vor dem Tag)
+
+Exit-Code von scan: 0 sauber · 1 Defender-Treffer · 3 Prüfung nicht möglich (aus tools/defender-scan.ps1) · 4 Fehler im Skript
+(fehlendes Archiv, Traceback …) – nie 1, damit release.sh einen Absturz nicht für einen Treffer hält (G15).
 
 Cache: PANELDECK_LLAMACPP_CACHE, sonst E:\\paneldeck-test\\llamacpp-cache (Windows) bzw. ~/.cache/paneldeck-llamacpp.
 Lizenztexte: tools/license-extra/llamacpp/ (aus dem Repository von llama.cpp zum gepinnten Commit bzw. aus den Archiven).
@@ -121,12 +127,34 @@ def fetch(locked):
         print(f"{v['asset']}: ok (pinned sha256 = upstream digest), {len(data) // 1024} KB")
 
 
+SCAN_SCRIPT_ERROR = 4
+
+
 def scan():
+    """Archive prüfen; liefert den Exit-Code von tools/defender-scan.ps1."""
     conf = load()
-    files = [str(archive_path(conf, v)) for v in conf["variants"]]
-    ps = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "defender-scan.ps1")] + files
-    r = subprocess.run(ps)
-    sys.exit(r.returncode)
+    files = [archive_path(conf, v) for v in conf["variants"]]
+    for f in files:
+        if not f.is_file():
+            sys.exit(f"{f} fehlt im Cache – zuerst: python tools/llamacpp.py fetch")
+    ps = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "defender-scan.ps1")] + [str(f) for f in files]
+    return subprocess.run(ps).returncode
+
+
+def scan_exit(f, *args):
+    """G15: nur das Ergebnis von defender-scan.ps1 durchreichen; jeder andere Fehler (sys.exit mit Text, Traceback) endet mit
+    SCAN_SCRIPT_ERROR statt mit 1 (= Treffer)."""
+    import traceback
+    try:
+        rc = f(*args)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(e.code if isinstance(e.code, str) else f"Abbruch (Exit {e.code})", file=sys.stderr)
+        sys.exit(SCAN_SCRIPT_ERROR)
+    except BaseException:
+        traceback.print_exc()
+        sys.exit(SCAN_SCRIPT_ERROR)
+    sys.exit(rc)
 
 
 def safe_member(base, name):
@@ -182,6 +210,28 @@ def content_hash(comp):
                 for chunk in iter(lambda: f.read(1 << 20), b""):
                     h.update(chunk)
             lines.append((rel.encode("utf-8"), h.hexdigest(), rel))
+    lines.sort(key=lambda x: x[0])
+    return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
+
+
+def zip_content_hash(zip_file, prefix):
+    """Derselbe Inhalts-Hash wie content_hash über die Dateien unter `prefix` eines ZIPs (ohne Auspacken, ohne CUDA-Ordner
+    und Markerdateien; H18)."""
+    lines = []
+    with zipfile.ZipFile(zip_file) as z:
+        for i in z.infolist():
+            if i.is_dir() or not i.filename.startswith(prefix):
+                continue
+            rel = i.filename[len(prefix):]
+            if not rel or rel in (".content-sha256", ".source-sha256") or is_cuda(rel):
+                continue
+            h = hashlib.sha256()
+            with z.open(i) as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            lines.append((rel.encode("utf-8"), h.hexdigest(), rel))
+    if not lines:
+        sys.exit(f"{zip_file}: keine Dateien unter {prefix}")
     lines.sort(key=lambda x: x[0])
     return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
 
@@ -250,11 +300,13 @@ def main():
     if cmd == "fetch":
         fetch("--locked" in rest)
     elif cmd == "scan":
-        scan()
+        scan_exit(scan)
     elif cmd == "build":
         build(rest[0], rest[rest.index("--version") + 1])
     elif cmd == "content-hash":
         print(content_hash(rest[0]))
+    elif cmd == "zip-content-hash":
+        print(zip_content_hash(rest[0], rest[1]))
     elif cmd == "licenses":
         d = pathlib.Path(rest[0])
         text = licenses_text()

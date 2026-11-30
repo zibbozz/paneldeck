@@ -18,6 +18,7 @@
 # Defender-Prüfung (Windows, Vorgabe des Nutzers): paneldeck.exe, paneldeck-ls.exe, beide Installer, beide ZIPs, die Archive des
 #   Sprachpakets und das fertige Sprachpaket werden VOR dem Tag mit tools/defender-scan.ps1 geprüft; bei einem Treffer bricht das
 #   Skript ab und gibt die Werte für das Microsoft-Formular aus. „Prüfung nicht möglich“ (Exit 3) bricht mit --publish ebenfalls ab.
+#   Jeder andere Exit-Code (4 = Fehler im Prüfskript, Traceback, fehlende Datei …) bricht immer ab, auch mit --ignore-defender (G15).
 # Größen (vor dem Tag): Setup.exe und ZIP über 64 MiB = deutliche Warnung (Clients bis 3.4.0 laden dann nicht automatisch, bewusst
 #   hingenommen); eine Datei über GitHubs Grenze von 2 GiB je Asset = Abbruch.
 # Prüfungen (außer mit --no-git): Branch ist release/<x.y> passend zur Version · Arbeitsbaum sauber · Stand == origin/release/<x.y> ·
@@ -108,10 +109,15 @@ rm -rf "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha
 # Prüfungen des Sprachpaket-Skripts ohne Netz (Inhalts-Hash unabhängig von der Version, Lockfiles, Pfadlängen, sichere Pfade)
 PYTHONUTF8=1 "$PY" tools/langpack.py selftest
 
-# Defender: Exit-Code einer Prüfung auswerten (0 sauber, 1 Treffer, sonst nicht möglich). Treffer: Abbruch (außer --ignore-defender).
-# Nicht möglich: mit --publish Abbruch (G7; Freigabe nur per --ignore-defender), sonst deutliche Warnung.
+# Defender: Exit-Code einer Prüfung auswerten (0 sauber, 1 Treffer, 3 nicht möglich). Treffer: Abbruch (außer --ignore-defender).
+# Nicht möglich: mit --publish Abbruch (G7; Freigabe nur per --ignore-defender), sonst deutliche Warnung. G15: jeder andere Code
+# (4 = Fehler im Prüfskript bzw. in langpack.py/llamacpp.py, Traceback, Datei fehlt) ist kein Treffer, sondern ein Fehler –
+# immer Abbruch, auch mit --ignore-defender (sonst ginge ungeprüft etwas hinaus).
 defender_rc() {
   local rc="$1" what="$2"
+  if [ "$rc" != 0 ] && [ "$rc" != 1 ] && [ "$rc" != 3 ]; then
+    echo "Defender-Prüfung gescheitert (Exit $rc, $what): Fehler im Prüfskript, kein Treffer – Release angehalten (auch mit --ignore-defender)."; exit 1
+  fi
   if [ "$rc" = 1 ]; then
     if [ "$IGNORE_DEFENDER" = 1 ]; then
       echo "WARNUNG: Defender meldet einen Treffer ($what) – weiter wegen --ignore-defender."
@@ -151,9 +157,16 @@ PANELDECK_TEST_CONPTY_DIR="$(abspath dist/conpty)" cargo test --release --quiet 
 cargo build --release ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} 2>&1 | grep -E "^error|Finished"
 mkdir -p dist
 cp "$EXE_SRC" "dist/paneldeck-$V.exe"
-# Eigener Sprachserver (#368): Grundpaket seit 3.5.0 – liegt in allen vier Windows-Dateien neben paneldeck.exe (W4).
+# Eigener Sprachserver (#368): Grundpaket seit 3.5.0 – liegt in allen vier Windows-Dateien neben paneldeck.exe (W4). H21: aus dem
+# Ordner, in den `cargo build` eben geschrieben hat (EXE_SRC beachtet CARGO_TARGET_DIR); fehlt er oder nennt er nicht diese
+# Version (veraltete Datei), bricht das Release ab.
 LS_EXE="${EXE_SRC%paneldeck.exe}paneldeck-ls.exe"
-[ -f "$LS_EXE" ] && cp "$LS_EXE" "dist/paneldeck-ls-$V.exe"
+[ -f "$LS_EXE" ] || { echo "$LS_EXE fehlt nach dem Build (paneldeck-ls gehört zum Grundpaket)"; exit 1; }
+cp "$LS_EXE" "dist/paneldeck-ls-$V.exe"
+if [ "$IS_WIN" = 1 ]; then
+  LS_VER="$("dist/paneldeck-ls-$V.exe" --version 2>&1 | tr -d '\r' || true)"
+  [ "$LS_VER" = "paneldeck-ls $V" ] || { echo "paneldeck-ls.exe meldet '$LS_VER' statt 'paneldeck-ls $V' – veraltete Datei aus $LS_EXE?"; exit 1; }
+fi
 # Statische C-Laufzeit (.cargo/config.toml, tools/common.sh): keine VCRUNTIME140.dll, die vor main() gesucht würde.
 for f in "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe"; do
   if [ "$IS_WIN" = 1 ] && [ -f "$f" ] && grep -a -q -i 'vcruntime140' "$f"; then
@@ -199,6 +212,9 @@ if [ "$IS_WIN" = 1 ] && [ "${SKIP_LLAMACPP:-0}" != 1 ]; then
   # Inhalts-Hash (#404, ohne die CUDA-Ordner) schon hier, vor dem Tag: ein Fehler bricht ab, bevor ein Tag entsteht (wie G6).
   LLAMA_HASH="$(PYTHONUTF8=1 "$PY" tools/llamacpp.py content-hash "$LLAMA_DIR")" || { echo "Inhalts-Hash von llama.cpp fehlgeschlagen"; exit 1; }
   [[ "$LLAMA_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "Inhalts-Hash von llama.cpp ungültig: '$LLAMA_HASH'"; exit 1; }
+  # G17 (wie G8 beim Paket): Marker in die Komponente, BEVOR Installer und ZIPs entstehen – eine Kopie aus dem ZIP lädt beim
+  # ersten Update llama.cpp dann nicht unnötig neu. Der Marker zählt nicht zum Hash; der Installer legt ihn nicht ab.
+  printf '%s' "$LLAMA_HASH" > "$LLAMA_DIR/.content-sha256"
   echo "llama.cpp: Inhalts-Hash $LLAMA_HASH"
 fi
 if [ -n "$MAKENSIS" ]; then
@@ -248,6 +264,20 @@ if [ -n "$PACK_HASH" ]; then
   [ -f "dist/paneldeck-$V-windows-x64-full.zip" ] || { echo "Full-ZIP fehlt trotz Sprachpaket"; exit 1; }
   ZIP_HASH="$(PYTHONUTF8=1 "$PY" tools/langpack.py zip-content-hash "dist/paneldeck-$V-windows-x64-full.zip" "paneldeck-$V/langpack/")" || { echo "Inhalts-Hash des Full-ZIPs fehlgeschlagen"; exit 1; }
   [ "$ZIP_HASH" = "$PACK_HASH" ] || { echo "Inhalts-Hash im Full-ZIP ($ZIP_HASH) ≠ Sprachpaket ($PACK_HASH)"; exit 1; }
+fi
+# H18: ebenso der Inhalts-Hash von llama.cpp über paneldeck-<v>/llamacpp/ in beiden ZIPs (ohne CUDA-Ordner und Marker) – „llama.cpp
+# installieren“ nimmt immer das ZIP der installierten Version; eine Abweichung wäre für diese Version dauerhaft.
+if [ -n "$LLAMA_HASH" ]; then
+  for z in "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip"; do
+    if [ "$z" = "paneldeck-$V-windows-x64.zip" ] || [ -n "$PACK_HASH" ]; then
+      [ -f "dist/$z" ] || { echo "dist/$z fehlt trotz llama.cpp"; exit 1; }
+      ZL_HASH="$(PYTHONUTF8=1 "$PY" tools/llamacpp.py zip-content-hash "dist/$z" "paneldeck-$V/llamacpp/")" || { echo "Inhalts-Hash von llama.cpp in $z fehlgeschlagen"; exit 1; }
+      [ "$ZL_HASH" = "$LLAMA_HASH" ] || { echo "Inhalts-Hash von llama.cpp in $z ($ZL_HASH) ≠ Komponente ($LLAMA_HASH)"; exit 1; }
+      # der Marker liegt mit drin (G17)
+      PYTHONUTF8=1 "$PY" -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); sys.exit(0 if z.read(sys.argv[2]).decode() == sys.argv[3] else 1)" "dist/$z" "paneldeck-$V/llamacpp/.content-sha256" "$LLAMA_HASH" \
+        || { echo "$z: Marker llamacpp/.content-sha256 fehlt oder passt nicht"; exit 1; }
+    fi
+  done
 fi
 
 # Defender-Prüfung auf Fehlalarme (Windows): paneldeck.exe, paneldeck-ls.exe, beide Installer und beide ZIPs – vor Tag und Veröffentlichung.
@@ -326,12 +356,8 @@ if [ "$IS_WIN" = 1 ] && [ "$SKIP_SMOKE" = 0 ]; then
   fi
 fi
 
-if [ "$NOGIT" = 0 ]; then
-  git tag -a "v$V" -m "Paneldeck $V"
-  git log --oneline -1 "v$V"
-fi
-
 # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
+# H19: vor dem lokalen Tag – scheitert eine Prüfung hier, bleibt kein Tag stehen, das den nächsten Lauf blockiert.
 # Format wie `sha256sum` (`<hex>  <datei>`); der Asset-Name muss genau SHA256SUMS.txt sein, daher ein eigener Ordner je Version.
 SUMS_DIR="dist/sums-$V"
 mkdir -p "$SUMS_DIR"
@@ -356,6 +382,11 @@ if [ -n "$LLAMA_HASH" ]; then
 fi
 (cd dist && sha256sum -c --quiet "sums-$V/SHA256SUMS.txt") || { echo "SHA256SUMS.txt passt nicht zu den Dateien in dist/"; exit 1; }
 cat "$SUMS_DIR/SHA256SUMS.txt"
+
+if [ "$NOGIT" = 0 ]; then
+  git tag -a "v$V" -m "Paneldeck $V"
+  git log --oneline -1 "v$V"
+fi
 
 if [ "$PUBLISH" = 1 ]; then
   git push origin "v$V"

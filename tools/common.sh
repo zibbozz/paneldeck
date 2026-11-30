@@ -17,13 +17,16 @@ for c in python3 python; do
 done
 [ -n "$PY" ] || { echo "Python nicht gefunden (python3/python)"; exit 1; }
 
-# Build-Ziel: nativ unter Windows, sonst Cross-Build.
+# Build-Ziel: nativ unter Windows, sonst Cross-Build. H21: dort, wohin `cargo build` wirklich schreibt – mit gesetztem
+# CARGO_TARGET_DIR (z. B. E:\paneldeck-test\target-<name>) nicht ein veraltetes target/ im Repository.
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+if [ "$IS_WIN" = 1 ] && command -v cygpath >/dev/null 2>&1; then TARGET_DIR="$(cygpath -u "$TARGET_DIR")"; fi
 if [ "$IS_WIN" = 1 ]; then
   BUILD_ARGS=()
-  EXE_SRC="target/release/paneldeck.exe"
+  EXE_SRC="$TARGET_DIR/release/paneldeck.exe"
 else
   BUILD_ARGS=(--target x86_64-pc-windows-gnu)
-  EXE_SRC="target/x86_64-pc-windows-gnu/release/paneldeck.exe"
+  EXE_SRC="$TARGET_DIR/x86_64-pc-windows-gnu/release/paneldeck.exe"
 fi
 
 # Release-Builds sollen keine Pfade des Build-Rechners enthalten (Panik-Meldungen der Abhängigkeiten würden sonst
