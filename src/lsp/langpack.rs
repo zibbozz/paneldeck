@@ -154,11 +154,17 @@ pub fn default_dir() -> PathBuf {
 }
 
 /// Relativer Pfad ohne `..`, ohne Laufwerk/Wurzel, ohne `:` (keine Datenströme) und ohne Steuerzeichen.
+/// `/` und `\` gelten auf allen Plattformen als Trenner: ein Paket ist plattformübergreifend, und `..\x` darf auch
+/// unter Linux/macOS (wo `\` sonst ein gewöhnliches Zeichen im Dateinamen ist) nicht durchrutschen.
 pub fn safe_relative(p: &str) -> Option<PathBuf> {
     if p.is_empty() || p.contains(':') || p.chars().any(|c| c.is_control()) || p.starts_with(['/', '\\']) {
         return None;
     }
-    let pb = PathBuf::from(p.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let parts: Vec<&str> = p.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() || parts.contains(&"..") {
+        return None;
+    }
+    let pb: PathBuf = parts.iter().collect();
     pb.components().all(|c| matches!(c, Component::Normal(_))).then_some(pb)
 }
 
@@ -535,9 +541,12 @@ mod tests {
     fn settings_round_trip_and_defaults_off() {
         let d = PackSettings::default();
         assert!(d.enabled.is_empty() && !d.style, "Linter/Formatierer und Stilprüfungen standardmäßig aus");
-        let v = json!({"tool_paths": {"node": "C:\\n\\node.exe", "rel": "x.exe", "../x": "C:\\y"}, "enabled": ["prettier", "a/b"], "style": true});
+        // Eigene Pfade müssen auf der jeweiligen Plattform absolut sein (`C:\…` ist es unter Linux/macOS nicht).
+        let (abs, abs2) = if cfg!(windows) { (r"C:\n\node.exe", r"C:\y") } else { ("/n/node", "/y") };
+        let v = json!({"tool_paths": {"node": abs, "rel": "x.exe", "../x": abs2}, "enabled": ["prettier", "a/b"], "style": true});
         let s = PackSettings::from_value(Some(&v));
         assert_eq!(s.tool_paths.len(), 1);
+        assert_eq!(s.tool_paths["node"], PathBuf::from(abs));
         assert_eq!(s.enabled.iter().collect::<Vec<_>>(), vec!["prettier"]);
         assert_eq!(PackSettings::from_value(Some(&s.to_value())), s);
     }
@@ -597,7 +606,10 @@ mod tests {
     #[test]
     fn safe_relative_paths() {
         assert!(safe_relative("bin/x.exe").is_some());
-        for bad in ["", "..\\x", "a/../../x", "/x", "\\x", "C:x", "a:b", "a\u{1}"] {
+        // beide Trenner auf allen Plattformen
+        assert_eq!(safe_relative(r"bin\x.exe"), Some(PathBuf::from("bin").join("x.exe")));
+        assert_eq!(safe_relative("node_modules/a/b.cjs"), Some(PathBuf::from("node_modules").join("a").join("b.cjs")));
+        for bad in ["", "..\\x", "a/../../x", "a\\..\\..\\x", "..", "/x", "\\x", "\\\\srv\\x", "./x", ".\\x", "C:x", "a:b", "a\u{1}", "/", "\\"] {
             assert!(safe_relative(bad).is_none(), "{bad}");
         }
     }

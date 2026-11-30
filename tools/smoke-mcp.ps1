@@ -2328,7 +2328,9 @@ c.close()
   Check 'Prozesse: start_process group -> Reihenfolge Http, Ping' (-not $s.err -and ($s.data.processes.name -join ',') -eq 'Http,Ping') $s.text
   $p = Wait-Proc 'Http' @('running') 5
   $t0 = Get-Date
-  while (-not @($p.urls).Count -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 400; $p = Get-Proc 'Http' }
+  # Adresse und Fehlerzeile kommen als zwei Ausgabezeilen (evtl. in getrennten Bloecken): auf beide warten, sonst ist
+  # error_lines je nach Zeitpunkt noch 0 (wackelte in einem von zwei Laeufen)
+  while ((-not @($p.urls).Count -or -not ($p.error_lines -ge 1)) -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 400; $p = Get-Proc 'Http' }
   $url = @($p.urls) | Select-Object -First 1
   Check 'Prozesse: lokale Adresse erkannt (urls)' ($url -match '^http://127\.0\.0\.1:\d+/$') ($p | ConvertTo-Json -Compress)
   Check 'Prozesse: Fehlerzeile gezaehlt (error_lines)' ($p.error_lines -ge 1) "error_lines=$($p.error_lines)"

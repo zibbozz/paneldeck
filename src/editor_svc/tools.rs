@@ -2010,8 +2010,13 @@ mod tests {
         h.doc_mut(1).info.read_only = true;
         assert_eq!(c(plan_fix_all(&h, &on, &json!({"doc": 1}))), "forbidden");
         h.doc_mut(1).info.read_only = false;
-        h.protected = Some(PathBuf::from(r"C:\w"));
-        assert_eq!(c(plan_fix_all(&h, &on, &json!({"doc": 1}))), "forbidden", "Datenordner");
+        // Datenordner: plattformgerechter Pfad (unter Linux/macOS ist `\` kein Trenner, `C:\w\a.rs` läge dort nicht in `C:\w`).
+        let data = PathBuf::from(if cfg!(windows) { r"C:\pd\paneldeck-data" } else { "/pd/paneldeck-data" });
+        let inside = h.add(Some(data.join("x.rs")), "x");
+        assert_eq!(c(plan_fix_all(&h, &on, &json!({"doc": inside}))), "ok");
+        h.protected = Some(data);
+        assert_eq!(c(plan_fix_all(&h, &on, &json!({"doc": inside}))), "forbidden", "Datenordner");
+        assert_eq!(c(plan_fix_all(&h, &on, &json!({"doc": 1}))), "ok", "außerhalb des Datenordners");
         // not_smart nennt den Grund
         let (nc, nm) = not_smart_error(NotSmart::NeedsTrust);
         assert_eq!(nc, "not_smart");

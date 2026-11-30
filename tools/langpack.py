@@ -72,7 +72,8 @@ PACK_FORMAT = 1
 def cache_dir():
     c = os.environ.get("PANELDECK_LANGPACK_CACHE")
     if c:
-        return pathlib.Path(c)
+        # absolut: node.exe/npm-cli.js aus dem Cache laufen mit cwd = Werkzeug-Ordner (npm_install)
+        return pathlib.Path(c).resolve()
     if os.name == "nt":
         return pathlib.Path(r"E:\paneldeck-test\langpack-cache")
     return pathlib.Path.home() / ".cache" / "paneldeck-langpack"
@@ -462,6 +463,9 @@ def npm_install(t, conf, dest):
     """npm-Werkzeug samt Abhängigkeiten nach dest installieren: genau das eingecheckte Lockfile (`npm ci`), ohne Skripte."""
     locks = check_lock_files(t)
     node_exe, npm_cli, args, env = npm_base(conf)
+    # absolut: mit cwd=dest und relativem --prefix löste npm den Pfad doppelt auf (dist/x/dist/x) und fand kein
+    # package-lock.json (EUSAGE) – release.sh ruft `build "dist/langpack-$V"` relativ auf
+    dest = pathlib.Path(dest).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     for f in ("package.json", "package-lock.json"):
         shutil.copyfile(locks / f, dest / f)
@@ -583,7 +587,8 @@ def longest_path(pack):
 
 def build(out, version=None, only=None, conf=None):
     conf = conf or load()
-    pack = pathlib.Path(out) / "langpack"
+    # absolut (release.sh übergibt "dist/langpack-$V"): npm läuft mit cwd im Werkzeug-Ordner
+    pack = pathlib.Path(out).resolve() / "langpack"
     shutil.rmtree(pack, ignore_errors=True)
     (pack / "tools").mkdir(parents=True)
     sizes = {}
@@ -766,6 +771,37 @@ def selftest():
         # Pfadlänge (H14)
         long = tool("long", "1.0.0", {"long.exe": b"MZ", "LICENSE": b"x", "/".join(["d" * 40] * 5) + "/f.txt": b"x"})
         check("Pfad über 170 Zeichen bricht ab", raises(lambda: build(tmp / "b4", conf={"format": 1, "comment": "", "tools": [long]})))
+        # relativer Ausgabeordner wie in release.sh (`build "dist/langpack-$V"`): npm bekommt absolute Pfade für --prefix
+        # und cwd (sonst doppelt aufgelöst: kein package-lock.json, EUSAGE). npm selbst wird hier nicht gestartet.
+        real_npm = next((t for t in load()["tools"] if t["source"]["type"] == "npm" and t.get("version") and t.get("sha256")), None)
+        if real_npm:
+            g = globals()
+            saved = (g["check_lock_files"], g["npm_base"], subprocess.run, os.getcwd())
+            seen = []
+            fake_locks = tmp / "fake-locks"
+            fake_locks.mkdir()
+            for f in ("package.json", "package-lock.json"):
+                (fake_locks / f).write_text("{}", encoding="utf-8")
+
+            def fake_run(cmd, check=False, cwd=None, env=None):
+                prefix = pathlib.Path(cmd[cmd.index("--prefix") + 1])
+                seen.append((prefix.is_absolute(), pathlib.Path(cwd).is_absolute(), (pathlib.Path(cwd) / "package-lock.json").is_file(), prefix == pathlib.Path(cwd)))
+                pkgd = prefix / "node_modules" / real_npm["source"]["package"]
+                pkgd.mkdir(parents=True, exist_ok=True)
+                (pkgd / "package.json").write_text(json.dumps({"version": real_npm["version"]}), encoding="utf-8")
+                (pkgd / "LICENSE").write_text("MIT", encoding="utf-8")
+                (prefix / real_npm["command"]).parent.mkdir(parents=True, exist_ok=True)
+                (prefix / real_npm["command"]).write_text("x", encoding="utf-8")
+            try:
+                g["check_lock_files"] = lambda t: fake_locks
+                g["npm_base"] = lambda conf: (pathlib.Path("node"), pathlib.Path("npm-cli.js"), [], {})
+                subprocess.run = fake_run
+                os.chdir(tmp)
+                ok = not raises(lambda: build("rel-out", conf={"format": 1, "comment": "", "tools": [real_npm]}))
+            finally:
+                g["check_lock_files"], g["npm_base"], subprocess.run = saved[:3]
+                os.chdir(saved[3])
+            check("relativer Ausgabeordner: npm ci mit absolutem --prefix und cwd (release.sh)", ok and seen == [(True, True, True, True)] and (tmp / "rel-out" / "langpack" / "tools" / real_npm["name"] / "tool.json").is_file())
         # sichere ZIP-Pfade (H12)
         base = tmp / "x.tmp"
         base.mkdir()
