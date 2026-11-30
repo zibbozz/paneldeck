@@ -560,10 +560,17 @@ impl App {
                 // Sprachpaket (#368): Lizenzen der Werkzeuge (langpack\LICENSES.txt), nur wenn installiert
                 let pack = self.ed.smart.pack_now(std::time::Instant::now());
                 block(ui, cx, "licenses_langpack", false, |ui| {
-                    egui::CollapsingHeader::new(cx.lang.t("Sprachpaket", "Language pack")).id_salt("lic_pack").show(ui, |ui| match pack.as_ref().and_then(|p| p.licenses.clone()) {
+                    // Review 3.5.0: bis 16 MB – nicht je Bild kopieren und nicht als ein Label setzen, sondern nur die
+                    // sichtbaren Zeilen zeigen (Zeilenanfänge einmal je Text).
+                    egui::CollapsingHeader::new(cx.lang.t("Sprachpaket", "Language pack")).id_salt("lic_pack").show(ui, |ui| match pack.as_ref().and_then(|p| p.licenses.as_deref()) {
                         Some(text) => {
-                            egui::ScrollArea::vertical().max_height(400.0).id_salt("lic_pack_scroll").show(ui, |ui| {
-                                ui.label(RichText::new(text).small().monospace());
+                            let starts = cached_line_starts(text);
+                            let row = ui.text_style_height(&egui::TextStyle::Small);
+                            egui::ScrollArea::both().max_height(400.0).id_salt("lic_pack_scroll").show_rows(ui, row, starts.len(), |ui, range| {
+                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                for i in range {
+                                    ui.label(RichText::new(line_at(text, &starts, i)).small().monospace());
+                                }
                             });
                         }
                         None => {
@@ -1458,9 +1465,56 @@ fn terminal_tab(ui: &mut Ui, lang: Lang) {
     }
 }
 
+/// Anfänge der Zeilen von `text` (Byte-Positionen; mindestens eine Zeile).
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| i < text.len())).collect()
+}
+
+/// Zeile `i` ohne Zeilenende (leer, wenn die Grenzen nicht zum Text passen).
+fn line_at<'a>(text: &'a str, starts: &[usize], i: usize) -> &'a str {
+    let (a, b) = (starts.get(i).copied().unwrap_or(text.len()), starts.get(i + 1).copied().unwrap_or(text.len()));
+    text.get(a..b).unwrap_or("").trim_end_matches(['\r', '\n'])
+}
+
+/// [`line_starts`] einmal je Text (erkannt an Adresse, Länge, Anfang und Ende) statt in jedem Bild.
+fn cached_line_starts(text: &str) -> std::sync::Arc<Vec<usize>> {
+    type Key = (usize, usize, u64);
+    static CACHE: std::sync::Mutex<Option<(Key, std::sync::Arc<Vec<usize>>)>> = std::sync::Mutex::new(None);
+    let edge = |s: &[u8]| s.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(256);
+    let key: Key = (text.as_ptr() as usize, text.len(), edge(&bytes[..n]) ^ edge(&bytes[bytes.len() - n..]).rotate_left(1));
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, v)) = g.as_ref()
+        && *k == key
+    {
+        return v.clone();
+    }
+    let v = std::sync::Arc::new(line_starts(text));
+    *g = Some((key, v.clone()));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 3.5.0: lange Lizenztexte zeilenweise (nur sichtbare Zeilen), Zeilenanfänge einmal je Text.
+    #[test]
+    fn license_text_is_split_into_rows_once() {
+        let t = "MIT\r\n\nCopyright (c) Ä\nlast";
+        let s = line_starts(t);
+        assert_eq!(s.len(), 4);
+        assert_eq!((0..4).map(|i| line_at(t, &s, i)).collect::<Vec<_>>(), ["MIT", "", "Copyright (c) Ä", "last"]);
+        assert_eq!(line_at(t, &s, 9), "", "außerhalb");
+        assert_eq!(line_starts(""), [0]);
+        assert_eq!(line_starts("a\n"), [0], "kein leerer Rest hinter dem letzten Zeilenende");
+        let a = cached_line_starts(t);
+        let b = cached_line_starts(t);
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "nur einmal berechnet");
+        let other = String::from("x\ny");
+        assert_eq!(cached_line_starts(&other).len(), 2);
+    }
 
     #[test]
     fn hit_counts_read_naturally_in_both_languages() {
