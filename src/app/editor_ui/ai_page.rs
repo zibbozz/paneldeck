@@ -316,8 +316,8 @@ impl super::super::App {
         block(ui, cx, "ai_exclude", true, |ui| {
             ui.label(
                 RichText::new(lang.t(
-                    "Eines je Zeile, Syntax wie .gitignore. Aus ausgeschlossenen Dateien wird nie etwas gesendet.",
-                    "One per line, syntax as in .gitignore. Nothing is ever sent from excluded files.",
+                    "Eines je Zeile, Syntax wie .gitignore. Aus ausgeschlossenen Dateien wird nie etwas gesendet, aus dem Datenordner von Paneldeck ebenfalls nie. Unbenannte Reiter (noch ohne Datei) haben keinen Pfad – für sie gilt kein Muster, ihr Text wird gesendet.",
+                    "One per line, syntax as in .gitignore. Nothing is ever sent from excluded files, and never from Paneldeck's data folder. Untitled tabs (not yet saved to a file) have no path – no pattern applies to them, their text is sent.",
                 ))
                 .small()
                 .color(style::dim(ui)),

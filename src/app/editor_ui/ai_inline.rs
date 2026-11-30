@@ -99,6 +99,8 @@ pub(crate) struct Ask {
     pub path: Option<PathBuf>,
     pub exclude: Vec<String>,
     pub gitignore: bool,
+    /// Datenordner von Paneldeck: von dort nie etwas (Review 3.5.0).
+    pub data: Option<PathBuf>,
 }
 
 /// Fällige Anfrage: (Dokument, Gruppe, fällig ab, von Hand).
@@ -219,7 +221,7 @@ impl AiUi {
 /// Im Faden: Ausschluss prüfen, Kontext kürzen, fragen, zuschneiden. Ausgeschlossene Dateien senden nie etwas.
 pub(crate) fn run(t: &dyn Transport, ask: &Ask, cancel: &Arc<AtomicBool>) -> Outcome {
     if let Some(p) = &ask.path
-        && ai::excluded(p, &ask.exclude, ask.gitignore)
+        && (ai::in_data_folder(p, ask.data.as_deref()) || ai::excluded(p, &ask.exclude, ask.gitignore))
     {
         return Outcome::Excluded;
     }
@@ -546,8 +548,14 @@ impl EditorUi {
             };
             let key = spec.key.clone();
             let m = self.ai.mgr();
-            // Von selbst wie das Vorladen der Chats (nie nach einem Fehler neu), von Hand wie das Senden im Chat.
-            m.request(spec, if due.manual { Why::Chat } else { Why::Preload }, false);
+            // Von selbst wie das Vorladen der Chats (nie nach einem Fehler neu), außerdem nie ein vom Nutzer gestopptes
+            // Modell und nie auf Kosten eines anderen (Review 3.5.0: `Why::Inline`); von Hand wie das Senden im Chat.
+            let ph = m.request(spec, if due.manual { Why::Chat } else { Why::Inline }, false);
+            if !due.manual && matches!(ph, Phase::Stopped(_)) {
+                self.ai.last_error = None;
+                self.ai.server_state = Some(fim::not_loaded_text(lang));
+                return;
+            }
             // Schon jetzt „antwortet“: zwischen Prüfen und Senden entlädt ihn weder Leerlauf noch Wechsel.
             let guard = m.begin_use(&key);
             match m.try_ready(&key, lang) {
@@ -597,6 +605,7 @@ impl EditorUi {
             path: e.path.clone(),
             exclude: cfg.exclude.clone(),
             gitignore: cfg.exclude_gitignored,
+            data: self.smart.data_dir.clone(),
         };
         let follow = d.slice_string(head..(head + FOLLOW_CHARS).min(d.len_chars()));
         let rev = d.revision();
@@ -703,6 +712,7 @@ mod tests {
             path,
             exclude: ai::DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect(),
             gitignore: true,
+            data: None,
         }
     }
 

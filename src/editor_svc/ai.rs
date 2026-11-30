@@ -22,8 +22,11 @@ pub const MAX_HINT_HOSTS: usize = 100;
 /// Platz im Kontext für die FIM-Steuerzeichen des Modells.
 pub const FIM_RESERVE: u32 = 64;
 
-/// Standard-Ausschlüsse (Entscheidung im Issue: `.env`, `*.pem`, `*.key`, `id_*`; dazu `.env.*` wie `.env.local`).
-pub const DEFAULT_EXCLUDE: [&str; 5] = [".env", ".env.*", "*.pem", "*.key", "id_*"];
+/// Standard-Ausschlüsse (Entscheidung im Issue: `.env`, `*.pem`, `*.key`, `id_*`; dazu `.env.*` wie `.env.local`;
+/// Review 3.5.0: weitere übliche Schlüssel-, Zertifikats-, Passwort- und Zugangsdateien).
+pub const DEFAULT_EXCLUDE: [&str; 16] = [
+    ".env", ".env.*", "*.pem", "*.key", "id_*", "*.p12", "*.pfx", "*.kdbx", "*.asc", "*.gpg", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials*", "secrets.*",
+];
 
 /// Welcher Endpunkt: automatisch nach Server-Typ oder fest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -487,6 +490,12 @@ pub fn excluded(path: &Path, patterns: &[String], gitignore: bool) -> bool {
     matches_patterns(path, patterns) || (gitignore && gitignored(path))
 }
 
+/// Liegt die Datei im Datenordner von Paneldeck (`data`)? Von dort wird nie etwas gesendet – unabhängig von den
+/// Mustern (Review 3.5.0; wie bei Agenten, die dort nichts öffnen oder ändern).
+pub fn in_data_folder(path: &Path, data: Option<&Path>) -> bool {
+    data.is_some_and(|d| crate::save_actions::is_inside(path, d) || crate::save_actions::is_inside(&crate::save_actions::copy::normalize(path), d))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,7 +506,10 @@ mod tests {
         assert!(!d.enabled, "standardmäßig aus");
         assert_eq!((d.delay_ms, d.before_tokens, d.after_tokens, d.max_lines, d.max_tokens), (300, 1500, 500, 8, 128));
         assert!(d.stop_at_empty_line && d.exclude_gitignored);
-        assert_eq!(d.exclude, [".env", ".env.*", "*.pem", "*.key", "id_*"]);
+        assert_eq!(d.exclude, DEFAULT_EXCLUDE);
+        for p in [".env", ".env.*", "*.pem", "*.key", "id_*", "*.p12", "*.pfx", "*.kdbx", ".npmrc", ".pypirc", ".netrc", "credentials*", "secrets.*"] {
+            assert!(d.exclude.iter().any(|x| x == p), "{p}");
+        }
         assert_eq!(d.api, ApiChoice::Auto);
         let v = d.to_value();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
@@ -671,7 +683,12 @@ mod tests {
     fn exclusion_by_patterns() {
         let d = tmp("pat");
         let pats: Vec<String> = DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect();
-        for (f, ex) in [(".env", true), (".env.local", true), ("server.pem", true), ("tls.key", true), ("id_rsa", true), ("id_ed25519.pub", true), ("main.rs", false), ("keys.rs", false), ("env.txt", false), ("sub/deep/.env", true)] {
+        for (f, ex) in [
+            (".env", true), (".env.local", true), ("server.pem", true), ("tls.key", true), ("id_rsa", true), ("id_ed25519.pub", true), ("main.rs", false), ("keys.rs", false), ("env.txt", false), ("sub/deep/.env", true),
+            // Review 3.5.0
+            ("cert.p12", true), ("cert.pfx", true), ("Passwords.kdbx", true), ("key.asc", true), ("backup.gpg", true), (".npmrc", true), (".pypirc", true), (".netrc", true), ("_netrc", true),
+            ("credentials", true), ("credentials.json", true), ("sub/secrets.yaml", true), ("secret_sauce.rs", false), ("npmrc.md", false),
+        ] {
             assert_eq!(matches_patterns(&d.join(f), &pats), ex, "{f}");
         }
         #[cfg(windows)]
@@ -709,5 +726,14 @@ mod tests {
         assert!(!excluded(&d.join("app.log"), &[], false), "Schalter aus");
         assert!(excluded(&d.join(".env"), &[".env".into()], false));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn data_folder_is_always_excluded() {
+        let data = PathBuf::from(if cfg!(windows) { r"C:\pd\paneldeck-data" } else { "/pd/paneldeck-data" });
+        assert!(in_data_folder(&data.join("settings.json"), Some(&data)));
+        assert!(in_data_folder(&data.join("themes").join("x.json"), Some(&data)));
+        assert!(!in_data_folder(&data.with_file_name("other").join("a.rs"), Some(&data)));
+        assert!(!in_data_folder(&data.join("settings.json"), None));
     }
 }

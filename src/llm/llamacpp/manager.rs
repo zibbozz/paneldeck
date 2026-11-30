@@ -167,6 +167,10 @@ pub enum Why {
     User,
     /// Ein Agent (Name für den Hinweis an den Nutzer).
     Agent(String),
+    /// KI-Inline-Vervollständigung von selbst (Tipp-Pause, #397): wie `Preload`, startet außerdem nie ein vom Nutzer
+    /// gestopptes Modell neu und verdrängt nie ein anderes – lädt nur, wenn neben den geladenen Modellen desselben
+    /// Servers Platz ist (Review 3.5.0).
+    Inline,
 }
 
 /// Alles für den Start eines Modells (von der App aus den Einstellungen gebaut).
@@ -322,6 +326,8 @@ pub struct Entry {
     ignore_memory: bool,
     /// Zuletzt per Agent geladen (für den Hinweis).
     pub by_agent: Option<String>,
+    /// Vom Nutzer gestoppt (seit dem letzten Start): [`Why::Inline`] lädt es dann nicht von selbst neu.
+    user_stopped: bool,
 }
 
 impl Entry {
@@ -353,6 +359,7 @@ impl Entry {
             force_cpu: false,
             ignore_memory: false,
             by_agent: None,
+            user_stopped: false,
         }
     }
 
@@ -501,11 +508,21 @@ impl Manager {
             }
         };
         let key = spec.key.clone();
+        // KI-Inline von selbst: Belegen die anderen Modelle dieses Servers schon alle Plätze?
+        let full = why == Why::Inline && {
+            let max = spec.max_loaded.clamp(1, opts::MAX_LOADED) as usize;
+            g.entries.iter().enumerate().filter(|(j, x)| *j != i && x.spec.key.server == key.server && x.phase.active()).count() >= max
+        };
         let e = &mut g.entries[i];
         // Läuft schon: nur „benutzt“ merken. Andere Einstellungen gelten erst nach einem Neustart (Hinweis in den
         // Einstellungen; ein laufender Server wird nie still ersetzt).
         if e.phase.active() && e.phase != Phase::Stopping {
             e.last_used = Instant::now();
+            return e.phase.clone();
+        }
+        // KI-Inline von selbst (Review 3.5.0): kein Neustart eines vom Nutzer gestoppten Modells (auch nicht nach dem
+        // Beenden), kein Verdrängen eines anderen.
+        if why == Why::Inline && (e.user_stopped || full) {
             return e.phase.clone();
         }
         // Wird gerade beendet: danach mit diesen Angaben neu starten (der alte Prozess gibt erst Port und Speicher frei).
@@ -518,7 +535,7 @@ impl Manager {
             }
             return Phase::Stopping;
         }
-        if why == Why::Preload && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
+        if matches!(why, Why::Preload | Why::Inline) && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
             return e.phase.clone();
         }
         // Speicher-Warnung bleibt, bis jemand ausdrücklich „trotzdem“ lädt.
@@ -527,6 +544,7 @@ impl Manager {
         }
         e.spec = spec;
         e.ignore_memory = ignore_memory;
+        e.user_stopped = false;
         e.phase = Phase::Queued;
         e.queued_at = Instant::now();
         e.message = None;
@@ -606,6 +624,9 @@ impl Manager {
         let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else { return false };
         // Ausdrücklich gestoppt: auch ein anstehender Neustart entfällt.
         e.restart_spec = None;
+        if why == StopReason::User {
+            e.user_stopped = true;
+        }
         if e.phase == Phase::Stopping {
             e.stop_reason = Some(why);
         }

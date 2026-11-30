@@ -130,6 +130,16 @@ pub fn wait_error_text(e: &WaitError, lang: Lang) -> Option<String> {
     }
 }
 
+/// Statusleiste, wenn die Vervollständigung das Modell nicht von selbst lädt (Review 3.5.0): vom Nutzer gestoppt oder
+/// die anderen Modelle des Servers belegen alle Plätze („Höchstens geladen“).
+pub fn not_loaded_text(lang: Lang) -> String {
+    lang.t(
+        "llama.cpp-Server: Das Modell ist nicht geladen (gestoppt, oder ein anderes Modell belegt den Platz) – die KI-Vervollständigung lädt es nicht von selbst. Das Kürzel „Editor: KI-Vorschlag anfragen“ lädt es.",
+        "llama.cpp server: the model is not loaded (stopped, or another model takes the slot) – AI completion does not load it by itself. The shortcut “Editor: request AI suggestion” loads it.",
+    )
+    .to_string()
+}
+
 /// Statusleiste, solange der Server für die Vervollständigung startet: „llama.cpp-Server: lädt das Modell …“.
 pub fn starting_text(phase: &Phase, lang: Lang) -> String {
     match lang {

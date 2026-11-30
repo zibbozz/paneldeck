@@ -515,3 +515,44 @@ fn try_ready_never_blocks() {
     wait_for(m, &ck, |p| *p == Phase::Crashed);
     assert!(matches!(m.try_ready(&ck, lang), Some(Err(WaitError::Failed(t))) if t.contains("crashed")));
 }
+
+/// Review 3.5.0 (H1): Die KI-Inline-Vervollständigung (`Why::Inline`) lädt von selbst nie ein vom Nutzer gestopptes
+/// Modell neu und verdrängt nie das Modell eines Chats; von Hand (`Why::Chat`) geht beides wie bisher.
+#[test]
+fn inline_completion_neither_restarts_user_stopped_models_nor_swaps_others_out() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let chat = spec("srv-inline", "chat", &model_file("inline", "chat.gguf"), free_port());
+    let code = spec("srv-inline", "code", &model_file("inline", "code.gguf"), free_port());
+    let (kc, kk) = (chat.key.clone(), code.key.clone());
+    // Neues Modell mit freiem Platz: lädt.
+    assert_ne!(m.request(code.clone(), Why::Inline, false), Phase::Stopped(StopReason::User));
+    assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
+    // Vom Nutzer gestoppt: von selbst nicht wieder (auch nicht während des Beendens).
+    m.stop(&kk, StopReason::User);
+    assert_ne!(m.request(code.clone(), Why::Inline, false), Phase::Queued, "kein Neustart nach dem Beenden");
+    assert_eq!(wait_for(m, &kk, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::User));
+    assert_eq!(m.request(code.clone(), Why::Inline, false), Phase::Stopped(StopReason::User));
+    std::thread::sleep(Duration::from_millis(200));
+    m.tick();
+    assert_eq!(m.phase(&kk), Some(Phase::Stopped(StopReason::User)), "bleibt gestoppt");
+    // Der Chat belegt den einzigen Platz („Höchstens geladen = 1“): Inline verdrängt ihn nicht …
+    m.request(chat.clone(), Why::Chat, false);
+    assert_eq!(wait_for(m, &kc, |p| *p == Phase::Ready), Phase::Ready);
+    // … auch nicht, nachdem es von Hand geladen und dann für den Chat entladen wurde.
+    m.request(code.clone(), Why::Chat, false);
+    assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
+    assert_eq!(wait_for(m, &kc, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::Swapped), "von Hand verdrängt wie bisher");
+    m.request(chat, Why::Chat, false);
+    assert_eq!(wait_for(m, &kc, |p| *p == Phase::Ready), Phase::Ready);
+    assert_eq!(wait_for(m, &kk, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::Swapped));
+    assert_eq!(m.request(code.clone(), Why::Inline, false), Phase::Stopped(StopReason::Swapped), "kein Platz");
+    std::thread::sleep(Duration::from_millis(200));
+    m.tick();
+    assert_eq!((m.phase(&kc), m.phase(&kk)), (Some(Phase::Ready), Some(Phase::Stopped(StopReason::Swapped))));
+    // Von Hand lädt es trotzdem (und verdrängt den Chat wie bisher).
+    m.request(code, Why::Chat, false);
+    assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
+    m.stop_all();
+    m.wait_all_stopped(Duration::from_secs(10));
+}

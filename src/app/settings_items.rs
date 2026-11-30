@@ -577,7 +577,7 @@ fn build() -> Vec<Item> {
             EditorAi,
             "ai_exclude",
             ("Ausgeschlossene Dateien", "Excluded files"),
-            ("Standard: .env, .env.*, *.pem, *.key, id_* und was .gitignore ausschließt", "Default: .env, .env.*, *.pem, *.key, id_* and what .gitignore excludes"),
+            ("Standard: .env, .env.*, *.pem, *.key, id_*, *.p12, *.pfx, *.kdbx, *.asc, *.gpg, .npmrc, .pypirc, .netrc, _netrc, credentials*, secrets.* und was .gitignore ausschließt; der Datenordner nie", "Default: .env, .env.*, *.pem, *.key, id_*, *.p12, *.pfx, *.kdbx, *.asc, *.gpg, .npmrc, .pypirc, .netrc, _netrc, credentials*, secrets.* and what .gitignore excludes; never the data folder"),
             &["ausschluss", "exclude", "gitignore", "env", "pem", "key", "geheim", "secret", "datenschutz", "privacy"],
             Def::S {
                 modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.exclude != d.editor.ai.exclude || s.editor.ai.exclude_gitignored != d.editor.ai.exclude_gitignored),
