@@ -218,3 +218,62 @@ fn server_formatting_previews_by_hand_and_waits_at_most_the_limit_on_save() {
     assert_eq!(std::fs::read_to_string(proj.join("slow.rs")).unwrap(), "fn slow() {}\n");
     let _ = std::fs::remove_dir_all(&env.dir);
 }
+
+/// Review 3.5.0: Formatieren beim Speichern (Strg+S, automatisch) fragt den Server, ohne im UI-Thread zu warten;
+/// gespeichert wird mit der Antwort – hat der Nutzer inzwischen getippt bzw. antwortet der Server nicht bis zur
+/// Frist, unformatiert (das Speichern geht nie verloren).
+#[test]
+fn save_formatting_asks_without_waiting_and_saves_with_the_answer() {
+    let Some(mut env) = setup("savefmt") else {
+        eprintln!("fake_lsp fehlt – übersprungen");
+        return;
+    };
+    use crate::save_actions::{Builtin, SaveOrigin};
+    let en = crate::state::Lang::En;
+    let proj = env.dir.join("proj");
+    let main = env.open_smart(&proj.join("main.rs"));
+    let prefs = env.prefs.clone();
+    // Fragen kehrt sofort zurück; geschrieben ist noch nichts
+    assert!(env.ed.save_format_start(main, None, SaveOrigin::User, Duration::from_secs(8)));
+    assert!(env.ed.save_format_waiting(main) && !env.ed.save_format_ready(main));
+    assert_eq!(std::fs::read_to_string(proj.join("main.rs")).unwrap(), "fn main() {}\n");
+    env.until("Antwort", |ed| ed.save_format_ready(main));
+    let ready = env.ed.save_formats_ready();
+    assert_eq!(ready.iter().map(|r| (r.0, r.2)).collect::<Vec<_>>(), vec![(main, SaveOrigin::User)]);
+    let saved = env.ed.save_doc(main, None, &[Builtin::Format], &prefs, en, &[]).unwrap();
+    assert_eq!(saved.builtins[0].1, Ok(None), "{:?}", saved.builtins);
+    assert_eq!(std::fs::read_to_string(proj.join("main.rs")).unwrap(), "// formatted\nfn main() {}\n");
+    assert!(env.ed.save_formats.is_empty(), "Ergebnis abgeholt");
+    // Weitergetippt, bevor die Antwort da war: unformatiert gespeichert, das Getippte bleibt und ist auf der Platte
+    assert!(env.ed.save_format_start(main, None, SaveOrigin::Autosave, Duration::from_secs(8)));
+    {
+        let d = env.ed.docs.get_mut(&main).unwrap().doc.as_mut().unwrap();
+        let mut s = d.new_selections(0);
+        d.apply_edits(&mut s, vec![crate::editor::TextEdit::new(0..0, "// typed\n")], crate::editor::EditOrigin::User).unwrap();
+    }
+    env.until("Antwort", |ed| ed.save_format_ready(main));
+    let saved = env.ed.save_doc(main, None, &[Builtin::Format], &prefs, en, &[]).unwrap();
+    assert!(matches!(&saved.builtins[0].1, Ok(Some(h)) if h.contains("changed while formatting")), "{:?}", saved.builtins);
+    assert_eq!(std::fs::read_to_string(proj.join("main.rs")).unwrap(), env.text(main));
+    assert!(env.text(main).starts_with("// typed\n// formatted\n"));
+    // Server antwortet nie: fertig erst nach der Frist (abgebrochen), dann unformatiert gespeichert
+    let slow = env.open_smart(&proj.join("slow.rs"));
+    let mut quick = prefs.clone();
+    quick.smart_format.save_wait = Duration::from_millis(1500);
+    let t0 = Instant::now();
+    assert!(env.ed.save_format_start(slow, None, SaveOrigin::User, quick.smart_format.save_wait));
+    assert!(t0.elapsed() < Duration::from_millis(1500), "nicht gewartet");
+    assert!(env.ed.save_formats_ready().is_empty(), "vor der Frist nicht fertig");
+    env.until("Frist", |ed| ed.save_format_ready(slow) || Instant::now() >= t0 + Duration::from_millis(1600));
+    let ready = env.ed.save_formats_ready();
+    assert_eq!(ready.iter().map(|r| r.0).collect::<Vec<_>>(), vec![slow]);
+    let saved = env.ed.save_doc(slow, None, &[Builtin::Format], &quick, en, &[]).unwrap();
+    assert!(matches!(&saved.builtins[0].1, Ok(Some(h)) if h.contains("1500 ms")), "{:?}", saved.builtins);
+    assert_eq!(std::fs::read_to_string(proj.join("slow.rs")).unwrap(), "fn slow() {}\n");
+    // Ein anderer Speicherweg (z. B. Schließen) bricht eine offene Anfrage ab und wartet selbst (höchstens die Frist)
+    assert!(env.ed.save_format_start(main, None, SaveOrigin::User, Duration::from_secs(8)));
+    let saved = env.ed.save_doc(main, None, &[Builtin::Format], &prefs, en, &[]).unwrap();
+    assert_eq!(saved.builtins[0].1, Ok(None), "{:?}", saved.builtins);
+    assert!(env.ed.save_formats.is_empty() && !env.ed.save_format_waiting(main));
+    let _ = std::fs::remove_dir_all(&env.dir);
+}

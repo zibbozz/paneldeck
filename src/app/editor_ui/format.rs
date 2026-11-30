@@ -390,10 +390,21 @@ impl EditorUi {
     }
 
     /// *Formatieren* beim Speichern über den Sprachserver (#397): höchstens die eingestellte Frist warten (Standard
-    /// 1 s); ist der Server langsamer, bleibt der Text unformatiert und ein Hinweis erscheint.
+    /// 1 s); ist der Server langsamer, bleibt der Text unformatiert und ein Hinweis erscheint. Wurde schon ohne Warten
+    /// gefragt (Review 3.5.0, [`EditorUi::save_format_start`]), gilt dessen Ergebnis – auch „inzwischen geändert“.
     fn save_server_format(&mut self, id: u64, prefs: &super::EditorPrefs, lang: Lang) -> Result<Option<String>, String> {
+        use crate::lsp::edit::Refusal;
         use crate::lsp::formatting::FormatError;
-        match self.server_format_edits(id, None, prefs.smart_format.save_wait) {
+        let result = match self.save_format_take(id) {
+            Some(r) => r,
+            None => self.server_format_edits(id, None, prefs.smart_format.save_wait),
+        };
+        match result {
+            Err(FormatError::Refused(Refusal::VersionMismatch { .. })) => {
+                let h = lang.t("Das Dokument wurde während des Formatierens geändert – unformatiert gespeichert.", "The document changed while formatting – saved unformatted.").to_string();
+                self.set_hint(h.clone());
+                Ok(Some(h))
+            }
             Ok(edits) if edits.is_empty() => Ok(None),
             Ok(edits) => {
                 let at = self.save_tab(id);

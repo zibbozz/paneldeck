@@ -50,6 +50,24 @@ enum Ask {
     Actions,
     Resolve { doc: u64, group: u64, rev: u64, title: String },
     Format { doc: u64, group: u64, rev: u64, selection: bool },
+    /// Formatieren beim Speichern ohne Warten im UI-Thread ([`SaveFormat`]).
+    SaveFormat { doc: u64, rev: u64 },
+}
+
+/// Formatieren beim Speichern über den Sprachserver, ohne die Oberfläche anzuhalten (Review 3.5.0): Bei Strg+S und
+/// beim automatischen Speichern wird nur gefragt; geschrieben wird mit der Antwort bzw. nach der Frist
+/// ([`EditorUi::save_formats_ready`] → `App::editor_tick`). Die Antwort gilt nur für den Stand beim Fragen – hat der
+/// Nutzer inzwischen weitergetippt, wird unformatiert gespeichert (das Speichern geht nie verloren).
+pub(crate) struct SaveFormat {
+    ticket: u64,
+    key: Key,
+    /// Stand des Dokuments beim Fragen.
+    rev: u64,
+    deadline: Instant,
+    pub path: Option<PathBuf>,
+    pub origin: crate::save_actions::SaveOrigin,
+    /// Änderungen als Zeichenbereiche im Text von `rev`; `None` = Anfrage läuft.
+    result: Option<Result<Vec<crate::editor::TextEdit>, FormatError>>,
 }
 
 /// Kleines Eingabefeld beim Umbenennen (F2).
@@ -243,10 +261,36 @@ fn read_disk(p: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(p).map_err(|e| e.to_string())
 }
 
-fn read_bg(list: Vec<(usize, PathBuf)>) -> mpsc::Receiver<Vec<(usize, Result<Vec<u8>, String>)>> {
+/// Grenzen für geschlossene Dateien, die eine Bearbeitung des Servers öffnen würde (Review 3.5.0): Die Prüfung des
+/// Plans ([`crate::lsp::edit`]) ist rein lexikalisch – hier zählt der **echte** Pfad (Verknüpfungen und Junctions
+/// aufgelöst). `root` = Projektwurzel des Servers (nur lokal; `None` = nicht prüfen), `data` = Datenordner.
+#[derive(Clone, Debug, Default)]
+pub(super) struct RealBounds {
+    pub root: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+}
+
+/// Liegt `p` wirklich unter der Wurzel und nicht im Datenordner (Hilfsthread: Plattenzugriffe)? `Err` = Grund.
+pub(super) fn check_real(b: &RealBounds, p: &std::path::Path) -> Result<(), String> {
+    let canon = std::fs::canonicalize(p).map_err(|e| e.to_string())?;
+    if let Some(root) = &b.root {
+        let r = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+        if canon == r || !canon.starts_with(&r) {
+            return Err(t("liegt über eine Verknüpfung (Junction/Symlink) außerhalb des Projekts – wird nicht geändert.", "lies outside the project through a link (junction/symlink) – will not be changed.").to_string());
+        }
+    }
+    if let Some(d) = b.data.as_ref().and_then(|d| std::fs::canonicalize(d).ok())
+        && canon.starts_with(&d)
+    {
+        return Err(t("liegt im Datenordner von Paneldeck – wird nicht geändert.", "lies in Paneldeck's data folder – will not be changed.").to_string());
+    }
+    Ok(())
+}
+
+fn read_bg(list: Vec<(usize, PathBuf)>, bounds: RealBounds) -> mpsc::Receiver<Vec<(usize, Result<Vec<u8>, String>)>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(list.into_iter().map(|(i, p)| (i, read_disk(&p))).collect());
+        let _ = tx.send(list.into_iter().map(|(i, p)| (i, check_real(&bounds, &p).and_then(|_| read_disk(&p)))).collect());
     });
     rx
 }
@@ -598,6 +642,101 @@ impl EditorUi {
         Ok(list.into_iter().map(|(r, s)| crate::editor::TextEdit::new(r, s)).collect())
     }
 
+    // ------------------------------------------------------------------------------------------------ Formatieren beim Speichern
+
+    /// Formatieren beim Speichern anfragen, ohne zu warten ([`SaveFormat`]). `false` = geht nicht (kein laufender
+    /// Server, kann nicht formatieren) – dann speichert der Aufrufer wie bisher (mit Warten bis zur Frist).
+    pub(crate) fn save_format_start(&mut self, doc: u64, path: Option<PathBuf>, origin: crate::save_actions::SaveOrigin, wait: Duration) -> bool {
+        let Some((key, uri, _)) = self.smart_sync(doc) else { return false };
+        let Some((rev, opts)) = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| (d.revision(), format_options(d))) else { return false };
+        let ticket = self.smart_ticket();
+        let Some(c) = self.smart.servers.client(&key) else { return false };
+        if !formatting::supported(c, false) || !formatting::request(c, &uri, None, &opts, ticket) {
+            return false;
+        }
+        self.smart.edit.asked.insert(ticket, Ask::SaveFormat { doc, rev });
+        if let Some(old) = self.save_formats.insert(doc, SaveFormat { ticket, key, rev, deadline: Instant::now() + wait, path, origin, result: None }) {
+            self.smart.edit.asked.remove(&old.ticket);
+        }
+        true
+    }
+
+    /// Wartet das Dokument auf das Formatieren beim Speichern (Anfrage noch offen)?
+    pub(crate) fn save_format_waiting(&self, doc: u64) -> bool {
+        self.save_formats.get(&doc).is_some_and(|s| s.result.is_none())
+    }
+
+    /// Liegt ein Ergebnis bereit (das nächste Speichern nimmt es)?
+    pub(crate) fn save_format_ready(&self, doc: u64) -> bool {
+        self.save_formats.get(&doc).is_some_and(|s| s.result.is_some())
+    }
+
+    fn save_format_reply(&mut self, r: &Reply, ticket: u64, doc: u64, rev: u64) {
+        let result = match formatting::result_of(r) {
+            Ok(edits) if self.in_sync(doc, rev) => {
+                let enc = self.smart_doc_encoding(doc).unwrap_or_default();
+                let text = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| d.text()).unwrap_or_default();
+                edit::char_edits(&text, &edits, enc).map(|l| l.into_iter().map(|(r, s)| crate::editor::TextEdit::new(r, s)).collect()).map_err(FormatError::Refused)
+            }
+            Ok(_) => Err(FormatError::Refused(Refusal::VersionMismatch { expected: Some(rev as i64), current: self.doc_rev(doc).map(|x| x as i64) })),
+            Err(e) => Err(e),
+        };
+        if let Some(s) = self.save_formats.get_mut(&doc).filter(|s| s.ticket == ticket && s.result.is_none()) {
+            s.result = Some(result);
+        }
+    }
+
+    /// Je Bild (`App::editor_tick`): Anfragen mit Antwort, nach der Frist (abgebrochen → `Timeout`) oder ohne Server
+    /// mehr (→ `Unsupported`) sind fertig. Liefert (Dokument, Pfad, Auslöser) – der Aufrufer speichert jetzt; das
+    /// Speichern nimmt das Ergebnis ([`EditorUi::save_format_take`]). Geschlossene Dokumente fallen weg.
+    pub(crate) fn save_formats_ready(&mut self) -> Vec<(u64, Option<PathBuf>, crate::save_actions::SaveOrigin)> {
+        let docs = &self.docs;
+        self.save_formats.retain(|id, _| docs.contains_key(id));
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let ids: Vec<u64> = self.save_formats.keys().copied().collect();
+        for id in ids {
+            let Some(s) = self.save_formats.get(&id) else { continue };
+            let (ticket, key, due) = (s.ticket, s.key.clone(), now >= s.deadline);
+            if s.result.is_none() {
+                let expects = self.smart.servers.client(&key).is_some_and(|c| c.expects(ticket));
+                if expects && !due {
+                    continue;
+                }
+                if let Some(c) = self.smart.servers.client(&key) {
+                    c.cancel_ticket(ticket);
+                }
+                self.smart.edit.asked.remove(&ticket);
+                if let Some(s) = self.save_formats.get_mut(&id) {
+                    s.result = Some(Err(if expects { FormatError::Timeout } else { FormatError::Unsupported }));
+                }
+            }
+            if let Some(s) = self.save_formats.get(&id) {
+                out.push((id, s.path.clone(), s.origin));
+            }
+        }
+        out
+    }
+
+    /// Ergebnis für das Speichern abholen (und den Eintrag entfernen). `None` = keins (oder die Anfrage lief noch – ein
+    /// anderer Speicherweg wie *Schließen* wartet dann selbst; die Anfrage wird abgebrochen). Gilt nur für den Stand
+    /// beim Fragen: sonst `Refused(VersionMismatch)` – gespeichert wird dann unformatiert.
+    pub(super) fn save_format_take(&mut self, doc: u64) -> Option<Result<Vec<crate::editor::TextEdit>, FormatError>> {
+        let s = self.save_formats.remove(&doc)?;
+        let Some(result) = s.result else {
+            if let Some(c) = self.smart.servers.client(&s.key) {
+                c.cancel_ticket(s.ticket);
+            }
+            self.smart.edit.asked.remove(&s.ticket);
+            return None;
+        };
+        let now = self.doc_rev(doc);
+        if now != Some(s.rev) && result.is_ok() {
+            return Some(Err(FormatError::Refused(Refusal::VersionMismatch { expected: Some(s.rev as i64), current: now.map(|x| x as i64) })));
+        }
+        Some(result)
+    }
+
     // ------------------------------------------------------------------------------------------------ Antworten
 
     /// Antwort einsortieren (aus [`EditorUi::smart_tick`]); `false` = gehört nicht hierher.
@@ -649,6 +788,10 @@ impl EditorUi {
                 _ => Some(failed.map(|m| format!("{} {m}", t("Sprachserver:", "Language server:"))).unwrap_or_else(|| t("Der Sprachserver lieferte keine Änderung.", "The language server provided no change.").to_string())),
             },
             Ask::Format { doc, group, rev, selection } => self.format_reply(r, doc, group, rev, selection),
+            Ask::SaveFormat { doc, rev } => {
+                self.save_format_reply(r, ticket, doc, rev);
+                None
+            }
         };
         if let Some(h) = hint {
             self.set_hint(h);
@@ -745,6 +888,13 @@ impl EditorUi {
         None
     }
 
+    /// Grenzen für geschlossene Dateien einer Bearbeitung des Servers `key` ([`RealBounds`]): seine lokale
+    /// Projektwurzel (WSL nicht – dort löst der Server selbst auf) und der Datenordner.
+    fn real_bounds(&self, key: &Key) -> RealBounds {
+        let root = self.smart.servers.entries.get(key).and_then(|e| e.client.as_ref()).and_then(|c| c.scope.as_ref()).filter(|s| s.wsl.is_none()).map(|s| s.root.clone());
+        RealBounds { root, data: self.smart.data_dir.clone() }
+    }
+
     /// Vorschau zu einem Plan aufbauen: offene Dokumente sofort, geschlossene Dateien im Hintergrund lesen.
     fn open_preview(&mut self, plan: EditPlan, doc: u64, group: u64, key: Key, enc: Encoding, kind: PreviewKind) {
         let mut files = Vec::new();
@@ -771,7 +921,7 @@ impl EditorUi {
             files.push(pf);
         }
         let refused = plan.refused.iter().map(|r| (r.kind, match &r.new_uri { Some(n) => format!("{} → {n}", r.uri), None => r.uri.clone() }, refusal_text(&r.reason))).collect();
-        let rx = (!todo.is_empty()).then(|| read_bg(todo));
+        let rx = (!todo.is_empty()).then(|| read_bg(todo, self.real_bounds(&key)));
         let needs_confirmation = plan.needs_confirmation;
         self.smart.edit.preview = Some(Preview { kind, doc, group, key, enc, plan: Some(plan), files, refused, needs_confirmation, rx, apply_rx: None, prefs: None, error: None });
     }
@@ -851,13 +1001,17 @@ impl EditorUi {
             }
             return;
         }
+        let bounds = match self.smart.edit.preview.as_ref() {
+            Some(p) => self.real_bounds(&p.key),
+            None => return,
+        };
         let Some(p) = self.smart.edit.preview.as_mut() else { return };
         let closed: Vec<(usize, PathBuf)> = p.files.iter().enumerate().filter(|(_, f)| f.on && f.closed()).map(|(i, f)| (i, f.path.clone())).collect();
         if closed.is_empty() {
             self.preview_finish(Vec::new());
         } else {
             p.error = None;
-            p.apply_rx = Some(read_bg(closed));
+            p.apply_rx = Some(read_bg(closed, bounds));
         }
     }
 
@@ -1021,6 +1175,43 @@ mod tests {
     use super::*;
     use crate::lsp::edit::Refused;
     use serde_json::json;
+
+    /// Review 3.5.0: geschlossene Dateien einer Server-Bearbeitung nur, wenn der echte Pfad im Projekt liegt (keine
+    /// Junction hinaus) und nicht im Datenordner.
+    #[test]
+    fn closed_files_must_really_lie_in_the_project_and_not_in_the_data_folder() {
+        let base = std::env::temp_dir().join(format!("pd-realpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (proj, outside, data) = (base.join("proj"), base.join("outside"), base.join("proj").join("paneldeck-data"));
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(proj.join("src").join("a.rs"), "a").unwrap();
+        std::fs::write(outside.join("secret"), "s").unwrap();
+        std::fs::write(data.join("settings.json"), "{}").unwrap();
+        let b = RealBounds { root: Some(proj.clone()), data: Some(data.clone()) };
+        assert_eq!(check_real(&b, &proj.join("src").join("a.rs")), Ok(()));
+        assert!(check_real(&b, &proj.join("src").join("..").join("..").join("outside").join("secret")).is_err_and(|e| e.contains("project") || e.contains("Projekt")));
+        assert!(check_real(&b, &data.join("settings.json")).is_err_and(|e| e.contains("data folder") || e.contains("Datenordner")));
+        assert!(check_real(&b, &proj.join("missing.rs")).is_err(), "nicht da: nicht lesbar");
+        // ohne Wurzel (WSL) nur der Datenordner
+        let nb = RealBounds { root: None, data: Some(data.clone()) };
+        assert_eq!(check_real(&nb, &outside.join("secret")), Ok(()));
+        // Junction im Projekt, die hinaus zeigt (unter Windows ohne Adminrechte anlegbar)
+        #[cfg(windows)]
+        {
+            let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            let ok = std::process::Command::new(sys.join("System32").join("cmd.exe")).args(["/d", "/c", "mklink", "/J"]).arg(proj.join("shared")).arg(&outside).output().is_ok_and(|o| o.status.success());
+            if ok {
+                assert!(proj.join("shared").join("secret").is_file());
+                assert!(check_real(&b, &proj.join("shared").join("secret")).is_err_and(|e| e.contains("project") || e.contains("Projekt")));
+                let _ = std::fs::remove_dir(proj.join("shared"));
+            } else {
+                eprintln!("mklink /J ging nicht – Junction-Teil übersprungen");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn action(v: serde_json::Value, plan: Result<EditPlan, Refusal>) -> CodeAction {
         let mut p = |_: &serde_json::Value| plan.clone();

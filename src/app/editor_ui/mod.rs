@@ -303,6 +303,9 @@ pub(crate) struct EditorUi {
     /// *Speichern unter* auf eine Datei, die in einem anderen Reiter offen ist, schreibt im Hintergrund (WSL, #392):
     /// gespeichertes Dokument → anderes Dokument, das nach dem Schreiben neu lädt (bzw. die Leiste zeigt).
     pub(super) reload_after_save: HashMap<u64, u64>,
+    /// Formatieren beim Speichern über den Sprachserver, dessen Antwort noch aussteht (Review 3.5.0: ohne Warten im
+    /// UI-Thread; je Dokument).
+    pub(super) save_formats: HashMap<u64, smart_edit::SaveFormat>,
 }
 
 impl EditorUi {
@@ -938,6 +941,40 @@ impl super::App {
         self.editor_prefs_from_settings()
     }
 
+    /// Speichern, deren Formatieren über den Sprachserver fertig ist (Antwort, Frist abgelaufen oder Server weg;
+    /// Review 3.5.0, [`EditorUi::save_format_start`]): jetzt schreiben – mit dem Ergebnis, sonst unformatiert. Danach
+    /// wie nach einem gewöhnlichen Speichern Hinweis (Strg+S) und Hot-Exit-Kopie löschen; Fehler wie dort melden.
+    fn editor_save_formats_tick(&mut self, ctx: &eframe::egui::Context) {
+        if self.ed.save_formats.is_empty() {
+            return;
+        }
+        let lang = self.settings.language;
+        let dir = self.dir.clone();
+        for (id, path, origin) in self.ed.save_formats_ready() {
+            let hint_before = self.ed.hint.as_ref().map(|h| h.1);
+            let r = self.editor_save_with(id, path, origin);
+            // Was das Speichern nicht abgeholt hat (z. B. Regel inzwischen ohne *Formatieren*), fällt weg – nie zweimal.
+            self.ed.save_formats.remove(&id);
+            match r {
+                Ok(()) => {
+                    if let Some(d) = self.ed.docs.get_mut(&id)
+                        && !d.disk_busy()
+                    {
+                        d.drop_hot(&dir);
+                        if origin == crate::save_actions::SaveOrigin::User && self.ed.hint.as_ref().map(|h| h.1) == hint_before {
+                            let t = d.title(lang);
+                            self.ed.set_hint(format!("{t}: {}", lang.t("gespeichert", "saved")));
+                        }
+                    }
+                }
+                Err(e) => self.notify_text(e),
+            }
+        }
+        if !self.ed.save_formats.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+    }
+
     /// Jedes Bild im Hauptdurchgang, auch außerhalb des Editor-Reiters: fertige Formatier-Läufe übernehmen (#381),
     /// automatisches Speichern (Auslöser „automatisch“ für die Aktionen beim Speichern, #383).
     pub(crate) fn editor_tick(&mut self, ctx: &eframe::egui::Context) {
@@ -952,6 +989,8 @@ impl super::App {
             // Antworten der Server kommen in Hilfsfäden an: ruhig nachsehen, solange einer läuft.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // Review 3.5.0: Formatieren beim Speichern ohne Warten – mit der Antwort (bzw. nach der Frist) jetzt speichern.
+        self.editor_save_formats_tick(ctx);
         // KI-Vervollständigung (#397): fällige Anfrage starten, Antwort abholen.
         let c = ctx.clone();
         if let Some(d) = self.ed.ai_tick(&self.settings.editor.ai, &self.settings.llm_servers, self.settings.language, std::sync::Arc::new(move || c.request_repaint())) {
@@ -983,9 +1022,11 @@ impl super::App {
         let dir = self.dir.clone();
         for id in due {
             let ok = self.editor_save_with(id, None, crate::save_actions::SaveOrigin::Autosave).is_ok();
+            // Review 3.5.0: Formatiert der Sprachserver noch, folgt das Schreiben in `editor_save_formats_tick`.
+            let waiting = self.ed.save_format_waiting(id);
             if let Some(d) = self.ed.docs.get_mut(&id) {
                 // WSL (#392): Speichern läuft noch im Hintergrund – die Hot-Exit-Kopie bleibt, bis es geschrieben ist.
-                if ok && !d.disk_busy() {
+                if ok && !d.disk_busy() && !waiting {
                     d.drop_hot(&dir);
                 }
                 d.edited_at = None;

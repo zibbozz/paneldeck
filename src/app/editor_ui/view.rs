@@ -570,9 +570,12 @@ impl super::super::App {
                     match self.editor_save_with(id, None, crate::save_actions::SaveOrigin::User) {
                         Ok(()) => {
                             // WSL (#392): läuft das Schreiben noch im Hintergrund, folgen Hinweis und Löschen der
-                            // Hot-Exit-Kopie erst mit dem Ergebnis (`editor_background_saved`).
+                            // Hot-Exit-Kopie erst mit dem Ergebnis (`editor_background_saved`). Ebenso, solange der
+                            // Sprachserver beim Speichern formatiert (Review 3.5.0, `editor_tick`).
+                            let waiting = self.ed.save_format_waiting(id);
                             if let Some(d) = self.ed.docs.get_mut(&id)
                                 && !d.disk_busy()
+                                && !waiting
                             {
                                 d.drop_hot(&dir);
                                 let t = d.title(lang);

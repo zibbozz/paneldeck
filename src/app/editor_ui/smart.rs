@@ -100,6 +100,8 @@ pub(crate) struct Snippet {
 pub(crate) struct SmartUi {
     pub servers: lsp::Servers,
     pub trust: Option<Trust>,
+    /// Datenordner (aus [`EditorUi::smart_tick`]): Bearbeitungen des Servers ändern dort nie Dateien (Review 3.5.0).
+    pub data_dir: Option<PathBuf>,
     docs: HashMap<u64, DocLsp>,
     pub state: HashMap<u64, State>,
     pub shown: HashMap<u64, Vec<Shown>>,
@@ -334,6 +336,9 @@ impl EditorUi {
     /// der Vervollständigung einsortieren. Liefert, ob bald neu gezeichnet werden soll.
     pub(crate) fn smart_tick(&mut self, prefs: &EditorPrefs, settings: &lsp::SmartSettings, data: &Path) -> bool {
         let now = Instant::now();
+        if self.smart.data_dir.as_deref() != Some(data) {
+            self.smart.data_dir = Some(data.to_path_buf());
+        }
         let mut busy = self.smart.servers.tick();
         // Sprachpaket (#368) und Optionen für paneldeck-ls (Sprache, Stilprüfungen, Werkzeuge des Adapters)
         let pack = self.smart.pack_now(now);
