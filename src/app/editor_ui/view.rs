@@ -2043,6 +2043,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         }
         let text_r = Rect::from_min_max(Pos2::new(r.left() + 10.0 + lead, r.top()), Pos2::new(r.right() - 26.0, r.bottom()));
         let gal = painter.layout_no_wrap(title.clone(), font.clone(), tc);
+        let title_cut = crate::afford::is_clipped(gal.size().x, text_r.width()); // Reiter zu schmal: voller Name im Tooltip (#423)
         painter.with_clip_rect(text_r.intersect(tabs_r)).galley(Pos2::new(text_r.left(), r.center().y - gal.size().y / 2.0), gal, tc);
         // Rechts: Schließen beim Überfahren, sonst Punkt bei ungespeicherten Änderungen
         let close_r = Rect::from_center_size(Pos2::new(r.right() - 14.0, r.center().y), Vec2::splat(18.0));
@@ -2061,7 +2062,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         }
         let tip = tab_tooltip(path.as_deref(), *dirty, *agent, lang);
         let tip = if failed[i] { format!("{tip}\n{}", lang.t("Aktionen beim Speichern: letzter Lauf mit Fehler", "Actions on save: last run had an error")) } else { tip };
-        resp.clone().on_hover_text(tip);
+        crate::afford::FullTip::full_tip(resp.clone(), title_cut, title, &tip);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

@@ -650,7 +650,12 @@ fn tile_ui(ui: &mut Ui, lang: Lang, t: &Tile, rect: Rect, data: Option<&TileData
     let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HEADER_H));
     let ctrl_w = if edit { 4.0 * 20.0 + 2.0 * 24.0 + 10.0 } else if jql.is_some() { 30.0 } else { 0.0 };
     let title_rect = Rect::from_min_max(Pos2::new(header.left() + 10.0, header.top()), Pos2::new((header.right() - ctrl_w - 4.0).max(header.left() + 12.0), header.bottom()));
-    painter.with_clip_rect(title_rect).text(Pos2::new(title_rect.left(), header.center().y), egui::Align2::LEFT_CENTER, logic::tile_title(&t.kind, lang), egui::FontId::proportional(13.5), text);
+    let tile_title = logic::tile_title(&t.kind, lang);
+    if !edit && crate::afford::is_clipped(crate::afford::text_width(ui, &tile_title, egui::FontId::proportional(13.5)), title_rect.width()) {
+        // Gekürzter Titel: voller Text beim Überfahren (#423)
+        let _ = crate::afford::FullTip::full_tip(ui.interact(title_rect, id.with("title_tip"), Sense::hover()), true, &tile_title, "");
+    }
+    painter.with_clip_rect(title_rect).text(Pos2::new(title_rect.left(), header.center().y), egui::Align2::LEFT_CENTER, tile_title, egui::FontId::proportional(13.5), text);
     if edit {
         // Kopf anfassen = verschieben (zuerst eintragen, damit die Knöpfe darüber liegen)
         let drag_rect = Rect::from_min_max(header.min, Pos2::new(header.right() - ctrl_w, header.bottom()));

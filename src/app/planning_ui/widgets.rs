@@ -528,8 +528,9 @@ pub fn labeled_bar(ui: &mut Ui, fraction: f32, text: &str, max_width: f32) -> Re
     if w > 0.0 {
         p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(w, rect.height())), 4.0, style::accent().gamma_multiply(0.55));
     }
+    let cut = crate::afford::is_clipped(galley.size().x + 8.0, rect.width());
     p.with_clip_rect(rect).galley(Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, ui.visuals().text_color());
-    resp
+    crate::afford::FullTip::full_tip(resp, cut, text, "")
 }
 
 #[cfg(test)]

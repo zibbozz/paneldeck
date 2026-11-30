@@ -108,7 +108,13 @@ impl App {
                 let font = FontId::proportional(12.5);
                 let col = if focused { dim } else { dim.gamma_multiply(0.7) };
                 if let Some((text, cx)) = title_place(&title, tabs_end + 8.0, right - 8.0, rect.center().x, |s| painter.layout_no_wrap(s.to_string(), font.clone(), col).size().x) {
+                    let cut = text != title;
                     painter.text(Pos2::new(cx, rect.center().y), Align2::CENTER_CENTER, text, font, col);
+                    if cut {
+                        // Gekürzter Titel: voller Text beim Überfahren (#423)
+                        let area = Rect::from_min_max(Pos2::new(tabs_end + 8.0, rect.top()), Pos2::new(right - 8.0, rect.bottom()));
+                        let _ = ui.interact(area, Id::new("titlebar_title"), Sense::hover()).full_tip(true, &title, "");
+                    }
                 }
                 for (i, icon) in [SIcon::Minimize, if maximized { SIcon::Restore } else { SIcon::Maximize }, SIcon::Close].into_iter().enumerate() {
                     let r = Rect::from_min_size(Pos2::new(bx, rect.top()), Vec2::new(bw, BAR_HEIGHT));
