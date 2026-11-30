@@ -7,6 +7,16 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Fixed
+
+- Editor, Smart-Modus: Die **Vervollständigung in JavaScript/TypeScript** lässt keine Vorschläge wie `console` zu `con` mehr aus. Der Sprachserver tsgo schickt alle Globals (über 1000) ungefiltert und in zufälliger Reihenfolge, und Paneldeck behielt davon nur die ersten 500 – so fehlte ein Vorschlag etwa jedes zweite Mal. Paneldeck behält jetzt bis zu 2000 Vorschläge und bei längeren Listen die zum bisher getippten Wort passenden; eine so gekürzte Liste wird beim Weitertippen neu angefragt (#430).
+- Editor, Smart-Modus: **Details der Vervollständigung vom Sprachserver** – Vorschläge werden jetzt aufgelöst (`completionItem/resolve`), sobald einer kurz markiert ist und beim Übernehmen. Das Popup zeigt dadurch Dokumentation und Signatur, die Server wie tsgo, basedpyright, rust-analyzer und lua-language-server nur auf Nachfrage schicken, und ein übernommener Vorschlag aus einem anderen Modul bringt seinen **Import** mit (Auto-Importe von tsgo, `use`-Zeilen von rust-analyzer); kommt die Antwort erst nach dem Übernehmen, folgt der Import als eigener Rückgängig-Schritt, außer es wurde inzwischen weitergetippt (#432).
+- Editor, Smart-Modus: Das Popup der Vervollständigung zeigt **veraltete** Vorschläge durchgestrichen (Paneldeck hatte das angekündigt, aber nicht umgesetzt), zeigt die Namenszusätze des Servers (z. B. Parameter oder das Modul eines Auto-Imports), stellt Markdown-Dokumentation wie im Hover dar statt als Rohtext und folgt den Editor-Befehlen eines Vorschlags (CSS: nach `color: ` werden gleich die Werte vorgeschlagen). Vorgaben einer Vorschlagsliste (`itemDefaults`, schickt der CSS-Server) gelten für ihre Einträge (#432).
+- Editor, Smart-Modus: Markdown der Sprachserver (Hover, Signaturhilfe, Vervollständigung) zeigt maskierte Zeichen (`\-`, `\.`), HTML-Entitäten (`&lt;`) und Links als normalen Text statt als Quelltext (#432).
+- Editor, Smart-Modus: Der Status eines Servers, der mehrere Fortschritte zugleich meldet (z. B. rust-analyzer beim Laden und Indizieren), verschwindet nicht mehr, sobald der erste davon endet (#432).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +763,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

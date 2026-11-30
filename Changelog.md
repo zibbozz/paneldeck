@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Fixed
+
+- Editor, smart mode: **completion in JavaScript/TypeScript** no longer misses suggestions such as `console` for `con`. The language server tsgo sends all globals (over 1000) unfiltered and in random order, and Paneldeck only kept the first 500 of them – so a suggestion was missing about every second time. Paneldeck now keeps up to 2000 suggestions and, with longer lists, those that match the word typed so far; such a shortened list is requested again while you keep typing (#430).
+- Editor, smart mode: **completion details from the language server** – suggestions are now resolved (`completionItem/resolve`) when one is marked for a moment and when it is accepted. The popup therefore shows the documentation and signature that servers such as tsgo, basedpyright, rust-analyzer and lua-language-server only send on request, and accepting a suggestion from another module also inserts its **import** (tsgo auto-imports, rust-analyzer `use` lines); if the answer arrives only after accepting, the import follows as its own undo step, unless you typed on in the meantime (#432).
+- Editor, smart mode: the completion popup shows **deprecated** suggestions struck through (Paneldeck announced this but ignored it), shows the server's extra name details (e.g. parameters or the module of an auto-import), renders Markdown documentation like the hover instead of as raw text, and follows the editor commands of a suggestion (CSS: after `color: ` the values are suggested right away). Defaults of a completion list (`itemDefaults`, sent by the CSS server) are applied to its items (#432).
+- Editor, smart mode: Markdown from language servers (hover, signature help, completion) shows escaped characters (`\-`, `\.`), HTML entities (`&lt;`) and links as plain text instead of the raw source (#432).
+- Editor, smart mode: the status of a server that reports several progress steps at the same time (e.g. rust-analyzer while loading and indexing) no longer disappears when the first of them ends (#432).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +763,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

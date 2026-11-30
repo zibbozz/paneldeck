@@ -153,9 +153,18 @@ pub(super) fn completion_popup(ui: &mut Ui, at: Pos2, ed: &mut EditorUi, lang: L
                     let sel = row == p.selected;
                     let r = ui.horizontal(|ui| {
                         ui.label(RichText::new(it.kind.glyph()).monospace().color(style::accent()));
-                        ui.label(RichText::new(&it.label).monospace().strong());
-                        if let Some(d) = &it.detail {
-                            let d: String = d.chars().take(60).collect();
+                        // #432: veraltete Einträge durchgestrichen; `labelDetails` direkt hinter dem Namen bzw. rechts.
+                        let mut name = RichText::new(&it.label).monospace().strong();
+                        if it.deprecated {
+                            name = name.strikethrough().color(style::dim(ui));
+                        }
+                        ui.label(name);
+                        if let Some(d) = &it.label_detail {
+                            ui.label(RichText::new(d.chars().take(60).collect::<String>()).monospace().color(style::dim(ui)));
+                        }
+                        let right = it.label_description.as_ref().or(it.detail.as_ref());
+                        if let Some(d) = right {
+                            let d: String = d.lines().next().unwrap_or("").chars().take(60).collect();
                             ui.label(RichText::new(d).small().color(style::dim(ui)));
                         }
                     });
@@ -171,11 +180,28 @@ pub(super) fn completion_popup(ui: &mut Ui, at: Pos2, ed: &mut EditorUi, lang: L
                     ui.label(RichText::new(format!("{} / {}", p.selected + 1, p.shown.len())).small().color(style::dim(ui)));
                 }
             }));
-            if let Some(doc) = p.shown.get(p.selected).and_then(|i| p.items[*i].documentation.clone()).filter(|d| !d.trim().is_empty()) {
+            // #432: Detail (aufgelöst z. B. die Signatur oder „Import aus …“) und Dokumentation (Markdown wie im Hover).
+            let sel = p.shown.get(p.selected).map(|i| &p.items[*i]);
+            let doc = sel.and_then(|it| it.documentation.clone()).filter(|d| !d.trim().is_empty());
+            let detail = sel.and_then(|it| it.detail.clone()).filter(|d| !d.trim().is_empty() && (doc.is_some() || d.contains('\n') || d.chars().count() > 60 || sel.is_some_and(|it| it.label_description.is_some())));
+            if doc.is_some() || detail.is_some() {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(380.0);
-                    let d: String = doc.chars().take(2000).collect();
-                    ui.add(egui::Label::new(RichText::new(d).small()).wrap());
+                    ui.set_max_width(420.0);
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        if let Some(d) = &detail {
+                            ui.add(egui::Label::new(RichText::new(d.chars().take(1000).collect::<String>()).monospace().small()).wrap());
+                        }
+                        if let Some(d) = &doc {
+                            if detail.is_some() {
+                                ui.separator();
+                            }
+                            if sel.is_some_and(|it| it.doc_markdown) {
+                                markdown(ui, d, 40);
+                            } else {
+                                ui.add(egui::Label::new(RichText::new(d.chars().take(2000).collect::<String>()).small()).wrap());
+                            }
+                        }
+                    });
                 });
             }
         });
@@ -416,11 +442,10 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
         let mono = egui::TextStyle::Monospace.resolve(ui.style());
         let color = ui.visuals().text_color();
         for (i, part) in t.split('`').enumerate() {
-            let plain = part.replace("**", "").replace("\\_", "_").replace("\\*", "*");
             if i % 2 == 1 {
-                job.append(&plain, 0.0, egui::TextFormat { font_id: mono.clone(), color, background: u.code_bg, ..Default::default() });
+                job.append(part, 0.0, egui::TextFormat { font_id: mono.clone(), color, background: u.code_bg, ..Default::default() });
             } else {
-                job.append(&plain, 0.0, egui::TextFormat { font_id: font.clone(), color, ..Default::default() });
+                job.append(&md_plain(part), 0.0, egui::TextFormat { font_id: font.clone(), color, ..Default::default() });
             }
         }
         ui.add(egui::Label::new(job).wrap());
@@ -447,7 +472,7 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
             code.push('\n');
         } else if let Some(h) = line.trim_start().strip_prefix('#') {
             flush_para(ui, &mut para);
-            ui.label(RichText::new(h.trim_start_matches('#').trim()).strong());
+            ui.label(RichText::new(md_plain(h.trim_start_matches('#').trim())).strong());
         } else if line.trim().is_empty() || line.trim() == "---" {
             flush_para(ui, &mut para);
         } else {
@@ -461,6 +486,53 @@ pub(super) fn markdown(ui: &mut Ui, text: &str, max_lines: usize) {
         super::smart_md::code_block(ui, &info, &code);
     }
     flush_para(ui, &mut para);
+}
+
+/// Text außerhalb von `Code` (#432): Fett-Marken weg, Escapes (`\\-`, `\\.`, `\\_` … wie die CSS-/HTML-Server sie
+/// schicken) aufgelöst, die häufigen HTML-Entitäten (`&lt;` …) als Zeichen, Links `[Text](Ziel)` als Text (nie geöffnet).
+pub(super) fn md_plain(s: &str) -> String {
+    let s = s.replace("**", "");
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\\'
+            && let Some(&n) = it.peek()
+            && n.is_ascii_punctuation()
+        {
+            out.push(n);
+            it.next();
+        } else {
+            out.push(c);
+        }
+    }
+    // Links: `[Text](Ziel)` → `Text` (Bilder sind schon weg, [`strip_images`]).
+    let mut res = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(i) = rest.find('[') {
+        let tail = &rest[i + 1..];
+        match tail.find("](").and_then(|a| tail[a + 2..].find(')').map(|b| (a, a + 2 + b))).filter(|(a, _)| !tail[..*a].contains('[')) {
+            Some((a, end)) => {
+                res.push_str(&rest[..i]);
+                res.push_str(&tail[..a]);
+                rest = &tail[end + 1..];
+            }
+            None => {
+                res.push_str(&rest[..=i]);
+                rest = tail;
+            }
+        }
+    }
+    res.push_str(rest);
+    res.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+}
+
+#[cfg(test)]
+#[test]
+fn markdown_text_resolves_escapes_entities_and_links() {
+    assert_eq!(md_plain("@counter\\-style descriptor\\. Syntax: \\[ &lt;integer&gt; \\]\\#"), "@counter-style descriptor. Syntax: [ <integer> ]#");
+    assert_eq!(md_plain("The **`x`** [MDN Reference](https://developer.mozilla.org/x) end"), "The `x` MDN Reference end");
+    assert_eq!(md_plain("a \\_b\\_ \\* c\\d [no link"), "a _b_ * c\\d [no link");
+    assert_eq!(md_plain("&amp;lt;"), "&lt;", "nur einmal dekodiert");
 }
 
 /// Bilder in Markdown (`![alt](ziel)`, z. B. `data:`-Bilder von texlab) werden nie geladen: nur der Alternativtext bleibt.
