@@ -351,6 +351,9 @@ pub(super) struct TextOut {
     pub clicked: bool,
     /// Der Text wurde über diese Ansicht geändert.
     pub edited: bool,
+    /// Alle Änderungen dieses Bildes waren Tippen (Zeichen, IME, Rücktaste/Entf) – nicht Rückgängig, Einfügen,
+    /// Ausschneiden, Zeilenbefehle oder Maus. Nur dann öffnet bzw. filtert die Vervollständigung (Klicktest 3.5.0).
+    pub typed: bool,
     /// Klick auf eine Änderungsmarke in dieser Zeile (#385).
     pub strip_click: Option<usize>,
     /// Unterkante der Zeile [`TextCx::popup_line`] (links am Text) und Breite des Textfelds, wenn sie sichtbar ist.
@@ -453,8 +456,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
 
     // ---- Eingaben ----
     let mut edited = false;
+    let mut typed = false;
     if focused {
-        edited |= keyboard(ui, doc, view, &geo, cx);
+        let (e, t) = keyboard(ui, doc, view, &geo, cx);
+        edited |= e;
+        typed = t;
     }
     // Mausrad
     if resp.hovered() || ui.rect_contains_pointer(rect) {
@@ -499,6 +505,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         let full;
         (edited, full) = {
             let (e, f) = mouse(ui, &resp, doc, view, &geo, &rows, cx);
+            typed &= !e;
             (edited | e, f)
         };
         if full {
@@ -642,6 +649,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     });
     out.context_opened = resp.secondary_clicked();
     if let Some(op) = menu_op {
+        typed = false;
         if let Some(sels) = view.sels.as_mut() {
             match op {
                 Op::Copy => {
@@ -667,6 +675,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         view.note_selection_change(b);
     }
     out.edited = edited;
+    out.typed = edited && typed;
     if resp.hovered() && view.drag.is_none() && !ui.rect_contains_pointer(gutter) && !ui.rect_contains_pointer(scrollbar) && minimap.is_none_or(|m| !ui.rect_contains_pointer(m)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
@@ -1123,10 +1132,12 @@ pub(super) fn column_rows(doc: &Document, sels: &mut Selections, a: (usize, usiz
     full
 }
 
-/// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde.
-fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> bool {
+/// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde und ob alle
+/// Änderungen Tippen waren ([`TextOut::typed`]).
+fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> (bool, bool) {
     let events = ui.input(|i| i.events.clone());
     let mut edited = false;
+    let mut other = false;
     let tab = g.tab;
     for e in events {
         let Some(sels) = view.sels.as_mut() else { break };
@@ -1138,12 +1149,12 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
                 }
                 edited |= super::doc::run(doc, sels, Op::Type(t), tab);
             }
-            Event::Paste(t) => edited |= super::doc::run(doc, sels, Op::Paste(t), tab),
+            Event::Paste(t) => other |= super::doc::run(doc, sels, Op::Paste(t), tab),
             Event::Copy => {
                 copy(ui, doc, sels, false);
                 moved = false;
             }
-            Event::Cut => edited |= copy(ui, doc, sels, true),
+            Event::Cut => other |= copy(ui, doc, sels, true),
             Event::Ime(egui::ImeEvent::Preedit(t)) => {
                 view.preedit = t;
             }
@@ -1157,7 +1168,15 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
             Event::Key { key, pressed: true, modifiers: m, .. } => {
                 let page = ((g.text.height() / g.row_h).floor() as usize).saturating_sub(1).max(1);
                 match key_op(key, m, page) {
-                    Some(KeyAct::Op(op)) => edited |= super::doc::run(doc, sels, op, tab),
+                    Some(KeyAct::Op(op)) => {
+                        let typing = matches!(op, Op::Backspace(_) | Op::Delete(_));
+                        let e = super::doc::run(doc, sels, op, tab);
+                        if typing {
+                            edited |= e;
+                        } else {
+                            other |= e;
+                        }
+                    }
                     Some(KeyAct::Move(mv, extend)) => move_cursors(doc, sels, mv, extend, g),
                     Some(KeyAct::ScrollLines(n)) => {
                         view.top_off += n as f32 * g.row_h;
@@ -1183,7 +1202,7 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
         }
     }
     let _ = cx;
-    edited
+    (edited || other, edited && !other)
 }
 
 /// Bewegung des Cursors.

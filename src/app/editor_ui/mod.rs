@@ -989,6 +989,10 @@ impl super::App {
             // Antworten der Server kommen in Hilfsfäden an: ruhig nachsehen, solange einer läuft.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // Klicktest 3.5.0: Vervollständigung schließen bei Fokusverlust, Reiterwechsel, Klick, Änderung ohne Tippen.
+        let focused = ctx.memory(|m| m.focused()).and_then(|f| self.ed.panes.groups.keys().copied().find(|g| view::text_id(*g) == f));
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        self.ed.smart_completion_guard(focused, pointer);
         // Review 3.5.0: Formatieren beim Speichern ohne Warten – mit der Antwort (bzw. nach der Frist) jetzt speichern.
         self.editor_save_formats_tick(ctx);
         // KI-Vervollständigung (#397): fällige Anfrage starten, Antwort abholen.

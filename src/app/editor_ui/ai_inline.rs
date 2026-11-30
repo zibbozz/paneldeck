@@ -957,7 +957,7 @@ mod tests {
         assert!(!ed.ai.busy());
         // Popup der Vervollständigung offen: nie.
         ed.goto_line(0, 8);
-        ed.smart.popup = Some(super::super::smart::Popup { doc: id, group: g, start: 8, items: vec![], shown: vec![], selected: 0, ticket: 0, waiting: true, incomplete: false });
+        ed.smart.popup = Some(super::super::smart::Popup { doc: id, group: g, start: 8, items: vec![], shown: vec![], selected: 0, ticket: 0, waiting: true, incomplete: false, ..Default::default() });
         ed.ai.due = Some(Due { doc: id, group: g, at: Instant::now(), manual: true });
         ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
         assert!(!ed.ai.busy());

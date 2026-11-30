@@ -14,6 +14,7 @@ use super::{EditorPrefs, EditorUi};
 use crate::editor::syntax::Mode;
 use crate::editor::{EditOrigin, Selection, Selections, TextEdit};
 use crate::lsp::{self, client, proto, servers, trust::Trust};
+use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -73,7 +74,7 @@ struct DocLsp {
 }
 
 /// Vervollständigen: offenes Popup.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Popup {
     pub doc: u64,
     pub group: u64,
@@ -87,6 +88,11 @@ pub(crate) struct Popup {
     pub waiting: bool,
     /// Liste des Servers unvollständig (`isIncomplete`): beim Weitertippen neu fragen.
     pub incomplete: bool,
+    /// Stand des Dokuments und Cursor beim Öffnen bzw. nach dem letzten Tippen (Klicktest 3.5.0): ändert sich eins davon
+    /// ohne Tippen (Klick, Pfeile, Rückgängig, Änderung des Servers oder Agenten), schließt das Popup.
+    pub at: (u64, usize),
+    /// Fläche des Popups im letzten Bild (ein Klick darauf schließt es nicht wegen des Fokus).
+    pub rect: Option<egui::Rect>,
 }
 
 /// Laufendes Snippet: die übrigen Tab-Stopps (als Auswahlen, sie folgen dem Text).
@@ -831,7 +837,10 @@ impl EditorUi {
 
     /// Vervollständigung anfragen (Strg+Leertaste bzw. nach Auslösezeichen/Pause). `trigger` = Auslösezeichen.
     pub(crate) fn smart_complete(&mut self, doc: u64, g: u64, trigger: Option<char>) {
+        // Den getippten Stand zuerst senden: sonst fragt die Anfrage den Server nach einer Stelle im alten Text.
+        self.smart_sync(doc);
         let Some((key, uri, pos, head)) = self.smart_pos(doc, g) else { return };
+        let at = (self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| d.revision()).unwrap_or(0), head);
         let start = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| word_start(d, head)).unwrap_or(head);
         self.smart.ticket += 1;
         let ticket = self.smart.ticket;
@@ -839,8 +848,46 @@ impl EditorUi {
         c.cancel_completions();
         if c.complete(&uri, pos, trigger, ticket, 500) {
             let items = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.start == start).map(|p| p.items.clone()).unwrap_or_default();
-            self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false });
+            let rect = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.group == g).and_then(|p| p.rect);
+            self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false, at, rect });
             self.smart_refilter();
+        }
+    }
+
+    /// Popup der Vervollständigung schließen und eine fällige Anfrage verwerfen.
+    pub(crate) fn smart_close_completion(&mut self) {
+        self.smart.popup = None;
+        self.smart.auto = None;
+    }
+
+    /// Stand des Dokuments und Cursor der aktiven Ansicht der Gruppe `g`, wenn dort `doc` offen ist.
+    fn completion_cursor(&self, doc: u64, g: u64) -> Option<(u64, usize)> {
+        let t = self.panes.groups.get(&g)?.active_tab()?;
+        if t.doc != doc || t.diff.is_some() {
+            return None;
+        }
+        let d = self.docs.get(&doc)?.doc.as_ref()?;
+        let mut sels = t.view.sels.clone()?;
+        d.sync(&mut sels);
+        let p = sels.primary();
+        p.is_empty().then_some((d.revision(), p.head.min(d.len_chars())))
+    }
+
+    /// Je Bild (Klicktest 3.5.0): Popup schließen bei anderem Reiter, Cursor bzw. Text ohne Tippen geändert (Klick,
+    /// Pfeile, Rückgängig, Server, Agent), Auswahl, Verlust des Fokus (`focused` = Gruppe mit dem Textfokus; außer die
+    /// Maus steht über dem Popup) und sobald eine andere Aktion läuft (Umbenennen, Quick-Fix, Vorschau, Gliederung).
+    pub(crate) fn smart_completion_guard(&mut self, focused: Option<u64>, pointer: Option<egui::Pos2>) {
+        if let Some((doc, g, _)) = self.smart.auto
+            && (focused != Some(g) || self.completion_cursor(doc, g).is_none())
+        {
+            self.smart.auto = None;
+        }
+        let Some(p) = self.smart.popup.as_ref() else { return };
+        let on_popup = pointer.zip(p.rect).is_some_and(|(q, r)| r.expand(4.0).contains(q));
+        let other = self.smart.edit.rename.is_some() || self.smart.edit.fixes.as_ref().is_some_and(|f| f.menu) || self.smart.edit.preview.is_some() || self.smart.nav.peek.is_some() || self.smart.outline.jump.is_some();
+        let keep = !other && (focused == Some(p.group) || on_popup) && self.completion_cursor(p.doc, p.group) == Some(p.at);
+        if !keep {
+            self.smart_close_completion();
         }
     }
 
@@ -875,6 +922,10 @@ impl EditorUi {
                 self.smart_complete(doc, g, None);
                 return;
             } else {
+                let rev = d.revision();
+                if let Some(p) = self.smart.popup.as_mut() {
+                    p.at = (rev, head);
+                }
                 self.smart_refilter();
                 return;
             }
@@ -928,8 +979,8 @@ impl EditorUi {
         let head = sels.primary().head.min(doc.len_chars());
         let (range, raw) = match &item.text_edit {
             // Bereich des Servers nur in der Zeile des Cursors und mit Anfang vor ihm – sonst ab dem Wortanfang.
-            Some((span, text)) => (accept_range(doc, span_to_chars(doc, *span, enc), head, p.start), text.clone()),
-            None => (p.start.min(head)..head, item.insert.clone()),
+            Some((span, text)) => (accept_range(doc, Some(span_to_chars(doc, *span, enc)), head, p.start), text.clone()),
+            None => (accept_range(doc, None, head, p.start), item.insert.clone()),
         };
         let (text, stops) = if item.snippet { expand_snippet(&raw) } else { (raw.clone(), Vec::new()) };
         let mut edits = vec![TextEdit::new(range.clone(), text.clone())];
@@ -1016,15 +1067,25 @@ impl EditorUi {
     }
 }
 
-/// Bereich, den ein Vorschlag ersetzt: der des Servers nur in der Zeile des Cursors und mit Anfang vor ihm (bis
-/// mindestens zum Cursor), sonst vom Wortanfang `start` bis zum Cursor.
-pub(crate) fn accept_range(doc: &crate::editor::Document, r: Range<usize>, head: usize, start: usize) -> Range<usize> {
+/// Bereich, den ein Vorschlag ersetzt: der des Servers nur in der Zeile des Cursors und mit Anfang vor ihm, sonst ab
+/// dem Wortanfang `start`; das Ende ist mindestens das Ende des Worts am Cursor. Klicktest 3.5.0: Stand der Cursor in
+/// `hel|per`, ersetzte „helper_two“ nur „hel“ – es entstand `helper_twoper`. Jetzt wird das ganze Wort ersetzt.
+pub(crate) fn accept_range(doc: &crate::editor::Document, r: Option<Range<usize>>, head: usize, start: usize) -> Range<usize> {
     let line = doc.char_to_line(head);
-    if r.start <= head && doc.char_to_line(r.start) == line && doc.char_to_line(r.end) == line {
-        r.start..r.end.max(head)
-    } else {
-        start.min(head)..head
+    let end = word_end(doc, head);
+    match r {
+        Some(r) if r.start <= head && doc.char_to_line(r.start) == line && doc.char_to_line(r.end) == line => r.start..r.end.max(end),
+        _ => start.min(head)..end,
     }
+}
+
+/// Ende des Worts ab `head` (Wortzeichen hinter dem Cursor).
+fn word_end(d: &crate::editor::Document, head: usize) -> usize {
+    let mut e = head;
+    while d.char_at(e).is_some_and(crate::editor::text::is_word_char) {
+        e += 1;
+    }
+    e
 }
 
 /// Anfang des Worts vor `head`.
@@ -1401,10 +1462,89 @@ mod tests {
         let d = crate::editor::Document::from_text("let ab = 1;\nfoo.ba\n");
         let head = d.line_to_char(1) + 6; // nach „ba“
         let start = d.line_to_char(1) + 4;
-        assert_eq!(accept_range(&d, d.line_to_char(1) + 4..d.line_to_char(1) + 6, head, start), start..head, "passt");
-        assert_eq!(accept_range(&d, 0..3, head, start), start..head, "andere Zeile: ab Wortanfang");
-        assert_eq!(accept_range(&d, head + 1..head + 1, head, start), start..head, "hinter dem Cursor");
-        assert_eq!(accept_range(&d, d.line_to_char(1)..d.line_to_char(1) + 7, head, start), start..head, "bis in die nächste Zeile");
+        assert_eq!(accept_range(&d, Some(d.line_to_char(1) + 4..d.line_to_char(1) + 6), head, start), start..head, "passt");
+        assert_eq!(accept_range(&d, Some(0..3), head, start), start..head, "andere Zeile: ab Wortanfang");
+        assert_eq!(accept_range(&d, Some(head + 1..head + 1), head, start), start..head, "hinter dem Cursor");
+        assert_eq!(accept_range(&d, Some(d.line_to_char(1)..d.line_to_char(1) + 7), head, start), start..head, "bis in die nächste Zeile");
+        assert_eq!(accept_range(&d, None, head, start), start..head, "ohne Bereich des Servers");
+    }
+
+    /// Klicktest 3.5.0: Cursor mitten im Wort (`hel|per`, z. B. nach Rückgängig): der Vorschlag ersetzt das ganze Wort –
+    /// mit und ohne Bereich des Servers (dessen `insert`-Bereich endet am Cursor) –, nicht nur „hel“ (`helper_twoper`).
+    #[test]
+    fn accepting_inside_a_word_replaces_the_whole_word() {
+        let d = crate::editor::Document::from_text("    let total = b::helper(1, 2);\n");
+        let start = 19; // „helper“
+        let head = start + 3; // hel|per
+        assert_eq!(d.slice_string(start..start + 6), "helper");
+        assert_eq!(accept_range(&d, None, head, start), start..start + 6);
+        assert_eq!(accept_range(&d, Some(start..head), head, start), start..start + 6, "insert-Bereich des Servers");
+        assert_eq!(accept_range(&d, Some(start..start + 6), head, start), start..start + 6, "replace-Bereich des Servers");
+        // Am Wortende bleibt alles beim Alten; `(` gehört nicht zum Wort.
+        assert_eq!(accept_range(&d, None, start + 6, start), start..start + 6);
+    }
+
+    /// Ansicht mit `text` und dem Cursor bei `at`; die Vervollständigung scheint offen (ohne Server).
+    fn popup_setup(text: &str, at: usize) -> (EditorUi, u64, u64) {
+        let mut ed = EditorUi::default();
+        let id = ed.new_untitled(Some(text));
+        ed.docs.get_mut(&id).unwrap().ensure_loaded_now(&EditorPrefs::default());
+        let g = ed.panes.focused;
+        set_cursor(&mut ed, g, at);
+        let rev = ed.docs[&id].doc.as_ref().unwrap().revision();
+        ed.smart.popup = Some(Popup { doc: id, group: g, start: at - 3, waiting: true, at: (rev, at), ..Default::default() });
+        (ed, id, g)
+    }
+
+    fn set_cursor(ed: &mut EditorUi, g: u64, at: usize) {
+        let idx = ed.panes.groups[&g].active;
+        let (Some(v), Some(e)) = ed.view_doc_mut(g, idx) else { panic!("Ansicht") };
+        let d = e.doc.as_ref().unwrap();
+        v.sync(d);
+        v.sels = Some(d.new_selections(at));
+    }
+
+    /// Klicktest 3.5.0: Die Vervollständigung bleibt nur, solange Fokus, Reiter, Cursor und Text passen und keine andere
+    /// Aktion läuft.
+    #[test]
+    fn completion_closes_on_click_tab_switch_focus_loss_and_other_actions() {
+        let (mut ed, _, g) = popup_setup("let helper = 1;\n", 7);
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_some(), "nichts geändert: bleibt");
+        // Fokus woanders – außer die Maus steht über dem Popup (Klick auf einen Eintrag).
+        ed.smart.popup.as_mut().unwrap().rect = Some(egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(100.0, 40.0)));
+        ed.smart_completion_guard(None, Some(egui::pos2(20.0, 20.0)));
+        assert!(ed.smart.popup.is_some(), "Maus über dem Popup");
+        ed.smart_completion_guard(None, Some(egui::pos2(300.0, 20.0)));
+        assert!(ed.smart.popup.is_none(), "Fokus verloren");
+        // Klick an eine andere Stelle (auch im selben Wort).
+        let (mut ed, _, g) = popup_setup("let helper = 1;\n", 7);
+        set_cursor(&mut ed, g, 8);
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "Cursor bewegt");
+        // Text ohne Tippen geändert (Rückgängig, Server, Agent).
+        let (mut ed, id, g) = popup_setup("let helper = 1;\n", 7);
+        {
+            let e = ed.docs.get_mut(&id).unwrap();
+            let d = e.doc.as_mut().unwrap();
+            let mut s = d.new_selections(0);
+            d.apply_edits(&mut s, vec![TextEdit::new(0..0, "x".to_string())], EditOrigin::User).unwrap();
+        }
+        set_cursor(&mut ed, g, 7);
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "Text geändert");
+        // Anderer Reiter.
+        let (mut ed, _, g) = popup_setup("let helper = 1;\n", 7);
+        let other = ed.new_untitled(Some("other"));
+        ed.docs.get_mut(&other).unwrap().ensure_loaded_now(&EditorPrefs::default());
+        assert_ne!(ed.panes.groups[&g].active_tab().map(|t| t.doc), ed.smart.popup.as_ref().map(|p| p.doc));
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "Reiterwechsel");
+        // Eine andere Aktion (F2 Umbenennen, Vorschau, Gliederung …) beginnt.
+        let (mut ed, id, g) = popup_setup("let helper = 1;\n", 7);
+        ed.smart.edit.rename = Some(super::super::smart_edit::RenameBox::for_test(id, g));
+        ed.smart_completion_guard(Some(g), None);
+        assert!(ed.smart.popup.is_none(), "andere Aktion");
     }
 
     /// `C:\\vertraut\\..\\fremd\\…` gilt nicht als vertraut, und so geöffnete Dateien bekommen ihren echten Pfad.
