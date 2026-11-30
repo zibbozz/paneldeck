@@ -472,10 +472,21 @@ pub(super) fn row_ext(ui: &mut Ui, selected: bool, title: &str, sub: &str, value
     }
     p.galley(Pos2::new(val_right - vw, rect.center().y - vh / 2.0), vg, text);
     let max_text = (val_right - vw - 12.0 - left).max(20.0);
-    p.galley(Pos2::new(left, rect.top() + 5.0), one_line(p, title, 14.0, text, max_text), text);
+    let tg = one_line(p, title, 14.0, text, max_text);
+    let mut cut = tg.elided.then(|| title.to_string());
+    p.galley(Pos2::new(left, rect.top() + 5.0), tg, text);
     if !sub.is_empty() {
-        p.galley(Pos2::new(left, rect.top() + 24.0), one_line(p, sub, 11.5, dim, max_text), dim);
+        let sg = one_line(p, sub, 11.5, dim, max_text);
+        if sg.elided {
+            cut = Some(match cut {
+                Some(t) => format!("{t}\n{sub}"),
+                None => sub.to_string(),
+            });
+        }
+        p.galley(Pos2::new(left, rect.top() + 24.0), sg, dim);
     }
+    // Gekürzter Titel bzw. Unterzeile: voller Text beim Überfahren (#423)
+    let _ = crate::afford::FullTip::full_tip(resp.clone(), cut.is_some(), cut.as_deref().unwrap_or(""), "");
     if let Some((r, t)) = tip {
         ui.interact(r, resp.id.with("suffix"), Sense::hover()).on_hover_text(t);
     }

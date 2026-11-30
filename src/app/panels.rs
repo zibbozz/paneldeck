@@ -725,6 +725,8 @@ impl App {
                             ui.label(RichText::new(name).strong());
                         }
                         let r = ui.add(egui::Button::new(RichText::new(h.text.trim()).monospace().small()).frame(false).wrap_mode(egui::TextWrapMode::Truncate));
+                        let cut = afford::button_clipped(ui, &r, RichText::new(h.text.trim()).monospace().small(), false);
+                        let r = r.full_tip(cut, h.text.trim(), "");
                         if r.clicked() {
                             jump = Some((h.session, h.line));
                         }

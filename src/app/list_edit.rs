@@ -115,9 +115,11 @@ pub(super) fn list_editor(
                         let bad = issue(it);
                         let text = if bad.is_some() { RichText::new(it).color(red) } else { RichText::new(it) };
                         let sel = st.selected == Some(i);
+                        let cut_text = text.clone();
                         let r = ui.add(egui::Button::selectable(sel, text).truncate());
+                        let cut = crate::afford::button_clipped(ui, &r, cut_text, true);
                         let r = match &bad {
-                            Some(why) => r.on_hover_text(why),
+                            Some(why) => crate::afford::FullTip::full_tip(r, cut, it, why),
                             None => r.on_hover_text(it),
                         };
                         if i == 0 {

@@ -562,8 +562,11 @@ fn draw_row(ui: &mut Ui, it: &Item, selected: bool, number: Option<usize>, lang:
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = ui.painter().layout_job(job);
+    let second_cut = galley.elided;
     ui.painter().galley(Pos2::new(x, rect.top() + 25.0), galley, col);
-    let resp = if let Some(r) = &it.disabled { resp.on_hover_text(format!("{}: {r}", lang.t("Nicht verfügbar", "Not available"))) } else { resp };
+    let existing = it.disabled.as_ref().map(|r| format!("{}: {r}", lang.t("Nicht verfügbar", "Not available"))).unwrap_or_default();
+    // Gekürzte Beschreibung: voller Text oben (#423)
+    let resp = crate::afford::FullTip::full_tip(resp, second_cut, second, &existing);
     (rect, resp)
 }
 

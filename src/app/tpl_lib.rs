@@ -903,9 +903,10 @@ impl App {
         let mut job = egui::text::LayoutJob::simple_singleline(t.name.clone(), FontId::proportional(13.0), if resp.hovered() { strong_c } else { text_c });
         job.wrap = egui::text::TextWrapping { max_width: (right - rect.min.x - 28.0).max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
         let g = p.layout_job(job);
+        let name_cut = g.elided;
         p.galley(Pos2::new(rect.min.x + 26.0, cy - g.size().y / 2.0), g, text_c);
         let tip = tpl_tip(t, &self.shells, &self.settings.profiles, lang);
-        let resp = resp.on_hover_text(tip);
+        let resp = crate::afford::FullTip::full_tip(resp, name_cut, &t.name, &tip); // gekürzter Name: voll oben (#423)
         if resp.double_clicked() {
             actions.push(Action::TemplateStartAt(i, TplAt::Default));
         }

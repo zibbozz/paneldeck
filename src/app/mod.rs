@@ -1,4 +1,4 @@
-use crate::afford::{self, Clickable};
+use crate::afford::{self, Clickable, FullTip};
 use crate::claude_opts::ClaudeOpts;
 use crate::clip;
 use crate::gitinfo::{GitInfo, GitWatcher};
@@ -5276,6 +5276,8 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     job.wrap = egui::text::TextWrapping { max_width: name_w, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let name_galley = ui.painter().layout_job(job);
     let name_end = hx + name_galley.size().x;
+    // Gekürzter Name: voller Text beim Überfahren der Kopfzeile (#423)
+    let _ = hresp.clone().full_tip(name_galley.elided, name_galley.text(), "");
     ui.painter().with_clip_rect(header).galley(Pos2::new(hx, cy - name_galley.size().y / 2.0), name_galley, name_col);
 
     // rechts (von rechts nach links, nur wenn Platz ist): Status-Pille, Token/Kosten, Git

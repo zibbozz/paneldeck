@@ -144,8 +144,9 @@ fn ticket_line(ui: &mut Ui, conn: &Connection, t: &Ticket, width: f32, selected:
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let g = ui.painter().layout_job(job);
+    let cut = g.elided;
     ui.painter().galley(Pos2::new(rect.left() + 28.0 + kw + 8.0, rect.center().y - g.size().y / 2.0), g, ui.visuals().text_color());
-    resp
+    crate::afford::FullTip::full_tip(resp, cut, &format!("{}  {}", t.key(), t.title), "") // gekürzter Titel: voller Text (#423)
 }
 
 /// Suchfeld für Tickets (Schlüssel oder Titel). Zeigt beim Tippen (und solange das Feld offen ist) die Treffer darunter und
