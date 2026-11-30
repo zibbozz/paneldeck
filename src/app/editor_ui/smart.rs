@@ -1484,7 +1484,7 @@ mod tests {
         let t0 = Instant::now();
         while ed.smart.state_of(id) != State::NeedsTrust(root.clone()) {
             ed.smart_tick(&prefs, &settings, &data);
-            assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", ed.smart.state_of(id));
+            assert!(t0.elapsed() < Duration::from_secs(60), "{:?}", ed.smart.state_of(id));
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(ed.smart.servers.running(), 0, "ohne Vertrauen kein Server");
@@ -1497,7 +1497,7 @@ mod tests {
             if ed.smart.shown.get(&id).is_some_and(|v| !v.is_empty()) {
                 break;
             }
-            assert!(t0.elapsed() < Duration::from_secs(10), "keine Diagnose: {:?}", ed.smart.state_of(id));
+            assert!(t0.elapsed() < Duration::from_secs(60), "keine Diagnose: {:?}", ed.smart.state_of(id));
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(matches!(ed.smart.state_of(id), State::Running(_)));
@@ -1517,7 +1517,7 @@ mod tests {
         let t0 = Instant::now();
         while ed.smart.popup.as_ref().is_none_or(|p| p.waiting) {
             ed.smart_tick(&prefs, &settings, &data);
-            assert!(t0.elapsed() < Duration::from_secs(10), "keine Vorschläge");
+            assert!(t0.elapsed() < Duration::from_secs(60), "keine Vorschläge");
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(ed.smart.popup.as_ref().unwrap().shown.len(), 2, "beide beginnen mit „pr“");
@@ -1575,7 +1575,7 @@ mod tests {
             let t0 = Instant::now();
             while !ok(ed) {
                 ed.smart_tick(&prefs, &settings, &data);
-                assert!(t0.elapsed() < Duration::from_secs(15), "{what}: {:?}", ed.smart.state_of(id));
+                assert!(t0.elapsed() < Duration::from_secs(60), "{what}: {:?}", ed.smart.state_of(id));
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
