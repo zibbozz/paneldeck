@@ -7,6 +7,12 @@
 //! `paneldeck-<v>/langpack/` (ZIP64, Grenzen, sichere Pfade) direkt aus der Datei in einen Nachbarordner, der dann den
 //! alten ersetzt (zurück bei einem Fehler). Ein gescheitertes Paket-Update bricht das Programm-Update nie ab: das alte
 //! Paket bleibt, die Oberfläche meldet es.
+//!
+//! Tausch (W1/G4): laufende Sprachserver werden vorher beendet, und während des Tauschs startet keiner
+//! (`lsp::langpack::SwapGuard`); das Umbenennen wird einige Sekunden lang wiederholt (ein eben beendeter Prozess gibt seine
+//! Dateien nicht sofort frei). Bricht Paneldeck mitten im Tausch ab, stellt [`recover`] beim nächsten Start den alten Ordner
+//! wieder her und räumt `langpack.new`/`langpack.old` weg. Dieselben Bausteine nutzt die llama.cpp-Komponente
+//! (`super::llama`, #404).
 
 use super::release::{expected_hash, Asset, Release};
 use super::version::Version;
@@ -16,7 +22,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_ENTRIES: u64 = 200_000;
 /// Höchstgröße des Full-ZIPs (Paneldeck + llama.cpp + Sprachpaket; eigene Grenze, `release::MAX_ASSET` gilt für Installer und ZIP).
-pub const MAX_PACK_ZIP: u64 = 3 * 1024 * 1024 * 1024;
+pub const MAX_PACK_ZIP: u64 = super::release::MAX_FULL;
 /// Datei im Paketordner mit dem Inhalts-Hash des installierten Pakets (ersetzt `.source-sha256` aus Vorversionen, die ignoriert wird:
 /// einmal neu laden).
 pub const CONTENT_FILE: &str = ".content-sha256";
@@ -32,16 +38,21 @@ pub struct Want {
 /// Pfade aufsteigend sortiert; ohne `.content-sha256`/`.source-sha256`; Ordner zählen nicht). `tools/langpack.py content-hash`
 /// rechnet genauso.
 pub fn content_hash(dir: &Path) -> std::io::Result<[u8; 32]> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
+    content_hash_filtered(dir, &|rel| rel == CONTENT_FILE || rel == ".source-sha256")
+}
+
+/// Wie [`content_hash`], ohne die Dateien, für deren relativen Pfad (mit `/`) `skip` wahr ist (llama.cpp: ohne CUDA-Ordner).
+pub fn content_hash_filtered(dir: &Path, skip: &dyn Fn(&str) -> bool) -> std::io::Result<[u8; 32]> {
+    fn walk(base: &Path, dir: &Path, skip: &dyn Fn(&str) -> bool, out: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
         for e in std::fs::read_dir(dir)? {
             let e = e?;
             let p = e.path();
             let ft = e.file_type()?;
             if ft.is_dir() {
-                walk(base, &p, out)?;
+                walk(base, &p, skip, out)?;
             } else if ft.is_file() {
                 let rel = p.strip_prefix(base).map_err(std::io::Error::other)?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
-                if rel != CONTENT_FILE && rel != ".source-sha256" {
+                if !skip(&rel) {
                     out.push((rel, p));
                 }
             }
@@ -50,7 +61,7 @@ pub fn content_hash(dir: &Path) -> std::io::Result<[u8; 32]> {
     }
     use std::io::Read;
     let mut files = Vec::new();
-    walk(dir, dir, &mut files)?;
+    walk(dir, dir, skip, &mut files)?;
     files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut all = super::sha256::Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -70,7 +81,7 @@ pub fn content_hash(dir: &Path) -> std::io::Result<[u8; 32]> {
 }
 
 pub fn langpack_zip_name(v: &Version) -> String {
-    format!("paneldeck-{v}-windows-x64-full.zip")
+    super::release::zip_full_name(v)
 }
 
 /// Ordner des Pakets neben der .exe.
@@ -110,7 +121,7 @@ pub fn needed(exe: &Path, name: &str, sums: &[([u8; 32], String)], content: Opti
 }
 
 /// Geladene Datei gesperrt (nur Lesen bleibt anderen erlaubt) öffnen und in Stücken gegen den SHA-256 prüfen.
-fn open_verified(zip_file: &Path, want: &[u8; 32]) -> Result<std::fs::File, String> {
+pub(super) fn open_verified(zip_file: &Path, want: &[u8; 32]) -> Result<std::fs::File, String> {
     use std::io::{Read, Seek};
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
@@ -126,20 +137,101 @@ fn open_verified(zip_file: &Path, want: &[u8; 32]) -> Result<std::fs::File, Stri
         h.update(&buf[..n]);
     }
     if h.finish() != *want {
-        return Err("language pack: checksum mismatch".into());
+        return Err("checksum mismatch".into());
     }
     f.rewind().map_err(|e| e.to_string())?;
     Ok(f)
 }
 
+/// Reicht der freie Platz (`None` = unbekannt: dann ja, das Schreiben scheitert notfalls sauber)?
+pub(super) fn enough_space(free: Option<u64>, need: u64) -> bool {
+    free.is_none_or(|f| f >= need)
+}
+
+/// Vor großen Downloads bzw. dem Auspacken: Platz auf dem Laufwerk von `dir` für `need` Bytes prüfen.
+pub(super) fn ensure_space(dir: &Path, need: u64) -> Result<(), String> {
+    let free = crate::platform::fs::free_space(dir);
+    if enough_space(free, need) {
+        Ok(())
+    } else {
+        Err(format!("not enough disk space ({}: {} MB needed, {} MB free)", dir.display(), need >> 20, free.unwrap_or(0) >> 20))
+    }
+}
+
+/// Ausgepackt braucht ein Paket bzw. llama.cpp höchstens etwa so viel mal die Größe des ZIPs (Sprachpaket: 0,5 GB → 1,3 GB).
+pub(super) const UNPACK_FACTOR: u64 = 3;
+
+/// Nur ein Tausch zur Zeit (Sprachpaket, llama.cpp, Wiederherstellen beim Start).
+pub(super) fn swap_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// So oft bzw. mit dieser Pause wird ein Umbenennen beim Tausch versucht (zusammen etwa 6 s): ein eben beendeter Prozess bzw.
+/// ein Virenscanner gibt Dateien im Ordner nicht sofort frei.
+const RENAME_TRIES: u32 = 25;
+const RENAME_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// `op` bis zu `tries`-mal versuchen (mit `pause` dazwischen); liefert den letzten Fehler. „Nicht gefunden“ wird nicht wiederholt.
+pub(super) fn retry<T>(tries: u32, pause: std::time::Duration, mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut n = 0;
+    loop {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
+            Err(e) => {
+                n += 1;
+                if n >= tries.max(1) {
+                    return Err(e);
+                }
+                std::thread::sleep(pause);
+            }
+        }
+    }
+}
+
+/// Umbenennen mit Wiederholung ([`RENAME_TRIES`]).
+pub(super) fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry(RENAME_TRIES, RENAME_PAUSE, || std::fs::rename(from, to))
+}
+
+/// Nachbarordner `<name>.new` bzw. `<name>.old` eines Ordners.
+pub(super) fn sibling(dir: &Path, ext: &str) -> PathBuf {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dir.with_file_name(format!("{name}.{ext}"))
+}
+
+/// Nach einem Abbruch mitten im Tausch (Absturz, Stromausfall; G4), beim Start: fehlt `langpack\`, liegt aber in
+/// `langpack.old\` ein Paket, wird es zurückbenannt; `langpack.new\` (halb ausgepackt) und ein übrig gebliebenes
+/// `langpack.old\` werden gelöscht. Plattenzugriff: im Hintergrund aufrufen. Liefert, ob das alte Paket zurückgeholt wurde.
+pub fn recover(exe: &Path) -> bool {
+    let Some(dir) = pack_dir(exe) else { return false };
+    let _g = swap_lock();
+    let (new, old) = (sibling(&dir, "new"), sibling(&dir, "old"));
+    let mut restored = false;
+    if !dir.exists() && old.join("tools").is_dir() {
+        restored = std::fs::rename(&old, &dir).is_ok();
+    }
+    let _ = std::fs::remove_dir_all(&new);
+    // Die einzige Kopie eines Pakets nie löschen (Zurückbenennen gescheitert); sonst ist `.old` nur noch ein Rest.
+    if dir.exists() || !old.join("tools").is_dir() {
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    restored
+}
+
 /// Paket aus dem geladenen ZIP installieren (Prüfsumme des ZIPs, Auspacken neben dem alten Paket direkt aus der Datei, Inhalts-Hash
-/// des Ausgepackten nachrechnen, Tausch). Liefert die Zahl der Dateien.
+/// des Ausgepackten nachrechnen, Tausch). Liefert die Zahl der Dateien. Laufende Sprachserver beendet der Aufrufer vorher und
+/// wartet auf ihr Ende (`lsp::Servers::stop_all`, W1).
 pub fn install(exe: &Path, zip_file: &Path, want: &Want, v: &Version) -> Result<usize, String> {
+    let _g = swap_lock();
     // Die Sperre hält, bis das Auspacken fertig ist (die Datei steckt in der Quelle).
-    let src = super::zip::FileSource::new(open_verified(zip_file, &want.zip)?).map_err(|e| e.to_string())?;
+    let src = super::zip::FileSource::new(open_verified(zip_file, &want.zip).map_err(|e| format!("language pack: {e}"))?).map_err(|e| e.to_string())?;
     let dir = pack_dir(exe).ok_or("no program folder")?;
-    let new = dir.with_file_name(format!("{}.new", crate::lsp::langpack::PACK_DIR));
-    let old = dir.with_file_name(format!("{}.old", crate::lsp::langpack::PACK_DIR));
+    if let Some(p) = exe.parent() {
+        ensure_space(p, super::zip::Source::len(&src).saturating_mul(UNPACK_FACTOR)).map_err(|e| format!("language pack: {e}"))?;
+    }
+    let (new, old) = (sibling(&dir, "new"), sibling(&dir, "old"));
     let _ = std::fs::remove_dir_all(&new);
     let n = super::zip::extract_tree_from(&src, &format!("paneldeck-{v}/{}/", crate::lsp::langpack::PACK_DIR), &new, MAX_UNPACKED, MAX_ENTRIES).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&new);
@@ -156,13 +248,13 @@ pub fn install(exe: &Path, zip_file: &Path, want: &Want, v: &Version) -> Result<
     std::fs::write(new.join(CONTENT_FILE), want.content.iter().map(|b| format!("{b:02x}")).collect::<String>()).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&old);
     if dir.exists()
-        && let Err(e) = std::fs::rename(&dir, &old)
+        && let Err(e) = rename_retry(&dir, &old)
     {
         let _ = std::fs::remove_dir_all(&new);
         return Err(format!("language pack in use? {e}"));
     }
-    if let Err(e) = std::fs::rename(&new, &dir) {
-        let _ = std::fs::rename(&old, &dir);
+    if let Err(e) = rename_retry(&new, &dir) {
+        let _ = rename_retry(&old, &dir);
         let _ = std::fs::remove_dir_all(&new);
         return Err(e.to_string());
     }
@@ -289,6 +381,100 @@ pub(super) mod tests {
         let mut big = rel.clone();
         big.assets[0].size = MAX_PACK_ZIP + 1;
         assert!(pack_asset(&big).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn disk_space_check() {
+        assert!(enough_space(None, u64::MAX), "unbekannt: weiter");
+        assert!(enough_space(Some(100), 100));
+        assert!(!enough_space(Some(99), 100));
+        assert!(ensure_space(&std::env::temp_dir(), 1).is_ok());
+        if cfg!(windows) {
+            assert!(crate::platform::fs::free_space(&std::env::temp_dir()).is_some_and(|f| f > 0));
+            assert!(ensure_space(&std::env::temp_dir(), u64::MAX).unwrap_err().contains("not enough disk space"));
+        }
+    }
+
+    #[test]
+    fn retry_repeats_until_success_but_not_on_not_found() {
+        let mut n = 0;
+        let r = retry(5, std::time::Duration::ZERO, || {
+            n += 1;
+            if n < 3 { Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)) } else { Ok(n) }
+        });
+        assert_eq!(r.unwrap(), 3);
+        let mut m = 0;
+        assert!(retry(4, std::time::Duration::ZERO, || -> std::io::Result<()> {
+            m += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .is_err());
+        assert_eq!(m, 4, "höchstens so oft");
+        let mut k = 0;
+        assert!(retry(4, std::time::Duration::ZERO, || -> std::io::Result<()> {
+            k += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .is_err());
+        assert_eq!(k, 1, "fehlende Datei: nicht wiederholen");
+    }
+
+    /// W1: Eine Datei im Paket ist noch gesperrt (ein Sprachserver endet gerade) und wird erst kurz nach dem Start des Tauschs
+    /// frei: das Umbenennen wird wiederholt, statt sofort mit „language pack in use?“ aufzugeben.
+    #[cfg(windows)]
+    #[test]
+    fn swap_waits_for_a_server_that_is_still_ending() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("paneldeck-test-packbusy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("app").join("langpack").join("tools").join("alt")).unwrap();
+        let exe = d.join("app").join("paneldeck.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let busy = d.join("app").join("langpack").join("tools").join("alt").join("server.exe");
+        std::fs::write(&busy, b"MZ").unwrap();
+        // ohne Freigabe zum Löschen/Umbenennen geöffnet – wie ein laufendes Programm
+        let f = std::fs::OpenOptions::new().read(true).share_mode(0).open(&busy).unwrap();
+        let v = Version::new(9, 1, 0);
+        let zip = pack_zip(&v, b"{}");
+        let want = Want { zip: super::super::sha256::digest(&zip), content: content_hash_of(b"{}") };
+        let zf = d.join("pack.zip");
+        std::fs::write(&zf, &zip).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            drop(f);
+        });
+        assert_eq!(install(&exe, &zf, &want, &v).unwrap(), 2);
+        t.join().unwrap();
+        assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
+        assert!(!d.join("app").join("langpack.new").exists() && !d.join("app").join("langpack.old").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// G4: Abbruch zwischen den beiden Umbenennungen – beim Start kommt das alte Paket zurück, Reste verschwinden.
+    #[test]
+    fn recover_restores_an_interrupted_swap() {
+        let d = std::env::temp_dir().join(format!("paneldeck-test-packrec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let app = d.join("app");
+        std::fs::create_dir_all(app.join("langpack.old").join("tools").join("alt")).unwrap();
+        std::fs::create_dir_all(app.join("langpack.new").join("tools")).unwrap();
+        let exe = app.join("paneldeck.exe");
+        assert!(recover(&exe));
+        assert!(app.join("langpack").join("tools").join("alt").is_dir());
+        assert!(!app.join("langpack.old").exists() && !app.join("langpack.new").exists());
+        // Tausch fertig, nur das Aufräumen scheiterte: das neue Paket bleibt, die Reste gehen
+        std::fs::create_dir_all(app.join("langpack.old").join("tools").join("older")).unwrap();
+        assert!(!recover(&exe));
+        assert!(app.join("langpack").join("tools").join("alt").is_dir() && !app.join("langpack.old").exists());
+        // ohne Paket und ohne Reste: nichts
+        let _ = std::fs::remove_dir_all(app.join("langpack"));
+        assert!(!recover(&exe));
+        assert!(!app.join("langpack").exists());
+        // ein Rest ohne Paket (kein tools\) wird nicht zum Paket, nur weggeräumt
+        std::fs::create_dir_all(app.join("langpack.old").join("x")).unwrap();
+        assert!(!recover(&exe));
+        assert!(!app.join("langpack").exists() && !app.join("langpack.old").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

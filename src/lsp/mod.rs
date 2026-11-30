@@ -317,8 +317,17 @@ pub enum Ensure {
 impl Servers {
     /// Server für eine Datei sicherstellen (startet ihn bei Bedarf). `resolve` sucht den Server (Tests ersetzbar).
     pub fn ensure(&mut self, lang: &str, root: &Path, settings: &SmartSettings, resolve: &dyn Fn(&str) -> Option<(String, servers::Launch)>) -> Ensure {
+        self.ensure_at(lang, root, settings, resolve, langpack::swapping())
+    }
+
+    /// Wie [`Servers::ensure`]; `swapping` = das Sprachpaket wird gerade ersetzt (W1): dann startet nichts (die Server wurden vorher
+    /// beendet), die Datei wartet mit einem Hinweis, und der nächste Durchgang danach startet wieder normal.
+    fn ensure_at(&mut self, lang: &str, root: &Path, settings: &SmartSettings, resolve: &dyn Fn(&str) -> Option<(String, servers::Launch)>, swapping: bool) -> Ensure {
         if self.off.contains(lang) {
             return Ensure::CrashedOff;
+        }
+        if swapping {
+            return Ensure::Stopped(crate::state::t("Das Sprachpaket wird gerade ersetzt …", "The language pack is being replaced …").into());
         }
         let Some((server, launch)) = resolve(lang) else { return Ensure::NoServer };
         let key: Key = (server.clone(), root.to_path_buf());
@@ -474,13 +483,17 @@ impl Servers {
     }
 
     /// Alle Server beenden (vor dem Ersetzen des Sprachpakets beim Update, #368: laufende Programme sperren ihre
-    /// Dateien). Sie starten beim nächsten Bild von selbst neu.
-    pub fn stop_all(&mut self) {
+    /// Dateien). Liefert je Server den Faden, der ihn beendet (endet nach höchstens etwa einer Sekunde): wer danach
+    /// Dateien des Pakets ersetzt, wartet darauf (W1; nicht im UI-Thread). Neu starten sie, sobald keine
+    /// [`langpack::SwapGuard`] mehr lebt.
+    pub fn stop_all(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        let mut out = Vec::new();
         for (_, mut e) in std::mem::take(&mut self.entries) {
             if let Some(mut c) = e.client.take() {
-                c.stop();
+                out.extend(c.stop_handle());
             }
         }
+        out
     }
 
     /// Alle Server mit Projektwurzel in `folder` beenden (#397: Antwort zu den Servern des Projekts geändert – beim
@@ -553,6 +566,22 @@ mod tests {
         // danach angehalten, kein Dauerversuch
         assert!(matches!(sv.ensure("rust", &std::env::temp_dir(), &set, &|_| Some(("rust-analyzer".into(), bad.clone()))), Ensure::Stopped(_)));
         assert_eq!(sv.running(), 0);
+    }
+
+    /// W1: Während das Sprachpaket ersetzt wird, startet kein Server (auch keiner, den es noch nicht gab); danach wieder normal.
+    #[test]
+    fn no_server_starts_while_the_pack_is_swapped() {
+        let mut sv = Servers::default();
+        let set = SmartSettings::default();
+        let bad = servers::Launch { program: PathBuf::from(r"C:\does\not\exist\srv.exe"), args: vec![], found: PathBuf::from("x"), rustup_proxy: false, lsp_root: None, raw_tail: None, invalid: None };
+        let res = |_: &str| Some(("pylsp".to_string(), bad.clone()));
+        let r = sv.ensure_at("python", &std::env::temp_dir(), &set, &res, true);
+        assert!(matches!(&r, Ensure::Stopped(m) if m.contains("language pack") || m.contains("Sprachpaket")), "{r:?}");
+        assert!(sv.entries.is_empty(), "nichts angelegt, nichts gestartet");
+        // nach dem Tausch: normaler Startversuch (hier scheitert er am fehlenden Programm)
+        assert!(matches!(sv.ensure_at("python", &std::env::temp_dir(), &set, &res, false), Ensure::Failed(_)));
+        assert_eq!(sv.entries.len(), 1);
+        // (die echte Sperre, langpack::SwapGuard, ist global: hier nicht setzen, sonst stört sie parallel laufende Tests)
     }
 
     /// Absturz-Regel (#367): nach `crash_max` Abstürzen im Zeitfenster ist die Sprache aus, *Erneut versuchen* hebt es

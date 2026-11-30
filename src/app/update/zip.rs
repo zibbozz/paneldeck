@@ -96,6 +96,12 @@ pub fn safe_rel(rel: &str) -> bool {
     !rel.is_empty() && !rel.starts_with('/') && rel.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.chars().any(|ch| ch == '\\' || ch == ':' || ch.is_control()))
 }
 
+/// Wie [`safe_rel`] und zusätzlich unter Windows unbrauchbar bzw. mehrdeutig (Sprachpaket, llama.cpp; H6): Gerätenamen wie
+/// `CON`, `NUL`, `COM1` (auch mit Endung), Punkt oder Leerzeichen am Ende eines Teils, `<>:"|?*`.
+pub fn safe_rel_windows(rel: &str) -> bool {
+    safe_rel(rel) && !rel.split('/').any(crate::lsp::edit::bad_windows_part)
+}
+
 /// macOS (#150): alle Einträge unter `prefix` (z. B. `Paneldeck.app/`) mit CRC-Prüfung, höchstens `max_total` Bytes
 /// entpackt und höchstens 4096 Einträge. Abgelehnt werden: Symlinks und andere Sonderdateien, unsichere Pfade
 /// ([`safe_rel`]), doppelte Pfade, Verschlüsselung, ZIP64. `__MACOSX/` (Ressourcen von `ditto`) wird übergangen, alles
@@ -293,6 +299,12 @@ pub fn extract_tree_to(zip: &[u8], prefix: &str, dest: &std::path::Path, max_tot
 
 /// Wie [`extract_tree_to`], aus einer beliebigen Quelle (z. B. [`FileSource`]: das Archiv bleibt auf der Platte).
 pub fn extract_tree_from(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64) -> Result<usize, String> {
+    extract_tree_filtered(src, prefix, dest, max_total, max_entries, &|_| false)
+}
+
+/// Wie [`extract_tree_from`]; Einträge, für deren Pfad unter `prefix` `skip` wahr ist, werden übergangen (llama.cpp, #404: die
+/// CUDA-Ordner gehören dem Nutzer). Geprüft (sichere Pfade, Doppelte, Sonderdateien) werden auch sie.
+pub fn extract_tree_filtered(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64, skip: &dyn Fn(&str) -> bool) -> Result<usize, String> {
     let (count, cd) = directory64(src)?;
     if count > max_entries {
         return Err("zip: too many entries".into());
@@ -345,7 +357,7 @@ pub fn extract_tree_from(src: &dyn Source, prefix: &str, dest: &std::path::Path,
         }
         let dir = rel.ends_with('/');
         let rel = rel.trim_end_matches('/');
-        if !safe_rel(rel) {
+        if !safe_rel_windows(rel) {
             return Err(format!("zip: unsafe path {name:?}"));
         }
         let unix = made_by >> 8 == 3;
@@ -353,11 +365,15 @@ pub fn extract_tree_from(src: &dyn Source, prefix: &str, dest: &std::path::Path,
         if unix && kind != 0 && kind != 0o100000 && kind != 0o040000 {
             return Err(format!("zip: {name}: symlink or special file"));
         }
-        if !seen.insert(rel.to_ascii_lowercase()) {
+        // Windows unterscheidet Groß-/Kleinschreibung nicht (auch nicht außerhalb von ASCII)
+        if !seen.insert(rel.to_lowercase()) {
             return Err(format!("zip: duplicate {name}"));
         }
         if flags & 1 != 0 {
             return Err("zip: encrypted".into());
+        }
+        if skip(rel) {
+            continue;
         }
         let target = dest.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         if dir || kind == 0o040000 {
@@ -434,6 +450,34 @@ pub mod tests {
         let fs = FileSource::new(std::fs::File::open(&zf).unwrap()).unwrap();
         assert!(extract_tree_from(&fs, "p-1/langpack/", &d.join("o8"), 1 << 20, 100).is_err());
         assert!(fs.read_at(fs.len() - 1, 2).is_err(), "über das Ende hinaus");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// H6: Namen, die unter Windows Geräte meinen oder mehrdeutig sind, lehnt das Auspacken ab (das ganze Archiv, nichts halb).
+    #[test]
+    fn tree_extraction_rejects_windows_unsafe_names() {
+        let d = std::env::temp_dir().join(format!("paneldeck-test-zipwin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (i, bad) in ["CON", "nul.txt", "tools/aux.json", "Com1", "lpt9.log", "conin$", "x/a.", "x/a ", "b:c", "x/q?.txt", "x/<a>", "x/a\\b", "..", "x//y", "x/\u{1}"].iter().enumerate() {
+            let name = format!("p-1/llamacpp/{bad}");
+            let z = make_zip(&[("p-1/llamacpp/ok.txt", b"ok", false), (name.as_str(), b"x", false)]);
+            assert!(extract_tree_to(&z, "p-1/llamacpp/", &d.join(format!("o{i}")), 1 << 20, 100).is_err(), "{bad:?}");
+            assert!(!safe_rel_windows(bad), "{bad:?}");
+        }
+        for ok in ["cpu/llama-server.exe", "con2", "aux_x/console.txt", "COM10", "x/.hidden", "LICENSES.txt"] {
+            assert!(safe_rel_windows(ok), "{ok:?}");
+        }
+        // Doppelte nur in der Groß-/Kleinschreibung (auch außerhalb von ASCII) gibt es unter Windows nicht
+        let z = make_zip(&[("p-1/llamacpp/Ä.txt", b"1", false), ("p-1/llamacpp/ä.txt", b"2", false)]);
+        assert!(extract_tree_to(&z, "p-1/llamacpp/", &d.join("dup"), 1 << 20, 100).unwrap_err().contains("duplicate"));
+        // Filter: übergangene Einträge werden geprüft, aber nicht geschrieben
+        let z = make_zip(&[("p-1/llamacpp/cpu/a.exe", b"MZ", false), ("p-1/llamacpp/cuda12/", b"", false), ("p-1/llamacpp/cuda12/cudart.dll", b"u", false)]);
+        let fs: &[u8] = &z;
+        assert_eq!(extract_tree_filtered(&fs, "p-1/llamacpp/", &d.join("f"), 1 << 20, 100, &|r| r.starts_with("cuda")).unwrap(), 1);
+        assert!(d.join("f").join("cpu").join("a.exe").is_file() && !d.join("f").join("cuda12").exists());
+        let bad = make_zip(&[("p-1/llamacpp/cuda12/../../x.dll", b"u", false)]);
+        let fs: &[u8] = &bad;
+        assert!(extract_tree_filtered(&fs, "p-1/llamacpp/", &d.join("f2"), 1 << 20, 100, &|r| r.starts_with("cuda")).is_err(), "auch übergangene Pfade werden geprüft");
         let _ = std::fs::remove_dir_all(&d);
     }
 

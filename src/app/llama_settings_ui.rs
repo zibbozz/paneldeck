@@ -36,6 +36,8 @@ pub(super) struct LlamaSettingsUi {
     pub key_msg: Option<String>,
     /// Programm im PATH bzw. Komponente (zwischengespeichert, alle 10 s neu).
     pub found: Option<(Instant, Option<std::path::PathBuf>, program::Installed)>,
+    /// Zuletzt gesehener Stand von „llama.cpp installieren“ (`update::llama::Job::finished`): danach neu suchen.
+    pub install_seen: u64,
     /// Bild-Projektoren neben einer Modelldatei (Ordner nicht in jedem Bild lesen; alle 5 s neu).
     pub projectors: HashMap<String, (Instant, Vec<std::path::PathBuf>)>,
 }
@@ -43,6 +45,12 @@ pub(super) struct LlamaSettingsUi {
 impl LlamaSettingsUi {
     /// Programm im PATH und die Komponente neben Paneldeck (höchstens alle 10 s neu gesucht).
     pub fn found(&mut self) -> (Option<std::path::PathBuf>, program::Installed) {
+        let fin = crate::app::update::llama::job().finished();
+        if fin != self.install_seen {
+            // „llama.cpp installieren“ ist fertig: gleich neu nachsehen
+            self.install_seen = fin;
+            self.found = None;
+        }
         if self.found.as_ref().is_none_or(|(t, _, _)| t.elapsed().as_secs() >= 10) {
             self.found = Some((Instant::now(), program::find_in_path(), program::installed()));
         }
@@ -141,8 +149,8 @@ pub(super) fn server_section(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mu
     let (path_hit, inst) = st.found();
     // Programm
     let tip_prog = lang.t(
-        "Welches llama-server Paneldeck startet. Reihenfolge: eigener Pfad, dann die mitgelieferte Komponente (CPU- und Vulkan-Build, nur Windows), dann PATH (winget, Homebrew …). Paneldeck lädt nie etwas herunter.",
-        "Which llama-server Paneldeck starts. Order: your own path, then the bundled component (CPU and Vulkan build, Windows only), then PATH (winget, Homebrew …). Paneldeck never downloads anything.",
+        "Welches llama-server Paneldeck startet. Reihenfolge: eigener Pfad, dann die mitgelieferte Komponente (CPU- und Vulkan-Build, nur Windows), dann PATH (winget, Homebrew …). Paneldeck lädt von sich aus nichts herunter; fehlt die Komponente, holt „llama.cpp installieren“ sie auf Klick aus dem Release dieser Version.",
+        "Which llama-server Paneldeck starts. Order: your own path, then the bundled component (CPU and Vulkan build, Windows only), then PATH (winget, Homebrew …). Paneldeck never downloads anything on its own; if the component is missing, “Install llama.cpp” fetches it from the release of this version when you click it.",
     );
     let sid = s.id.clone();
     row(ui, st, &format!("{sid}:program"), lang.t("Programm", "Program"), tip_prog, |ui| {
@@ -176,6 +184,8 @@ pub(super) fn server_section(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mu
         (lang.t("nicht gefunden – Komponente „llama.cpp“ installieren, llama.cpp selbst installieren (winget install llama.cpp, brew install llama.cpp) oder den Pfad eintragen", "not found – install the component “llama.cpp”, install llama.cpp yourself (winget install llama.cpp, brew install llama.cpp) or enter the path").to_string(), true)
     };
     ui.label(RichText::new(format!("{} {}", lang.t("Gefunden:", "Found:"), origin.0)).small().color(if origin.1 { warn_col() } else { style::dim(ui) }));
+    // Komponente fehlt (#404): aus dem Release der installierten Version nachinstallieren (nur Windows)
+    crate::app::update::llama::install_ui(ui, lang, !(inst.cpu || inst.vulkan));
     // CUDA
     let tip_cuda = lang.t(
         "CUDA-Builds liefert Paneldeck nicht mit (groß, nicht offiziell unterstützt). Einen CUDA-Build von llama.cpp samt CUDA-Laufzeit-DLLs (cudart) in den Ordner llamacpp\\cuda13 bzw. llamacpp\\cuda12 neben Paneldeck auspacken; Paneldeck erkennt ihn, wenn ein Modell „CUDA“ nutzt. Die Ordner bleiben bei Updates erhalten.",

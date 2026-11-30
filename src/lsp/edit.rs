@@ -190,7 +190,9 @@ fn reserved_name(c: &str) -> bool {
     ch.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && "0123456789¹²³".contains(ch[3])
 }
 
-fn bad_windows_part(c: &str) -> bool {
+/// Teil eines Windows-Pfads, der nicht als gewöhnlicher Name taugt (Steuer- und Sonderzeichen, Punkt/Leerzeichen am Ende,
+/// Gerätename); auch für das Auspacken von Sprachpaket und llama.cpp (`app::update::zip::safe_rel_windows`).
+pub(crate) fn bad_windows_part(c: &str) -> bool {
     c.chars().any(|ch| ch < ' ' || "<>:\"|?*".contains(ch)) || c.ends_with('.') || c.ends_with(' ') || reserved_name(c)
 }
 

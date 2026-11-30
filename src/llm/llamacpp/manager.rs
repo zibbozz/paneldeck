@@ -409,6 +409,8 @@ struct Inner {
 pub struct Manager {
     inner: Mutex<Inner>,
     cv: Condvar,
+    /// Keine neuen Prozesse starten (die Komponente wird ersetzt, [`Manager::hold_starts`]).
+    hold: AtomicBool,
     /// Arbeitsordner der Prozesse (Datenordner).
     work_dir: Mutex<Option<PathBuf>>,
     /// Programmsuche (Tests ersetzen sie).
@@ -439,6 +441,7 @@ impl Manager {
         Manager {
             inner: Mutex::new(Inner { next_no: 1, ..Default::default() }),
             cv: Condvar::new(),
+            hold: AtomicBool::new(false),
             work_dir: Mutex::new(None),
             resolver: Mutex::new(Arc::new(program::resolve_system)),
             free_mem: Mutex::new(Arc::new(system_free)),
@@ -544,6 +547,10 @@ impl Manager {
 
     /// Wartende starten, soweit die Grenze es erlaubt (entlädt dafür unbenutzte Modelle desselben Servers).
     fn pump(&'static self) {
+        // Die Komponente wird gerade ersetzt (#404): Wartende bleiben in der Warteschlange, bis `hold_starts(false)`.
+        if self.hold.load(Ordering::SeqCst) {
+            return;
+        }
         let mut g = self.lock();
         let mut order: Vec<usize> = (0..g.entries.len()).filter(|&i| g.entries[i].phase == Phase::Queued).collect();
         order.sort_by_key(|&i| g.entries[i].queued_at);
@@ -694,6 +701,31 @@ impl Manager {
         }
         drop(g);
         self.cv.notify_all();
+    }
+
+    /// Starts zurückhalten bzw. wieder erlauben, während die Komponente `llamacpp\` ersetzt wird (#404). Angefragte Modelle
+    /// warten solange in der Warteschlange und starten danach.
+    pub fn hold_starts(&'static self, on: bool) {
+        self.hold.store(on, Ordering::SeqCst);
+        if !on {
+            self.pump();
+            self.cv.notify_all();
+        }
+    }
+
+    /// Server beenden, die (womöglich) ein Programm der mitgelieferten Komponente nutzen – auch solche, deren Programm noch
+    /// gesucht wird. Server aus einem CUDA-Ordner, einem eigenen Pfad oder dem PATH laufen weiter. Liefert die Zahl.
+    pub fn stop_bundled(&self) -> usize {
+        let mut g = self.lock();
+        let mut n = 0;
+        for e in g.entries.iter_mut().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) && matches!(e.origin, None | Some(Origin::Bundled))) {
+            e.restart_spec = None;
+            Self::stop_locked(e, StopReason::Settings);
+            n += 1;
+        }
+        drop(g);
+        self.cv.notify_all();
+        n
     }
 
     /// Warten, bis alle Prozesse beendet sind (höchstens `max`).

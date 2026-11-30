@@ -249,6 +249,14 @@ done
 if [ -n "$PACK_DIR" ] && [ -d "$PACK_DIR/tools" ]; then
   printf '# paneldeck-langpack-content-sha256 %s\n' "$(PYTHONUTF8=1 "$PY" tools/langpack.py content-hash "$PACK_DIR")" >> "$SUMS_DIR/SHA256SUMS.txt"
 fi
+# Ebenso der Inhalts-Hash der llama.cpp-Komponente (#404, ohne die CUDA-Ordner): „llama.cpp installieren“ prüft das Ausgepackte damit,
+# und das Selbst-Update des portablen ZIPs frischt llama.cpp nur auf, wenn er sich geändert hat (app/update/llama.rs).
+if [ -n "$LLAMA_DIR" ] && [ -d "$LLAMA_DIR/cpu" ]; then
+  # LLAMA_DIR stammt immer aus diesem Lauf (oben neu gebaut); nur einen gültigen Hash schreiben
+  LLAMA_HASH="$(PYTHONUTF8=1 "$PY" tools/llamacpp.py content-hash "$LLAMA_DIR")"
+  [[ "$LLAMA_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "Inhalts-Hash von llama.cpp ungültig: $LLAMA_HASH"; exit 1; }
+  printf '# paneldeck-llamacpp-content-sha256 %s\n' "$LLAMA_HASH" >> "$SUMS_DIR/SHA256SUMS.txt"
+fi
 (cd dist && sha256sum -c --quiet "sums-$V/SHA256SUMS.txt") || { echo "SHA256SUMS.txt passt nicht zu den Dateien in dist/"; exit 1; }
 cat "$SUMS_DIR/SHA256SUMS.txt"
 
