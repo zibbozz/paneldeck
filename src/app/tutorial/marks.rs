@@ -94,6 +94,7 @@ spots! {
     // Editor-Reiter (#54, 3.0.0)
     TitlebarEditor = "titlebar.editor",
     EditorTree = "editor.tree",
+    EditorOutline = "editor.outline",
     EditorTabBar = "editor.tabs",
     EditorSplit = "editor.split_right",
     EditorText = "editor.text",
@@ -115,6 +116,12 @@ spots! {
     EditorMenuBar = "editor.menu_bar",
     // Aktionen beim Speichern (#383, 3.2.0)
     EditorSaveActions = "settings.editor.save_actions",
+    // Sprachpaket, Formatierer/Linter, Regel-Browser (#368, 3.5.0)
+    EditorLangpack = "settings.editor.langpack",
+    // Server des Projekts in vertrauenswürdigen Ordnern (#397, 3.5.0)
+    EditorProjectServers = "settings.editor.project_servers",
+    // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
+    NewSessionStartup = "dialog.new_session.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

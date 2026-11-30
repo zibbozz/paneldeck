@@ -102,6 +102,11 @@ fn llama_banner(ui: &mut Ui, text: &str, alarm: bool, phase: &crate::llm::llamac
             }
             _ => {}
         });
+        // „llama-server nicht gefunden“ (#404): die Komponente aus dem Release dieser Version holen (nur Windows), danach
+        // „Neu starten“.
+        if *phase == Phase::Failed && crate::llm::llamacpp::program::ResolveError::is_missing_component(text) {
+            crate::app::update::llama::install_ui(ui, lang, true);
+        }
     });
 }
 

@@ -194,7 +194,9 @@ pub(super) fn show(ui: &mut Ui, lang: Lang, input: &mut SearchInput, results: &m
             let open = !results.collapsed.contains(&fi);
             let f = &results.files[fi];
             let head = format!("{} {}  ({})", if open { "▾" } else { "▸" }, f.rel, f.matches);
-            let r = ui.add(egui::Button::selectable(false, RichText::new(head).strong()).truncate()).on_hover_text(f.path.display().to_string());
+            let r = ui.add(egui::Button::selectable(false, RichText::new(&head).strong()).truncate());
+            let cut = crate::afford::button_clipped(ui, &r, RichText::new(&head).strong(), true);
+            let r = crate::afford::FullTip::full_tip(r, cut, &head, &f.path.display().to_string());
             if r.clicked() {
                 if open {
                     results.collapsed.insert(fi);
@@ -211,7 +213,8 @@ pub(super) fn show(ui: &mut Ui, lang: Lang, input: &mut SearchInput, results: &m
                 let mut job = line_job(ui, hit);
                 // Eine Zeile, am Rand gekürzt (die ganze Zeile steht in der Datei).
                 job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - ui.spacing().button_padding.x * 2.0).max(40.0));
-                let r = ui.selectable_label(sel, job);
+                let (cut, full) = (crate::afford::job_elided(ui, &job), job.text.clone());
+                let r = crate::afford::FullTip::full_tip(ui.selectable_label(sel, job), cut, &full, "");
                 if r.clicked() {
                     action = Some(PanelAction::Open { path: f.path.clone(), line: hit.line, col: hit.col });
                 }

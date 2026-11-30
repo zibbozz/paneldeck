@@ -163,6 +163,8 @@ enum Home {
     Editor(bool),
     /// Reiter „Zeit“ mit diesem Unterreiter (#164).
     Time(super::super::time_ui::Sub),
+    /// Dialog „Neue Sitzung“ ohne Claude (#422).
+    NewDialog,
 }
 
 fn home(s: Spot) -> Home {
@@ -171,10 +173,12 @@ fn home(s: Spot) -> Home {
         TabEditor => Home::Settings(Page::EditorGeneral),
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
+        EditorLangpack => Home::Settings(Page::EditorPack),
+        EditorProjectServers => Home::Settings(Page::EditorSmart),
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
-        EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
+        EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
         TitlebarEditor | TitlebarTime => Home::Hub,
         TimeSubTabs | TimeNewAlarm | TimeOptions => Home::Time(super::super::time_ui::Sub::Alarms),
         TimePresets => Home::Time(super::super::time_ui::Sub::Timers),
@@ -199,6 +203,7 @@ fn home(s: Spot) -> Home {
         TodoInput | TodoList | ExpertToggle => Home::Tasks,
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
+        NewSessionStartup => Home::NewDialog,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
     }
@@ -226,7 +231,13 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(!file || has(Prep::EditorFile), "{}: Beispieldatei der Tour offen", s.id);
             }
             Home::Time(sub) => assert!(has(Prep::Time(sub)) && has(Prep::NoSettings), "{}: Reiter Zeit, Unterreiter {sub:?}", s.id),
+            Home::NewDialog => {
+                assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
+                assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
+            }
         }
+        // Nur Schritte mit dem Ziel im Dialog öffnen ihn (die Tour schließt ihn beim nächsten Schritt wieder).
+        assert_eq!(has(Prep::NewDialog), home(spot) == Home::NewDialog, "{}: Dialog „Neue Sitzung“", s.id);
         // Ziele, die eine Sitzung brauchen
         if matches!(spot, Spot::SessionRow | Spot::PaneSplit | Spot::PaneMinimize) {
             assert!(has(Prep::Session), "{}: braucht eine Sitzung", s.id);
@@ -234,6 +245,7 @@ fn preparations_open_the_home_of_each_target() {
         // Ziele des Editors, die erst eine Leiste oder ein Fenster zeigen
         match spot {
             Spot::EditorTree => assert!(has(Prep::EditorTree), "{}: Ordnerbaum einblenden", s.id),
+            Spot::EditorOutline => assert!(has(Prep::EditorOutline), "{}: Reiter Gliederung zeigen", s.id),
             Spot::EditorFind => assert!(has(Prep::EditorFind(true)), "{}: Suchleiste öffnen", s.id),
             Spot::EditorSearchFiles => assert!(has(Prep::EditorSearch(true)), "{}: Suchfenster öffnen", s.id),
             _ => {}
@@ -315,6 +327,9 @@ fn actions_are_recognised_from_the_state() {
     assert!(done("claude.queue", &base, &Probe { composer: true, ..base.clone() }));
     assert!(done("chat.new", &base, &Probe { new_chat: true, ..base.clone() }));
     assert!(done("tools.files", &base, &Probe { files: true, ..base.clone() }));
+    // Startbefehl je Sitzung (#422): weiter, sobald die Sitzung aus dem Dialog da ist.
+    assert!(done("data.startup", &base, &Probe { sessions: 1, ..base.clone() }));
+    assert!(!done("data.startup", &Probe { sessions: 1, ..base.clone() }, &base), "Schließen zählt nicht");
     // Editor (#54)
     assert!(done("basics.editor", &base, &Probe { editor: true, ..base.clone() }));
     assert!(done("editor.intro", &base, &Probe { editor: true, ..base.clone() }));
@@ -352,7 +367,18 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0"].contains(&s.since))));
+    // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
+    let ai = ids("3.3.0", "3.5.0");
+    assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.ai")).map(|s| s.spot), Some(Some(Spot::EditorStatus)));
+    // Sprachpaket (#368) kam mit 3.5.0.
+    assert!(ids("3.3.0", "3.5.0").contains(&"editor.langpack"));
+    // Server des Projekts (#397) kamen mit 3.5.0; Ziel ist die Liste unter Einstellungen → Editor → Smart-Modus.
+    assert!(ids("3.3.0", "3.5.0").contains(&"editor.smart_project"));
+    // Selbst-Update des Sprachpakets (#368) kam mit 3.5.0.
+    assert!(ids("3.3.0", "3.5.0").contains(&"data.updates_pack") && !ids("3.3.0", "3.5.0").contains(&"data.updates"));
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_project")).map(|s| s.spot), Some(Some(Spot::EditorProjectServers)));
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.
@@ -370,6 +396,19 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(typing.contains(&"editor.selection_menu") && !typing.contains(&"editor.cursors"), "{typing:?}");
     // Smart-Modus (#367) kam mit 3.3.0, Ziel ist die Statusleiste.
     assert!(typing.contains(&"editor.smart"), "{typing:?}");
+    // Navigation, Hover, Umbenennen, Quick-Fixes, Formatieren über den Server (#397) kamen mit 3.5.0, Ziel ist das Textfeld.
+    let smart = ids("3.3.0", "3.5.0");
+    assert!(smart.contains(&"editor.smart_nav") && smart.contains(&"editor.smart_edit") && !smart.contains(&"editor.smart"), "{smart:?}");
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_edit")).map(|s| s.spot), Some(Some(Spot::EditorText)));
+    // Gliederung und Sprungliste (#397) kamen mit 3.5.0, Ziel ist der Reiter „Gliederung“ links (eigene Vorbereitung).
+    assert!(smart.contains(&"editor.outline"), "{smart:?}");
+    let outline = steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.outline")).expect("editor.outline");
+    assert_eq!(outline.spot, Some(Spot::EditorOutline));
+    assert!(outline.prep.contains(&Prep::EditorFile) && outline.prep.contains(&Prep::EditorOutline));
+    // Diagnosen, Formatieren über den Server und Korrekturen für Agenten (#397, MCP) kamen mit 3.5.0, Ziel sind die
+    // Schalter der Agenten im Editor; der Schritt von 3.0.0 bleibt alt.
+    assert!(smart.contains(&"editor.agents_smart") && !smart.contains(&"editor.agents"), "{smart:?}");
+    assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.agents_smart")).map(|s| s.spot), Some(Some(Spot::EditorAgentSwitches)));
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.selection_menu")).map(|s| s.spot), Some(Some(Spot::EditorMenuBar)));
     // Pfadarten des Ziels (#392) kamen mit 3.2.0, im Kapitel Werkzeuge hinter dem Dateibaum.
     assert!(fmt.contains(&"tools.paths") && !fmt.contains(&"tools.files"), "{fmt:?}");
@@ -378,6 +417,44 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert_eq!(at("tools.paths"), at("tools.files").map(|i| i + 1), "{tools:?}");
     let step = steps::tour("tools").and_then(|t| t.steps.iter().find(|s| s.id == "tools.paths")).expect("tools.paths");
     assert_eq!(step.spot, Some(Spot::SidebarFiles));
+}
+
+/// #422 (3.4.1): Der Schritt „Startbefehl je Sitzung“ steht im Kapitel „Profile, Kommandozeile & Datenordner“ hinter den
+/// Profilen, ist in „Was ist neu“ nach 3.4.0 der einzige neue Schritt und zeigt auf das Feld „Startbefehl“ im Dialog
+/// „Neue Sitzung“. Das Feld meldet sich nur bei einem Terminal ohne Claude – darum öffnet `Prep::NewDialog` den Dialog
+/// ohne Claude.
+#[test]
+fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
+    let s = step("data.startup");
+    assert_eq!((s.since, s.spot), ("3.4.1", Some(Spot::NewSessionStartup)));
+    let data: Vec<&str> = steps::tour("data").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| data.iter().position(|s| *s == id);
+    assert_eq!(at("data.startup"), at("data.profiles").map(|i| i + 1), "{data:?}");
+    let new: Vec<&str> = steps::whats_new_steps("3.4.0", "3.4.1").iter().map(|s| s.id).collect();
+    assert_eq!(new, ["data.startup"]);
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let field = lang.t("Startbefehl", "Start command");
+        assert!(text.to_lowercase().contains(&field.to_lowercase()), "{lang:?}: nennt das Feld: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::NewDialog::new("pwsh".into(), claude, crate::claude_opts::ClaudeOpts::default());
+        for i in 1..=3 {
+            marks::begin_frame(true, Some(Spot::NewSessionStartup));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let target = super::super::folder_picker::Target::Windows;
+                let _ = super::super::dialogs::new_dialog_ui(ctx, &mut d, &shells, &[], true, &Default::default(), target, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::NewSessionStartup);
+        if claude {
+            assert!(seen.is_none(), "Claude-Sitzung: kein Feld, kein Ziel");
+        } else {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+    }
+    marks::begin_frame(false, None);
 }
 
 /// Die Schritte im Editor arbeiten in einer eigenen Beispieldatei der Tour im Temp-Ordner, nie in einer des Nutzers.

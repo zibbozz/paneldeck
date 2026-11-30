@@ -834,7 +834,7 @@ impl OptsCheck {
 /// Speicher von egui, je `salt`). Linux-Pfade (WSL) sind in einer Sitzung, die nicht in WSL läuft, ungültig; als
 /// Standard und in Vorlagen erlaubt (gelten nur in WSL-Sitzungen).
 pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: &str, place: OptsPlace, target: &folder_picker::Target) -> OptsCheck {
-    use crate::claude_opts::{check_path, valid_autocompact, valid_budget, valid_name, valid_path, valid_system_prompt, valid_text, valid_tools, wsl_linux_path, PathIssue, MAX_DIRS};
+    use crate::claude_opts::{check_path, form_issue, valid_autocompact, valid_budget, valid_name, valid_path, valid_system_prompt, valid_text, valid_tools, wsl_linux_path, PathIssue, MAX_DIRS};
     let cache_id = Id::new(("claude_more_paths", salt));
     let now = ctx.input(|i| i.time);
     let mut cache: PathCache = ctx.data(|d| d.get_temp(cache_id)).unwrap_or_default();
@@ -844,7 +844,7 @@ pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: 
             return Ok(());
         }
         if !valid_path(p) {
-            return Err(PathIssue::Invalid);
+            return Err(form_issue(p));
         }
         let key = (p.to_string(), dir);
         match cache.get(&key) {
@@ -860,7 +860,10 @@ pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: 
         let why = match r {
             Ok(()) => return None,
             Err(PathIssue::Invalid) => lang.t("kein absoluter lokaler Pfad (oder Zeichen \" % ! ^ & | < >)", "not an absolute local path (or contains \" % ! ^ & | < >)"),
-            Err(PathIssue::Network) => lang.t("Netzwerkpfade sind nicht erlaubt", "network paths are not allowed"),
+            Err(PathIssue::Network) => lang.t(
+                "Netzwerkfreigaben sind nicht erlaubt (WSL-Pfade wie \\\\wsl.localhost\\… und Laufwerke darauf schon)",
+                "network shares are not allowed (WSL paths like \\\\wsl.localhost\\… and drives mapped to them are)",
+            ),
             Err(PathIssue::Missing) if dir => lang.t("Ordner existiert nicht", "folder does not exist"),
             Err(PathIssue::Missing) => lang.t("Datei existiert nicht", "file does not exist"),
         };
@@ -1460,6 +1463,29 @@ pub(super) fn new_dialog_ui(
     out
 }
 
+/// Mehrzeiliges Feld „Startbefehl“ einer Sitzung (#422) im Dialog `salt` (Enter = neue Zeile, Strg+Enter bestätigt).
+pub(super) fn startup_edit(ui: &mut Ui, salt: &str, text: &mut String, lang: Lang) -> egui::Response {
+    let lines = text.lines().count().max(1) + usize::from(text.ends_with('\n'));
+    let r = ui.add(
+        egui::TextEdit::multiline(text)
+            .code_editor()
+            .hint_text(lang.t("z. B. npm run dev (optional, eine Zeile je Befehl)", "e.g. npm run dev (optional, one line per command)"))
+            .char_limit(crate::state::MAX_SESSION_STARTUP)
+            .desired_rows(lines.clamp(1, 4))
+            .desired_width(FIELD_W),
+    );
+    super::opts_tabs::multiline(ui, salt, &r);
+    r
+}
+
+/// Erklärung unter dem Feld „Startbefehl“ (#422).
+pub(super) fn startup_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Läuft bei jedem Start der Sitzung, auch nach einem Neustart von Paneldeck – jede Zeile wird mit Enter abgeschickt, nach dem Startbefehl des Profils. Leer = nichts.",
+        "Runs on every start of the session, also after Paneldeck restarts – each line is sent with Enter, after the profile's start command. Empty = nothing.",
+    )
+}
+
 /// Anlage-Optionen aus dem Dialog „Neue Sitzung“ (mit Farbe, Tags und Notizen, #292).
 fn new_dialog_opts(d: &NewDialog) -> NewOpts {
     NewOpts {
@@ -1477,6 +1503,8 @@ fn new_dialog_opts(d: &NewDialog) -> NewOpts {
         color: d.own_color.then_some(d.color),
         tags: crate::templates::TplItem::clean_tags(&session_settings::parse_tags(&d.tags)),
         notes: d.notes.trim_end().to_string(),
+        // Eigener Startbefehl (#422): nur ohne Claude (das Feld ist dann ausgeblendet).
+        startup: if d.claude { String::new() } else { d.startup.clone() },
         ..NewOpts::default()
     }
 }
@@ -1560,6 +1588,18 @@ fn new_dialog_general(ui: &mut Ui, d: &mut NewDialog, shells: &[ShellSpec], prof
         let r = super::opts_tabs::notes_edit(ui, "newdlg", &mut d.notes, FIELD_W);
         dlg_mark(ui, "notes", &r);
         ui.end_row();
+        if !d.claude {
+            // Eigener Startbefehl (#422): nur für Terminals ohne Claude.
+            ui.label(lang.t("Startbefehl", "Start command"));
+            let r = startup_edit(ui, "newdlg", &mut d.startup, lang);
+            dlg_mark(ui, "startup", &r);
+            // Ziel des Tutorial-Schritts `data.startup` (#422).
+            let _ = r.spot(Spot::NewSessionStartup);
+            ui.end_row();
+            ui.label("");
+            hint_label(ui, startup_hint(lang), style::dim(ui));
+            ui.end_row();
+        }
         if d.claude {
             // Git-Worktree anbieten, wenn der Ordner in einem Repository liegt (Prüfung nur bei Änderung des Pfads,
             // ohne git-Prozess pro Tastendruck; das echte Wurzelverzeichnis ermittelt erst das Anlegen).
@@ -1766,6 +1806,27 @@ mod layout_tests {
         assert_eq!(session_color(o.color, Some([9, 9, 9]), [0, 0, 0]), [1, 2, 3], "eigene Farbe vor der des Profils");
         assert_eq!(session_color(None, Some([9, 9, 9]), [0, 0, 0]), [9, 9, 9]);
         assert_eq!(session_color(None, None, [7, 7, 7]), [7, 7, 7]);
+    }
+
+    /// #422: Feld „Startbefehl“ nur für Terminals ohne Claude; der Wert erreicht die neue Sitzung, bei Claude nie.
+    #[test]
+    fn start_command_only_for_terminals_without_claude() {
+        let size = Vec2::new(1280.0, 720.0);
+        let ctx = egui::Context::default();
+        let mut d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        frame(&ctx, &mut d, size, 0.0, vec![]);
+        frame(&ctx, &mut d, size, 0.1, vec![]);
+        assert!(mark(&ctx, "startup", 0).is_some(), "Terminal: Feld sichtbar");
+        assert_eq!(new_dialog_opts(&d).startup, "", "Standard leer");
+        d.startup = "cd src\nnpm run dev".into();
+        assert_eq!(new_dialog_opts(&d).startup, "cd src\nnpm run dev");
+        let ctx = egui::Context::default();
+        let mut c = NewDialog::new("pwsh".into(), true, ClaudeOpts::default());
+        c.startup = "npm run dev".into();
+        frame(&ctx, &mut c, size, 0.0, vec![]);
+        frame(&ctx, &mut c, size, 0.1, vec![]);
+        assert!(mark(&ctx, "startup", 0).is_none(), "Claude-Sitzung: kein Feld");
+        assert_eq!(new_dialog_opts(&c).startup, "", "Claude-Sitzung: kein Startbefehl");
     }
 
     #[test]

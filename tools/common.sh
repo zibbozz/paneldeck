@@ -17,19 +17,32 @@ for c in python3 python; do
 done
 [ -n "$PY" ] || { echo "Python nicht gefunden (python3/python)"; exit 1; }
 
-# Build-Ziel: nativ unter Windows, sonst Cross-Build.
+# Build-Ziel: nativ unter Windows, sonst Cross-Build. H21: dort, wohin `cargo build` wirklich schreibt – mit gesetztem
+# CARGO_TARGET_DIR (z. B. E:\paneldeck-test\target-<name>) nicht ein veraltetes target/ im Repository.
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+if [ "$IS_WIN" = 1 ] && command -v cygpath >/dev/null 2>&1; then TARGET_DIR="$(cygpath -u "$TARGET_DIR")"; fi
 if [ "$IS_WIN" = 1 ]; then
   BUILD_ARGS=()
-  EXE_SRC="target/release/paneldeck.exe"
+  EXE_SRC="$TARGET_DIR/release/paneldeck.exe"
 else
   BUILD_ARGS=(--target x86_64-pc-windows-gnu)
-  EXE_SRC="target/x86_64-pc-windows-gnu/release/paneldeck.exe"
+  EXE_SRC="$TARGET_DIR/x86_64-pc-windows-gnu/release/paneldeck.exe"
 fi
 
 # Release-Builds sollen keine Pfade des Build-Rechners enthalten (Panik-Meldungen der Abhängigkeiten würden sonst
 # den Benutzernamen aus dem Cargo-Pfad in die .exe schreiben): Pfade per rustc auf neutrale Namen abbilden.
 _w() { if [ "$IS_WIN" = 1 ]; then cygpath -w "$1" 2>/dev/null || echo "$1"; else echo "$1"; fi; }
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$(_w "${CARGO_HOME:-$HOME/.cargo}")=/cargo --remap-path-prefix=$(_w "${RUSTUP_HOME:-$HOME/.rustup}")=/rustup --remap-path-prefix=$(_w "$PWD")=/paneldeck"
+# Mit CARGO_TARGET_DIR außerhalb des Projekts (z. B. E:\paneldeck-test\target-<name>) liegen OUT_DIR und die dort erzeugten
+# Quellen (z. B. die egl/wgl-Bindings von glutin) nicht unter $PWD: diesen Ordner ebenfalls abbilden, sonst stehen seine Pfade in
+# der .exe und die Pfadprüfung von release.sh schlägt an. Absolut machen (rustc vergleicht mit dem absoluten OUT_DIR von Cargo);
+# rustc nimmt bei mehreren passenden Präfixen das zuletzt genannte, ein target-Ordner im Projekt wird damit ebenfalls zu /target.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  if [ "$IS_WIN" = 1 ] && command -v cygpath >/dev/null 2>&1; then _td="$(cygpath -aw "$CARGO_TARGET_DIR")"
+  else _td="$(realpath -m "$CARGO_TARGET_DIR" 2>/dev/null || echo "$CARGO_TARGET_DIR")"; fi
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$_td=/target"
+  unset _td
+fi
 # RUSTFLAGS ersetzt die rustflags aus .cargo/config.toml: die statische C-Laufzeit (MSVC, keine VCRUNTIME140.dll) hier erneut.
 if [ "$IS_WIN" = 1 ]; then export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"; fi
 

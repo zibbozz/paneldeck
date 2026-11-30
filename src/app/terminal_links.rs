@@ -674,6 +674,7 @@ impl App {
                     }
                     let title_x = rect.min.x + 28.0 + kw + 10.0;
                     let title_g = p.layout_no_wrap(c.title.clone(), FontId::proportional(13.0), ui.visuals().text_color().gamma_multiply(dim));
+                    let _ = resp.clone().full_tip(afford::is_clipped(title_x + title_g.size().x, rx.max(title_x + 10.0)), &c.title, "");
                     p.with_clip_rect(Rect::from_min_max(Pos2::new(title_x, rect.min.y), Pos2::new(rx.max(title_x + 10.0), rect.max.y))).galley(
                         Pos2::new(title_x, rect.center().y - title_g.size().y / 2.0),
                         title_g,

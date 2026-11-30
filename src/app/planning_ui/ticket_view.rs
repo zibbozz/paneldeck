@@ -578,8 +578,9 @@ fn hierarchy(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, acts: &mut
                         job.wrap.break_anywhere = true;
                         job.wrap.overflow_character = Some('…');
                         let g = ui.painter().layout_job(job);
+                        let (cut, full) = (g.elided, g.text().to_string());
                         ui.painter().galley(Pos2::new(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g, ui.visuals().text_color());
-                        if resp.on_hover_text(lang.t("Eltern-Ticket öffnen", "Open the parent ticket")).clicked() {
+                        if crate::afford::FullTip::full_tip(resp, cut, &full, lang.t("Eltern-Ticket öffnen", "Open the parent ticket")).clicked() {
                             acts.push(Act::OpenId(p.id));
                         }
                         if ui.small_button(lang.t("Ändern", "Change")).clicked() {
@@ -668,13 +669,15 @@ fn links_section(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, acts: 
                 match &l.target {
                     LinkTarget::Ticket(r) => {
                         let resp = ui.add_sized([w, 24.0], egui::Button::new(RichText::new(&text)).frame(false).truncate());
-                        if resp.on_hover_text(lang.t("Ticket öffnen", "Open ticket")).clicked() {
+                        let cut = crate::afford::button_clipped(ui, &resp, RichText::new(&text), false);
+                        if crate::afford::FullTip::full_tip(resp, cut, &text, lang.t("Ticket öffnen", "Open ticket")).clicked() {
                             acts.push(Act::OpenId(r.id));
                         }
                     }
                     LinkTarget::Url(u) => {
                         let resp = ui.add_sized([w, 24.0], egui::Button::new(RichText::new(&text).underline()).frame(false).truncate());
-                        if resp.on_hover_text(lang.t("Im Browser öffnen", "Open in the browser")).clicked() {
+                        let cut = crate::afford::button_clipped(ui, &resp, RichText::new(&text).underline(), false);
+                        if crate::afford::FullTip::full_tip(resp, cut, &text, lang.t("Im Browser öffnen", "Open in the browser")).clicked() {
                             open_url(u);
                         }
                     }
@@ -687,7 +690,8 @@ fn links_section(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, acts: 
                         match running {
                             Some(session) => {
                                 let resp = ui.add_sized([w, 24.0], egui::Button::new(RichText::new(format!("⌨ {name}")).monospace().color(style::accent())).frame(false).truncate());
-                                if resp.on_hover_text(tip).clicked() {
+                                let cut = crate::afford::button_clipped(ui, &resp, RichText::new(format!("⌨ {name}")).monospace(), false);
+                                if crate::afford::FullTip::full_tip(resp, cut, &name, &tip).clicked() {
                                     acts.push(Act::OpenSession(session));
                                     // Der Sprung wird erst im nächsten Bild abgeholt: ohne neues Bild bliebe er bis zur nächsten Eingabe liegen.
                                     ui.ctx().request_repaint();

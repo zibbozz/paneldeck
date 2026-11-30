@@ -558,6 +558,28 @@ pub struct SessionMeta {
     /// unlesbare oder geschützte Einträge laden nicht.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::session_env::lenient_list")]
     pub env: Vec<crate::session_env::EnvVar>,
+    /// Eigener Startbefehl der Sitzung (seit 3.4.1, #422): eine oder mehrere Zeilen, die bei jedem Start der Shell
+    /// (Anlegen, Programmstart, Neu laden/Neustart) nach dem Startbefehl des Profils eingegeben werden – jede Zeile mit
+    /// Enter. Nur für Terminals ohne Claude; nur der Nutzer setzt ihn (Dialog „Neue Sitzung“, Einstellungen der
+    /// Sitzung, Duplizieren), nie ein Agent. Fehlt in der Datei, wenn leer; ein falscher Typ lädt als leer.
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "lenient_startup")]
+    pub startup: String,
+}
+
+/// Höchstlänge des Startbefehls einer Sitzung (Zeichen).
+pub const MAX_SESSION_STARTUP: usize = 4000;
+
+/// Startbefehl einer Sitzung bereinigen (#422): Zeilenenden vereinheitlicht (`\n`), Steuerzeichen außer Tab entfernt,
+/// Leerzeichen am Zeilenende und leere Zeilen weg, höchstens [`MAX_SESSION_STARTUP`] Zeichen.
+pub fn clean_session_startup(s: &str) -> String {
+    let s: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).take(MAX_SESSION_STARTUP).collect();
+    s.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// `startup` nachsichtig lesen: nur ein Text zählt (bereinigt), alles andere lädt als leer.
+fn lenient_startup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str().map(clean_session_startup).unwrap_or_default())
 }
 
 /// „Fortsetzen nach Neustart“ einer Claude-Sitzung (#302).
@@ -720,6 +742,7 @@ impl Default for SessionMeta {
             claude_opts: Default::default(),
             agent_chain: Vec::new(),
             env: Vec::new(),
+            startup: String::new(),
         }
     }
 }
@@ -1912,6 +1935,31 @@ mod kind_tests {
         assert_eq!((m.id, m.resume_mode()), (3, ResumeMode::Off));
         let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_resume_mode":7}"#).unwrap();
         assert_eq!(m.resume_mode(), ResumeMode::Continue);
+    }
+
+    /// #422: eigener Startbefehl der Sitzung – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen
+    /// laden als leer, der Wert übersteht die Rundreise bereinigt.
+    #[test]
+    fn session_startup_is_optional_and_round_trips() {
+        let old: SessionMeta = serde_json::from_str(r#"{"id":1,"name":"a","shell_id":"pwsh"}"#).unwrap();
+        assert_eq!((old.id, old.startup.as_str()), (1, ""));
+        let s = serde_json::to_string(&old).unwrap();
+        assert!(!s.contains("startup"), "leer wird nicht geschrieben: {s}");
+        let m = SessionMeta { id: 2, startup: "cd src\nnpm run dev".into(), ..SessionMeta::default() };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""startup":"cd src\nnpm run dev""#), "{s}");
+        let back: SessionMeta = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.startup, "cd src\nnpm run dev");
+        for bad in [r#"{"id":3,"startup":7}"#, r#"{"id":3,"startup":["x"]}"#, r#"{"id":3,"startup":null}"#] {
+            let m: SessionMeta = serde_json::from_str(bad).unwrap();
+            assert_eq!((m.id, m.startup.as_str()), (3, ""), "{bad}");
+        }
+        // Von Hand geschrieben: CRLF, Steuerzeichen, Leerzeilen werden bereinigt.
+        let m: SessionMeta = serde_json::from_str(r#"{"id":4,"startup":"echo a  \r\n\r\n\u001b[31mecho b\u0003"}"#).unwrap();
+        assert_eq!(m.startup, "echo a\n[31mecho b");
+        assert_eq!(clean_session_startup(&"x".repeat(MAX_SESSION_STARTUP + 10)).chars().count(), MAX_SESSION_STARTUP);
+        assert_eq!(clean_session_startup("  \n\t\n"), "");
+        assert_eq!(clean_session_startup("\tgo run ."), "\tgo run .", "Einrückung bleibt");
     }
 
     #[test]

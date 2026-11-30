@@ -65,8 +65,8 @@ pub struct ClockView {
     pub utc_offset_min: i32,
     /// Abstand der Zone zur lokalen Zeit in Minuten (positiv = dort später).
     pub offset_to_local_min: i32,
-    /// Kürzel der Zone (z. B. `CET`, `EST`).
-    pub abbrev: String,
+    /// Gerade gültiges Kürzel der Zone (z. B. `CET`, `PDT`; Riad kuratiert `AST`), `None` ohne echtes Kürzel (#412).
+    pub abbrev: Option<String>,
 }
 
 pub fn view<L: TimeZone>(zone: Tz, now_ms: i64, local: &L) -> Option<ClockView> {
@@ -74,7 +74,7 @@ pub fn view<L: TimeZone>(zone: Tz, now_ms: i64, local: &L) -> Option<ClockView> 
     let there = utc.with_timezone(&zone);
     let off = there.offset().fix().local_minus_utc() / 60;
     let here = local.offset_from_utc_datetime(&utc.naive_utc()).fix().local_minus_utc() / 60;
-    Some(ClockView { local: there.naive_local(), utc_offset_min: off, offset_to_local_min: off - here, abbrev: there.format("%Z").to_string() })
+    Some(ClockView { local: there.naive_local(), utc_offset_min: off, offset_to_local_min: off - here, abbrev: super::tzabbr::abbreviation(zone, now_ms) })
 }
 
 /// Abstand als Text: „+1 h“, „−5:30 h“, „gleiche Zeit“.
@@ -125,6 +125,10 @@ mod tests {
         assert_eq!(fmt_offset(0, Lang::De), "gleiche Zeit");
         assert_eq!(fmt_utc(330), "UTC+05:30");
         assert_eq!(fmt_utc(-300), "UTC-05:00");
+        // Kürzel aus `OffsetName::abbreviation` (Sommerzeit schaltet von selbst), keine numerischen Pseudo-Kürzel (#412)
+        assert_eq!(view(ny, ms(2026, 1, 15, 12), &Berlin).unwrap().abbrev.as_deref(), Some("EST"));
+        assert_eq!(view(ny, ms(2026, 7, 15, 12), &Berlin).unwrap().abbrev.as_deref(), Some("EDT"));
+        assert_eq!(view(parse_zone("Asia/Colombo").unwrap(), ms(2026, 7, 15, 12), &Berlin).unwrap().abbrev, None);
     }
 
     #[test]

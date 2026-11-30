@@ -338,8 +338,26 @@ impl EditorUi {
         let mut out = SavedDoc::default();
         if !builtins.is_empty() {
             let target = path.clone().or_else(|| self.docs.get(&id).and_then(|d| d.path.clone()));
-            let Some(d) = self.docs.get_mut(&id) else { return Ok(out) };
-            let mut res = d.apply_save_builtins(builtins, target.as_deref(), prefs, lang, keep_lines);
+            // #397: *Formatieren* über den Sprachserver, wenn die Datei im Smart-Modus ist und er formatiert (JSON/XML
+            // bleiben eingebaut, außer die Sprache steht auf „Server“); die übrigen Aktionen laufen davor bzw. danach.
+            let server = builtins.contains(&crate::save_actions::Builtin::Format) && self.format_engine(id, prefs, false) == crate::lsp::formatting::Engine::Server;
+            let mut res = Vec::new();
+            if server {
+                use crate::save_actions::Builtin;
+                let at = builtins.iter().position(|b| *b == Builtin::Format).unwrap_or(0);
+                let post: Vec<Builtin> = builtins[at + 1..].iter().filter(|b| **b != Builtin::Format).cloned().collect();
+                if let Some(d) = self.docs.get_mut(&id) {
+                    res.extend(d.apply_save_builtins(&builtins[..at], target.as_deref(), prefs, lang, keep_lines));
+                }
+                let f = self.save_server_format(id, prefs, lang);
+                res.push((Builtin::Format, f));
+                if let Some(d) = self.docs.get_mut(&id) {
+                    res.extend(d.apply_save_builtins(&post, target.as_deref(), prefs, lang, keep_lines));
+                }
+            } else {
+                let Some(d) = self.docs.get_mut(&id) else { return Ok(out) };
+                res = d.apply_save_builtins(builtins, target.as_deref(), prefs, lang, keep_lines);
+            }
             // In der Reihenfolge der Regeln melden.
             out.builtins = builtins.iter().filter_map(|b| res.iter().position(|(x, _)| x == b).map(|i| res.swap_remove(i))).collect();
         }
@@ -367,6 +385,46 @@ impl EditorUi {
                     x.restore_format_state(before.1);
                 }
                 Err(e)
+            }
+        }
+    }
+
+    /// *Formatieren* beim Speichern über den Sprachserver (#397): höchstens die eingestellte Frist warten (Standard
+    /// 1 s); ist der Server langsamer, bleibt der Text unformatiert und ein Hinweis erscheint. Wurde schon ohne Warten
+    /// gefragt (Review 3.5.0, [`EditorUi::save_format_start`]), gilt dessen Ergebnis – auch „inzwischen geändert“.
+    fn save_server_format(&mut self, id: u64, prefs: &super::EditorPrefs, lang: Lang) -> Result<Option<String>, String> {
+        use crate::lsp::edit::Refusal;
+        use crate::lsp::formatting::FormatError;
+        let result = match self.save_format_take(id) {
+            Some(r) => r,
+            None => self.server_format_edits(id, None, prefs.smart_format.save_wait),
+        };
+        match result {
+            Err(FormatError::Refused(Refusal::VersionMismatch { .. })) => {
+                let h = lang.t("Das Dokument wurde während des Formatierens geändert – unformatiert gespeichert.", "The document changed while formatting – saved unformatted.").to_string();
+                self.set_hint(h.clone());
+                Ok(Some(h))
+            }
+            Ok(edits) if edits.is_empty() => Ok(None),
+            Ok(edits) => {
+                let at = self.save_tab(id);
+                let EditorUi { panes, docs, .. } = self;
+                let sels = at.and_then(|(g, i)| panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(i))).and_then(|t| t.view.sels.as_mut());
+                let d = docs.get_mut(&id).ok_or_else(|| "gone".to_string())?;
+                d.apply_format(sels, edits, false, EditOrigin::User).map(|_| None)
+            }
+            Err(FormatError::Timeout) => {
+                let h = match lang {
+                    Lang::De => format!("Der Sprachserver hat nicht innerhalb von {} ms formatiert – unformatiert gespeichert.", prefs.smart_format.save_wait.as_millis()),
+                    Lang::En => format!("The language server did not format within {} ms – saved unformatted.", prefs.smart_format.save_wait.as_millis()),
+                };
+                self.set_hint(h.clone());
+                Ok(Some(h))
+            }
+            Err(e) => {
+                let h = format!("{} ({})", lang.t("Der Sprachserver hat nicht formatiert – unformatiert gespeichert", "The language server did not format – saved unformatted"), e.code());
+                self.set_hint(h.clone());
+                Err(h)
             }
         }
     }

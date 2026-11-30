@@ -1,0 +1,21 @@
+[package]
+name = "paneldeck-ls"
+version = "3.5.0"
+edition = "2024"
+license = "MIT"
+description = "Paneldeck's own language server (Batch, INI, Makefile, Inno Setup, VBA/VBScript, AutoIt, VB.NET, Pascal) and the formatter/linter adapter"
+publish = false
+
+[dependencies]
+# LSP-Rahmen und Nachrichten (rust-analyzer, MIT/Apache-2.0); Abhängigkeiten stecken schon im Baum.
+lsp-server = "0.7"
+crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Formatieren: minimale Änderungen über einen Zeilenvergleich (steckt über paneldeck ohnehin im Baum).
+similar = "2"
+regex = "1"
+
+[target.'cfg(windows)'.dependencies]
+# Werkzeuge des Adapters in einem eigenen Job Object (Abbruch beendet den ganzen Baum), ohne Konsolenfenster.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }

@@ -13,6 +13,7 @@
 //! (`editor_read` nennt die Auswahlen).
 //! Ab 3.3.0 (#367, Smart-Modus): `smart` (Grenzen, Schalter, eigene Server, abgewählte Server; siehe
 //! [`crate::lsp::SmartSettings`]); der Modus `smart` in `default_mode`/`language_modes`.
+//! Ab 3.5.0 (#397): `ai` (KI-Inline-Vervollständigung, standardmäßig aus; siehe [`super::ai::AiSettings`]).
 
 use crate::editor::syntax::{Mode, UserMap};
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,8 @@ pub struct EditorSettings {
     pub agent_selections: bool,
     /// Smart-Modus (#367): Grenzen, Schalter, Server je Sprache.
     pub smart: crate::lsp::SmartSettings,
+    /// KI-Inline-Vervollständigung (#397, 3.5.0; standardmäßig aus).
+    pub ai: super::ai::AiSettings,
 }
 
 impl Default for EditorSettings {
@@ -162,6 +165,7 @@ impl Default for EditorSettings {
             multi_cursor_middle: false,
             agent_selections: false,
             smart: crate::lsp::SmartSettings::default(),
+            ai: super::ai::AiSettings::default(),
         }
     }
 }
@@ -244,6 +248,7 @@ impl EditorSettings {
             multi_cursor_middle: flag("multi_cursor_middle"),
             agent_selections: flag("agent_selections"),
             smart: crate::lsp::SmartSettings::from_value(o.get("smart")),
+            ai: super::ai::AiSettings::from_value(o.get("ai")),
         }
     }
 
@@ -341,6 +346,7 @@ mod tests {
                 "agent_open",
                 "agent_save",
                 "agent_selections",
+                "ai",
                 "autosave",
                 "autosave_delay_ms",
                 "change_markers",

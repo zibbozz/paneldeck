@@ -112,4 +112,4 @@ pub fn short_line(info: Option<&gguf::GgufInfo>, file: &str, size: u64, mmproj: 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
