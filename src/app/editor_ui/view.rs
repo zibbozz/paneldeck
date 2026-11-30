@@ -279,6 +279,7 @@ impl super::super::App {
         }
         let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
         let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
+        let refs_kbd = text_tab && self.ed.refs_keyboard();
         let renaming = self.ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g);
         let jumping = self.ed.smart.outline.jump.is_some();
         let fix_menu = self.ed.smart.edit.fixes.as_ref().is_some_and(|f| f.group == g && f.menu);
@@ -334,6 +335,19 @@ impl super::super::App {
                 cmds.push(Cmd::QuickFixClose);
             } else if peek && take0(Modifiers::NONE, Key::Escape) {
                 cmds.push(Cmd::PeekClose);
+            } else if refs_kbd {
+                // Liste der Verwendungen (#429): Pfeile wählen, Eingabe öffnet, Esc schließt.
+                if take0(Modifiers::NONE, Key::ArrowDown) {
+                    self.ed.refs_move(true);
+                } else if take0(Modifiers::NONE, Key::ArrowUp) {
+                    self.ed.refs_move(false);
+                } else if take0(Modifiers::NONE, Key::Enter) {
+                    if let Some(s) = self.ed.refs_selected() {
+                        cmds.push(Cmd::ReferenceOpen(s));
+                    }
+                } else if take0(Modifiers::NONE, Key::Escape) {
+                    self.ed.refs_close();
+                }
             } else if self.ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g) && take0(Modifiers::NONE, Key::Escape) {
                 self.ed.smart.info.sig = None;
             }
@@ -792,7 +806,7 @@ impl super::super::App {
                 self.ed.want_focus = true;
             }
             Cmd::Goto(g, peek) => {
-                if let Some(h) = self.ed.smart_goto(g, crate::lsp::features::FeatureKind::Definition, peek, lang) {
+                if let Some(h) = self.ed.smart_goto(g, crate::lsp::features::FeatureKind::Definition, peek, prefs.smart_usages, lang) {
                     self.ed.set_hint(h);
                 }
             }
@@ -1626,6 +1640,8 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         undo_multi: ed.multi_undo_ready(),
     });
     let ghost = ed.ai_ghost_for(g, doc_id);
+    // Strg+Klick als Link (#428): Unterstreichung des Wortes, das im letzten Bild als Ziel galt.
+    let link = ed.smart.nav.link.active.as_ref().filter(|(d, _)| *d == doc_id).map(|(_, r)| r.clone());
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -1634,7 +1650,8 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let marks = d.marks.result.clone().filter(|_| cx.prefs.markers);
     let base_git = d.marks.base.as_ref().is_some_and(|b| b.is_git());
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
-    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())) };
+    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link };
+    let tcx_link_shown = tcx.link.is_some();
     let out = text::show(ui, body, d, view, &tcx);
     // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
     if let Some(at) = out.bulb_click {
@@ -1695,7 +1712,15 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     {
         super::smart_ui::completion_popup(ui, at, ed, cx.lang, cmds);
     }
-    // Strg+Klick (#397): Gehe zu Definition an der Stelle des Klicks (der Cursor steht schon dort).
+    // Strg gedrückt über einem Symbol mit Ziel (#428): Hand und Unterstreichung im nächsten Bild.
+    let ctrl_only = ui.input(|i| i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt);
+    if ed.link_pointer(doc_id, out.pointer_under, ctrl_only, cx.prefs.smart_usages) {
+        ui.ctx().request_repaint_after(Duration::from_millis(40));
+    } else if ed.smart.nav.link.active.as_ref().is_some_and(|(d, _)| *d == doc_id) != tcx_link_shown {
+        ui.ctx().request_repaint();
+    }
+    // Strg+Klick (#397): Gehe zu Definition an der Stelle des Klicks (der Cursor steht schon dort); auf der Deklaration
+    // zeigt es stattdessen die Verwendungen (#429).
     if out.ctrl_click {
         cmds.push(Cmd::Goto(g, false));
     }
@@ -1725,6 +1750,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     }
     if out.clicked {
         ed.panes.focused = g;
+        ed.refs_release_keyboard();
     }
     // Rahmen der fokussierten Gruppe (bei mehreren)
     if focused && ed.panes.groups.len() > 1 {

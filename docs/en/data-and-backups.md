@@ -306,6 +306,10 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Shortcut id `ed_ai_complete` (none by default): request an AI suggestion, Editor tab only.
 - `settings.json` → `time` → `clock_abbreviations` (default `true`): *Options → Time zone abbreviations in world clocks* in the [Time tab](time.md#world-clocks); only an explicit `false` switches the display off.
 
+## New fields in 3.5.1
+Optional; older versions ignore it, and a missing field means the default.
+- `settings.json` → `editor.smart` → `go_to_usages` (default `true`): Ctrl+click and F12 on the declaration of a symbol show its [usages](editor.md#smart-mode) instead of jumping to itself; only an explicit `false` turns it off (it then always goes to the definition).
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 

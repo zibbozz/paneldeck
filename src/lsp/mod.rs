@@ -58,6 +58,9 @@ pub struct SmartSettings {
     pub hover_delay_ms: u32,
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397), Standard an.
     pub signature_auto: bool,
+    /// Strg+Klick und F12 auf der Deklaration zeigen deren Verwendungen (#429), Standard an; aus = sie springen
+    /// wie bisher nur zur Definition.
+    pub go_to_usages: bool,
     /// Die Gliederung im linken Bereich folgt dem Cursor (hebt das Symbol hervor und rollt hin, #397), Standard an.
     pub outline_follow: bool,
     /// Ein Server ohne offenes Dokument endet nach so vielen Minuten, Standard 10 (Grenze aus dem Issue).
@@ -116,6 +119,7 @@ impl Default for SmartSettings {
             hover: true,
             hover_delay_ms: 300,
             signature_auto: true,
+            go_to_usages: true,
             outline_follow: true,
             idle_minutes: 10,
             typing_pause_ms: 500,
@@ -150,6 +154,7 @@ impl SmartSettings {
             hover: o.get("hover").and_then(Value::as_bool) != Some(false),
             hover_delay_ms: num("hover_delay_ms", d.hover_delay_ms, HOVER_DELAY_RANGE),
             signature_auto: o.get("signature_auto").and_then(Value::as_bool) != Some(false),
+            go_to_usages: o.get("go_to_usages").and_then(Value::as_bool) != Some(false),
             outline_follow: o.get("outline_follow").and_then(Value::as_bool) != Some(false),
             idle_minutes: num("idle_minutes", d.idle_minutes, IDLE_MINUTES_RANGE),
             typing_pause_ms: num("typing_pause_ms", d.typing_pause_ms, TYPING_PAUSE_RANGE),
@@ -196,6 +201,7 @@ impl SmartSettings {
             "hover": self.hover,
             "hover_delay_ms": self.hover_delay_ms,
             "signature_auto": self.signature_auto,
+            "go_to_usages": self.go_to_usages,
             "outline_follow": self.outline_follow,
             "idle_minutes": self.idle_minutes,
             "typing_pause_ms": self.typing_pause_ms,
@@ -518,6 +524,18 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_to_usages_is_optional_default_on_and_round_trips() {
+        assert!(SmartSettings::default().go_to_usages);
+        assert!(SmartSettings::from_value(None).go_to_usages, "fehlt = an (abwärtskompatibel)");
+        assert!(SmartSettings::from_value(Some(&json!({"hover": false}))).go_to_usages);
+        assert!(SmartSettings::from_value(Some(&json!({"go_to_usages": "x"}))).go_to_usages, "unlesbar = Standard");
+        let off = SmartSettings::from_value(Some(&json!({"go_to_usages": false})));
+        assert!(!off.go_to_usages);
+        assert_eq!(SmartSettings::from_value(Some(&off.to_value())), off);
+        assert_eq!(off.to_value()["go_to_usages"], json!(false));
+    }
 
     #[test]
     fn settings_are_lenient_clamped_and_round_trip() {

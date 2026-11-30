@@ -306,6 +306,10 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - Kürzel-Kennung `ed_ai_complete` (standardmäßig keins): KI-Vorschlag anfragen, nur im Editor-Reiter.
 - `settings.json` → `time` → `clock_abbreviations` (Standard `true`): *Optionen → Zeitzonen-Kürzel in Weltuhren* im [Reiter „Zeit“](time.md#weltuhren); nur ein ausdrückliches `false` schaltet die Anzeige ab.
 
+## Neue Felder in 3.5.1
+Optional; ältere Versionen ignorieren es, ein fehlendes Feld bedeutet den Standard.
+- `settings.json` → `editor.smart` → `go_to_usages` (Standard `true`): Strg+Klick und F12 auf der Deklaration eines Symbols zeigen dessen [Verwendungen](editor.md#smart-modus) statt auf sich selbst zu springen; nur ein ausdrückliches `false` schaltet es ab (dann geht es immer zur Definition).
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

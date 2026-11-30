@@ -391,6 +391,9 @@ impl App {
         srow(ui, cx, "smart_signature", |ui| {
             style::toggle(ui, &mut s.signature_auto);
         });
+        srow(ui, cx, "smart_go_to_usages", |ui| {
+            style::toggle(ui, &mut s.go_to_usages);
+        });
         // Quick-Fixes und Formatieren über den Server (#397)
         srow(ui, cx, "smart_outline_follow", |ui| {
             style::toggle(ui, &mut s.outline_follow);
@@ -834,6 +837,7 @@ impl App {
             smart_auto: e.smart.auto_complete,
             smart_hover: e.smart.hover.then(|| std::time::Duration::from_millis(e.smart.hover_delay_ms as u64)),
             smart_signature: e.smart.signature_auto,
+            smart_usages: e.smart.go_to_usages,
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
         }

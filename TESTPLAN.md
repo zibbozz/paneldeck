@@ -1563,3 +1563,22 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Zeit / Vorlagen:** Wecker/Timer/Stoppuhr mit langem Namen (und langer Unterzeile) → Tooltip mit vollem Text; Vorlage mit langem Namen in der Vorlagenliste → voller Name oben, darunter die Beschreibung der Vorlage wie bisher.
 - [ ] **Tastatur:** per Tab zu einem Element mit gekürztem Namen fokussieren → der Tooltip erscheint genau wie bei den anderen Tooltips im Programm (gleiche egui-Tooltip-Funktion, kein Sonderweg).
 - [ ] **Nichts Ungekürztes bekommt einen neuen Tooltip:** durch die Seitenleiste, Reiter und Listen mit kurzen Namen fahren → keine zusätzlichen Tooltips; Terminalinhalt selbst bleibt unberührt. Deutsch und Englisch (Tooltip-Texte der vorhandenen Tooltips unverändert).
+
+## 113 · Strg+Klick als Link und Verwendungen der Deklaration (#428, #429, 3.5.1)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner. Ein Projekt mit zwei Rust-Dateien (`a.rs` mit `fn helper()` und drei Aufrufen in `a.rs`/`b.rs`, dazu `fn once()` mit genau einem Aufruf, `fn unused()` ohne Aufruf), Editor im **Smart-Modus** (Statusleiste, Server läuft). Maus und Tastatur nur einzeln und angekündigt (keine parallelen Instanzen).
+
+- [ ] **Hand und Unterstreichung (#428):** Strg gedrückt halten, Maus über den Aufruf `helper()` → Zeiger wird zur **Hand**, `helper` ist **wie ein Link unterstrichen**; Maus über ein Schlüsselwort (`fn`), ein Satzzeichen, einen Kommentar oder leere Fläche → Textcursor, keine Unterstreichung.
+- [ ] **Ohne Strg keine Änderung:** Strg loslassen → Unterstreichung und Hand verschwinden sofort; ohne Strg ändert sich beim Überfahren nichts (Hover-Popup nach Ruhe wie bisher).
+- [ ] **Strg erst bei ruhender Maus:** Maus auf `helper` ruhen lassen, dann erst Strg drücken → Hand und Unterstreichung erscheinen (kurz nach der Ruhe), ohne die Maus zu bewegen.
+- [ ] **Nur mit Definition:** Wort ohne Definition (z. B. in einem Kommentar, ein unbekannter Name) → kein Link. Server beenden (Fenster *Language Server*) → kein Link, kein Fehlerdialog.
+- [ ] **Gedrosselt:** Maus bei gedrückter Strg schnell über viele Wörter ziehen → keine Verzögerung der Oberfläche; im Protokoll des Servers (Einstellungen → Editor → Smart-Modus → Nachrichten mitschneiden) höchstens eine Definition-Anfrage je Wort nach der Ruhe, kein Dauerfeuer; dasselbe Wort noch einmal überfahren → keine neue Anfrage, bis der Text geändert wurde.
+- [ ] **Strg+Klick auf Verwendung:** Strg+Klick auf `helper()` im Aufruf → springt zur Deklaration (wie bisher), Alt+← kommt zurück.
+- [ ] **Deklaration, mehrere Verwendungen (#429):** Strg+Klick auf `fn helper` (Name) → Verweisliste unten mit „Verwendungen von „helper““, Datei, Zeile, Vorschau; der erste Eintrag ist gewählt. **↓/↑** wählt (die Liste rollt mit), **Eingabe** springt hin, **Esc** schließt die Liste; ein Klick in den Text gibt die Pfeiltasten wieder an den Text zurück. Die Deklaration selbst steht nicht in der Liste.
+- [ ] **Deklaration, genau eine Verwendung:** Strg+Klick auf `fn once` → springt direkt zum Aufruf, keine Liste.
+- [ ] **Deklaration ohne Verwendung:** Strg+Klick auf `fn unused` → Hinweis „Keine Verwendungen gefunden für „unused““, kein Sprung, keine leere Liste.
+- [ ] **F12:** Cursor auf die Deklaration, F12 → wie Strg+Klick (Verwendungen); Cursor auf einer Verwendung, F12 → springt zur Deklaration. **Alt+F12** (Vorschau) und **Umschalt+F12** (alle Verweise inkl. Deklaration) unverändert.
+- [ ] **Hand auf der Deklaration:** bei gedrückter Strg ist auch der Name in `fn helper` ein Link (er hat Verwendungen); `fn unused` ohne Verwendung ist trotzdem ein Link (die Suche läuft erst beim Klick).
+- [ ] **Einstellung:** *Einstellungen → Editor → Smart-Modus → Strg+Klick auf Deklaration zeigt Verwendungen* ausschalten → Strg+Klick/F12 auf der Deklaration tun nichts Besonderes mehr (springen zur Definition = zu sich selbst), die Deklaration ist bei Strg **kein** Link, Verwendungen springen weiter zur Deklaration; wieder einschalten → wie oben. Zurücksetzen-Knopf der Zeile stellt „an“ wieder her; `settings.json` → `editor.smart.go_to_usages` (`false` nur bei Aus).
+- [ ] **Mehrere Cursor / Alt+Klick:** Alt+Klick setzt weiter einen weiteren Cursor (kein Strg beteiligt); Strg+Umschalt+Klick und Strg+Alt+Klick lösen weder Link noch Sprung aus.
+- [ ] **Sprachen:** Hinweise, Titel der Liste, Tastenhinweis und Einstellungstext auf Deutsch und Englisch.

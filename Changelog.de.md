@@ -7,6 +7,13 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Added
+
+- Editor, Smart-Modus: Bei gedrückter **Strg**-Taste sieht ein Symbol unter dem Mauszeiger, zu dem der Sprachserver eine Definition meldet, jetzt wie ein Link aus – der Zeiger wird zur **Hand** und das Symbol **unterstrichen**, wie in VS Code und den JetBrains-IDEs. Der Server wird erst nach kurzer Ruhe der Maus gefragt, höchstens eine Anfrage gleichzeitig, und die Antwort wird je Wort gemerkt, bis sich der Text ändert. Es erscheint auch, wenn Strg gedrückt wird, während die Maus ruht. Ohne Strg ändert sich nichts (#428)
+- Editor, Smart-Modus: **Strg+Klick** und **F12** auf der **Deklaration** eines Symbols zeigen jetzt dessen **Verwendungen**, wie „Go to Declaration or Usages“ in JetBrains-IDEs: genau eine Verwendung springt direkt hin, mehrere öffnen die Verweisliste unten (Datei, Zeile, Vorschau; **↑/↓** wählen, **Eingabe** öffnet, **Esc** schließt). Auf einer Verwendung springt Strg+Klick wie bisher zur Deklaration. Neue Einstellung *Strg+Klick auf Deklaration zeigt Verwendungen* (*Einstellungen → Editor → Smart-Modus*, `editor.smart.go_to_usages`, Standard an; aus = wie bisher immer zur Definition) (#429)
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +760,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

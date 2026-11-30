@@ -43,6 +43,7 @@ mod smart_edit_ui;
 mod smart_info;
 mod smart_md;
 mod smart_outline;
+mod smart_link;
 mod smart_nav;
 mod smart_ui;
 mod text;
@@ -95,6 +96,8 @@ pub(crate) struct EditorPrefs {
     pub smart_hover: Option<std::time::Duration>,
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
     pub smart_signature: bool,
+    /// Strg+Klick/F12 auf der Deklaration zeigt die Verwendungen (#429).
+    pub smart_usages: bool,
     /// Quick-Fixes (#397): Glühbirne am Rand nach dieser Ruhe des Cursors (`None` = aus; Strg+. geht immer).
     pub smart_bulb: Option<std::time::Duration>,
     /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
@@ -169,6 +172,7 @@ impl Default for EditorPrefs {
             smart_auto: true,
             smart_hover: Some(std::time::Duration::from_millis(300)),
             smart_signature: true,
+            smart_usages: true,
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
         }
