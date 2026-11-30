@@ -7,6 +7,12 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Fixed
+
+- Editor, Smart-Modus: Die **Vervollständigung in JavaScript/TypeScript** lässt keine Vorschläge wie `console` zu `con` mehr aus. Der Sprachserver tsgo schickt alle Globals (über 1000) ungefiltert und in zufälliger Reihenfolge, und Paneldeck behielt davon nur die ersten 500 – so fehlte ein Vorschlag etwa jedes zweite Mal. Paneldeck behält jetzt bis zu 2000 Vorschläge und bei längeren Listen die zum bisher getippten Wort passenden; eine so gekürzte Liste wird beim Weitertippen neu angefragt (#430).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +759,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

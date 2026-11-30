@@ -232,7 +232,7 @@ fn probe_one(s: &Sample, root_base: &Path, env: &servers::Env, own: &[(String, V
         let p = proto::Pos { line: pos.0, character: pos.1 };
         let mut got = None;
         for attempt in 0..3 {
-            if !c.complete(&uri, p, None, attempt + 1, 500) {
+            if !c.complete(&uri, p, None, attempt + 1, 500, "") {
                 break;
             }
             let t = Instant::now();

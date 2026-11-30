@@ -1563,3 +1563,12 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Zeit / Vorlagen:** Wecker/Timer/Stoppuhr mit langem Namen (und langer Unterzeile) → Tooltip mit vollem Text; Vorlage mit langem Namen in der Vorlagenliste → voller Name oben, darunter die Beschreibung der Vorlage wie bisher.
 - [ ] **Tastatur:** per Tab zu einem Element mit gekürztem Namen fokussieren → der Tooltip erscheint genau wie bei den anderen Tooltips im Programm (gleiche egui-Tooltip-Funktion, kein Sonderweg).
 - [ ] **Nichts Ungekürztes bekommt einen neuen Tooltip:** durch die Seitenleiste, Reiter und Listen mit kurzen Namen fahren → keine zusätzlichen Tooltips; Terminalinhalt selbst bleibt unberührt. Deutsch und Englisch (Tooltip-Texte der vorhandenen Tooltips unverändert).
+
+## 111 · Vervollständigung in JavaScript: Globals wie `console` (#430, 3.5.1)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigenem Datenordner und Sprachpaket daneben (tsgo). Ein vertrauter Testordner mit `app.js` (ohne `jsconfig.json`/`tsconfig.json`), Smart-Modus an. Automatisch: `lsp::proto::tests::long_completion_lists_keep_what_matches_the_typed_word`, `lsp::client::tests::initialize_open_diagnostics_completion_and_refused_edits`; ohne GUI: `python -X utf8 -I E:\paneldeck-test\tmp-430\harness.py` (tsgo liefert über 1000 Einträge in wechselnder Reihenfolge).
+
+- [ ] **`con` → `console`:** in einer leeren Zeile `con` tippen → das Popup zeigt `console` (dazu `confirm`, `const`, `continue` …). Zehnmal wiederholen (Zeile löschen, neu tippen; zwischendurch Datei schließen und neu öffnen) → `console` fehlt **nie**. Ebenso mit Strg+Leertaste nach `con`.
+- [ ] **Weitertippen und Löschen:** `cons` → Liste enger, `console` gewählt lässt sich mit Enter übernehmen; danach `.` → Mitglieder von `console` (`log`, `error` …). `conso` tippen, zweimal Rücktaste → `confirm`/`const` erscheinen wieder.
+- [ ] **Mit `jsconfig.json`:** im Ordner `jsconfig.json` mit `{}` anlegen, Datei neu öffnen → wie oben, `console` immer dabei; `document.` → Mitglieder von `document`.
+- [ ] **Andere Sprachen unverändert:** in einer `.rs`/`.py`-Datei vervollständigen wie bisher (Popup, Filter, Übernehmen); keine spürbare Verzögerung beim Tippen in großen `.ts`-Dateien.

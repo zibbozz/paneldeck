@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 pub(super) const AUTO_PAUSE: Duration = Duration::from_millis(100);
 /// Zeilen im Popup.
 pub(super) const POPUP_ROWS: usize = 12;
+/// So viele Vorschläge behält das Popup je Antwort (#430: tsgo liefert in JavaScript über 1000 Globals; bei mehr bleiben
+/// die zum getippten Wort passenden, und Paneldeck fragt beim Weitertippen neu).
+pub(crate) const COMPLETION_MAX: usize = 2000;
 /// So lange gilt die Suche nach dem Server einer Sprache (danach neu, z. B. nach einer Installation).
 const RESOLVE_TTL: Duration = Duration::from_secs(30);
 /// So lange gilt das geladene Sprachpaket (#368; danach neu gelesen, z. B. nach dem Auspacken).
@@ -842,11 +845,13 @@ impl EditorUi {
         let Some((key, uri, pos, head)) = self.smart_pos(doc, g) else { return };
         let at = (self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| d.revision()).unwrap_or(0), head);
         let start = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).map(|d| word_start(d, head)).unwrap_or(head);
+        // Schon getippter Wortanfang: bestimmt bei langen Listen, was bleibt (#430).
+        let typed = self.docs.get(&doc).and_then(|e| e.doc.as_ref()).filter(|_| start < head).map(|d| d.slice_string(start..head.min(d.len_chars()))).unwrap_or_default();
         self.smart.ticket += 1;
         let ticket = self.smart.ticket;
         let Some(c) = self.smart.servers.client(&key) else { return };
         c.cancel_completions();
-        if c.complete(&uri, pos, trigger, ticket, 500) {
+        if c.complete(&uri, pos, trigger, ticket, COMPLETION_MAX, &typed) {
             let items = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.start == start).map(|p| p.items.clone()).unwrap_or_default();
             let rect = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.group == g).and_then(|p| p.rect);
             self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false, at, rect });
@@ -1126,29 +1131,9 @@ fn to_shown(doc: &crate::editor::Document, items: &[proto::Diagnostic], enc: pro
 
 /// Vorschläge filtern und sortieren: Anfang (ohne Groß/Klein) vor Teilfolge, dann `sortText`.
 pub(crate) fn filter(items: &[proto::Completion], typed: &str) -> Vec<usize> {
-    let t = typed.to_lowercase();
-    let mut v: Vec<(u8, &str, usize)> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(i, it)| {
-            let f = it.filter.to_lowercase();
-            let rank = if t.is_empty() || f.starts_with(&t) {
-                0
-            } else if subsequence(&f, &t) {
-                1
-            } else {
-                return None;
-            };
-            Some((rank, it.sort.as_str(), i))
-        })
-        .collect();
+    let mut v: Vec<(u8, &str, usize)> = items.iter().enumerate().filter_map(|(i, it)| Some((proto::match_rank(&it.filter, typed)?, it.sort.as_str(), i))).collect();
     v.sort();
     v.into_iter().map(|(_, _, i)| i).collect()
-}
-
-fn subsequence(hay: &str, needle: &str) -> bool {
-    let mut it = hay.chars();
-    needle.chars().all(|c| it.any(|h| h == c))
 }
 
 /// Größtes Snippet, das aufgelöst wird (länger: als Text eingefügt), und größte Schachtelungstiefe.

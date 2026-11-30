@@ -143,7 +143,8 @@ pub enum Feature {
 enum Pending {
     Initialize,
     Shutdown,
-    Completion { ticket: u64, max: usize },
+    /// `typed` = beim Fragen schon getippter Wortanfang (#430: bestimmt, was beim Kürzen auf `max` bleibt).
+    Completion { ticket: u64, max: usize, typed: String },
     /// Diagnosen abholen (Pull): Adresse und Version beim Fragen.
     Diagnostic { uri: String, version: i64 },
     /// Anfrage aus #397: Dokument und Version beim Fragen; `asked` = alle offenen Dokumente beim Fragen (nur für
@@ -473,8 +474,9 @@ impl Client {
         }
     }
 
-    /// Vervollständigen an `pos` anfragen; die Antwort kommt als [`Reply::Completions`] mit diesem `ticket`.
-    pub fn complete(&mut self, uri: &str, pos: Pos, trigger: Option<char>, ticket: u64, max: usize) -> bool {
+    /// Vervollständigen an `pos` anfragen; die Antwort kommt als [`Reply::Completions`] mit diesem `ticket`, höchstens
+    /// `max` Einträge – bei mehr die zum schon getippten Wortanfang `typed` passenden ([`proto::parse_completions`]).
+    pub fn complete(&mut self, uri: &str, pos: Pos, trigger: Option<char>, ticket: u64, max: usize, typed: &str) -> bool {
         if self.state != State::Ready || !self.caps.completion || !self.docs.contains_key(uri) {
             return false;
         }
@@ -482,7 +484,7 @@ impl Client {
             Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string()}),
             None => json!({"triggerKind": 1}),
         };
-        self.request(Pending::Completion { ticket, max }, "textDocument/completion", json!({"textDocument": {"uri": uri}, "position": pos.json(), "context": context}));
+        self.request(Pending::Completion { ticket, max, typed: typed.to_string() }, "textDocument/completion", json!({"textDocument": {"uri": uri}, "position": pos.json(), "context": context}));
         self.last_used = Instant::now();
         true
     }
@@ -787,8 +789,8 @@ impl Client {
                         self.log.push(format!("initialize failed ({c}): {msg}"));
                         self.exited(format!("initialize failed: {msg}"));
                     }
-                    (Pending::Completion { ticket, max }, Ok(v)) => {
-                        let (items, incomplete) = proto::parse_completions(&v, max);
+                    (Pending::Completion { ticket, max, typed }, Ok(v)) => {
+                        let (items, incomplete) = proto::parse_completions(&v, max, &typed);
                         self.replies.push(Reply::Completions { ticket, items, incomplete });
                     }
                     (Pending::Completion { ticket, .. }, Err((_, msg))) => self.replies.push(Reply::Failed { ticket, message: msg }),
@@ -1059,10 +1061,17 @@ pub(crate) mod tests {
         assert!(c.caps.completion && c.caps.triggers == vec![".".to_string()]);
         wait(&mut c, |c| c.diagnostics.contains_key("file:///c:/proj/a.rs"));
         assert_eq!(c.diagnostics["file:///c:/proj/a.rs"].items[0].message, "bad");
-        assert!(c.complete("file:///c:/proj/a.rs", Pos { line: 0, character: 3 }, Some('.'), 7, 100));
+        assert!(c.complete("file:///c:/proj/a.rs", Pos { line: 0, character: 3 }, Some('.'), 7, 100, ""));
         wait(&mut c, |c| !c.replies.is_empty());
         match &c.take_replies()[0] {
-            Reply::Completions { ticket, items, .. } => assert_eq!((*ticket, items.len()), (7, 2)),
+            Reply::Completions { ticket, items, incomplete } => assert_eq!((*ticket, items.len(), *incomplete), (7, 2, false)),
+            r => panic!("{r:?}"),
+        }
+        // #430: gekürzt bleibt, was zum getippten Wort passt, und die Liste gilt als unvollständig.
+        assert!(c.complete("file:///c:/proj/a.rs", Pos { line: 0, character: 2 }, None, 8, 1, "la"));
+        wait(&mut c, |c| !c.replies.is_empty());
+        match &c.take_replies()[0] {
+            Reply::Completions { ticket, items, incomplete } => assert_eq!((*ticket, items[0].label.as_str(), items.len(), *incomplete), (8, "last", 1, true)),
             r => panic!("{r:?}"),
         }
         // Die Antwort auf applyEdit war ein Fehler
@@ -1340,7 +1349,7 @@ pub(crate) mod tests {
         c.open("file:///c:/t/a.rs", "rust", "abc");
         wait(&mut c, |c| c.diagnostics.contains_key("file:///c:/t/a.rs"));
         assert_eq!(c.diagnostics["file:///c:/t/a.rs"].items[0].message, "fake error");
-        assert!(c.complete("file:///c:/t/a.rs", Pos { line: 0, character: 1 }, None, 3, 50));
+        assert!(c.complete("file:///c:/t/a.rs", Pos { line: 0, character: 1 }, None, 3, 50, ""));
         wait(&mut c, |c| !c.replies.is_empty());
         assert!(matches!(&c.take_replies()[0], Reply::Completions { items, .. } if items[0].snippet));
         wait(&mut c, |c| c.log.lines().any(|l| l.contains("refused server request workspace/applyEdit")));

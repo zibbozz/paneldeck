@@ -421,14 +421,49 @@ impl Completion {
     }
 }
 
-/// Antwort auf `textDocument/completion`: Liste oder `CompletionList`; höchstens `max` Einträge.
-pub fn parse_completions(v: &Value, max: usize) -> (Vec<Completion>, bool) {
+/// Passt ein Vorschlag (sein `filterText`) zum getippten Wortanfang? Ohne Groß/Klein: 0 = Anfang, 1 = Teilfolge,
+/// `None` = gar nicht. Gemeinsam für das Kürzen der Antwort und den Filter des Popups.
+pub fn match_rank(filter: &str, typed: &str) -> Option<u8> {
+    if typed.is_empty() {
+        return Some(0);
+    }
+    let (f, t) = (filter.to_lowercase(), typed.to_lowercase());
+    if f.starts_with(&t) {
+        return Some(0);
+    }
+    let mut it = f.chars();
+    t.chars().all(|c| it.any(|h| h == c)).then_some(1)
+}
+
+/// So viele Einträge einer Antwort werden höchstens gelesen (Schutz vor riesigen Listen; die Nachricht selbst ist
+/// schon durch `max_message` begrenzt).
+pub const COMPLETION_SCAN: usize = 20_000;
+
+/// Antwort auf `textDocument/completion`: Liste oder `CompletionList`; höchstens `max` Einträge. `typed` = der Teil des
+/// Worts, der beim Fragen schon getippt war.
+///
+/// #430: Server wie tsgo liefern alle Globals (über 1000) ungefiltert und in zufälliger Reihenfolge. Sind es mehr als
+/// `max`, bleiben die zu `typed` passenden (Anfang vor Teilfolge, dann `sortText`) – nie einfach die ersten `max` der
+/// Antwort. Die Liste gilt dann als unvollständig: beim Weitertippen bzw. Löschen fragt Paneldeck neu.
+pub fn parse_completions(v: &Value, max: usize, typed: &str) -> (Vec<Completion>, bool) {
     let (items, incomplete) = match v {
         Value::Array(a) => (a.as_slice(), false),
         Value::Object(o) => (o.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]), o.get("isIncomplete").and_then(Value::as_bool).unwrap_or(false)),
         _ => (&[][..], false),
     };
-    (items.iter().take(max).filter_map(Completion::parse).collect(), incomplete)
+    let scanned = items.len() > COMPLETION_SCAN;
+    let all: Vec<Completion> = items.iter().take(COMPLETION_SCAN).filter_map(Completion::parse).collect();
+    if all.len() <= max {
+        return (all, incomplete || scanned);
+    }
+    let mut keyed: Vec<(u8, usize)> = all.iter().enumerate().map(|(i, c)| (match_rank(&c.filter, typed).unwrap_or(2), i)).collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| all[a.1].sort.cmp(&all[b.1].sort)).then(a.1.cmp(&b.1)));
+    let mut keep = vec![false; all.len()];
+    for (_, i) in keyed.into_iter().take(max) {
+        keep[i] = true;
+    }
+    // In der Reihenfolge des Servers lassen (das Popup sortiert selbst).
+    (all.into_iter().zip(keep).filter_map(|(c, k)| k.then_some(c)).collect(), true)
 }
 
 /// Was der Server kann (aus der Antwort auf `initialize`).
@@ -740,13 +775,42 @@ mod tests {
         assert_eq!(d[0].severity, Severity::Error, "Fehler zuerst");
         assert!(d[0].deprecated && d[0].code.as_deref() == Some("42"));
         assert_eq!(d.len(), 2);
-        let (items, inc) = parse_completions(&json!({"isIncomplete": true, "items": [{"label": "len", "kind": 2, "detail": "fn()", "insertTextFormat": 2, "insertText": "len()$0"}, {"label": "x", "textEdit": {"insert": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 2}}, "replace": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 5}}, "newText": "xy"}}]}), 100);
+        let (items, inc) = parse_completions(&json!({"isIncomplete": true, "items": [{"label": "len", "kind": 2, "detail": "fn()", "insertTextFormat": 2, "insertText": "len()$0"}, {"label": "x", "textEdit": {"insert": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 2}}, "replace": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 5}}, "newText": "xy"}}]}), 100, "");
         assert!(inc);
         assert_eq!((items[0].kind, items[0].snippet, items[0].insert.as_str()), (ItemKind::Method, true, "len()$0"));
         assert_eq!(items[1].text_edit.as_ref().map(|(s, t)| (s.end.character, t.as_str())), Some((2, "xy")), "Einfügen-Bereich");
         let caps = parse_caps(&json!({"capabilities": {"textDocumentSync": {"change": 2, "save": {"includeText": true}}, "completionProvider": {"triggerCharacters": [".", "::", ":"]}}}));
         assert_eq!((caps.sync_kind, caps.completion, caps.triggers.clone(), caps.save_text), (2, true, vec![".".to_string(), ":".to_string()], true));
         assert_eq!(parse_caps(&json!({"capabilities": {"textDocumentSync": 1}})).completion, false);
+    }
+
+    /// #430: tsgo schickt in einer .js-Datei über 1000 Globals ungefiltert und in zufälliger Reihenfolge. Das Kürzen auf
+    /// `max` darf `console` zu `con` nicht verlieren, und die gekürzte Liste gilt als unvollständig.
+    #[test]
+    fn long_completion_lists_keep_what_matches_the_typed_word() {
+        let mut items: Vec<Value> = (0..1040).map(|i| json!({"label": format!("HTMLThing{i:04}"), "kind": 7, "sortText": "15"})).collect();
+        items.insert(900, json!({"label": "console", "kind": 6, "sortText": "15"}));
+        items.insert(5, json!({"label": "ConvolverNode", "kind": 7, "sortText": "15"}));
+        items.insert(1000, json!({"label": "const", "kind": 14, "sortText": "15"}));
+        items.push(json!({"label": "aCoolName", "kind": 6, "sortText": "11"}));
+        let v = json!({"isIncomplete": false, "items": items});
+        let (got, inc) = parse_completions(&v, 500, "con");
+        assert_eq!(got.len(), 500);
+        assert!(inc, "gekürzt = unvollständig");
+        let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
+        for l in ["console", "ConvolverNode", "const", "aCoolName"] {
+            assert!(labels.contains(&l), "{l} fehlt");
+        }
+        assert!(labels.iter().position(|l| *l == "ConvolverNode") < labels.iter().position(|l| *l == "console"), "Reihenfolge des Servers bleibt");
+        // Ohne Kürzen: alles, Marke des Servers
+        let (got, inc) = parse_completions(&v, 2000, "con");
+        assert_eq!((got.len(), inc), (1044, false));
+        // Ohne getipptes Wort zählt `sortText`
+        let (got, _) = parse_completions(&v, 1, "");
+        assert_eq!(got[0].label, "aCoolName");
+        assert_eq!(match_rank("ConvolverNode", "CON"), Some(0));
+        assert_eq!(match_rank("aCoolName", "con"), Some(1));
+        assert_eq!(match_rank("len", "con"), None);
     }
 
     #[test]
