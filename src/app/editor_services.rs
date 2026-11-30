@@ -191,9 +191,12 @@ impl App {
     /// Werkzeug-Regeln des Chats), dann den Lauf im Hilfsthread. Liefert Lauf, Dokument und Befehl.
     pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<FormatStart, (String, String)> {
         let settings = self.settings.editor.clone();
-        // Dokumente in Ordnern gesperrter Projekte gibt es für den Agenten nicht (Review 3.2.0).
-        let docs: Vec<DocInfo> = self.editor_list().into_iter().map(doc_info).filter(|d| !doc_hidden(d, hidden)).collect();
-        let (d, op) = tools::plan_format(&docs, &settings, args)?;
+        // Dokumente in Ordnern gesperrter Projekte gibt es für den Agenten nicht (Review 3.2.0: `BridgeHost::docs`),
+        // Dateien im Datenordner ändert er nicht (Review 3.5.0: `BridgeHost::protected`).
+        let (d, op) = {
+            let host = BridgeHost { app: self, hidden: hidden.to_vec() };
+            tools::plan_format(&host, &settings, args)?
+        };
         // #397: `format` über den Sprachserver – dieselbe Wahl wie im Editor (Smart-Modus, Server formatiert; JSON/XML
         // bleiben eingebaut, außer die Sprache steht auf „Server“). Ohne Vorschau, die Antwort kommt später.
         if op == crate::editor::format::Op::Format {

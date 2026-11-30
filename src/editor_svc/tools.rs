@@ -467,9 +467,9 @@ pub fn read_only_call(tool: &str, args: &Value) -> bool {
     tool != "format_file" || args.get("op").and_then(Value::as_str).map(str::trim) == Some("validate")
 }
 
-/// `format_file` prüfen (rein): Dokument (`path` oder `doc`), Befehl, Schalter, Schreibschutz, Größe. Die Stufe prüft
-/// der Hub (`mcp::call_level`). Liefert Dokument und Befehl; formatiert wird danach im Hintergrund.
-pub fn plan_format(docs: &[DocInfo], s: &EditorSettings, args: &Value) -> Result<(DocInfo, crate::editor::format::Op), (String, String)> {
+/// `format_file` prüfen (rein): Dokument (`path` oder `doc`), Befehl, Schalter, Datenordner, Schreibschutz, Größe. Die
+/// Stufe prüft der Hub (`mcp::call_level`). Liefert Dokument und Befehl; formatiert wird danach im Hintergrund.
+pub fn plan_format(host: &dyn EditorHost, s: &EditorSettings, args: &Value) -> Result<(DocInfo, crate::editor::format::Op), (String, String)> {
     use crate::editor::format::Op;
     // Nur die bekannten Felder (z. B. kein `timeout_secs`: die Brücke wartete sonst kürzer als die Frist des Laufs).
     if let Some(o) = args.as_object()
@@ -489,8 +489,13 @@ pub fn plan_format(docs: &[DocInfo], s: &EditorSettings, args: &Value) -> Result
     if op != Op::Validate {
         require(s, AgentRight::Format)?;
     }
-    let d = resolve(docs, &target)?;
+    let d = resolve(&host.docs(), &target)?;
     if op != Op::Validate {
+        // Review 3.5.0: wie `edit`/`save`/`fix_all` – Dateien im Datenordner ändert kein Agent (gilt auch für den
+        // Server-Zweig von `format`, der erst nach dieser Prüfung startet).
+        if d.path.as_deref().is_some_and(|p| host.protected(p)) {
+            return Err(data_folder_refused());
+        }
         if d.read_only {
             return Err(er("forbidden", t("Das Dokument ist schreibgeschützt.", "The document is read-only.")));
         }
@@ -1777,7 +1782,6 @@ mod tests {
         let mut h = FakeHost::with_file(r"C:\w\a.json", "[1,2]");
         h.add(Some(PathBuf::from(r"C:\w\big.xml")), "<a/>");
         h.doc_mut(2).info.large = true;
-        let docs = h.docs();
         let off = EditorSettings::default();
         let on = EditorSettings { agent_format: true, ..Default::default() };
         let c = |r: Result<(DocInfo, Op), (String, String)>| match r {
@@ -1785,24 +1789,34 @@ mod tests {
             Err((c, _)) => c,
         };
         // Befehl
-        assert_eq!(c(plan_format(&docs, &on, &json!({"path": r"C:\w\a.json"}))), "bad_args");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"path": r"C:\w\a.json", "op": "pretty"}))), "bad_args");
+        assert_eq!(c(plan_format(&h, &on, &json!({"path": r"C:\w\a.json"}))), "bad_args");
+        assert_eq!(c(plan_format(&h, &on, &json!({"path": r"C:\w\a.json", "op": "pretty"}))), "bad_args");
         // Prüfen geht ohne Schalter, auch große Dokumente; per Pfad oder Kennung
-        let (d, op) = plan_format(&docs, &off, &json!({"path": r"C:\w\a.json", "op": "validate"})).unwrap();
+        let (d, op) = plan_format(&h, &off, &json!({"path": r"C:\w\a.json", "op": "validate"})).unwrap();
         assert_eq!((d.id, op), (1, Op::Validate));
-        assert_eq!(c(plan_format(&docs, &off, &json!({"doc": 2, "op": "validate"}))), "ok");
+        assert_eq!(c(plan_format(&h, &off, &json!({"doc": 2, "op": "validate"}))), "ok");
         // Ändern braucht den Schalter
-        let (code, msg) = plan_format(&docs, &off, &json!({"path": r"C:\w\a.json", "op": "format"})).unwrap_err();
+        let (code, msg) = plan_format(&h, &off, &json!({"path": r"C:\w\a.json", "op": "format"})).unwrap_err();
         assert_eq!(code, "forbidden");
         assert!(msg.contains("Settings → Agents → Editor") || msg.contains("Einstellungen → Agenten → Editor"), "{msg}");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"path": r"C:\w\a.json", "op": "sort_keys"}))), "ok");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"doc": 2, "op": "minify"}))), "too_large");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"path": r"C:\w\gone.json", "op": "validate"}))), "not_found");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"op": "validate"}))), "bad_args");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"doc": 1, "op": "minify", "remove_comments": "yes"}))), "bad_args");
-        assert_eq!(c(plan_format(&docs, &on, &json!({"doc": 1, "op": "validate", "timeout_secs": 1}))), "bad_args", "unbekanntes Feld");
+        assert_eq!(c(plan_format(&h, &on, &json!({"path": r"C:\w\a.json", "op": "sort_keys"}))), "ok");
+        assert_eq!(c(plan_format(&h, &on, &json!({"doc": 2, "op": "minify"}))), "too_large");
+        assert_eq!(c(plan_format(&h, &on, &json!({"path": r"C:\w\gone.json", "op": "validate"}))), "not_found");
+        assert_eq!(c(plan_format(&h, &on, &json!({"op": "validate"}))), "bad_args");
+        assert_eq!(c(plan_format(&h, &on, &json!({"doc": 1, "op": "minify", "remove_comments": "yes"}))), "bad_args");
+        assert_eq!(c(plan_format(&h, &on, &json!({"doc": 1, "op": "validate", "timeout_secs": 1}))), "bad_args", "unbekanntes Feld");
         h.doc_mut(1).info.read_only = true;
-        assert_eq!(c(plan_format(&h.docs(), &on, &json!({"doc": 1, "op": "format"}))), "forbidden");
+        assert_eq!(c(plan_format(&h, &on, &json!({"doc": 1, "op": "format"}))), "forbidden");
+        // Review 3.5.0: Dateien im Datenordner ändert kein Agent (auch nicht per format_file) – prüfen (validate) geht.
+        let data = PathBuf::from(if cfg!(windows) { r"C:\pd\paneldeck-data" } else { "/pd/paneldeck-data" });
+        let mut p = FakeHost { next: 1, protected: Some(data.clone()), ..Default::default() };
+        p.add(Some(data.join("settings.json")), "{\"a\":1}");
+        for op in ["format", "minify", "sort_keys"] {
+            let (code, msg) = plan_format(&p, &on, &json!({"doc": 1, "op": op})).unwrap_err();
+            assert!(code == "forbidden" && (msg.contains("data folder") || msg.contains("Datenordner")), "{op}: {msg}");
+        }
+        assert_eq!(c(plan_format(&p, &on, &json!({"doc": 1, "op": "validate"}))), "ok");
+        assert_eq!(c(plan_format(&p, &on, &json!({"path": data.join("settings.json").to_string_lossy(), "op": "minify"}))), "forbidden");
         // Nur `validate` liest bloß.
         assert!(read_only_call("format_file", &json!({"op": "validate"})) && !read_only_call("format_file", &json!({"op": "format"})));
         assert!(!read_only_call("format_file", &json!({})) && read_only_call("editor_read", &json!({})));
