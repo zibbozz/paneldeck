@@ -10,6 +10,12 @@
 //! Reihenfolge der Server (`servers::resolve_full`): eigener Pfad je Sprache > Projekt (Haken für #397) > Sprachpaket
 //! (eigener Pfad je Werkzeug geht vor dem Ordner im Paket) > PATH. Paneldeck lädt nie etwas herunter; das Paket kommt
 //! über den Voll-Installer, das ZIP mit Sprachpaket oder das Selbst-Update.
+//!
+//! `pack.json` (intern): `format` ([`PACK_FORMAT`], Kompatibilität mit dieser App – nur dafür gibt es eine Warnung), `version`
+//! (eigene Kennung des Pakets, z. B. `lp-1a2b…`, unabhängig von der Paneldeck-Version: ein unverändertes Paket bleibt über
+//! Programm-Updates gleich), `size_bytes`, `tools`. Der eigene Server `paneldeck-ls` gehört seit 3.5.0 zum Grundpaket und liegt
+//! neben `paneldeck.exe` ([`Pack::load_default`]); eine Kopie in `tools\paneldeck-ls\` (Vorabpakete von 3.5.0) gilt nur, wenn
+//! neben der .exe keine liegt.
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,6 +103,8 @@ pub struct Tool {
     pub runtime: Runtime,
     pub version_args: Vec<String>,
     pub sha256: Option<String>,
+    /// Liegt im Programmordner (Grundpaket, `paneldeck-ls`), nicht im Sprachpaket.
+    pub bundled: bool,
 }
 
 impl Tool {
@@ -110,11 +118,18 @@ impl Tool {
     }
 }
 
+/// Format von `pack.json`, das diese Version versteht (`tools/langpack.py` `PACK_FORMAT`).
+pub const PACK_FORMAT: u32 = 1;
+/// `paneldeck-ls` im Programmordner (Grundpaket, alle Release-Dateien unter Windows).
+pub const LS_EXE: &str = if cfg!(windows) { "paneldeck-ls.exe" } else { "paneldeck-ls" };
+/// Sprachen von `paneldeck-ls` (wie `servers::known`).
+pub const LS_LANGUAGES: [&str; 7] = ["batch", "ini", "makefile", "innosetup", "vb", "autoit", "pascal"];
+
 /// Inhalt von `pack.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Manifest {
     pub format: u32,
-    /// Paneldeck-Version, für die das Paket gebaut wurde.
+    /// Eigene Kennung des Pakets (ab 3.5.0 unabhängig von der Paneldeck-Version; Vorabpakete hatten hier die Programmversion).
     pub version: String,
     /// Größe ausgepackt (Bytes), vom Bau-Skript gemessen.
     pub size_bytes: Option<u64>,
@@ -187,6 +202,7 @@ pub fn parse_tool(dir: &Path, v: &Value) -> Result<Tool, String> {
         runtime,
         version_args: strings(&v["version_args"], 10),
         sha256,
+        bundled: false,
     })
 }
 
@@ -231,16 +247,54 @@ impl Pack {
         self.tools.iter().filter(move |t| t.kind == Kind::Server && t.for_language(lang))
     }
 
-    /// Paket für eine andere Paneldeck-Version gebaut (oder ohne `pack.json`)? Dann Warnung in den Einstellungen.
-    pub fn version_mismatch(&self, app: &str) -> Option<String> {
+    /// Paket in einem Format, das diese Version nicht kennt (oder ohne `pack.json`)? Dann Warnung in den Einstellungen;
+    /// `Some(0)` = kein bzw. unlesbares `pack.json`. Die Paketkennung (`version`) spielt dafür keine Rolle (W4).
+    pub fn format_mismatch(&self) -> Option<u32> {
         if !self.present {
             return None;
         }
         match &self.manifest {
-            None => Some(String::new()),
-            Some(m) if m.version != app => Some(m.version.clone()),
+            None => Some(0),
+            Some(m) if m.format != PACK_FORMAT => Some(m.format),
             _ => None,
         }
+    }
+
+    /// Paket neben der laufenden .exe samt `paneldeck-ls` aus dem Programmordner (Plattenzugriffe: nur im Hilfsthread).
+    pub fn load_default() -> Pack {
+        let dir = default_dir();
+        let mut p = Pack::load(&dir);
+        if let Some(exe_dir) = dir.parent() {
+            p.add_bundled_ls(exe_dir);
+        }
+        p
+    }
+
+    /// `paneldeck-ls` aus `exe_dir` (Grundpaket) einsetzen, falls die Datei dort liegt: ersetzt einen Eintrag aus dem Paket
+    /// (Vorabpakete von 3.5.0 brachten ihn mit); fehlt sie, bleibt der Eintrag aus dem Paket (Rückfall).
+    pub fn add_bundled_ls(&mut self, exe_dir: &Path) {
+        if !exe_dir.join(LS_EXE).is_file() {
+            return;
+        }
+        let name = super::servers::PANELDECK_LS;
+        self.tools.retain(|t| t.name != name);
+        let t = Tool {
+            dir: exe_dir.to_path_buf(),
+            name: name.to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            license: "MIT".into(),
+            source_url: "https://github.com/zibbozz/paneldeck".into(),
+            kind: Kind::Server,
+            languages: LS_LANGUAGES.iter().map(|s| s.to_string()).collect(),
+            command: PathBuf::from(LS_EXE),
+            args: vec!["${language}".into()],
+            runtime: Runtime::None,
+            version_args: vec!["--version".into()],
+            sha256: None,
+            bundled: true,
+        };
+        let pos = self.tools.partition_point(|x| x.name.as_str() < name);
+        self.tools.insert(pos, t);
     }
 
     /// Programm einer Laufzeit (`tools\node\node.exe`, `tools\php\php.exe`), falls im Paket.
@@ -449,8 +503,10 @@ mod tests {
         assert_eq!(p.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["node", "paneldeck-ls", "prettier"]);
         assert_eq!(p.problems.len(), 6, "{:?}", p.problems);
         assert_eq!(p.manifest.as_ref().unwrap().size_bytes, Some(123));
-        assert_eq!(p.version_mismatch("0.0.1"), None);
-        assert_eq!(p.version_mismatch("3.5.0").as_deref(), Some("0.0.1"));
+        // nur das Format zählt, nicht die Paketkennung (früher: Programmversion)
+        assert_eq!(p.format_mismatch(), None);
+        assert_eq!(p.manifest.as_ref().unwrap().version, "0.0.1");
+        assert!(!p.tool("paneldeck-ls").unwrap().bundled);
         let ls = p.tool("paneldeck-ls").unwrap();
         assert_eq!(p.servers_for("ini").count(), 1);
         let (prog, args) = p.command(ls, "ini", None, &BTreeMap::new()).unwrap();
@@ -484,6 +540,58 @@ mod tests {
         assert_eq!(s.tool_paths.len(), 1);
         assert_eq!(s.enabled.iter().collect::<Vec<_>>(), vec!["prettier"]);
         assert_eq!(PackSettings::from_value(Some(&s.to_value())), s);
+    }
+
+    #[test]
+    fn format_not_app_version_decides_the_warning() {
+        let d = tmp("fmt");
+        std::fs::create_dir_all(d.join("tools")).unwrap();
+        let load = |pj: &[u8]| {
+            std::fs::write(d.join("pack.json"), pj).unwrap();
+            Pack::load(&d)
+        };
+        assert_eq!(load(br#"{"format":1,"version":"lp-0123456789abcdef"}"#).format_mismatch(), None);
+        assert_eq!(load(br#"{"format":1,"version":"3.5.0"}"#).format_mismatch(), None, "Vorabpaket mit Programmversion: keine Warnung");
+        assert_eq!(load(br#"{"format":2,"version":"lp-x"}"#).format_mismatch(), Some(2));
+        assert_eq!(load(b"{kaputt").format_mismatch(), Some(0));
+        std::fs::remove_file(d.join("pack.json")).unwrap();
+        assert_eq!(Pack::load(&d).format_mismatch(), Some(0));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(Pack::load(&d).format_mismatch(), None, "kein Paket: keine Warnung");
+    }
+
+    #[test]
+    fn bundled_ls_beside_the_exe_wins_over_the_pack() {
+        let exe_dir = tmp("bundled");
+        let pack_dir = exe_dir.join(PACK_DIR);
+        write(&pack_dir, "paneldeck-ls", json!({"format": 1, "name": "paneldeck-ls", "version": "3.5.0", "kind": "server", "languages": ["batch"], "command": LS_EXE, "args": ["${language}"]}));
+        write(&pack_dir, "node", json!({"format": 1, "name": "node", "kind": "runtime", "command": "node.exe"}));
+        write(&pack_dir, "zz", json!({"format": 1, "name": "zz", "kind": "server", "languages": ["zz"], "command": "zz.exe"}));
+        // ohne Datei neben der .exe: Rückfall auf das Paket (3.5-Vorabpakete)
+        let mut p = Pack::load(&pack_dir);
+        p.add_bundled_ls(&exe_dir);
+        let ls = p.tool("paneldeck-ls").unwrap();
+        assert!(!ls.bundled);
+        assert_eq!(ls.main_file(), pack_dir.join("tools").join("paneldeck-ls").join(LS_EXE));
+        // mit Datei neben der .exe: die geht vor, genau ein Eintrag, Reihenfolge nach Namen bleibt
+        std::fs::write(exe_dir.join(LS_EXE), b"MZ").unwrap();
+        let mut p = Pack::load(&pack_dir);
+        p.add_bundled_ls(&exe_dir);
+        assert_eq!(p.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["node", "paneldeck-ls", "zz"]);
+        let ls = p.tool("paneldeck-ls").unwrap();
+        assert!(ls.bundled);
+        assert_eq!(ls.main_file(), exe_dir.join(LS_EXE));
+        assert_eq!(ls.languages, LS_LANGUAGES.map(String::from).to_vec());
+        assert_eq!(p.servers_for("pascal").count(), 1);
+        let (prog, args) = p.command(ls, "ini", None, &BTreeMap::new()).unwrap();
+        assert_eq!((prog, args), (exe_dir.join(LS_EXE), vec!["ini".to_string()]));
+        // ohne Sprachpaket: paneldeck-ls trotzdem da (Grundpaket), das Paket gilt weiter als nicht installiert
+        std::fs::remove_dir_all(&pack_dir).unwrap();
+        let mut p = Pack::load(&pack_dir);
+        p.add_bundled_ls(&exe_dir);
+        assert!(!p.present);
+        assert!(p.tool("paneldeck-ls").is_some_and(|t| t.bundled));
+        let _ = std::fs::remove_dir_all(&exe_dir);
     }
 
     #[test]

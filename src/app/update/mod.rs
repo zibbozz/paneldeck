@@ -823,41 +823,48 @@ fn install_llama(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: 
     }
 }
 
-/// Mitgelieferte Dateien neben `paneldeck.exe` (ConPTY) aus dem geprüften ZIP ersetzen – nur als Paar und gemeinsam
-/// (`install::swap_files`, alles oder nichts). Läuft vor dem Tausch der .exe und nur nach bestem Bemühen: fehlt eine Datei,
-/// ist sie unbrauchbar oder klappt der Tausch nicht, bleiben die bisherigen (bzw. Paneldeck nutzt die ConPTY von Windows).
-/// Eine neue ConPTY neben der alten .exe ist unbedenklich, falls danach der Tausch der .exe scheitert.
+/// Mitgelieferte Dateien neben `paneldeck.exe` aus dem geprüften ZIP ersetzen: die ConPTY nur als Paar und gemeinsam
+/// (`install::swap_files`, alles oder nichts), `paneldeck-ls` (seit 3.5.0 im ZIP) getrennt davon und nur, wenn das ZIP ihn
+/// enthält. Läuft vor dem Tausch der .exe und nur nach bestem Bemühen: fehlt eine Datei, ist sie unbrauchbar oder klappt der
+/// Tausch nicht, bleiben die bisherigen (bzw. Paneldeck nutzt die ConPTY von Windows). Eine neue ConPTY neben der alten .exe
+/// ist unbedenklich, falls danach der Tausch der .exe scheitert.
 fn swap_companions(exe: &Path, zip_data: &[u8], v: &Version) {
-    let mut found = Vec::new();
-    for name in install::COMPANIONS {
-        match zip::extract(zip_data, &release::zip_entry(v, name), release::MAX_ASSET as usize) {
-            Ok(bytes) => found.push((name.to_string(), bytes)),
-            _ => return,
-        }
-    }
+    let found = install::COMPANIONS
+        .iter()
+        .chain([&install::LS_COMPANION])
+        .filter_map(|name| zip::extract(zip_data, &release::zip_entry(v, name), release::MAX_ASSET as usize).ok().map(|b| (name.to_string(), b)))
+        .collect();
     swap_companion_files(exe, found);
 }
 
-/// Wie [`swap_companions`], mit schon gelesenen Dateien (Name, Inhalt): nur vollständig und nur echte Programmdateien.
+/// Wie [`swap_companions`], mit schon gelesenen Dateien (Name, Inhalt): `paneldeck-ls` für sich, die ConPTY nur vollständig;
+/// nur echte Programmdateien.
 fn swap_companion_files(exe: &Path, files: Vec<(String, Vec<u8>)>) {
     let Some(dir) = exe.parent() else { return };
-    if files.len() != install::COMPANIONS.len() || files.iter().any(|(_, b)| b.len() < 1024 || !b.starts_with(b"MZ")) {
+    let usable = |b: &[u8]| b.len() >= 1024 && b.starts_with(b"MZ");
+    let (ls, conpty): (Vec<_>, Vec<_>) = files.into_iter().partition(|(n, _)| n == install::LS_COMPANION);
+    if let Some((_, bytes)) = ls.into_iter().next()
+        && usable(&bytes)
+    {
+        let _ = install::swap_files(&[(dir.join(install::LS_COMPANION), bytes)]);
+    }
+    if conpty.len() != install::COMPANIONS.len() || conpty.iter().any(|(_, b)| !usable(b)) {
         return;
     }
-    let items: Vec<(PathBuf, Vec<u8>)> = files.into_iter().map(|(n, b)| (dir.join(n), b)).collect();
+    let items: Vec<(PathBuf, Vec<u8>)> = conpty.into_iter().map(|(n, b)| (dir.join(n), b)).collect();
     let _ = install::swap_files(&items);
 }
 
-/// `paneldeck.exe` und die mitgelieferten Dateien (ConPTY) aus einem großen ZIP (Full-ZIP) lesen, ohne das Archiv in den
-/// Speicher zu laden: nur diese Einträge werden nach `tmp` ausgepackt (alle anderen geprüft, aber übergangen), gelesen und `tmp`
-/// wieder gelöscht.
+/// `paneldeck.exe` und die mitgelieferten Dateien (ConPTY, `paneldeck-ls`) aus einem großen ZIP (Full-ZIP) lesen, ohne das
+/// Archiv in den Speicher zu laden: nur diese Einträge werden nach `tmp` ausgepackt (alle anderen geprüft, aber übergangen),
+/// gelesen und `tmp` wieder gelöscht.
 fn program_files_from(f: &std::fs::File, v: &Version, tmp: &Path) -> Result<(Vec<u8>, Vec<(String, Vec<u8>)>), String> {
     let src = zip::FileSource::new(f.try_clone().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(tmp);
-    let wanted = |rel: &str| rel == "paneldeck.exe" || install::COMPANIONS.contains(&rel);
+    let wanted = |rel: &str| rel == "paneldeck.exe" || rel == install::LS_COMPANION || install::COMPANIONS.contains(&rel);
     let res = zip::extract_tree_filtered(&src, &format!("paneldeck-{v}/"), tmp, release::MAX_ASSET, pack::MAX_ENTRIES, &|rel| !wanted(rel)).and_then(|_| {
         let exe = std::fs::read(tmp.join("paneldeck.exe")).map_err(|_| format!("zip: paneldeck-{v}/paneldeck.exe not found"))?;
-        let comps = install::COMPANIONS.iter().filter_map(|n| std::fs::read(tmp.join(n)).ok().map(|b| (n.to_string(), b))).collect();
+        let comps = install::COMPANIONS.iter().chain([&install::LS_COMPANION]).filter_map(|n| std::fs::read(tmp.join(n)).ok().map(|b| (n.to_string(), b))).collect();
         Ok((exe, comps))
     });
     let _ = std::fs::remove_dir_all(tmp);
@@ -1106,6 +1113,15 @@ mod tests {
         let half = zip::tests::make_zip(&[("paneldeck-9.1.0/OpenConsole.exe", &host2, false)]);
         swap_companions(&exe, &half, &v);
         assert_eq!(std::fs::read(d.join("OpenConsole.exe")).unwrap(), host);
+        // paneldeck-ls (seit 3.5.0 im ZIP) für sich: auch ohne vollständige ConPTY, nur als echte Programmdatei.
+        let ls_entry = format!("paneldeck-9.1.0/{}", install::LS_COMPANION);
+        let ls: Vec<u8> = b"MZ ls".iter().copied().chain(std::iter::repeat_n(4u8, 2000)).collect();
+        std::fs::write(d.join(install::LS_COMPANION), b"MZ old ls").unwrap();
+        swap_companions(&exe, &zip::tests::make_zip(&[(ls_entry.as_str(), &ls, true), ("paneldeck-9.1.0/OpenConsole.exe", &host2, false)]), &v);
+        assert_eq!(std::fs::read(d.join(install::LS_COMPANION)).unwrap(), ls);
+        assert_eq!(std::fs::read(d.join("OpenConsole.exe")).unwrap(), host, "ConPTY weiter nur als Paar");
+        swap_companions(&exe, &zip::tests::make_zip(&[(ls_entry.as_str(), b"nope", false)]), &v);
+        assert_eq!(std::fs::read(d.join(install::LS_COMPANION)).unwrap(), ls);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1459,9 +1475,9 @@ mod tests {
         std::fs::write(&exe, b"MZ old").unwrap();
         let fname = release::zip_full_name(&v);
         let p = |s: &str| format!("paneldeck-9.1.0/{s}");
-        let names = [p("paneldeck.exe"), p("langpack/tools/x/tool.json"), p("langpack/pack.json"), p("llamacpp/cpu/llama-server.exe"), p("llamacpp/cuda12/")];
+        let names = [p("paneldeck.exe"), p(install::LS_COMPANION), p("langpack/tools/x/tool.json"), p("langpack/pack.json"), p("llamacpp/cpu/llama-server.exe"), p("llamacpp/cuda12/")];
         let fexe = fake_exe();
-        let data: [&[u8]; 5] = [&fexe, b"{}", b"{}", b"S", b""];
+        let data: [&[u8]; 6] = [&fexe, &fexe, b"{}", b"{}", b"S", b""];
         let files: Vec<(&str, &[u8], bool)> = names.iter().zip(data).map(|(n, b)| (n.as_str(), b, true)).collect();
         let full = zip::tests::make_zip(&files);
         let furl = format!("{}v9.1.0/{fname}", release::DOWNLOAD_PREFIX);
@@ -1494,6 +1510,7 @@ mod tests {
         assert_eq!(llama_in_zip(&exe, &fname, &text, &path, Lang::En, false).unwrap(), PackDl::Skipped, "nicht angehakt: nie ungefragt");
         install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), fexe, "Programm aus dem Full-ZIP (in Stücken gelesen)");
+        assert_eq!(std::fs::read(d.join("app").join(install::LS_COMPANION)).unwrap(), fexe, "paneldeck-ls aus dem Full-ZIP");
         assert!(!path.with_extension("unpacked").exists());
         assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En), None);
         assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());

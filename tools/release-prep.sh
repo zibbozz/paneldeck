@@ -2,7 +2,7 @@
 # Verwendung: tools/release-prep.sh <version> "<englischer Titel>" [--notes <datei>] [--pick <commit>…] [--pr]
 #
 # Bereitet ein Release vor: legt von origin/release/<x.y> den Branch release-prep/<version> an und committet dort
-#   Cargo.toml/Cargo.lock-Version, beide Changelogs (Changelog.md + Changelog.de.md: `WIP` -> heutiges Datum, = späteres Tag-Datum)
+#   Cargo.toml/Cargo.lock-Version (auch crates/paneldeck-ls, gleiche Version wie das Programm), beide Changelogs (Changelog.md + Changelog.de.md: `WIP` -> heutiges Datum, = späteres Tag-Datum)
 #   und den Titel in tools/titles.txt.
 #   --notes <datei>   übernimmt den englischen Release-Text als docs/release-notes/<version>.en.md in denselben Commit
 #                     (der Text muss den englischen Changelog-Abschnitt der Version selbst enthalten; release_notes.py hängt
@@ -51,11 +51,14 @@ if [ ${#PICKS[@]} -gt 0 ]; then
   done
 fi
 sed -i "0,/^version = \".*\"/s//version = \"$V\"/" Cargo.toml
+# paneldeck-ls (Grundpaket neben paneldeck.exe) trägt dieselbe Version; release.sh prüft das (H13)
+sed -i "0,/^version = \".*\"/s//version = \"$V\"/" crates/paneldeck-ls/Cargo.toml
 "$PY" - "$V" <<'PYEOF'
 import re, sys
 v = sys.argv[1]
 t = open("Cargo.lock", encoding="utf-8", newline="").read()
 t2 = re.sub(r'(name = "paneldeck"\r?\nversion = )"[^"]*"', lambda m: m.group(1) + f'"{v}"', t, count=1)
+t2 = re.sub(r'(name = "paneldeck-ls"\r?\nversion = )"[^"]*"', lambda m: m.group(1) + f'"{v}"', t2, count=1)
 open("Cargo.lock", "w", encoding="utf-8", newline="").write(t2)
 PYEOF
 "$PY" tools/changelog.py release "$V"

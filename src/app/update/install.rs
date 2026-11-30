@@ -366,6 +366,9 @@ pub fn swap_exe(exe: &Path, new_bytes: &[u8]) -> Result<(), String> {
 /// Neben `paneldeck.exe` mitgelieferte Programmdateien (ConPTY, #183): das portable Update ersetzt sie gemeinsam mit
 /// (`swap_files`), alte Fassungen bleiben als `<name>.old` liegen, bis die neue Version gestartet ist.
 pub const COMPANIONS: [&str; 2] = [crate::platform::conpty::DLL, crate::platform::conpty::HOST_EXE];
+/// Eigener Sprachserver neben `paneldeck.exe` (Grundpaket seit 3.5.0): das portable Update ersetzt ihn getrennt von der ConPTY,
+/// wenn das ZIP ihn enthält; `<name>.old` räumt der neue Start weg wie bei den übrigen Dateien.
+pub const LS_COMPANION: &str = crate::lsp::langpack::LS_EXE;
 
 /// Kommandozeilen-Teil `/D=<ordner>` für NSIS: muss der letzte Parameter sein und darf nicht in Anführungszeichen stehen
 /// (auch nicht bei Leerzeichen). Zeichen, die NSIS bzw. die Kommandozeile verwirren, werden abgelehnt.
@@ -459,7 +462,7 @@ pub fn remove_old_exe(exe: &Path) {
     // OpenConsole.exe einer alten Sitzung), bleibt bis zum nächsten Start liegen.
     let Some(dir) = exe.parent() else { return };
     let exe_name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let names: Vec<String> = std::iter::once(exe_name).chain(COMPANIONS.iter().map(|s| s.to_string())).collect();
+    let names: Vec<String> = std::iter::once(exe_name).chain(COMPANIONS.iter().chain([&LS_COMPANION]).map(|s| s.to_string())).collect();
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for f in rd.flatten() {
         let file = f.file_name().to_string_lossy().into_owned();

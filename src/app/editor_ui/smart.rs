@@ -244,7 +244,7 @@ impl SmartUi {
 
     /// Sprachpaket (im Hintergrund geladen, gilt [`PACK_TTL`]); `None`, solange es lädt.
     pub fn pack_now(&mut self, now: Instant) -> Option<std::sync::Arc<lsp::langpack::Pack>> {
-        let p = job(&mut self.pack, &0, now, Some(PACK_TTL), || std::sync::Arc::new(lsp::langpack::Pack::load(&lsp::langpack::default_dir())))?;
+        let p = job(&mut self.pack, &0, now, Some(PACK_TTL), || std::sync::Arc::new(lsp::langpack::Pack::load_default()))?;
         self.pack_present = Some((p.dir.clone(), p.present));
         Some(p)
     }

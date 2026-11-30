@@ -102,7 +102,8 @@ pub const PANELDECK_LS: &str = "paneldeck-ls";
 pub const PANELDECK_LS_TOOLS: &str = "paneldeck-ls-tools";
 
 #[cfg_attr(test, allow(dead_code))]
-/// `paneldeck-ls tools` starten: aus dem Sprachpaket (eigener Pfad je Werkzeug zuerst), sonst aus dem PATH.
+/// `paneldeck-ls tools` starten: über den Eintrag des Pakets (eigener Pfad je Werkzeug zuerst; seit 3.5.0 setzt
+/// `Pack::load_default` dort `paneldeck-ls.exe` neben der .exe ein), sonst aus dem PATH.
 pub fn tools_server(pack: Option<(&super::langpack::Pack, &std::collections::BTreeMap<String, PathBuf>)>, env: &Env) -> Option<Launch> {
     if let Some((pack, tool_paths)) = pack
         && let Some(t) = pack.tool(PANELDECK_LS)

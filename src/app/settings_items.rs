@@ -589,7 +589,7 @@ fn build() -> Vec<Item> {
         ),
         it(EditorAi, "ai_hint_hosts", ("Bestätigte Server", "Confirmed servers"), ("Server außerhalb dieses Rechners, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist", "Servers outside this computer for which the hint “file content goes to …” was confirmed"), &["hinweis", "hint", "host", "netzwerk", "network", "lan", "datenschutz", "privacy"], f!(editor.ai.hint_hosts)),
         // ---- Editor › Sprachpaket (#368)
-        it(EditorPack, "pack_folder", ("Ordner und Version", "Folder and version"), ("Wo das Sprachpaket liegt; Warnung bei einer anderen Paneldeck-Version", "Where the language pack lives; warning for another Paneldeck version"), &["langpack", "sprachpaket", "ordner", "folder", "version"], Def::None),
+        it(EditorPack, "pack_folder", ("Ordner und Kennung", "Folder and ID"), ("Wo das Sprachpaket liegt, Kennung des Pakets; Warnung bei einem unbekannten Format", "Where the language pack lives, the pack ID; warning for an unknown format"), &["langpack", "sprachpaket", "ordner", "folder", "version", "kennung"], Def::None),
         it(EditorPack, "pack_style", ("Stilprüfungen der eigenen Server", "Style checks of the own servers"), ("paneldeck-ls: z. B. fehlendes @echo off, Pfade ohne Anführungszeichen (Standard aus)", "paneldeck-ls: e.g. missing @echo off, unquoted paths (off by default)"), &["style", "stil", "lint", "paneldeck-ls", "batch"], f!(editor.smart.langpack.style)),
         it(
             EditorPack,
