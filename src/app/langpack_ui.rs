@@ -260,6 +260,66 @@ struct Forms {
     search: String,
     /// Liste aus dem Werkzeug (`--list-rules`) je Werkzeug: `None` = läuft.
     listed: HashMap<String, Option<Result<Vec<(String, String)>, String>>>,
+    /// Inhalt von `tool-definitions.json` (Review 3.5.0: nicht mehr in jedem Bild von der Platte).
+    defs: Lazy<Vec<Value>>,
+    /// Eigene Konfiguration des Projekts je (Wurzel, Werkzeug): Pfad und die darin genannten Regeln.
+    project_cfg: HashMap<(std::path::PathBuf, String), Lazy<Option<(std::path::PathBuf, Vec<String>)>>>,
+}
+
+/// So lange gilt ein von der Platte gelesener Stand, bevor er im Hilfsthread neu gelesen wird.
+const DISK_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Ergebnis eines Plattenzugriffs für die Oberfläche (Review 3.5.0): gelesen wird im Hilfsthread, höchstens alle
+/// [`DISK_TTL`]; Schreibt die Oberfläche selbst ([`Lazy::set`]), verwirft sie das Ergebnis eines noch laufenden Lesens.
+struct Lazy<T> {
+    value: Option<T>,
+    at: Option<std::time::Instant>,
+    running: bool,
+    generation: u64,
+}
+
+impl<T> Default for Lazy<T> {
+    fn default() -> Self {
+        Lazy { value: None, at: None, running: false, generation: 0 }
+    }
+}
+
+impl<T> Lazy<T> {
+    /// Soll neu gelesen werden (noch nie oder älter als die Frist, und nicht schon unterwegs)?
+    fn due(&self, now: std::time::Instant) -> bool {
+        !self.running && self.at.is_none_or(|a| now.saturating_duration_since(a) >= DISK_TTL)
+    }
+
+    /// Lesen beginnt; liefert die Generation für [`Lazy::finish`].
+    fn begin(&mut self) -> u64 {
+        self.running = true;
+        self.generation
+    }
+
+    /// Ergebnis des Lesens; veraltet (die Oberfläche hat inzwischen selbst geschrieben) → verworfen.
+    fn finish(&mut self, generation: u64, v: T, now: std::time::Instant) {
+        if generation == self.generation {
+            self.value = Some(v);
+            self.at = Some(now);
+            self.running = false;
+        }
+    }
+
+    /// Die Oberfläche hat den Stand selbst geschrieben.
+    fn set(&mut self, v: T, now: std::time::Instant) {
+        self.generation += 1;
+        self.value = Some(v);
+        self.at = Some(now);
+        self.running = false;
+    }
+}
+
+/// Eigene Konfiguration des Projekts für das Werkzeug und die darin genannten Regeln (höchstens 500; Hilfsthread).
+fn read_project_cfg(root: &std::path::Path, tool: &str) -> Option<(std::path::PathBuf, Vec<String>)> {
+    let cfg = langtools::project_config(root, tool)?;
+    let text = std::fs::read_to_string(&cfg).unwrap_or_default();
+    let rules = langtools::read_project_rules(tool, &text).into_iter().take(500).map(|(r, _)| r).collect();
+    Some((cfg, rules))
 }
 
 #[derive(Clone, Default)]
@@ -335,7 +395,21 @@ fn own_tools_ui(ui: &mut Ui, dir: &std::path::Path, errs: &[String], lang: Lang)
         for e in errs {
             ui.label(RichText::new(e).small().color(style::ui().warning));
         }
-        let defs = read_defs(dir);
+        // Review 3.5.0: nicht in jedem Bild von der Platte – im Hilfsthread, höchstens alle DISK_TTL.
+        let defs = with_forms(|f| {
+            if f.defs.due(std::time::Instant::now()) {
+                let generation = f.defs.begin();
+                let (d, ctx) = (dir.to_path_buf(), ui.ctx().clone());
+                std::thread::spawn(move || {
+                    let v = read_defs(&d);
+                    with_forms(|f| f.defs.finish(generation, v, std::time::Instant::now()));
+                    ctx.request_repaint();
+                });
+            }
+            f.defs.value.clone()
+        });
+        let loaded = defs.is_some();
+        let defs = defs.unwrap_or_default();
         let mut remove = None;
         for (i, d) in defs.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -356,7 +430,16 @@ fn own_tools_ui(ui: &mut Ui, dir: &std::path::Path, errs: &[String], lang: Lang)
             let mut v = defs.clone();
             v.remove(i);
             let r = langtools::save_own(dir, &v);
-            with_forms(|f| f.error = r.err().map(|e| e.to_string()));
+            with_forms(|f| {
+                if r.is_ok() {
+                    f.defs.set(v, std::time::Instant::now());
+                }
+                f.error = r.err().map(|e| e.to_string());
+            });
+        }
+        if !loaded {
+            ui.spinner();
+            return;
         }
         if with_forms(|f| f.edit.is_none()) && ui.button(lang.t("+ Werkzeug", "+ Tool")).clicked() {
             with_forms(|f| f.edit = Some((None, OwnForm { output: "sarif".into(), enabled: true, ..OwnForm::default() })));
@@ -436,6 +519,7 @@ fn own_tools_ui(ui: &mut Ui, dir: &std::path::Path, errs: &[String], lang: Lang)
                 Ok(()) => {
                     f.edit = None;
                     f.error = None;
+                    f.defs.set(v, std::time::Instant::now());
                 }
                 Err(e) => f.error = Some(e),
             });
@@ -479,14 +563,31 @@ fn rule_browser_ui(ui: &mut Ui, dir: &std::path::Path, trusted: &[std::path::Pat
                 f.rules = Some(langtools::ProjectRules::load(dir, &root));
             }
             let tool = f.rules_tool.clone();
-            // eigene Konfiguration des Projekts: nur lesend
-            if let Some(cfg) = langtools::project_config(&root, &tool) {
-                ui.label(RichText::new(format!("{} {}", lang.t("Das Projekt hat eine eigene Konfiguration (nur lesend):", "The project has its own configuration (read-only):"), cfg.display())).color(style::ui().warning));
-                let text = std::fs::read_to_string(&cfg).unwrap_or_default();
-                for (r, _) in langtools::read_project_rules(&tool, &text).iter().take(500) {
-                    ui.label(RichText::new(r).monospace().small());
+            // eigene Konfiguration des Projekts: nur lesend. Review 3.5.0: gesucht und gelesen im Hilfsthread, höchstens
+            // alle DISK_TTL (das Projekt kann auf einem langsamen Laufwerk liegen).
+            let entry = f.project_cfg.entry((root.clone(), tool.clone())).or_default();
+            if entry.due(std::time::Instant::now()) {
+                let generation = entry.begin();
+                let (key, ctx) = ((root.clone(), tool.clone()), ui.ctx().clone());
+                std::thread::spawn(move || {
+                    let v = read_project_cfg(&key.0, &key.1);
+                    with_forms(|f| f.project_cfg.entry(key).or_default().finish(generation, v, std::time::Instant::now()));
+                    ctx.request_repaint();
+                });
+            }
+            match entry.value.clone() {
+                None => {
+                    ui.spinner();
+                    return;
                 }
-                return;
+                Some(Some((cfg, rules))) => {
+                    ui.label(RichText::new(format!("{} {}", lang.t("Das Projekt hat eine eigene Konfiguration (nur lesend):", "The project has its own configuration (read-only):"), cfg.display())).color(style::ui().warning));
+                    for r in &rules {
+                        ui.label(RichText::new(r).monospace().small());
+                    }
+                    return;
+                }
+                Some(None) => {}
             }
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut f.search).hint_text(lang.t("Regel suchen …", "Search rule …")).desired_width(200.0));
@@ -575,24 +676,122 @@ fn rule_browser_ui(ui: &mut Ui, dir: &std::path::Path, trusted: &[std::path::Pat
     });
 }
 
+/// Höchstens so viel Ausgabe liest „Regeln vom Werkzeug holen“ (ruff schreibt einige MB).
+const LIST_RULES_MAX: u64 = 32 * 1024 * 1024;
+
 /// Regel-Liste vom Werkzeug holen (Hilfsthread, ohne Fenster, Zeitgrenze 20 s, im Temp-Ordner – nie im Projekt).
 fn list_rules(program: &std::path::Path, args: &[String]) -> Result<String, String> {
     let mut cmd = std::process::Command::new(program);
-    cmd.args(args).current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    cmd.args(args).current_dir(std::env::temp_dir());
+    cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+    capture_stdout(cmd, std::time::Duration::from_secs(20), LIST_RULES_MAX)
+}
+
+/// Programm starten und stdout lesen, **während** es läuft (Review 3.5.0: sonst füllt eine große Ausgabe den
+/// Pipe-Puffer, das Programm blockiert und wird erst von der Zeitgrenze beendet). stdin/stderr sind zu, ohne Fenster;
+/// höchstens `max` Bytes, der Rest wird verworfen (das Programm blockiert trotzdem nicht).
+fn capture_stdout(mut cmd: std::process::Command, timeout: std::time::Duration, max: u64) -> Result<String, String> {
+    use std::io::Read;
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let start = std::time::Instant::now();
-    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
-        if start.elapsed() > std::time::Duration::from_secs(20) {
-            let _ = child.kill();
-            return Err("timeout".into());
+    let out = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = out {
+            let _ = (&mut r).take(max).read_to_end(&mut buf);
+            // Rest lesen und verwerfen, damit das Programm fertig wird.
+            let _ = std::io::copy(&mut r, &mut std::io::sink());
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        buf
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("timeout".into());
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => {
+                let _ = child.kill();
+                return Err(e.to_string());
+            }
+        }
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    let buf = reader.join().unwrap_or_default();
+    Ok(String::from_utf8_lossy(&buf).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review 3.5.0: Plattenzugriffe der Einstellungsseite höchstens alle DISK_TTL, nie doppelt, und ein eigenes
+    /// Schreiben gewinnt gegen ein noch laufendes (älteres) Lesen.
+    #[test]
+    fn lazy_disk_cache_rereads_only_after_ttl_and_drops_stale_reads() {
+        let t0 = std::time::Instant::now();
+        let mut l: Lazy<u32> = Lazy::default();
+        assert!(l.due(t0) && l.value.is_none());
+        let g = l.begin();
+        assert!(!l.due(t0) && !l.due(t0 + DISK_TTL * 10), "läuft schon");
+        l.finish(g, 1, t0);
+        assert_eq!(l.value, Some(1));
+        assert!(!l.due(t0 + DISK_TTL / 2) && l.due(t0 + DISK_TTL));
+        // altes Lesen läuft, die Oberfläche schreibt selbst → das Ergebnis des Lesens wird verworfen
+        let g = l.begin();
+        l.set(5, t0);
+        l.finish(g, 2, t0);
+        assert_eq!(l.value, Some(5));
+        assert!(!l.due(t0 + DISK_TTL / 2));
+        // ein neues Lesen danach zählt wieder
+        let g = l.begin();
+        l.finish(g, 6, t0 + DISK_TTL);
+        assert_eq!(l.value, Some(6));
+    }
+
+    #[test]
+    fn project_cfg_names_file_and_rules() {
+        let dir = std::env::temp_dir().join(format!("pd-projcfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_project_cfg(&dir, "ruff"), None);
+        std::fs::write(dir.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+        assert_eq!(read_project_cfg(&dir, "ruff"), None, "pyproject.toml ohne [tool.ruff] zählt nicht");
+        std::fs::write(dir.join("pyproject.toml"), "[tool.ruff.lint]\nselect = [\"E501\", \"F401\"]\n").unwrap();
+        let (p, rules) = read_project_cfg(&dir, "ruff").unwrap();
+        assert!(p.ends_with("pyproject.toml"));
+        assert!(rules.contains(&"E501".to_string()) && rules.contains(&"F401".to_string()), "{rules:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review 3.5.0: mehrere MB Ausgabe dürfen nicht bis zur Zeitgrenze hängen (früher wurde erst nach dem Ende gelesen).
+    #[cfg(windows)]
+    #[test]
+    fn capture_stdout_reads_large_output_without_deadlock() {
+        let dir = std::env::temp_dir().join(format!("pd-capture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.txt");
+        let line = "0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\r\n";
+        std::fs::write(&file, line.repeat(40_000)).unwrap(); // ~3 MB, weit über dem Pipe-Puffer
+        let sys = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+        let mut cmd = std::process::Command::new(sys.join("System32").join("cmd.exe"));
+        cmd.args(["/d", "/c", "type"]).arg(&file);
+        let start = std::time::Instant::now();
+        let out = capture_stdout(cmd, std::time::Duration::from_secs(15), LIST_RULES_MAX).unwrap();
+        assert_eq!(out.len(), line.len() * 40_000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+        // Grenze: nur `max` Bytes, das Programm endet trotzdem.
+        let mut cmd = std::process::Command::new(sys.join("System32").join("cmd.exe"));
+        cmd.args(["/d", "/c", "type"]).arg(&file);
+        let out = capture_stdout(cmd, std::time::Duration::from_secs(15), 1000).unwrap();
+        assert_eq!(out.len(), 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
