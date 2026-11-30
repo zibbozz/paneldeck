@@ -85,14 +85,15 @@ impl App {
                 return;
             }
             let ver = pack.manifest.as_ref().map(|m| m.version.clone()).unwrap_or_default();
-            ui.label(format!("{} {}", lang.t("Version des Pakets:", "Pack version:"), if ver.is_empty() { "?".into() } else { ver }));
+            ui.label(format!("{} {}", lang.t("Kennung des Pakets:", "Pack ID:"), if ver.is_empty() { "?".into() } else { ver }));
             if let Some(size) = pack.manifest.as_ref().and_then(|m| m.size_bytes) {
                 ui.label(format!("{} ≈ {} MB", lang.t("Größe", "Size"), size / (1024 * 1024)));
             }
-            if pack.version_mismatch(env!("CARGO_PKG_VERSION")).is_some() {
+            // Nur das Format von pack.json zählt (die Kennung des Pakets ist unabhängig von der Programmversion, W4).
+            if pack.format_mismatch().is_some() {
                 ui.label(RichText::new(lang.t(
-                    "Warnung: Das Paket gehört zu einer anderen Paneldeck-Version. Die Werkzeuge werden trotzdem geladen; ein passendes Paket kommt mit dem Voll-Installer bzw. dem Selbst-Update.",
-                    "Warning: the pack belongs to another Paneldeck version. The tools are still loaded; a matching pack comes with the full installer or the self-update.",
+                    "Warnung: Das Paket hat ein Format, das diese Paneldeck-Version nicht kennt (oder pack.json fehlt). Die Werkzeuge werden trotzdem geladen; ein passendes Paket kommt mit dem Voll-Installer bzw. dem Selbst-Update.",
+                    "Warning: the pack has a format this Paneldeck version does not know (or pack.json is missing). The tools are still loaded; a matching pack comes with the full installer or the self-update.",
                 )).color(style::ui().warning));
             }
             for (folder, why) in &pack.problems {
@@ -137,7 +138,12 @@ impl App {
                             ui.vertical(|ui| {
                                 let own = s.langpack.tool_paths.get(&t.name).cloned();
                                 let origin = if own.is_some() { crate::lsp::servers::Origin::OwnTool } else { crate::lsp::servers::Origin::Pack };
-                                ui.label(RichText::new(origin.label(lang)).small());
+                                if t.bundled && own.is_none() {
+                                    // paneldeck-ls liegt seit 3.5.0 neben paneldeck.exe (Grundpaket), nicht im Sprachpaket
+                                    ui.label(RichText::new(lang.t("Programmordner", "program folder")).small());
+                                } else {
+                                    ui.label(RichText::new(origin.label(lang)).small());
+                                }
                                 match integrity(t, &ctx) {
                                     Some(Integrity::Modified) => {
                                         ui.label(RichText::new(lang.t("geändert", "modified")).small().color(style::ui().warning)).on_hover_text(lang.t("Die Datei weicht vom Paket ab (anderer SHA-256). Das Werkzeug wird trotzdem geladen.", "The file differs from the pack (other SHA-256). The tool is still loaded."));

@@ -653,6 +653,7 @@ fn install_pack(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: L
 /// Eine neue ConPTY neben der alten .exe ist unbedenklich, falls danach der Tausch der .exe scheitert.
 fn swap_companions(exe: &Path, zip_data: &[u8], v: &Version) {
     let Some(dir) = exe.parent() else { return };
+    swap_ls(dir, zip_data, v);
     let mut items = Vec::new();
     for name in install::COMPANIONS {
         match zip::extract(zip_data, &release::zip_entry(v, name), release::MAX_ASSET as usize) {
@@ -661,6 +662,16 @@ fn swap_companions(exe: &Path, zip_data: &[u8], v: &Version) {
         }
     }
     let _ = install::swap_files(&items);
+}
+
+/// `paneldeck-ls` (seit 3.5.0 im ZIP neben `paneldeck.exe`) ersetzen – getrennt von der ConPTY und nur, wenn das ZIP ihn enthält.
+fn swap_ls(dir: &Path, zip_data: &[u8], v: &Version) {
+    if let Ok(bytes) = zip::extract(zip_data, &release::zip_entry(v, install::LS_COMPANION), release::MAX_ASSET as usize)
+        && bytes.len() >= 1024
+        && bytes.starts_with(b"MZ")
+    {
+        let _ = install::swap_files(&[(dir.join(install::LS_COMPANION), bytes)]);
+    }
 }
 
 fn zip_err(e: String, lang: Lang) -> String {
