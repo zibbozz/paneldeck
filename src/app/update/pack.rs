@@ -158,8 +158,6 @@ pub(super) fn ensure_space(dir: &Path, need: u64) -> Result<(), String> {
     }
 }
 
-/// Ausgepackt braucht ein Paket bzw. llama.cpp höchstens etwa so viel mal die Größe des ZIPs (Sprachpaket: 0,5 GB → 1,3 GB).
-pub(super) const UNPACK_FACTOR: u64 = 3;
 
 /// Nur ein Tausch zur Zeit (Sprachpaket, llama.cpp, Wiederherstellen beim Start).
 pub(super) fn swap_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -226,14 +224,30 @@ pub fn recover(exe: &Path) -> bool {
 pub fn install(exe: &Path, zip_file: &Path, want: &Want, v: &Version) -> Result<usize, String> {
     let _g = swap_lock();
     // Die Sperre hält, bis das Auspacken fertig ist (die Datei steckt in der Quelle).
-    let src = super::zip::FileSource::new(open_verified(zip_file, &want.zip).map_err(|e| format!("language pack: {e}"))?).map_err(|e| e.to_string())?;
+    let file = open_verified(zip_file, &want.zip).map_err(|e| format!("language pack: {e}"))?;
+    install_locked(exe, file, &want.content, v)
+}
+
+/// Wie [`install`], aus dem schon geprüften, gesperrten Handle des ZIPs (H23: das Full-ZIP beim Update nicht erneut hashen;
+/// `content` = erwarteter Inhalts-Hash).
+pub fn install_from(exe: &Path, file: std::fs::File, content: &[u8; 32], v: &Version) -> Result<usize, String> {
+    let _g = swap_lock();
+    install_locked(exe, file, content, v)
+}
+
+/// Auspacken und Tausch; der Aufrufer hält [`swap_lock`], `file` ist geprüft und gegen Schreiben gesperrt.
+fn install_locked(exe: &Path, file: std::fs::File, content: &[u8; 32], v: &Version) -> Result<usize, String> {
+    let src = super::zip::FileSource::new(file).map_err(|e| e.to_string())?;
     let dir = pack_dir(exe).ok_or("no program folder")?;
+    let prefix = format!("paneldeck-{v}/{}/", crate::lsp::langpack::PACK_DIR);
+    // Platz nach dem, was wirklich ausgepackt wird (W7), plus Reserve
+    let (_, size) = super::zip::tree_size(&src, &prefix, &|_| false).map_err(|e| format!("language pack: {e}"))?;
     if let Some(p) = exe.parent() {
-        ensure_space(p, super::zip::Source::len(&src).saturating_mul(UNPACK_FACTOR)).map_err(|e| format!("language pack: {e}"))?;
+        ensure_space(p, size.min(MAX_UNPACKED).saturating_add(64 << 20)).map_err(|e| format!("language pack: {e}"))?;
     }
     let (new, old) = (sibling(&dir, "new"), sibling(&dir, "old"));
     let _ = std::fs::remove_dir_all(&new);
-    let n = super::zip::extract_tree_from(&src, &format!("paneldeck-{v}/{}/", crate::lsp::langpack::PACK_DIR), &new, MAX_UNPACKED, MAX_ENTRIES).inspect_err(|_| {
+    let n = super::zip::extract_tree_from(&src, &prefix, &new, MAX_UNPACKED, MAX_ENTRIES).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&new);
     })?;
     drop(src);
@@ -241,11 +255,15 @@ pub fn install(exe: &Path, zip_file: &Path, want: &Want, v: &Version) -> Result<
         let _ = std::fs::remove_dir_all(&new);
         return Err("language pack: no tools folder in the archive".into());
     }
-    if content_hash(&new).ok().as_ref() != Some(&want.content) {
+    if content_hash(&new).ok().as_ref() != Some(content) {
         let _ = std::fs::remove_dir_all(&new);
         return Err("language pack: content checksum mismatch".into());
     }
-    std::fs::write(new.join(CONTENT_FILE), want.content.iter().map(|b| format!("{b:02x}")).collect::<String>()).map_err(|e| e.to_string())?;
+    // H22: scheitert der Marker (volle Platte), das ausgepackte Paket (≈ 1,3 GB) nicht liegen lassen
+    if let Err(e) = std::fs::write(new.join(CONTENT_FILE), super::sha256::hex(content)) {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(format!("language pack: {e}"));
+    }
     let _ = std::fs::remove_dir_all(&old);
     if dir.exists()
         && let Err(e) = rename_retry(&dir, &old)
@@ -381,6 +399,27 @@ pub(super) mod tests {
         let mut big = rel.clone();
         big.assets[0].size = MAX_PACK_ZIP + 1;
         assert!(pack_asset(&big).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// H22: Scheitert das Schreiben des Markers (hier: im Archiv steht an seiner Stelle ein Ordner; in echt meist eine volle
+    /// Platte), bleibt `langpack.new` nicht liegen und das alte Paket unverändert.
+    #[test]
+    fn failed_marker_leaves_no_unpacked_copy_behind() {
+        let d = std::env::temp_dir().join(format!("paneldeck-test-packmark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("app").join("langpack").join("tools").join("alt")).unwrap();
+        let exe = d.join("app").join("paneldeck.exe");
+        let v = Version::new(9, 1, 0);
+        let (a, b, c) = (format!("paneldeck-{v}/langpack/tools/x/tool.json"), format!("paneldeck-{v}/langpack/pack.json"), format!("paneldeck-{v}/langpack/{CONTENT_FILE}/"));
+        let zip = super::super::zip::tests::make_zip(&[(a.as_str(), b"{}", true), (b.as_str(), b"{}", true), (c.as_str(), b"", false)]);
+        let zf = d.join("pack.zip");
+        std::fs::write(&zf, &zip).unwrap();
+        let want = Want { zip: super::super::sha256::digest(&zip), content: content_hash_of(b"{}") };
+        let e = install(&exe, &zf, &want, &v).unwrap_err();
+        assert!(e.starts_with("language pack:"), "{e}");
+        assert!(!d.join("app").join("langpack.new").exists(), "ausgepacktes Paket aufgeräumt");
+        assert!(d.join("app").join("langpack").join("tools").join("alt").is_dir(), "altes Paket bleibt");
         let _ = std::fs::remove_dir_all(&d);
     }
 

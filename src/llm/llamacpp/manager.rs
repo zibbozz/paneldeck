@@ -20,7 +20,7 @@ use crate::state::Lang;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -416,8 +416,9 @@ struct Inner {
 pub struct Manager {
     inner: Mutex<Inner>,
     cv: Condvar,
-    /// Keine neuen Prozesse starten (die Komponente wird ersetzt, [`Manager::hold_starts`]).
-    hold: AtomicBool,
+    /// Keine neuen Prozesse starten, solange > 0 (die Komponente wird ersetzt, [`Manager::hold_starts`]; ein Zähler, weil sich
+    /// Sperren überlappen können – Update und Knopf „llama.cpp installieren“, G12).
+    hold: AtomicUsize,
     /// Arbeitsordner der Prozesse (Datenordner).
     work_dir: Mutex<Option<PathBuf>>,
     /// Programmsuche (Tests ersetzen sie).
@@ -448,7 +449,7 @@ impl Manager {
         Manager {
             inner: Mutex::new(Inner { next_no: 1, ..Default::default() }),
             cv: Condvar::new(),
-            hold: AtomicBool::new(false),
+            hold: AtomicUsize::new(0),
             work_dir: Mutex::new(None),
             resolver: Mutex::new(Arc::new(program::resolve_system)),
             free_mem: Mutex::new(Arc::new(system_free)),
@@ -566,7 +567,7 @@ impl Manager {
     /// Wartende starten, soweit die Grenze es erlaubt (entlädt dafür unbenutzte Modelle desselben Servers).
     fn pump(&'static self) {
         // Die Komponente wird gerade ersetzt (#404): Wartende bleiben in der Warteschlange, bis `hold_starts(false)`.
-        if self.hold.load(Ordering::SeqCst) {
+        if self.hold.load(Ordering::SeqCst) > 0 {
             return;
         }
         let mut g = self.lock();
@@ -724,11 +725,23 @@ impl Manager {
         self.cv.notify_all();
     }
 
-    /// Starts zurückhalten bzw. wieder erlauben, während die Komponente `llamacpp\` ersetzt wird (#404). Angefragte Modelle
-    /// warten solange in der Warteschlange und starten danach.
+    /// Starts zurückhalten (`true`, eine Sperre mehr) bzw. eine Sperre aufheben (`false`), während die Komponente `llamacpp\`
+    /// ersetzt wird (#404). Angefragte Modelle warten in der Warteschlange und starten erst, wenn die letzte Sperre endet (G12).
+    /// Aufrufe kommen paarweise (`llama::Hold`).
     pub fn hold_starts(&'static self, on: bool) {
-        self.hold.store(on, Ordering::SeqCst);
-        if !on {
+        let left = if on {
+            self.hold.fetch_add(1, Ordering::SeqCst) + 1
+        } else {
+            // nie unter 0 (ein überzähliges Aufheben gibt nur frei)
+            let mut cur = self.hold.load(Ordering::SeqCst);
+            loop {
+                match self.hold.compare_exchange(cur, cur.saturating_sub(1), Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break cur.saturating_sub(1),
+                    Err(now) => cur = now,
+                }
+            }
+        };
+        if left == 0 {
             self.pump();
             self.cv.notify_all();
         }
@@ -1453,6 +1466,32 @@ pub fn banner(st: &Status, lang: Lang, log: &[String]) -> Option<(String, bool)>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// G12: Zwei Sperren überlappen (Update-Setup und Knopf „llama.cpp installieren“): endet die erste, bleibt ein wartendes
+    /// Modell in der Warteschlange; erst nach der letzten startet es.
+    #[test]
+    fn overlapping_holds_keep_starts_back_until_the_last_ends() {
+        let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
+        let spec = LaunchSpec { key: Key::new("srv-hold", "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
+        m.hold_starts(true);
+        m.hold_starts(true);
+        let mut e = Entry::new(1, spec.clone());
+        e.phase = Phase::Queued;
+        m.lock().entries.push(e);
+        m.pump();
+        assert_eq!(m.phase(&spec.key), Some(Phase::Queued));
+        m.hold_starts(false);
+        assert_eq!(m.phase(&spec.key), Some(Phase::Queued), "eine Sperre besteht noch");
+        m.hold_starts(false);
+        assert_ne!(m.phase(&spec.key), Some(Phase::Queued), "letzte Sperre weg: Start versucht");
+        // überzähliges Aufheben bleibt bei 0 (keine Sperre „auf Vorrat“)
+        m.hold_starts(false);
+        assert_eq!(m.hold.load(Ordering::SeqCst), 0);
+        m.hold_starts(true);
+        assert_eq!(m.hold.load(Ordering::SeqCst), 1);
+        m.hold_starts(false);
+    }
 
     #[test]
     fn log_ring_ports_and_chunked_bodies() {

@@ -121,14 +121,24 @@ fn swap_children(dir: &Path, new: &Path, old: &Path) -> Result<(), String> {
 /// der Dateien.
 pub fn install(exe: &Path, zip_file: &Path, want: &Want, v: &Version) -> Result<usize, String> {
     let _g = pack::swap_lock();
-    let src = super::zip::FileSource::new(pack::open_verified(zip_file, &want.zip).map_err(|e| format!("llama.cpp: {e}"))?).map_err(|e| e.to_string())?;
+    let file = pack::open_verified(zip_file, &want.zip).map_err(|e| format!("llama.cpp: {e}"))?;
+    install_locked(exe, file, &want.content, v)
+}
+
+/// Wie [`install`], aus einem schon geprüften, gesperrten Handle des ZIPs (H23: das Full-ZIP wird nicht erneut gehasht). Der
+/// Aufrufer hält [`pack::swap_lock`].
+fn install_locked(exe: &Path, file: std::fs::File, content: &[u8; 32], v: &Version) -> Result<usize, String> {
+    let src = super::zip::FileSource::new(file).map_err(|e| e.to_string())?;
     let dir = bundle_dir(exe).ok_or("no program folder")?;
+    let prefix = format!("paneldeck-{v}/{}/", program::BUNDLE_DIR);
+    // W7: Platz nach dem, was wirklich ausgepackt wird (nicht nach der Größe des ganzen, evtl. großen Archivs)
+    let (_, size) = super::zip::tree_size(&src, &prefix, &is_cuda).map_err(|e| format!("llama.cpp: {e}"))?;
     if let Some(p) = exe.parent() {
-        pack::ensure_space(p, super::zip::Source::len(&src).saturating_mul(pack::UNPACK_FACTOR)).map_err(|e| format!("llama.cpp: {e}"))?;
+        pack::ensure_space(p, size.min(MAX_UNPACKED).saturating_add(64 << 20)).map_err(|e| format!("llama.cpp: {e}"))?;
     }
     let (new, old) = (pack::sibling(&dir, "new"), pack::sibling(&dir, "old"));
     let _ = std::fs::remove_dir_all(&new);
-    let n = super::zip::extract_tree_filtered(&src, &format!("paneldeck-{v}/{}/", program::BUNDLE_DIR), &new, MAX_UNPACKED, MAX_ENTRIES, &is_cuda).inspect_err(|_| {
+    let n = super::zip::extract_tree_filtered(&src, &prefix, &new, MAX_UNPACKED, MAX_ENTRIES, &is_cuda).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&new);
     })?;
     drop(src);
@@ -139,10 +149,10 @@ pub fn install(exe: &Path, zip_file: &Path, want: &Want, v: &Version) -> Result<
     if ![program::CPU_DIR, program::VULKAN_DIR].iter().any(|d| new.join(d).join(SERVER_EXE).is_file()) {
         return fail("llama.cpp: no llama-server in the archive".into());
     }
-    if content_hash(&new).ok().as_ref() != Some(&want.content) {
+    if content_hash(&new).ok().as_ref() != Some(content) {
         return fail("llama.cpp: content checksum mismatch".into());
     }
-    if let Err(e) = std::fs::write(new.join(CONTENT_FILE), super::sha256::hex(&want.content)) {
+    if let Err(e) = std::fs::write(new.join(CONTENT_FILE), super::sha256::hex(content)) {
         return fail(e.to_string());
     }
     if let Err(e) = swap_children(&dir, &new, &old) {
@@ -161,9 +171,42 @@ pub fn install_guarded(exe: &Path, zip_file: &Path, want: &Want, v: &Version) ->
     install(exe, zip_file, want, v)
 }
 
+/// Wie [`install_guarded`], aus dem schon geprüften, gesperrten Handle des ZIPs (H23: beim Update aus dem Full-ZIP nicht erneut
+/// hashen; `content` = erwarteter Inhalts-Hash).
+pub fn install_guarded_from(exe: &Path, file: std::fs::File, content: &[u8; 32], v: &Version) -> Result<usize, String> {
+    let _hold = Hold::stop_bundled();
+    let _g = pack::swap_lock();
+    install_locked(exe, file, content, v)
+}
+
+/// Läuft gerade eine Installation des Selbst-Updates (bzw. ein Setup, auf das Paneldeck nicht mehr wartet)? Solange ist der
+/// Knopf „llama.cpp installieren“ gesperrt (G12): das stille Setup ersetzt `llamacpp\cpu|vulkan` ohne die Sperre des Tauschs.
+static UPDATE_BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn update_busy() -> bool {
+    UPDATE_BUSY.load(Ordering::SeqCst) > 0
+}
+
+/// Markiert eine laufende Update-Installation, solange der Wert lebt (zählt, mehrere dürfen sich überlappen).
+pub struct UpdateBusy(());
+
+impl UpdateBusy {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> UpdateBusy {
+        UPDATE_BUSY.fetch_add(1, Ordering::SeqCst);
+        UpdateBusy(())
+    }
+}
+
+impl Drop for UpdateBusy {
+    fn drop(&mut self) {
+        UPDATE_BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Startsperre für verwaltete llama.cpp-Server, solange der Wert lebt; beim Anlegen werden laufende Server der Komponente
 /// beendet und ihr Ende abgewartet (höchstens 10 s). Für den Tausch hier und für das stille Setup, das `llamacpp\cpu|vulkan`
-/// ersetzt (W3). Nicht im UI-Thread anlegen.
+/// ersetzt (W3). Mehrere Sperren zählen (G12): Starts gehen erst wieder, wenn die letzte endet. Nicht im UI-Thread anlegen.
 pub struct Hold(&'static crate::llm::llamacpp::manager::Manager);
 
 impl Hold {
@@ -185,16 +228,21 @@ impl Drop for Hold {
 
 /// Nach einem Abbruch mitten im Tausch (beim Start, im Hintergrund): Einträge aus `llamacpp.old\`, die in `llamacpp\` fehlen,
 /// zurückholen (dann gilt der Inhalts-Hash nicht mehr: die Markerdatei geht, das nächste Update ersetzt die Komponente),
-/// `llamacpp.new\` und Reste löschen. Liefert, ob etwas zurückgeholt wurde.
+/// `llamacpp.new\` und Reste löschen. Ebenso die Zwischenstände des Installers (G14: `llamacpp\cpu.new|old`,
+/// `llamacpp\vulkan.new|old`, `llamacpp.json.new`, `LICENSES.txt.new`). Liefert, ob etwas zurückgeholt wurde.
 pub fn recover(exe: &Path) -> bool {
     let Some(dir) = bundle_dir(exe) else { return false };
     let _g = pack::swap_lock();
+    let mut restored = recover_setup(&dir);
     let (new, old) = (pack::sibling(&dir, "new"), pack::sibling(&dir, "old"));
     let _ = std::fs::remove_dir_all(&new);
     if !old.is_dir() {
-        return false;
+        if restored {
+            let _ = std::fs::remove_file(dir.join(CONTENT_FILE));
+        }
+        return restored;
     }
-    let (mut restored, mut kept) = (false, false);
+    let mut kept = false;
     for n in top_names(&old) {
         if std::fs::symlink_metadata(dir.join(&n)).is_ok() {
             continue;
@@ -211,6 +259,31 @@ pub fn recover(exe: &Path) -> bool {
     }
     if !kept {
         let _ = std::fs::remove_dir_all(&old);
+    }
+    restored
+}
+
+/// Reste eines abgebrochenen Installer-Tauschs (G14, `installer/paneldeck.nsi`, SecLlama) in `llamacpp\`: fehlt ein Build-Ordner,
+/// kommt `<ordner>.old` zurück; `<ordner>.new` (halb ausgepackt) und ein übriges `<ordner>.old` gehen. Nie ein CUDA-Ordner.
+fn recover_setup(dir: &Path) -> bool {
+    let mut restored = false;
+    for sub in [program::CPU_DIR, program::VULKAN_DIR] {
+        let (cur, new, old) = (dir.join(sub), dir.join(format!("{sub}.new")), dir.join(format!("{sub}.old")));
+        if std::fs::symlink_metadata(&cur).is_err() && old.join(SERVER_EXE).is_file() && std::fs::rename(&old, &cur).is_ok() {
+            restored = true;
+        }
+        let _ = std::fs::remove_dir_all(&new);
+        // die einzige Kopie nie löschen (Zurückbenennen gescheitert)
+        if cur.is_dir() {
+            let _ = std::fs::remove_dir_all(&old);
+        }
+    }
+    for f in [program::BUNDLE_INFO, "LICENSES.txt"] {
+        let (cur, new) = (dir.join(f), dir.join(format!("{f}.new")));
+        if new.is_file() && !cur.exists() {
+            restored |= std::fs::rename(&new, &cur).is_ok();
+        }
+        let _ = std::fs::remove_file(&new);
     }
     restored
 }
@@ -287,6 +360,11 @@ impl Job {
             if *s == JobState::Running {
                 return;
             }
+            // G12: nicht gleichzeitig mit der Installation eines Updates (das Setup ersetzt dieselben Ordner)
+            if update_busy() {
+                *s = JobState::Done(busy_text(lang).into(), false);
+                return;
+            }
             *s = JobState::Running;
         }
         self.cancel.store(false, Ordering::Relaxed);
@@ -326,6 +404,11 @@ pub fn install_ui(ui: &mut eframe::egui::Ui, lang: Lang, show_button: bool) {
     }
     let j = job();
     let st = j.state();
+    let busy = update_busy();
+    if busy && matches!(st, JobState::Idle | JobState::Done(_, false)) && show_button {
+        // der Zustand ändert sich ohne eigenes Ereignis: nachsehen, wann der Knopf wieder geht
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
     let tip = lang.t(
         "Lädt das portable ZIP dieser Paneldeck-Version (paneldeck-<Version>-windows-x64.zip, etwa 80 MB) aus ihrem GitHub-Release, prüft es gegen SHA256SUMS.txt und packt nur den Ordner llamacpp\\ (CPU- und Vulkan-Build von llama-server) neben Paneldeck aus. CUDA-Ordner (llamacpp\\cuda12, llamacpp\\cuda13) bleiben unberührt; laufende llama.cpp-Server der Komponente enden dafür kurz.",
         "Downloads the portable ZIP of this Paneldeck version (paneldeck-<version>-windows-x64.zip, about 80 MB) from its GitHub release, checks it against SHA256SUMS.txt and unpacks only the folder llamacpp\\ (CPU and Vulkan build of llama-server) next to Paneldeck. CUDA folders (llamacpp\\cuda12, llamacpp\\cuda13) are left alone; running llama.cpp servers of the component stop briefly for that.",
@@ -352,16 +435,20 @@ pub fn install_ui(ui: &mut eframe::egui::Ui, lang: Lang, show_button: bool) {
         }
         JobState::Done(text, ok) => {
             ui.label(RichText::new(text).small().color(if ok { Color32::from_rgb(0x50, 0xb0, 0x60) } else { Color32::LIGHT_RED }));
-            if !ok && show_button && ui.small_button(lang.t("Erneut versuchen", "Try again")).on_hover_text(tip).clicked() {
+            if !ok && show_button && ui.add_enabled(!busy, eframe::egui::Button::new(lang.t("Erneut versuchen", "Try again")).small()).on_hover_text(tip).on_disabled_hover_text(busy_text(lang)).clicked() {
                 j.start(lang, ui.ctx());
             }
         }
         JobState::Idle => {
-            if show_button && ui.button(lang.t("llama.cpp installieren (Download etwa 80 MB)", "Install llama.cpp (download about 80 MB)")).on_hover_text(tip).clicked() {
+            if show_button && ui.add_enabled(!busy, eframe::egui::Button::new(lang.t("llama.cpp installieren (Download etwa 80 MB)", "Install llama.cpp (download about 80 MB)"))).on_hover_text(tip).on_disabled_hover_text(busy_text(lang)).clicked() {
                 j.start(lang, ui.ctx());
             }
         }
     }
+}
+
+fn busy_text(lang: Lang) -> &'static str {
+    lang.t("Gerade wird ein Update installiert – llama.cpp lässt sich danach installieren.", "An update is being installed – llama.cpp can be installed afterwards.")
 }
 
 #[cfg(test)]
@@ -523,6 +610,75 @@ mod tests {
         assert_eq!(std::fs::read(l.join("cuda12").join("x.dll")).unwrap(), b"cuda");
         assert!(!old.exists() && !new.exists());
         assert!(!recover(&exe), "nichts mehr zu tun");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// W7: ein ZIP mit mehr als `MAX_ENTRIES` Einträgen außerhalb von `llamacpp/` (wie das Full-ZIP mit gut 30 000 Dateien des
+    /// Sprachpakets): llama.cpp wird trotzdem ausgepackt; die Grenze gilt nur für den Teil `llamacpp/`.
+    #[test]
+    fn install_from_a_zip_with_many_entries_outside_llamacpp() {
+        let d = tmp("many");
+        let app = d.join("app");
+        let exe = app.join("paneldeck.exe");
+        let v = Version::new(9, 1, 0);
+        let p = |s: &str| format!("paneldeck-{v}/{s}");
+        let mut names = vec![p("llamacpp/cpu/llama-server.exe"), p("llamacpp/cpu/ggml.dll"), p("llamacpp/vulkan/llama-server.exe"), p("llamacpp/llamacpp.json"), p("llamacpp/LICENSES.txt"), p("llamacpp/cuda12/")];
+        let data: Vec<&[u8]> = vec![b"S", b"dll", b"S", br#"{"build":"b1"}"#, b"lic", b""];
+        let n_fill = MAX_ENTRIES as usize + 500;
+        names.extend((0..n_fill).map(|i| p(&format!("langpack/tools/t{}/f{i}.txt", i % 50))));
+        let mut files: Vec<(&str, &[u8], bool)> = names.iter().zip(data.iter()).map(|(n, b)| (n.as_str(), *b, true)).collect();
+        files.extend(names[6..].iter().map(|n| (n.as_str(), &b"x"[..], false)));
+        let zip = super::super::zip::tests::make_zip(&files);
+        let zf = d.join("full.zip");
+        std::fs::write(&zf, &zip).unwrap();
+        let src = super::super::zip::FileSource::new(std::fs::File::open(&zf).unwrap()).unwrap();
+        let (entries, size) = super::super::zip::tree_size(&src, &p("llamacpp/"), &is_cuda).unwrap();
+        assert_eq!((entries, size), (6, 1 + 3 + 1 + 14 + 3), "nur llamacpp/ zählt (ohne CUDA-Ordner)");
+        drop(src);
+        let want = Want { zip: super::super::sha256::digest(&zip), content: expected_content(b"S") };
+        assert_eq!(install(&exe, &zf, &want, &v).unwrap(), 5);
+        assert!(installed(&exe));
+        assert!(!app.join("langpack").exists(), "nur llamacpp/ ausgepackt");
+        // zu viele Einträge unter llamacpp/ selbst: weiterhin abgelehnt
+        let many: Vec<String> = (0..=MAX_ENTRIES).map(|i| p(&format!("llamacpp/cpu/x{i}.dll"))).collect();
+        let mut files: Vec<(&str, &[u8], bool)> = vec![(names[0].as_str(), b"S", false)];
+        files.extend(many.iter().map(|n| (n.as_str(), &b"x"[..], false)));
+        let zip2 = super::super::zip::tests::make_zip(&files);
+        std::fs::write(&zf, &zip2).unwrap();
+        let e = install(&exe, &zf, &Want { zip: super::super::sha256::digest(&zip2), content: want.content }, &v).unwrap_err();
+        assert!(e.contains("too many entries"), "{e}");
+        assert_eq!(std::fs::read(app.join("llamacpp").join("cpu").join("ggml.dll")).unwrap(), b"dll", "alter Stand bleibt");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// G14: Reste eines abgebrochenen Installer-Tauschs in `llamacpp\` (cpu.new|old, vulkan.new|old, *.new-Dateien).
+    #[test]
+    fn recover_cleans_up_an_interrupted_setup_swap() {
+        let d = tmp("recsetup");
+        let app = d.join("app");
+        let exe = app.join("paneldeck.exe");
+        let l = app.join("llamacpp");
+        // Abbruch nach `cpu -> cpu.old`, vor `cpu.new -> cpu`; vulkan noch alt, vulkan.new halb; JSON gelöscht, .new da
+        for (rel, data) in [("cpu.old/llama-server.exe", &b"old"[..]), ("cpu.new/llama-server.exe", b"new"), ("vulkan/llama-server.exe", b"old"), ("vulkan.new/x.dll", b"half"), ("llamacpp.json.new", b"{}"), ("LICENSES.txt", b"lic"), ("LICENSES.txt.new", b"lic2"), ("cuda12/mine.dll", b"cuda"), (CONTENT_FILE, b"aa")] {
+            let f = l.join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, data).unwrap();
+        }
+        assert!(recover(&exe));
+        assert_eq!(std::fs::read(l.join("cpu").join("llama-server.exe")).unwrap(), b"old", "bisheriger cpu-Build zurück");
+        assert_eq!(std::fs::read(l.join("vulkan").join("llama-server.exe")).unwrap(), b"old");
+        assert_eq!(std::fs::read(l.join("llamacpp.json")).unwrap(), b"{}");
+        assert_eq!(std::fs::read(l.join("LICENSES.txt")).unwrap(), b"lic", "vorhandene Datei bleibt");
+        for gone in ["cpu.old", "cpu.new", "vulkan.new", "vulkan.old", "llamacpp.json.new", "LICENSES.txt.new", CONTENT_FILE] {
+            assert!(!l.join(gone).exists(), "{gone}");
+        }
+        assert_eq!(std::fs::read(l.join("cuda12").join("mine.dll")).unwrap(), b"cuda", "CUDA-Ordner unberührt");
+        // Tausch fertig, nur Aufräumen fehlte: nichts zurückgeholt, Reste weg
+        std::fs::create_dir_all(l.join("vulkan.old")).unwrap();
+        std::fs::write(l.join("vulkan.old").join("llama-server.exe"), b"older").unwrap();
+        assert!(!recover(&exe));
+        assert!(!l.join("vulkan.old").exists());
+        assert_eq!(std::fs::read(l.join("vulkan").join("llama-server.exe")).unwrap(), b"old");
         let _ = std::fs::remove_dir_all(&d);
     }
 

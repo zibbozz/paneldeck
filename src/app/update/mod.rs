@@ -275,13 +275,15 @@ impl Updater {
                     total.store(t, Ordering::Relaxed);
                 }
             };
-            let res = download(t.as_ref(), &asset, &sums, &version, &downloads_root(), lang, &cancel, &mut progress);
-            if let (Ok((path, _)), Some(pa)) = (&res, &pack) {
+            // G16: `SHA256SUMS.txt` nur einmal laden; Paket und Komponenten lesen denselben Text (ein zweiter Abruf, der
+            // scheitert, verwarf früher den fertigen Download – auch ohne Sprachpaket und llama.cpp).
+            let res = download_with_sums(t.as_ref(), &asset, &sums, &version, &downloads_root(), lang, &cancel, &mut progress);
+            if let (Ok((path, _, text)), Some(pa)) = (&res, &pack) {
                 stage.store(true, Ordering::Relaxed);
                 done.store(0, Ordering::Relaxed);
                 total.store(pa.size, Ordering::Relaxed);
                 let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-                let p = download_pack(t.as_ref(), &exe, pa, &sums, &version, &dir, lang, &cancel, &mut progress);
+                let p = download_pack_with(t.as_ref(), &exe, pa, text, &version, &dir, lang, &cancel, &mut progress);
                 if cancel.load(Ordering::Relaxed) {
                     // „Download abbrechen“ gilt für beides
                     let _ = std::fs::remove_dir_all(&dir);
@@ -293,14 +295,15 @@ impl Updater {
             }
             // Komponenten aus dem geladenen ZIP (portabel): angehakte müssen klappen, sonst gibt es kein halbes Update
             let mut res = res;
-            if let Ok((path, _)) = &res
+            if let Ok((path, _, text)) = &res
                 && (llama_check || choice.pack_from_zip)
             {
-                let extra = fetch_sums_text(t.as_ref(), &sums, lang, &cancel).and_then(|text| {
-                    let p = if choice.pack_from_zip { Some(pack_in_zip(&text, &asset.name, path, lang)?) } else { None };
-                    let l = llama_in_zip(&exe, &asset.name, &text, path, lang, choice.llama_from_zip)?;
-                    Ok((p, l))
-                });
+                // Fehler gibt es hier nur für angehakte Komponenten (dann kein halbes Update); sonst höchstens einen Hinweis.
+                let extra = (|| {
+                    let p = if choice.pack_from_zip { Some(pack_in_zip(text, &asset.name, path, lang)?) } else { None };
+                    let l = llama_in_zip(&exe, &asset.name, text, path, lang, choice.llama_from_zip)?;
+                    Ok::<_, String>((p, l))
+                })();
                 match extra {
                     Ok((p, l)) => {
                         if let Some(p) = p {
@@ -316,7 +319,7 @@ impl Updater {
                     }
                 }
             }
-            let _ = tx.send(Msg::Downloaded(res));
+            let _ = tx.send(Msg::Downloaded(res.map(|(path, want, _)| (path, want))));
             ctx.request_repaint();
         });
     }
@@ -333,6 +336,14 @@ impl Updater {
         if self.phase != Phase::Ready {
             return;
         }
+        // G12: nicht, solange „llama.cpp installieren“ läuft (beide ersetzen `llamacpp\`; das Setup ohne die Sperre des Tauschs)
+        if llama::job().state() == llama::JobState::Running {
+            self.error = Some(llama_job_busy(lang).into());
+            self.dialog = true;
+            return;
+        }
+        // Ab hier sperrt das Update den Knopf „llama.cpp installieren“ (im UI-Faden gesetzt: kein Wettlauf mit dem Knopf).
+        let busy = llama::UpdateBusy::new();
         self.phase = Phase::Installing;
         self.error = None;
         let flavor = self.flavor(&exe);
@@ -342,19 +353,20 @@ impl Updater {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let _guard = guard;
-            // W3: das stille Setup ersetzt `llamacpp\cpu|vulkan` – laufende verwaltete Server der Komponente vorher beenden
-            // (synchron) und bis zum Ende der Installation keine neuen starten (danach startet Paneldeck ohnehin neu).
-            let _llama_hold = (flavor == Some(Flavor::Installed)).then(llama::Hold::stop_bundled);
-            // Erst das Programm; Sprachpaket und llama.cpp danach und nur nach bestem Bemühen (#368, #404).
-            let res = install(&exe, flavor, &file, &want, &offer, backup, lang, &setup_with).map(|()| {
+            let _busy = busy;
+            // Erst das Programm; Sprachpaket und llama.cpp danach und nur nach bestem Bemühen (#368, #404). Das stille Setup
+            // (installiert) sperrt llama.cpp selbst bis zu seinem Ende (W3/G13, in `install`).
+            let res = install(&exe, flavor, &file, &want, &offer, backup, lang, &setup_with).map(|lock| {
+                // H23: Paket und llama.cpp aus derselben, schon geprüften Datei nehmen den gesperrten Handle (kein neuer Hash)
+                let from = |f: &Path| lock.as_ref().filter(|_| f == file.as_path());
                 let p = pack.and_then(|(pf, pw)| {
                     // Die Sprachserver sind beendet, wenn ihre Fäden enden (höchstens etwa eine Sekunde).
                     for h in stops {
                         let _ = h.join();
                     }
-                    install_pack(&exe, &pf, &pw, &offer.version, lang)
+                    install_pack(&exe, &pf, &pw, &offer.version, lang, from(&pf))
                 });
-                let l = llama.and_then(|(lf, lw)| install_llama(&exe, &lf, &lw, &offer.version, lang));
+                let l = llama.and_then(|(lf, lw)| install_llama(&exe, &lf, &lw, &offer.version, lang, from(&lf)));
                 match (p, l) {
                     (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
                     (a, b) => a.or(b),
@@ -618,6 +630,8 @@ fn cleanup_old_downloads(root: &Path) {
 
 /// Prüfsummen laden, Datei in einen neuen Ordner unter `root` laden (mit Fortschritt) und prüfen; bei Abweichung wird der Ordner
 /// samt Datei gelöscht. ZIPs werden zusätzlich probehalber entpackt, damit ein kaputtes Archiv vor der Neustart-Frage auffällt.
+/// (Tests; die App nimmt [`download_with_sums`].)
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn download(
     t: &dyn http::Transport,
@@ -629,8 +643,25 @@ fn download(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(PathBuf, [u8; 32]), String> {
+    download_with_sums(t, asset, sums, version, root, lang, cancel, progress).map(|(p, w, _)| (p, w))
+}
+
+/// Wie [`download`]; liefert zusätzlich den Text von `SHA256SUMS.txt` (G16: Sprachpaket und Komponenten nutzen ihn, statt die
+/// Datei erneut zu laden).
+#[allow(clippy::too_many_arguments)]
+fn download_with_sums(
+    t: &dyn http::Transport,
+    asset: &release::Asset,
+    sums: &release::Asset,
+    version: &Version,
+    root: &Path,
+    lang: Lang,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(PathBuf, [u8; 32], String), String> {
     use std::io::Write;
-    let list = fetch_sums(t, sums, lang, cancel)?;
+    let text = fetch_sums_text(t, sums, lang, cancel)?;
+    let list = release::parse_sums(&text);
     let want = release::expected_hash(&list, &asset.name).ok_or_else(|| {
         format!("{} ({}: {})", lang.t("Die Prüfsummen-Datei enthält keine Prüfsumme für diese Datei", "The checksum file has no checksum for this file"), release::SUMS_NAME, asset.name)
     })?;
@@ -667,17 +698,12 @@ fn download(
         Ok(())
     })();
     match res {
-        Ok(()) => Ok((path, want)),
+        Ok(()) => Ok((path, want, text)),
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
             Err(e)
         }
     }
-}
-
-/// `SHA256SUMS.txt` laden und lesen.
-fn fetch_sums(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<Vec<([u8; 32], String)>, String> {
-    fetch_sums_pack(t, sums, lang, cancel).map(|(list, _)| list)
 }
 
 /// `SHA256SUMS.txt` als Text laden.
@@ -718,18 +744,11 @@ fn pack_in_zip(sums_text: &str, name: &str, path: &Path, lang: Lang) -> Result<P
     Ok(PackDl::Ready(path.to_path_buf(), pack::Want { zip, content }))
 }
 
-/// Wie [`fetch_sums`], dazu der Inhalts-Hash des Sprachpakets (Kommentarzeile, `release::parse_pack_hash`).
-#[allow(clippy::type_complexity)]
-fn fetch_sums_pack(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, cancel: &AtomicBool) -> Result<(Vec<([u8; 32], String)>, Option<[u8; 32]>), String> {
-    let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
-        .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
-    let text = String::from_utf8_lossy(&text);
-    Ok((release::parse_sums(&text), release::parse_pack_hash(&text)))
-}
-
 /// Sprachpaket (#368) nach der Programmdatei in denselben Ordner `dir` laden – nur wenn neben `exe` ein Paket liegt und
 /// sein SHA-256 von dem in `SHA256SUMS.txt` abweicht. Gleiche Prüfungen wie [`download`] (Prüfsummen-Datei, genauer
-/// Name, eigene Größengrenze, SHA-256; bei Abweichung gelöscht). Fehler werden zu [`PackDl::Failed`].
+/// Name, eigene Größengrenze, SHA-256; bei Abweichung gelöscht). Fehler werden zu [`PackDl::Failed`]. (Tests; die App reicht
+/// den schon geladenen Text an [`download_pack_with`].)
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn download_pack(
     t: &dyn http::Transport,
@@ -742,16 +761,32 @@ fn download_pack(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> PackDl {
+    match fetch_sums_text(t, sums, lang, cancel) {
+        Ok(text) => download_pack_with(t, exe, asset, &text, version, dir, lang, cancel, progress),
+        Err(e) => PackDl::Failed(e),
+    }
+}
+
+/// Wie [`download_pack`], mit dem Text von `SHA256SUMS.txt` aus dem Download der Programmdatei (G16).
+#[allow(clippy::too_many_arguments)]
+fn download_pack_with(
+    t: &dyn http::Transport,
+    exe: &Path,
+    asset: &release::Asset,
+    sums_text: &str,
+    version: &Version,
+    dir: &Path,
+    lang: Lang,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> PackDl {
     if asset.name != pack::langpack_zip_name(version) || asset.name.contains(['/', '\\']) || asset.name.contains("..") {
         return PackDl::Failed(format!("{} ({})", lang.t("Ungültiger Dateiname im Release", "Invalid file name in the release"), asset.name));
     }
     if asset.size > pack::MAX_PACK_ZIP {
         return PackDl::Failed(lang.t("Das Sprachpaket ist größer als erlaubt.", "The language pack is larger than allowed.").into());
     }
-    let (list, content) = match fetch_sums_pack(t, sums, lang, cancel) {
-        Ok(l) => l,
-        Err(e) => return PackDl::Failed(e),
-    };
+    let (list, content) = (release::parse_sums(sums_text), release::parse_pack_hash(sums_text));
     let want = match pack::needed(exe, &asset.name, &list, content) {
         pack::Need::NotInstalled => return PackDl::Skipped,
         pack::Need::Current => return PackDl::Current,
@@ -795,9 +830,14 @@ fn fetch_to_file(t: &dyn http::Transport, url: &str, max: u64, path: &Path, want
     res
 }
 
-/// Sprachpaket nach dem Programm installieren (#368). `None` = ersetzt; sonst die Meldung (das alte Paket bleibt).
-fn install_pack(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang) -> Option<String> {
-    match pack::install(exe, file, want, v) {
+/// Sprachpaket nach dem Programm installieren (#368). `None` = ersetzt; sonst die Meldung (das alte Paket bleibt). `lock` = der
+/// schon geprüfte, gesperrte Handle derselben Datei (H23: das Full-ZIP nicht erneut hashen).
+fn install_pack(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang, lock: Option<&std::fs::File>) -> Option<String> {
+    let res = match lock.map(std::fs::File::try_clone) {
+        Some(Ok(f)) => pack::install_from(exe, f, &want.content, v),
+        _ => pack::install(exe, file, want, v),
+    };
+    match res {
         Ok(_) => None,
         Err(e) => Some(format!(
             "{} ({e})",
@@ -810,8 +850,13 @@ fn install_pack(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: L
 }
 
 /// llama.cpp nach dem Programm auffrischen (#404, portabel). `None` = ersetzt; sonst die Meldung (der bisherige Stand bleibt).
-fn install_llama(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang) -> Option<String> {
-    match llama::install_guarded(exe, file, want, v) {
+/// `lock` wie bei [`install_pack`].
+fn install_llama(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: Lang, lock: Option<&std::fs::File>) -> Option<String> {
+    let res = match lock.map(std::fs::File::try_clone) {
+        Some(Ok(f)) => llama::install_guarded_from(exe, f, &want.content, v),
+        _ => llama::install_guarded(exe, file, want, v),
+    };
+    match res {
         Ok(_) => None,
         Err(e) => Some(format!(
             "{} ({e})",
@@ -885,8 +930,15 @@ fn check_exe(b: &[u8], lang: Lang) -> Result<(), String> {
 /// Höchstens so viel wird aus dem macOS-ZIP entpackt (Universal-Binary + Ressourcen).
 const MAX_MAC_APP: usize = 256 << 20;
 
-/// Wie lange auf das Setup gewartet wird (danach läuft es weiter, Paneldeck wartet nur nicht mehr).
+/// Wie lange auf das Setup gewartet wird (danach läuft es weiter, Paneldeck wartet nur nicht mehr; die Sperre für llama.cpp
+/// hält trotzdem bis zu seinem Ende, G13). Der Full-Installer schreibt gut 1 GB Sprachpaket (HDD, Virenscanner): länger.
 const SETUP_WAIT: Duration = Duration::from_secs(300);
+const SETUP_WAIT_FULL: Duration = Duration::from_secs(900);
+
+/// Meldung, wenn das Update installiert werden soll, während „llama.cpp installieren“ läuft (G12).
+fn llama_job_busy(lang: Lang) -> &'static str {
+    lang.t("llama.cpp wird gerade installiert – das Update bitte danach installieren.", "llama.cpp is being installed – please install the update afterwards.")
+}
 
 /// Fehlschlag der Installation – und was danach gilt.
 #[derive(Debug, PartialEq)]
@@ -901,9 +953,10 @@ pub(super) enum InstallFail {
 
 /// Installieren: die heruntergeladene Datei gesperrt öffnen (nur Lesen bleibt anderen erlaubt) und erneut gegen die Prüfsumme
 /// vergleichen, bei einer Hauptversion vorher die Datenbank sichern (scheitert das, wird nicht aktualisiert), dann Setup still
-/// ausführen (die Sperre hält, bis es endet) bzw. die Programmdatei tauschen.
+/// ausführen (die Sperre hält, bis es endet) bzw. die Programmdatei tauschen. Liefert beim portablen Full-ZIP den geprüften,
+/// weiter gesperrten Handle (H23: Sprachpaket und llama.cpp packen daraus aus, ohne die Datei erneut zu hashen).
 #[allow(clippy::too_many_arguments)]
-fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], offer: &Offer, backup: Option<(PathBuf, PathBuf)>, lang: Lang, setup_with: &[&str]) -> Result<(), InstallFail> {
+fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], offer: &Offer, backup: Option<(PathBuf, PathBuf)>, lang: Lang, setup_with: &[&str]) -> Result<Option<std::fs::File>, InstallFail> {
     use InstallFail::*;
     let missing = |e: &dyn std::fmt::Display| Discard(format!("{} ({}: {e})", lang.t("Die heruntergeladene Datei fehlt – bitte erneut aktualisieren", "The downloaded file is missing – please update again"), file.display()));
     let changed = || Discard(lang.t("Die heruntergeladene Datei wurde verändert – bitte erneut aktualisieren.", "The downloaded file was changed – please update again.").into());
@@ -936,15 +989,17 @@ fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], off
         Some(Flavor::Installed) => {
             let fail = lang.t("Installation fehlgeschlagen", "Installation failed");
             let dir = exe.parent().ok_or_else(|| Retry(format!("{fail} ({})", lang.t("Programmordner nicht gefunden", "program folder not found"))))?;
-            match install::run_setup(file, dir, SETUP_WAIT, setup_with) {
-                Ok(()) => Ok(()),
-                Err(install::SetupError::StillRunning) => Err(StillRunning(
-                    lang.t(
-                        "Das Setup läuft nach 5 Minuten noch. Paneldeck wartet nicht länger – bitte später unter Einstellungen → Info → Updates prüfen, ob die neue Version installiert ist, und Paneldeck dann selbst neu starten.",
-                        "The setup is still running after 5 minutes. Paneldeck stops waiting – please check later under Settings → About → Updates whether the new version is installed, then restart Paneldeck yourself.",
-                    )
-                    .into(),
-                )),
+            // W3/G13: das stille Setup ersetzt `llamacpp\cpu|vulkan` – laufende verwaltete Server der Komponente vorher beenden
+            // (synchron) und keine neuen starten, bis das Setup wirklich endet (auch wenn Paneldeck nach der Wartezeit nicht
+            // mehr wartet); ebenso lange bleibt der Knopf „llama.cpp installieren“ gesperrt.
+            let keep: Box<dyn std::any::Any + Send> = Box::new((llama::Hold::stop_bundled(), llama::UpdateBusy::new()));
+            let wait = if big { SETUP_WAIT_FULL } else { SETUP_WAIT };
+            match install::run_setup(file, dir, wait, setup_with, keep) {
+                Ok(()) => Ok(None),
+                Err(install::SetupError::StillRunning) => Err(StillRunning(match lang {
+                    Lang::De => format!("Das Setup läuft nach {} Minuten noch. Paneldeck wartet nicht länger – bitte später unter Einstellungen → Info → Updates prüfen, ob die neue Version installiert ist, und Paneldeck dann selbst neu starten.", wait.as_secs() / 60),
+                    Lang::En => format!("The setup is still running after {} minutes. Paneldeck stops waiting – please check later under Settings → About → Updates whether the new version is installed, then restart Paneldeck yourself.", wait.as_secs() / 60),
+                })),
                 Err(install::SetupError::Exit(c)) => Err(Retry(format!("{fail} ({} {c})", lang.t("Setup endete mit Code", "setup exit code")))),
                 Err(install::SetupError::Start(e) | install::SetupError::Wait(e)) => Err(Retry(format!("{fail} ({e})"))),
             }
@@ -961,24 +1016,30 @@ fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], off
                 swap_companions(exe, &data, &offer.version);
                 bytes
             };
-            install::swap_exe(exe, &bytes).map_err(|e| Retry(format!("{} ({e})", lang.t("paneldeck.exe konnte nicht ersetzt werden", "Could not replace paneldeck.exe"))))
+            install::swap_exe(exe, &bytes).map_err(|e| Retry(format!("{} ({e})", lang.t("paneldeck.exe konnte nicht ersetzt werden", "Could not replace paneldeck.exe")))).map(|()| None)
         }
         Some(Flavor::AppImage) => {
             if !install::is_appimage(&data) {
                 return Err(Discard(lang.t("Die heruntergeladene Datei ist keine AppImage.", "The downloaded file is not an AppImage.").into()));
             }
-            install::swap_appimage(exe, &data).map_err(|e| Retry(format!("{} ({e})", lang.t("Die AppImage konnte nicht ersetzt werden", "Could not replace the AppImage"))))
+            install::swap_appimage(exe, &data).map_err(|e| Retry(format!("{} ({e})", lang.t("Die AppImage konnte nicht ersetzt werden", "Could not replace the AppImage")))).map(|()| None)
         }
         Some(Flavor::MacApp) => {
             let bundle = install::mac_bundle(exe).ok_or_else(|| Retry(lang.t("Paneldeck.app nicht gefunden", "Paneldeck.app not found").into()))?;
             let entries = zip::extract_tree(&data, release::MAC_APP_PREFIX, MAX_MAC_APP).map_err(|e| Discard(zip_err(e, lang)))?;
-            install::swap_bundle(&bundle, &entries).map_err(|e| Retry(format!("{} ({e})", lang.t("Paneldeck.app konnte nicht ersetzt werden", "Could not replace Paneldeck.app"))))
+            install::swap_bundle(&bundle, &entries).map_err(|e| Retry(format!("{} ({e})", lang.t("Paneldeck.app konnte nicht ersetzt werden", "Could not replace Paneldeck.app")))).map(|()| None)
         }
         None => Err(Discard(lang.t("Automatische Updates gibt es nur unter Windows, für die Linux-AppImage und die macOS-App.", "Automatic updates are only available on Windows, for the Linux AppImage and for the macOS app.").into())),
     };
-    // Sperre erst hier lösen: das Setup ist beendet (oder läuft nach der Wartezeit allein weiter).
-    drop(lock);
-    res
+    // Sperre erst hier lösen: das Setup ist beendet (oder läuft nach der Wartezeit allein weiter). Portables Full-ZIP: der
+    // Handle bleibt für Sprachpaket und llama.cpp offen (H23).
+    match res {
+        Ok(_) if big && flavor == Some(Flavor::Portable) => Ok(Some(lock)),
+        r => {
+            drop(lock);
+            r
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1336,7 +1397,7 @@ mod tests {
         // Installieren: erst das Programm, dann das Paket
         let offer = Offer { version: v.clone(), plan: Plan::Install { asset: main_asset.clone(), sums: sums_asset.clone() }, major: false, pack: Some(pa.clone()), full: None, extras: release::Extras::default() };
         install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap();
-        assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En), None);
+        assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En, None), None);
         assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
         assert_eq!(std::fs::read(d.join("app").join("langpack").join("tools").join("x").join("tool.json")).unwrap(), br#"{"n": 1}"#);
         assert!(!d.join("app").join("langpack").join("tools").join("old").exists());
@@ -1364,7 +1425,7 @@ mod tests {
         big.size = pack::MAX_PACK_ZIP + 1;
         assert!(matches!(download_pack(&t, &exe, &big, &sums_asset, &v, &dir2, Lang::En, &cancel, &mut |_, _| {}), PackDl::Failed(_)));
         // Installation des Pakets scheitert (falsche Prüfsumme): Meldung, das bisherige Paket bleibt
-        let note = install_pack(&exe, &pf, &pack::Want { zip: [0u8; 32], content: pw.content }, &v, Lang::En).unwrap();
+        let note = install_pack(&exe, &pf, &pack::Want { zip: [0u8; 32], content: pw.content }, &v, Lang::En, None).unwrap();
         assert!(note.contains("language pack is not"), "{note}");
         assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
         let _ = std::fs::remove_dir_all(&d);
@@ -1465,7 +1526,9 @@ mod tests {
     }
 
     /// Häkchen im Update-Dialog (portabel): „Sprachpaket“ zieht das Full-ZIP; daraus kommen Programm, Paket und – auch angehakt –
-    /// llama.cpp (ohne CUDA-Ordner). Fehlt ein Inhalts-Hash in SHA256SUMS.txt, gibt es kein halbes Update.
+    /// llama.cpp (ohne CUDA-Ordner). Fehlt ein Inhalts-Hash in SHA256SUMS.txt, gibt es kein halbes Update. Das Full-ZIP hat wie das
+    /// echte (gut 30 000 Dateien) mehr als 10 000 Einträge außerhalb von `llamacpp/` (W7), `SHA256SUMS.txt` wird nur einmal
+    /// geladen (G16) und das Full-ZIP nur einmal beim Installieren gehasht (H23: Paket und llama.cpp aus dem gesperrten Handle).
     #[test]
     fn portable_update_with_extra_components_from_the_full_zip() {
         let d = tmp("extras");
@@ -1478,7 +1541,9 @@ mod tests {
         let names = [p("paneldeck.exe"), p(install::LS_COMPANION), p("langpack/tools/x/tool.json"), p("langpack/pack.json"), p("llamacpp/cpu/llama-server.exe"), p("llamacpp/cuda12/")];
         let fexe = fake_exe();
         let data: [&[u8]; 6] = [&fexe, &fexe, b"{}", b"{}", b"S", b""];
-        let files: Vec<(&str, &[u8], bool)> = names.iter().zip(data).map(|(n, b)| (n.as_str(), b, true)).collect();
+        let mut files: Vec<(&str, &[u8], bool)> = names.iter().zip(data).map(|(n, b)| (n.as_str(), b, true)).collect();
+        let filler: Vec<String> = (0..10_050).map(|i| p(&format!("docs/f{i}.md"))).collect();
+        files.extend(filler.iter().map(|n| (n.as_str(), &b"x"[..], false)));
         let full = zip::tests::make_zip(&files);
         let furl = format!("{}v9.1.0/{fname}", release::DOWNLOAD_PREFIX);
         let json = feed("v9.1.0", true).replacen(r#""assets":["#, &format!(r#""assets":[{{"name":"{fname}","size":{},"browser_download_url":"{furl}"}},"#, full.len()), 1);
@@ -1503,20 +1568,29 @@ mod tests {
         assert_eq!((o3.extras, o3.full), (release::Extras::default(), None), "nur Windows");
         let choice = release::choose(&offer, Some(Flavor::Portable), true, true).unwrap();
         assert_eq!(choice.asset.name, fname);
-        let (path, want) = download(&t, &choice.asset, &sums_asset, &v, &d.join("dl"), Lang::En, &cancel, &mut |_, _| {}).unwrap();
-        let text = fetch_sums_text(&t, &sums_asset, Lang::En, &cancel).unwrap();
+        let (path, want, text) = download_with_sums(&t, &choice.asset, &sums_asset, &v, &d.join("dl"), Lang::En, &cancel, &mut |_, _| {}).unwrap();
+        assert_eq!(t.log.borrow().iter().filter(|u| **u == sums_asset.url).count(), 1, "G16: SHA256SUMS.txt einmal geladen");
         let PackDl::Ready(pf, pw) = pack_in_zip(&text, &fname, &path, Lang::En).unwrap() else { panic!() };
         let PackDl::Ready(lf, lw) = llama_in_zip(&exe, &fname, &text, &path, Lang::En, true).unwrap() else { panic!() };
         assert_eq!(llama_in_zip(&exe, &fname, &text, &path, Lang::En, false).unwrap(), PackDl::Skipped, "nicht angehakt: nie ungefragt");
-        install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]).unwrap();
+        let lock = install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]).unwrap();
+        assert!(lock.is_some(), "H23: der geprüfte Handle des Full-ZIPs bleibt für Paket und llama.cpp");
+        if cfg!(windows) {
+            assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err(), "solange gegen Schreiben gesperrt");
+        }
         assert_eq!(std::fs::read(&exe).unwrap(), fexe, "Programm aus dem Full-ZIP (in Stücken gelesen)");
         assert_eq!(std::fs::read(d.join("app").join(install::LS_COMPANION)).unwrap(), fexe, "paneldeck-ls aus dem Full-ZIP");
         assert!(!path.with_extension("unpacked").exists());
-        assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En), None);
+        assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En, lock.as_ref()), None);
         assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
-        llama::install(&exe, &lf, &lw, &v).unwrap();
+        // W7: mehr als 10 000 Einträge im Full-ZIP (außerhalb von llamacpp/) – llama.cpp kommt trotzdem
+        assert_eq!(install_llama(&exe, &lf, &lw, &v, Lang::En, lock.as_ref()), None);
         assert!(d.join("app").join("llamacpp").join("cpu").join("llama-server.exe").is_file());
         assert!(!d.join("app").join("llamacpp").join("cuda12").exists());
+        assert!(!d.join("app").join("docs").exists(), "nur llamacpp/ ausgepackt");
+        drop(lock);
+        // ohne Handle (z. B. eigene Paket-Datei) wie bisher: Datei öffnen und prüfen
+        assert_eq!(llama::install(&exe, &lf, &lw, &v).unwrap(), 1);
         // ohne Inhalts-Hashes: Fehler statt halbem Update
         let bare = format!("{zhex}  {fname}\n");
         assert!(pack_in_zip(&bare, &fname, &path, Lang::En).is_err());

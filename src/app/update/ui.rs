@@ -57,6 +57,12 @@ impl App {
 
     fn update_install_now(&mut self, ctx: &egui::Context) {
         self.updater.confirm_restart = false;
+        // G12: „llama.cpp installieren“ läuft noch – nichts beenden, `start_install` meldet es
+        if super::llama::job().state() == super::llama::JobState::Running {
+            let backup = self.update_backup_target();
+            self.updater.start_install(self.exe.clone(), backup, self.settings.language, ctx, Vec::new(), None);
+            return;
+        }
         // Sprachpaket (#368, W1): laufende Sprachserver sperren ihre Dateien – vorher beenden, bis zum Ende des Tauschs keine
         // neuen starten (Sperre zuerst, sonst startet sie das nächste Bild gleich wieder) und im Installationsfaden auf ihr
         // Ende warten. Danach starten sie von selbst neu.

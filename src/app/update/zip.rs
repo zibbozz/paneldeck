@@ -302,15 +302,34 @@ pub fn extract_tree_from(src: &dyn Source, prefix: &str, dest: &std::path::Path,
     extract_tree_filtered(src, prefix, dest, max_total, max_entries, &|_| false)
 }
 
-/// Wie [`extract_tree_from`]; Einträge, für deren Pfad unter `prefix` `skip` wahr ist, werden übergangen (llama.cpp, #404: die
-/// CUDA-Ordner gehören dem Nutzer). Geprüft (sichere Pfade, Doppelte, Sonderdateien) werden auch sie.
-pub fn extract_tree_filtered(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64, skip: &dyn Fn(&str) -> bool) -> Result<usize, String> {
+/// Höchstens so viele Einträge im ganzen Archiv (das Full-ZIP hat mit Sprachpaket gut 30 000; das zentrale Verzeichnis ist
+/// ohnehin auf [`MAX_DIRECTORY`] begrenzt). Die Grenze der Aufrufer (`max_entries`) gilt nur für die Einträge unter `prefix` (W7).
+const MAX_ARCHIVE_ENTRIES: u64 = 1_000_000;
+
+/// Ein Eintrag des zentralen Verzeichnisses (Werte schon aus dem ZIP64-Zusatzfeld ergänzt).
+struct CdEntry {
+    name: String,
+    made_by: u16,
+    flags: u16,
+    method: u16,
+    crc: u32,
+    csize: u64,
+    usize_: u64,
+    ext: u32,
+    local: u64,
+}
+
+/// Zentrales Verzeichnis lesen (mit ZIP64) und auf Aufbau und Größe prüfen.
+fn central_entries(src: &dyn Source) -> Result<Vec<CdEntry>, String> {
     let (count, cd) = directory64(src)?;
-    if count > max_entries {
+    // jeder Eintrag braucht mindestens 46 Bytes: eine größere Zahl ist ein kaputtes Archiv (und wird nie reserviert)
+    if count > cd.len() as u64 / 46 {
+        return Err("zip: damaged central directory".into());
+    }
+    if count > MAX_ARCHIVE_ENTRIES {
         return Err("zip: too many entries".into());
     }
-    let mut seen = std::collections::HashSet::new();
-    let (mut total, mut files) = (0u64, 0usize);
+    let mut out = Vec::with_capacity(count as usize);
     let mut p = 0usize;
     for _ in 0..count {
         if u32_at(&cd, p) != Some(0x0201_4b50) {
@@ -350,7 +369,38 @@ pub fn extract_tree_filtered(src: &dyn Source, prefix: &str, dest: &std::path::P
             x += 4 + len;
         }
         p += 46 + nlen + xlen + clen;
-        let name = std::str::from_utf8(raw).map_err(|_| "zip: name is not UTF-8")?;
+        let name = std::str::from_utf8(raw).map_err(|_| "zip: name is not UTF-8")?.to_string();
+        out.push(CdEntry { name, made_by, flags, method, crc, csize, usize_, ext, local });
+    }
+    Ok(out)
+}
+
+/// Einträge unter `prefix` (ohne den Ordner selbst) und die Summe ihrer entpackten Größen ohne die, für die `skip` wahr ist –
+/// für Grenzen und den Platzbedarf vor dem Auspacken (W7: nur der Teil, der wirklich ausgepackt wird, nicht das ganze Archiv).
+pub fn tree_size(src: &dyn Source, prefix: &str, skip: &dyn Fn(&str) -> bool) -> Result<(u64, u64), String> {
+    let (mut n, mut bytes) = (0u64, 0u64);
+    for e in central_entries(src)? {
+        let Some(rel) = e.name.strip_prefix(prefix).filter(|r| !r.is_empty()) else { continue };
+        n += 1;
+        if !rel.ends_with('/') && !skip(rel.trim_end_matches('/')) {
+            bytes = bytes.saturating_add(e.usize_);
+        }
+    }
+    Ok((n, bytes))
+}
+
+/// Wie [`extract_tree_from`]; Einträge, für deren Pfad unter `prefix` `skip` wahr ist, werden übergangen (llama.cpp, #404: die
+/// CUDA-Ordner gehören dem Nutzer). Geprüft (sichere Pfade, Doppelte, Sonderdateien) werden auch sie. `max_entries` gilt für die
+/// Einträge unter `prefix` (W7: das Full-ZIP hat außerhalb davon zehntausende Dateien des Sprachpakets).
+pub fn extract_tree_filtered(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64, skip: &dyn Fn(&str) -> bool) -> Result<usize, String> {
+    let entries = central_entries(src)?;
+    if entries.iter().filter(|e| e.name.strip_prefix(prefix).is_some_and(|r| !r.is_empty())).count() as u64 > max_entries {
+        return Err("zip: too many entries".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let (mut total, mut files) = (0u64, 0usize);
+    for CdEntry { name, made_by, flags, method, crc, csize, usize_, ext, local } in entries {
+        let name = name.as_str();
         let Some(rel) = name.strip_prefix(prefix) else { continue };
         if rel.is_empty() {
             continue;
