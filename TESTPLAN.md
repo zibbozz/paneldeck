@@ -1343,3 +1343,12 @@ Testinstanz aus einer Kopie der .exe (eigener Datenordner). Deutsche Tastaturbel
 - [ ] **Alte Belegung:** `settings.json` bei geschlossener App: `"keys": {"new": "Ctrl+Alt+S"}` → Start ohne Fehler; Seite Tastenkürzel zeigt „wirkt nicht“; Strg+Alt+S öffnet die Einstellungen, nicht eine neue Sitzung.
 - [ ] **AltGr (Polnisch):** Belegung auf Polnisch (Programmierer) stellen, im Terminal rechtes Alt+S („AltGr+S“) → „ś“ wird getippt, Einstellungen bleiben zu; auch im Editor und in einem Eingabefeld. Zurück auf Deutsch → Strg+Alt+S öffnet die Einstellungen.
 - [ ] **Sprachen:** Hinweise auf Deutsch und Englisch.
+
+## 97 · WSL-Pfade unter Zugriff (#421, 3.4.1)
+Testinstanz aus einer Kopie der .exe (eigener Datenordner). Voraussetzung: WSL mit einer Distribution (z. B. `Ubuntu`) und ein Ordner darin, z. B. `/home/<du>/wsl-test`. Ein Netzlaufwerk auf die WSL-Freigabe legt der Nutzer selbst an (z. B. im Explorer *Netzlaufwerk verbinden* → `L:` → `\\wsl.localhost\Ubuntu`) – der Test ändert nichts daran.
+- [ ] **Netzlaufwerk auf WSL:** PowerShell-Sitzung → *Sitzungseinstellungen → Zugriff → Zusätzliche Ordner* → `L:\home\<du>\wsl-test` eintragen → kein roter Hinweis, *Speichern* möglich. Claude neu starten → in der Befehlszeile steht `--add-dir 'L:\home\<du>\wsl-test'`; Claude kann dort lesen.
+- [ ] **WSL-Freigabe direkt:** dasselbe mit `\\wsl.localhost\Ubuntu\home\<du>\wsl-test`, mit `\\wsl$\Ubuntu\home\<du>\wsl-test` und mit `//wsl.localhost/Ubuntu/home/<du>/wsl-test` → jeweils angenommen. Ebenso unter *Plugin-Ordner* und eine JSON-Datei dort unter *MCP-Konfigurationen*.
+- [ ] **Ordnerdialog:** in der PowerShell-Sitzung **+** → im Dialog zu `\\wsl.localhost\Ubuntu\home\<du>` gehen und den Ordner wählen → Eintrag bleibt `\\wsl.localhost\…` (früher: „Ordner in WSL gibt es nur für WSL-Sitzungen“).
+- [ ] **WSL-Sitzung:** WSL-Sitzung (Ubuntu) → `L:\home\<du>\wsl-test` eintragen → angenommen; nach dem Start steht in der Befehlszeile `--add-dir '/home/<du>/wsl-test'` (nicht `/mnt/l/…`).
+- [ ] **Echte Freigabe bleibt verboten:** `\\gibtsnicht.invalid\share` und `\\?\UNC\wsl$\Ubuntu\x` eintragen → roter Hinweis „Netzwerkfreigaben sind nicht erlaubt (WSL-Pfade wie \\wsl.localhost\… und Laufwerke darauf schon)“, sofort (kein Hängen). Falls vorhanden: ein Netzlaufwerk auf einen anderen Rechner → derselbe Hinweis. `\\wsl$\Ubuntu\..\..\x` → abgelehnt.
+- [ ] **Sprachen:** Hinweis auf Deutsch und Englisch („network shares are not allowed (WSL paths like \\wsl.localhost\… and drives mapped to them are)“).

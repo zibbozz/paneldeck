@@ -834,7 +834,7 @@ impl OptsCheck {
 /// Speicher von egui, je `salt`). Linux-Pfade (WSL) sind in einer Sitzung, die nicht in WSL läuft, ungültig; als
 /// Standard und in Vorlagen erlaubt (gelten nur in WSL-Sitzungen).
 pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: &str, place: OptsPlace, target: &folder_picker::Target) -> OptsCheck {
-    use crate::claude_opts::{check_path, valid_autocompact, valid_budget, valid_name, valid_path, valid_system_prompt, valid_text, valid_tools, wsl_linux_path, PathIssue, MAX_DIRS};
+    use crate::claude_opts::{check_path, form_issue, valid_autocompact, valid_budget, valid_name, valid_path, valid_system_prompt, valid_text, valid_tools, wsl_linux_path, PathIssue, MAX_DIRS};
     let cache_id = Id::new(("claude_more_paths", salt));
     let now = ctx.input(|i| i.time);
     let mut cache: PathCache = ctx.data(|d| d.get_temp(cache_id)).unwrap_or_default();
@@ -844,7 +844,7 @@ pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: 
             return Ok(());
         }
         if !valid_path(p) {
-            return Err(PathIssue::Invalid);
+            return Err(form_issue(p));
         }
         let key = (p.to_string(), dir);
         match cache.get(&key) {
@@ -860,7 +860,10 @@ pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: 
         let why = match r {
             Ok(()) => return None,
             Err(PathIssue::Invalid) => lang.t("kein absoluter lokaler Pfad (oder Zeichen \" % ! ^ & | < >)", "not an absolute local path (or contains \" % ! ^ & | < >)"),
-            Err(PathIssue::Network) => lang.t("Netzwerkpfade sind nicht erlaubt", "network paths are not allowed"),
+            Err(PathIssue::Network) => lang.t(
+                "Netzwerkfreigaben sind nicht erlaubt (WSL-Pfade wie \\\\wsl.localhost\\… und Laufwerke darauf schon)",
+                "network shares are not allowed (WSL paths like \\\\wsl.localhost\\… and drives mapped to them are)",
+            ),
             Err(PathIssue::Missing) if dir => lang.t("Ordner existiert nicht", "folder does not exist"),
             Err(PathIssue::Missing) => lang.t("Datei existiert nicht", "file does not exist"),
         };

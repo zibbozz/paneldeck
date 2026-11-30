@@ -31,6 +31,13 @@ for a in "$@"; do
     *) echo "Unbekannte Option: $a"; exit 1 ;;
   esac
 done
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  # CI hat keinen lokalen Cache von llama.cpp (#404) und lädt nichts (kostenlos, kein Netz): sauber auslassen (kein Fehler).
+  # Das Release baut der Nutzer lokal mit --publish.
+  echo "Hinweis: GitHub Actions – llama.cpp (#404) wird ausgelassen (Cache nur auf dem Build-Rechner); es entstehen nur Setup.exe und das kleine ZIP."
+  SKIP_LLAMACPP=1
+fi
+export SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
 [ "$PUBLISH" = 1 ] && [ "$NOGIT" = 1 ] && { echo "--publish und --no-git passen nicht zusammen"; exit 1; }
 [ "$PUBLISH" = 1 ] && [ -z "$GH" ] && { echo "gh (GitHub CLI) nicht gefunden: winget install GitHub.cli"; exit 1; }
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Ungültige Version (erwartet x.y.z): $V"; exit 1; }
