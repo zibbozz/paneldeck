@@ -253,7 +253,7 @@ fn probe_one(s: &Sample, root_base: &Path, env: &servers::Env, own: &[(String, V
         row.completion = match got {
             Some(Reply::Completions { items, incomplete, .. }) => format!("{}{}{}", items.len(), if incomplete { " (incomplete)" } else { "" }, items.first().map(|i| format!(" e.g. {}", i.label.chars().take(20).collect::<String>())).unwrap_or_default()),
             Some(Reply::Failed { message, .. }) => format!("failed: {}", message.chars().take(50).collect::<String>()),
-            Some(r @ Reply::Feature { .. }) => format!("unexpected {r:?}"),
+            Some(r @ (Reply::Feature { .. } | Reply::CompletionResolved { .. })) => format!("unexpected {r:?}"),
             None => "no reply".into(),
         };
     } else {

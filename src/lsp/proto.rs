@@ -384,15 +384,43 @@ pub struct Completion {
     /// `insert`/`text_edit` ist ein Snippet (`$1`, `${2:x}`, `$0`).
     pub snippet: bool,
     pub preselect: bool,
+    // Ab 3.5.1 (#432):
+    /// `documentation` ist Markdown (`MarkupContent` mit `kind: markdown`), sonst reiner Text.
+    pub doc_markdown: bool,
+    /// Veraltet (`deprecated` bzw. Tag 1): durchgestrichen.
+    pub deprecated: bool,
+    /// `labelDetails.detail` (direkt hinter dem Namen, z. B. Parameter) und `labelDetails.description` (rechts, z. B.
+    /// Modul eines Auto-Imports).
+    pub label_detail: Option<String>,
+    pub label_description: Option<String>,
+    /// Befehl nach dem Übernehmen: nur die Editor-Befehle `editor.action.triggerSuggest`/`triggerParameterHints`
+    /// führt Paneldeck aus (Befehle des Servers nie).
+    pub command: Option<String>,
+    /// Ursprünglicher Eintrag für `completionItem/resolve` (der Server braucht ihn samt `data` unverändert zurück).
+    pub raw: Option<std::sync::Arc<Value>>,
+    /// `completionItem/resolve` ist beantwortet (Detail, Dokumentation, Zusatzänderungen vollständig).
+    pub resolved: bool,
 }
+
+/// Höchstlänge von Detail/Dokumentation eines Vorschlags (Bytes).
+const MAX_ITEM_TEXT: usize = 64 * 1024;
+/// Größter Eintrag, der für `completionItem/resolve` aufbewahrt wird (Bytes als JSON, grob).
+const MAX_RAW_ITEM: usize = 64 * 1024;
 
 fn doc_text(v: &Value) -> Option<String> {
     match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Object(o) => o.get("value").and_then(Value::as_str).map(str::to_string),
+        Value::String(s) => Some(super::features::cap(s, MAX_ITEM_TEXT)),
+        Value::Object(o) => o.get("value").and_then(Value::as_str).map(|s| super::features::cap(s, MAX_ITEM_TEXT)),
         _ => None,
     }
 }
+
+fn doc_is_markdown(v: Option<&Value>) -> bool {
+    v.and_then(|d| d.get("kind")).and_then(Value::as_str) == Some("markdown")
+}
+
+/// Nur diese Befehle eines Vorschlags führt Paneldeck aus (sie öffnen bloß Vervollständigung bzw. Signaturhilfe neu).
+pub const COMPLETION_COMMANDS: [&str; 2] = ["editor.action.triggerSuggest", "editor.action.triggerParameterHints"];
 
 fn edit_of(v: &Value) -> Option<(Span, String)> {
     let text = v.get("newText")?.as_str()?.to_string();
@@ -401,24 +429,99 @@ fn edit_of(v: &Value) -> Option<(Span, String)> {
     Some((Span::parse(range)?, text))
 }
 
+fn additional_of(v: &Value) -> Option<Vec<(Span, String)>> {
+    v.get("additionalTextEdits").and_then(Value::as_array).map(|a| a.iter().take(1000).filter_map(edit_of).collect())
+}
+
+fn command_of(v: &Value) -> Option<String> {
+    v.get("command").and_then(|c| c.get("command")).and_then(Value::as_str).filter(|c| COMPLETION_COMMANDS.contains(c)).map(str::to_string)
+}
+
 impl Completion {
     pub fn parse(v: &Value) -> Option<Completion> {
         let label = v.get("label")?.as_str()?.to_string();
         let insert = v.get("insertText").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| label.clone());
+        let ld = v.get("labelDetails");
+        let text = |x: Option<&Value>| x.and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| super::features::cap(s, 1000));
+        // Nur aufbewahren, was der Server zum Auflösen braucht und nicht riesig ist.
+        let raw = (v.to_string().len() <= MAX_RAW_ITEM).then(|| std::sync::Arc::new(v.clone()));
         Some(Completion {
             kind: ItemKind::from_num(v.get("kind").and_then(Value::as_i64).unwrap_or(1)),
-            detail: v.get("detail").and_then(Value::as_str).map(str::to_string),
+            detail: v.get("detail").and_then(Value::as_str).map(|s| super::features::cap(s, MAX_ITEM_TEXT)),
             documentation: v.get("documentation").and_then(doc_text),
+            doc_markdown: doc_is_markdown(v.get("documentation")),
             filter: v.get("filterText").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| label.clone()),
             sort: v.get("sortText").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| label.clone()),
             insert,
             text_edit: v.get("textEdit").and_then(edit_of),
-            additional: v.get("additionalTextEdits").and_then(Value::as_array).map(|a| a.iter().filter_map(edit_of).collect()).unwrap_or_default(),
+            additional: additional_of(v).unwrap_or_default(),
             snippet: v.get("insertTextFormat").and_then(Value::as_i64) == Some(2),
             preselect: v.get("preselect").and_then(Value::as_bool).unwrap_or(false),
+            deprecated: v.get("deprecated").and_then(Value::as_bool) == Some(true) || v.get("tags").and_then(Value::as_array).is_some_and(|t| t.iter().any(|x| x.as_i64() == Some(1))),
+            label_detail: text(ld.and_then(|l| l.get("detail"))),
+            label_description: text(ld.and_then(|l| l.get("description"))),
+            command: command_of(v),
+            raw,
+            resolved: false,
             label,
         })
     }
+
+    /// Antwort auf `completionItem/resolve` übernehmen: Detail, Dokumentation, Zusatzänderungen (z. B. Auto-Importe),
+    /// Name-Details und Befehl, soweit geliefert. Einzufügender Text und Bereich bleiben (LSP: ändern sich beim
+    /// Auflösen nicht, außer der Client erlaubt es – Paneldeck erlaubt es nicht).
+    pub fn merge_resolved(&mut self, v: &Value) {
+        self.resolved = true;
+        if !v.is_object() {
+            return;
+        }
+        if let Some(d) = v.get("detail").and_then(Value::as_str) {
+            self.detail = Some(super::features::cap(d, MAX_ITEM_TEXT));
+        }
+        if let Some(d) = v.get("documentation").and_then(doc_text) {
+            self.documentation = Some(d);
+            self.doc_markdown = doc_is_markdown(v.get("documentation"));
+        }
+        if let Some(a) = additional_of(v) {
+            self.additional = a;
+        }
+        if let Some(ld) = v.get("labelDetails") {
+            let text = |x: Option<&Value>| x.and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| super::features::cap(s, 1000));
+            self.label_detail = text(ld.get("detail")).or(self.label_detail.take());
+            self.label_description = text(ld.get("description")).or(self.label_description.take());
+        }
+        if v.get("command").is_some() {
+            self.command = command_of(v);
+        }
+    }
+
+    /// Muss der Server diesen Eintrag noch auflösen (`completionItem/resolve`)?
+    pub fn needs_resolve(&self) -> bool {
+        !self.resolved && self.raw.is_some()
+    }
+}
+
+/// `itemDefaults` einer `CompletionList` (LSP 3.17) in einen Eintrag einsetzen, der den Wert nicht selbst hat:
+/// `editRange` (als `textEdit` mit `textEditText`/`insertText`/`label`), `insertTextFormat`, `insertTextMode`, `data`,
+/// `commitCharacters`. Manche Server (CSS von VS Code) schicken sie, auch wenn der Client sie nicht nennt.
+fn with_defaults(item: &Value, defaults: &serde_json::Map<String, Value>) -> Value {
+    let mut v = item.clone();
+    let Some(o) = v.as_object_mut() else { return v };
+    if !o.contains_key("textEdit")
+        && let Some(r) = defaults.get("editRange")
+    {
+        let text = o.get("textEditText").or_else(|| o.get("insertText")).or_else(|| o.get("label")).cloned().unwrap_or(Value::Null);
+        let te = if r.get("insert").is_some() { json!({"insert": r.get("insert"), "replace": r.get("replace"), "newText": text}) } else { json!({"range": r, "newText": text}) };
+        o.insert("textEdit".into(), te);
+    }
+    for k in ["insertTextFormat", "insertTextMode", "data", "commitCharacters"] {
+        if !o.contains_key(k)
+            && let Some(d) = defaults.get(k)
+        {
+            o.insert(k.into(), d.clone());
+        }
+    }
+    v
 }
 
 /// Passt ein Vorschlag (sein `filterText`) zum getippten Wortanfang? Ohne Groß/Klein: 0 = Anfang, 1 = Teilfolge,
@@ -452,7 +555,15 @@ pub fn parse_completions(v: &Value, max: usize, typed: &str) -> (Vec<Completion>
         _ => (&[][..], false),
     };
     let scanned = items.len() > COMPLETION_SCAN;
-    let all: Vec<Completion> = items.iter().take(COMPLETION_SCAN).filter_map(Completion::parse).collect();
+    let defaults = v.get("itemDefaults").and_then(Value::as_object).filter(|d| !d.is_empty());
+    let all: Vec<Completion> = items
+        .iter()
+        .take(COMPLETION_SCAN)
+        .filter_map(|it| match defaults {
+            Some(d) => Completion::parse(&with_defaults(it, d)),
+            None => Completion::parse(it),
+        })
+        .collect();
     if all.len() <= max {
         return (all, incomplete || scanned);
     }
@@ -473,6 +584,8 @@ pub struct Caps {
     pub sync_kind: i64,
     pub completion: bool,
     pub triggers: Vec<String>,
+    /// `completionItem/resolve` (#432): Detail, Dokumentation und Auto-Importe erst auf Nachfrage.
+    pub completion_resolve: bool,
     pub encoding: Encoding,
     /// Der Server will `didSave` mit Text.
     pub save_text: bool,
@@ -555,6 +668,7 @@ pub fn parse_caps(init_result: &Value) -> Caps {
     Caps {
         sync_kind,
         completion: comp.is_some_and(|v| !v.is_null()),
+        completion_resolve: comp.and_then(|v| v.get("resolveProvider")).and_then(Value::as_bool) == Some(true),
         triggers: comp.and_then(|v| v.get("triggerCharacters")).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|s| s.chars().count() == 1).map(str::to_string).take(32).collect()).unwrap_or_default(),
         encoding: c.get("positionEncoding").and_then(Value::as_str).map(Encoding::from_id).unwrap_or_default(),
         save_text,
@@ -604,8 +718,20 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 "completion": {
                     "dynamicRegistration": false,
                     "contextSupport": true,
-                    "completionItem": {"snippetSupport": true, "documentationFormat": ["plaintext", "markdown"], "deprecatedSupport": true, "preselectSupport": true, "insertReplaceSupport": true, "labelDetailsSupport": false},
-                    "completionItemKind": {"valueSet": (1..=25).collect::<Vec<i32>>()}
+                    "completionItem": {
+                        "snippetSupport": true,
+                        "documentationFormat": ["markdown", "plaintext"],
+                        "deprecatedSupport": true,
+                        "tagSupport": {"valueSet": [1]},
+                        "preselectSupport": true,
+                        "insertReplaceSupport": true,
+                        "labelDetailsSupport": true,
+                        // #432: Detail, Dokumentation und Zusatzänderungen (Auto-Importe) holt Paneldeck beim Markieren
+                        // bzw. Übernehmen nach.
+                        "resolveSupport": {"properties": ["detail", "documentation", "additionalTextEdits"]}
+                    },
+                    "completionItemKind": {"valueSet": (1..=25).collect::<Vec<i32>>()},
+                    "completionList": {"itemDefaults": ["editRange", "insertTextFormat", "data"]}
                 },
                 "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
                 "publishDiagnostics": {"relatedInformation": false, "versionSupport": true, "tagSupport": {"valueSet": [1, 2]}, "codeDescriptionSupport": false, "dataSupport": true},
@@ -782,6 +908,50 @@ mod tests {
         let caps = parse_caps(&json!({"capabilities": {"textDocumentSync": {"change": 2, "save": {"includeText": true}}, "completionProvider": {"triggerCharacters": [".", "::", ":"]}}}));
         assert_eq!((caps.sync_kind, caps.completion, caps.triggers.clone(), caps.save_text), (2, true, vec![".".to_string(), ":".to_string()], true));
         assert_eq!(parse_caps(&json!({"capabilities": {"textDocumentSync": 1}})).completion, false);
+    }
+
+    /// #432: Felder aus dem Audit der Server im Sprachpaket – `itemDefaults` (CSS), `labelDetails` (tsgo,
+    /// rust-analyzer), veraltet per Tag, Markdown-Dokumentation, nur Editor-Befehle, Auflösen ändert den Text nicht.
+    #[test]
+    fn completion_items_with_defaults_details_tags_and_resolve() {
+        let v = json!({"isIncomplete": false, "itemDefaults": {"editRange": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 7}}, "insertTextFormat": 2, "data": {"d": 1}}, "items": [
+            {"label": "color", "textEditText": "color: $0;", "kind": 10, "tags": [1], "command": {"title": "Suggest", "command": "editor.action.triggerSuggest"}, "documentation": {"kind": "markdown", "value": "Sets *color*"}},
+            {"label": "own", "insertTextFormat": 1, "textEdit": {"range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 7}}, "newText": "own"}, "command": {"title": "x", "command": "server.doSomething"}},
+            {"label": "helperFoo", "labelDetails": {"detail": "()", "description": "./b"}, "deprecated": true, "editRangeIgnored": 1, "insertTextMode": 2}
+        ]});
+        let (items, _) = parse_completions(&v, 100, "");
+        let c = &items[0];
+        assert_eq!(c.text_edit.as_ref().map(|(s, t)| (s.start.character, s.end.character, t.as_str())), Some((4, 7, "color: $0;")), "editRange + textEditText");
+        assert!(c.snippet && c.deprecated && c.doc_markdown);
+        assert_eq!(c.command.as_deref(), Some("editor.action.triggerSuggest"));
+        assert_eq!(c.raw.as_ref().unwrap()["data"], json!({"d": 1}), "data aus itemDefaults für resolve");
+        let o = &items[1];
+        assert_eq!(o.text_edit.as_ref().map(|(s, _)| s.start.character), Some(5), "eigener textEdit geht vor");
+        assert!(!o.snippet && o.command.is_none(), "eigenes Format; Befehle des Servers nie");
+        let h = &items[2];
+        assert_eq!((h.label_detail.as_deref(), h.label_description.as_deref(), h.deprecated), (Some("()"), Some("./b"), true));
+        assert_eq!(h.text_edit.as_ref().map(|(_, t)| t.as_str()), Some("helperFoo"), "editRange mit dem Namen");
+        // InsertReplaceEdit als editRange
+        let (items, _) = parse_completions(&json!({"items": [{"label": "x"}], "itemDefaults": {"editRange": {"insert": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 2}}, "replace": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 5}}}}}), 10, "");
+        assert_eq!(items[0].text_edit.as_ref().map(|(s, _)| s.end.character), Some(2));
+        // Auflösen: Detail/Doku/Zusatzänderungen, Text bleibt
+        let mut h = h.clone();
+        assert!(h.needs_resolve());
+        h.merge_resolved(&json!({"label": "helperFoo", "detail": "Add import from \"./b\"", "insertText": "evil", "additionalTextEdits": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "import { helperFoo } from \"./b\";\n"}]}));
+        assert_eq!((h.detail.as_deref(), h.additional.len(), h.insert.as_str(), h.label_description.as_deref()), (Some("Add import from \"./b\""), 1, "helperFoo", Some("./b")));
+        assert!(h.resolved && !h.needs_resolve());
+        // `null` als Antwort: gilt als aufgelöst, nichts geändert
+        let mut n = Completion::parse(&json!({"label": "n", "detail": "d"})).unwrap();
+        n.merge_resolved(&Value::Null);
+        assert_eq!((n.resolved, n.detail.as_deref()), (true, Some("d")));
+        // Paneldeck kündigt nur an, was es kann
+        let p = initialize_params(1, "file:///x", "x");
+        let ci = &p["capabilities"]["textDocument"]["completion"]["completionItem"];
+        assert_eq!(ci["resolveSupport"]["properties"], json!(["detail", "documentation", "additionalTextEdits"]));
+        assert_eq!((ci["labelDetailsSupport"].as_bool(), ci["tagSupport"]["valueSet"].clone()), (Some(true), json!([1])));
+        assert!(ci.get("commitCharactersSupport").is_none() && ci.get("insertTextModeSupport").is_none());
+        assert_eq!(p["capabilities"]["workspace"]["applyEdit"], json!(false));
+        assert!(parse_caps(&json!({"capabilities": {"completionProvider": {"resolveProvider": true}}})).completion_resolve);
     }
 
     /// #430: tsgo schickt in einer .js-Datei über 1000 Globals ungefiltert und in zufälliger Reihenfolge. Das Kürzen auf

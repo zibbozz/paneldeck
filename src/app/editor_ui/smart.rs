@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 pub(super) const AUTO_PAUSE: Duration = Duration::from_millis(100);
 /// Zeilen im Popup.
 pub(super) const POPUP_ROWS: usize = 12;
+/// #432: So lange muss ein Eintrag markiert bleiben, bevor er aufgelöst wird (schnelles Blättern fragt nicht jeden an).
+pub(super) const RESOLVE_PAUSE: Duration = Duration::from_millis(80);
+/// #432: So lange wird nach dem Übernehmen auf die Auflösung (Auto-Import) gewartet.
+const LATE_RESOLVE_MAX: Duration = Duration::from_secs(3);
 /// So viele Vorschläge behält das Popup je Antwort (#430: tsgo liefert in JavaScript über 1000 Globals; bei mehr bleiben
 /// die zum getippten Wort passenden, und Paneldeck fragt beim Weitertippen neu).
 pub(crate) const COMPLETION_MAX: usize = 2000;
@@ -96,6 +100,24 @@ pub(crate) struct Popup {
     pub at: (u64, usize),
     /// Fläche des Popups im letzten Bild (ein Klick darauf schließt es nicht wegen des Fokus).
     pub rect: Option<egui::Rect>,
+    /// #432: Markierter Eintrag (Index in `items`) und seit wann – nach [`RESOLVE_PAUSE`] wird er aufgelöst.
+    pub marked: Option<(usize, Instant)>,
+    /// Laufendes `completionItem/resolve`: (Ticket, Index in `items`).
+    pub resolving: Option<(u64, usize)>,
+}
+
+/// #432: Ein übernommener Vorschlag, dessen Auflösung (Auto-Import …) noch aussteht: die Zusatzänderungen folgen,
+/// sobald die Antwort da ist – nur wenn sich das Dokument seitdem nicht geändert hat und nur vor dem eingefügten Text.
+#[derive(Clone, Debug)]
+pub(crate) struct LateResolve {
+    pub doc: u64,
+    pub group: u64,
+    pub ticket: u64,
+    /// Stand des Dokuments direkt nach dem Übernehmen.
+    pub rev: u64,
+    /// Anfang des ersetzten Bereichs (Position des Servers im Text vor dem Übernehmen).
+    pub before: proto::Pos,
+    pub at: Instant,
 }
 
 /// Laufendes Snippet: die übrigen Tab-Stopps (als Auswahlen, sie folgen dem Text).
@@ -128,6 +150,8 @@ pub(crate) struct SmartUi {
     pub window_sel: Option<lsp::Key>,
     pub popup: Option<Popup>,
     pub snippet: Option<Snippet>,
+    /// #432: Übernommener Vorschlag, dessen Auflösung noch aussteht.
+    pub late: Option<LateResolve>,
     /// Von selbst fragen, sobald die Pause um ist: (Dokument, Gruppe, fällig).
     pub auto: Option<(u64, u64, Instant)>,
     ticket: u64,
@@ -637,19 +661,25 @@ impl EditorUi {
                     {
                         p.incomplete = incomplete;
                         p.items = items;
+                        // Neue Liste: Indizes der laufenden Auflösung gelten nicht mehr (#432).
+                        p.resolving = None;
+                        p.marked = None;
                         p.waiting = false;
                         self.smart_refilter();
                     }
                 }
+                client::Reply::CompletionResolved { ticket, item } => self.completion_resolved(ticket, Some(&item)),
                 client::Reply::Failed { ticket, .. } => {
                     if self.smart.popup.as_ref().is_some_and(|p| p.ticket == ticket) {
                         self.smart.popup = None;
                     }
+                    self.completion_resolved(ticket, None);
                 }
                 // #397: Hover, Gehe zu, Umbenennen … – die Oberfläche folgt (Protokoll-Schicht schon in `crate::lsp`).
                 client::Reply::Feature { .. } => {}
             }
         }
+        busy |= self.completion_resolve_tick(now);
         busy |= self.nav_tick();
         busy |= self.outline_tick(now, settings);
         // MCP-Läufe (#397) nach dem Einsortieren der Antworten: abgebrochene Anfragen erkennen.
@@ -854,7 +884,7 @@ impl EditorUi {
         if c.complete(&uri, pos, trigger, ticket, COMPLETION_MAX, &typed) {
             let items = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.start == start).map(|p| p.items.clone()).unwrap_or_default();
             let rect = self.smart.popup.as_ref().filter(|p| p.doc == doc && p.group == g).and_then(|p| p.rect);
-            self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false, at, rect });
+            self.smart.popup = Some(Popup { doc, group: g, start, items, shown: Vec::new(), selected: 0, ticket, waiting: true, incomplete: false, at, rect, marked: None, resolving: None });
             self.smart_refilter();
         }
     }
@@ -970,12 +1000,20 @@ impl EditorUi {
         }
     }
 
-    /// Gewählten Vorschlag übernehmen (ein Rückgängig-Schritt; Snippets mit Tab-Stopps).
+    /// Gewählten Vorschlag übernehmen (ein Rückgängig-Schritt; Snippets mit Tab-Stopps). Ist er noch nicht aufgelöst
+    /// (#432), folgen seine Zusatzänderungen (Auto-Import) mit der Antwort des Servers als eigener Schritt.
     pub(crate) fn smart_accept(&mut self) -> bool {
         let Some(p) = self.smart.popup.take() else { return false };
         let Some(&i) = p.shown.get(p.selected) else { return false };
         let item = p.items[i].clone();
         let enc = self.smart.docs.get(&p.doc).map(|d| d.encoding).unwrap_or_default();
+        let can_resolve = item.needs_resolve() && self.smart_can_resolve(p.doc);
+        // Auflösung noch offen: die laufende Anfrage weiterverwenden, sonst neu fragen.
+        let late_ticket = match p.resolving {
+            _ if !can_resolve => None,
+            Some((t, idx)) if idx == i => Some(t),
+            _ => self.completion_resolve_send(p.doc, &item),
+        };
         let Some(idx) = self.panes.groups.get(&p.group).map(|g| g.active) else { return false };
         let (Some(view), Some(e)) = self.view_doc_mut(p.group, idx) else { return false };
         let Some(doc) = e.doc.as_mut() else { return false };
@@ -998,6 +1036,8 @@ impl EditorUi {
         edits.sort_by_key(|t| t.range.start);
         // Vor dem Hauptbereich eingefügte Zusatztexte verschieben ihn.
         let shift: isize = edits.iter().filter(|t| t.range.end <= range.start && t.range != range).map(|t| t.text.chars().count() as isize - t.range.len() as isize).sum();
+        // Anfang des ersetzten Bereichs als Position des Servers (für die nachgereichten Zusatzänderungen).
+        let before = char_to_lsp(doc, range.start, enc);
         doc.break_undo_group();
         let ok = doc.apply_edits(&mut sels.clone(), edits, EditOrigin::User).unwrap_or(false);
         doc.break_undo_group();
@@ -1025,7 +1065,116 @@ impl EditorUi {
         view.reveal = true;
         e.on_user_edit();
         self.smart.snippet = snippet;
+        self.smart.late = late_ticket.map(|ticket| LateResolve { doc: p.doc, group: p.group, ticket, rev, before, at: Instant::now() });
+        // Editor-Befehle des Vorschlags (CSS: nach `color: ` gleich die Werte vorschlagen).
+        match item.command.as_deref() {
+            Some("editor.action.triggerSuggest") => self.smart_complete(p.doc, p.group, None),
+            Some("editor.action.triggerParameterHints") => {
+                self.signature_request(p.doc, p.group, None, false);
+            }
+            _ => {}
+        }
         true
+    }
+
+    /// Kann der Server dieses Dokuments Vorschläge auflösen (`completionItem/resolve`, #432)?
+    fn smart_can_resolve(&self, doc: u64) -> bool {
+        self.smart.docs.get(&doc).and_then(|x| self.smart.servers.entries.get(&x.key)).and_then(|en| en.client.as_ref()).is_some_and(|c| c.caps.completion_resolve && c.state == client::State::Ready)
+    }
+
+    /// `completionItem/resolve` für `item` senden; liefert das Ticket.
+    fn completion_resolve_send(&mut self, doc: u64, item: &proto::Completion) -> Option<u64> {
+        let raw = item.raw.clone()?;
+        let key = self.smart.docs.get(&doc)?.key.clone();
+        let ticket = self.smart_ticket();
+        let c = self.smart.servers.client(&key)?;
+        c.resolve_completion(&raw, ticket).then_some(ticket)
+    }
+
+    /// Je Bild (#432): den markierten Eintrag nach einer kurzen Pause auflösen lassen; eine zu lange ausstehende
+    /// nachgereichte Auflösung verwerfen. Liefert, ob noch etwas aussteht (neu zeichnen).
+    fn completion_resolve_tick(&mut self, now: Instant) -> bool {
+        if self.smart.late.as_ref().is_some_and(|l| now.duration_since(l.at) > LATE_RESOLVE_MAX) {
+            self.smart.late = None;
+        }
+        let busy = self.smart.late.is_some();
+        let Some(p) = self.smart.popup.as_mut() else { return busy };
+        if p.waiting {
+            return busy;
+        }
+        let Some(&i) = p.shown.get(p.selected) else { return busy };
+        match p.marked {
+            Some((m, _)) if m == i => {}
+            _ => p.marked = Some((i, now)),
+        }
+        let (doc, since) = (p.doc, p.marked.map(|(_, t)| t).unwrap_or(now));
+        let want = p.items[i].needs_resolve() && p.resolving.is_none_or(|(_, idx)| idx != i);
+        if !want {
+            return busy || p.resolving.is_some();
+        }
+        if now.duration_since(since) < RESOLVE_PAUSE {
+            return true;
+        }
+        let item = p.items[i].clone();
+        if !self.smart_can_resolve(doc) {
+            return busy;
+        }
+        let sent = self.completion_resolve_send(doc, &item);
+        let Some(p) = self.smart.popup.as_mut() else { return busy };
+        match sent {
+            Some(t) => {
+                p.resolving = Some((t, i));
+                true
+            }
+            // Nicht gesendet: nicht in jedem Bild neu versuchen.
+            None => {
+                p.items[i].resolved = true;
+                busy
+            }
+        }
+    }
+
+    /// Antwort auf `completionItem/resolve` (#432; `None` = Fehler/Zeitgrenze): in den markierten Eintrag des Popups
+    /// übernehmen bzw. die Zusatzänderungen eines schon übernommenen Vorschlags nachreichen.
+    fn completion_resolved(&mut self, ticket: u64, item: Option<&serde_json::Value>) {
+        if let Some(p) = self.smart.popup.as_mut()
+            && let Some((t, i)) = p.resolving
+            && t == ticket
+        {
+            p.resolving = None;
+            if let Some(it) = p.items.get_mut(i) {
+                it.merge_resolved(item.unwrap_or(&serde_json::Value::Null));
+            }
+        }
+        if !self.smart.late.as_ref().is_some_and(|l| l.ticket == ticket) {
+            return;
+        }
+        let Some(l) = self.smart.late.take() else { return };
+        let Some(v) = item else { return };
+        let mut c = proto::Completion::default();
+        c.merge_resolved(v);
+        if c.additional.is_empty() {
+            return;
+        }
+        let enc = self.smart.docs.get(&l.doc).map(|d| d.encoding).unwrap_or_default();
+        let Some(idx) = self.panes.groups.get(&l.group).and_then(|g| g.tabs.iter().position(|t| t.doc == l.doc)) else { return };
+        let (Some(view), Some(e)) = self.view_doc_mut(l.group, idx) else { return };
+        let Some(doc) = e.doc.as_mut() else { return };
+        if doc.revision() != l.rev {
+            return;
+        }
+        let edits = late_edits(doc, &c.additional, l.before, enc);
+        if edits.is_empty() {
+            return;
+        }
+        view.sync(doc);
+        let Some(sels) = view.sels.as_mut() else { return };
+        doc.break_undo_group();
+        let ok = doc.apply_edits(sels, edits, EditOrigin::User).unwrap_or(false);
+        doc.break_undo_group();
+        if ok {
+            e.on_user_edit();
+        }
     }
 
     /// Tab im Snippet: zum nächsten Stopp. Liefert, ob es einen gab.
@@ -1127,6 +1276,28 @@ fn to_shown(doc: &crate::editor::Document, items: &[proto::Diagnostic], enc: pro
             Shown { range: r, line: lc.line, col: lc.col, severity: d.severity, message: d.message.clone(), unnecessary: d.unnecessary, deprecated: d.deprecated, source: d.source.clone(), code: d.code.clone() }
         })
         .collect()
+}
+
+/// Zeichen `c` als Position des Servers (Zeile, Spalte in seiner Kodierung).
+pub(crate) fn char_to_lsp(doc: &crate::editor::Document, c: usize, enc: proto::Encoding) -> proto::Pos {
+    let lc = crate::editor::text::pos_to_linecol(doc.rope(), c.min(doc.len_chars()));
+    let line = doc.line_string(lc.line);
+    proto::Pos { line: lc.line as u32, character: enc.column_of(line.trim_end_matches(['\n', '\r']), lc.col) }
+}
+
+/// #432: Nachgereichte Zusatzänderungen eines schon übernommenen Vorschlags. Sie beziehen sich auf den Text vor dem
+/// Übernehmen; gültig bleiben nur die, die ganz vor dem ersetzten Bereich (`before`) enden – dort ist der Text
+/// unverändert (Auto-Importe stehen oben). Überlappende werden verworfen.
+pub(crate) fn late_edits(doc: &crate::editor::Document, additional: &[(proto::Span, String)], before: proto::Pos, enc: proto::Encoding) -> Vec<TextEdit> {
+    let mut v: Vec<TextEdit> = additional.iter().filter(|(sp, _)| sp.start <= sp.end && sp.end <= before).map(|(sp, t)| TextEdit::new(span_to_chars(doc, *sp, enc), t.clone())).collect();
+    v.sort_by_key(|t| (t.range.start, t.range.end));
+    let mut out: Vec<TextEdit> = Vec::with_capacity(v.len());
+    for t in v {
+        if out.last().is_none_or(|l| l.range.end <= t.range.start) {
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// Vorschläge filtern und sortieren: Anfang (ohne Groß/Klein) vor Teilfolge, dann `sortText`.
@@ -1544,6 +1715,29 @@ mod tests {
         let mut ed = EditorUi::default();
         let id = ed.open_path(Path::new(r"C:\pd-none\a\..\b\x.txt"), false);
         assert_eq!(ed.docs[&id].path.as_deref(), Some(Path::new(r"C:\pd-none\b\x.txt")));
+    }
+
+    /// #432: nachgereichte Auto-Importe gelten nur vor dem eingefügten Text, überlappende fallen weg.
+    #[test]
+    fn late_resolve_edits_only_before_the_accepted_text() {
+        let d = crate::editor::Document::from_text("const x = 1;\nhelperFoo\n");
+        let pos = |line, character| proto::Pos { line, character };
+        let sp = |a: proto::Pos, b: proto::Pos| proto::Span { start: a, end: b };
+        let before = char_to_lsp(&d, d.line_to_char(1), proto::Encoding::default());
+        assert_eq!(before, pos(1, 0));
+        let import = "import { helperFoo } from \"./b\";\n".to_string();
+        let add = vec![
+            (sp(pos(0, 0), pos(0, 0)), import.clone()),
+            (sp(pos(0, 0), pos(0, 0)), "doppelt".to_string()),
+            (sp(pos(1, 2), pos(1, 4)), "im eingefügten Text".to_string()),
+            (sp(pos(0, 6), pos(0, 7)), "y".to_string()),
+            (sp(pos(0, 6), pos(0, 9)), "überlappt".to_string()),
+            (sp(pos(2, 0), pos(2, 0)), "dahinter".to_string()),
+        ];
+        let e = late_edits(&d, &add, before, proto::Encoding::default());
+        assert_eq!(e.len(), 3, "nur vor dem Bereich, Überlappendes fällt weg (zwei Einfügungen am selben Ort sind erlaubt)");
+        assert_eq!((e[0].range.clone(), e[0].text.as_str()), (0..0, import.as_str()));
+        assert_eq!((e[1].text.as_str(), e[2].range.clone()), ("doppelt", 6..7));
     }
 
     #[test]

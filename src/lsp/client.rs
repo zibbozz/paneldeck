@@ -114,6 +114,8 @@ enum Event {
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Completions { ticket: u64, items: Vec<Completion>, incomplete: bool },
+    /// Antwort auf `completionItem/resolve` (#432): der aufgelöste Eintrag ([`Completion::merge_resolved`]).
+    CompletionResolved { ticket: u64, item: Value },
     /// Zeitgrenze oder Fehler des Servers (`ticket` der Anfrage).
     Failed { ticket: u64, message: String },
     /// Antwort auf eine Anfrage aus #397: Art, Dokument und dessen Version beim Fragen (die Oberfläche verwirft, was
@@ -145,6 +147,8 @@ enum Pending {
     Shutdown,
     /// `typed` = beim Fragen schon getippter Wortanfang (#430: bestimmt, was beim Kürzen auf `max` bleibt).
     Completion { ticket: u64, max: usize, typed: String },
+    /// `completionItem/resolve` (#432).
+    CompletionResolve { ticket: u64 },
     /// Diagnosen abholen (Pull): Adresse und Version beim Fragen.
     Diagnostic { uri: String, version: i64 },
     /// Anfrage aus #397: Dokument und Version beim Fragen; `asked` = alle offenen Dokumente beim Fragen (nur für
@@ -211,9 +215,51 @@ pub struct Client {
     started: Instant,
     /// Stand des Fortschritts (`$/progress`): Titel/Meldung, solange etwas läuft.
     pub progress: Option<String>,
+    /// Laufende Fortschritte je Token (#432: rust-analyzer meldet mehrere zugleich; das Ende des einen darf den
+    /// anderen nicht ausblenden). Angezeigt wird der zuletzt gemeldete.
+    progress_tokens: Vec<Progress>,
     /// Projektwurzel des Servers (#397): Grenze für Bearbeitungen, Umrechnung der Adressen in Pfade. Setzt
     /// [`super::Servers::ensure`]; ohne Bereich werden alle Bearbeitungen abgelehnt.
     pub scope: Option<EditScope>,
+}
+
+/// Einen `$/progress`-Schritt einsortieren (#432): `begin` legt den Token an (Titel), `report` ändert die Meldung
+/// (Titel bleibt), `end` entfernt nur diesen Token. Liefert die Anzeige: der zuletzt gemeldete laufende Fortschritt.
+fn progress_step(tokens: &mut Vec<Progress>, token: &str, v: Option<&Value>) -> Option<String> {
+    let text = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(80).collect::<String>());
+    match v.and_then(|v| v.get("kind")).and_then(Value::as_str) {
+        Some("begin") => {
+            tokens.retain(|p| p.token != token);
+            if tokens.len() >= 64 {
+                tokens.remove(0);
+            }
+            tokens.push(Progress { token: token.to_string(), title: text("title").unwrap_or_else(|| "…".into()), message: text("message") });
+        }
+        Some("report") => {
+            if let Some(i) = tokens.iter().position(|p| p.token == token) {
+                let mut p = tokens.remove(i);
+                if let Some(m) = text("message") {
+                    p.message = Some(m);
+                }
+                tokens.push(p);
+            }
+        }
+        Some("end") => tokens.retain(|p| p.token != token),
+        _ => {}
+    }
+    tokens.last().map(|p| match &p.message {
+        Some(m) if p.title != "…" => format!("{} – {m}", p.title).chars().take(80).collect(),
+        Some(m) => m.clone(),
+        None => p.title.clone(),
+    })
+}
+
+/// Ein laufender Fortschritt (`$/progress`, #432).
+#[derive(Clone, Debug, PartialEq)]
+struct Progress {
+    token: String,
+    title: String,
+    message: Option<String>,
 }
 
 impl Client {
@@ -285,6 +331,7 @@ impl Client {
             last_used: Instant::now(),
             started: Instant::now(),
             progress: None,
+            progress_tokens: Vec::new(),
             scope: None,
         };
         let root_s = root.to_string_lossy().to_string();
@@ -489,6 +536,20 @@ impl Client {
         true
     }
 
+    /// Einen Vorschlag auflösen lassen (`completionItem/resolve`, #432): `raw` = der Eintrag, wie der Server ihn
+    /// geschickt hat. Die Antwort kommt als [`Reply::CompletionResolved`] mit diesem `ticket`. Eine noch offene
+    /// Auflösung wird abgebrochen (immer nur der markierte Eintrag).
+    pub fn resolve_completion(&mut self, raw: &Value, ticket: u64) -> bool {
+        if self.state != State::Ready || !self.caps.completion_resolve {
+            return false;
+        }
+        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::CompletionResolve { .. })).map(|(id, _)| *id).collect();
+        self.cancel_ids(ids);
+        self.request(Pending::CompletionResolve { ticket }, "completionItem/resolve", raw.clone());
+        self.last_used = Instant::now();
+        true
+    }
+
     /// Anfragen abbrechen, deren Ergebnis keiner mehr will (`$/cancelRequest`).
     pub fn cancel_completions(&mut self) {
         let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Completion { .. })).map(|(id, _)| *id).collect();
@@ -617,7 +678,7 @@ impl Client {
 
     /// Anfrage mit diesem `ticket` abbrechen (Vervollständigen oder #397).
     pub fn cancel_ticket(&mut self, ticket: u64) {
-        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { ticket: t, .. } | Pending::Completion { ticket: t, .. } if *t == ticket)).map(|(id, _)| *id).collect();
+        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { ticket: t, .. } | Pending::Completion { ticket: t, .. } | Pending::CompletionResolve { ticket: t } if *t == ticket)).map(|(id, _)| *id).collect();
         self.cancel_ids(ids);
     }
 
@@ -725,14 +786,14 @@ impl Client {
             .pending
             .iter()
             .filter(|(_, (p, at))| match p {
-                Pending::Completion { .. } => now.duration_since(*at) > short,
+                Pending::Completion { .. } | Pending::CompletionResolve { .. } => now.duration_since(*at) > short,
                 Pending::Feature { kind, .. } => now.duration_since(*at) > if kind.interactive() { short } else { long },
                 _ => false,
             })
             .map(|(id, _)| *id)
             .collect();
         for id in late {
-            if let Some((Pending::Completion { ticket, .. } | Pending::Feature { ticket, .. }, _)) = self.pending.remove(&id) {
+            if let Some((Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket } | Pending::Feature { ticket, .. }, _)) = self.pending.remove(&id) {
                 self.send(proto::notification("$/cancelRequest", json!({"id": id})));
                 self.replies.push(Reply::Failed { ticket, message: "timeout".into() });
                 any = true;
@@ -758,7 +819,7 @@ impl Client {
         if !matches!(self.state, State::Exited(_)) {
             self.state = State::Exited(why);
             for (_, (p, _)) in self.pending.drain() {
-                if let Pending::Completion { ticket, .. } | Pending::Feature { ticket, .. } = p {
+                if let Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket } | Pending::Feature { ticket, .. } = p {
                     self.replies.push(Reply::Failed { ticket, message: "server ended".into() });
                 }
             }
@@ -793,7 +854,8 @@ impl Client {
                         let (items, incomplete) = proto::parse_completions(&v, max, &typed);
                         self.replies.push(Reply::Completions { ticket, items, incomplete });
                     }
-                    (Pending::Completion { ticket, .. }, Err((_, msg))) => self.replies.push(Reply::Failed { ticket, message: msg }),
+                    (Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket }, Err((_, msg))) => self.replies.push(Reply::Failed { ticket, message: msg }),
+                    (Pending::CompletionResolve { ticket }, Ok(item)) => self.replies.push(Reply::CompletionResolved { ticket, item }),
                     (Pending::Diagnostic { uri, version }, Ok(v)) => {
                         // Nur zum Stand, nach dem gefragt wurde; „unverändert“ lässt die alten stehen.
                         if self.docs.get(&uri) == Some(&version)
@@ -838,15 +900,9 @@ impl Client {
                         self.log.push(format!("{method}: {msg}"));
                     }
                     "$/progress" => {
+                        let token = params.get("token").map(|t| t.to_string()).unwrap_or_default();
                         let v = params.get("value");
-                        match v.and_then(|v| v.get("kind")).and_then(Value::as_str) {
-                            Some("begin") | Some("report") => {
-                                let t = v.and_then(|v| v.get("title").or_else(|| v.get("message"))).and_then(Value::as_str).unwrap_or("…");
-                                self.progress = Some(t.chars().take(80).collect());
-                            }
-                            Some("end") => self.progress = None,
-                            _ => {}
-                        }
+                        self.progress = progress_step(&mut self.progress_tokens, &token, v);
                     }
                     _ => {}
                 }
@@ -1009,7 +1065,7 @@ pub(crate) mod tests {
                 let id = m.get("id").cloned();
                 match method.as_str() {
                     "initialize" => {
-                        let caps = if pull { json!({"textDocumentSync": 1, "diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}}) } else { json!({"textDocumentSync": 1, "completionProvider": {"triggerCharacters": ["."]}}) };
+                        let caps = if pull { json!({"textDocumentSync": 1, "diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}}) } else { json!({"textDocumentSync": 1, "completionProvider": {"triggerCharacters": ["."], "resolveProvider": true}}) };
                         let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), json!({"capabilities": caps})));
                         // Der Server versucht, eine Datei zu ändern: muss abgelehnt werden.
                         let _ = proto::write_message(&mut s_out, &json!({"jsonrpc": "2.0", "id": "s1", "method": "workspace/applyEdit", "params": {"edit": {}}}));
@@ -1028,7 +1084,15 @@ pub(crate) mod tests {
                         let _ = proto::write_message(&mut s_out, &proto::notification("textDocument/publishDiagnostics", json!({"uri": uri, "version": diag_version, "diagnostics": [d]})));
                     }
                     "textDocument/completion" => {
-                        let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), json!([{"label": "len", "kind": 2}, {"label": "last", "kind": 3}])));
+                        let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), json!([{"label": "len", "kind": 2, "data": {"n": 1}}, {"label": "last", "kind": 3}])));
+                    }
+                    // #432: Auflösen bringt Dokumentation und einen Auto-Import (der Eintrag kommt samt `data` zurück).
+                    "completionItem/resolve" => {
+                        let mut item = m["params"].clone();
+                        item["documentation"] = json!({"kind": "markdown", "value": "**len** of it"});
+                        item["additionalTextEdits"] = json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "use x;
+"}]);
+                        let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), item));
                     }
                     "shutdown" => {
                         let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), Value::Null));
@@ -1074,6 +1138,22 @@ pub(crate) mod tests {
             Reply::Completions { ticket, items, incomplete } => assert_eq!((*ticket, items[0].label.as_str(), items.len(), *incomplete), (8, "last", 1, true)),
             r => panic!("{r:?}"),
         }
+        // #432: completionItem/resolve mit dem ursprünglichen Eintrag (samt `data`), Ergebnis wird übernommen.
+        assert!(c.caps.completion_resolve);
+        let raw = json!({"label": "len", "kind": 2, "data": {"n": 1}});
+        let mut item = proto::Completion::parse(&raw).unwrap();
+        assert!(item.needs_resolve() && item.documentation.is_none());
+        assert!(c.resolve_completion(item.raw.as_deref().unwrap(), 9));
+        wait(&mut c, |c| !c.replies.is_empty());
+        match c.take_replies().remove(0) {
+            Reply::CompletionResolved { ticket: 9, item: v } => item.merge_resolved(&v),
+            r => panic!("{r:?}"),
+        }
+        assert!(item.resolved && !item.needs_resolve() && item.doc_markdown);
+        assert_eq!(item.documentation.as_deref(), Some("**len** of it"));
+        assert_eq!(item.additional.len(), 1);
+        let sent = seen.lock().unwrap().iter().find(|m| m["method"] == "completionItem/resolve").cloned().unwrap();
+        assert_eq!(sent["params"]["data"], json!({"n": 1}), "data unverändert zurück");
         // Die Antwort auf applyEdit war ein Fehler
         let t0 = Instant::now();
         loop {
@@ -1355,6 +1435,19 @@ pub(crate) mod tests {
         wait(&mut c, |c| c.log.lines().any(|l| l.contains("refused server request workspace/applyEdit")));
         c.stop();
         assert!(matches!(c.state, State::Exited(_)));
+    }
+
+    /// #432: Mehrere Fortschritte zugleich (rust-analyzer): das Ende des einen blendet den anderen nicht aus.
+    #[test]
+    fn progress_tokens_end_independently() {
+        let mut t = Vec::new();
+        let begin = |title: &str| json!({"kind": "begin", "title": title});
+        assert_eq!(progress_step(&mut t, "1", Some(&begin("Indexing"))).as_deref(), Some("Indexing"));
+        assert_eq!(progress_step(&mut t, "2", Some(&begin("Fetching"))).as_deref(), Some("Fetching"));
+        assert_eq!(progress_step(&mut t, "1", Some(&json!({"kind": "report", "message": "3/10"}))).as_deref(), Some("Indexing – 3/10"));
+        assert_eq!(progress_step(&mut t, "2", Some(&json!({"kind": "end"}))).as_deref(), Some("Indexing – 3/10"), "Indexing läuft weiter");
+        assert_eq!(progress_step(&mut t, "9", Some(&json!({"kind": "report", "message": "x"}))).as_deref(), Some("Indexing – 3/10"), "unbekannter Token");
+        assert_eq!(progress_step(&mut t, "1", Some(&json!({"kind": "end"}))), None);
     }
 
     /// Server hinter einer `.cmd`-Hülle in einem Pfad mit Leerzeichen startet wirklich (Review: cmd-Zeile über
