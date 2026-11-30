@@ -93,6 +93,8 @@ pub(crate) struct EditorPrefs {
     pub smart_auto: bool,
     /// Hover nach dieser Ruhe der Maus (#397; `None` = aus).
     pub smart_hover: Option<std::time::Duration>,
+    /// Größe des Hover-Popups (Breite, Höhe; #427).
+    pub smart_hover_size: (u32, u32),
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
     pub smart_signature: bool,
     /// Quick-Fixes (#397): Glühbirne am Rand nach dieser Ruhe des Cursors (`None` = aus; Strg+. geht immer).
@@ -168,6 +170,7 @@ impl Default for EditorPrefs {
             multi: MultiPrefs::default(),
             smart_auto: true,
             smart_hover: Some(std::time::Duration::from_millis(300)),
+            smart_hover_size: (crate::lsp::HOVER_WIDTH_DEFAULT, crate::lsp::HOVER_HEIGHT_DEFAULT),
             smart_signature: true,
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
@@ -999,6 +1002,16 @@ impl super::App {
         let c = ctx.clone();
         if let Some(d) = self.ed.ai_tick(&self.settings.editor.ai, &self.settings.llm_servers, self.settings.language, std::sync::Arc::new(move || c.request_repaint())) {
             ctx.request_repaint_after(d);
+        }
+        // #427: Die mit der Maus gezogene Größe des Hover-Popups dauerhaft speichern.
+        if let Some((w, h)) = self.ed.smart.info.size_save.take() {
+            let s = &mut self.settings.editor.smart;
+            if (s.hover_width, s.hover_height) != (w, h) {
+                s.hover_width = w;
+                s.hover_height = h;
+                self.settings.sanitize();
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
         }
         let Some(delay) = prefs.autosave else { return };
         let mut next: Option<std::time::Duration> = None;

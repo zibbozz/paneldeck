@@ -1682,7 +1682,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         ui.ctx().request_repaint_after(Duration::from_millis(60));
     }
     if ed.smart.info.hover.as_ref().is_some_and(|h| h.group == g && h.doc == doc_id) {
-        super::smart_ui::hover_popup(ui, ed, cx.lang);
+        super::smart_ui::hover_popup(ui, ed, cx.lang, cx.prefs.smart_hover_size);
     }
     // Signaturhilfe über der Cursorzeile (verdeckt das Popup der Vervollständigung nicht).
     if let Some(top) = out.caret_top

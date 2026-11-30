@@ -494,36 +494,57 @@ fn markdown_images_keep_only_their_alt_text() {
     assert_eq!(strip_images("plain [link](u)"), "plain [link](u)");
 }
 
-/// Hover-Popup (#397): Diagnosen oben, darunter die Dokumentation des Servers.
-pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang) {
+/// Hover-Popup (#397): Diagnosen oben, darunter die Dokumentation des Servers. Seit 3.5.1 (#427) mit der Maus am
+/// rechten und unteren Rand sowie an der Ecke größenveränderbar (`size` = gespeicherte Breite und Höhe); Doppelklick auf
+/// die Ecke setzt die Standardgröße. Der Inhalt scrollt senkrecht. Mit der Standardgröße schrumpft das Popup wie früher auf
+/// den Inhalt, eine eigene Größe gilt fest.
+pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32, u32)) {
     use crate::lsp::features::Content;
-    let Some(h) = ed.smart.info.hover.as_ref() else { return };
+    let Some(h) = ed.smart.info.hover.as_mut() else { return };
+    // Die gezogene Größe gilt, bis die Einstellung sie übernommen hat.
+    if h.live.is_some_and(|(w, hh)| !h.dragging && (w.round() as u32, hh.round() as u32) == size) {
+        h.live = None;
+    }
+    let screen = ui.ctx().content_rect().size();
+    let (w, hgt) = super::smart_info::clamp_hover_size(h.live.map_or(size.0 as f32, |l| l.0), h.live.map_or(size.1 as f32, |l| l.1), screen);
+    let fixed = h.live.is_some() || super::smart_info::is_custom_size(size);
+    let h = &*h;
     let id = style::salted(egui::Id::new(("ed_hover", h.group)));
     let u = style::ui();
+    // Ergebnis der Ränder: neue Größe, Ziehen, Ende des Ziehens, Doppelklick.
+    let mut grip: Option<((f32, f32), bool, bool, bool)> = None;
     let r = egui::Area::new(id).order(egui::Order::Tooltip).fixed_pos(h.at + Vec2::new(0.0, 14.0)).constrain(true).show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_max_width(560.0);
-            for (sev, msg) in &h.diags {
-                let (icon, c) = match sev {
-                    Severity::Error => ("✖", u.diag_error),
-                    Severity::Warning => ("⚠", u.diag_warning),
-                    Severity::Information => ("ℹ", u.diag_info),
-                    Severity::Hint => ("·", u.diag_hint),
-                };
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(icon).color(c));
-                    let m: String = msg.chars().take(2000).collect();
-                    ui.add(egui::Label::new(m).wrap());
-                });
+        let fr = egui::Frame::popup(ui.style()).show(ui, |ui| {
+            if fixed {
+                ui.set_width(w);
+            } else {
+                ui.set_max_width(w);
             }
-            if !h.diags.is_empty() && (h.hover.is_some() || h.waiting) {
-                ui.separator();
+            let mut sa = egui::ScrollArea::vertical().id_salt("hover_scroll").max_height(hgt).auto_shrink([!fixed, !fixed]);
+            if fixed {
+                sa = sa.min_scrolled_height(hgt);
             }
-            if h.waiting && h.hover.is_none() {
-                ui.label(RichText::new(lang.t("Lädt …", "Loading …")).small().color(style::dim(ui)));
-            }
-            if let Some(x) = &h.hover {
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            sa.show(ui, |ui| {
+                for (sev, msg) in &h.diags {
+                    let (icon, c) = match sev {
+                        Severity::Error => ("✖", u.diag_error),
+                        Severity::Warning => ("⚠", u.diag_warning),
+                        Severity::Information => ("ℹ", u.diag_info),
+                        Severity::Hint => ("·", u.diag_hint),
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(icon).color(c));
+                        let m: String = msg.chars().take(2000).collect();
+                        ui.add(egui::Label::new(m).wrap());
+                    });
+                }
+                if !h.diags.is_empty() && (h.hover.is_some() || h.waiting) {
+                    ui.separator();
+                }
+                if h.waiting && h.hover.is_none() {
+                    ui.label(RichText::new(lang.t("Lädt …", "Loading …")).small().color(style::dim(ui)));
+                }
+                if let Some(x) = &h.hover {
                     for c in &x.contents {
                         match c {
                             Content::Markdown(s) => markdown(ui, s, 200),
@@ -533,12 +554,62 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang) {
                             Content::Code { language, value } => super::smart_md::code_block(ui, language, value),
                         }
                     }
-                });
-            }
+                }
+            });
         });
+        // Griffe (#427): rechter Rand, unterer Rand, Ecke – im Popup, über dem Inhalt.
+        let rc = fr.response.rect;
+        let t = 6.0;
+        let zones = [
+            ("r", Rect::from_min_max(Pos2::new(rc.right() - t, rc.top() + t), Pos2::new(rc.right(), rc.bottom() - 14.0)), egui::CursorIcon::ResizeHorizontal, (1.0, 0.0)),
+            ("b", Rect::from_min_max(Pos2::new(rc.left() + t, rc.bottom() - t), Pos2::new(rc.right() - 14.0, rc.bottom())), egui::CursorIcon::ResizeVertical, (0.0, 1.0)),
+            ("c", Rect::from_min_max(rc.right_bottom() - Vec2::splat(14.0), rc.right_bottom()), egui::CursorIcon::ResizeNwSe, (1.0, 1.0)),
+        ];
+        let (mut dx, mut dy, mut dragging, mut stopped, mut double) = (0.0, 0.0, false, false, false);
+        for (name, zone, cursor, (mx, my)) in zones {
+            let resp = ui.interact(zone, id.with(name), Sense::click_and_drag()).on_hover_cursor(cursor);
+            if resp.double_clicked() {
+                double = true;
+            }
+            if resp.dragged() {
+                dragging = true;
+                let d = resp.drag_delta();
+                dx += d.x * mx;
+                dy += d.y * my;
+            }
+            stopped |= resp.drag_stopped();
+        }
+        let col = style::dim(ui);
+        let c = rc.right_bottom() - Vec2::splat(3.0);
+        for k in [4.0_f32, 8.0] {
+            ui.painter().line_segment([c + Vec2::new(-k, 0.0), c + Vec2::new(0.0, -k)], egui::Stroke::new(1.0, col));
+        }
+        if dragging || stopped || double {
+            grip = Some(((w + dx, hgt + dy), dragging, stopped, double));
+        }
     });
+    let at_rect = r.response.rect;
+    let mut save = None;
     if let Some(h) = ed.smart.info.hover.as_mut() {
-        h.rect = Some(r.response.rect);
+        h.rect = Some(at_rect);
+        h.dragging = false;
+        if let Some((want, dragging, stopped, double)) = grip {
+            if double {
+                h.live = None;
+                save = Some((crate::lsp::HOVER_WIDTH_DEFAULT, crate::lsp::HOVER_HEIGHT_DEFAULT));
+            } else {
+                let (nw, nh) = super::smart_info::clamp_hover_size(want.0, want.1, screen);
+                h.live = Some((nw, nh));
+                h.dragging = dragging;
+                if stopped {
+                    save = Some((nw.round() as u32, nh.round() as u32));
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+    if save.is_some() {
+        ed.smart.info.size_save = save;
     }
 }
 
