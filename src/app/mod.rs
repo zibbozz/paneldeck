@@ -558,6 +558,8 @@ struct NewDialog {
     tag_values: Vec<planning_ui::value_suggest::Counted>,
     /// Reiter „Umgebung“ (#384).
     env: env_ui::EnvEditor,
+    /// Eigener Startbefehl (#422, nur ohne Claude; mehrzeilig, jede Zeile mit Enter).
+    startup: String,
 }
 
 #[derive(Default)]
@@ -595,6 +597,18 @@ struct NewOpts {
     notes: String,
     /// Umgebungsvariablen der Sitzung (#384; aus Dialog, Vorlage, Duplikat oder MCP `env`).
     env: Vec<crate::session_env::EnvVar>,
+    /// Eigener Startbefehl der Sitzung (#422): nur aus dem Dialog „Neue Sitzung“ und beim Duplizieren – nie von einem
+    /// Agenten (MCP, Vorlagen, Chat-Befehle setzen ihn nicht). Bei Claude-Sitzungen und Chats verworfen.
+    startup: String,
+}
+
+/// Startbefehl einer neuen Sitzung (#422): bereinigt; Claude-Sitzungen und Chats bekommen keinen.
+fn new_session_startup(startup: &str, claude: bool, chat: bool) -> String {
+    if claude || chat {
+        String::new()
+    } else {
+        state::clean_session_startup(startup)
+    }
 }
 
 /// Farbe einer neuen Sitzung: eigene (Dialog „Neue Sitzung“, #292), sonst die des Profils, sonst automatisch.
@@ -636,6 +650,7 @@ impl NewDialog {
             notes: String::new(),
             tag_values: Vec::new(),
             env: Default::default(),
+            startup: String::new(),
         }
     }
 
@@ -2241,12 +2256,9 @@ impl App {
             None
         };
         let profile = self.profile(entry.meta.profile).cloned();
-        let startup = profile.as_ref().map(|p| p.startup.trim().to_string()).filter(|s| !s.is_empty());
-        let mut initial = match (&startup, claude_cmd) {
-            (Some(st), Some(c)) => Some(format!("{st}\r{c}")),
-            (Some(st), None) => Some(format!("{st}\r")),
-            (None, c) => c,
-        };
+        // Startbefehl des Profils, dann der eigene der Sitzung (#422, nur Terminals ohne Claude), dann `claude …`. Läuft
+        // nur hier, also nur bei einem frischen Start der Shell (Anlegen, Programmstart, Neu laden/Neustart).
+        let mut initial = claude_status::startup_input(profile.as_ref().map_or("", |p| p.startup.as_str()), claude_status::session_startup(&entry.meta), claude_cmd);
         // Schlüssel an zweiter Stelle: er landet so auch in WSLENV (siehe unten, alles ab Index 1 wird durchgereicht).
         entry.session_key = hooks::random_hex();
         let mut env = vec![(hooks::ENV_SESSION.to_string(), entry.meta.id.to_string()), (hooks::ENV_SESSION_KEY.to_string(), entry.session_key.clone())];
@@ -2479,6 +2491,8 @@ impl App {
             window,
             // Chats bekommen keine Umgebungsvariablen (#384).
             env: if chat_meta.is_some() { Vec::new() } else { crate::session_env::clean(o.env.clone()) },
+            // Eigener Startbefehl (#422) nur für Terminals ohne Claude.
+            startup: new_session_startup(&o.startup, o.claude, chat_meta.is_some()),
             ..SessionMeta::default()
         };
         meta.set_resume_mode(o.resume_mode.unwrap_or_default());
@@ -4663,8 +4677,9 @@ impl App {
                         profile: Some(src.meta.profile),
                         window: Some(src.meta.window),
                         project: Some(src.meta.project),
-                        // Duplizieren kopiert die Umgebungsvariablen (#384), danach unabhängig.
+                        // Duplizieren kopiert die Umgebungsvariablen (#384) und den Startbefehl (#422), danach unabhängig.
                         env: src.meta.env.clone(),
+                        startup: src.meta.startup.clone(),
                         ..NewOpts::default()
                     };
                     let new = self.new_session(ctx, o);
@@ -6118,6 +6133,18 @@ mod pane_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #422: Neue Sitzungen bekommen den Startbefehl nur als Terminal ohne Claude; Wege ohne ausdrückliche Angabe
+    /// (MCP, Vorlagen, Chat-Befehle, `--open`) legen Sitzungen ohne Startbefehl an.
+    #[test]
+    fn new_sessions_get_a_startup_only_from_the_user_and_only_without_claude() {
+        assert_eq!(new_session_startup("npm run dev\r\n", false, false), "npm run dev");
+        assert_eq!(new_session_startup("npm run dev", true, false), "", "Claude-Sitzung");
+        assert_eq!(new_session_startup("npm run dev", false, true), "", "Chat");
+        assert!(NewOpts::default().startup.is_empty(), "Standard (alle Wege außer Dialog/Duplizieren): kein Startbefehl");
+        let d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        assert!(d.startup.is_empty(), "Dialog startet leer");
+    }
 
     #[test]
     fn return_focus_goes_to_the_last_focused_pane_or_the_top_left_one() {

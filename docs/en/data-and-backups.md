@@ -296,6 +296,10 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Shortcut ids `ed_complete` (Ctrl+Space), `ed_problems` (Ctrl+Shift+M), `ed_next_problem` (F8), `ed_prev_problem` (Shift+F8).
 - Shortcut ids `ed_next_occurrence` (Ctrl+D), `ed_all_occurrences` (Ctrl+Shift+D), `ed_soft_undo` (Ctrl+U), `ed_toggle_comment` (Ctrl+/), `ed_toggle_comment_alt` (none) in the shortcut settings, Editor tab only.
 
+## New fields in 3.4.1
+Optional; older versions ignore it (and drop it when they save), a missing field means "no start command".
+- `state.json` → per session `startup` (text, default empty, only written when set): the session's own [start command](terminals.md#start-command-per-session) – one command per line (`\n`); each line is typed into the shell with Enter on every start of the session, after the profile's start command. Only used for terminals without Claude. Line ends are normalised, control characters (except Tab), trailing spaces and empty lines are removed, at most 4000 characters; a value that is not a text loads as empty. Agents cannot set it (no MCP tool has a parameter for it), and `list_sessions`/`whoami` do not return it.
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 

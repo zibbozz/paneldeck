@@ -9,6 +9,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ## [3.4.1] - WIP
 
+### Added
+
+- Terminals: **own start command per session** – *New session* (without Claude) has a field *Start command*: one or more lines that are typed into the shell, each with Enter, on every start of the session – when it is created, when Paneldeck restores it after a restart and on *Reload*/*Restart* –, after the profile's start command. It can be changed later in the *Session settings* (applies from the next start), *Duplicate* copies it, and it is stored per session in `state.json` (`startup`, only written when set). Empty by default; not offered for Claude sessions, and agents can neither set nor read it (#422).
+
 ### Fixed
 
 - Session settings, *Access* tab: additional folders, plugin folders and MCP configuration files that lie in **WSL** are no longer rejected as "network paths" – both as a WSL share (`\\wsl.localhost\<distro>\…`, `\\wsl$\<distro>\…`, also with `/`) and on a network drive or `subst` drive that points to one (e.g. `L:` → `\\wsl.localhost\Ubuntu`), also through a symbolic link or junction. A Windows session gets the path as it is, a WSL session the Linux path (`L:\home\x` → `/home/x`); a WSL folder picked in the dialog for a Windows session is kept instead of being refused. Whether such a path exists is not checked (that could start the WSL VM). Real network shares (`\\server\share`, network drives to other computers, `\\?\UNC\…`) stay forbidden, and the message now says that WSL paths are allowed (#421).

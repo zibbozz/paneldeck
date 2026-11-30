@@ -9,6 +9,10 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ## [3.4.1] - WIP
 
+### Added
+
+- Terminals: **eigener Startbefehl je Sitzung** – *Neue Sitzung* (ohne Claude) hat ein Feld *Startbefehl*: eine oder mehrere Zeilen, die bei jedem Start der Sitzung in die Shell getippt und je mit Enter abgeschickt werden – beim Anlegen, wenn Paneldeck sie nach einem Neustart wiederherstellt, und bei *Neu laden*/*Neu starten* –, nach dem Startbefehl des Profils. Er lässt sich später in den *Einstellungen der Sitzung* ändern (wirkt ab dem nächsten Start), *Duplizieren* übernimmt ihn, und er steht je Sitzung in `state.json` (`startup`, nur geschrieben, wenn gesetzt). Standardmäßig leer; für Claude-Sitzungen nicht angeboten, und Agenten können ihn weder setzen noch lesen (#422).
+
 ### Fixed
 
 - Sitzungseinstellungen, Reiter *Zugriff*: Zusätzliche Ordner, Plugin-Ordner und MCP-Konfigurationsdateien, die in **WSL** liegen, werden nicht mehr als „Netzwerkpfad“ abgelehnt – als WSL-Freigabe (`\\wsl.localhost\<Distribution>\…`, `\\wsl$\<Distribution>\…`, auch mit `/`) und auf einem Netzlaufwerk oder `subst`-Laufwerk, das darauf zeigt (z. B. `L:` → `\\wsl.localhost\Ubuntu`), auch über eine symbolische Verknüpfung oder Junction. Eine Windows-Sitzung bekommt den Pfad unverändert, eine WSL-Sitzung den Linux-Pfad (`L:\home\x` → `/home/x`); ein im Dialog gewählter WSL-Ordner bleibt für eine Windows-Sitzung erhalten, statt abgelehnt zu werden. Ob es einen solchen Pfad gibt, wird nicht geprüft (das könnte die WSL-VM starten). Echte Netzwerkfreigaben (`\\server\freigabe`, Netzlaufwerke auf andere Rechner, `\\?\UNC\…`) bleiben verboten; die Meldung sagt jetzt, dass WSL-Pfade erlaubt sind (#421).
