@@ -22,6 +22,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Editor, smart mode: the completion popup shows **deprecated** suggestions struck through (Paneldeck announced this but ignored it), shows the server's extra name details (e.g. parameters or the module of an auto-import), renders Markdown documentation like the hover instead of as raw text, and follows the editor commands of a suggestion (CSS: after `color: ` the values are suggested right away). Defaults of a completion list (`itemDefaults`, sent by the CSS server) are applied to its items (#432).
 - Editor, smart mode: Markdown from language servers (hover, signature help, completion) shows escaped characters (`\-`, `\.`), HTML entities (`&lt;`) and links as plain text instead of the raw source (#432).
 - Editor, smart mode: the status of a server that reports several progress steps at the same time (e.g. rust-analyzer while loading and indexing) no longer disappears when the first of them ends (#432).
+- llama.cpp servers that Paneldeck started no longer stay in the *Processes* list after they were unloaded: a server that ended normally (stopped, unloaded when idle, swapped out for another model) disappears by itself, a crashed one or one that could not start stays with its message until it is removed (context menu **Remove**) or loaded again; a running server cannot be removed. In `list_processes` an ended server is simply gone (like a removed process); no tool, parameter or field changed (#431)
 
 ## [3.5.0] - 2026-11-30
 

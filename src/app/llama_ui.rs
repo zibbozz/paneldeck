@@ -271,6 +271,17 @@ impl App {
                     self.procs.view = None;
                     ui.close();
                 }
+                // Nur ohne laufenden Prozess (#431): abgestürzt, nicht gestartet, Speicher-Warnung.
+                if st.phase.removable() {
+                    ui.separator();
+                    if ui.button(lang.t("Entfernen", "Remove")).clicked() {
+                        lm::manager().remove(st.no);
+                        if self.llama.view == Some(st.no) {
+                            self.llama.view = None;
+                        }
+                        ui.close();
+                    }
+                }
             });
         }
     }

@@ -1611,3 +1611,15 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Einstellung:** *Einstellungen → Editor → Smart-Modus → Strg+Klick auf Deklaration zeigt Verwendungen* ausschalten → Strg+Klick/F12 auf der Deklaration tun nichts Besonderes mehr (springen zur Definition = zu sich selbst), die Deklaration ist bei Strg **kein** Link, Verwendungen springen weiter zur Deklaration; wieder einschalten → wie oben. Zurücksetzen-Knopf der Zeile stellt „an“ wieder her; `settings.json` → `editor.smart.go_to_usages` (`false` nur bei Aus).
 - [ ] **Mehrere Cursor / Alt+Klick:** Alt+Klick setzt weiter einen weiteren Cursor (kein Strg beteiligt); Strg+Umschalt+Klick und Strg+Alt+Klick lösen weder Link noch Sprung aus.
 - [ ] **Sprachen:** Hinweise, Titel der Liste, Tastenhinweis und Einstellungstext auf Deutsch und Englisch.
+
+## 114 · llama.cpp-Server in der Prozessliste: Entfernen und Aufräumen (#431, 3.5.1)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner; ein llama.cpp-Server mit zwei Modellen (kleine GGUF-Dateien genügen); ein weiteres Modell, das abstürzt oder dessen Datei fehlt.
+
+- [ ] **Stoppen:** Modell laden (Chat), in der Seitenleiste unter *Prozesse* erscheint `llama.cpp: <Modell>`; Stopp-Knopf klicken → Eintrag steht kurz auf „wird beendet“ und **verschwindet** dann von selbst; der Zähler „PROZESSE n“ stimmt.
+- [ ] **Leerlauf und Modellwechsel:** Leerlauf-Entladen abwarten bzw. mit Grenze 1 ein zweites Modell laden → der entladene Eintrag verschwindet, der neue bleibt.
+- [ ] **Abstürzen:** ein abstürzendes Modell laden → Eintrag bleibt mit rotem Punkt und Meldung (Ausgabe lesbar); Kontextmenü zeigt **Entfernen** → Eintrag weg, offene Ausgabe schließt sich.
+- [ ] **Laufend:** bei einem laufenden oder ladenden Server fehlt **Entfernen** im Kontextmenü.
+- [ ] **Erneut laden:** entfernten oder beendeten Server per Chat/*Modelle* neu laden → genau ein Eintrag, ohne alte Meldung; Neu starten/*Mit CPU starten* eines abgestürzten Servers räumt die Meldung.
+- [ ] **MCP:** `list_processes` zeigt beendete Server nicht mehr; `read_process_output`/`stop_process`/`restart_process` mit ihrer Kennung antworten `not_found` wie bei einem entfernten Prozess; laufende und abgestürzte Server (`status` `crashed`) bleiben lesbar; `load_model` legt den Server wieder an.
+- [ ] **Neustart von Paneldeck:** nichts Altes taucht wieder auf (die Server stehen nie in `processes.json`).
