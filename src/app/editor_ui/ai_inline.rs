@@ -10,7 +10,8 @@
 //!
 //! Gesendet wird nur die aktuelle Datei (gekürzt auf Tokens vor/nach dem Cursor, höchstens die Kontextlänge des
 //! Modells) und nur an den eingetragenen Server. Ausgeschlossene Dateien (Muster, `.gitignore`) senden nie Inhalt – die
-//! Prüfung liest Dateien und läuft darum im Faden der Anfrage, vor dem Senden. Ein Server, der nicht auf diesem Rechner
+//! Prüfung liest Dateien und läuft darum im Faden der Anfrage, vor dem Senden; für die Statusleiste („KI –“ hat Vorrang
+//! vor einem alten Fehler) prüft ein eigener Faden die sichtbaren Dokumente beim Wechsel und alle 20 s. Ein Server, der nicht auf diesem Rechner
 //! läuft, bekommt erst nach dem einmaligen Hinweis „Dateiinhalt geht an <Host>“ etwas (Hinweisleiste über dem Text,
 //! bestätigt je Schema/Host/Port in `editor.ai.hint_hosts`). Keine Netzwerkanfrage blockiert den UI-Thread.
 //!
@@ -42,6 +43,12 @@ use std::time::{Duration, Instant};
 
 /// So lange gilt „Datei ausgeschlossen“, bevor neu geprüft wird (z. B. nach einer Änderung der `.gitignore`).
 const EXCLUDED_TTL: Duration = Duration::from_secs(30);
+/// So oft wird der Ausschluss eines sichtbaren Dokuments ohne Anfrage neu geprüft (kürzer als [`EXCLUDED_TTL`], damit
+/// „ausgeschlossen“ nicht zwischendurch abläuft).
+const PROBE_EVERY: Duration = Duration::from_secs(20);
+
+/// Ergebnis einer Prüfung im Hintergrund: Dokument, geprüfter Pfad, ausgeschlossen.
+type Probed = (u64, Option<PathBuf>, bool);
 /// So viele Zeichen hinter dem Vorschlag merkt sich das Weitertippen zum Vergleich.
 const FOLLOW_CHARS: usize = 64;
 
@@ -155,6 +162,12 @@ pub(crate) struct AiUi {
     pub hint: Option<(String, String)>,
     /// Ausgeschlossene Dokumente (Pfad beim Prüfen, Zeitpunkt).
     excluded: HashMap<u64, (Option<PathBuf>, Instant)>,
+    /// Ausschluss der sichtbaren Dokumente, unabhängig von einer Anfrage im Hintergrund geprüft (Klicktest 3.5.0: nach
+    /// einem Fehler zeigte `.env` sonst „KI ⚠“ statt „KI –“): je Dokument Pfad und Zeitpunkt der letzten Prüfung,
+    /// die Muster dazu und der Rückkanal.
+    probed: HashMap<u64, (Option<PathBuf>, Instant)>,
+    probe_cfg: Option<(Vec<String>, bool)>,
+    probe_ch: Option<(std::sync::mpsc::Sender<Probed>, Receiver<Probed>)>,
     /// Seite der Einstellungen: *Testen* und Modellliste mit FIM-Angabe (im Hintergrund).
     pub(crate) page: super::ai_page::PageState,
     /// Verwaltete llama.cpp-Server (#404); Tests setzen einen eigenen Manager.
@@ -403,6 +416,7 @@ impl EditorUi {
         if self.ai.hint.as_ref().is_some_and(|(o, _)| cfg.hint_seen(o)) {
             self.ai.hint = None;
         }
+        self.ai_probe(cfg, &repaint);
         let mut again = None;
         if self.ai.no_fim.as_ref().is_some_and(|(s, m)| *s != cfg.server || *m != cfg.model) {
             self.ai.no_fim = None;
@@ -474,6 +488,51 @@ impl EditorUi {
             }
         }
         again
+    }
+
+    /// Ausschluss der in den Teilungen sichtbaren Dokumente im Hintergrund prüfen (beim Wechsel des Dokuments bzw. Pfads,
+    /// sonst alle [`PROBE_EVERY`]; die Prüfung liest Dateien). Das Ergebnis bestimmt den Chip – auch ohne Anfrage und vor
+    /// einem alten Fehler.
+    fn ai_probe(&mut self, cfg: &AiSettings, repaint: &Arc<dyn Fn() + Send + Sync>) {
+        let pc = (cfg.exclude.clone(), cfg.exclude_gitignored);
+        if self.ai.probe_cfg.as_ref() != Some(&pc) {
+            self.ai.probe_cfg = Some(pc);
+            self.ai.probed.clear();
+        }
+        if let Some((_, rx)) = &self.ai.probe_ch {
+            while let Ok((doc, path, ex)) = rx.try_recv() {
+                // Inzwischen umbenannt/geschlossen: verwerfen (die nächste Prüfung kommt).
+                if self.docs.get(&doc).map(|e| e.path.clone()) != Some(path.clone()) {
+                    continue;
+                }
+                if ex {
+                    self.ai.excluded.insert(doc, (path, Instant::now()));
+                } else {
+                    self.ai.excluded.remove(&doc);
+                }
+            }
+        }
+        let docs = &self.docs;
+        self.ai.probed.retain(|d, _| docs.contains_key(d));
+        let visible: Vec<u64> = self.panes.groups.values().filter_map(|g| g.active_tab()).map(|t| t.doc).collect();
+        for doc in visible {
+            let path = self.docs.get(&doc).and_then(|e| e.path.clone());
+            if self.ai.probed.get(&doc).is_some_and(|(p, t)| *p == path && t.elapsed() < PROBE_EVERY) {
+                continue;
+            }
+            self.ai.probed.insert(doc, (path.clone(), Instant::now()));
+            let Some(p) = path else {
+                self.ai.excluded.remove(&doc);
+                continue;
+            };
+            let tx = self.ai.probe_ch.get_or_insert_with(std::sync::mpsc::channel).0.clone();
+            let (patterns, gitignore, data, rp) = (cfg.exclude.clone(), cfg.exclude_gitignored, self.smart.data_dir.clone(), repaint.clone());
+            std::thread::spawn(move || {
+                let ex = ai::in_data_folder(&p, data.as_deref()) || ai::excluded(&p, &patterns, gitignore);
+                let _ = tx.send((doc, Some(p), ex));
+                rp();
+            });
+        }
     }
 
     /// Antwort übernehmen, wenn sie noch passt.
@@ -652,10 +711,19 @@ pub(super) fn hint_bar(ui: &mut Ui, r: Rect, origin: &str, host: &str, lang: Lan
 /// Statusleiste: Chip „KI“ mit Modell, letzter Antwortzeit, Tokens je Vorschlag und Anfragen heute; Klick öffnet die
 /// Einstellungen.
 pub(super) fn status_chip(ui: &mut Ui, ed: &EditorUi, doc: u64, lang: Lang, cmds: &mut Vec<Cmd>) {
-    let a = &ed.ai;
-    if !a.on {
+    if !ed.ai.on {
         return;
     }
+    let (label, tip) = chip_text(&ed.ai, doc, lang);
+    let r = ui.add(egui::Button::new(RichText::new(label).small().color(style::dim(ui))).frame(false)).on_hover_text(tip);
+    if r.clicked() {
+        cmds.push(Cmd::AiSettings);
+    }
+}
+
+/// Beschriftung und Tooltip des Chips für `doc`. Ein ausgeschlossenes Dokument zeigt „KI –“ ohne den Fehler einer
+/// anderen Datei (Klicktest 3.5.0: `.env` zeigte nach einem FIM-Fehler „KI ⚠“ samt dessen Text).
+fn chip_text(a: &AiUi, doc: u64, lang: Lang) -> (&'static str, String) {
     let excluded = a.is_excluded(doc);
     let label = if a.busy() || a.starting() {
         lang.t("KI …", "AI …")
@@ -682,14 +750,11 @@ pub(super) fn status_chip(ui: &mut Ui, ed: &EditorUi, doc: u64, lang: Lang, cmds
         tip.push('\n');
         tip.push_str(s);
     }
-    if let Some(e) = &a.last_error {
+    if let Some(e) = a.last_error.as_ref().filter(|_| !excluded) {
         tip.push('\n');
         tip.push_str(e);
     }
-    let r = ui.add(egui::Button::new(RichText::new(label).small().color(style::dim(ui))).frame(false)).on_hover_text(tip);
-    if r.clicked() {
-        cmds.push(Cmd::AiSettings);
-    }
+    (label, tip)
 }
 
 #[cfg(test)]
@@ -741,6 +806,49 @@ mod tests {
         let cancelled = Arc::new(AtomicBool::new(true));
         assert_eq!(run(&t, &ask(Some(PathBuf::from("x.rs"))), &cancelled), Outcome::Failed(LlmError::Cancelled));
         assert!(t.log().is_empty(), "abgebrochen: nichts gesendet");
+    }
+
+    /// Klicktest 3.5.0: Nach einem Fehler (z. B. Modell ohne FIM) zeigte `.env` weiter „KI ⚠“ mit dem Fehlertext. Der
+    /// Ausschluss wird je sichtbarem Dokument ohne Anfrage geprüft und hat Vorrang.
+    #[test]
+    fn excluded_document_wins_over_an_old_error() {
+        let dir = std::env::temp_dir().join(format!("pd-ai-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (env, code) = (dir.join(".env"), dir.join("main.rs"));
+        std::fs::write(&env, "KEY=1\n").unwrap();
+        std::fs::write(&code, "fn main() {}\n").unwrap();
+        let mut ed = EditorUi::default();
+        let c = cfg();
+        let servers = vec![server("http://localhost:11434")];
+        ed.ai.last_error = Some("FIM error".into());
+        let tick_until = |ed: &mut EditorUi, ok: &dyn Fn(&EditorUi) -> bool| {
+            let t0 = Instant::now();
+            while !ok(ed) && t0.elapsed() < Duration::from_secs(10) {
+                ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let rs = ed.open_path(&code, false);
+        tick_until(&mut ed, &|ed| ed.ai.probed.contains_key(&rs));
+        // Ergebnis der Prüfung abholen (nicht ausgeschlossen): Fehler bleibt sichtbar.
+        for _ in 0..50 {
+            ed.ai_tick(&c, &servers, Lang::En, Arc::new(|| {}));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!ed.ai.is_excluded(rs));
+        let (label, tip) = chip_text(&ed.ai, rs, Lang::En);
+        assert_eq!(label, "AI ⚠");
+        assert!(tip.contains("FIM error"));
+        // Wechsel nach `.env`: ohne Tippen und ohne Anfrage „ausgeschlossen“, der alte Fehler steht nicht im Tooltip.
+        let e = ed.open_path(&env, false);
+        tick_until(&mut ed, &|ed| ed.ai.is_excluded(e));
+        assert!(ed.ai.is_excluded(e), "ausgeschlossen erkannt");
+        let (label, tip) = chip_text(&ed.ai, e, Lang::En);
+        assert_eq!(label, "AI –");
+        assert!(tip.contains("excluded") && !tip.contains("FIM error"), "{tip}");
+        assert!(!ed.ai.busy() && ed.ai.stats.today(chrono::Local::now().date_naive()) == 0, "nichts gesendet");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn server(url: &str) -> LlmServer {

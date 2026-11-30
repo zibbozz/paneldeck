@@ -127,8 +127,10 @@ fn rename_in_one_file_applies_directly_and_in_two_files_through_the_preview() {
     env.ed.smart.edit.rename.as_mut().unwrap().text = "multi".into();
     env.ed.smart_rename_confirm();
     env.until("Vorschau", |ed| ed.smart.edit.preview.as_ref().is_some_and(|p| !p.loading()));
+    env.ed.want_focus = false;
     env.ed.preview_apply(&env.prefs.clone());
     env.until("angewendet", |ed| ed.smart.edit.preview.is_none());
+    assert!(env.ed.want_focus, "Klicktest 3.5.0: nach *Anwenden* hat der Editor die Tastatur (Strg+Z ohne Klick)");
     let other = env.ed.doc_for_path(&proj.join("other.rs")).expect("in einem Reiter geöffnet");
     assert_eq!(env.text(main), "multi main() {}\n");
     assert_eq!(env.text(other), "multi other() {}\n");
@@ -276,4 +278,15 @@ fn save_formatting_asks_without_waiting_and_saves_with_the_answer() {
     assert_eq!(saved.builtins[0].1, Ok(None), "{:?}", saved.builtins);
     assert!(env.ed.save_formats.is_empty() && !env.ed.save_format_waiting(main));
     let _ = std::fs::remove_dir_all(&env.dir);
+}
+
+/// Klicktest 3.5.0 (F2 auf ein Schlüsselwort): die eigene Meldung bleibt ein Satz in der Sprache der Oberfläche, der
+/// (meist englische) Text des Servers steht als Zitat dahinter.
+#[test]
+fn server_text_is_quoted_after_the_own_sentence() {
+    let s = super::smart_edit::with_server_text("Hier lässt sich nichts umbenennen.", " No references found at position ");
+    assert!(s.starts_with("Hier lässt sich nichts umbenennen. "), "{s}");
+    assert!(s.ends_with("„No references found at position“") || s.ends_with("“No references found at position”"), "{s}");
+    assert!(s.contains("Sprachserver: ") || s.contains("Language server: "), "{s}");
+    assert_eq!(super::smart_edit::with_server_text("Formatting failed.", "  "), "Formatting failed.");
 }

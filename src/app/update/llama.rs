@@ -349,6 +349,15 @@ impl Job {
         self.finished.load(Ordering::Relaxed)
     }
 
+    /// Die Komponente fehlt (wieder), z. B. nach dem Löschen von `llamacpp\cpu|vulkan`: eine alte Erfolgsmeldung gilt
+    /// nicht mehr, der Knopf erscheint wieder (Klicktest 3.5.0: die grüne Meldung blieb bis zum Neustart stehen).
+    pub fn component_missing(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*s, JobState::Done(_, true)) {
+            *s = JobState::Idle;
+        }
+    }
+
     fn progress(&self) -> (u64, u64) {
         (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
     }
@@ -478,6 +487,20 @@ mod tests {
         files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let text: String = files.iter().map(|(r, d)| format!("{}  {r}\n", super::super::sha256::hex(&super::super::sha256::digest(d)))).collect();
         super::super::sha256::digest(text.as_bytes())
+    }
+
+    /// Klicktest 3.5.0: Nach dem Löschen von `llamacpp\cpu|vulkan` blieb „llama.cpp ist installiert“ stehen, der Knopf kam
+    /// erst nach einem Neustart wieder. Fehlt die Komponente, fällt nur eine Erfolgsmeldung weg.
+    #[test]
+    fn missing_component_drops_an_old_success() {
+        let j = Job { state: Mutex::new(JobState::Done("ok".into(), true)), cancel: AtomicBool::new(false), done: AtomicU64::new(0), total: AtomicU64::new(0), finished: AtomicU64::new(1) };
+        j.component_missing();
+        assert_eq!(j.state(), JobState::Idle, "Knopf statt alter Meldung");
+        for keep in [JobState::Running, JobState::Done("kaputt".into(), false), JobState::Idle] {
+            *j.state.lock().unwrap() = keep.clone();
+            j.component_missing();
+            assert_eq!(j.state(), keep, "laufend bzw. Fehler (mit „Erneut versuchen“) bleiben");
+        }
     }
 
     #[test]

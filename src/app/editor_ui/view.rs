@@ -886,7 +886,10 @@ impl super::super::App {
                 }
             }
             Cmd::PreviewApply => self.ed.preview_apply(&prefs),
-            Cmd::PreviewCancel => self.ed.smart.edit.preview = None,
+            Cmd::PreviewCancel => {
+                self.ed.smart.edit.preview = None;
+                self.ed.want_focus = true;
+            }
             Cmd::UndoMulti => {
                 let h = self.ed.smart_undo_multi();
                 self.ed.set_hint(h);

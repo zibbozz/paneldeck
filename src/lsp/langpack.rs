@@ -277,12 +277,16 @@ impl Pack {
     }
 
     /// `paneldeck-ls` aus `exe_dir` (Grundpaket) einsetzen, falls die Datei dort liegt: ersetzt einen Eintrag aus dem Paket
-    /// (Vorabpakete von 3.5.0 brachten ihn mit); fehlt sie, bleibt der Eintrag aus dem Paket (Rückfall).
+    /// (Vorabpakete von 3.5.0 brachten ihn mit); fehlt sie, bleibt der Eintrag aus dem Paket (Rückfall). Ein Eintrag ohne
+    /// `args` bekommt dabei die eingebauten (`${language}`): ohne Unterbefehl endet `paneldeck-ls` sofort.
     pub fn add_bundled_ls(&mut self, exe_dir: &Path) {
+        let name = super::servers::PANELDECK_LS;
         if !exe_dir.join(LS_EXE).is_file() {
+            for t in self.tools.iter_mut().filter(|t| t.name == name && t.kind == Kind::Server && t.args.is_empty()) {
+                t.args = vec!["${language}".into()];
+            }
             return;
         }
-        let name = super::servers::PANELDECK_LS;
         self.tools.retain(|t| t.name != name);
         let t = Tool {
             dir: exe_dir.to_path_buf(),
@@ -582,6 +586,13 @@ mod tests {
         let ls = p.tool("paneldeck-ls").unwrap();
         assert!(!ls.bundled);
         assert_eq!(ls.main_file(), pack_dir.join("tools").join("paneldeck-ls").join(LS_EXE));
+        // Rückfall mit `args: []` (Klicktest 3.5.0, Schein-tool.json): die eingebauten Argumente, sonst endet der Server sofort
+        write(&pack_dir, "paneldeck-ls", json!({"format": 1, "name": "paneldeck-ls", "version": "3.5.0", "kind": "server", "languages": ["batch"], "command": LS_EXE, "args": []}));
+        let mut p = Pack::load(&pack_dir);
+        p.add_bundled_ls(&exe_dir);
+        let ls = p.tool("paneldeck-ls").unwrap();
+        assert_eq!(p.command(ls, "batch", None, &BTreeMap::new()).unwrap().1, vec!["batch".to_string()]);
+        write(&pack_dir, "paneldeck-ls", json!({"format": 1, "name": "paneldeck-ls", "version": "3.5.0", "kind": "server", "languages": ["batch"], "command": LS_EXE, "args": ["${language}"]}));
         // mit Datei neben der .exe: die geht vor, genau ein Eintrag, Reihenfolge nach Namen bleibt
         std::fs::write(exe_dir.join(LS_EXE), b"MZ").unwrap();
         let mut p = Pack::load(&pack_dir);

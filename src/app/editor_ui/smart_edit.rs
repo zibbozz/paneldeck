@@ -151,6 +151,19 @@ pub(super) fn refusal_text(r: &Refusal) -> String {
     format!("{} ({})", what, r.code())
 }
 
+/// Eigene Meldung samt Text des Servers (oft Englisch): der Servertext steht als Zitat dahinter, nicht mitten im Satz
+/// (Klicktest 3.5.0: „Hier lässt sich nichts umbenennen: No references found at position“).
+pub(super) fn with_server_text(msg: &str, server: &str) -> String {
+    let server = server.trim();
+    if server.is_empty() {
+        return msg.to_string();
+    }
+    match crate::state::lang() {
+        crate::state::Lang::De => format!("{msg} Sprachserver: „{server}“"),
+        crate::state::Lang::En => format!("{msg} Language server: “{server}”"),
+    }
+}
+
 fn plan_refused_text(p: &EditPlan) -> String {
     p.refused.first().map(|r| format!("{} {}", t("Abgelehnt:", "Refused:"), refusal_text(&r.reason))).unwrap_or_default()
 }
@@ -757,7 +770,7 @@ impl EditorUi {
         let hint = match ask {
             Ask::Prepare => self.prepare_reply(ticket, r, failed),
             Ask::Rename { doc, group, name } => match (r, failed) {
-                (_, Some(m)) => Some(format!("{} {m}", t("Umbenennen ging nicht:", "Rename failed:"))),
+                (_, Some(m)) => Some(with_server_text(t("Umbenennen ging nicht.", "Rename failed."), &m)),
                 (Reply::Feature { result: Feature::Rename(Ok(p)), .. }, None) => self.take_plan(p.clone(), doc, group, PreviewKind::Rename(name)),
                 (Reply::Feature { result: Feature::Rename(Err(why)), .. }, None) => Some(format!("{} {}", t("Umbenennen abgelehnt:", "Rename refused:"), refusal_text(why))),
                 _ => None,
@@ -785,7 +798,7 @@ impl EditorUi {
                     (Some(w), _) => Some(w),
                     _ => Some(t("Der Sprachserver lieferte keine Änderung.", "The language server provided no change.").to_string()),
                 },
-                _ => Some(failed.map(|m| format!("{} {m}", t("Sprachserver:", "Language server:"))).unwrap_or_else(|| t("Der Sprachserver lieferte keine Änderung.", "The language server provided no change.").to_string())),
+                _ => Some(failed.map(|m| with_server_text(t("Die Aktion ging nicht.", "The action failed."), &m)).unwrap_or_else(|| t("Der Sprachserver lieferte keine Änderung.", "The language server provided no change.").to_string())),
             },
             Ask::Format { doc, group, rev, selection } => self.format_reply(r, doc, group, rev, selection),
             Ask::SaveFormat { doc, rev } => {
@@ -807,7 +820,7 @@ impl EditorUi {
         match (r, failed) {
             (_, Some(m)) => {
                 self.smart.edit.rename = None;
-                Some(format!("{} {m}", t("Hier lässt sich nichts umbenennen:", "Nothing can be renamed here:")))
+                Some(with_server_text(t("Hier lässt sich nichts umbenennen.", "Nothing can be renamed here."), &m))
             }
             (Reply::Feature { result: Feature::PrepareRename(PrepareRename::Range { range, placeholder }), .. }, None) => {
                 let shown = match placeholder {
@@ -834,7 +847,7 @@ impl EditorUi {
             Ok(e) => e,
             Err(FormatError::Refused(Refusal::VersionMismatch { .. })) => return Some(t("Das Dokument wurde während des Formatierens geändert – nichts wurde übernommen. Bitte noch einmal.", "The document changed while formatting – nothing was applied. Please try again.").to_string()),
             Err(FormatError::Timeout) => return Some(t("Der Sprachserver hat nicht rechtzeitig formatiert.", "The language server did not format in time.").to_string()),
-            Err(FormatError::Failed(m)) => return Some(format!("{} {m}", t("Formatieren ging nicht:", "Formatting failed:"))),
+            Err(FormatError::Failed(m)) => return Some(with_server_text(t("Formatieren ging nicht.", "Formatting failed."), &m)),
             Err(e) => return Some(format!("{} ({})", t("Formatieren ging nicht", "Formatting failed"), e.code())),
         };
         if !self.in_sync(doc, rev) {
@@ -1089,6 +1102,8 @@ impl EditorUi {
             self.show_doc(origin, false);
         }
         self.smart.edit.preview = None;
+        // Klicktest 3.5.0: Tastatur zurück in den Editor (Strg+Z wirkte sonst erst nach einem Klick in den Text).
+        self.want_focus = true;
         let n = changed.len();
         let what = match &kind {
             PreviewKind::Rename(name) => format!("{} „{name}“", t("Umbenannt in", "Renamed to")),

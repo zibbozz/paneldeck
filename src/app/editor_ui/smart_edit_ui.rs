@@ -13,6 +13,12 @@ use eframe::egui::{self, Id, Pos2, RichText, Ui, Vec2};
 /// Höchstzahl Diff-Zeilen je Datei in der Vorschau (der Rest wird nur gezählt).
 const PREVIEW_LINES: usize = 400;
 
+/// Höhe der Dateiliste im Fenster *Änderungen prüfen*: Platz für Titel, Kopf, Fehlerzeile und Knöpfe (etwa 230 px, je
+/// abgelehnter Zeile 18 px mehr) bleibt frei, höchstens 560 px, mindestens 80 px.
+pub(super) fn preview_list_height(screen_h: f32, refused_rows: usize) -> f32 {
+    (screen_h - 230.0 - 18.0 * refused_rows as f32).clamp(80.0, 560.0)
+}
+
 /// Eingabefeld beim Umbenennen unter der Cursorzeile (`at` = Unterkante des Cursors).
 pub(super) fn rename_box(ui: &mut Ui, at: Pos2, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
     let Some(b) = ed.smart.edit.rename.as_mut() else { return };
@@ -104,7 +110,12 @@ pub(super) fn preview_window(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang,
     let multi = p.files.len() > 1;
     let can = p.can_apply();
     let (applying, loading) = (p.applying(), p.loading());
-    egui::Window::new(lang.t("Änderungen prüfen", "Review changes")).id(style::salted(Id::new("ed_edit_preview"))).open(&mut open).default_size(Vec2::new(720.0, 480.0)).collapsible(false).show(ctx, |ui| {
+    // Klicktest 3.5.0: Die Liste wuchs mit der verfügbaren Höhe, das Fenster sprang nach oben und *Anwenden*/*Abbrechen*
+    // lagen halb unter dem Rand. Die Liste hat jetzt eine feste Obergrenze nach der Fensterhöhe, die Knöpfe bleiben sichtbar.
+    let screen_h = ctx.content_rect().height();
+    let list_h = preview_list_height(screen_h, p.refused.len().min(50));
+    let win = egui::Window::new(lang.t("Änderungen prüfen", "Review changes")).id(style::salted(Id::new("ed_edit_preview"))).default_width(720.0).max_height((screen_h - 24.0).max(200.0));
+    win.open(&mut open).resizable([true, false]).constrain(true).collapsible(false).show(ctx, |ui| {
         ui.label(RichText::new(&title).strong());
         let n_on = p.files.iter().filter(|f| f.on).count();
         let sum: usize = p.files.iter().filter(|f| f.on).map(|f| f.edits.len()).sum();
@@ -129,8 +140,7 @@ pub(super) fn preview_window(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang,
             }
         }
         ui.separator();
-        let h = (ui.available_height() - 44.0).max(80.0);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(h).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(list_h).show(ui, |ui| {
             for (i, f) in p.files.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     if multi {
@@ -219,5 +229,20 @@ pub(super) fn preview_window(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang,
     });
     if !open {
         cmds.push(Cmd::PreviewCancel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_list_height;
+
+    /// Klicktest 3.5.0: Die Knöpfe lagen halb unter dem Fensterrand. Die Liste lässt Platz für Kopf und Knöpfe.
+    #[test]
+    fn the_list_leaves_room_for_the_buttons() {
+        assert_eq!(preview_list_height(820.0, 0), 560.0, "großes Fenster: Obergrenze");
+        assert_eq!(preview_list_height(600.0, 0), 370.0);
+        assert!(preview_list_height(600.0, 0) + 230.0 <= 600.0);
+        assert_eq!(preview_list_height(600.0, 5), 280.0, "abgelehnte Zeilen stehen darüber");
+        assert_eq!(preview_list_height(200.0, 0), 80.0, "winziges Fenster: Mindesthöhe");
     }
 }

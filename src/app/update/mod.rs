@@ -122,6 +122,8 @@ pub struct Updater {
     /// llama.cpp (#404, nur portabel): wird aus dem geladenen ZIP mit ersetzt (Datei = `prepared`), Hinweis dazu.
     pub(super) prepared_llama: Option<(PathBuf, pack::Want)>,
     pub(super) llama_note: Option<String>,
+    /// llama.cpp kommt mit diesem Update neu dazu (angehakt), statt ersetzt zu werden (Texte „installiert“/„ersetzt“).
+    llama_fresh: bool,
     /// Häkchen im Dialog: fehlende Komponenten mit dem Update nachinstallieren (Standard aus, je Angebot neu).
     pub(super) want_llama: bool,
     pub(super) want_pack: bool,
@@ -163,6 +165,7 @@ impl Updater {
             pack_stage: Arc::new(AtomicBool::new(false)),
             prepared_llama: None,
             llama_note: None,
+            llama_fresh: false,
             want_llama: false,
             want_pack: false,
             setup_with: Vec::new(),
@@ -254,6 +257,7 @@ impl Updater {
         self.pack_note = None;
         self.llama_note = None;
         self.prepared_llama = None;
+        self.llama_fresh = choice.llama_from_zip || choice.setup_with.contains(&release::WITH_LLAMACPP);
         self.deferred = false;
         self.cancel.store(false, Ordering::Relaxed);
         self.pack_stage.store(false, Ordering::Relaxed);
@@ -439,7 +443,7 @@ impl Updater {
                 Msg::Llama(p) => match p {
                     PackDl::Ready(f, w) => {
                         self.prepared_llama = Some((f, w));
-                        self.llama_note = Some(lang.t("llama.cpp wird mit installiert bzw. ersetzt (aus demselben ZIP).", "llama.cpp is installed or replaced too (from the same ZIP).").into());
+                        self.llama_note = Some(llama_ready_note(self.llama_fresh, lang).into());
                     }
                     PackDl::Current | PackDl::Skipped => self.prepared_llama = None,
                     PackDl::Failed(e) => {
@@ -711,6 +715,43 @@ fn fetch_sums_text(t: &dyn http::Transport, sums: &release::Asset, lang: Lang, c
     let text = http::fetch_bytes(t, &sums.url, "application/octet-stream", release::MAX_SUMS, cancel)
         .map_err(|e| format!("{} ({}): {}", lang.t("Prüfsummen-Datei nicht geladen", "Could not load the checksum file"), release::SUMS_NAME, e.text(lang)))?;
     Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// Zeile im Dialog vor dem Download (#404, portabel mit installierter Komponente; sonst `None`). `SHA256SUMS.txt` kommt
+/// erst mit dem Download (G16) – ob sich llama.cpp geändert hat, steht vorher nicht fest; darum neutral (Klicktest 3.5.0).
+pub(super) fn llama_plan_note(flavor: Option<Flavor>, extras: release::Extras, lang: Lang) -> Option<&'static str> {
+    (flavor == Some(Flavor::Portable) && !extras.llama).then(|| {
+        lang.t(
+            "llama.cpp: wird mit aktualisiert, falls es sich geändert hat (Inhalts-Hash aus SHA256SUMS.txt, geprüft nach dem Download); scheitert es, bleibt das bisherige",
+            "llama.cpp: updated too if it changed (content checksum from SHA256SUMS.txt, checked after the download); if that fails, the current one stays",
+        )
+    })
+}
+
+/// Hinweis nach dem Download, wenn llama.cpp mitkommt: `fresh` = neu mitinstalliert (angehakt), sonst geändert und ersetzt.
+pub(super) fn llama_ready_note(fresh: bool, lang: Lang) -> &'static str {
+    if fresh {
+        lang.t("llama.cpp wird mit installiert (aus demselben ZIP).", "llama.cpp is installed too (from the same ZIP).")
+    } else {
+        lang.t("llama.cpp hat sich geändert und wird mit ersetzt (aus demselben ZIP).", "llama.cpp changed and is replaced too (from the same ZIP).")
+    }
+}
+
+/// Zeile in der Neustart-Frage: „installiert“ beim Neu-Mitinstallieren, „ersetzt“ beim Tausch (laufende Server enden).
+pub(super) fn llama_restart_note(fresh: bool, lang: Lang) -> &'static str {
+    if fresh {
+        lang.t("llama.cpp wird mit installiert.", "llama.cpp is installed too.")
+    } else {
+        lang.t("llama.cpp wird mit ersetzt; laufende llama.cpp-Server enden dafür.", "llama.cpp is replaced too; running llama.cpp servers stop for that.")
+    }
+}
+
+impl Updater {
+    /// Kommt llama.cpp mit diesem Update (portabel aus dem ZIP bzw. angehakt im Setup)? `Some(fresh)`, sonst `None`.
+    pub(super) fn llama_on_restart(&self) -> Option<bool> {
+        let setup = self.setup_with.contains(&release::WITH_LLAMACPP);
+        (self.prepared_llama.is_some() || setup).then_some(self.llama_fresh)
+    }
 }
 
 /// llama.cpp im geladenen, geprüften portablen ZIP `name` (`path`, #404). Ohne `install` (nicht angehakt) nur, wenn neben `exe`
@@ -1429,6 +1470,32 @@ mod tests {
         assert!(note.contains("language pack is not"), "{note}");
         assert!(d.join("app").join("langpack").join("tools").join("x").join("tool.json").is_file());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Klicktest 3.5.0: Der Dialog vor dem Download kennt `SHA256SUMS.txt` noch nicht (G16) und sagt darum neutral „falls es
+    /// sich geändert hat“; danach heißt es „installiert“ beim Neu-Mitinstallieren und „ersetzt“ beim Tausch.
+    #[test]
+    fn llama_texts_say_installed_or_replaced() {
+        let installed = release::Extras { llama: false, pack: false };
+        let missing = release::Extras { llama: true, pack: false };
+        for lang in [Lang::De, Lang::En] {
+            assert!(llama_plan_note(Some(Flavor::Portable), installed, lang).is_some_and(|t| t.contains("SHA256SUMS.txt")));
+            assert_eq!(llama_plan_note(Some(Flavor::Portable), missing, lang), None, "fehlt: das Häkchen sagt es");
+            assert_eq!(llama_plan_note(Some(Flavor::Installed), installed, lang), None, "Setup nimmt sie selbst mit");
+            assert_ne!(llama_ready_note(true, lang), llama_ready_note(false, lang));
+        }
+        assert!(llama_restart_note(true, Lang::De).contains("installiert") && !llama_restart_note(true, Lang::De).contains("ersetzt"));
+        assert!(llama_restart_note(false, Lang::De).contains("ersetzt"));
+        assert!(llama_restart_note(true, Lang::En).contains("installed") && llama_restart_note(false, Lang::En).contains("replaced"));
+        let mut u = Updater::new(false);
+        assert_eq!(u.llama_on_restart(), None);
+        u.prepared_llama = Some((PathBuf::from("x.zip"), pack::Want { zip: [0; 32], content: [0; 32] }));
+        assert_eq!(u.llama_on_restart(), Some(false), "Tausch");
+        u.llama_fresh = true;
+        assert_eq!(u.llama_on_restart(), Some(true), "neu mitinstalliert");
+        u.prepared_llama = None;
+        u.setup_with = vec![release::WITH_LLAMACPP];
+        assert_eq!(u.llama_on_restart(), Some(true), "Setup mit /WITH=llamacpp");
     }
 
     #[test]

@@ -330,6 +330,9 @@ impl App {
                                 lang.t("wird nur geladen, wenn es sich geändert hat (SHA-256); scheitert es, bleibt das bisherige", "downloaded only if it changed (SHA-256); if that fails, the current one stays")
                             )).small().color(dim));
                         }
+                        if let Some(n) = super::llama_plan_note(flavor, offer.extras, lang) {
+                            ui.label(RichText::new(n).small().color(dim));
+                        }
                         ui.label(RichText::new(if self.settings.remember_sessions {
                             lang.t(
                                 "Laufende Terminals werden beim Neustart beendet; die Sitzungen werden danach wiederhergestellt.",
@@ -478,8 +481,8 @@ impl App {
             if self.updater.prepared_pack.is_some() {
                 ui.label(RichText::new(lang.t("Das Sprachpaket wird mit ersetzt; laufende Sprachserver enden dafür kurz.", "The language pack is replaced too; running language servers stop briefly for that.")).small().color(style::dim(ui)));
             }
-            if self.updater.prepared_llama.is_some() {
-                ui.label(RichText::new(lang.t("llama.cpp wird mit ersetzt; laufende llama.cpp-Server enden dafür.", "llama.cpp is replaced too; running llama.cpp servers stop for that.")).small().color(style::dim(ui)));
+            if let Some(fresh) = self.updater.llama_on_restart() {
+                ui.label(RichText::new(super::llama_restart_note(fresh, lang)).small().color(style::dim(ui)));
             }
             ui.add_space(S2);
             ui.horizontal(|ui| {

@@ -5,7 +5,9 @@
 //! [`super::smart_nav`], Alt+← kommt also zurück.
 //!
 //! Angefragt wird erst, wenn die Gliederung sichtbar ist (Reiter bzw. Sprungliste) und nach der Tipp-Pause des Smart-Modus
-//! (nicht je Taste); eine veraltete Anfrage wird abgebrochen. Ohne Smart-Modus keine Anfrage, nur ein Hinweis mit dem
+//! (nicht je Taste); eine veraltete Anfrage wird abgebrochen. Solange der Server noch startet, wartet sie; war die Antwort
+//! leer, gescheitert oder kam sie, während der Server noch arbeitete (`$/progress`), fragt sie zum selben Stand einmal
+//! nach (nach 2 s und wenn der Server ruht). Ohne Smart-Modus keine Anfrage, nur ein Hinweis mit dem
 //! Grund.
 
 use super::EditorUi;
@@ -69,6 +71,9 @@ struct DocOutline {
     rows: Vec<Row>,
     cut: bool,
     status: Status,
+    /// Einmal nachfragen (gleicher Stand), ab diesem Zeitpunkt und sobald der Server nicht mehr arbeitet: die Antwort war
+    /// leer, gescheitert oder kam, während der Server noch indexierte (`$/progress`).
+    recheck: Option<Instant>,
 }
 
 struct Pending {
@@ -76,6 +81,17 @@ struct Pending {
     doc: u64,
     rev: u64,
     key: crate::lsp::Key,
+    /// Ist schon die Nachfrage (danach nicht noch einmal).
+    again: bool,
+}
+
+/// Nach so langer Zeit fragt die Gliederung einmal nach (leere/gescheiterte bzw. frühe Antwort).
+const RECHECK_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Soll nach dieser Antwort einmal nachgefragt werden? Leer, gescheitert oder während der Server noch arbeitete – außer
+/// die Antwort war schon die Nachfrage (Klicktest 3.5.0: beim ersten Öffnen fehlten Funktionen bis zum Tippen).
+fn wants_recheck(status: Status, empty: bool, busy: bool, again: bool) -> bool {
+    !again && (status == Status::Failed || empty || busy)
 }
 
 /// Offene Sprungliste (Strg+R).
@@ -382,8 +398,16 @@ impl EditorUi {
         if self.smart.outline.pending.is_some() {
             return true;
         }
-        if self.smart.outline.docs.get(&doc).is_some_and(|d| d.rev == rev) {
-            return false;
+        let mut again = false;
+        if let Some(d) = self.smart.outline.docs.get(&doc).filter(|d| d.rev == rev) {
+            // Gleicher Stand: höchstens die eine Nachfrage, nach der Wartezeit und wenn der Server nicht mehr arbeitet
+            // (ein laufender Server lässt die Oberfläche ohnehin alle 250 ms nachsehen).
+            let Some(at) = d.recheck else { return false };
+            let busy = self.smart.servers.client(&key).is_none_or(|c| c.progress.is_some());
+            if now < at || busy {
+                return false;
+            }
+            again = true;
         }
         match self.smart_edited_at(doc) {
             Some(at) if now.duration_since(at) < settings.typing_pause() => return true,
@@ -392,7 +416,13 @@ impl EditorUi {
         }
         let ticket = self.smart_ticket();
         let Some(c) = self.smart.servers.client(&key) else { return false };
+        // Klicktest 3.5.0: Der Server startet noch (`initialize` läuft) – die Fähigkeiten sind noch nicht bekannt; nicht
+        // „bietet keine Gliederung“ merken, sondern warten.
+        if c.state == crate::lsp::client::State::Starting {
+            return false;
+        }
         let entry = self.smart.outline.docs.entry(doc).or_default();
+        entry.recheck = None;
         if !c.supports(FeatureKind::DocumentSymbol) {
             entry.rev = rev;
             entry.status = Status::Unsupported;
@@ -400,11 +430,14 @@ impl EditorUi {
             return false;
         }
         if c.document_symbols(&uri, ticket) {
-            self.smart.outline.pending = Some(Pending { ticket, doc, rev, key });
+            self.smart.outline.pending = Some(Pending { ticket, doc, rev, key, again });
             true
         } else {
             entry.rev = rev;
             entry.status = Status::Failed;
+            if !again {
+                entry.recheck = Some(now + RECHECK_AFTER);
+            }
             false
         }
     }
@@ -421,16 +454,23 @@ impl EditorUi {
             return matches!(r, Reply::Feature { .. });
         }
         let Some(p) = self.smart.outline.pending.take() else { return true };
+        let busy = self.smart.servers.client(&p.key).is_some_and(|c| c.progress.is_some());
         let e = self.smart.outline.docs.entry(p.doc).or_default();
         e.rev = p.rev;
         match result {
             Some(Feature::Symbols { items, cut }) => {
-                e.rows = flatten(items);
-                e.cut = *cut || e.rows.len() >= MAX_ROWS;
+                let rows = flatten(items);
+                // Die Nachfrage ersetzt eine volle Liste nicht durch eine leere.
+                if !(p.again && rows.is_empty() && !e.rows.is_empty()) {
+                    e.rows = rows;
+                    e.cut = *cut || e.rows.len() >= MAX_ROWS;
+                }
                 e.status = Status::Ok;
             }
+            _ if p.again && e.status == Status::Ok => {}
             _ => e.status = Status::Failed,
         }
+        e.recheck = wants_recheck(e.status, e.rows.is_empty(), busy, p.again).then(|| Instant::now() + RECHECK_AFTER);
         true
     }
 
@@ -923,7 +963,20 @@ fn other() {}
             tick(&mut ed, true);
         }
         assert_eq!(ed.outline_rows(id)[0].detail.as_deref(), Some("1"), "einmal je Stand");
-        // Änderung: erst nach der Pause neu (nie sofort), dann mit der Zahl 2
+        assert!(ed.smart.outline.docs[&id].recheck.is_none(), "volle Antwort ohne laufende Arbeit: keine Nachfrage");
+        // Nachfrage (Klicktest 3.5.0: leere bzw. frühe Antwort): genau einmal zum selben Stand
+        ed.smart.outline.docs.get_mut(&id).unwrap().recheck = Some(Instant::now());
+        let t3 = Instant::now();
+        while ed.outline_rows(id)[0].detail.as_deref() != Some("2") {
+            tick(&mut ed, true);
+            assert!(t3.elapsed() < Duration::from_secs(10), "keine Nachfrage");
+        }
+        assert!(ed.smart.outline.docs[&id].recheck.is_none(), "nur einmal");
+        for _ in 0..30 {
+            tick(&mut ed, true);
+        }
+        assert_eq!(ed.outline_rows(id)[0].detail.as_deref(), Some("2"), "danach nicht noch einmal");
+        // Änderung: erst nach der Pause neu (nie sofort), dann mit der Zahl 3
         {
             let e = ed.docs.get_mut(&id).unwrap();
             let d = e.doc.as_mut().unwrap();
@@ -933,8 +986,8 @@ fn other() {}
         }
         let t2 = Instant::now();
         tick(&mut ed, true);
-        assert_eq!(ed.outline_rows(id)[0].detail.as_deref(), Some("1"), "sofort nach dem Tippen keine neue Anfrage");
-        while ed.outline_rows(id)[0].detail.as_deref() != Some("2") {
+        assert_eq!(ed.outline_rows(id)[0].detail.as_deref(), Some("2"), "sofort nach dem Tippen keine neue Anfrage");
+        while ed.outline_rows(id)[0].detail.as_deref() != Some("3") {
             tick(&mut ed, true);
             assert!(t2.elapsed() < Duration::from_secs(10), "keine neue Gliederung");
         }
@@ -950,5 +1003,17 @@ fn other() {}
     fn outline_tab_defaults_to_files_and_follow_to_on() {
         let o = Outline::default();
         assert_eq!((o.tab, o.follow, o.filter.as_str()), (LeftTab::Files, true, ""));
+    }
+
+    /// Klicktest 3.5.0: Beim ersten Öffnen kam die Gliederung zu früh (Server startete noch bzw. indexierte) und wurde
+    /// zum selben Stand nie wieder angefragt.
+    #[test]
+    fn early_empty_or_failed_answers_are_asked_again_once() {
+        assert!(!wants_recheck(Status::Ok, false, false, false), "volle Antwort, Server ruhig");
+        assert!(wants_recheck(Status::Ok, true, false, false), "leer");
+        assert!(wants_recheck(Status::Failed, false, false, false), "gescheitert");
+        assert!(wants_recheck(Status::Ok, false, true, false), "während `$/progress`");
+        assert!(!wants_recheck(Status::Ok, true, true, true), "die Nachfrage selbst fragt nicht noch einmal");
+        assert!(!wants_recheck(Status::Failed, true, false, true));
     }
 }

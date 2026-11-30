@@ -89,6 +89,13 @@ pub(super) fn inside_paren(text: &[char], anchor: usize, head: usize) -> bool {
     true
 }
 
+/// Neu fragen nach einer Änderung bei offener Hilfe (`prev` = deren Klammer, `None` = keine Hilfe offen): Hatte die Hilfe
+/// eine Klammer und es gibt jetzt keine offene mehr (`)` getippt), schließt sie – wie in VS Code. Eine äußere Klammer
+/// (verschachtelter Aufruf) fragt weiter.
+pub(super) fn keeps_on_retrigger(prev: Option<Option<usize>>, now: Option<usize>) -> bool {
+    !matches!((prev, now), (Some(Some(_)), None))
+}
+
 impl EditorUi {
     /// Je Bild nach dem Zeichnen des Texts: Maus über Zeichen `at` (`None` = nicht über dem Text). Fragt nach der
     /// Ruhezeit (`delay`, `None` = Hover aus); schließt das Popup, wenn die Maus Wort und Popup verlässt.
@@ -178,6 +185,13 @@ impl EditorUi {
         let text: Vec<char> = d.slice_string(lo..head).chars().collect();
         let anchor = open_paren(&text, text.len()).map(|i| i + lo);
         let line = d.char_to_line(head);
+        // Klicktest 3.5.0: Nach `)` fragte die Hilfe neu, fand keine offene Klammer mehr und blieb dann „bis zum
+        // Zeilenwechsel“ stehen. Hat die offene Hilfe eine Klammer, gilt: ohne offene Klammer ist sie zu Ende.
+        let prev = self.smart.info.sig.as_ref().filter(|s| s.doc == doc).map(|s| s.anchor);
+        if retrigger && !keeps_on_retrigger(prev, anchor) {
+            self.smart.info.sig = None;
+            return false;
+        }
         let ticket = self.smart_ticket();
         let Some(c) = self.smart.servers.client(&key) else { return false };
         if !c.signature_help(&uri, pos, trigger, retrigger, ticket) {
@@ -310,5 +324,23 @@ mod tests {
         assert!(!inside_paren(&u, 1, 13), "hinter der schließenden Klammer");
         assert!(!inside_paren(&u, 1, 1), "vor bzw. auf der Klammer");
         assert!(!inside_paren(&u, 0, 3), "Anker ist keine Klammer");
+    }
+
+    /// Klicktest 3.5.0: `b::helper(1, 2)` – nach `)` gibt es keine offene Klammer mehr, die Hilfe schließt (vorher blieb
+    /// sie bis zum Zeilenwechsel bzw. bis Esc stehen, auch nach Ende).
+    #[test]
+    fn closing_paren_ends_the_help() {
+        let t = ch("let x = b::helper(1, 2)");
+        assert_eq!(open_paren(&t, t.len()), None);
+        assert!(!keeps_on_retrigger(Some(Some(17)), None), "`)` getippt: schließt");
+        assert!(keeps_on_retrigger(Some(Some(17)), Some(17)), "noch in der Klammer");
+        assert!(keeps_on_retrigger(Some(Some(20)), Some(3)), "innere Klammer zu, äußerer Aufruf offen: weiter fragen");
+        assert!(keeps_on_retrigger(Some(None), None), "ohne Klammer geöffnet (Kürzel): Zeilenregel bleibt");
+        assert!(keeps_on_retrigger(None, None), "keine Hilfe offen");
+        // Ende/Pos1/Pfeile/Klick: der Bildtakt prüft den Cursor gegen die Klammer.
+        let u = ch("(1, 2) + 3");
+        assert!(!inside_paren(&u, 0, u.len()), "Ende hinter der Klammer");
+        assert!(!inside_paren(&u, 0, 0), "Pos1 vor der Klammer");
+        assert!(inside_paren(&u, 0, 3));
     }
 }

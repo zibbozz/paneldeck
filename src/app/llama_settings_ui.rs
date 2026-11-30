@@ -52,7 +52,12 @@ impl LlamaSettingsUi {
             self.found = None;
         }
         if self.found.as_ref().is_none_or(|(t, _, _)| t.elapsed().as_secs() >= 10) {
-            self.found = Some((Instant::now(), program::find_in_path(), program::installed()));
+            let inst = program::installed();
+            if !(inst.cpu || inst.vulkan) {
+                // fehlt (wieder): der Knopf statt der alten Erfolgsmeldung
+                crate::app::update::llama::job().component_missing();
+            }
+            self.found = Some((Instant::now(), program::find_in_path(), inst));
         }
         let (_, p, i) = self.found.clone().unwrap_or((Instant::now(), None, Default::default()));
         (p, i)
@@ -126,6 +131,8 @@ pub(super) fn page_shown(ctx: &egui::Context, st: &mut LlamaSettingsUi, servers:
     let opened = st.last_pass.is_none_or(|p| p + 2 < pass);
     st.last_pass = Some(pass);
     if opened {
+        // Seite neu geöffnet: Programm und Komponente gleich neu suchen (sonst höchstens alle 10 s)
+        st.found = None;
         for s in servers.iter().filter(|s| s.kind == ServerKind::LlamaCpp && !s.llamacpp.model_dirs.is_empty()) {
             start_scan(ctx, st, s);
         }
