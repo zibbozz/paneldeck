@@ -24,6 +24,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Data format: `settings.json` → `editor.smart` gets `document_highlight` (`true`), `linked_editing` (`true`), `on_type_formatting` (`false`) and `color_preview` (`true`) (#434, #436, #437).
 - Agent interface: `list_sessions` tells whether a session **came back at Paneldeck's start**: `restored` (`true`/`false`), `restored_at` (seconds since 1970) and `restored_as` – `claude_resumed` (Claude continued its conversation), `claude_new` (Claude started a new one), `startup_command` (the shell ran its start command again), `shell` (only an empty shell in its folder – commands that ran before no longer run), `chat` or `not_started` (e.g. administrator sessions). Agents see which sessions they have to start up again; a later reload of the session clears it (#455).
 - Agent interface: `list_sessions` reports `input_draft` for Claude sessions – `true` while the user has unsent text in the input line (never the text itself; `null` for other sessions); `queue_prompt` answers with `input_draft` too (#447).
+- Tutorial: the “What's new” tour covers the smart-mode additions (links and usages, symbol search, extend selection, highlighting, tags, colours, hover popup size) in three steps and the “Emmet with Tab” switch in a step of its own (#427–#437, #444).
 
 ### Fixed
 

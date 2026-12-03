@@ -24,6 +24,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Datenformat: `settings.json` → `editor.smart` bekommt `document_highlight` (`true`), `linked_editing` (`true`), `on_type_formatting` (`false`) und `color_preview` (`true`) (#434, #436, #437).
 - Agenten-Schnittstelle: `list_sessions` sagt, ob eine Sitzung **beim Programmstart wiederhergestellt** wurde: `restored` (`true`/`false`), `restored_at` (Sekunden seit 1970) und `restored_as` – `claude_resumed` (Claude setzt seine Konversation fort), `claude_new` (Claude beginnt eine neue), `startup_command` (die Shell hat ihren Startbefehl erneut ausgeführt), `shell` (nur eine leere Shell im Ordner – vorher laufende Befehle laufen nicht mehr), `chat` oder `not_started` (z. B. Administrator-Sitzungen). Agenten sehen so, welche Sitzungen sie wieder hochfahren müssen; ein späteres Neu laden der Sitzung löscht die Angabe (#455).
 - Agenten-Schnittstelle: `list_sessions` meldet bei Claude-Sitzungen `input_draft` – `true`, solange der Nutzer nicht abgeschickten Text in der Eingabezeile hat (nie den Text selbst; `null` bei anderen Sitzungen); auch `queue_prompt` antwortet mit `input_draft` (#447).
+- Tutorial: Die Tour „Was ist neu“ zeigt die Smart-Modus-Ergänzungen (Links und Verwendungen, Symbolsuche, Auswahl erweitern, Hervorheben, Tags, Farben, Größe des Hover-Popups) in drei Schritten und den Schalter „Emmet mit Tab“ in einem eigenen (#427–#437, #444).
 
 ### Fixed
 

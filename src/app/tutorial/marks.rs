@@ -120,6 +120,8 @@ spots! {
     EditorLangpack = "settings.editor.langpack",
     // Server des Projekts in vertrauenswürdigen Ordnern (#397, 3.5.0)
     EditorProjectServers = "settings.editor.project_servers",
+    // Schalter „Emmet mit Tab“ (#444, 3.5.1)
+    EditorEmmet = "settings.editor.emmet",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
 }
