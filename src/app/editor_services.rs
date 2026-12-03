@@ -421,9 +421,11 @@ impl App {
             style::toggle(ui, &mut s.quick_fix_bulb);
             ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));
         });
+        let emmet_top = ui.cursor().min.y;
         srow(ui, cx, "smart_emmet", |ui| {
             style::toggle(ui, &mut s.emmet);
         });
+        super::tutorial::spot_since(ui, Spot::EditorEmmet, emmet_top);
         srow(ui, cx, "smart_format_wait", |ui| {
             ui.add(egui::DragValue::new(&mut s.format_save_wait_ms).range(lsp::FORMAT_SAVE_WAIT_RANGE.0..=lsp::FORMAT_SAVE_WAIT_RANGE.1).suffix(" ms"));
         });
