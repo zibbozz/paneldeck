@@ -819,8 +819,9 @@ fn clamp_str(mut s: String, max: usize) -> String {
 }
 
 impl App {
-    /// Pro Frame: Stufe veröffentlichen, wartende Aufrufe prüfen, neue Anfragen abarbeiten.
-    pub(super) fn poll_mcp(&mut self, ctx: &egui::Context) {
+    /// Stufe, Schalter, Reichweite und Modus für den Hub-Thread veröffentlichen (er prüft sie ohne die UI). Einmal beim
+    /// Erzeugen der App, bevor das erste Bild gezeichnet ist (#459: vorher galt dort noch Aus), danach jedes Bild.
+    pub(super) fn publish_mcp_state(&mut self) {
         mcp::LEVEL.store(self.settings.mcp_level.as_u8(), std::sync::atomic::Ordering::Relaxed);
         crate::access::AGENT_SWITCHES.store(crate::access::switch_bits(self.settings.agent_create_projects, self.settings.agent_delete), std::sync::atomic::Ordering::Relaxed);
         // Höchste erreichbare Stufe für `tools/list` (#386; höchstens alle 2 s neu).
@@ -828,6 +829,11 @@ impl App {
         // Modus (Expertenmodus des Todo-Reiters) veröffentlichen; auch wenn der Reiter noch nie offen war, steht er in der Datenbank.
         self.plan.ensure_loaded(self.db.as_ref());
         mcp::EXPERT.store(self.plan.expert, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Pro Frame: Stufe veröffentlichen, wartende Aufrufe prüfen, neue Anfragen abarbeiten.
+    pub(super) fn poll_mcp(&mut self, ctx: &egui::Context) {
+        self.publish_mcp_state();
         state::set_lang(self.settings.language);
         // Hintergrund-Befehle der Chats (#355): eingeben, Ergebnisse abholen, Stopps durchsetzen.
         self.poll_bg(ctx);

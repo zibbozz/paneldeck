@@ -1446,6 +1446,8 @@ impl App {
             master_pw: Default::default(),
             tut: Default::default(),
         };
+        // Der Hub nimmt schon Anfragen an: Stufe und Modus sofort veröffentlichen, nicht erst im ersten Bild (#459).
+        app.publish_mcp_state();
         // `--no-tray`: kein Tray-Symbol; Schließen/Minimieren verhalten sich dann normal (siehe `handle_tray`).
         if !crate::cli::get().no_tray {
             let (tx, rx) = std::sync::mpsc::channel();
