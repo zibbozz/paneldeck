@@ -1285,7 +1285,9 @@ c.close()
   Set-Level 'Read'
   $i = Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }
   $ins = [string]$i.result.instructions
-  Check 'initialize: instructions nennt whoami und Werkzeuge der Stufe Nur lesen' ($ins -match 'whoami' -and $ins.Contains('- `list_sessions` (') -and -not $ins.Contains('- `send_text` (') -and $ins -match 'Read only') ($ins.Substring(0, [Math]::Min(200, $ins.Length)))
+  Check 'initialize: instructions nennt whoami und die Stufe Nur lesen, ohne Werkzeugliste (#453)' ($ins -match 'whoami' -and $ins -match 'Your level: Read only' -and -not $ins.Contains('- `list_sessions` (') -and -not $ins.Contains('- `send_text` (') -and $ins.Length -le 2048) ($ins.Substring(0, [Math]::Min(200, $ins.Length)))
+  $tl = Rpc 'tools/list'; $tn = @($tl.result.tools | ForEach-Object name)
+  Check 'tools/list (Nur lesen): list_sessions ja, send_text nein' ($tn -contains 'list_sessions' -and $tn -notcontains 'send_text')
   $ver = [string]$i.result.serverInfo.version
   $spFile = "$data\system-prompt.md"
   [IO.File]::WriteAllText($spFile, 'Eigener Prompt {{version}} / {{level}} / {{gibtsnicht}}', (New-Object Text.UTF8Encoding $true))
@@ -2481,8 +2483,7 @@ c.close()
   # Unbenannter Tab: anlegen ja, speichern nur der Nutzer.
   $un = Tool 'editor_open' @{ untitled = $true; text = "draft`r`ntext" }
   Check 'Editor: unbenannter Tab mit Text' (-not $un.err -and $un.data.untitled -eq $true -and $null -eq $un.data.path) $un.text
-  # "draft`r`ntext" -> "draft
-text": 10 Bytes, 2 Zeilen, utf-8, lf - die Antwort zaehlt NACH dem Einfuegen (#451)
+  # Text "draft", Zeilenumbruch, "text": 10 Bytes, 2 Zeilen, utf-8, lf - die Antwort zaehlt NACH dem Einfuegen (#451)
   Check 'Editor: editor_open untitled meldet bytes/lines/encoding/eol nach dem Einfuegen (#451)' ($un.data.bytes -eq 10 -and $un.data.lines -eq 2 -and $un.data.encoding -eq 'utf-8' -and $un.data.eol -eq 'lf') $un.text
   Check 'Editor: unbenannter Tab nicht speicherbar (forbidden)' ((Code (Tool 'editor_save' @{ doc = $un.data.doc })) -eq 'forbidden')
   # Auf der Platte geloescht: nicht speichern.

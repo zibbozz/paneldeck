@@ -6,7 +6,9 @@
 //!   (`Settings::mcp_prompt_lang`), unabhängig von der Sprache der Oberfläche.
 //! - Eigene Vorlage: optionale Datei [`FILE_NAME`] im Datenordner (BOM-tolerant, höchstens [`MAX_BYTES`]). Fehlt sie,
 //!   gilt die eingebaute Vorlage; ist sie zu groß, kein UTF-8 oder leer, ebenfalls – mit Warnung ([`load`]).
-//! - Platzhalter `{{tools}}`, `{{level}}`, `{{mode}}`, `{{version}}` ([`PLACEHOLDERS`]): ein Durchgang, ersetzter Text
+//! - Platzhalter `{{tools}}`, `{{level}}`, `{{mode}}`, `{{version}}` ([`PLACEHOLDERS`]; die eingebaute Vorlage nutzt
+//!   `{{tools}}` nicht mehr, Einzelheiten stehen in den Werkzeugbeschreibungen, eigene Vorlagen dürfen es weiter
+//!   verwenden): ein Durchgang, ersetzter Text
 //!   wird nie erneut gelesen, `{{{{` ergibt ein wörtliches `{{`. Unbekannte Platzhalter bleiben sichtbar stehen und
 //!   werden gemeldet ([`Rendered::unknown`]) – für die Warnung in der Oberfläche.
 //!
@@ -22,6 +24,7 @@ pub const FILE_NAME: &str = "system-prompt.md";
 /// Höchstgröße der eigenen Vorlage (Bytes).
 pub const MAX_BYTES: usize = 64 * 1024;
 /// Höchstlänge (Zeichen) der gerenderten eingebauten Anweisungen: Claude Code schneidet längeren Text ab (#453).
+#[cfg(test)]
 pub const INSTRUCTIONS_BUDGET: usize = 2048;
 /// Die erlaubten Platzhalter (klein geschrieben, ohne Klammern).
 pub const PLACEHOLDERS: [&str; 4] = ["tools", "level", "mode", "version"];
@@ -595,7 +598,7 @@ mod tests {
             let first = lang.t("## Erste Schritte", "## First steps");
             let rules = lang.t("## Harte Regeln", "## Hard rules");
             for h in [None, hub(McpLevel::Off, false), hub(McpLevel::Read, true), hub(McpLevel::Control, false), hub(McpLevel::Control, true)] {
-                let r = render(&with_tools(lang), &Ctx::new(lang, h)).text;
+                let r = render(builtin(lang), &Ctx::new(lang, h)).text;
                 assert!(r.chars().count() <= INSTRUCTIONS_BUDGET, "{lang:?} {h:?}: {} Zeichen", r.chars().count());
                 assert!(!r.contains("{{"), "kein Platzhalter bleibt übrig");
                 let (ir, ifirst) = (r.find(rules).unwrap(), r.find(first).unwrap());
@@ -654,12 +657,16 @@ mod tests {
             ("create_calendar_event", &["EITHER", "MON#1", "@daily", "exceptions"]),
             ("list_calendar_events", &["366", "sources"]),
         ];
+        let mut missing = Vec::new();
         for (tool, needles) in checks {
             let text = texts.get(tool).unwrap_or_else(|| panic!("Werkzeug {tool} fehlt"));
             for n in *needles {
-                assert!(text.contains(n), "{tool}: „{n}“ fehlt in der Beschreibung");
+                if !text.contains(n) {
+                    missing.push(format!("{tool}: „{n}“"));
+                }
             }
         }
+        assert!(missing.is_empty(), "fehlt in der Beschreibung: {missing:?}");
     }
 
     /// #453: jeder Fehlercode der früheren Anleitung steht in mindestens einer Werkzeugbeschreibung und kommt im Code vor.
