@@ -41,6 +41,7 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `profiles/<name>/` | Datenordner der [Profile](command-line.md#profile-und-mehrere-instanzen), jeweils mit demselben Aufbau |
 | `editor-state.json` | offener Ordner, Tabs, Teilungen und zuletzt geöffnete Dateien des [Editor-Reiters](editor.md) (intern, seit 3.0.0) |
 | `ipc.json` | Port und Token der laufenden Instanz (intern) |
+| `full-restore.pending` | Komplett-Sicherung, die beim nächsten Start eingespielt wird (intern, siehe [Komplett-Sicherung](#komplett-sicherung-des-datenordners); wird beim Einspielen gelöscht) |
 | `cleanup-pending.json` | Aufräum-Schritte, die für den nächsten Start vorgemerkt sind (intern, siehe [Aufräumen](#aufräumen); wird nach dem Ausführen gelöscht) |
 
 `settings.json`, `state.json`, `prompts.json`, `themes/*.json`, `system-prompt.md`, `chats/*.json`, `processes.json`, `save-actions.json` und `mcp-log.jsonl` sind stabile Formate: Neuere Versionen lesen ältere Dateien weiter, neue Felder sind optional.
@@ -317,6 +318,10 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - `settings.json` → `panel_sizes` (#452): gemerkte Größen ziehbarer Bereiche in Punkten, z. B. `files_w` (Dateibaum rechts, 180–520), `ticket_side_w` (Ticket-Seitenfenster), `time_detail_w` (Detailbereich des Reiters *Zeit*, 300–700), `ed_problems_h` und `ed_references_h` (Problem- und Verweisliste im Editor, 60–600). Fehlende Schlüssel bedeuten die Standardgröße; Unlesbares oder Unsinniges wird beim Laden verworfen. Zur Laufzeit wird jeder Wert auf seinen Bereich und einen Anteil des Fensters begrenzt – ein kleinerer Bildschirm oder eine andere Skalierung verdeckt so nie den Inhalt. Die Breite der Sitzungsliste steht wie bisher in `sidebar_width`, die Breite des Editor-Dateibaums in `editor-state.json`.
 - `settings.json` → `main_window` (#452): `x`, `y`, `w`, `h` (Position und Innengröße des Hauptfensters in logischen Punkten), `maximized` und `ppp` (Pixel je Punkt beim Speichern). Fehlt oder ist unlesbar: Standardgröße; beim Start wird das Fenster auf einen angeschlossenen Monitor gesetzt und auf dessen Arbeitsfläche verkleinert. Wird auch mit „Sitzungen merken“ aus gemerkt (reine Darstellung).
 
+## Neue Felder in 3.5.2
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards.
+- `settings.json` → `data_backup` ([Komplett-Sicherung](#komplett-sicherung-des-datenordners)): `enabled` (`true`; nur ein ausdrückliches `false` schaltet die automatische Sicherung aus), `dir` (Wurzelordner der Komplett-Sicherungen; leer = der Standard `Paneldeck-Backups`), `interval_hours` (24, 1–720) und `keep` (7, 1–60; Zahl der behaltenen täglichen Sicherungen). Ein Wert außerhalb der Grenzen wird begrenzt, ein unlesbarer Wert ist der Standard. Die Felder der Datenbank-Sicherung (`backup_interval_hours`, `backup_keep`, `backup_dir`) bleiben unverändert.
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 
@@ -324,6 +329,27 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - Vor einem Update auf eine **neue Hauptversion** legt das Selbst-Update zuerst eine Datenbank-Sicherung an (siehe [Updates](updates.md)).
 - Die **Datenbankpflege** (prüfen, Statistik, verdichten, reparieren, in eine neue Datei retten) liegt auf der [Wartungsseite](todo-and-tickets.md#wartung) eines Experten-Projekts; *Einstellungen → Daten & Sicherung → Pflege & Aufräumen → Wartungsseite öffnen* führt dorthin.
 - Der **Rückgängig-Verlauf** der Todo-Liste (3 bis 100 Schritte, Standard 25) wird im selben Tab eingestellt.
+
+## Komplett-Sicherung des Datenordners
+Neben den Datenbank-Sicherungen kopiert Paneldeck einmal am Tag den **ganzen Datenordner** in einen eigenen Ordner, den Installer, Update und Deinstallation nie löschen (*Einstellungen → Daten & Sicherung → Sicherung*, Block *Komplett-Sicherung*; standardmäßig an):
+
+| | |
+|---|---|
+| Wo | `%LOCALAPPDATA%\Paneldeck-Backups\<name>-<kurzhash>\<datum>_<uhrzeit>` – Linux `$XDG_DATA_HOME/Paneldeck-Backups/…` (Standard `~/.local/share`), macOS `~/Library/Application Support/Paneldeck-Backups/…`. *Ordner wählen …* legt einen anderen Wurzelordner fest. |
+| Je Datenordner ein Unterordner | `<name>-<kurzhash>` (z. B. `paneldeck-data-1a2b3c4d`, `work-5e6f7a8b` für das Profil `work`) mit einer `source.txt`, die den Datenordner nennt. Jede Instanz (jedes Profil) sichert nur ihren eigenen Datenordner; Grenzen und Aufräumen fassen nie einen anderen Unterordner an. |
+| Was | alles im Datenordner außer `instance.lock`, `ipc.json`, vorgemerkten Markern (`restore.pending`, `full-restore.pending`, `cleanup-pending.json`), `clipboard/`, `backups/`, `llamacpp-work/`, `profiles/` und halb geschriebenen `*.tmp`-Dateien. Verknüpfungen (Symlinks, Junctions) werden nicht verfolgt. API-Schlüssel bleiben verschlüsselt wie im Datenordner. |
+| Wie | ein einfacher Ordner (kein ZIP, keine Größengrenze). Die Datenbank wird mit `VACUUM INTO` kopiert, die Kopie ist also auch bei laufendem Paneldeck stimmig; alle anderen Dateien werden einzeln kopiert (Paneldeck schreibt sie atomar). Eine Sicherung entsteht erst als `.<name>.partial` und wird umbenannt, wenn sie fertig ist. `paneldeck-backup.json` in jeder Sicherung hält Art, Zeit, Paneldeck-Version, Quelle und einen Fingerabdruck fest (intern). Linux/macOS: Ordner 0700, Dateien 0600. |
+| Wann | beim Start nachgeholt und in einem Hintergrund-Faden jede Minute geprüft: fällig ist eine Sicherung, wenn die neueste tägliche älter als der Abstand ist (24 Stunden). Hat sich seit der letzten Sicherung nichts geändert (gleicher Inhalt), entsteht keine. *Jetzt sichern* legt sofort eine an. |
+| Behalten | die neuesten 7 täglichen Sicherungen (1–60). Sicherungen **vor einem Update** (`<datum>_<uhrzeit>-pre-<version>`, auch die, die der Installer 3.5.1 für `paneldeck-data` neben der installierten `paneldeck.exe` direkt nach `Paneldeck-Backups` schreibt) haben ein eigenes Limit von 5, Sicherungen **vor einer Wiederherstellung** (`-pre-restore`) ebenso. Keine Größengrenze; die Liste zeigt die Größe. |
+
+### Komplett-Sicherung wiederherstellen
+*Einstellungen → Daten & Sicherung → Wiederherstellen* listet die Komplett-Sicherungen dieses Datenordners (Datum, Art *Täglich* / *Vor Update auf …* / *Vor Wiederherstellung*, Paneldeck-Version, Größe) über den Datenbank-Sicherungen.
+1. Neben der Sicherung **Wiederherstellen …** klicken, dann **Wiederherstellen und neu starten**.
+2. Paneldeck sichert zuerst den aktuellen Stand (Art *Vor Wiederherstellung*) – neuere Chats und Einstellungen liegen danach in dieser Sicherung.
+3. Paneldeck startet neu. Beim Start wird, **bevor etwas geladen wird**, der Inhalt des Datenordners durch die Sicherung ersetzt. `backups/`, `profiles/`, `instance.lock` und `ipc.json` bleiben, ebenso die Arbeitsordner `clipboard/` und `llamacpp-work/`. Die Sicherung wird erst neben den Datenordner kopiert und dann eingesetzt; scheitert etwas, bleibt der Datenordner, wie er war.
+4. Ein Hinweis nach dem Start nennt die eingespielte Sicherung (oder den Fehler).
+
+Wiederherstellen lässt sich nur „alles“; einzelne Dateien holst du über **Ordner öffnen** und kopierst sie von Hand, während Paneldeck nicht läuft. Andere laufende Instanzen (Profile) werden nie angefasst. Die Wiederherstellung nur der Datenbank (Liste darunter) bleibt, wie sie ist.
 
 ## Aufräumen
 *Einstellungen → Daten & Sicherung → Pflege & Aufräumen → **Aufräumen …*** (auch *Aufräumen …* in der Befehls-Palette, `Strg+Umschalt+P`) öffnet ein Fenster, in dem du ankreuzt, was gelöscht werden soll. Jeder Eintrag zeigt Größe bzw. Anzahl (im Hintergrund ermittelt; *Neu ermitteln* rechnet neu) und eine kurze Erklärung, unten steht die Summe (*Wird gelöscht:*). Vorausgewählt ist nur Harmloses: Bilder aus der Zwischenablage, alte Sicherungsdateien (`*.bak-*`, `*.defekt-*`), `crash.log` sowie verwaiste Scrollback-/Chat-Dateien, zu denen es keine Sitzung mehr gibt. Das Fenster öffnet sich nur im Hauptfenster.

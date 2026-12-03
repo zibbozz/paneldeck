@@ -53,11 +53,11 @@ impl App {
         }
     }
 
-    fn fmt_time(&self, t: chrono::NaiveDateTime) -> String {
+    pub(super) fn fmt_time(&self, t: chrono::NaiveDateTime) -> String {
         t.format(if self.settings.language == Lang::De { "%d.%m.%Y %H:%M" } else { "%Y-%m-%d %H:%M" }).to_string()
     }
 
-    fn fmt_size(bytes: u64) -> String {
+    pub(super) fn fmt_size(bytes: u64) -> String {
         if bytes >= 1 << 20 { format!("{:.1} MB", bytes as f64 / (1u64 << 20) as f64) } else { format!("{} KB", (bytes + 1023) / 1024) }
     }
 
@@ -110,10 +110,14 @@ impl App {
         }
         tutorial::spot_since(ui, Spot::DataBackups, top);
         super::settings_items::link(ui, cx, lang.t("Vorhandene Sicherungen wiederherstellen:", "Restore existing backups:"), super::settings_nav::Page::DataRestore);
+        // Komplett-Sicherung des Datenordners (#468).
+        self.full_backup_settings(ui, cx);
     }
 
     /// *Einstellungen → Daten & Sicherung → Wiederherstellen*: vorhandene Sicherungen.
     pub(super) fn data_restore_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        // Komplett-Sicherungen (#471) oben, darunter die der Datenbank.
+        self.full_backup_list(ui, cx);
         let lang = cx.lang;
         let dim = style::dim(ui);
         let dir = self.backup_dir_path();
@@ -170,6 +174,7 @@ impl App {
 
     /// Sicherheitsabfrage für das Wiederherstellen.
     pub(super) fn restore_dialog(&mut self, ctx: &egui::Context) {
+        self.full_restore_dialog(ctx);
         let Some(path) = self.confirm_restore.clone() else { return };
         let lang = self.settings.language;
         let mut close = false;

@@ -17,6 +17,7 @@ mod editor;
 mod clip;
 mod conhost_wrap;
 mod emoji;
+mod full_backup;
 mod pathfmt;
 mod targetpath;
 mod quote;
@@ -286,7 +287,8 @@ fn main() -> eframe::Result<()> {
             return Ok(());
         }
     }
-    if matches!(acquire_instance_lock(), InstanceLock::Busy) {
+    let lock = acquire_instance_lock();
+    if matches!(lock, InstanceLock::Busy) {
         // Die andere Instanz startet gerade noch: ihren IPC-Server abwarten und an sie übergeben, statt Daten doppelt zu öffnen.
         for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -295,6 +297,13 @@ fn main() -> eframe::Result<()> {
             }
         }
         return Ok(());
+    }
+    // Vorgemerkte Komplett-Wiederherstellung (#471) vor allem anderen, was Daten liest (Fensterlage, Einstellungen,
+    // Aufräumen, Datenbank) – nur mit gehaltener Instanzsperre, damit keine andere Instanz dieses Datenordners läuft.
+    if matches!(lock, InstanceLock::Acquired) {
+        if let Some(r) = full_backup::apply_pending_restore(&dir) {
+            let _ = full_backup::RESTORED.set(r);
+        }
     }
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).

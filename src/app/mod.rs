@@ -54,6 +54,7 @@ mod langpack_ui;
 mod editor_search_ui;
 pub(crate) mod folder_picker;
 mod fresh_start;
+mod full_backup_ui;
 mod inbox_ui;
 mod closing;
 mod conv_pick;
@@ -1042,6 +1043,8 @@ pub struct App {
     backups_dirty: bool,
     confirm_restore: Option<PathBuf>,
     restore_error: Option<String>,
+    /// Komplett-Sicherung des Datenordners (#468/#471).
+    fullbk: full_backup_ui::FullBackupUi,
     hook_server: Option<HookServer>,
     hooks_file: Option<PathBuf>,
     hooks_global: bool,
@@ -1448,6 +1451,7 @@ impl App {
             backups_dirty: true,
             confirm_restore: None,
             restore_error: None,
+            fullbk: Default::default(),
             hook_server: HookServer::start(&cc.egui_ctx),
             hooks_file: None,
             hooks_global: false,
@@ -1671,6 +1675,17 @@ impl App {
         }
         if let Some(b) = state::SETTINGS_RESET.get() {
             app.notify_text(format!("{} {}", lang.t("Einstellungen zurückgesetzt (--reset-settings). Sicherung:", "Settings reset (--reset-settings). Backup:"), b.display()));
+        }
+        if let Some(r) = crate::full_backup::RESTORED.get() {
+            app.notify_text(match r {
+                Ok(r) => format!(
+                    "{} {}{}",
+                    lang.t("Komplett-Sicherung wiederhergestellt:", "Full backup restored:"),
+                    r.backup.display(),
+                    r.pre_restore.as_ref().map(|p| format!(" – {} {}", lang.t("der vorige Stand liegt in", "the previous state is in"), p.display())).unwrap_or_default()
+                ),
+                Err(e) => format!("{}: {e}", lang.t("Wiederherstellung der Komplett-Sicherung fehlgeschlagen – Daten unverändert", "Restoring the full backup failed – data unchanged")),
+            });
         }
         if let Some(r) = restore_result {
             app.notify_text(match r {
@@ -5019,6 +5034,7 @@ impl eframe::App for App {
         }
         self.titlebar(ctx);
         self.backup_tick(ctx);
+        self.full_backup_tick(ctx);
         self.window_edges(ctx);
         self.mode_shortcuts(ctx);
         if self.mode == titlebar::Mode::Terminals {

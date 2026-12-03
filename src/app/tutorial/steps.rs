@@ -1537,6 +1537,34 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Komplett-Sicherung des Datenordners (#468, 3.5.2).
+        id: "data.full_backup",
+        since: "3.5.2",
+        spot: Some(Spot::DataFullBackup),
+        title: tx("Komplett-Sicherung", "Full backup"),
+        body: tx(
+            "Einmal am Tag kopiert Paneldeck den ganzen Datenordner – Einstellungen, Sitzungen, Chats, Datenbank – nach Paneldeck-Backups außerhalb des Programmordners, den Installer und Deinstallation nie löschen. Hat sich nichts geändert, entsteht keine neue Kopie; 7 werden behalten. Abstand, Anzahl und Ordner stellst du hier ein.",
+            "Once a day Paneldeck copies the whole data folder – settings, sessions, chats, database – to Paneldeck-Backups outside the program folder, which installer and uninstaller never delete. If nothing changed, no new copy is made; 7 are kept. Interval, number and folder are set here.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::DataBackup)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Komplett-Sicherung wiederherstellen (#471, 3.5.2).
+        id: "data.full_restore",
+        since: "3.5.2",
+        spot: Some(Spot::DataFullRestore),
+        title: tx("Alles wiederherstellen", "Restore everything"),
+        body: tx(
+            "Hier stehen die Komplett-Sicherungen dieses Datenordners mit Datum, Art (täglich, vor Update), Version und Größe. „Wiederherstellen …“ sichert zuerst den aktuellen Stand, startet Paneldeck neu und setzt die Sicherung ein, bevor etwas geladen wird; „Ordner öffnen“ zeigt die Dateien, wenn du nur eine einzelne zurückholen willst.",
+            "These are the full backups of this data folder with date, kind (daily, before update), version and size. “Restore …” backs up the current state first, restarts Paneldeck and puts the backup in place before anything is loaded; “Open folder” shows the files if you only want to take back a single one.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::DataRestore)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "data.cleanup",
         since: "2.6.0",
         spot: Some(Spot::DataCleanup),
@@ -1687,7 +1715,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.5.1";
+pub(super) const TUTORIAL_VERSION: &str = "3.5.2";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";
