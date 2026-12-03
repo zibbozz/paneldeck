@@ -108,7 +108,7 @@ fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (Strin
 
 /// Beginnt die Anleger-Kette von `id` bei einem externen Agenten (oder bei einer geschlossenen, unbekannten Sitzung)?
 /// Vom Nutzer angelegte Sitzungen stehen nicht in `created`.
-fn external_rooted(created: &HashMap<u64, super::Creator>, id: u64) -> bool {
+pub(super) fn external_rooted(created: &HashMap<u64, super::Creator>, id: u64) -> bool {
     let mut cur = id;
     for _ in 0..64 {
         match created.get(&cur) {

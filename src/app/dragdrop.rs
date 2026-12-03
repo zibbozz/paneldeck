@@ -288,6 +288,7 @@ impl App {
             }
             if !text.is_empty() {
                 s.send_text(&format!("{} ", text.join(" ")), false);
+                s.note_user_input(false); // vom Nutzer abgelegt: möglicher Entwurf (#447)
             }
             if let Some(e) = refused {
                 self.path_refused_toast(&e);

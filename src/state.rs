@@ -564,6 +564,53 @@ pub struct SessionMeta {
     /// Sitzung, Duplizieren), nie ein Agent. Fehlt in der Datei, wenn leer; ein falscher Typ lädt als leer.
     #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "lenient_startup")]
     pub startup: String,
+    /// Herkunft einer von einem Agenten per MCP angelegten Sitzung (seit 3.5.1, #450): `"external"` (Agent ohne
+    /// Paneldeck-Sitzung), die Kennung der anlegenden Paneldeck-Sitzung (Zahl) oder `"closed"` (die anlegende Sitzung ist
+    /// geschlossen, das Kind gehört keinem Agenten mehr). Fehlt bei vom Nutzer angelegten Sitzungen. Nur beim Speichern
+    /// aus `McpState::created` gefüllt und beim Laden dorthin übernommen (danach im Speicher leer); Unlesbares lädt als
+    /// fehlend (= vom Nutzer angelegt, das Engste).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "AgentCreator::lenient")]
+    pub agent_creator: Option<AgentCreator>,
+}
+
+/// Wer eine Sitzung per MCP angelegt hat, so wie es in `state.json` steht (#450).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentCreator {
+    /// Ein Agent ohne Paneldeck-Sitzung.
+    External,
+    /// Der Agent in dieser Paneldeck-Sitzung (Kennungen werden nie wiederverwendet).
+    Session(u64),
+    /// Die anlegende Sitzung ist geschlossen.
+    Closed,
+}
+
+impl AgentCreator {
+    /// Nachsichtig lesen: `"external"`, `"closed"` oder eine Sitzungskennung > 0; alles andere zählt als fehlend.
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match &v {
+            serde_json::Value::String(s) if s == "external" => Some(AgentCreator::External),
+            serde_json::Value::String(s) if s == "closed" => Some(AgentCreator::Closed),
+            serde_json::Value::Number(n) => n.as_u64().filter(|n| *n > 0).map(AgentCreator::Session),
+            _ => None,
+        })
+    }
+}
+
+impl Serialize for AgentCreator {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            AgentCreator::External => s.serialize_str("external"),
+            AgentCreator::Closed => s.serialize_str("closed"),
+            AgentCreator::Session(id) => s.serialize_u64(*id),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentCreator {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        AgentCreator::lenient(d)?.ok_or_else(|| serde::de::Error::custom("agent_creator: \"external\", \"closed\" or a session id"))
+    }
 }
 
 /// Höchstlänge des Startbefehls einer Sitzung (Zeichen).
@@ -743,6 +790,7 @@ impl Default for SessionMeta {
             agent_chain: Vec::new(),
             env: Vec::new(),
             startup: String::new(),
+            agent_creator: None,
         }
     }
 }
@@ -1810,6 +1858,26 @@ mod kind_tests {
         let m: SessionMeta = serde_json::from_str(r#"{"id":1,"agent_chain":"5"}"#).unwrap();
         assert!(m.agent_chain.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_creator_roundtrip_and_lenient_loading() {
+        // Ohne Feld (vom Nutzer angelegt, Dateien vor 3.5.1): fehlt, und es wird auch nicht geschrieben.
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert_eq!(m.agent_creator, None);
+        assert!(!serde_json::to_string(&m).unwrap().contains("agent_creator"));
+        for (c, json) in [(AgentCreator::External, r#""agent_creator":"external""#), (AgentCreator::Closed, r#""agent_creator":"closed""#), (AgentCreator::Session(7), r#""agent_creator":7"#)] {
+            let s = serde_json::to_string(&SessionMeta { id: 9, agent_creator: Some(c), ..SessionMeta::default() }).unwrap();
+            assert!(s.contains(json), "{s}");
+            let back: SessionMeta = serde_json::from_str(&s).unwrap();
+            assert_eq!(back.agent_creator, Some(c));
+        }
+        // Fremdes lädt als fehlend (= vom Nutzer angelegt: kein Agent darf sie deshalb schließen), die Sitzung bleibt.
+        for bad in [r#"0"#, r#"-4"#, r#"1.5"#, r#""External""#, r#""session""#, r#"true"#, r#"null"#, r#"[5]"#, r#"{"session":5}"#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"agent_creator":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!(m.agent_creator, None, "{bad}");
+            assert_eq!(m.id, 4);
+        }
     }
 
     #[test]
