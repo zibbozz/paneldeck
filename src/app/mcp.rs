@@ -169,6 +169,27 @@ impl McpState {
     }
 }
 
+/// Würde diese Taste von `send_keys` (z. B. `enter`, `shift+a`, `ctrl+c`) einen Entwurf in der Eingabezeile abschicken
+/// oder verändern (#447)? Enter (mit jeder Zusatztaste: abschicken bzw. neue Zeile), Leertaste, Rück- und Entf-Taste und
+/// Zeichentasten ohne Strg/Alt. Nicht: Esc, Tab, Pfeile, Pos1/Ende, Bild auf/ab, F-Tasten, Einfg, Strg-/Alt-Kürzel.
+fn key_touches_input(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    let mut parts: Vec<&str> = n.split('+').collect();
+    // `ctrl++` o. ä.: das letzte Stück ist leer, die Taste ist „+“ (gibt es nicht, aber sicher ist sicher).
+    let key = match parts.pop() {
+        Some("") => "+",
+        Some(k) => k,
+        None => return false,
+    };
+    let chord = parts.iter().any(|m| matches!(*m, "ctrl" | "alt"));
+    match key {
+        "enter" | "return" | "backspace" | "delete" => true,
+        "space" => !chord,
+        k if k.chars().count() == 1 => !chord,
+        _ => false,
+    }
+}
+
 /// Wer eine Sitzung über `create_session` angelegt hat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Creator {
@@ -199,6 +220,49 @@ impl Creator {
             Creator::Session(s) => Some(s),
             _ => None,
         }
+    }
+    /// So steht der Anleger in `state.json` (#450).
+    fn saved(self) -> crate::state::AgentCreator {
+        match self {
+            Creator::External => crate::state::AgentCreator::External,
+            Creator::Session(s) => crate::state::AgentCreator::Session(s),
+            Creator::Closed => crate::state::AgentCreator::Closed,
+        }
+    }
+}
+
+/// Anleger der wiederhergestellten Sitzungen nach einem Neustart (#450) aus ihren gespeicherten Angaben (Kennung →
+/// `agent_creator`). Die Zuordnung hängt an der Paneldeck-Sitzung des Anlegers, nicht an seinem Prozess oder seiner
+/// Claude-Konversation: Kennungen werden nie wiederverwendet (`next_id`), und der Agent, der in derselben Sitzung
+/// weiterläuft (z. B. per `--resume`), bekommt seine Kinder zurück. Damit niemand Fremdes erbt: Ein Anleger, den es nach
+/// dem Laden nicht (mehr) gibt, oder die Sitzung selbst als Anleger wird zu `Closed` (gehört keinem Agenten, zählt beim
+/// Zugriff wie extern) – nie zu `External` und nie zu einer anderen Sitzung. Sitzungen ohne Angabe bleiben vom Nutzer.
+fn restore_created(saved: &[(u64, Option<crate::state::AgentCreator>)]) -> HashMap<u64, Creator> {
+    use crate::state::AgentCreator as A;
+    let ids: HashSet<u64> = saved.iter().map(|(id, _)| *id).collect();
+    saved
+        .iter()
+        .filter_map(|(id, c)| {
+            let creator = match (*c)? {
+                A::External => Creator::External,
+                A::Closed => Creator::Closed,
+                A::Session(p) if p != *id && ids.contains(&p) => Creator::Session(p),
+                A::Session(_) => Creator::Closed,
+            };
+            Some((*id, creator))
+        })
+        .collect()
+}
+
+impl McpState {
+    /// Anleger dieser Sitzung für `state.json` (#450); `None` = vom Nutzer angelegt.
+    pub(super) fn creator_saved(&self, id: u64) -> Option<crate::state::AgentCreator> {
+        self.created.get(&id).map(|c| c.saved())
+    }
+
+    /// Nach dem Laden (Programmstart): Anleger aus `state.json` übernehmen (siehe [`restore_created`]).
+    pub(super) fn restore_created(&mut self, saved: &[(u64, Option<crate::state::AgentCreator>)]) {
+        self.created = restore_created(saved);
     }
 }
 
@@ -1158,11 +1222,11 @@ impl App {
     }
 
     /// `caller` hat `id` über `create_session` angelegt: die neue Sitzung bekommt seine Agenten-Kette samt ihm (#152).
-    /// Geänderte Ketten werden sofort gespeichert (nur `state.json`; ein Absturz soll die Markierung nicht verlieren).
+    /// Kette und Herkunft (`mcp.created`, #450) werden sofort gespeichert (nur `state.json`; ein Absturz soll die
+    /// Markierung nicht verlieren).
     fn mcp_taint_create(&mut self, caller: Option<u64>, id: u64) {
-        if super::taint::on_create(&mut self.entries, caller, id) {
-            self.save_state();
-        }
+        super::taint::on_create(&mut self.entries, caller, id);
+        self.save_state();
     }
 
     /// `caller` hat in `id` geschrieben: als Glied einer Agenten-Kette markiert er das Ziel mit ihr (#152).
@@ -1602,6 +1666,12 @@ impl App {
                     "error": e.error,
                     // Eigene Umgebungsvariablen (#384): nur Namen und Kennzeichen, nie Werte.
                     "env": crate::session_env::exposed(&e.meta.env),
+                    // Nicht abgeschickter Text des Nutzers in der Eingabezeile von Claude (#447), ohne Inhalt; null ohne Claude.
+                    "input_draft": e.is_claude().then(|| e.input_draft()),
+                    // Beim Programmstart wiederhergestellt (#455): wann (Sekunden seit 1970) und wie.
+                    "restored": e.restored.is_some(),
+                    "restored_at": e.restored.map(|r| r.at),
+                    "restored_as": e.restored.map(|r| r.how.as_str()),
                 });
                 add_claude_opts(&mut v, e);
                 v
@@ -2155,6 +2225,21 @@ impl App {
         Ok(())
     }
 
+    /// In der Eingabezeile dieser Claude-Sitzung steht ein Entwurf des Nutzers (#447): `input_not_empty` – der Agent
+    /// verlängert oder sendet ihn nie. `queue_prompt` wartet stattdessen.
+    fn mcp_check_no_draft(&self, id: u64) -> Result<(), (String, String)> {
+        if self.entries.get(&id).is_some_and(|e| e.input_draft()) {
+            return Err(er(
+                "input_not_empty",
+                tr(
+                    "In der Eingabezeile dieser Claude-Sitzung steht noch nicht abgeschickter Text des Nutzers – es wird nichts gesendet. queue_prompt wartet, bis die Zeile leer ist; oder frag den Nutzer.",
+                    "The input line of this Claude session holds unsent text from the user – nothing is sent. queue_prompt waits until the line is empty; or ask the user.",
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn mcp_send_text(&mut self, args: &Value, caller: Option<u64>) -> R {
         let id = self.mcp_target(args, caller, true)?;
         let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| er("bad_args", tr("text fehlt", "text is missing")))?;
@@ -2164,6 +2249,8 @@ impl App {
         let submit = args.get("submit").and_then(|v| v.as_bool()).unwrap_or(true);
         self.mcp_live(id)?;
         self.mcp_check_writable(id)?;
+        // Nie an einen Entwurf des Nutzers in der Eingabezeile von Claude anhängen oder ihn mit abschicken (#447).
+        self.mcp_check_no_draft(id)?;
         let e = self.entries.get_mut(&id).ok_or_else(|| er("not_found", tr("Sitzung nicht gefunden", "Session not found")))?;
         if let Some(s) = &e.live {
             s.send_text_agent(text, submit);
@@ -2192,6 +2279,10 @@ impl App {
             bytes.extend(crate::vtkeys::key_bytes(name, mode).ok_or_else(|| er("bad_args", if de() { format!("Unbekannte Taste „{name}“") } else { format!("Unknown key “{name}”") }))?);
         }
         self.mcp_check_writable(id)?;
+        // Tasten, die einen Entwurf des Nutzers abschicken oder verändern würden (Enter, Text, Löschen), nicht (#447).
+        if keys.iter().filter_map(|k| k.as_str()).any(key_touches_input) {
+            self.mcp_check_no_draft(id)?;
+        }
         self.mcp_live(id)?.write_raw(&bytes);
         self.mcp_taint_write(caller, id);
         Ok(json!({"ok": true, "keys": keys.len()}))
@@ -2428,12 +2519,10 @@ impl App {
             return Err(er("not_claude", tr("Das ist keine Claude-Sitzung (die Warteschlange gilt nur dort).", "This is not a Claude session (the queue only applies there).")));
         }
         e.meta.queue.push(prompt);
-        let mut sent = false;
-        if !e.meta.queue_paused && e.status == ClaudeStatus::Idle && !e.exited() {
-            e.send_next_queued();
-            sent = true;
-        }
-        let out = json!({"queue_len": e.meta.queue.len(), "sent_immediately": sent});
+        // Sofort, wenn Claude bereit ist – außer in der Eingabezeile steht ein Entwurf des Nutzers (#447): Dann wartet der
+        // Prompt in der Warteschlange, bis der Nutzer ihn abgeschickt oder gelöscht hat (nie angehängt, nie mitgeschickt).
+        let sent = e.queue_kick();
+        let out = json!({"queue_len": e.meta.queue.len(), "sent_immediately": sent, "input_draft": e.queue_draft_wait});
         // Ein Glied einer Agenten-Kette markiert die Claude-Sitzung, der es einen Prompt gibt (#152): sie kann ihn
         // nicht in eine Sitzung der Kette weiterreichen.
         self.mcp_taint_write(caller, id);
@@ -3128,6 +3217,68 @@ mod tests {
         st.created.insert(9, Creator::Session(1));
         st.session_closed(9);
         assert!(st.created.is_empty());
+    }
+
+    #[test]
+    fn the_origin_of_created_sessions_survives_a_restart() {
+        use crate::state::AgentCreator as A;
+        // Vor dem Neustart: Agent in Sitzung 2 legte 5 und 6 an, ein externer Agent 8, 9 gehörte der geschlossenen Sitzung 3;
+        // 4 hat der Nutzer angelegt.
+        let mut st = McpState::default();
+        st.created.insert(5, Creator::Session(2));
+        st.created.insert(6, Creator::Session(2));
+        st.created.insert(8, Creator::External);
+        st.created.insert(9, Creator::Closed);
+        let saved: Vec<(u64, Option<A>)> = [2u64, 4, 5, 6, 8, 9].iter().map(|id| (*id, st.creator_saved(*id))).collect();
+        assert_eq!(saved, [(2, None), (4, None), (5, Some(A::Session(2))), (6, Some(A::Session(2))), (8, Some(A::External)), (9, Some(A::Closed))]);
+        // Nach dem Neustart (dieselben Kennungen): alles wie vorher.
+        let mut back = McpState::default();
+        back.restore_created(&saved);
+        assert_eq!(back.created, st.created);
+        // Der Agent in Sitzung 2 (z. B. per --resume fortgesetzt) darf seine Kinder wieder schließen und verknüpfen …
+        assert!(back.created[&5].is(Some(2)) && terminal_link_allowed(Some(2), 6, &back.created));
+        assert_eq!(back.created[&5].parent(), Some(2));
+        // … aber kein anderer Agent, kein externer und keiner in der Kindsitzung selbst.
+        for caller in [None, Some(4), Some(5), Some(6), Some(8), Some(99)] {
+            assert!(!back.created[&5].is(caller), "{caller:?}");
+        }
+        // Die vom Nutzer angelegte Sitzung bleibt ohne Anleger; das Kind der geschlossenen Sitzung gehört niemandem.
+        assert!(!back.created.contains_key(&4) && !back.created.contains_key(&2));
+        for caller in [None, Some(2), Some(3), Some(9)] {
+            assert!(!back.created[&9].is(caller), "{caller:?}");
+        }
+        // Extern bleibt extern: kein Agent in einer Sitzung erbt es.
+        assert!(back.created[&8].is(None) && !back.created[&8].is(Some(2)));
+    }
+
+    #[test]
+    fn restoring_never_hands_sessions_to_someone_else() {
+        use crate::state::AgentCreator as A;
+        // Anleger 3 gibt es nach dem Laden nicht mehr (geschlossen vor einem Absturz, state.json von Hand geändert …):
+        // niemandem zuordnen – auch nicht einer später neu angelegten Sitzung mit derselben Kennung (die es nie gibt,
+        // `next_id`) und nicht „extern“.
+        let got = restore_created(&[(5, Some(A::Session(3))), (6, Some(A::Session(6))), (7, None), (2, Some(A::Session(7)))]);
+        assert_eq!(got.get(&5), Some(&Creator::Closed), "Anleger fehlt");
+        assert_eq!(got.get(&6), Some(&Creator::Closed), "sich selbst als Anleger");
+        assert_eq!(got.get(&7), None, "vom Nutzer");
+        assert_eq!(got.get(&2), Some(&Creator::Session(7)), "Anleger 7 ist da");
+        for caller in [None, Some(3), Some(5), Some(6)] {
+            assert!(!got[&5].is(caller) && !got[&6].is(caller), "{caller:?}");
+        }
+        // Wie extern beim Zugriff (#386): kein Heimatprojekt über ein verwaistes Kind.
+        assert!(super::access_gate::external_rooted(&got, 5));
+        // Leer gespeichert (alte state.json, Nutzer-Sitzungen): niemand ist Anleger.
+        assert!(restore_created(&[(1, None), (2, None)]).is_empty());
+    }
+
+    #[test]
+    fn keys_that_would_send_or_change_a_draft() {
+        for k in ["enter", "Enter", "shift+enter", "ctrl+enter", "a", "shift+a", "0", ".", "space", "backspace", "ctrl+backspace", "delete"] {
+            assert!(key_touches_input(k), "{k}");
+        }
+        for k in ["esc", "tab", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "f5", "insert", "ctrl+c", "alt+.", "ctrl+space", "ctrl+a"] {
+            assert!(!key_touches_input(k), "{k}");
+        }
     }
 
     #[test]

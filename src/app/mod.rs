@@ -169,13 +169,72 @@ struct Entry {
     env_pending: bool,
     /// Variablen, die die laufende Shell hat: beim Start festgehalten, nach „Jetzt setzen“ fortgeschrieben (#384).
     env_live: Vec<crate::session_env::EnvVar>,
+    /// Die Sitzung wurde beim Programmstart wiederhergestellt (#455, `list_sessions.restored`): wann und wie. Nur für
+    /// diesen Lauf; ein späteres Neu laden/Neustarten der Sitzung löscht es.
+    restored: Option<Restored>,
+    /// Die Warteschlange wartet, weil in der Eingabezeile von Claude ein Entwurf steht (#447; Hinweis in der Kopfzeile).
+    queue_draft_wait: bool,
+}
+
+/// Wie eine Sitzung beim Programmstart zurückkam (#455).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreHow {
+    /// Claude setzt seine Konversation fort (`--continue`/`--resume`).
+    ClaudeResumed,
+    /// Claude beginnt eine neue Konversation (Fortsetzen aus oder nichts zum Fortsetzen).
+    ClaudeNew,
+    /// Shell neu gestartet; der Startbefehl (des Profils bzw. der Sitzung, #422) lief erneut.
+    StartupCommand,
+    /// Nur eine leere Shell im Ordner – vorher laufende Befehle laufen nicht mehr.
+    Shell,
+    /// Chat mit geladenem Verlauf.
+    Chat,
+    /// Nicht gestartet (Administrator-Profil, gesperrte geheime Variablen, Fehler, wartet auf die Auswahl der Konversation).
+    NotStarted,
+}
+
+impl RestoreHow {
+    fn as_str(self) -> &'static str {
+        match self {
+            RestoreHow::ClaudeResumed => "claude_resumed",
+            RestoreHow::ClaudeNew => "claude_new",
+            RestoreHow::StartupCommand => "startup_command",
+            RestoreHow::Shell => "shell",
+            RestoreHow::Chat => "chat",
+            RestoreHow::NotStarted => "not_started",
+        }
+    }
+
+    /// Art eines wiederhergestellten Terminals nach seinem Start: lief Claude (neu oder fortgesetzt), sonst ob ein
+    /// Startbefehl lief.
+    fn of_start(claude: Option<bool>, startup_command: bool) -> Self {
+        match claude {
+            Some(true) => RestoreHow::ClaudeNew,
+            Some(false) => RestoreHow::ClaudeResumed,
+            None if startup_command => RestoreHow::StartupCommand,
+            None => RestoreHow::Shell,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Restored {
+    /// Sekunden seit 1970.
+    at: u64,
+    how: RestoreHow,
+}
+
+impl Restored {
+    fn now(how: RestoreHow) -> Self {
+        Restored { at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0), how }
+    }
 }
 
 impl Entry {
     fn new(meta: SessionMeta) -> Self {
         let launched_claude = meta.claude && meta.kind != SessionKind::Chat;
         let launched_opts = if launched_claude { meta.claude_opts_eff().0 } else { Default::default() };
-        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new() }
+        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false }
     }
     /// Chat-Sitzung mit geladenem Verlauf (kein Terminal, keine PTY).
     fn new_chat(meta: SessionMeta, chat: ChatState) -> Self {
@@ -223,6 +282,8 @@ impl Entry {
         match &self.live {
             Some(s) => {
                 s.send_text(text, submit);
+                // Der Nutzer fügt etwas in die Eingabezeile ein (Baustein, Prompt, Pfad): möglicher Entwurf (#447).
+                s.note_user_input(submit);
                 true
             }
             None => false,
@@ -236,13 +297,40 @@ impl Entry {
         }
         if new == ClaudeStatus::Idle && old != ClaudeStatus::Idle {
             if !self.meta.queue.is_empty() {
-                self.send_next_queued();
+                // Entwurf des Nutzers in der Eingabezeile (#447): warten statt anhängen (`App::poll_queue_drafts`).
+                if self.input_draft() {
+                    self.queue_draft_wait = true;
+                } else {
+                    self.send_next_queued();
+                }
             } else if self.queue_active {
                 self.queue_active = false;
                 return true;
             }
         }
         false
+    }
+
+    /// Steht in der Eingabezeile von Claude ein noch nicht abgeschickter Entwurf des Nutzers (#447,
+    /// `Session::claude_draft`)? Nur in laufenden Claude-Sitzungen; sonst `false`.
+    fn input_draft(&self) -> bool {
+        self.is_claude() && !self.exited() && self.live.as_ref().is_some_and(|s| s.claude_draft())
+    }
+
+    /// Warteschlange anstoßen, wenn Claude bereit ist und sie nicht angehalten ist: den nächsten Prompt senden – außer in
+    /// der Eingabezeile steht ein Entwurf des Nutzers (#447): dann wartet sie (`queue_draft_wait`), bis er abgeschickt
+    /// oder gelöscht ist. `true` = gesendet.
+    fn queue_kick(&mut self) -> bool {
+        if !self.is_claude() || self.meta.queue_paused || self.status != ClaudeStatus::Idle || self.exited() || self.meta.queue.is_empty() {
+            return false;
+        }
+        if self.input_draft() {
+            self.queue_draft_wait = true;
+            return false;
+        }
+        self.queue_draft_wait = false;
+        self.send_next_queued();
+        true
     }
 
     fn send_next_queued(&mut self) {
@@ -1482,10 +1570,15 @@ impl App {
                 // Keine Id neu vergeben, auf die eine dauerhafte Freigabe zeigt (sonst gälte sie für ein neues Terminal).
                 app.next_id = app.next_id.max(chatmod::store::max_rule_session(&file).saturating_add(1));
                 let chat = ChatState::new(file, warning);
-                app.entries.insert(id, Entry::new_chat(meta, chat));
+                let mut entry = Entry::new_chat(meta, chat);
+                entry.restored = Some(Restored::now(RestoreHow::Chat));
+                app.entries.insert(id, entry);
                 continue;
             }
             let mut entry = Entry::new(meta);
+            // Wiederhergestellt (#455); wie genau, setzt `spawn_into` (bis dahin, z. B. während der Auswahl der
+            // Konversation: nicht gestartet).
+            entry.restored = Some(Restored::now(RestoreHow::NotStarted));
             // „Konversation auswählen“ (#302): erst die Auswahl (eine zur Zeit), dann der Start.
             if !app.begin_pick(&cc.egui_ctx, &mut entry, true, false) {
                 app.spawn_into(&cc.egui_ctx, &mut entry, Launch { restore: true, restart: false, continue_last: false, prompt: None, resume_id: None });
@@ -1494,6 +1587,9 @@ impl App {
         }
         // Agenten-Ketten: Sitzungen, die es nicht mehr gibt, fallen heraus (#152).
         taint::prune(&mut app.entries);
+        // Herkunft der von Agenten angelegten Sitzungen (#450): zurück in `mcp.created` (dort allein gepflegt).
+        let origins: Vec<(u64, Option<state::AgentCreator>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_creator.take())).collect();
+        app.mcp.restore_created(&origins);
         // Keine Id vergeben, zu der noch Verlauf/Scrollback daliegt (Absturz vor dem Speichern, zurückgesetzte state.json).
         app.next_id = app.next_id.max(chatmod::store::max_used_id(&app.dir).saturating_add(1));
         // Projekte: ältere Stände ohne Projekte bekommen ein Standardprojekt.
@@ -2123,6 +2219,10 @@ impl App {
         entry.track = Default::default();
         entry.clear_status_msg();
         entry.perm_since = None;
+        entry.queue_draft_wait = false;
+        // Wiederhergestellt beim Programmstart (#455): erst „nicht gestartet“, nach dem Start genauer (unten). Jeder andere
+        // Start (Neu laden, Neustart) ist keine Wiederherstellung mehr.
+        entry.restored = l.restore.then(|| Restored::now(RestoreHow::NotStarted));
         let Some(mut shell) = self.session_shell(&entry.meta.shell_id, entry.meta.profile) else {
             entry.error = Some(state::t("Keine Shell gefunden", "No shell found").into());
             return;
@@ -2201,6 +2301,8 @@ impl App {
         } else {
             cwd
         };
+        // Lief Claude in diesem Start, und neu (`Some(true)`) oder fortgesetzt (`Some(false)`)? Für `restored` (#455).
+        let mut claude_fresh: Option<bool> = None;
         // Erst nach dem Startordner: ein unbrauchbarer gespeicherter Ordner setzt die Konversation zurück (#245).
         let claude_cmd = if entry.launched_claude {
             // Alte freie Argumente einmalig umstellen; was nicht mehr geht (z. B. `--resume`, `--print`), meldet ein
@@ -2250,6 +2352,7 @@ impl App {
                 entry.launched_opts = Default::default();
                 None
             } else {
+                claude_fresh = Some(fresh);
                 Some(c)
             }
         } else {
@@ -2259,6 +2362,7 @@ impl App {
         let profile = self.profile(entry.meta.profile).cloned();
         // Startbefehl des Profils, dann der eigene der Sitzung (#422, nur Terminals ohne Claude), dann `claude …`. Läuft
         // nur hier, also nur bei einem frischen Start der Shell (Anlegen, Programmstart, Neu laden/Neustart).
+        let startup_ran = profile.as_ref().is_some_and(|p| !p.startup.trim().is_empty()) || claude_status::session_startup(&entry.meta).is_some();
         let mut initial = claude_status::startup_input(profile.as_ref().map_or("", |p| p.startup.as_str()), claude_status::session_startup(&entry.meta), claude_cmd);
         // Schlüssel an zweiter Stelle: er landet so auch in WSLENV (siehe unten, alles ab Index 1 wird durchgereicht).
         entry.session_key = hooks::random_hex();
@@ -2432,6 +2536,9 @@ impl App {
             Ok(s) => {
                 entry.live = Some(s);
                 entry.error = None;
+                if let Some(r) = entry.restored.as_mut() {
+                    r.how = RestoreHow::of_start(claude_fresh, startup_ran);
+                }
             }
             Err(e) => entry.error = Some(e),
         }
@@ -2839,7 +2946,16 @@ impl App {
     /// Inhalt von `state.json` (Sitzungen, Projekte mit dem aktuellen Layout, Fenster).
     fn saved_state(&self) -> SavedState {
         SavedState {
-            sessions: self.entries.values().map(|e| e.meta.clone()).collect(),
+            // Herkunft der von Agenten angelegten Sitzungen mitschreiben (#450, `McpState::created`).
+            sessions: self
+                .entries
+                .iter()
+                .map(|(id, e)| {
+                    let mut m = e.meta.clone();
+                    m.agent_creator = self.mcp.creator_saved(*id);
+                    m
+                })
+                .collect(),
             layout: self.layout.clone(),
             focused: self.focused,
             next_id: self.next_id,
@@ -3208,6 +3324,7 @@ impl App {
                         let bytes = crate::vtkeys::TeeInput::encode_all(&data, s.key_mode());
                         if !bytes.is_empty() {
                             s.write(&bytes);
+                            s.note_user_tee(&data); // Eingabe des Nutzers auch dort (#447)
                         }
                     }
                 }
@@ -4001,6 +4118,19 @@ impl App {
         }
     }
 
+    /// Warteschlangen, die vor einem Entwurf des Nutzers warten (#447): senden, sobald die Eingabezeile leer ist (abgeschickt
+    /// oder gelöscht). Arbeitet Claude wieder, ist sie angehalten oder leer, wartet sie nicht mehr darauf (beim nächsten
+    /// „bereit“ prüft `queue_tick` neu). Je Bild; teuer nur, solange der Nutzer seit dem letzten Absenden getippt hat.
+    fn poll_queue_drafts(&mut self) {
+        for e in self.entries.values_mut().filter(|e| e.queue_draft_wait) {
+            if !e.is_claude() || e.exited() || e.meta.queue_paused || e.meta.queue.is_empty() || e.status != ClaudeStatus::Idle {
+                e.queue_draft_wait = false;
+                continue;
+            }
+            e.queue_kick();
+        }
+    }
+
     fn queue_finished(&mut self, ctx: &egui::Context, names: Vec<(u64, String)>) {
         let lang = self.settings.language;
         let window_focused = self.seen_focus().0;
@@ -4053,10 +4183,8 @@ impl App {
                 if !text.is_empty() {
                     if let Some(e) = self.entries.get_mut(&id) {
                         e.meta.queue.push(text);
-                        // Ist Claude schon bereit, startet die Warteschlange sofort.
-                        if e.is_claude() && !e.meta.queue_paused && e.status == ClaudeStatus::Idle && !e.exited() {
-                            e.send_next_queued();
-                        }
+                        // Ist Claude schon bereit, startet die Warteschlange sofort (außer vor einem Entwurf, #447).
+                        e.queue_kick();
                     }
                 }
             }
@@ -4918,6 +5046,8 @@ impl eframe::App for App {
         }
         // Weitere Fenster (Strg+Klick auf einen Reiter) nach dem Hauptfenster zeichnen.
         self.hub_windows(ctx);
+        // Warteschlangen, die vor einem Entwurf in der Eingabezeile warten (#447).
+        self.poll_queue_drafts();
 
         if self.last_save.elapsed() > Duration::from_secs(60) {
             self.save_all();
@@ -5298,7 +5428,9 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         infos.push(entry.chat_model().to_string());
     }
     if !entry.meta.queue.is_empty() {
-        infos.push(format!("Queue {}", entry.meta.queue.len()));
+        // Wartet vor einem Entwurf in der Eingabezeile (#447).
+        let wait = if entry.queue_draft_wait { format!(" · {}", lang.t("wartet auf Eingabezeile", "waits for input line")) } else { String::new() };
+        infos.push(format!("Queue {}{wait}", entry.meta.queue.len()));
     }
     if cx.claude_mode {
         if let Some(u) = cx.usage.get(id) {

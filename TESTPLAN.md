@@ -1677,3 +1677,29 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Ohne Sprachpaket:** die Kopie ohne `langpack\` (und ohne `emmet-language-server` im PATH) starten, Schalter an → Tab verhält sich wie bisher, keine Fehlermeldung; im Fenster *Language Server* steht kein Emmet-Server.
 - [ ] **Datenformat:** `settings.json` → `editor.smart.emmet` ist `true` nach dem Einschalten, `false` (bzw. fehlt) nach dem Ausschalten; ein von Hand eingetragenes `"emmet": "ja"` oder `1` gilt als aus. Deutsch und Englisch (Schaltertext und Hinweis).
 
+## 118 · Entwurf in der Eingabezeile, Herkunft und Wiederherstellung nach Neustart (#447, #450, #455, 3.5.1)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner und Schein-`USERPROFILE`; Agenten-Zugriff *Steuern*; ein echtes Claude Code (oder ein Ersatz, der die Eingabezeile wie Claude Code 2.x zeichnet: waagerechte Linie, `> `-Zeile, waagerechte Linie). MCP-Aufrufe per `paneldeck.exe mcp` aus einer zweiten Konsole (externer Agent) bzw. aus einer Paneldeck-Sitzung (Agent in einer Sitzung). „Sitzungen merken“ an.
+
+**#447 – Entwurf in der Eingabezeile**
+- [ ] **queue_prompt wartet:** In einer bereiten Claude-Sitzung „Ticket ist angelegt“ in die Eingabezeile tippen, **nicht** abschicken. Per MCP `queue_prompt` mit `/compact` → Antwort `sent_immediately: false`, `input_draft: true`; in der Eingabezeile steht unverändert nur der Entwurf (kein `/compact` angehängt), nichts wird abgeschickt.
+- [ ] **Anzeige:** Kopfzeile des Bereichs zeigt „Queue 1 · wartet auf Eingabezeile“; das Fenster der Warteschlange zeigt den gelben Hinweis „Wartet: In der Eingabezeile steht noch nicht abgeschickter Text …“ (Englisch: „waits for input line“ / „Waiting: there is unsent text …“).
+- [ ] **Abschicken löst:** Entwurf mit Enter abschicken → Claude arbeitet; sobald es wieder bereit ist, geht `/compact` allein raus.
+- [ ] **Löschen löst:** neuer Entwurf, `queue_prompt` → wartet; Entwurf mit Rück löschen (oder Strg+C) → nach spätestens ~2 s geht der Prompt allein raus.
+- [ ] **list_sessions:** mit Entwurf `input_draft: true`, ohne `false`; bei Shells und Chats `null`; der Text des Entwurfs steht nirgends in der Antwort.
+- [ ] **send_text / send_keys:** mit Entwurf `send_text` (auch `submit: false`) → `input_not_empty`, nichts angehängt; `send_keys ["enter"]` und `["a"]` → `input_not_empty`; `send_keys ["esc"]` geht weiter. Ohne Entwurf funktionieren alle wie bisher.
+- [ ] **Platzhalter und Vorschläge:** frisch gestartete Sitzung (grauer Platzhalter „Try …“) bzw. ausgegrauter Vorschlag nach einer Antwort, nichts getippt → `queue_prompt` sendet sofort, `input_draft: false`.
+- [ ] **Eigene Warteschlange:** Entwurf tippen, über das Fenster der Warteschlange einen Prompt hinzufügen → wartet ebenso; „Nächsten jetzt senden“ sendet trotzdem sofort (bewusste Wahl); „Pausieren“ → „Fortsetzen“ sendet nicht vor den Entwurf.
+- [ ] **Agenten-Eingabe ist kein Entwurf:** Agent schreibt per `send_text` mit `submit: false` Text in die Zeile → `input_draft` bleibt `false` (nur Eingaben des Nutzers zählen).
+- [ ] **Broadcast/Ablegen/Bausteine:** Text per Broadcast-Tippen, per Datei-Ablegen (Pfad) oder per Prompt-Baustein ohne Enter in die Zeile bringen → `input_draft: true`.
+
+**#450 – Herkunft nach Neustart**
+- [ ] Agent in Sitzung A legt per `create_session` zwei Sitzungen an; ein externer Agent legt eine an. `whoami` (in A) zeigt beide als `children`.
+- [ ] Paneldeck beenden und neu starten (A wird fortgesetzt, bei Claude per `--resume`) → `list_sessions`: Kinder mit `created_by_agent: true`, `parent: A`; die externe mit `created_by_agent: true`, `parent: null`; `whoami` in A nennt wieder beide Kinder.
+- [ ] Agent in A schließt ein Kind per `close_session` → ok; der externe Agent darf A's Kind **nicht** schließen (`forbidden`), aber seine eigene Sitzung; ein Agent in einer anderen Sitzung darf keines davon schließen.
+- [ ] A schließen, Paneldeck neu starten → das verbleibende Kind hat `parent: null`, `created_by_agent: true`, und **kein** Agent darf es schließen (ohne „Fremde Sitzungen schließen“).
+- [ ] `state.json` enthält bei den Kindern `"agent_creator": <A>` bzw. `"external"`/`"closed"`, bei Nutzer-Sitzungen kein Feld.
+
+**#455 – restored**
+- [ ] Vor dem Neustart: eine Shell mit laufendem `ping -t localhost`, eine Shell mit eigenem Startbefehl (Einstellungen der Sitzung), eine Claude-Sitzung mit Konversation, ein Chat. Neu starten → `list_sessions`: `restored: true`, `restored_at` ≈ Startzeit (Sekunden seit 1970), `restored_as`: Shell = `shell` (der Ping läuft nicht mehr), Startbefehl = `startup_command`, Claude = `claude_resumed` (bzw. `claude_new` mit „Fortsetzen nach Neustart: Aus“), Chat = `chat`; Administrator-Sitzung = `not_started`.
+- [ ] Eine wiederhergestellte Sitzung per Kontextmenü „Neu laden“ → `restored: false`, `restored_at`/`restored_as` = `null`; neu angelegte Sitzungen haben immer `restored: false`.

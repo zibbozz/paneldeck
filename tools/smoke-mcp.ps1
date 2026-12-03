@@ -604,6 +604,8 @@ $wait
   Start-Sleep 4
   $kl = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $K })
   Check 'list_sessions: parent und group des Kindes' ($kl.parent -eq $A -and $kl.group -like '*Eltern-Agent*')
+  # #455/#447: neu angelegt = nicht wiederhergestellt; input_draft gibt es nur bei Claude (sonst null).
+  Check 'list_sessions: neue Sitzung restored = false, restored_at/restored_as/input_draft = null (#455, #447)' ($kl.restored -eq $false -and $null -eq $kl.restored_at -and $null -eq $kl.restored_as -and $null -eq $kl.input_draft -and ($kl.PSObject.Properties.Name -contains 'input_draft')) ($kl | ConvertTo-Json -Compress)
   Check 'whoami listet die Kinder' ((InA 'whoami' @{}).structuredContent.children -contains $K)
   Check 'fremder Agent darf das Kind nicht schliessen' ((Code (Tool 'close_session' @{ session = $K })) -eq 'forbidden')
   $rc = InA 'run_command' @{ session = $K; command = 'echo kind-ok'; timeout_secs = 25 }
@@ -679,6 +681,9 @@ $wait
     Check 'wait_for_status nach SessionStart' ((Tool 'wait_for_status' @{ session = $cid; status = @('ready'); timeout_secs = 5 }).data.matched -eq $true)
     $q = Tool 'queue_prompt' @{ session = $cid; prompt = 'hallo' }
     Check 'queue_prompt sendet sofort' ($q.data.sent_immediately -eq $true)
+    # #447: ohne Eingabe des Nutzers nie ein Entwurf (Agenten-Eingaben zaehlen nicht); list_sessions meldet input_draft.
+    $qd = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $cid }
+    Check 'queue_prompt/list_sessions (#447): input_draft = false ohne Eingabe des Nutzers' ($q.data.input_draft -eq $false -and $qd.input_draft -eq $false) "$($q.text) | input_draft=$($qd.input_draft)"
     Check 'queue_prompt kommt beim Ersatz-claude an (fakebin\input.txt: hallo)' ((Wait-FakeFile $inputs 'hallo' 10000) -match 'hallo') "input.txt='$(Wait-FakeFile $inputs 'hallo' 1)'"
     Send-Raw (@{ jsonrpc = '2.0'; id = 900; method = 'tools/call'; params = @{ name = 'wait_for_status'; arguments = @{ session = $cid; status = @('ready'); timeout_secs = 20 } } } | ConvertTo-Json -Depth 8 -Compress)
     Start-Sleep 2; Hook 'Stop'
@@ -1490,11 +1495,60 @@ c.close()
   Check 'Programmstart, Auswaehlen ohne Konversation: ohne Rueckfrage neu (#302)' ($lp -and $lp -notmatch '--cont|--sess|--resu') "line='$lp'"
   $lo = & $lineOf 'r302-off' 973
   Check 'Programmstart, Aus: neu trotz Konversation im Ordner (#302)' ($lo -and $lo -notmatch '--cont|--sess|--resu') "line='$lo'"
+  # #455: wie die Claude-Sitzungen zurueckkamen (fortgesetzt bzw. neu); geprueft nach dem Beenden unten.
+  $rl = @((Tool 'list_sessions').data.sessions)
+  $script:r455 = @{ cont = ($rl | Where-Object { $_.id -eq 970 }).restored_as; off = ($rl | Where-Object { $_.id -eq 973 }).restored_as }
   # Die Sitzungen behalten ihren Modus (state.json bleibt lesbar fuer aeltere Versionen: claude_continue)
   Stop-Hub
   $sj = [IO.File]::ReadAllText("$data\state.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
   $sp = $sj.sessions | Where-Object { $_.id -eq 972 }; $so = $sj.sessions | Where-Object { $_.id -eq 973 }; $sc = $sj.sessions | Where-Object { $_.id -eq 970 }
   Check 'state.json: claude_resume_mode bleibt (pick/off), claude_continue fuer aeltere Versionen (#302)' ($sp.claude_resume_mode -eq 'pick' -and $so.claude_resume_mode -eq 'off' -and $so.claude_continue -eq $false -and $null -eq $sc.claude_resume_mode) ($sj.sessions | ConvertTo-Json -Compress -Depth 4)
+  Check 'list_sessions nach Programmstart (#455): Claude fortgesetzt = restored_as claude_resumed' ($script:r455.cont -eq 'claude_resumed' -and $script:r455.off -eq 'claude_new') "cont=$($script:r455.cont) off=$($script:r455.off)"
+
+  Write-Host "== Herkunft und Wiederherstellung nach Neustart (#450, #455)" -ForegroundColor Cyan
+  # Agent in 990 legte 991 an; 992 legte ein externer Agent an; 993 gehoerte einer geschlossenen Sitzung; 994 nennt einen
+  # Anleger, den es nicht gibt; 996 hat einen unlesbaren Wert; 995 hat einen eigenen Startbefehl (#422).
+  $st = [ordered]@{
+    sessions = @(
+      [ordered]@{ id = 990; name = 'R450-Agent'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1 },
+      [ordered]@{ id = 991; name = 'R450-Kind'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 990 },
+      [ordered]@{ id = 992; name = 'R450-Extern'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 'external' },
+      [ordered]@{ id = 993; name = 'R450-Waise'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 'closed' },
+      [ordered]@{ id = 994; name = 'R450-Fremd'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 42 },
+      [ordered]@{ id = 995; name = 'R455-Start'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; startup = 'echo r455-startbefehl' },
+      [ordered]@{ id = 996; name = 'R450-Kaputt'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 'irgendwer' })
+    next_id = 997; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+  }
+  [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), $u8r)
+  Set-Level 'Control' -Tray
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 4
+  $ss = @((Tool 'list_sessions').data.sessions); $row = { param($i) $ss | Where-Object { $_.id -eq $i } }
+  $k = & $row 991
+  Check 'Neustart (#450): Kind behaelt created_by_agent und parent' ($k.created_by_agent -eq $true -and $k.parent -eq 990) ($k | ConvertTo-Json -Compress)
+  Check 'Neustart (#450): extern/geschlossen/fehlender Anleger -> vom Agenten, aber ohne parent' (@(992, 993, 994 | Where-Object { (& $row $_).created_by_agent -eq $true -and $null -eq (& $row $_).parent }).Count -eq 3) ((992, 993, 994 | ForEach-Object { & $row $_ }) | ConvertTo-Json -Compress)
+  Check 'Neustart (#450): Nutzer-Sitzung und unlesbarer Wert -> nicht vom Agenten' ((& $row 990).created_by_agent -eq $false -and (& $row 996).created_by_agent -eq $false)
+  Check 'Neustart (#455): restored = true mit restored_at, Shell ohne Startbefehl = shell' ($k.restored -eq $true -and [long]$k.restored_at -gt 1700000000 -and $k.restored_as -eq 'shell') ($k | ConvertTo-Json -Compress)
+  Check 'Neustart (#455): Shell mit eigenem Startbefehl = startup_command' ((& $row 995).restored_as -eq 'startup_command') ((& $row 995) | ConvertTo-Json -Compress)
+  Check 'Neustart (#447): Shells haben input_draft = null' (@($ss | Where-Object { $null -ne $_.input_draft }).Count -eq 0)
+  $wk = InS 990 'whoami' @{}
+  Check 'Neustart (#450): whoami des Agenten in 990 nennt sein Kind wieder (nur dieses)' ((@($wk.structuredContent.children) -join ',') -eq '991') ($wk | ConvertTo-Json -Compress -Depth 5)
+  foreach ($i in 991, 993, 994, 996) { Check "Neustart (#450): externer Agent darf $i nicht schliessen" ((Code (Tool 'close_session' @{ session = $i })) -eq 'forbidden') }
+  foreach ($i in 993, 994, 992) {
+    $c = InS 990 'close_session' @{ session = $i }
+    Check "Neustart (#450): Agent in 990 erbt $i nicht (forbidden)" ($c.isError -eq $true -and $c.content[0].text -like 'forbidden*') ($c | ConvertTo-Json -Compress -Depth 5)
+  }
+  $c = InS 990 'close_session' @{ session = 991 }
+  Check 'Neustart (#450): Agent in 990 schliesst sein Kind wieder' ($c.isError -ne $true) ($c | ConvertTo-Json -Compress -Depth 5)
+  Check 'Neustart (#450): externer Agent schliesst seine Sitzung 992 wieder' (-not (Tool 'close_session' @{ session = 992 }).err)
+  # Neu angelegt (extern) und hart beendet: die Herkunft steht sofort in state.json.
+  $nw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'R450-Neu' }; $N = $nw.data.id
+  $nr = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $N }
+  Check 'Neu angelegt (#455): restored = false' ($nr.restored -eq $false -and $null -eq $nr.restored_at) ($nr | ConvertTo-Json -Compress)
+  Stop-Hub
+  $sj = [IO.File]::ReadAllText("$data\state.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
+  $sn = $sj.sessions | Where-Object { $_.id -eq $N }; $s9 = $sj.sessions | Where-Object { $_.id -eq 990 }; $s4 = $sj.sessions | Where-Object { $_.id -eq 994 }
+  Check 'state.json (#450): agent_creator = "external" sofort gespeichert, Nutzer-Sitzung ohne Feld, fehlender Anleger -> "closed"' ($sn.agent_creator -eq 'external' -and -not ($s9.PSObject.Properties.Name -contains 'agent_creator') -and $s4.agent_creator -eq 'closed') ($sj.sessions | ConvertTo-Json -Compress -Depth 4)
   [IO.File]::WriteAllText("$data\state.json", $prevState, $u8r)
 
   Write-Host "== Chats ueber MCP (#63): Fake-Ollama-Server, create_session kind=chat, send_chat_message, read_chat" -ForegroundColor Cyan

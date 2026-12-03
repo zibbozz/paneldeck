@@ -9,6 +9,7 @@ mod calc;
 mod calendar;
 mod chat;
 mod cleanup;
+mod claude_input;
 mod claude_opts;
 mod db;
 mod due;

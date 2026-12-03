@@ -284,9 +284,8 @@ impl App {
                 let label = if e.meta.queue_paused { lang.t("Fortsetzen", "Resume") } else { lang.t("Pausieren", "Pause") };
                 if ui.button(label).clicked() {
                     e.meta.queue_paused = !e.meta.queue_paused;
-                    if !e.meta.queue_paused && e.status == ClaudeStatus::Idle {
-                        e.send_next_queued();
-                    }
+                    // Fortsetzen sendet sofort, wenn Claude bereit ist – nicht vor einen Entwurf (#447).
+                    e.queue_kick();
                 }
                 if ui.add_enabled(!e.meta.queue.is_empty() && e.status == ClaudeStatus::Idle, egui::Button::new(lang.t("Nächsten jetzt senden", "Send next now"))).clicked() {
                     e.send_next_queued();
@@ -298,6 +297,16 @@ impl App {
                     ui.colored_label(crate::style::ui().warning, lang.t("Keine Claude-Sitzung – die Warteschlange läuft nur bei Claude.", "Not a Claude session – the queue only runs with Claude."));
                 }
             });
+            if e.queue_draft_wait {
+                // #447: nie an einen Entwurf anhängen – „Nächsten jetzt senden“ geht trotzdem (bewusste Wahl des Nutzers).
+                ui.colored_label(
+                    crate::style::ui().warning,
+                    lang.t(
+                        "Wartet: In der Eingabezeile steht noch nicht abgeschickter Text. Der nächste Prompt geht raus, sobald du ihn abschickst oder löschst.",
+                        "Waiting: there is unsent text in the input line. The next prompt goes out as soon as you send or delete it.",
+                    ),
+                );
+            }
             ui.separator();
             egui::ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
                 let n = e.meta.queue.len();
