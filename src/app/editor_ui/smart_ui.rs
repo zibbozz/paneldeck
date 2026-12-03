@@ -639,8 +639,11 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
                     }
                 }
             });
+            // Sichtbare Größe des Inhalts: Ausgang beim Ziehen, wenn das Popup auf den Inhalt geschrumpft ist.
+            ui.min_rect().size()
         });
         // Griffe (#427): rechter Rand, unterer Rand, Ecke – im Popup, über dem Inhalt.
+        let shown = fr.inner;
         let rc = fr.response.rect;
         let t = 6.0;
         let zones = [
@@ -673,7 +676,9 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
             ui.painter().line_segment([c + Vec2::new(-k, 0.0), c + Vec2::new(0.0, -k)], egui::Stroke::new(1.0, col));
         }
         if dragging || stopped || double {
-            grip = Some(((w + dx, hgt + dy), dragging, stopped, double));
+            // Ohne eigene Größe ab der sichtbaren Größe ziehen (sonst spränge das Popup auf die volle Standardgröße).
+            let (bw, bh) = if fixed { (w, hgt) } else { (shown.x.min(w), shown.y.min(hgt)) };
+            grip = Some(((bw + dx, bh + dy), dragging, stopped, double));
         }
         held_grip = held;
     });
