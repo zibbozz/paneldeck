@@ -76,7 +76,7 @@ Endet die Shell, laufen aber von ihr gestartete Programme weiter (z. B. ein im H
 | abgestürzt (Code X) | Von selbst mit einem anderen Exit-Code beendet. Du bekommst eine Benachrichtigung (wie bei Claude), der Eintrag wird rot und die Ausgabe zeigt *Neu starten*. |
 | Start fehlgeschlagen | Befehl oder Shell nicht gefunden oder der Ordner fehlt; die Meldung steht in der Ausgabe, ohne Exit-Code. |
 
-**Nach einem Neustart von Paneldeck** ist die Liste noch da und alle Prozesse sind gestoppt – von selbst starten nur Einträge mit *Mit Paneldeck* (und *Wenn das Projekt geöffnet wird* für das geöffnete Projekt).
+**Nach einem Neustart von Paneldeck** ist die Liste noch da – auch mit ausgeschaltetem *Sitzungen merken* (die Einträge sind Konfiguration, keine Sitzungen) – und alle Prozesse sind gestoppt. Ein Eintrag, dessen Projekt es nicht mehr gibt (ein frischer Start gibt dem Standardprojekt eine neue Kennung), zieht ins erste Projekt um, und die Zahl neben *PROZESSE* zählt genau die Einträge, die die Liste zeigt. Von selbst starten nur Einträge mit *Mit Paneldeck* (und *Wenn das Projekt geöffnet wird* für das geöffnete Projekt).
 
 **Beim Beenden von Paneldeck** mit laufenden Prozessen kommt erst eine Rückfrage: *Alle stoppen* oder *Abbrechen* (ein *Weiterlaufen lassen* gibt es nicht – die Prozesse enden ohnehin mit Paneldeck). Das Verstecken im Tray fragt nicht und stoppt nichts.
 

@@ -285,6 +285,15 @@ pub struct Settings {
     /// begrenzt (`wsl::RECENT_MAX`). Fehlt in älteren Dateien; Unlesbares/Ungültiges wird beim Laden verworfen.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "lenient_wsl_recent")]
     pub wsl_recent: std::collections::BTreeMap<String, Vec<String>>,
+    /// Gemerkte Größen ziehbarer Bereiche in Punkten (seit 3.5.1, #452): Schlüssel wie `files_w`, `ticket_side_w`,
+    /// `time_detail_w`, `ed_problems_h`, `ed_references_h`. Fehlt in älteren Dateien (dann die Standardgrößen); Unlesbares
+    /// und Unsinniges wird beim Laden verworfen. Gilt auch mit „Sitzungen merken“ aus (reine Darstellung).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "lenient_panel_sizes")]
+    pub panel_sizes: std::collections::BTreeMap<String, f32>,
+    /// Lage und Größe des Hauptfensters (seit 3.5.1, #452). Fehlt in älteren Dateien (dann die Standardgröße); Unlesbares
+    /// ergibt ebenfalls die Standardgröße. Beim Start an die angeschlossenen Monitore angepasst.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_main_window")]
+    pub main_window: Option<crate::panelsize::MainWindow>,
     /// Umgebung von Paneldeck erben (seit 2.3.0, #175, Standard aus): Terminals starten mit der Umgebung des
     /// Paneldeck-Prozesses statt mit der frisch aus der Registry gelesenen (portable-pty: Prozessumgebung, darüber System-
     /// und Benutzervariablen aus der Registry – so wirkt `setx` sofort). An: genau die Prozessumgebung, z. B. für einen Start
@@ -375,6 +384,27 @@ fn lenient_wsl_recent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::col
     Ok(m)
 }
 
+/// `panel_sizes` tolerant lesen (#452): kein Objekt oder ein Eintrag mit falschem Typ/Wert wird verworfen.
+fn lenient_panel_sizes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, f32>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let mut m = std::collections::BTreeMap::new();
+    if let serde_json::Value::Object(o) = v {
+        for (k, x) in o {
+            if let Some(n) = x.as_f64() {
+                m.insert(k, n as f32);
+            }
+        }
+    }
+    crate::panelsize::sanitize(&mut m);
+    Ok(m)
+}
+
+/// `main_window` tolerant lesen (#452): Unlesbares oder Unsinniges ergibt `None` (Standardgröße).
+fn lenient_main_window<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::panelsize::MainWindow>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<crate::panelsize::MainWindow>(v).ok().filter(|w| w.valid()))
+}
+
 /// Was das Mausrad in einem Vollbildprogramm (alternativer Bildschirm) tut, das keine Mausereignisse angefordert hat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -457,6 +487,8 @@ impl Default for Settings {
             claude_bypass_dropped: false,
             bundled_conpty: true,
             wsl_recent: Default::default(),
+            panel_sizes: Default::default(),
+            main_window: None,
             inherit_env: false,
             program_notify: true,
             bell_toast: false,
@@ -1546,6 +1578,27 @@ mod tests {
         assert_eq!((j["bell_toast"].as_bool(), j["cursor_blink"].as_bool(), j["program_notify"].as_bool()), (Some(true), Some(false), Some(true)));
         let back: Settings = serde_json::from_value(j).unwrap();
         assert!(back.bell_toast && !back.cursor_blink);
+    }
+
+    #[test]
+    fn panel_sizes_and_main_window_back_compat_and_roundtrip() {
+        // Alte Datei ohne die Felder: Standard, und die Felder werden nicht geschrieben.
+        let s: Settings = serde_json::from_str(r#"{"language":"De"}"#).unwrap();
+        assert!(s.panel_sizes.is_empty() && s.main_window.is_none());
+        let j = serde_json::to_value(&s).unwrap();
+        assert!(j.get("panel_sizes").is_none() && j.get("main_window").is_none());
+        // Kaputte Werte: Standard statt Ladefehler, brauchbare Einträge bleiben.
+        let s: Settings = serde_json::from_str(r#"{"panel_sizes": 5, "main_window": "x", "confirm_close": false}"#).unwrap();
+        assert!(s.panel_sizes.is_empty() && s.main_window.is_none() && !s.confirm_close);
+        let s: Settings = serde_json::from_str(r#"{"panel_sizes": {"files_w": 320.5, "bad": "x", "huge": 1e9, "tiny": 1}, "main_window": {"x": -32000, "y": -32000, "w": 160, "h": 28}}"#).unwrap();
+        assert_eq!(s.panel_sizes.len(), 1);
+        assert_eq!(s.panel_sizes["files_w"], 320.5);
+        assert!(s.main_window.is_none(), "minimiertes Fenster wird nicht gemerkt");
+        let mut s = s;
+        s.main_window = Some(crate::panelsize::MainWindow { x: 40.0, y: 30.0, w: 1300.0, h: 800.0, maximized: true, ppp: 1.25 });
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.panel_sizes, s.panel_sizes);
+        assert_eq!(back.main_window, s.main_window);
     }
 
     #[test]

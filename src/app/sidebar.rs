@@ -614,6 +614,10 @@ impl App {
             status_tip.push('\n');
             status_tip += &progress_label(pg, lang);
         }
+        // Sitzungs-ID (#454): dieselbe wie bei den MCP-Werkzeugen, damit sich die Nennung eines Agenten zuordnen lässt.
+        status_tip.push('
+');
+        status_tip += &format!("{} {id}", lang.t("Sitzungs-ID", "Session ID"));
         let status_tip = status_tip.trim().to_string();
 
         // Rechts oben: Markierungen
@@ -724,6 +728,10 @@ impl App {
             }
             if ui.button(lang.t("Umbenennen (F2)", "Rename (F2)")).clicked() {
                 actions.push(Action::StartRename(id));
+                ui.close();
+            }
+            if ui.button(format!("{} ({id})", lang.t("ID kopieren", "Copy ID"))).clicked() {
+                actions.push(Action::CopyId(id));
                 ui.close();
             }
             palette_ui::color_menu(ui, lang.t("Farbe", "Color"), |ui| {

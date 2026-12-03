@@ -2260,7 +2260,7 @@ c.close()
   $pdefs = @(
     @{ id = 1; name = 'Ping'; command = 'ping -n 30 127.0.0.1'; group = 'G'; order = 2 },
     @{ id = 2; name = 'Http'; command = '$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0); $l.Start(); Write-Output ("Listening on http://127.0.0.1:" + $l.LocalEndpoint.Port + "/"); Write-Output "ERROR: smoke-fehlerzeile"; Start-Sleep 60'; group = 'G'; order = 1 },
-    @{ id = 3; name = 'Crash'; command = 'Write-Output vor-dem-absturz; exit 3' },
+    @{ id = 3; name = 'Crash'; command = 'Write-Output vor-dem-absturz; exit 3'; project = 4242 },
     @{ id = 4; name = 'Missing'; command = 'gibtsnicht-pd-smoke-xyz' },
     @{ id = 5; name = 'Env'; command = 'Write-Output ("env=" + $env:PD_SMOKE_SECRET); Start-Sleep 30'; env = @(@{ name = 'PD_SMOKE_SECRET'; value_protected = $blob }) },
     @{ id = 6; name = 'Zaeh'; command = 'Start-Process ping -ArgumentList ''-n'',''117'',''127.0.0.1'' -WindowStyle Hidden; [Console]::TreatControlCAsInput=$true; Write-Output zaeh-laeuft; while($true){ Start-Sleep 1 }' },
@@ -2285,6 +2285,7 @@ c.close()
 
   Set-Level 'Read' -Empty
   $l = Tool 'list_processes'
+  # #449: 'Crash' zeigt auf ein Projekt, das es nicht gibt (wie nach einem frischen Start) und muss trotzdem erscheinen.
   Check 'Prozesse (Lesen): list_processes liefert alle Eintraege, nach dem Start gestoppt' (-not $l.err -and @($l.data.processes).Count -eq 8 -and -not (@($l.data.processes) | Where-Object { $_.status -ne 'stopped' -and $_.name -ne 'Auto' })) $l.text
   $p = Wait-Proc 'Auto' @('running') 5
   Check 'Prozesse: Autostart "Mit Paneldeck" laeuft' ($p.status -eq 'running' -and $p.autostart -eq 'paneldeck') ($p | ConvertTo-Json -Compress)
