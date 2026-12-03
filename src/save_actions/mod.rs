@@ -552,31 +552,37 @@ pub struct FileMeta {
     pub locked: Option<String>,
 }
 
-/// `save-actions.json` lesen (wie `processes.json`): fehlt die Datei, leere Liste; teilweise unlesbar → Sicherung
-/// `save-actions.defekt-<zeit>.json`; nicht lesbar oder neuere Version → Speichern gesperrt (die Datei bleibt).
+/// `save-actions.json` lesen (wie `processes.json`): fehlt die Datei, leere Liste; ganz unlesbar (Lesefehler, kein
+/// UTF-8, kein JSON-Objekt) → umbenannt zu `save-actions.unlesbar-<zeit>.json`, Standard, Meldung im Startdialog
+/// (#470; scheitert das Umbenennen: Speichern gesperrt, die Datei bleibt); einzelne ungültige Einträge → Sicherung
+/// `save-actions.defekt-<zeit>.json`; neuere Version → Speichern gesperrt (die Datei bleibt).
 pub fn load(dir: &Path) -> (Config, FileMeta, Option<String>) {
     let path = dir.join(FILE);
     let de = crate::state::lang() == Lang::De;
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Config::default(), FileMeta::default(), None),
-        Err(e) => {
-            let msg = if de {
-                format!("Die Aktionen beim Speichern (save-actions.json) ließen sich nicht lesen ({e}). Änderungen werden nicht gespeichert, damit die Datei erhalten bleibt – bitte prüfen und Paneldeck neu starten.")
+    let unreadable = |path: &Path| {
+        // Gemeldet hat es `datafile` (Startdialog); hier nur die Sperre, falls die Datei nicht beiseitezulegen war.
+        let locked = crate::datafile::is_blocked(path).then(|| {
+            if de {
+                "Die Aktionen beim Speichern (save-actions.json) ließen sich nicht lesen und nicht beiseitelegen. Änderungen werden nicht gespeichert, damit die Datei erhalten bleibt – bitte prüfen und Paneldeck neu starten.".to_string()
             } else {
-                format!("The actions on save (save-actions.json) could not be read ({e}). Changes are not saved so the file stays intact – please check it and restart Paneldeck.")
-            };
-            return (Config::default(), FileMeta { locked: Some(msg.clone()) }, Some(msg));
-        }
+                "The actions on save (save-actions.json) could not be read or moved aside. Changes are not saved so the file stays intact – please check it and restart Paneldeck.".to_string()
+            }
+        });
+        (Config::default(), FileMeta { locked }, None)
     };
-    let (text, bad_utf8) = match String::from_utf8(bytes) {
-        Ok(t) => (t, false),
-        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
+    let text = match crate::datafile::read_text(&path) {
+        crate::datafile::Text::Missing => return (Config::default(), FileMeta::default(), None),
+        crate::datafile::Text::Failed => return unreadable(&path),
+        crate::datafile::Text::Ok(t) => t,
     };
+    if let Some(why) = crate::datafile::not_a_json_object(&text) {
+        crate::datafile::quarantine(&path, crate::datafile::Reason::Invalid(why));
+        return unreadable(&path);
+    }
     let p = parse(&text);
     let mut meta = FileMeta::default();
     let mut notice = None;
-    if p.bad || bad_utf8 {
+    if p.bad {
         match crate::state::backup_corrupt(&path) {
             Some(b) => {
                 notice = Some(if de {

@@ -11,6 +11,7 @@ mod chat;
 mod cleanup;
 mod claude_input;
 mod claude_opts;
+mod datafile;
 mod db;
 mod due;
 mod editor;

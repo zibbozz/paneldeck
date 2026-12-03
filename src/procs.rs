@@ -177,33 +177,39 @@ pub struct FileMeta {
 /// Datei `processes.json` lesen (tolerant): BOM erlaubt, ein ungültiger Eintrag wird übersprungen, doppelte oder
 /// fehlende Kennungen neu vergeben. Fehlt die Datei: leere Liste. Gibt die Liste, Angaben zur Datei und ggf. einen
 /// Hinweis zurück.
-/// * Teilweise unlesbar (kaputtes JSON, ungültiges UTF-8) → Sicherung `processes.defekt-<zeit>.json`, gespeichert wird
-///   erst, wenn die Sicherung existiert; ließ sie sich nicht anlegen, bleibt das Speichern gesperrt.
-/// * Nicht lesbar (gesperrt, keine Berechtigung …) → leere Liste, Speichern gesperrt (die Datei bleibt unverändert).
+/// * Ganz unlesbar (Lesefehler wie Sperre oder fehlende Berechtigung, kein UTF-8, kein JSON-Objekt) → umbenannt zu
+///   `processes.unlesbar-<zeit>.json`, leere Liste, Meldung im Startdialog (#470, `datafile`). Scheitert das
+///   Umbenennen, bleibt die Datei unverändert und das Speichern gesperrt.
+/// * Einzelne ungültige Einträge → übersprungen, Sicherung `processes.defekt-<zeit>.json`; gespeichert wird erst, wenn
+///   die Sicherung existiert; ließ sie sich nicht anlegen, bleibt das Speichern gesperrt.
 /// * Neuere `version` als [`FORMAT_VERSION`] → Speichern gesperrt (kein Herabstufen).
 pub fn load(dir: &Path) -> (Vec<ProcDef>, FileMeta, Option<String>) {
     let path = dir.join(FILE);
     let de = crate::state::lang() == Lang::De;
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), FileMeta::default(), None),
-        Err(e) => {
-            let msg = if de {
-                format!("Die Prozessliste (processes.json) ließ sich nicht lesen ({e}). Änderungen an der Liste werden nicht gespeichert, damit die Datei erhalten bleibt – bitte prüfen und Paneldeck neu starten.")
+    let unreadable = |path: &Path| {
+        // Gemeldet hat es `datafile` (Startdialog); hier nur die Sperre, falls die Datei nicht beiseitezulegen war.
+        let locked = crate::datafile::is_blocked(path).then(|| {
+            if de {
+                "Die Prozessliste (processes.json) ließ sich nicht lesen und nicht beiseitelegen. Änderungen an der Liste werden nicht gespeichert, damit die Datei erhalten bleibt – bitte prüfen und Paneldeck neu starten.".to_string()
             } else {
-                format!("The process list (processes.json) could not be read ({e}). Changes to the list are not saved so the file stays intact – please check it and restart Paneldeck.")
-            };
-            return (Vec::new(), FileMeta { extra: Default::default(), locked: Some(msg.clone()) }, Some(msg));
-        }
+                "The process list (processes.json) could not be read or moved aside. Changes to the list are not saved so the file stays intact – please check it and restart Paneldeck.".to_string()
+            }
+        });
+        (Vec::new(), FileMeta { extra: Default::default(), locked }, None)
     };
-    let (text, bad_utf8) = match String::from_utf8(bytes) {
-        Ok(t) => (t, false),
-        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
+    let text = match crate::datafile::read_text(&path) {
+        crate::datafile::Text::Missing => return (Vec::new(), FileMeta::default(), None),
+        crate::datafile::Text::Failed => return unreadable(&path),
+        crate::datafile::Text::Ok(t) => t,
     };
+    if let Some(why) = crate::datafile::not_a_json_object(&text) {
+        crate::datafile::quarantine(&path, crate::datafile::Reason::Invalid(why));
+        return unreadable(&path);
+    }
     let p = parse_file(&text);
     let mut meta = FileMeta { extra: p.extra, locked: None };
     let mut notice = None;
-    if p.bad || bad_utf8 {
+    if p.bad {
         match crate::state::backup_corrupt(&path) {
             Some(b) => {
                 notice = Some(if de {
@@ -1060,17 +1066,36 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_keeps_entries_and_backs_up_first() {
+    fn invalid_utf8_moves_the_file_aside_and_reports_it() {
+        // #470: kein UTF-8 ist ein Lesefehler – Original umbenannt (unverändert), leere Liste, Meldung im Startdialog.
         let dir = temp_dir("utf8");
         let mut bytes = br#"{"version":1,"processes":[{"id":1,"name":"API "#.to_vec();
         bytes.push(0xff);
         bytes.extend_from_slice(br#"","command":"php -S localhost:8000"}]}"#);
         std::fs::write(dir.join(FILE), &bytes).unwrap();
         let (l, meta, note) = load(&dir);
-        assert_eq!(l.len(), 1, "Einträge bleiben lesbar");
-        assert_eq!(l[0].command, "php -S localhost:8000");
+        assert!(l.is_empty() && note.is_none() && meta.locked.is_none());
+        let r = crate::datafile::reported(&dir.join(FILE));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].reason, crate::datafile::Reason::NotUtf8);
+        let moved = r[0].moved_to.clone().unwrap();
+        assert!(moved.file_name().unwrap().to_string_lossy().starts_with("processes.unlesbar-"), "{moved:?}");
+        assert_eq!(std::fs::read(&moved).unwrap(), bytes, "Original unverändert");
+        assert!(!dir.join(FILE).exists());
+        save(&dir, &[ProcDef::new(1, "neu", "z")], &meta).unwrap();
+        assert_eq!(std::fs::read(&moved).unwrap(), bytes, "Speichern lässt das Original in Ruhe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_bad_entry_keeps_the_rest_and_backs_up_first() {
+        let dir = temp_dir("entry");
+        std::fs::write(dir.join(FILE), r#"{"version":1,"processes":[{"id":1,"name":"a","command":"x"},{"id":"kaputt"}]}"#).unwrap();
+        let (l, meta, note) = load(&dir);
+        assert_eq!(l.len(), 1, "gültige Einträge bleiben");
         assert!(note.is_some() && meta.locked.is_none());
         assert_eq!(backups(&dir), 1, "Sicherung vor dem nächsten Speichern");
+        assert!(dir.join(FILE).exists(), "nur Kopie, kein Umbenennen");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1089,11 +1114,15 @@ mod tests {
         let dir = temp_dir("locked");
         let text = r#"{"version":1,"processes":[{"id":1,"name":"x","command":"y"}]}"#;
         std::fs::write(dir.join(FILE), text).unwrap();
-        // ohne Freigabe geöffnet: Lesen und Kopieren scheitern (Freigabeverletzung)
+        // ohne Freigabe geöffnet: Lesen und Umbenennen scheitern (Freigabeverletzung)
         let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join(FILE)).unwrap();
-        let (l, meta, note) = load(&dir);
+        let (l, meta, _) = load(&dir);
         assert!(l.is_empty());
-        assert!(meta.locked.is_some() && note.is_some());
+        assert!(meta.locked.is_some());
+        let r = crate::datafile::reported(&dir.join(FILE));
+        assert!(r.len() == 1 && r[0].moved_to.is_none() && r[0].move_error.is_some(), "{r:?}");
+        assert!(crate::datafile::is_blocked(&dir.join(FILE)));
+        assert!(crate::state::write_atomic(&dir.join(FILE), b"[]").is_err(), "auch ohne die Sperre der Liste nie überschrieben");
         assert!(save(&dir, &[ProcDef::new(1, "neu", "z")], &meta).is_err());
         drop(lock);
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), text, "Datei unverändert");

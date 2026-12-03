@@ -20,7 +20,7 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | Datei/Ordner | Inhalt |
 |---|---|
 | `settings.json` | Einstellungen (von Hand editierbar); `settings.json.bak-<Zeit>` = Kopie von `--reset-settings` |
-| `state.json` | Sitzungen, Projekte, Layout, weitere Fenster (`state.defekt.json` = Sicherung, falls die Datei beschädigt war; `state.json.bak-<Datum>` = Sicherung beim Ausschalten von *Sitzungen merken*) |
+| `state.json` | Sitzungen, Projekte, Layout, weitere Fenster (`state.defekt-<Sekunden>.json` = Kopie, wenn einzelne Sitzungen oder Teile der Datei ungültig waren und übersprungen wurden; `state.json.bak-<Datum>` = Sicherung beim Ausschalten von *Sitzungen merken*) |
 | `paneldeck.db` | die lokale Datenbank (SQLite, seit 3.2.0 Schema-Version 13) mit Todo-Liste, Projekten und Tickets (`paneldeck.db-wal` / `-shm` gibt es nur, solange die App läuft) |
 | `backups/` | automatische und manuelle Kopien der Datenbank (der Ordner ist änderbar) |
 | `scrollback/` | gespeicherter Terminalverlauf |
@@ -44,6 +44,15 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `cleanup-pending.json` | Aufräum-Schritte, die für den nächsten Start vorgemerkt sind (intern, siehe [Aufräumen](#aufräumen); wird nach dem Ausführen gelöscht) |
 
 `settings.json`, `state.json`, `prompts.json`, `themes/*.json`, `system-prompt.md`, `chats/*.json`, `processes.json`, `save-actions.json` und `mcp-log.jsonl` sind stabile Formate: Neuere Versionen lesen ältere Dateien weiter, neue Felder sind optional.
+
+### Unlesbare Dateien beim Start
+Paneldeck ersetzt deine Daten nie still durch Standardwerte (ab 3.5.2):
+- Lässt sich `settings.json`, `state.json`, `prompts.json`, `templates.json`, `processes.json`, `save-actions.json` oder `paneldeck.db` nicht lesen (gesperrt, z. B. durch einen Virenscanner, keine Berechtigung, kein UTF-8) oder nicht auswerten (kein gültiges JSON, keine SQLite-Datenbank), wird die Datei **umbenannt** zu `<name>.unlesbar-<JJJJMMTT-HHMMSS>.<endung>` (z. B. `settings.unlesbar-20261203-101500.json`; nie überschrieben, `-2`, `-3` … bei belegtem Namen; bei der Datenbank ziehen `-wal`/`-shm` mit um). Paneldeck startet dann für diese Datei mit Standardwerten.
+- Lässt sich die Datei nicht einmal umbenennen, bleibt sie unverändert an ihrem Platz und wird **in diesem Lauf nicht gespeichert** (Paneldeck beenden, Datei prüfen, neu starten).
+- Fehlt `paneldeck.db` oder ist sie leer (0 Byte), obwohl `state.json` oder `settings.json` existieren, meldet Paneldeck einen möglichen Datenverlust; danach wird eine neue, leere Datenbank angelegt. Nicht nach einem Aufräumen, das die Datenbank absichtlich gelöscht hat.
+- Ein **Dialog beim Start** zeigt jede Datei mit Grund und Ablageort des Originals und den Knöpfen *Letzte Sicherung wiederherstellen …* (öffnet *Einstellungen → Daten & Sicherung → Wiederherstellen*), *Ordner öffnen* (den Datenordner) und *Mit Standard weiter*.
+- Um eine beiseitegelegte Datei wieder zu nutzen: reparieren, Paneldeck beenden und zurückbenennen. *Aufräumen* löscht `*.unlesbar-*`-Dateien nie; lösche sie selbst, wenn du sie nicht mehr brauchst.
+- Einzelne ungültige Einträge in einer sonst lesbaren Datei (eine Sitzung in `state.json`, ein Eintrag in `processes.json` oder `save-actions.json`) werden wie bisher übersprungen; der Rest bleibt, und eine Kopie `<name>.defekt-<Sekunden>.json` bewahrt das Original (die neuesten 5 bleiben). Ältere Versionen schrieben `state.defekt.json`; solche Dateien bleiben unangetastet.
 
 ## Chatverläufe
 Jeder [Chat](chat.md) speichert seinen Verlauf in `chats/<id>.json` (`<id>` = Kennung der Sitzung; Formatversion 1, seit 2.2.0):
@@ -101,7 +110,7 @@ Die Einträge der [Prozessliste](processes.md) (seit 2.6.0, Formatversion 1):
 
 - Pflicht je Eintrag: `id` (eindeutige Zahl > 0), `name`, `command`. Alles andere ist optional; ein fehlendes Feld bedeutet den Standard und wird nicht geschrieben: `cwd` (leer = Standardordner der Shell), `shell` (Kennung einer erkannten Shell wie `powershell`, `pwsh`, `cmd`, `gitbash`, `wsl:<Distribution>`; leer = PowerShell), `env`, `project` (`0` = keins), `group` (leer = keine), `order` (`0`; kleiner startet zuerst), `autostart` (`"never"` Standard, `"paneldeck"`, `"project"`; unbekannte Werte zählen als `"never"`), `log_file` (`false`).
 - `env`: Liste von `{ "name", "value_protected" }`. Der Wert steht **nur** als `value_protected` = Base64 eines Windows-DPAPI-Blobs (aktueller Benutzer) in der Datei – nie im Klartext; ein Wert, der sich nicht entschlüsseln lässt (anderer Benutzer oder Rechner), fehlt beim Start mit einem Hinweis. Namen dürfen kein `=` und keine Leerzeichen enthalten, Namen mit `PANELDECK_` am Anfang werden abgelehnt.
-- Lesen ist tolerant: BOM erlaubt, ein ungültiger Eintrag wird übersprungen (die Datei wird vorher als `processes.defekt-<zeit>.json` gesichert), doppelte oder fehlende Kennungen werden neu vergeben. **Unbekannte Felder bleiben** beim Speichern erhalten (in den Einträgen und auf oberster Ebene), neuere Versionen können also Felder ergänzen. Geschrieben wird atomar. Paneldeck überschreibt die Datei nicht, wenn sie sich nicht lesen ließ (z. B. gesperrt) oder eine beschädigte Datei sich nicht sichern ließ, oder wenn ihre `version` neuer ist als die, die dieses Paneldeck kennt – Änderungen an der Liste werden dann mit einem Hinweis nicht gespeichert.
+- Lesen ist tolerant: BOM erlaubt, ein ungültiger Eintrag wird übersprungen (die Datei wird vorher als `processes.defekt-<zeit>.json` gesichert), doppelte oder fehlende Kennungen werden neu vergeben. **Unbekannte Felder bleiben** beim Speichern erhalten (in den Einträgen und auf oberster Ebene), neuere Versionen können also Felder ergänzen. Geschrieben wird atomar. Eine ganz unlesbare Datei wird beiseitegelegt und gemeldet (siehe [Unlesbare Dateien beim Start](#unlesbare-dateien-beim-start)). Paneldeck überschreibt die Datei nicht, wenn sie sich weder lesen noch beiseitelegen ließ (z. B. gesperrt) oder eine beschädigte Datei sich nicht sichern ließ, oder wenn ihre `version` neuer ist als die, die dieses Paneldeck kennt – Änderungen an der Liste werden dann mit einem Hinweis nicht gespeichert.
 - Laufzustand, Ausgabe und erkannte Adressen werden nicht gespeichert: Nach einem Neustart ist jeder Eintrag gestoppt.
 
 ## Aktionen beim Speichern (save-actions.json)
