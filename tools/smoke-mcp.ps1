@@ -342,12 +342,18 @@ try {
   Set-Level 'Off'
   $i = Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }
   Check 'initialize: Version und Name' ($i.result.protocolVersion -eq '2025-06-18' -and $i.result.serverInfo.name -eq 'paneldeck')
+  # #453: kurze Anweisungen (Claude Code kuerzt alles ueber 2 KB), die harten Regeln stehen vor den ersten Schritten
+  $ins = [string]$i.result.instructions
+  Check 'initialize: Anweisungen unter 2 KB, harte Regeln vor den ersten Schritten (#453)' ($ins.Length -gt 200 -and $ins.Length -le 2048 -and $ins.IndexOf('Hard rules') -ge 0 -and $ins.IndexOf('Hard rules') -lt $ins.IndexOf('First steps') -and $ins -match 'own session') "Laenge $($ins.Length)"
   Send-Raw '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   Check 'ping' ((Rpc 'ping').result -ne $null)
   Check 'unbekannte Methode -> -32601' ((Rpc 'gibt/es/nicht').error.code -eq -32601)
   Send-Raw '{kaputt'; Check 'Parse-Fehler -> -32700' ((Read-Line).error.code -eq -32700)
   $l = Rpc 'tools/list'; Check 'tools/list (Aus): volle Liste' ($l.result.tools.Count -ge 14)
-  Check 'Stufe Aus: Aufruf verweigert' ((Code (Tool 'list_sessions')) -eq 'mcp_disabled')
+  $off = Tool 'list_sessions'
+  Check 'Stufe Aus: Aufruf verweigert' ((Code $off) -eq 'mcp_disabled')
+  # #456: auch Fehler tragen request_id/server_time/duration_ms (in _meta, structuredContent und als letzte Textzeile)
+  Check 'Fehlerantwort: request_id, server_time, duration_ms (#456)' ($off.raw._meta.request_id -match '^[0-9a-f]{6}-\d+$' -and $off.raw._meta.server_time -match '^\d{4}-\d\d-\d\dT' -and $off.raw._meta.duration_ms -ge 0 -and $off.data.request_id -eq $off.raw._meta.request_id -and $off.text -match "(?m)^request_id: $($off.raw._meta.request_id)$") $off.text
 
   Write-Host "== Stufe: Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
@@ -357,6 +363,9 @@ try {
   $l = Rpc 'tools/list'; $names = @($l.result.tools | ForEach-Object name)
   Check 'tools/list nur Lese-Werkzeuge' ($names -contains 'list_sessions' -and $names -contains 'read_terminal' -and $names -notcontains 'send_text')
   $ls = Tool 'list_sessions'; Check 'list_sessions' (-not $ls.err -and $ls.data.sessions.Count -ge 1)
+  $ls2 = Tool 'list_sessions'
+  Check 'Antwort: request_id (je Aufruf neu), server_time, duration_ms in _meta und im Ergebnis (#456)' ($ls.raw._meta.request_id -and $ls2.raw._meta.request_id -and $ls.raw._meta.request_id -ne $ls2.raw._meta.request_id -and $ls.data.request_id -eq $ls.raw._meta.request_id -and $ls.data.server_time -and $null -ne $ls.data.duration_ms)
+  Check 'mcp-log.jsonl: Eintrag mit derselben request_id (#456)' ((Get-Content -LiteralPath (Join-Path $data 'mcp-log.jsonl') -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('"request_id":"' + $ls.raw._meta.request_id + '"')) "request_id=$($ls.raw._meta.request_id)"
   $sid = $ls.data.sessions[0].id
   Check 'list_sessions: Feld window (0 = Hauptfenster)' ($ls.data.sessions[0].PSObject.Properties.Name -contains 'window' -and $ls.data.sessions[0].window -eq 0)
   Check 'list_sessions: Terminal hat kind = terminal' ($ls.data.sessions[0].kind -eq 'terminal') ($ls.data.sessions[0] | ConvertTo-Json -Compress)
@@ -1281,7 +1290,9 @@ c.close()
   Set-Level 'Read'
   $i = Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }
   $ins = [string]$i.result.instructions
-  Check 'initialize: instructions nennt whoami und Werkzeuge der Stufe Nur lesen' ($ins -match 'whoami' -and $ins.Contains('- `list_sessions` (') -and -not $ins.Contains('- `send_text` (') -and $ins -match 'Read only') ($ins.Substring(0, [Math]::Min(200, $ins.Length)))
+  Check 'initialize: instructions nennt whoami und die Stufe Nur lesen, ohne Werkzeugliste (#453)' ($ins -match 'whoami' -and $ins -match 'Your level: Read only' -and -not $ins.Contains('- `list_sessions` (') -and -not $ins.Contains('- `send_text` (') -and $ins.Length -le 2048) ($ins.Substring(0, [Math]::Min(200, $ins.Length)))
+  $tl = Rpc 'tools/list'; $tn = @($tl.result.tools | ForEach-Object name)
+  Check 'tools/list (Nur lesen): list_sessions ja, send_text nein' ($tn -contains 'list_sessions' -and $tn -notcontains 'send_text')
   $ver = [string]$i.result.serverInfo.version
   $spFile = "$data\system-prompt.md"
   [IO.File]::WriteAllText($spFile, 'Eigener Prompt {{version}} / {{level}} / {{gibtsnicht}}', (New-Object Text.UTF8Encoding $true))
@@ -2526,6 +2537,8 @@ c.close()
   # Unbenannter Tab: anlegen ja, speichern nur der Nutzer.
   $un = Tool 'editor_open' @{ untitled = $true; text = "draft`r`ntext" }
   Check 'Editor: unbenannter Tab mit Text' (-not $un.err -and $un.data.untitled -eq $true -and $null -eq $un.data.path) $un.text
+  # Text "draft", Zeilenumbruch, "text": 10 Bytes, 2 Zeilen, utf-8, lf - die Antwort zaehlt NACH dem Einfuegen (#451)
+  Check 'Editor: editor_open untitled meldet bytes/lines/encoding/eol nach dem Einfuegen (#451)' ($un.data.bytes -eq 10 -and $un.data.lines -eq 2 -and $un.data.encoding -eq 'utf-8' -and $un.data.eol -eq 'lf') $un.text
   Check 'Editor: unbenannter Tab nicht speicherbar (forbidden)' ((Code (Tool 'editor_save' @{ doc = $un.data.doc })) -eq 'forbidden')
   # Auf der Platte geloescht: nicht speichern.
   $ob = Tool 'editor_open' @{ path = $edB }
