@@ -1212,6 +1212,16 @@ impl super::App {
         Some(v)
     }
 
+    /// Dokument jetzt in den Speicher laden (ein unbenannter Tab mit Anfangstext lädt sonst erst beim Zeichnen; bis dahin
+    /// meldet `DocEntry::info` 0 Bytes/Zeilen und leere Kodierung, #451). Nur für Texte aus dem Speicher: ein Aufruf
+    /// für eine Datei liest sie synchron.
+    pub(crate) fn editor_ensure_loaded(&mut self, id: u64) {
+        let prefs = self.editor_prefs();
+        if let Some(d) = self.ed.docs.get_mut(&id) {
+            d.ensure_loaded_now(&prefs);
+        }
+    }
+
     pub(crate) fn editor_text(&mut self, id: u64) -> Option<String> {
         let prefs = self.editor_prefs();
         let d = self.ed.docs.get_mut(&id)?;

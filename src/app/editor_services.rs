@@ -1021,7 +1021,10 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
-        Ok(self.app.editor_new(text, show, true))
+        let id = self.app.editor_new(text, show, true);
+        // #451: die Antwort (`bytes`, `lines`, `encoding`, `eol`) beschreibt den Stand nach dem Einfügen des Textes.
+        self.app.editor_ensure_loaded(id);
+        Ok(id)
     }
 
     fn apply_agent_edits(&mut self, doc: u64, edits: &[TextEdit]) -> Result<(), String> {

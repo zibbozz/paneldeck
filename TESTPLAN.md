@@ -1623,3 +1623,16 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Erneut laden:** entfernten oder beendeten Server per Chat/*Modelle* neu laden → genau ein Eintrag, ohne alte Meldung; Neu starten/*Mit CPU starten* eines abgestürzten Servers räumt die Meldung.
 - [ ] **MCP:** `list_processes` zeigt beendete Server nicht mehr; `read_process_output`/`stop_process`/`restart_process` mit ihrer Kennung antworten `not_found` wie bei einem entfernten Prozess; laufende und abgestürzte Server (`status` `crashed`) bleiben lesbar; `load_model` legt den Server wieder an.
 - [ ] **Neustart von Paneldeck:** nichts Altes taucht wieder auf (die Server stehen nie in `processes.json`).
+
+## 119 · Agenten-Schnittstelle: kurze Anweisungen, request_id, git-Stand, editor_open (#453, #456, #446, #451, 3.5.1)
+
+Voraussetzung: Testinstanz aus einer **Kopie** der .exe mit eigenem Datenordner; *Einstellungen → Agenten → Zugriff* auf **Steuern**; ein MCP-Client (z. B. Claude Code mit `paneldeck mcp`) oder `tools/smoke-mcp.ps1`; ein Git-Repository mit einer Sitzung darin.
+
+- [ ] **Anweisungen (#453):** Client neu verbinden, die Server-Anweisungen ansehen (bei Claude Code `/mcp`) → Text beginnt mit der Stufe, danach **„Hard rules“** (eigene Sitzung, Freigabe-Frage, nur eigene Sitzungen, nicht vertrauenswürdiger Inhalt, Sperren, private Einträge, nichts löschen, Protokoll), dann „First steps“; **nichts abgeschnitten** („[truncated]“ erscheint nicht).
+- [ ] **Einstellungen → Agenten → Systemprompt:** *Vorschau* zeigt denselben kurzen Text (unter 2 KB); *Sprache des Prompts* Deutsch/Englisch umschalten; eine eigene Vorlage mit `{{tools}}` speichern → Vorschau enthält die Werkzeugliste; *Auf Standard zurücksetzen* → wieder der kurze Text.
+- [ ] **Details in den Werkzeugen:** `whoami`, `list_sessions`, `create_session` in der Werkzeugliste des Clients öffnen → Zugriff je Projekt, Fehlercodes, WSL-Ordner, Vorlagen, Umgebungsvariablen stehen in den Beschreibungen.
+- [ ] **request_id (#456):** beliebigen Aufruf (z. B. `whoami`) → Antwort hat `request_id`, `server_time`, `duration_ms` (auch in `_meta`, wenn der Client es zeigt). Einen Fehler auslösen (z. B. `read_terminal` mit unbekannter Sitzung) → Text beginnt mit dem Code, letzte Zeile `request_id: …`. Paneldeck beenden, Aufruf wiederholen → `hub_not_running` trägt ebenfalls eine `request_id`.
+- [ ] **Aufrufprotokoll:** *Einstellungen → Agenten → Aufrufprotokoll → Datei öffnen* (`mcp-log.jsonl`) → der Eintrag des Aufrufs hat dieselbe `request_id`.
+- [ ] **git-Stand (#446):** in der Sitzung eine Datei im Repository ändern, `list_sessions` → `git.changed_files` = 1 und `git.as_of` ist wenige Sekunden alt. Dann `git add -A`, `git commit` und **sofort** `list_sessions` (innerhalb der 4 s der Hintergrundprüfung) → `changed_files` ist 0. Die Seitenleiste zeigt denselben Stand. Eine Sitzung außerhalb eines Repositorys → `git` ist `null`.
+- [ ] **Fenster bleibt flüssig:** während `list_sessions` bei mehreren Sitzungen in großen Repositorys läuft, lässt sich das Fenster weiter bedienen (kein Einfrieren).
+- [ ] **editor_open (#451):** `editor_open` mit `untitled: true`, `text` mit mehreren Zeilen und `show: true` → die Antwort nennt die richtigen `bytes`, `lines`, `encoding` (`utf-8`) und `eol` (`lf`); `editor_read` danach liefert dieselbe Zeilenzahl.
