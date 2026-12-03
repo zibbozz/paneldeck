@@ -10,7 +10,7 @@
 //! Nachrichten nur mit dem Schalter), nie auf der Platte und nie im MCP-Protokoll.
 
 use super::edit::{self, EditPlan, EditScope, Refusal, TextEdit};
-use super::features::{self, CodeAction, FeatureKind, FormatOptions, Hover, Location, PrepareRename, SignatureHelp, Symbol, WorkspaceSymbol};
+use super::features::{self, CodeAction, ColorInfo, ColorPresentation, FeatureKind, FormatOptions, Highlight, Hover, LinkedRanges, Location, PrepareRename, Rgba, SignatureHelp, Symbol, WorkspaceSymbol};
 use super::proto::{self, Caps, Completion, Diagnostic, Incoming, Pos, ReadError, Span};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -144,6 +144,17 @@ pub enum Feature {
     WorkspaceSymbols { items: Vec<WorkspaceSymbol>, cut: bool },
     /// `textDocument/selectionRange` (#435): die Bereiche von innen nach außen (Server-Kodierung).
     SelectionRanges(Vec<Span>),
+    /// Vorkommen des Symbols am Cursor (#434).
+    Highlights(Vec<Highlight>),
+    /// Gekoppelte Bereiche (#436; `None` = hier gibt es nichts zu koppeln).
+    LinkedEditing(Option<LinkedRanges>),
+    /// Änderungen nach einem Auslösezeichen (#436): geprüft wie beim Formatieren, abgelehnt, wenn sich das Dokument
+    /// seit dem Fragen geändert hat.
+    OnTypeFormatting(Result<Vec<TextEdit>, Refusal>),
+    /// Farbwerte des Dokuments (#437).
+    Colors(Vec<ColorInfo>),
+    /// Schreibweisen einer Farbe (#437).
+    ColorPresentations(Vec<ColorPresentation>),
 }
 
 enum Pending {
@@ -692,6 +703,31 @@ impl Client {
         self.feature(FeatureKind::SelectionRange, uri, json!({"textDocument": {"uri": uri}, "positions": [pos.json()]}), ticket)
     }
 
+    /// Vorkommen des Symbols an `pos` (#434).
+    pub fn highlights(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::DocumentHighlight, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Gekoppelte Bereiche an `pos` (#436).
+    pub fn linked_editing(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::LinkedEditingRange, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Formatieren nach dem getippten Zeichen `ch` (#436); `pos` = Cursor hinter dem Zeichen.
+    pub fn on_type_formatting(&mut self, uri: &str, pos: Pos, ch: char, options: &FormatOptions, ticket: u64) -> bool {
+        self.feature(FeatureKind::OnTypeFormatting, uri, json!({"textDocument": {"uri": uri}, "position": pos.json(), "ch": ch.to_string(), "options": options.json()}), ticket)
+    }
+
+    /// Farbwerte des Dokuments (#437).
+    pub fn document_colors(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::DocumentColor, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Schreibweisen der Farbe `color` an `range` (#437).
+    pub fn color_presentations(&mut self, uri: &str, color: Rgba, range: Span, ticket: u64) -> bool {
+        self.feature(FeatureKind::ColorPresentation, uri, json!({"textDocument": {"uri": uri}, "color": color.json(), "range": span_json(range)}), ticket)
+    }
+
     /// Offene Anfrage dieser Art abbrechen (die Antwort wird nie geliefert).
     pub fn cancel(&mut self, kind: FeatureKind) {
         let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { kind: k, .. } if *k == kind)).map(|(id, _)| *id).collect();
@@ -737,15 +773,12 @@ impl Client {
             FeatureKind::Rename => Feature::Rename(plan(v)),
             FeatureKind::CodeAction => Feature::CodeActions(features::parse_code_actions(v, &mut plan, self.caps.code_action_resolve)),
             FeatureKind::CodeActionResolve => Feature::CodeActionResolved(features::parse_code_action(v, &mut plan, false)),
-            FeatureKind::Formatting | FeatureKind::RangeFormatting => Feature::Formatting((|| {
-                let current = docs.get(uri).copied();
-                if current != Some(version) {
-                    return Err(Refusal::VersionMismatch { expected: Some(version), current });
-                }
-                let list = edit::parse_text_edits(v)?;
-                let order = edit::check_edits(&list)?;
-                Ok(order.into_iter().map(|i| list[i].clone()).collect())
-            })()),
+            FeatureKind::Formatting | FeatureKind::RangeFormatting => Feature::Formatting(checked_edits(docs, uri, version, v)),
+            FeatureKind::OnTypeFormatting => Feature::OnTypeFormatting(checked_edits(docs, uri, version, v)),
+            FeatureKind::DocumentHighlight => Feature::Highlights(features::parse_highlights(v)),
+            FeatureKind::LinkedEditingRange => Feature::LinkedEditing(features::parse_linked_ranges(v)),
+            FeatureKind::DocumentColor => Feature::Colors(features::parse_colors(v)),
+            FeatureKind::ColorPresentation => Feature::ColorPresentations(features::parse_color_presentations(v)),
             FeatureKind::DocumentSymbol => {
                 let (items, cut) = features::parse_symbols(v);
                 Feature::Symbols { items, cut }
@@ -1002,6 +1035,18 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Änderungen des Servers für das gefragte Dokument: nur zum Stand `version`, ohne Überlappung, in der Reihenfolge zum
+/// Anwenden (Formatieren, Formatieren beim Tippen).
+fn checked_edits(docs: &HashMap<String, i64>, uri: &str, version: i64, v: &Value) -> Result<Vec<TextEdit>, Refusal> {
+    let current = docs.get(uri).copied();
+    if current != Some(version) {
+        return Err(Refusal::VersionMismatch { expected: Some(version), current });
+    }
+    let list = edit::parse_text_edits(v)?;
+    let order = edit::check_edits(&list)?;
+    Ok(order.into_iter().map(|i| list[i].clone()).collect())
 }
 
 fn span_json(s: Span) -> Value {
@@ -1337,6 +1382,82 @@ pub(crate) mod tests {
             assert!(t0.elapsed() < Duration::from_secs(5), "Zeitüberschreitung {ticket}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// #434, #436, #437: die neuen Anfragen gegen einen Ersatz-Server – Parameter, Ergebnisse, nur wenn der Server es kann,
+    /// Formatieren beim Tippen nur zum gefragten Stand.
+    #[test]
+    fn highlight_linked_on_type_and_color_requests_round_trip() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (c_read, s_write) = pair();
+        let (s_read, c_write) = pair();
+        let mut s_out = s_write;
+        let (root, base) = proj();
+        let a = format!("{base}/a.html");
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(s_read);
+            let rng = |l: u32, a: u32, b: u32| json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}});
+            while let Ok(m) = proto::read_message(&mut r, proto::DEFAULT_MAX_MESSAGE) {
+                seen2.lock().unwrap().push(m.clone());
+                let id = m.get("id").cloned().unwrap_or(Value::Null);
+                let reply = match m["method"].as_str().unwrap_or("") {
+                    "initialize" => json!({"capabilities": {"textDocumentSync": 1, "documentHighlightProvider": true, "linkedEditingRangeProvider": true, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";"]}, "colorProvider": {}}}),
+                    "textDocument/documentHighlight" => json!([{"range": rng(0, 1, 4), "kind": 3}, {"range": rng(1, 1, 4), "kind": 2}]),
+                    "textDocument/linkedEditingRange" => json!({"ranges": [rng(0, 1, 4), rng(1, 2, 5)], "wordPattern": "[a-z]+"}),
+                    "textDocument/onTypeFormatting" => json!([{"range": rng(0, 0, 0), "newText": "  "}]),
+                    "textDocument/documentColor" => json!([{"range": rng(0, 7, 14), "color": {"red": 1.0, "green": 0.0, "blue": 0.0, "alpha": 1.0}}]),
+                    "textDocument/colorPresentation" => json!([{"label": "#00ff00", "textEdit": {"range": m["params"]["range"].clone(), "newText": "#00ff00"}}]),
+                    "shutdown" => Value::Null,
+                    "exit" => break,
+                    _ => continue,
+                };
+                let _ = proto::write_message(&mut s_out, &proto::response(&id, reply));
+            }
+        });
+        let mut c = Client::with_streams(Box::new(c_read), Box::new(c_write), &root, ClientLimits::default(), None);
+        c.scope = Some(EditScope::local(&root));
+        let t0 = Instant::now();
+        while c.state != State::Ready {
+            c.poll();
+            assert!(t0.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(c.caps.document_highlight && c.caps.linked_editing && c.caps.on_type_formatting && c.caps.color);
+        assert_eq!(c.caps.on_type_triggers, vec!["}".to_string(), ";".to_string()]);
+        c.open(&a, "html", "<a>\n</a>\n");
+        let p0 = Pos { line: 0, character: 1 };
+        assert!(c.highlights(&a, p0, 1));
+        match feature_reply(&mut c, 1) {
+            Ok(Feature::Highlights(h)) => assert_eq!(h.iter().map(|x| x.kind).collect::<Vec<_>>(), vec![features::HighlightKind::Write, features::HighlightKind::Read]),
+            other => panic!("{other:?}"),
+        }
+        assert!(c.linked_editing(&a, p0, 2));
+        assert!(matches!(feature_reply(&mut c, 2), Ok(Feature::LinkedEditing(Some(l))) if l.ranges.len() == 2 && l.word_pattern.as_deref() == Some("[a-z]+")));
+        assert!(c.on_type_formatting(&a, Pos { line: 0, character: 3 }, '}', &FormatOptions::default(), 3));
+        assert!(matches!(feature_reply(&mut c, 3), Ok(Feature::OnTypeFormatting(Ok(e))) if e.len() == 1 && e[0].new_text == "  "));
+        assert!(c.document_colors(&a, 4));
+        let color = match feature_reply(&mut c, 4) {
+            Ok(Feature::Colors(v)) => v[0].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(color.color.bytes(), [255, 0, 0, 255]);
+        assert!(c.color_presentations(&a, Rgba::from_bytes([0, 255, 0, 255]), color.range, 5));
+        assert!(matches!(feature_reply(&mut c, 5), Ok(Feature::ColorPresentations(p)) if p[0].label == "#00ff00" && p[0].edit.as_ref().is_some_and(|e| e.range == color.range)));
+        {
+            let seen = seen.lock().unwrap();
+            let on_type = seen.iter().find(|m| m["method"] == "textDocument/onTypeFormatting").unwrap();
+            assert_eq!((on_type["params"]["ch"].clone(), on_type["params"]["position"]["character"].clone(), on_type["params"]["options"]["tabSize"].clone()), (json!("}"), json!(3), json!(4)));
+            let pres = seen.iter().find(|m| m["method"] == "textDocument/colorPresentation").unwrap();
+            assert_eq!((pres["params"]["color"]["green"].clone(), pres["params"]["range"]["start"]["character"].clone()), (json!(1.0), json!(7)));
+        }
+        // Eine Änderung nach dem Fragen: das Ergebnis des Formatierens beim Tippen wird abgelehnt.
+        assert!(c.on_type_formatting(&a, Pos { line: 0, character: 3 }, ';', &FormatOptions::default(), 6));
+        c.change(&a, "<a>;\n</a>\n");
+        assert!(matches!(feature_reply(&mut c, 6), Ok(Feature::OnTypeFormatting(Err(Refusal::VersionMismatch { .. })))));
+        // Ohne Fähigkeit des Servers wird nicht gefragt
+        c.caps.linked_editing = false;
+        assert!(!c.linked_editing(&a, p0, 7));
     }
 
     /// #397: alle neuen Anfragen gegen den Ersatz-Server – Ergebnisse, Abbrechen, Zeitgrenze, geprüfte Bearbeitungen.

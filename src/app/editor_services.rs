@@ -380,6 +380,19 @@ impl App {
         srow(ui, cx, "smart_auto_complete", |ui| {
             style::toggle(ui, &mut s.auto_complete);
         });
+        // Vorkommen, Tags, Formatieren beim Tippen, Farben (#434, #436, #437)
+        srow(ui, cx, "smart_highlight", |ui| {
+            style::toggle(ui, &mut s.document_highlight);
+        });
+        srow(ui, cx, "smart_linked_editing", |ui| {
+            style::toggle(ui, &mut s.linked_editing);
+        });
+        srow(ui, cx, "smart_on_type_formatting", |ui| {
+            style::toggle(ui, &mut s.on_type_formatting);
+        });
+        srow(ui, cx, "smart_color_preview", |ui| {
+            style::toggle(ui, &mut s.color_preview);
+        });
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });

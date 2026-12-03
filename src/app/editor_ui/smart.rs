@@ -168,6 +168,8 @@ pub(crate) struct SmartUi {
     /// Symbol im Projekt suchen (#433) und Auswahl erweitern (#435).
     pub symbols: super::smart_symbols::Symbols,
     pub select: super::smart_select::SelectState,
+    /// Vorkommen hervorheben, Tags koppeln, Formatieren beim Tippen, Farbvorschau (#434, #436, #437).
+    pub ext: super::smart_extra::Extra,
     /// Läufe für MCP (#397): Formatieren über den Server, `fix_all`.
     pub agent: super::smart_agent::Agent,
     /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
@@ -716,7 +718,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) {
+            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) || self.extra_reply(&r) {
                 continue;
             }
             match r {
@@ -751,6 +753,7 @@ impl EditorUi {
         // MCP-Läufe (#397) nach dem Einsortieren der Antworten: abgebrochene Anfragen erkennen.
         busy |= self.agent_tick();
         busy |= self.edit_tick(prefs, now);
+        busy |= self.extra_tick(settings, now);
         self.signature_tick();
         busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
         // Von selbst fragen, wenn die Pause um ist

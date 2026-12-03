@@ -43,6 +43,7 @@ mod smart_emmet;
 #[cfg(test)]
 mod smart_emmet_tests;
 mod smart_edit_ui;
+mod smart_extra;
 mod smart_info;
 mod smart_md;
 mod smart_outline;
