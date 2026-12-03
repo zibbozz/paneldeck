@@ -615,8 +615,7 @@ impl App {
             status_tip += &progress_label(pg, lang);
         }
         // Sitzungs-ID (#454): dieselbe wie bei den MCP-Werkzeugen, damit sich die Nennung eines Agenten zuordnen lässt.
-        status_tip.push('
-');
+        status_tip.push('\n');
         status_tip += &format!("{} {id}", lang.t("Sitzungs-ID", "Session ID"));
         let status_tip = status_tip.trim().to_string();
 

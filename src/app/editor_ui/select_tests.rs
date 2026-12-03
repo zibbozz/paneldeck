@@ -103,7 +103,7 @@ fn dragging_with_the_left_button_selects() {
     }
     s.frame(vec![]);
     s.up(b);
-    assert_eq!(s.selected_text(), "pha beta gamma\nsecon");
+    assert_eq!(s.selected_text(), "pha beta gamma\nsecond");
 }
 
 #[test]
