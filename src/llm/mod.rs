@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod error;
+pub mod fim;
 pub mod http;
 pub mod llamacpp;
 pub mod net;

@@ -34,6 +34,11 @@ fn fmt_mb(b: u64) -> String {
     format!("{:.1} MB", b as f64 / (1u64 << 20) as f64)
 }
 
+/// Größe für die Auswahl der Komponenten: ab 1 GB in GB (das Sprachpaket soll groß aussehen, wie es ist).
+fn fmt_size(b: u64) -> String {
+    if b >= 1 << 30 { format!("{:.1} GB", b as f64 / (1u64 << 30) as f64) } else { fmt_mb(b) }
+}
+
 impl App {
     fn running_sessions(&self) -> usize {
         // Chats zählen nur, solange eine Antwort läuft.
@@ -52,8 +57,23 @@ impl App {
 
     fn update_install_now(&mut self, ctx: &egui::Context) {
         self.updater.confirm_restart = false;
+        // G12: „llama.cpp installieren“ läuft noch – nichts beenden, `start_install` meldet es
+        if super::llama::job().state() == super::llama::JobState::Running {
+            let backup = self.update_backup_target();
+            self.updater.start_install(self.exe.clone(), backup, self.settings.language, ctx, Vec::new(), None);
+            return;
+        }
+        // Sprachpaket (#368, W1): laufende Sprachserver sperren ihre Dateien – vorher beenden, bis zum Ende des Tauschs keine
+        // neuen starten (Sperre zuerst, sonst startet sie das nächste Bild gleich wieder) und im Installationsfaden auf ihr
+        // Ende warten. Danach starten sie von selbst neu.
+        let (stops, guard) = if self.updater.prepared_pack.is_some() && self.updater.phase == Phase::Ready {
+            let g = crate::lsp::langpack::SwapGuard::new();
+            (self.ed.smart.servers.stop_all(), Some(g))
+        } else {
+            (Vec::new(), None)
+        };
         let backup = self.update_backup_target();
-        self.updater.start_install(self.exe.clone(), backup, self.settings.language, ctx);
+        self.updater.start_install(self.exe.clone(), backup, self.settings.language, ctx, stops, guard);
     }
 
     /// Zustand speichern (Sitzungen werden beim Start wiederhergestellt – mit „Sitzungen merken“ aus genau einmal, #157) und
@@ -87,6 +107,14 @@ impl App {
         if self.updater.first_frame_done() {
             // Die neue Version läuft und zeichnet: die alte Programmdatei wird nicht mehr gebraucht.
             install::remove_old_exe(&self.exe);
+            // Abgebrochener Tausch von Sprachpaket bzw. llama.cpp (G4): alten Stand zurückholen, Reste weg (im Hintergrund).
+            if cfg!(windows) {
+                let exe = self.exe.clone();
+                std::thread::spawn(move || {
+                    super::pack::recover(&exe);
+                    super::llama::recover(&exe);
+                });
+            }
         }
         if self.updater.poll(&mut self.settings) {
             self.update_restart();
@@ -104,6 +132,28 @@ impl App {
         if self.updater.dialog {
             self.update_dialog_ui(ctx);
         }
+        if self.updater.restart_note.is_some() {
+            self.update_restart_note_ui(ctx);
+        }
+    }
+
+    /// Programm installiert, Sprachpaket nicht (#368): Meldung, dann *Neu starten*.
+    fn update_restart_note_ui(&mut self, ctx: &egui::Context) {
+        let lang = self.settings.language;
+        let Some(note) = self.updater.restart_note.clone() else { return };
+        let mut go = false;
+        style::movable(ctx, Id::new("update_restart_note"), egui::Window::new(lang.t("Update installiert", "Update installed"))).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.set_max_width(440.0);
+            ui.colored_label(Color32::from_rgb(0xff, 0xa0, 0x40), note);
+            ui.add_space(S2);
+            if ui.button(RichText::new(lang.t("Jetzt neu starten", "Restart now")).strong()).clicked() {
+                go = true;
+            }
+        });
+        if go {
+            self.updater.restart_note = None;
+            self.update_restart();
+        }
     }
 
     /// Knopf in der Fensterleiste, links neben „Einstellungen“ (`right` = rechte Kante, #240). Nur sichtbar, wenn ein Update
@@ -117,6 +167,7 @@ impl App {
         let (done, total) = self.updater.progress();
         let frac = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
         let (label, tip) = match self.updater.phase {
+            Phase::Downloading if self.updater.pack_downloading() => (format!("{:.0} %", frac * 100.0), format!("{} {version} …", lang.t("Sprachpaket wird geladen:", "Downloading language pack"))),
             Phase::Downloading => (format!("{:.0} %", frac * 100.0), format!("{} {version} …", lang.t("Update wird geladen:", "Downloading update"))),
             Phase::Ready => (lang.t("Neu starten", "Restart").to_string(), format!("{} {version} {}", lang.t("Update", "Update"), lang.t("ist bereit – klicken zum Neustarten", "is ready – click to restart"))),
             Phase::Installing => ("…".to_string(), lang.t("Update wird installiert …", "Installing update …").to_string()),
@@ -241,7 +292,47 @@ impl App {
                                 "Portable copy: paneldeck.exe is replaced (the old one stays as paneldeck.exe.old until the new version has started), then Paneldeck restarts.",
                             ),
                         }).small().color(dim));
-                        ui.label(RichText::new(format!("{} ({}) · {}", asset.name, fmt_mb(asset.size), lang.t("geprüft per SHA-256", "verified with SHA-256"))).small().color(dim));
+                        // Fehlende Komponenten nachinstallieren (Windows; nur, was noch nicht installiert ist; Standard aus):
+                        // mit Sprachpaket die große Variante, sonst die kleine (llama.cpp ist dort enthalten).
+                        let extras = offer.extras;
+                        if matches!(flavor, Some(Flavor::Installed | Flavor::Portable)) && (extras.llama || extras.pack) {
+                            ui.add_space(S1);
+                            ui.label(RichText::new(lang.t("Fehlende Komponenten mitinstallieren:", "Also install missing components:")).small());
+                            ui.add_enabled_ui(phase == Phase::Idle, |ui| {
+                                if extras.llama {
+                                    let text = lang.t("llama.cpp (lokale Modelle in Chats; im Download enthalten)", "llama.cpp (local models in chats; included in the download)");
+                                    ui.checkbox(&mut self.updater.want_llama, RichText::new(text).small()).on_hover_text(lang.t(
+                                        "CPU- und Vulkan-Build von llama-server im Ordner llamacpp\\ neben Paneldeck. CUDA-Ordner bleiben unberührt.",
+                                        "CPU and Vulkan build of llama-server in the folder llamacpp\\ next to Paneldeck. CUDA folders are left alone.",
+                                    ));
+                                }
+                                if let (true, Some(full)) = (extras.pack, offer.full.as_ref()) {
+                                    let text = match lang {
+                                        Lang::De => format!("Sprachpaket (Sprachserver für den Smart-Modus) – lädt stattdessen {} ({})", full.name, fmt_size(full.size)),
+                                        Lang::En => format!("Language pack (language servers for Smart mode) – downloads {} instead ({})", full.name, fmt_size(full.size)),
+                                    };
+                                    ui.checkbox(&mut self.updater.want_pack, RichText::new(text).small()).on_hover_text(lang.t(
+                                        "Sprachserver, Formatierer und Linter (samt Node.js und PHP) im Ordner langpack\\. Dafür wird die große Variante geladen; ohne dieses Häkchen bleibt es bei der kleinen.",
+                                        "Language servers, formatters and linters (incl. Node.js and PHP) in the folder langpack\\. This downloads the large variant; without this checkbox the small one is used.",
+                                    ));
+                                }
+                            });
+                        }
+                        let dl = super::release::choose(&offer, flavor, self.updater.want_llama, self.updater.want_pack).map(|c| c.asset).unwrap_or_else(|| asset.clone());
+                        ui.label(RichText::new(format!("{} {} ({}) · {}", lang.t("Download:", "Download:"), dl.name, fmt_size(dl.size), lang.t("geprüft per SHA-256", "verified with SHA-256"))).small().color(dim));
+                        if let Some(p) = &offer.pack {
+                            // Sprachpaket (#368): nur bei geändertem SHA-256 geladen, nach dem Programm installiert.
+                            ui.label(RichText::new(format!(
+                                "{} {} ({}) · {}",
+                                lang.t("Sprachpaket:", "Language pack:"),
+                                p.name,
+                                fmt_mb(p.size),
+                                lang.t("wird nur geladen, wenn es sich geändert hat (SHA-256); scheitert es, bleibt das bisherige", "downloaded only if it changed (SHA-256); if that fails, the current one stays")
+                            )).small().color(dim));
+                        }
+                        if let Some(n) = super::llama_plan_note(flavor, offer.extras, lang) {
+                            ui.label(RichText::new(n).small().color(dim));
+                        }
                         ui.label(RichText::new(if self.settings.remember_sessions {
                             lang.t(
                                 "Laufende Terminals werden beim Neustart beendet; die Sitzungen werden danach wiederhergestellt.",
@@ -260,7 +351,8 @@ impl App {
                     ui.add_space(S1);
                     let frac = if t > 0 { d as f32 / t as f32 } else { 0.0 };
                     let fill = crate::style::bar_fill(frac, ui.visuals().selection.bg_fill);
-                    ui.add(egui::ProgressBar::new(frac).text(format!("{} / {}", fmt_mb(d), fmt_mb(t))).fill(fill));
+                    let what = if self.updater.pack_downloading() { format!("{} ", lang.t("Sprachpaket:", "Language pack:")) } else { String::new() };
+                    ui.add(egui::ProgressBar::new(frac).text(format!("{what}{} / {}", fmt_mb(d), fmt_mb(t))).fill(fill));
                 }
                 if phase == Phase::Installing {
                     ui.add_space(S1);
@@ -275,6 +367,14 @@ impl App {
                 } else if let Some(i) = &self.updater.info {
                     ui.add_space(S1);
                     ui.label(RichText::new(i).color(dim));
+                }
+                if let Some(n) = &self.updater.pack_note {
+                    ui.add_space(S1);
+                    ui.label(RichText::new(n).small().color(dim));
+                }
+                if let Some(n) = &self.updater.llama_note {
+                    ui.add_space(S1);
+                    ui.label(RichText::new(n).small().color(dim));
                 }
                 ui.add_space(S2);
                 ui.horizontal(|ui| {
@@ -308,7 +408,7 @@ impl App {
             });
         if go {
             if phase != Phase::Ready {
-                self.updater.start_download(lang, ctx);
+                self.updater.start_download(self.exe.clone(), lang, ctx);
             } else if self.running_sessions() == 0 {
                 // Ausdrücklich „Neu starten und aktualisieren“ geklickt, kein Terminal läuft: das ist die Bestätigung.
                 self.update_install_now(ctx);
@@ -377,6 +477,12 @@ impl App {
             }
             if major {
                 ui.label(RichText::new(lang.t("Vorher wird die Datenbank gesichert.", "The database is backed up first.")).small().color(style::dim(ui)));
+            }
+            if self.updater.prepared_pack.is_some() {
+                ui.label(RichText::new(lang.t("Das Sprachpaket wird mit ersetzt; laufende Sprachserver enden dafür kurz.", "The language pack is replaced too; running language servers stop briefly for that.")).small().color(style::dim(ui)));
+            }
+            if let Some(fresh) = self.updater.llama_on_restart() {
+                ui.label(RichText::new(super::llama_restart_note(fresh, lang)).small().color(style::dim(ui)));
             }
             ui.add_space(S2);
             ui.horizontal(|ui| {

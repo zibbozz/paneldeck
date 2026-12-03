@@ -1,0 +1,7 @@
+{
+  "name": "paneldeck-langpack-yaml-language-server",
+  "private": true,
+  "dependencies": {
+    "yaml-language-server": "2.0.0"
+  }
+}

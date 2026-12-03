@@ -466,6 +466,23 @@ fn build() -> Vec<Item> {
         .risky(),
         // ---- Editor › Smart-Modus
         it(EditorSmart, "smart_auto_complete", ("Vervollständigen von selbst", "Complete automatically"), ("Nach Auslösezeichen und 2 Wortzeichen; Strg+Leertaste geht immer", "After trigger characters and 2 word characters; Ctrl+Space always works"), &["completion", "vervollständigen", "autocomplete", "lsp"], f!(editor.smart.auto_complete)),
+        it(EditorSmart, "smart_hover", ("Hover nach Ruhe der Maus", "Hover after the mouse rests"), ("Diagnose und Dokumentation in einem Popup; das Kürzel geht immer", "Diagnostic and documentation in one popup; the shortcut always works"), &["hover", "tooltip", "dokumentation", "documentation", "maus", "mouse", "ms", "lsp"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.hover != d.editor.smart.hover || s.editor.smart.hover_delay_ms != d.editor.smart.hover_delay_ms),
+            reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                s.editor.smart.hover = d.editor.smart.hover;
+                s.editor.smart.hover_delay_ms = d.editor.smart.hover_delay_ms;
+            })),
+        }),
+        it(EditorSmart, "smart_signature", ("Signaturhilfe von selbst", "Signature help automatically"), ("Nach den Auslösezeichen des Servers, z. B. „(“; Strg+Umschalt+Leertaste geht immer", "After the server's trigger characters, e.g. “(”; Ctrl+Shift+Space always works"), &["signature", "signatur", "parameter", "argumente", "arguments", "lsp"], f!(editor.smart.signature_auto)),
+        it(EditorSmart, "smart_outline_follow", ("Gliederung folgt dem Cursor", "Outline follows the cursor"), ("Der Reiter „Gliederung“ im linken Bereich hebt das Symbol am Cursor hervor und rollt hin; aus = er zeigt nur die Liste", "The “Outline” tab in the left panel highlights the symbol at the cursor and scrolls to it; off = it only shows the list"), &["outline", "gliederung", "symbole", "symbols", "cursor", "folgt", "follow", "lsp"], f!(editor.smart.outline_follow)),
+        it(EditorSmart, "smart_quick_fix", ("Glühbirne der Quick-Fixes", "Quick-fix light bulb"), ("Am Rand der Cursorzeile, wenn der Server dort einen Quick-Fix hat; Code-Aktionen nach dieser Ruhe des Cursors. Strg+. geht immer", "In the gutter of the cursor line when the server has a quick fix there; code actions after the cursor rests this long. Ctrl+. always works"), &["quick fix", "quick-fix", "glühbirne", "light bulb", "code action", "code-aktion", "lsp", "ms"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.quick_fix_bulb != d.editor.smart.quick_fix_bulb || s.editor.smart.code_action_delay_ms != d.editor.smart.code_action_delay_ms),
+            reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                s.editor.smart.quick_fix_bulb = d.editor.smart.quick_fix_bulb;
+                s.editor.smart.code_action_delay_ms = d.editor.smart.code_action_delay_ms;
+            })),
+        }),
+        it(EditorSmart, "smart_format_wait", ("Beim Speichern auf den Server warten", "Wait for the server on save"), ("Höchstens so lange formatiert der Sprachserver bei der Aktion „Formatieren“; ist er langsamer, wird unformatiert gespeichert", "At most this long the language server formats for the “Format” action; if it is slower, the file is saved unformatted"), &["format on save", "beim speichern formatieren", "formatieren", "format", "timeout", "zeitgrenze", "ms", "lsp"], f!(editor.smart.format_save_wait_ms)),
         it(EditorSmart, "smart_trace", ("Nachrichten mitschneiden", "Trace messages"), ("Im Protokoll des Servers (nur im Speicher)", "In the server's log (in memory only)"), &["trace", "log", "protokoll", "lsp"], f!(editor.smart.trace)),
         it(EditorSmart, "smart_max_servers", ("Höchstens Server", "At most servers"), ("Der am längsten unbenutzte endet", "The one unused for the longest ends"), &["server", "limit", "grenze"], f!(editor.smart.max_servers)),
         it(EditorSmart, "smart_completion_timeout", ("Zeitgrenze Vervollständigen", "Completion timeout"), NO, &["timeout", "zeitlimit", "ms"], f!(editor.smart.completion_timeout_ms)),
@@ -503,7 +520,94 @@ fn build() -> Vec<Item> {
                 })),
             },
         ),
+        it(
+            EditorSmart,
+            "smart_formatters",
+            ("Formatierer je Sprache", "Formatter per language"),
+            ("Automatisch (Sprachserver, JSON/XML eingebaut), Sprachserver oder eingebaut", "Automatic (language server, JSON/XML built-in), language server or built-in"),
+            &["formatter", "formatierer", "formatieren", "format", "json", "xml", "server", "lsp"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.formatter != d.editor.smart.formatter),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| s.editor.smart.formatter = d.editor.smart.formatter.clone())),
+            },
+        ),
         it(EditorSmart, "smart_trust", ("Vertrauenswürdige Ordner", "Trusted folders"), ("Entziehen beendet die Server dort sofort", "Revoking stops the servers there at once"), &["trust", "vertrauen", "ordner", "folder", "sicherheit", "security"], Def::None),
+        it(EditorSmart, "smart_project", ("Server des Projekts", "Project servers"), ("Antworten auf „Projektversion verwenden?“ je Ordner; Entziehen beendet sie sofort", "Answers to “Use the project version?” per folder; revoking stops them at once"), &["project", "projekt", "node_modules", "venv", ".venv", "vendor", "composer", "npm", "version", "trust", "vertrauen", "sicherheit", "security"], Def::None),
+        // ---- Editor › KI-Vervollständigung (#397)
+        it(EditorAi, "ai_enabled", ("KI-Vervollständigung", "AI completion"), ("Vorschläge nach einer Tipp-Pause; Standard aus", "Suggestions after a typing pause; off by default"), &["ki", "ai", "inline", "ghost", "geistertext", "copilot", "vervollständigen", "completion", "llm"], f!(editor.ai.enabled)),
+        it(EditorAi, "ai_server", ("Server", "Server"), ("Aus Modelle → Server & Modelle; einer für alle Dateien", "From Models → Servers & models; one for all files"), &["server", "ollama", "lm studio", "llama.cpp", "vllm", "llm"], f!(editor.ai.server)),
+        it(EditorAi, "ai_model", ("Modell", "Model"), ("FIM-fähige Modelle sind markiert; andere gehen mit Warnung", "FIM-capable models are marked; others work with a warning"), &["modell", "model", "fim", "fill in the middle", "coder", "insert"], f!(editor.ai.model)),
+        it(EditorAi, "ai_api", ("Endpunkt", "Endpoint"), ("Ollama /api/generate, OpenAI /v1/completions oder llama.cpp /infill", "Ollama /api/generate, OpenAI /v1/completions or llama.cpp /infill"), &["endpoint", "endpunkt", "api", "infill", "completions", "generate", "suffix"], f!(editor.ai.api)),
+        it(EditorAi, "ai_test", ("FIM testen", "Test FIM"), ("Schickt eine kleine Lücke an den Server", "Sends a small gap to the server"), &["test", "testen", "prüfen", "check", "fim"], Def::None),
+        it(EditorAi, "ai_delay", ("Tipp-Pause", "Typing pause"), ("So lange nach dem letzten Tastendruck wird gefragt (100–2000 ms)", "The request goes out this long after the last key press (100–2000 ms)"), &["pause", "verzögerung", "delay", "ms", "tippen", "typing"], f!(editor.ai.delay_ms)),
+        it(
+            EditorAi,
+            "ai_context",
+            ("Kontext in Tokens", "Context in tokens"),
+            ("Nur die aktuelle Datei, vor und nach dem Cursor; höchstens die Kontextlänge des Modells", "Only the current file, before and after the cursor; at most the model's context length"),
+            &["kontext", "context", "tokens", "davor", "danach", "before", "after"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.before_tokens != d.editor.ai.before_tokens || s.editor.ai.after_tokens != d.editor.ai.after_tokens),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.before_tokens = d.editor.ai.before_tokens;
+                    s.editor.ai.after_tokens = d.editor.ai.after_tokens;
+                })),
+            },
+        ),
+        it(
+            EditorAi,
+            "ai_limits",
+            ("Länge eines Vorschlags", "Length of a suggestion"),
+            ("Höchstens so viele Zeilen und Tokens", "At most this many lines and tokens"),
+            &["zeilen", "lines", "tokens", "leerzeile", "empty line", "länge", "length"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| {
+                    let (a, b) = (&s.editor.ai, &d.editor.ai);
+                    (a.max_lines, a.max_tokens, a.stop_at_empty_line) != (b.max_lines, b.max_tokens, b.stop_at_empty_line)
+                }),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.max_lines = d.editor.ai.max_lines;
+                    s.editor.ai.max_tokens = d.editor.ai.max_tokens;
+                    s.editor.ai.stop_at_empty_line = d.editor.ai.stop_at_empty_line;
+                })),
+            },
+        ),
+        it(EditorAi, "ai_shortcut", ("Von Hand anfragen", "Request manually"), ("Kürzel „Editor: KI-Vorschlag anfragen“ (Standard: keins), auch mitten in der Zeile", "Shortcut “Editor: request AI suggestion” (default: none), also in the middle of a line"), &["kürzel", "shortcut", "taste", "key", "manuell", "manual"], Def::None),
+        it(
+            EditorAi,
+            "ai_exclude",
+            ("Ausgeschlossene Dateien", "Excluded files"),
+            ("Standard: .env, .env.*, *.pem, *.key, id_*, *.p12, *.pfx, *.kdbx, *.asc, *.gpg, .npmrc, .pypirc, .netrc, _netrc, credentials*, secrets.* und was .gitignore ausschließt; der Datenordner nie", "Default: .env, .env.*, *.pem, *.key, id_*, *.p12, *.pfx, *.kdbx, *.asc, *.gpg, .npmrc, .pypirc, .netrc, _netrc, credentials*, secrets.* and what .gitignore excludes; never the data folder"),
+            &["ausschluss", "exclude", "gitignore", "env", "pem", "key", "geheim", "secret", "datenschutz", "privacy"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.exclude != d.editor.ai.exclude || s.editor.ai.exclude_gitignored != d.editor.ai.exclude_gitignored),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.exclude = d.editor.ai.exclude.clone();
+                    s.editor.ai.exclude_gitignored = d.editor.ai.exclude_gitignored;
+                })),
+            },
+        ),
+        it(EditorAi, "ai_hint_hosts", ("Bestätigte Server", "Confirmed servers"), ("Server außerhalb dieses Rechners, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist", "Servers outside this computer for which the hint “file content goes to …” was confirmed"), &["hinweis", "hint", "host", "netzwerk", "network", "lan", "datenschutz", "privacy"], f!(editor.ai.hint_hosts)),
+        // ---- Editor › Sprachpaket (#368)
+        it(EditorPack, "pack_folder", ("Ordner und Kennung", "Folder and ID"), ("Wo das Sprachpaket liegt, Kennung des Pakets; Warnung bei einem unbekannten Format", "Where the language pack lives, the pack ID; warning for an unknown format"), &["langpack", "sprachpaket", "ordner", "folder", "version", "kennung"], Def::None),
+        it(EditorPack, "pack_style", ("Stilprüfungen der eigenen Server", "Style checks of the own servers"), ("paneldeck-ls: z. B. fehlendes @echo off, Pfade ohne Anführungszeichen (Standard aus)", "paneldeck-ls: e.g. missing @echo off, unquoted paths (off by default)"), &["style", "stil", "lint", "paneldeck-ls", "batch"], f!(editor.smart.langpack.style)),
+        it(
+            EditorPack,
+            "pack_tools",
+            ("Werkzeuge", "Tools"),
+            ("Version, Herkunft, Version prüfen, eigener Pfad; Formatierer und Linter einschalten", "Version, origin, check version, own path; switch on formatters and linters"),
+            &["prettier", "phpstan", "sqruff", "linter", "formatter", "node", "php", "version", "pfad", "path"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.langpack.enabled != d.editor.smart.langpack.enabled || s.editor.smart.langpack.tool_paths != d.editor.smart.langpack.tool_paths),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.smart.langpack.enabled = d.editor.smart.langpack.enabled.clone();
+                    s.editor.smart.langpack.tool_paths = d.editor.smart.langpack.tool_paths.clone();
+                })),
+            },
+        ),
+        it(EditorPack, "pack_system_tools", ("Installierte Programme", "Installed programs"), ("ISCC, makensis, Au3Check, Tidy – nicht im Paket, Standard aus", "ISCC, makensis, Au3Check, Tidy – not in the pack, off by default"), &["iscc", "makensis", "au3check", "tidy", "compiler"], Def::None),
+        it(EditorPack, "pack_own_tools", ("Eigene Werkzeuge", "Own tools"), ("Eigene Formatierer/Linter (tool-definitions.json)", "Own formatters/linters (tool-definitions.json)"), &["tool-definitions", "eigene", "own", "linter", "formatter", "sarif", "regex"], Def::None),
+        it(EditorPack, "pack_rules", ("Regel-Browser", "Rule browser"), ("Regeln je Projekt; mit eigener Konfiguration nur lesend", "Rules per project; read-only with an own configuration"), &["rules", "regeln", "ruff", "biome", "shellcheck", "phpstan", "phpcs", "mago", "sqruff", "checkmake", "clang-tidy"], Def::None),
         // ---- Editor › Vergleich
         it(EditorDiff, "change_markers", ("Änderungsmarken am Rand", "Change markers in the gutter"), ("Hinzugefügte, geänderte und entfernte Zeilen; nicht in großen Dateien", "Added, modified and removed lines; not in large files"), &["gutter", "rand", "marken", "markers", "git", "diff"], f!(editor.change_markers)),
         it(EditorDiff, "marker_base", ("Grundlage der Marken", "Markers compare with"), ("git: nicht gestagt und gestagt in eigenen Farben; außerhalb eines Repositorys die gespeicherte Datei", "git: unstaged and staged in their own colours; outside a repository the saved file"), &["git", "head", "index", "staged"], f!(editor.marker_base)),
@@ -634,7 +738,7 @@ fn build() -> Vec<Item> {
         it(AgentsEditor, "agent_open", ("Agenten dürfen Dateien öffnen", "Agents may open files"), ("Neuer Tab; nur lokale Pfade, nie Netzwerk-/UNC-Pfade oder Geräte", "New tab; local paths only, never network/UNC paths or devices"), &["editor_open", "editor", "öffnen", "open"], f!(editor.agent_open)).risky(),
         it(AgentsEditor, "agent_edit", ("Agenten dürfen offene Dateien bearbeiten", "Agents may edit open files"), ("Ungespeichert, als „vom Agenten“ markiert, rückgängig machbar", "Unsaved, marked “by agent”, can be undone"), &["editor_edit", "editor", "bearbeiten", "edit"], f!(editor.agent_edit)).risky(),
         it(AgentsEditor, "agent_save", ("Agenten dürfen speichern", "Agents may save"), ("Nur offene Dateien, die es schon gibt; unbenannte Tabs speichert nur du", "Only open files that already exist; only you save untitled tabs"), &["editor_save", "editor", "speichern", "save"], f!(editor.agent_save)).risky(),
-        it(AgentsEditor, "agent_format", ("Agenten dürfen formatieren", "Agents may format"), ("format_file: offene JSON/XML-Dateien; Prüfen geht ab „Nur lesen“ ohne Schalter", "format_file: open JSON/XML files; validating works from “Read only” without a switch"), &["format_file", "editor", "formatieren", "format"], f!(editor.agent_format)).risky(),
+        it(AgentsEditor, "agent_format", ("Agenten dürfen formatieren", "Agents may format"), ("format_file (offene Dokumente, im Smart-Modus über den Sprachserver) und fix_all (Korrekturen des Sprachservers); Prüfen und get_diagnostics gehen ab „Nur lesen“ ohne Schalter", "format_file (open documents, in smart mode through the language server) and fix_all (the language server's fixes); validating and get_diagnostics work from “Read only” without a switch"), &["format_file", "fix_all", "get_diagnostics", "editor", "formatieren", "format", "korrekturen", "fixes"], f!(editor.agent_format)).risky(),
         it(AgentsEditor, "agent_selections", ("Agenten sehen die Auswahlen", "Agents see the selections"), ("editor_read nennt deine Cursor und Auswahlen (ab „Nur lesen“)", "editor_read reports your cursors and selections (from “Read only”)"), &["editor_read", "editor", "cursor", "auswahl", "selection"], f!(editor.agent_selections)).risky(),
         // ---- Agenten › Einrichten & Systemprompt
         it(
@@ -679,6 +783,7 @@ fn build() -> Vec<Item> {
         it(AboutTutorial, "tutorial", ("Tutorial", "Tutorial"), ("Geführte Schritte in der echten Oberfläche", "Guided steps in the real interface"), &["tour", "hilfe", "help", "kapitel", "chapters", "was ist neu", "what's new"], Def::None),
         it(AboutTutorial, "tutorial_whats_new", ("„Was ist neu“ von selbst starten", "Start “What's new” by itself"), ("Nach einem Update die Tour „Was ist neu“ starten (aus: nur ein Hinweis in der Seitenleiste)", "Start the “What's new” tour after an update (off: just a hint in the sidebar)"), &["tour", "update", "was ist neu", "what's new"], f!(tutorial_whats_new)),
         it(AboutLicenses, "licenses", ("Lizenzen", "Licenses"), ("Lizenzen der verwendeten Bibliotheken (THIRD_PARTY.md)", "Licenses of the libraries used (THIRD_PARTY.md)"), &["lizenz", "license", "third party", "drittanbieter", "open source", "mit"], Def::None),
+        it(AboutLicenses, "licenses_langpack", ("Sprachpaket", "Language pack"), ("Lizenzen der Werkzeuge im Sprachpaket (langpack\\LICENSES.txt)", "Licenses of the tools in the language pack (langpack\\LICENSES.txt)"), &["langpack", "sprachpaket", "gpl", "epl", "lizenz", "license"], Def::None),
     ]);
     // Tastenkürzel: eine Zeile je Kürzel (Name in beiden Sprachen, Standardbelegung als Stichwort).
     for (id, default) in crate::keys::DEFAULTS {

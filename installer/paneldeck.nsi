@@ -4,6 +4,21 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "Sections.nsh"
+!include "FileFunc.nsh"
+!include "StrFunc.nsh"
+; StrFunc: Funktion einmal außerhalb von Functions deklarieren (für /WITH= in .onInit; nur, wenn es Komponenten gibt –
+; sonst warnt makensis über ungenutzten Code)
+!ifdef LLAMACPP
+  !define HAS_COMPONENTS
+!endif
+!ifdef LANGPACK
+  !ifndef HAS_COMPONENTS
+    !define HAS_COMPONENTS
+  !endif
+!endif
+!ifdef HAS_COMPONENTS
+${StrStr}
+!endif
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -18,6 +33,8 @@ Unicode true
 !ifndef CONPTY_DIR
   !define CONPTY_DIR "..\dist\conpty"
 !endif
+; Eigener Sprachserver paneldeck-ls (#368, Grundpaket seit 3.5.0: neben paneldeck.exe, in Lite und Full): -DLS_EXE=<pfad>.
+; Ohne -DLS_EXE (Probe-Installer, alte Aufrufe) fehlt er; release.sh übergibt ihn immer.
 
 ; Programmdatei ersetzen, auch wenn Paneldeck läuft: die laufende paneldeck.exe, eine geladene conpty.dll bzw. laufende
 ; OpenConsole.exe (je Terminal eine) lassen sich nicht überschreiben, aber umbenennen. Die bisherige wird zu NAME.old;
@@ -71,6 +88,13 @@ BrandingText "Paneldeck ${VERSION}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
+!ifdef LANGPACK
+; Zweite Lizenzseite (Lizenzen der Werkzeuge des Sprachpakets) nur, wenn die Komponente angehakt ist (#368).
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PackLicensePre
+!define MUI_PAGE_HEADER_TEXT "$(STR_PackLicTitle)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(STR_PackLicSub)"
+!insertmacro MUI_PAGE_LICENSE "${LANGPACK}\LICENSES.txt"
+!endif
 !ifdef LLAMACPP
 ; Zweite Lizenzseite (Lizenzen der llama.cpp-Komponente) nur, wenn die Komponente angehakt ist (#404).
 !define MUI_PAGE_CUSTOMFUNCTION_PRE LlamaLicensePre
@@ -102,6 +126,18 @@ LangString STR_CtxClaude ${LANG_ENGLISH} "Start with Claude in Paneldeck"
 LangString STR_CtxClaude ${LANG_GERMAN} "Mit Claude in Paneldeck starten"
 LangString STR_Uninst ${LANG_ENGLISH} "Uninstall Paneldeck"
 LangString STR_Uninst ${LANG_GERMAN} "Paneldeck deinstallieren"
+LangString NAME_Pack ${LANG_ENGLISH} "Language pack (language servers, formatters, linters)"
+LangString NAME_Pack ${LANG_GERMAN} "Sprachpaket (Sprachserver, Formatierer, Linter)"
+LangString DESC_Pack ${LANG_ENGLISH} "Language servers, formatters and linters for Smart mode in the editor (incl. Node.js and PHP), in the folder langpack. Can also be added later with this installer."
+LangString DESC_Pack ${LANG_GERMAN} "Sprachserver, Formatierer und Linter für den Smart-Modus des Editors (samt Node.js und PHP), im Ordner langpack. Lässt sich auch später mit diesem Installer nachinstallieren."
+LangString STR_PackLicTitle ${LANG_ENGLISH} "Language pack licenses"
+LangString STR_PackLicTitle ${LANG_GERMAN} "Lizenzen des Sprachpakets"
+LangString STR_PackLicSub ${LANG_ENGLISH} "The tools of the language pack are separate programs under their own licenses."
+LangString STR_PackLicSub ${LANG_GERMAN} "Die Werkzeuge des Sprachpakets sind eigene Programme unter ihren eigenen Lizenzen."
+LangString STR_PackBusy ${LANG_ENGLISH} "The language pack is in use (is Paneldeck running with Smart mode?). The previous language pack was kept unchanged. Quit Paneldeck and run this installer again to update the language pack."
+LangString STR_PackBusy ${LANG_GERMAN} "Das Sprachpaket wird gerade benutzt (läuft Paneldeck mit Smart-Modus?). Das bisherige Sprachpaket bleibt unverändert. Paneldeck beenden und diesen Installer erneut starten, um das Sprachpaket zu aktualisieren."
+LangString STR_PackFail ${LANG_ENGLISH} "The language pack could not be written completely (disk full?). The previous language pack was kept unchanged."
+LangString STR_PackFail ${LANG_GERMAN} "Das Sprachpaket ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige Sprachpaket bleibt unverändert."
 LangString NAME_Llama ${LANG_ENGLISH} "llama.cpp (local models, CPU and Vulkan)"
 LangString NAME_Llama ${LANG_GERMAN} "llama.cpp (lokale Modelle, CPU und Vulkan)"
 LangString DESC_Llama ${LANG_ENGLISH} "llama-server (CPU and Vulkan build) for chats with local GGUF models, which Paneldeck starts itself; in the folder llamacpp. Models are not included. Empty folders llamacpp\cuda12 and llamacpp\cuda13 take a CUDA build you unpack yourself."
@@ -110,6 +146,10 @@ LangString STR_LlamaLicTitle ${LANG_ENGLISH} "llama.cpp licenses"
 LangString STR_LlamaLicTitle ${LANG_GERMAN} "Lizenzen von llama.cpp"
 LangString STR_LlamaLicSub ${LANG_ENGLISH} "llama.cpp is a separate program under its own licenses."
 LangString STR_LlamaLicSub ${LANG_GERMAN} "llama.cpp ist ein eigenes Programm unter eigenen Lizenzen."
+LangString STR_LlamaBusy ${LANG_ENGLISH} "llama.cpp is in use (is a llama-server running?). The previous llama.cpp was kept unchanged. Quit Paneldeck (and llama-server) and run this installer again to update llama.cpp."
+LangString STR_LlamaBusy ${LANG_GERMAN} "llama.cpp wird gerade benutzt (läuft ein llama-server?). Das bisherige llama.cpp bleibt unverändert. Paneldeck (und llama-server) beenden und diesen Installer erneut starten, um llama.cpp zu aktualisieren."
+LangString STR_LlamaFail ${LANG_ENGLISH} "llama.cpp could not be written completely (disk full?). The previous llama.cpp was kept unchanged."
+LangString STR_LlamaFail ${LANG_GERMAN} "llama.cpp ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige llama.cpp bleibt unverändert."
 
 Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
@@ -123,6 +163,10 @@ Section "$(NAME_Main)" SecMain
   ; bricht die .exe ab, läuft die bisherige mit der neuen ConPTY (verträglich); nie eine neue .exe ohne ihre ConPTY.
   !insertmacro InstallBusyFile "${CONPTY_DIR}\conpty.dll" "conpty.dll"
   !insertmacro InstallBusyFile "${CONPTY_DIR}\OpenConsole.exe" "OpenConsole.exe"
+!ifdef LS_EXE
+  ; paneldeck-ls läuft ggf. als Sprachserver: wie die übrigen Programmdateien per Umbenennen ersetzen
+  !insertmacro InstallBusyFile "${LS_EXE}" "paneldeck-ls.exe"
+!endif
   !insertmacro InstallBusyFile "${EXE}" "paneldeck.exe"
   File "..\README.md"
   File "..\README.de.md"
@@ -155,23 +199,194 @@ Section "$(NAME_Main)" SecMain
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck" "NoRepair" 1
 SectionEnd
 
-!ifdef LLAMACPP
-; llama.cpp (#404): nur im Voll-Installer, standardmäßig nicht angehakt; NSIS zeigt die Größe der Komponente. Die Builds werden
-; ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
-Section /o "$(NAME_Llama)" SecLlama
-  RMDir /r "$INSTDIR\llamacpp\cpu"
-  RMDir /r "$INSTDIR\llamacpp\vulkan"
-  SetOutPath "$INSTDIR\llamacpp\cpu"
-  File /r "${LLAMACPP}\cpu\*.*"
-  SetOutPath "$INSTDIR\llamacpp\vulkan"
-  File /r "${LLAMACPP}\vulkan\*.*"
-  SetOutPath "$INSTDIR\llamacpp"
-  File "${LLAMACPP}\llamacpp.json"
-  File "${LLAMACPP}\LICENSES.txt"
-  CreateDirectory "$INSTDIR\llamacpp\cuda12"
-  CreateDirectory "$INSTDIR\llamacpp\cuda13"
+!ifdef LANGPACK
+; Sprachpaket (#368): nur im Full-Installer (-DLANGPACK -DFULL), dort standardmäßig angehakt (abwählbar); NSIS zeigt die Größe.
+; Der Lite-Installer (ohne -DLANGPACK) fasst einen vorhandenen Ordner langpack\ bei einem Update nie an (nur die Deinstallation räumt ihn weg).
+Section "$(NAME_Pack)" SecPack
+  ; Altes Paket ganz ersetzen (Werkzeuge können wegfallen); eigene Pfade je Werkzeug stehen in den Einstellungen.
+  ; Nie ein halbes Paket (G9): erst vollständig nach langpack.new auspacken, dann tauschen (langpack -> langpack.old,
+  ; langpack.new -> langpack). Läuft Paneldeck mit Smart-Modus, halten Sprachserver Dateien im alten Ordner offen und
+  ; Windows verweigert das Umbenennen: dann bleibt das bisherige Paket unverändert, und eine Meldung sagt, was zu tun ist.
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\langpack.new"
+  RMDir /r "$INSTDIR\langpack.old"
+  ClearErrors
+  SetOutPath "$INSTDIR\langpack.new"
+  File /r "${LANGPACK}\*.*"
+  SetOutPath "$INSTDIR"
+  ${If} ${Errors}
+    RMDir /r "$INSTDIR\langpack.new"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_PackFail)" /SD IDOK
+    Goto pack_done
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\langpack\*.*"
+    ClearErrors
+    Rename "$INSTDIR\langpack" "$INSTDIR\langpack.old"
+    ${If} ${Errors}
+      RMDir /r "$INSTDIR\langpack.new"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_PackBusy)" /SD IDOK
+      Goto pack_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\langpack.new" "$INSTDIR\langpack"
+  ${If} ${Errors}
+    ; sehr unwahrscheinlich (gerade selbst angelegt): bisherigen Stand zurück
+    Rename "$INSTDIR\langpack.old" "$INSTDIR\langpack"
+    RMDir /r "$INSTDIR\langpack.new"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_PackFail)" /SD IDOK
+    Goto pack_done
+  ${EndIf}
+  RMDir /r /REBOOTOK "$INSTDIR\langpack.old"
+  pack_done:
   SetOutPath "$INSTDIR"
 SectionEnd
+
+Function PackLicensePre
+  ${IfNot} ${SectionIsSelected} ${SecPack}
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
+!ifdef LLAMACPP
+; llama.cpp (#404): in Lite und Full (-DLLAMACPP); Lite: standardmäßig nicht angehakt, Full (-DFULL): angehakt (abwählbar); NSIS zeigt
+; die Größe der Komponente. Die Builds werden ganz ersetzt; die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt.
+!ifdef FULL
+Section "$(NAME_Llama)" SecLlama
+!else
+Section /o "$(NAME_Llama)" SecLlama
+!endif
+  ; W3: Läuft noch ein llama-server aus der Komponente (Paneldeck beendet seine eigenen vorher; einen von Hand gestarteten
+  ; nicht), sind seine Dateien gesperrt: bis zu 10 s warten. Bleibt er, wird die Komponente nicht angefasst – lieber der alte
+  ; Build als ein gemischter Stand aus alten und neuen Dateien.
+  StrCpy $R9 0
+llama_busy_check:
+  StrCpy $R8 ""
+  ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\llama-server.exe"
+    ClearErrors
+    FileOpen $R7 "$INSTDIR\llamacpp\cpu\llama-server.exe" a
+    ${If} ${Errors}
+      StrCpy $R8 "busy"
+    ${Else}
+      FileClose $R7
+    ${EndIf}
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\llamacpp\vulkan\llama-server.exe"
+    ClearErrors
+    FileOpen $R7 "$INSTDIR\llamacpp\vulkan\llama-server.exe" a
+    ${If} ${Errors}
+      StrCpy $R8 "busy"
+    ${Else}
+      FileClose $R7
+    ${EndIf}
+  ${EndIf}
+  ${If} $R8 == "busy"
+    IntOp $R9 $R9 + 1
+    ${If} $R9 < 20
+      Sleep 500
+      Goto llama_busy_check
+    ${EndIf}
+    DetailPrint "llama.cpp: llama-server is running – component left unchanged"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaBusy)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; G14: nie ein halber Build. Erst alles nach cpu.new\, vulkan.new\ (und *.new-Dateien) auspacken; klappt das nicht (Datenträger
+  ; voll; im stillen Modus bricht NSIS bei Schreibfehlern nicht ab), bleibt der bisherige Stand und eine Meldung sagt es. Dann je
+  ; Ordner tauschen (X -> X.old, X.new -> X), bei einem Fehler alles zurück. Die CUDA-Ordner werden nie angefasst. Reste eines
+  ; Abbruchs räumt Paneldeck beim Start weg (app/update/llama.rs, recover).
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\llamacpp\cpu.new"
+  RMDir /r "$INSTDIR\llamacpp\vulkan.new"
+  RMDir /r "$INSTDIR\llamacpp\cpu.old"
+  RMDir /r "$INSTDIR\llamacpp\vulkan.old"
+  Delete "$INSTDIR\llamacpp\llamacpp.json.new"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
+  ClearErrors
+  SetOutPath "$INSTDIR\llamacpp\cpu.new"
+  File /r "${LLAMACPP}\cpu\*.*"
+  SetOutPath "$INSTDIR\llamacpp\vulkan.new"
+  File /r "${LLAMACPP}\vulkan\*.*"
+  SetOutPath "$INSTDIR\llamacpp"
+  File "/oname=llamacpp.json.new" "${LLAMACPP}\llamacpp.json"
+  File "/oname=LICENSES.txt.new" "${LLAMACPP}\LICENSES.txt"
+  SetOutPath "$INSTDIR"
+  ${If} ${Errors}
+    Call LlamaDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaFail)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; Inhalts-Hash des zuletzt von Paneldeck selbst installierten Stands („llama.cpp installieren“): gilt nach diesem Ersetzen nicht mehr
+  Delete "$INSTDIR\llamacpp\.content-sha256"
+  ; cpu
+  ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\*.*"
+    ClearErrors
+    Rename "$INSTDIR\llamacpp\cpu" "$INSTDIR\llamacpp\cpu.old"
+    ${If} ${Errors}
+      Call LlamaDropNew
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaBusy)" /SD IDOK
+      Goto llama_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\llamacpp\cpu.new" "$INSTDIR\llamacpp\cpu"
+  ${If} ${Errors}
+    Rename "$INSTDIR\llamacpp\cpu.old" "$INSTDIR\llamacpp\cpu"
+    Call LlamaDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaFail)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; vulkan (scheitert es, kommt auch cpu zurück: beide Builds bleiben vom selben Stand)
+  ${If} ${FileExists} "$INSTDIR\llamacpp\vulkan\*.*"
+    ClearErrors
+    Rename "$INSTDIR\llamacpp\vulkan" "$INSTDIR\llamacpp\vulkan.old"
+    ${If} ${Errors}
+      Call LlamaUndoCpu
+      Call LlamaDropNew
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaBusy)" /SD IDOK
+      Goto llama_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\llamacpp\vulkan.new" "$INSTDIR\llamacpp\vulkan"
+  ${If} ${Errors}
+    Rename "$INSTDIR\llamacpp\vulkan.old" "$INSTDIR\llamacpp\vulkan"
+    Call LlamaUndoCpu
+    Call LlamaDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_LlamaFail)" /SD IDOK
+    Goto llama_done
+  ${EndIf}
+  ; Beschreibung und Lizenzen (kleine Dateien, gerade selbst geschrieben)
+  Delete "$INSTDIR\llamacpp\llamacpp.json"
+  Rename "$INSTDIR\llamacpp\llamacpp.json.new" "$INSTDIR\llamacpp\llamacpp.json"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt"
+  Rename "$INSTDIR\llamacpp\LICENSES.txt.new" "$INSTDIR\llamacpp\LICENSES.txt"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu.old"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.old"
+  CreateDirectory "$INSTDIR\llamacpp\cuda12"
+  CreateDirectory "$INSTDIR\llamacpp\cuda13"
+llama_done:
+  SetOutPath "$INSTDIR"
+SectionEnd
+
+; Ausgepackte, nicht getauschte Teile verwerfen (G14).
+Function LlamaDropNew
+  RMDir /r "$INSTDIR\llamacpp\cpu.new"
+  RMDir /r "$INSTDIR\llamacpp\vulkan.new"
+  Delete "$INSTDIR\llamacpp\llamacpp.json.new"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
+FunctionEnd
+
+; cpu ist schon getauscht, vulkan nicht: den bisherigen cpu-Build zurückholen (G14).
+Function LlamaUndoCpu
+  ${If} ${FileExists} "$INSTDIR\llamacpp\cpu.old\*.*"
+    ClearErrors
+    Rename "$INSTDIR\llamacpp\cpu" "$INSTDIR\llamacpp\cpu.new"
+    ${IfNot} ${Errors}
+      Rename "$INSTDIR\llamacpp\cpu.old" "$INSTDIR\llamacpp\cpu"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 Function LlamaLicensePre
   ${IfNot} ${SectionIsSelected} ${SecLlama}
@@ -216,6 +431,9 @@ LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: Open in Paneldeck / S
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} $(DESC_Desktop)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} $(DESC_Auto)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecContext} $(DESC_Ctx)
+!ifdef LANGPACK
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPack} $(DESC_Pack)
+!endif
 !ifdef LLAMACPP
   !insertmacro MUI_DESCRIPTION_TEXT ${SecLlama} $(DESC_Llama)
 !endif
@@ -237,11 +455,44 @@ Function .onInit
     ${If} ${Errors}
       !insertmacro UnselectSection ${SecContext}
     ${EndIf}
+!ifdef LANGPACK
+    ; Full: Sprachpaket ist standardmäßig angehakt; bei einem stillen Update über eine Installation ohne Paket bleibt es weg,
+    ; mit installiertem Paket wird es mitgenommen. (Lite hat diese Komponente nicht und lässt langpack\ unberührt.)
+    ${If} ${FileExists} "$INSTDIR\langpack\tools\*.*"
+      !insertmacro SelectSection ${SecPack}
+    ${Else}
+      !insertmacro UnselectSection ${SecPack}
+    ${EndIf}
+!endif
 !ifdef LLAMACPP
     ; installierte llama.cpp-Komponente beim stillen Update mitnehmen (#404)
     ${If} ${FileExists} "$INSTDIR\llamacpp\cpu\llama-server.exe"
     ${OrIf} ${FileExists} "$INSTDIR\llamacpp\vulkan\llama-server.exe"
       !insertmacro SelectSection ${SecLlama}
+!ifdef FULL
+    ${Else}
+      !insertmacro UnselectSection ${SecLlama}
+!endif
+    ${EndIf}
+!endif
+  ${EndIf}
+  ; Fehlende Komponenten zusätzlich wählen (Selbst-Update mit den Häkchen „nachinstallieren“): /WITH=llamacpp,langpack vor
+  ; /D=. Ohne den Schalter bleibt es genau wie oben (still: nur schon installierte Komponenten); eine Komponente, die dieser
+  ; Installer nicht enthält (Sprachpaket im normalen Installer), wird übergangen.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/WITH=" $R1
+  ${IfNot} ${Errors}
+!ifdef LLAMACPP
+    ${StrStr} $R2 ",$R1," ",llamacpp,"
+    ${If} $R2 != ""
+      !insertmacro SelectSection ${SecLlama}
+    ${EndIf}
+!endif
+!ifdef LANGPACK
+    ${StrStr} $R2 ",$R1," ",langpack,"
+    ${If} $R2 != ""
+      !insertmacro SelectSection ${SecPack}
     ${EndIf}
 !endif
   ${EndIf}
@@ -257,6 +508,8 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\conpty.dll.old*"
   Delete /REBOOTOK "$INSTDIR\OpenConsole.exe"
   Delete /REBOOTOK "$INSTDIR\OpenConsole.exe.old*"
+  Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe"
+  Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe.old*"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\README.de.md"
   Delete "$INSTDIR\Changelog.md"
@@ -270,12 +523,27 @@ Section "Uninstall"
   Delete "$INSTDIR\licenses\LICENSE-ConPTY.txt"
   Delete "$INSTDIR\licenses\NOTICE-ConPTY.md"
   RMDir "$INSTDIR\licenses"
+  ; Sprachpaket (#368): der Ordner gehört Paneldeck, ebenso Reste eines abgebrochenen bzw. nicht aufgeräumten Tauschs (G4)
+  RMDir /r /REBOOTOK "$INSTDIR\langpack"
+  RMDir /r /REBOOTOK "$INSTDIR\langpack.old"
+  RMDir /r /REBOOTOK "$INSTDIR\langpack.new"
   ; llama.cpp-Komponente (#404; auch wenn zuletzt der normale Installer lief). Selbst gefüllte CUDA-Ordner bleiben, wenn
   ; darin etwas liegt (Dateien des Nutzers).
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu"
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan"
   Delete "$INSTDIR\llamacpp\llamacpp.json"
   Delete "$INSTDIR\llamacpp\LICENSES.txt"
+  Delete "$INSTDIR\llamacpp\.content-sha256"
+  ; Zwischenordner von „llama.cpp installieren“ bzw. dem Update (enthalten nie die CUDA-Ordner des Nutzers)
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp.old"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp.new"
+  ; Reste eines abgebrochenen Tauschs dieses Installers (G14)
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu.new"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cpu.old"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.new"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.old"
+  Delete "$INSTDIR\llamacpp\llamacpp.json.new"
+  Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
   RMDir "$INSTDIR\llamacpp\cuda12"
   RMDir "$INSTDIR\llamacpp\cuda13"
   RMDir "$INSTDIR\llamacpp"

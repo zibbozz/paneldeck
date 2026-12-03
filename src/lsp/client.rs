@@ -1,13 +1,17 @@
 //! Ein laufender Language Server (#367): Prozess (eigenes Job Object, ohne Fenster), Lese- und Schreibfaden, Anfragen
-//! mit Zeitgrenze, Dokumente öffnen/ändern/schließen, Diagnosen und Vervollständigen. Kein egui: die Oberfläche fragt
-//! [`Client::poll`] je Bild ab.
+//! mit Zeitgrenze, Dokumente öffnen/ändern/schließen, Diagnosen und Vervollständigen; ab 3.5.0 (#397) die weiteren
+//! Anfragen aus [`features`] (Hover, Signaturhilfe, Gehe zu, Verweise, Umbenennen, Code-Aktionen, Formatieren,
+//! Gliederung) – je Art höchstens eine offen (eine neue bricht die alte ab), mit Zeitgrenze, Ergebnis als
+//! [`Reply::Feature`]. Kein egui: die Oberfläche fragt [`Client::poll`] je Bild ab.
 //!
 //! Sicherheit (Entscheidung zu #367): Anfragen des Servers, die Dateien ändern, Programme ausführen oder etwas öffnen
 //! (`workspace/applyEdit`, `window/showDocument`, `workspace/executeCommand`), lehnt der Lesefaden sofort ab
 //! ([`proto::answer_server_request`]). Das Protokoll landet nur im Speicher (höchstens 1 MB je Server, Mitschnitt der
 //! Nachrichten nur mit dem Schalter), nie auf der Platte und nie im MCP-Protokoll.
 
-use super::proto::{self, Caps, Completion, Diagnostic, Incoming, Pos, ReadError};
+use super::edit::{self, EditPlan, EditScope, Refusal, TextEdit};
+use super::features::{self, CodeAction, FeatureKind, FormatOptions, Hover, Location, PrepareRename, SignatureHelp, Symbol};
+use super::proto::{self, Caps, Completion, Diagnostic, Incoming, Pos, ReadError, Span};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,6 +23,8 @@ use std::time::{Duration, Instant};
 pub const LOG_BYTES: usize = 1024 * 1024;
 /// Antwortet der Server so lange nicht auf `initialize`, gilt er als abgestürzt (zählt für die Absturz-Regel).
 pub const INIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Zeitgrenze der längeren Anfragen (#397: Verweise, Umbenennen, Formatieren, Gliederung, Gehe zu).
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Längste Zeile der Fehlerausgabe, die gelesen wird (der Rest der Zeile wird verworfen).
 const STDERR_LINE: usize = 8192;
 
@@ -110,6 +116,28 @@ pub enum Reply {
     Completions { ticket: u64, items: Vec<Completion>, incomplete: bool },
     /// Zeitgrenze oder Fehler des Servers (`ticket` der Anfrage).
     Failed { ticket: u64, message: String },
+    /// Antwort auf eine Anfrage aus #397: Art, Dokument und dessen Version beim Fragen (die Oberfläche verwirft, was
+    /// nicht mehr passt).
+    Feature { ticket: u64, kind: FeatureKind, uri: String, version: i64, result: Feature },
+}
+
+/// Ergebnis einer Anfrage aus #397 (Positionen in der Kodierung des Servers, [`Caps::encoding`]).
+#[derive(Debug, PartialEq)]
+pub enum Feature {
+    Hover(Option<Hover>),
+    SignatureHelp(Option<SignatureHelp>),
+    /// Definition, Deklaration, Typ, Implementierung, Verweise.
+    Locations(Vec<Location>),
+    PrepareRename(PrepareRename),
+    /// Geprüfter Plan (`Ok` mit leerem Plan = nichts umzubenennen).
+    Rename(Result<EditPlan, Refusal>),
+    CodeActions(Vec<CodeAction>),
+    /// `codeAction/resolve` (`None` = Antwort unbrauchbar).
+    CodeActionResolved(Option<CodeAction>),
+    /// Änderungen für das gefragte Dokument (geprüft auf Überlappung, in der Reihenfolge zum Anwenden); abgelehnt,
+    /// wenn sich das Dokument seit dem Fragen geändert hat.
+    Formatting(Result<Vec<TextEdit>, Refusal>),
+    Symbols { items: Vec<Symbol>, cut: bool },
 }
 
 enum Pending {
@@ -118,6 +146,9 @@ enum Pending {
     Completion { ticket: u64, max: usize },
     /// Diagnosen abholen (Pull): Adresse und Version beim Fragen.
     Diagnostic { uri: String, version: i64 },
+    /// Anfrage aus #397: Dokument und Version beim Fragen; `asked` = alle offenen Dokumente beim Fragen (nur für
+    /// Bearbeitungen, siehe [`edit::plan`]).
+    Feature { ticket: u64, kind: FeatureKind, uri: String, version: i64, asked: Option<HashMap<String, i64>> },
 }
 
 /// Diagnosen einer Datei (zum Stand `version` des Dokuments, falls der Server sie nennt).
@@ -138,11 +169,14 @@ pub struct ClientLimits {
     pub trace: bool,
     /// Zeitgrenze für die Antwort auf `initialize` (danach gilt der Server als abgestürzt).
     pub init_timeout: Duration,
+    /// Zeitgrenze der längeren Anfragen aus #397 (die kurzen – Hover, Signaturhilfe, Vorprüfung, Code-Aktionen – haben
+    /// die des Vervollständigens).
+    pub request_timeout: Duration,
 }
 
 impl Default for ClientLimits {
     fn default() -> Self {
-        ClientLimits { max_message: proto::DEFAULT_MAX_MESSAGE, completion_timeout: Duration::from_secs(5), max_diagnostics: 1000, trace: false, init_timeout: INIT_TIMEOUT }
+        ClientLimits { max_message: proto::DEFAULT_MAX_MESSAGE, completion_timeout: Duration::from_secs(5), max_diagnostics: 1000, trace: false, init_timeout: INIT_TIMEOUT, request_timeout: REQUEST_TIMEOUT }
     }
 }
 
@@ -176,6 +210,9 @@ pub struct Client {
     started: Instant,
     /// Stand des Fortschritts (`$/progress`): Titel/Meldung, solange etwas läuft.
     pub progress: Option<String>,
+    /// Projektwurzel des Servers (#397): Grenze für Bearbeitungen, Umrechnung der Adressen in Pfade. Setzt
+    /// [`super::Servers::ensure`]; ohne Bereich werden alle Bearbeitungen abgelehnt.
+    pub scope: Option<EditScope>,
 }
 
 impl Client {
@@ -247,6 +284,7 @@ impl Client {
             last_used: Instant::now(),
             started: Instant::now(),
             progress: None,
+            scope: None,
         };
         let root_s = root.to_string_lossy().to_string();
         let uri = proto::path_to_uri(&root_s);
@@ -458,9 +496,204 @@ impl Client {
         }
     }
 
+    /// Kann der Server diese Anfrage (und läuft er)?
+    pub fn supports(&self, kind: FeatureKind) -> bool {
+        self.state == State::Ready && self.caps.supports(kind)
+    }
+
+    /// Offene Dokumente: Adresse → Version (für [`EditPlan::still_current`]).
+    pub fn versions(&self) -> &HashMap<String, i64> {
+        &self.docs
+    }
+
+    /// Vor dem Anwenden eines Plans: stimmen die Stände der offenen Dokumente noch?
+    pub fn check_plan(&self, plan: &EditPlan) -> Result<(), Refusal> {
+        let scope = self.scope.as_ref().ok_or(Refusal::NoScope)?;
+        plan.still_current(scope, &self.docs)
+    }
+
+    /// Anfrage aus #397 senden: nur für offene Dokumente und wenn der Server sie kann; eine offene Anfrage derselben
+    /// Art wird abgebrochen (`$/cancelRequest`). Die Antwort kommt als [`Reply::Feature`] bzw. [`Reply::Failed`].
+    fn feature(&mut self, kind: FeatureKind, uri: &str, params: Value, ticket: u64) -> bool {
+        let Some(&version) = self.docs.get(uri) else { return false };
+        if !self.supports(kind) {
+            return false;
+        }
+        self.cancel(kind);
+        let asked = kind.edits_workspace().then(|| self.docs.clone());
+        self.request(Pending::Feature { ticket, kind, uri: uri.to_string(), version, asked }, kind.method(), params);
+        self.last_used = Instant::now();
+        true
+    }
+
+    fn at(uri: &str, pos: Pos) -> Value {
+        json!({"textDocument": {"uri": uri}, "position": pos.json()})
+    }
+
+    /// Hover an `pos`.
+    pub fn hover(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::Hover, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Signaturhilfe: `trigger` = Auslösezeichen; ohne Zeichen und `retrigger` = nach einer Änderung bei offener Hilfe.
+    pub fn signature_help(&mut self, uri: &str, pos: Pos, trigger: Option<char>, retrigger: bool, ticket: u64) -> bool {
+        let mut p = Self::at(uri, pos);
+        p["context"] = match trigger {
+            Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string(), "isRetrigger": retrigger}),
+            None if retrigger => json!({"triggerKind": 3, "isRetrigger": true}),
+            None => json!({"triggerKind": 1, "isRetrigger": false}),
+        };
+        self.feature(FeatureKind::SignatureHelp, uri, p, ticket)
+    }
+
+    /// Gehe zu Definition, Deklaration, Typ oder Implementierung (andere Arten: `false`).
+    pub fn goto(&mut self, kind: FeatureKind, uri: &str, pos: Pos, ticket: u64) -> bool {
+        if !matches!(kind, FeatureKind::Definition | FeatureKind::Declaration | FeatureKind::TypeDefinition | FeatureKind::Implementation) {
+            return false;
+        }
+        self.feature(kind, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Alle Verweise (`include_declaration`: auch die Stelle der Deklaration).
+    pub fn references(&mut self, uri: &str, pos: Pos, include_declaration: bool, ticket: u64) -> bool {
+        let mut p = Self::at(uri, pos);
+        p["context"] = json!({"includeDeclaration": include_declaration});
+        self.feature(FeatureKind::References, uri, p, ticket)
+    }
+
+    /// Vorprüfung vor dem Umbenennen (Bereich und Vorschlag).
+    pub fn prepare_rename(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::PrepareRename, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Umbenennen in `new_name` (leer oder mit Zeilenumbruch: `false`). Das Ergebnis ist ein geprüfter Plan.
+    pub fn rename(&mut self, uri: &str, pos: Pos, new_name: &str, ticket: u64) -> bool {
+        if new_name.is_empty() || new_name.contains(['\n', '\r']) || new_name.len() > 1000 {
+            return false;
+        }
+        let mut p = Self::at(uri, pos);
+        p["newName"] = Value::from(new_name);
+        self.feature(FeatureKind::Rename, uri, p, ticket)
+    }
+
+    /// Code-Aktionen für `range`: `diagnostics` = die Diagnosen dort (wie vom Server, siehe [`Diagnostic::wire`]),
+    /// `only` = gewünschte Arten (leer = alle), `automatic` = ungefragt (z. B. Glühbirne) statt vom Nutzer verlangt.
+    pub fn code_actions(&mut self, uri: &str, range: Span, diagnostics: &[Diagnostic], only: &[String], automatic: bool, ticket: u64) -> bool {
+        let mut context = json!({"diagnostics": diagnostics.iter().take(100).map(|d| d.wire.clone()).collect::<Vec<_>>(), "triggerKind": if automatic { 2 } else { 1 }});
+        if !only.is_empty() {
+            context["only"] = json!(only);
+        }
+        self.feature(FeatureKind::CodeAction, uri, json!({"textDocument": {"uri": uri}, "range": span_json(range), "context": context}), ticket)
+    }
+
+    /// Bearbeitung einer Code-Aktion nachladen (`codeAction/resolve`); `uri` = Dokument, für das sie gefragt wurde.
+    pub fn resolve_code_action(&mut self, uri: &str, action: &CodeAction, ticket: u64) -> bool {
+        let Some(raw) = action.raw.clone().filter(|_| action.resolvable) else { return false };
+        self.feature(FeatureKind::CodeActionResolve, uri, raw, ticket)
+    }
+
+    /// Ganzes Dokument über den Server formatieren.
+    pub fn format(&mut self, uri: &str, options: &FormatOptions, ticket: u64) -> bool {
+        self.feature(FeatureKind::Formatting, uri, json!({"textDocument": {"uri": uri}, "options": options.json()}), ticket)
+    }
+
+    /// Bereich über den Server formatieren.
+    pub fn format_range(&mut self, uri: &str, range: Span, options: &FormatOptions, ticket: u64) -> bool {
+        self.feature(FeatureKind::RangeFormatting, uri, json!({"textDocument": {"uri": uri}, "range": span_json(range), "options": options.json()}), ticket)
+    }
+
+    /// Gliederung des Dokuments.
+    pub fn document_symbols(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::DocumentSymbol, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Offene Anfrage dieser Art abbrechen (die Antwort wird nie geliefert).
+    pub fn cancel(&mut self, kind: FeatureKind) {
+        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { kind: k, .. } if *k == kind)).map(|(id, _)| *id).collect();
+        self.cancel_ids(ids);
+    }
+
+    /// Anfrage mit diesem `ticket` abbrechen (Vervollständigen oder #397).
+    pub fn cancel_ticket(&mut self, ticket: u64) {
+        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { ticket: t, .. } | Pending::Completion { ticket: t, .. } if *t == ticket)).map(|(id, _)| *id).collect();
+        self.cancel_ids(ids);
+    }
+
+    /// Läuft gerade eine Anfrage dieser Art? Eine neue derselben Art bräche sie ab ([`Client::feature`]) – MCP (#397)
+    /// fragt deshalb vorher und wartet lieber (`busy`), statt eine Anfrage des Nutzers abzubrechen.
+    pub fn busy_with(&self, kind: FeatureKind) -> bool {
+        self.pending.values().any(|(p, _)| matches!(p, Pending::Feature { kind: k, .. } if *k == kind))
+    }
+
+    /// Kommt für dieses `ticket` noch ein Ergebnis (Anfrage offen oder Ergebnis abholbereit)? `false` = abgebrochen
+    /// (z. B. von einer neueren Anfrage derselben Art) oder schon abgeholt.
+    pub fn expects(&self, ticket: u64) -> bool {
+        self.pending.values().any(|(p, _)| matches!(p, Pending::Feature { ticket: t, .. } if *t == ticket))
+            || self.replies.iter().any(|r| matches!(r, Reply::Feature { ticket: t, .. } | Reply::Failed { ticket: t, .. } if *t == ticket))
+    }
+
+    fn cancel_ids(&mut self, ids: Vec<i64>) {
+        for id in ids {
+            self.pending.remove(&id);
+            self.send(proto::notification("$/cancelRequest", json!({"id": id})));
+        }
+    }
+
+    /// Antwort einer Anfrage aus #397 auswerten.
+    fn feature_result(&self, kind: FeatureKind, v: &Value, uri: &str, version: i64, asked: Option<&HashMap<String, i64>>) -> Feature {
+        let scope = self.scope.as_ref();
+        let docs = &self.docs;
+        let mut plan = |e: &Value| edit::plan(e, scope, docs, asked);
+        match kind {
+            FeatureKind::Hover => Feature::Hover(features::parse_hover(v)),
+            FeatureKind::SignatureHelp => Feature::SignatureHelp(features::parse_signature_help(v, self.caps.encoding)),
+            FeatureKind::Definition | FeatureKind::Declaration | FeatureKind::TypeDefinition | FeatureKind::Implementation | FeatureKind::References => Feature::Locations(features::parse_locations(v, scope)),
+            FeatureKind::PrepareRename => Feature::PrepareRename(features::parse_prepare_rename(v)),
+            FeatureKind::Rename => Feature::Rename(plan(v)),
+            FeatureKind::CodeAction => Feature::CodeActions(features::parse_code_actions(v, &mut plan, self.caps.code_action_resolve)),
+            FeatureKind::CodeActionResolve => Feature::CodeActionResolved(features::parse_code_action(v, &mut plan, false)),
+            FeatureKind::Formatting | FeatureKind::RangeFormatting => Feature::Formatting((|| {
+                let current = docs.get(uri).copied();
+                if current != Some(version) {
+                    return Err(Refusal::VersionMismatch { expected: Some(version), current });
+                }
+                let list = edit::parse_text_edits(v)?;
+                let order = edit::check_edits(&list)?;
+                Ok(order.into_iter().map(|i| list[i].clone()).collect())
+            })()),
+            FeatureKind::DocumentSymbol => {
+                let (items, cut) = features::parse_symbols(v);
+                Feature::Symbols { items, cut }
+            }
+        }
+    }
+
     /// Ergebnisse abholen.
     pub fn take_replies(&mut self) -> Vec<Reply> {
         std::mem::take(&mut self.replies)
+    }
+
+    /// Nur das Ergebnis mit diesem `ticket` abholen (die übrigen bleiben für [`Client::take_replies`]).
+    pub fn take_reply(&mut self, ticket: u64) -> Option<Reply> {
+        let i = self.replies.iter().position(|r| matches!(r, Reply::Feature { ticket: t, .. } | Reply::Failed { ticket: t, .. } | Reply::Completions { ticket: t, .. } if *t == ticket))?;
+        Some(self.replies.remove(i))
+    }
+
+    /// Auf das Ergebnis mit diesem `ticket` warten (höchstens `timeout`; danach wird die Anfrage abgebrochen und es
+    /// kommt `None`). Hält den aufrufenden Faden an – nur für kurze Fristen (Formatieren beim Speichern, #397).
+    pub fn wait_reply(&mut self, ticket: u64, timeout: Duration) -> Option<Reply> {
+        let until = Instant::now() + timeout;
+        loop {
+            self.poll();
+            if let Some(r) = self.take_reply(ticket) {
+                return Some(r);
+            }
+            if Instant::now() >= until {
+                self.cancel_ticket(ticket);
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// Je Bild: Nachrichten verarbeiten, Zeitgrenzen prüfen. Liefert, ob sich etwas getan hat.
@@ -485,10 +718,19 @@ impl Client {
             }
         }
         let now = Instant::now();
-        let timeout = self.limits.completion_timeout;
-        let late: Vec<i64> = self.pending.iter().filter(|(_, (p, at))| matches!(p, Pending::Completion { .. }) && now.duration_since(*at) > timeout).map(|(id, _)| *id).collect();
+        let (short, long) = (self.limits.completion_timeout, self.limits.request_timeout);
+        let late: Vec<i64> = self
+            .pending
+            .iter()
+            .filter(|(_, (p, at))| match p {
+                Pending::Completion { .. } => now.duration_since(*at) > short,
+                Pending::Feature { kind, .. } => now.duration_since(*at) > if kind.interactive() { short } else { long },
+                _ => false,
+            })
+            .map(|(id, _)| *id)
+            .collect();
         for id in late {
-            if let Some((Pending::Completion { ticket, .. }, _)) = self.pending.remove(&id) {
+            if let Some((Pending::Completion { ticket, .. } | Pending::Feature { ticket, .. }, _)) = self.pending.remove(&id) {
                 self.send(proto::notification("$/cancelRequest", json!({"id": id})));
                 self.replies.push(Reply::Failed { ticket, message: "timeout".into() });
                 any = true;
@@ -514,7 +756,7 @@ impl Client {
         if !matches!(self.state, State::Exited(_)) {
             self.state = State::Exited(why);
             for (_, (p, _)) in self.pending.drain() {
-                if let Pending::Completion { ticket, .. } = p {
+                if let Pending::Completion { ticket, .. } | Pending::Feature { ticket, .. } = p {
                     self.replies.push(Reply::Failed { ticket, message: "server ended".into() });
                 }
             }
@@ -560,6 +802,11 @@ impl Client {
                         }
                     }
                     (Pending::Diagnostic { .. }, Err(_)) => {}
+                    (Pending::Feature { ticket, kind, uri, version, asked }, Ok(v)) => {
+                        let result = self.feature_result(kind, &v, &uri, version, asked.as_ref());
+                        self.replies.push(Reply::Feature { ticket, kind, uri, version, result });
+                    }
+                    (Pending::Feature { ticket, .. }, Err((_, msg))) => self.replies.push(Reply::Failed { ticket, message: msg }),
                     (Pending::Shutdown, _) => {
                         self.send(proto::notification("exit", Value::Null));
                     }
@@ -623,13 +870,19 @@ impl Client {
     /// Server ordentlich beenden (`shutdown`, `exit`), ohne den UI-Thread warten zu lassen: ein Hilfsfaden gibt ihm
     /// kurz Zeit und beendet ihn dann hart über das Job Object.
     pub fn stop(&mut self) {
+        let _ = self.stop_handle();
+    }
+
+    /// Wie [`Client::stop`]; liefert den Faden, der den Prozess beendet (`None`, wenn er schon beendet war). Wer auf das Ende
+    /// warten muss (Paket-Tausch, W1), wartet darauf – höchstens etwa 800 ms plus das harte Beenden.
+    pub fn stop_handle(&mut self) -> Option<std::thread::JoinHandle<()>> {
         if matches!(self.state, State::Exited(_)) {
-            return;
+            return None;
         }
         self.request(Pending::Shutdown, "shutdown", Value::Null);
         self.send(proto::notification("exit", Value::Null));
         let (mut process, job) = (self.process.take(), self.job.take());
-        std::thread::spawn(move || {
+        let h = std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_millis(800);
             while Instant::now() < until {
                 if process.as_mut().is_none_or(|p| p.try_wait().ok().flatten().is_some()) {
@@ -646,6 +899,7 @@ impl Client {
             }
         });
         self.exited("stopped".into());
+        Some(h)
     }
 
     fn kill(&mut self) {
@@ -663,6 +917,10 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+fn span_json(s: Span) -> Value {
+    json!({"start": s.start.json(), "end": s.end.json()})
 }
 
 /// `languageId` für LSP aus der Sprach-Id des Syntax-Modus.
@@ -876,6 +1134,188 @@ pub(crate) mod tests {
         drop(f);
         c.tx.send(proto::notification("exit", Value::Null)).ok();
         wait(&mut c, |c| matches!(c.state, State::Exited(_)));
+    }
+
+    /// Projektwurzel und Adress-Anfang des Ersatz-Servers für #397 (Pfade je System).
+    fn proj() -> (PathBuf, String) {
+        if cfg!(windows) { (PathBuf::from(r"C:\proj"), "file:///c:/proj".to_string()) } else { (PathBuf::from("/proj"), "file:///proj".to_string()) }
+    }
+
+    /// Ersatz-Server mit allen Anfragen aus #397. Er merkt sich die Versionen der Dokumente; `implementation`
+    /// beantwortet er nie (Zeitgrenze).
+    fn fake_features(seen: Arc<Mutex<Vec<Value>>>) -> Client {
+        let (c_read, s_write) = pair();
+        let (s_read, c_write) = pair();
+        let mut s_out = s_write;
+        let (_, base) = proj();
+        let outside = if cfg!(windows) { "file:///c:/other/x.rs" } else { "file:///other/x.rs" };
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(s_read);
+            let mut versions: HashMap<String, i64> = HashMap::new();
+            let rng = |l: u32, a: u32, b: u32| json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}});
+            while let Ok(m) = proto::read_message(&mut r, proto::DEFAULT_MAX_MESSAGE) {
+                seen.lock().unwrap().push(m.clone());
+                let method = m["method"].as_str().unwrap_or("").to_string();
+                let id = m.get("id").cloned().unwrap_or(Value::Null);
+                let p = &m["params"];
+                let a = format!("{base}/a.rs");
+                let reply = match method.as_str() {
+                    "initialize" => json!({"capabilities": {"textDocumentSync": 1, "positionEncoding": "utf-16", "hoverProvider": true, "signatureHelpProvider": {"triggerCharacters": ["("]}, "definitionProvider": true, "implementationProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"resolveProvider": true}, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "documentSymbolProvider": true}}),
+                    "textDocument/didOpen" | "textDocument/didChange" => {
+                        versions.insert(p["textDocument"]["uri"].as_str().unwrap_or("").to_string(), p["textDocument"]["version"].as_i64().unwrap_or(0));
+                        continue;
+                    }
+                    "textDocument/hover" => json!({"contents": {"kind": "markdown", "value": "**hover**"}, "range": rng(0, 0, 2)}),
+                    "textDocument/signatureHelp" => json!({"signatures": [{"label": "f(a: i32)", "parameters": [{"label": [2, 8]}]}]}),
+                    "textDocument/definition" => json!([{"targetUri": format!("{base}/b.rs"), "targetRange": rng(3, 0, 9), "targetSelectionRange": rng(3, 3, 4)}]),
+                    "textDocument/references" => json!([{"uri": a, "range": rng(0, 0, 1)}, {"uri": outside, "range": rng(1, 0, 1)}, {"uri": "file://server/share/x.rs", "range": rng(1, 0, 1)}]),
+                    "exit" => break,
+                    "textDocument/implementation" => continue,
+                    "textDocument/documentSymbol" => json!([{"name": "main", "kind": 12, "range": rng(0, 0, 9), "selectionRange": rng(0, 3, 7), "children": [{"name": "x", "kind": 13, "range": rng(0, 1, 2), "selectionRange": rng(0, 1, 2)}]}]),
+                    "textDocument/prepareRename" => json!({"range": rng(0, 3, 4), "placeholder": "a"}),
+                    "textDocument/rename" => {
+                        let v = versions.get(&a).copied();
+                        if p["newName"] == "evil" {
+                            json!({"documentChanges": [{"textDocument": {"uri": a, "version": v}, "edits": [{"range": rng(0, 3, 4), "newText": "evil"}]}, {"textDocument": {"uri": outside, "version": null}, "edits": [{"range": rng(0, 0, 1), "newText": "x"}]}, {"kind": "delete", "uri": format!("{base}/c.rs")}]})
+                        } else {
+                            json!({"documentChanges": [{"textDocument": {"uri": a, "version": v}, "edits": [{"range": rng(0, 3, 4), "newText": p["newName"].clone()}]}, {"textDocument": {"uri": format!("{base}/b.rs"), "version": null}, "edits": [{"range": rng(0, 0, 1), "newText": "z"}]}]})
+                        }
+                    }
+                    "textDocument/codeAction" => {
+                        let n = p["context"]["diagnostics"].as_array().map_or(0, Vec::len);
+                        json!([{"title": format!("fix {n}"), "kind": "quickfix", "isPreferred": true, "edit": {"changes": {a.clone(): [{"range": rng(0, 0, 0), "newText": "// "}]}}}, {"title": "run", "command": "x.run"}, {"title": "lazy", "kind": "quickfix", "data": {"k": 1}}])
+                    }
+                    "codeAction/resolve" => {
+                        let mut act = p.clone();
+                        act["edit"] = json!({"changes": {a.clone(): [{"range": rng(0, 1, 1), "newText": "!"}]}});
+                        act
+                    }
+                    "textDocument/formatting" | "textDocument/rangeFormatting" => json!([{"range": rng(0, 2, 2), "newText": " "}, {"range": rng(0, 0, 1), "newText": "F"}]),
+                    "shutdown" => Value::Null,
+                    _ => continue,
+                };
+                let _ = proto::write_message(&mut s_out, &proto::response(&id, reply));
+            }
+        });
+        let (root, _) = proj();
+        let mut c = Client::with_streams(Box::new(c_read), Box::new(c_write), &root, ClientLimits { request_timeout: Duration::from_millis(200), ..Default::default() }, None);
+        c.scope = Some(EditScope::local(&root));
+        c
+    }
+
+    fn feature_reply(c: &mut Client, ticket: u64) -> Result<Feature, String> {
+        let t0 = Instant::now();
+        loop {
+            c.poll();
+            let mut found = None;
+            for r in c.take_replies() {
+                match r {
+                    Reply::Feature { ticket: t, result, .. } if t == ticket => found = Some(Ok(result)),
+                    Reply::Failed { ticket: t, message } if t == ticket => found = Some(Err(message)),
+                    _ => {}
+                }
+            }
+            if let Some(f) = found {
+                return f;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(5), "Zeitüberschreitung {ticket}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// #397: alle neuen Anfragen gegen den Ersatz-Server – Ergebnisse, Abbrechen, Zeitgrenze, geprüfte Bearbeitungen.
+    #[test]
+    fn feature_requests_cancel_time_out_and_return_checked_edits() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut c = fake_features(seen.clone());
+        let (_, base) = proj();
+        let a = format!("{base}/a.rs");
+        let p0 = Pos { line: 0, character: 3 };
+        assert!(!c.hover(&a, p0, 1), "vor `initialize`: nichts");
+        c.open(&a, "rust", "fn a() {}\n");
+        wait(&mut c, |c| c.state == State::Ready);
+        assert!(!c.hover(&format!("{base}/zu.rs"), p0, 1), "nur offene Dokumente");
+        // Hover: der zweite bricht den ersten ab, nur seine Antwort kommt
+        assert!(c.hover(&a, p0, 1) && c.hover(&a, p0, 2));
+        assert!(matches!(feature_reply(&mut c, 2), Ok(Feature::Hover(Some(h))) if h.contents.len() == 1));
+        assert!(c.take_replies().is_empty());
+        assert!(seen.lock().unwrap().iter().any(|m| m["method"] == "$/cancelRequest"), "abgebrochen");
+        assert!(c.signature_help(&a, p0, Some('('), false, 3));
+        assert!(matches!(feature_reply(&mut c, 3), Ok(Feature::SignatureHelp(Some(s))) if s.signatures[0].parameters[0].range == Some(2..8)));
+        assert!(c.goto(FeatureKind::Definition, &a, p0, 4));
+        match feature_reply(&mut c, 4) {
+            Ok(Feature::Locations(l)) => assert!(l.len() == 1 && l[0].inside_root && l[0].selection.start.character == 3),
+            r => panic!("{r:?}"),
+        }
+        assert!(!c.goto(FeatureKind::Hover, &a, p0, 5), "nur Ziele");
+        assert!(c.references(&a, p0, true, 5));
+        match feature_reply(&mut c, 5) {
+            Ok(Feature::Locations(l)) => assert_eq!(l.iter().map(|x| (x.path.is_some(), x.inside_root)).collect::<Vec<_>>(), vec![(true, true), (true, false), (false, false)]),
+            r => panic!("{r:?}"),
+        }
+        // Zeitgrenze (der Server antwortet nie)
+        assert!(c.goto(FeatureKind::Implementation, &a, p0, 6));
+        assert_eq!(feature_reply(&mut c, 6), Err("timeout".to_string()));
+        assert!(c.document_symbols(&a, 7));
+        assert!(matches!(feature_reply(&mut c, 7), Ok(Feature::Symbols { items, cut: false }) if items[0].children.len() == 1));
+        assert!(c.prepare_rename(&a, p0, 8));
+        assert!(matches!(feature_reply(&mut c, 8), Ok(Feature::PrepareRename(features::PrepareRename::Range { .. }))));
+        // Umbenennen: offene Datei mit Version, geschlossene Datei – anwendbar, bis getippt wird
+        assert!(!c.rename(&a, p0, "", 9) && !c.rename(&a, p0, "a\nb", 9));
+        assert!(c.rename(&a, p0, "alpha", 9));
+        let plan = match feature_reply(&mut c, 9) {
+            Ok(Feature::Rename(Ok(p))) => p,
+            r => panic!("{r:?}"),
+        };
+        assert!(plan.applicable(), "{plan:?}");
+        assert_eq!(plan.files.iter().filter(|f| f.target == edit::Target::Closed).count(), 1);
+        assert_eq!(c.check_plan(&plan), Ok(()));
+        let fa = plan.files.iter().find(|f| matches!(f.target, edit::Target::Open { .. })).unwrap();
+        assert_eq!(edit::apply("fn a() {}\n", &fa.edits, c.caps.encoding).as_deref(), Ok("fn alpha() {}\n"));
+        c.change(&a, "fn a() { }\n");
+        assert!(matches!(c.check_plan(&plan), Err(Refusal::VersionMismatch { .. })), "inzwischen getippt");
+        // Böse Bearbeitung: außerhalb der Wurzel und eine Datei-Operation – aufgeführt, nicht anwendbar
+        assert!(c.rename(&a, p0, "evil", 10));
+        match feature_reply(&mut c, 10) {
+            Ok(Feature::Rename(Ok(p))) => {
+                assert!(!p.applicable());
+                assert_eq!(p.refused.iter().map(|r| r.reason.code()).collect::<Vec<_>>(), vec!["resource_operation", "outside_root"]);
+            }
+            r => panic!("{r:?}"),
+        }
+        // Code-Aktionen mit den Diagnosen im Kontext; Befehle nie anwendbar; Nachladen über resolve
+        let d = proto::Diagnostic::parse(&json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "message": "m", "code": 7})).unwrap();
+        let span = Span { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 1 } };
+        assert!(c.code_actions(&a, span, &[d], &[], false, 11));
+        let acts = match feature_reply(&mut c, 11) {
+            Ok(Feature::CodeActions(a)) => a,
+            r => panic!("{r:?}"),
+        };
+        assert_eq!(acts[0].title, "fix 1", "Diagnosen im Kontext");
+        assert!(acts[0].applicable() && !acts[1].applicable() && acts[2].resolvable);
+        assert!(!c.resolve_code_action(&a, &acts[0], 12), "nichts nachzuladen");
+        assert!(c.resolve_code_action(&a, &acts[2], 12));
+        assert!(matches!(feature_reply(&mut c, 12), Ok(Feature::CodeActionResolved(Some(x))) if x.applicable()));
+        let sent = seen.lock().unwrap().iter().find(|m| m["method"] == "codeAction/resolve").cloned().unwrap();
+        assert_eq!(sent["params"]["data"], json!({"k": 1}), "die Aktion, wie der Server sie schickte");
+        // Formatieren: sortiert und geprüft; nach einer Änderung während der Anfrage abgelehnt
+        assert!(c.format(&a, &FormatOptions::default(), 13));
+        match feature_reply(&mut c, 13) {
+            Ok(Feature::Formatting(Ok(e))) => assert_eq!(e[0].new_text, "F", "Reihenfolge zum Anwenden"),
+            r => panic!("{r:?}"),
+        }
+        assert!(c.format_range(&a, span, &FormatOptions::default(), 14));
+        c.change(&a, "fn a() {  }\n");
+        assert!(matches!(feature_reply(&mut c, 14), Ok(Feature::Formatting(Err(Refusal::VersionMismatch { .. })))));
+        let fmt = seen.lock().unwrap().iter().find(|m| m["method"] == "textDocument/formatting").cloned().unwrap();
+        assert_eq!(fmt["params"]["options"], json!({"tabSize": 4, "insertSpaces": true}));
+        // Abbrechen über das Ticket; offene Anfragen enden mit dem Server
+        assert!(c.hover(&a, p0, 15));
+        c.cancel_ticket(15);
+        assert!(c.document_symbols(&a, 16));
+        c.stop();
+        assert_eq!(c.take_replies().into_iter().filter(|r| matches!(r, Reply::Failed { ticket: 16, .. })).count(), 1, "Server beendet");
+        assert!(!c.hover(&a, p0, 17), "beendet: nichts mehr");
     }
 
     /// Ersatz-Server als eigener Prozess (`examples/fake_lsp.rs`, von `cargo test` gebaut); fehlt er, wird übersprungen.

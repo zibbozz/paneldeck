@@ -18,8 +18,8 @@ pub const HOSTS: [&str; 4] = ["api.github.com", "github.com", "objects.githubuse
 
 pub const MAX_JSON: u64 = 1 << 20;
 pub const MAX_SUMS: u64 = 64 << 10;
-/// Höchstgröße einer Release-Datei (das Release ist etwa 17 MB groß).
-pub const MAX_ASSET: u64 = 64 << 20;
+/// Höchstgröße einer Release-Datei, die das Selbst-Update lädt (Installer bzw. portables ZIP; seit 3.5.0 mit llama.cpp ca. 40 bzw. 80 MB).
+pub const MAX_ASSET: u64 = 256 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asset {
@@ -47,6 +47,28 @@ pub fn appimage_name(v: &Version) -> String {
 pub fn zip_name(v: &Version) -> String {
     format!("paneldeck-{v}-windows-x64.zip")
 }
+
+/// Großer Installer mit Sprachpaket (ab 3.5.0).
+pub fn setup_full_name(v: &Version) -> String {
+    format!("Paneldeck-Setup-{v}-full.exe")
+}
+
+/// Portables ZIP mit allem, auch dem Sprachpaket (ab 3.5.0).
+pub fn zip_full_name(v: &Version) -> String {
+    format!("paneldeck-{v}-windows-x64-full.zip")
+}
+
+/// Höchstgröße der großen Varianten (Full-Installer, Full-ZIP; mit Sprachpaket gut 1 GB).
+pub const MAX_FULL: u64 = 3 * 1024 * 1024 * 1024;
+
+/// Ist das eine der großen Varianten (eigene Größengrenze, wird nie ganz in den Speicher gelesen)?
+pub fn is_full_name(name: &str) -> bool {
+    name.ends_with("-full.zip") || name.ends_with("-full.exe")
+}
+
+/// Kennungen der Komponenten für den Schalter `/WITH=` der Installer (`installer/paneldeck.nsi`).
+pub const WITH_LLAMACPP: &str = "llamacpp";
+pub const WITH_LANGPACK: &str = "langpack";
 
 /// macOS-ZIP des Releases (#150): enthält `Paneldeck.app/` (Universal-Binary, ad-hoc signiert).
 pub fn macos_zip_name(v: &Version) -> String {
@@ -158,6 +180,34 @@ pub fn parse_sums(text: &str) -> Vec<([u8; 32], String)> {
         .collect()
 }
 
+/// Kennung der Kommentarzeile in `SHA256SUMS.txt` mit dem Inhalts-Hash des Sprachpakets (`# <Kennung> <hex>`). Eine
+/// `#`-Zeile überspringen `sha256sum -c` und `parse_sums` (ältere Paneldeck-Versionen); sie ist keine Datei.
+pub const PACK_HASH_KEY: &str = "paneldeck-langpack-content-sha256";
+
+/// Kennung der Kommentarzeile mit dem Inhalts-Hash der llama.cpp-Komponente (#404): über die Dateien unter `llamacpp/` im
+/// portablen ZIP ohne die CUDA-Ordner (`super::llama::content_hash`, `tools/llamacpp.py content-hash`).
+pub const LLAMA_HASH_KEY: &str = "paneldeck-llamacpp-content-sha256";
+
+/// Inhalts-Hash des Sprachpakets aus `SHA256SUMS.txt`; `None`, wenn die Zeile fehlt, kaputt oder widersprüchlich doppelt ist.
+pub fn parse_pack_hash(text: &str) -> Option<[u8; 32]> {
+    parse_content_hash(text, PACK_HASH_KEY)
+}
+
+/// Inhalts-Hash zur Kennung `key` (`# <key> <hex>`) aus `SHA256SUMS.txt`; `None`, wenn die Zeile fehlt, kaputt oder
+/// widersprüchlich doppelt ist. Die Kennung muss als ganzes Wort dastehen.
+pub fn parse_content_hash(text: &str, key: &str) -> Option<[u8; 32]> {
+    let mut found = text.trim_start_matches('\u{feff}').lines().filter_map(|l| {
+        let rest = l.trim_end_matches('\r').strip_prefix('#')?.trim();
+        let hex = rest.strip_prefix(key)?;
+        if !hex.starts_with([' ', '\t']) {
+            return None;
+        }
+        super::sha256::parse_hex(hex.trim())
+    });
+    let first = found.next()?;
+    found.all(|h| h == first).then_some(first)
+}
+
 /// Erwartete Prüfsumme einer Datei; `None`, wenn sie fehlt oder widersprüchlich doppelt vorkommt.
 pub fn expected_hash(sums: &[([u8; 32], String)], name: &str) -> Option<[u8; 32]> {
     let mut found = sums.iter().filter(|(_, n)| n == name).map(|(h, _)| *h);
@@ -203,6 +253,65 @@ pub struct Offer {
     pub version: Version,
     pub plan: Plan,
     pub major: bool,
+    /// ZIP mit Sprachpaket (#368), nur wenn neben der .exe ein Paket installiert ist (Windows); geladen wird es erst,
+    /// wenn sein SHA-256 von dem des installierten abweicht (`pack::needed`).
+    pub pack: Option<Asset>,
+    /// Große Variante für diese Installationsart (Full-Installer bzw. Full-ZIP), falls im Release (höchstens [`MAX_FULL`]).
+    pub full: Option<Asset>,
+    /// Fehlende Komponenten, die das Update nachinstallieren kann (Häkchen im Dialog, Standard aus).
+    pub extras: Extras,
+}
+
+/// Komponenten, die (noch) nicht installiert sind und mit dem Update dazukommen können (Windows).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// llama.cpp: steckt im normalen ZIP bzw. als optionale Komponente im normalen Installer.
+    pub llama: bool,
+    /// Sprachpaket: nur in der großen Variante (Full-Installer bzw. Full-ZIP).
+    pub pack: bool,
+}
+
+/// Was geladen und wie installiert wird, je nach Auswahl im Dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// Die eine Datei, die geladen wird.
+    pub asset: Asset,
+    /// Größengrenze für diese Datei.
+    pub max: u64,
+    /// Installer: Komponenten für `/WITH=` (leer = wie bisher nur die schon installierten).
+    pub setup_with: Vec<&'static str>,
+    /// Portabel: llama.cpp bzw. das Sprachpaket aus dem geladenen ZIP neu installieren.
+    pub llama_from_zip: bool,
+    pub pack_from_zip: bool,
+}
+
+/// Welche Datei für die Auswahl gezogen wird: Sprachpaket angehakt → die große Variante (Full-Installer bzw. Full-ZIP), sonst
+/// immer die kleine (llama.cpp ist dort enthalten). Nur angebotene Komponenten (`offer.extras`) zählen; andere
+/// Installationsarten kennen keine Komponenten. `None` = kein Installations-Plan bzw. die große Variante fehlt im Release.
+pub fn choose(offer: &Offer, flavor: Option<Flavor>, llama: bool, pack: bool) -> Option<Choice> {
+    let Plan::Install { asset, .. } = &offer.plan else { return None };
+    let windows = matches!(flavor, Some(Flavor::Installed | Flavor::Portable));
+    let (llama, pack) = (windows && llama && offer.extras.llama, windows && pack && offer.extras.pack);
+    let (asset, max) = if pack { (offer.full.clone()?, MAX_FULL) } else { (asset.clone(), MAX_ASSET) };
+    let installed = flavor == Some(Flavor::Installed);
+    let mut setup_with = Vec::new();
+    if installed && llama {
+        setup_with.push(WITH_LLAMACPP);
+    }
+    if installed && pack {
+        setup_with.push(WITH_LANGPACK);
+    }
+    Some(Choice { asset, max, setup_with, llama_from_zip: !installed && llama, pack_from_zip: !installed && pack })
+}
+
+/// Große Variante des Releases für diese Installationsart (genauer Name, Adresse dieses Repositorys, höchstens [`MAX_FULL`]).
+pub fn full_asset(rel: &Release, flavor: Option<Flavor>) -> Option<Asset> {
+    let name = match flavor? {
+        Flavor::Installed => setup_full_name(&rel.version),
+        Flavor::Portable => zip_full_name(&rel.version),
+        _ => return None,
+    };
+    rel.asset(&name).filter(|a| a.size <= MAX_FULL).cloned()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -234,7 +343,7 @@ pub fn evaluate(current: &Version, rel: &Release, flavor: Option<Flavor>, skip_v
             }
         }
     };
-    let offer = Offer { version: rel.version.clone(), plan, major: current.is_major_jump(&rel.version) };
+    let offer = Offer { version: rel.version.clone(), plan, major: current.is_major_jump(&rel.version), pack: None, full: None, extras: Extras::default() };
     Outcome::Newer { skipped: !skip_version.is_empty() && skip_version == rel.version.to_string(), offer }
 }
 
@@ -388,5 +497,66 @@ pub(super) mod tests {
         assert!(!skipped, "eine neuere Version als die übersprungene wird wieder angeboten");
         // Eigene Pre-Release-Version: die reguläre gleiche Nummer ist neuer
         assert!(matches!(evaluate(&Version::parse("2.2.0-dev").unwrap(), &r("v2.2.0", true), Some(Flavor::Installed), ""), Outcome::Newer { .. }));
+    }
+
+    /// Auswahl „fehlende Komponenten nachinstallieren“: welche Datei gezogen wird und welche Schalter das Setup bekommt.
+    #[test]
+    fn component_choice_picks_the_file() {
+        let cur = Version::new(2, 1, 0);
+        let v = "2.2.0";
+        let full = |tag: &str| {
+            fixture(tag, true).replacen(
+                r#""assets":["#,
+                &format!(r#""assets":[{{"name":"Paneldeck-Setup-{v}-full.exe","size":1400000000,"browser_download_url":"https://github.com/zibbozz/paneldeck/releases/download/{tag}/Paneldeck-Setup-{v}-full.exe"}},{{"name":"paneldeck-{v}-windows-x64-full.zip","size":1300000000,"browser_download_url":"https://github.com/zibbozz/paneldeck/releases/download/{tag}/paneldeck-{v}-windows-x64-full.zip"}},"#),
+                1,
+            )
+        };
+        let rel = parse_latest(full("v2.2.0").as_bytes()).unwrap();
+        let offer_for = |flavor: Flavor, extras: Extras| {
+            let Outcome::Newer { mut offer, .. } = evaluate(&cur, &rel, Some(flavor), "") else { panic!() };
+            offer.full = full_asset(&rel, Some(flavor));
+            offer.extras = extras;
+            offer
+        };
+        let both = Extras { llama: true, pack: true };
+        // Installer
+        let o = offer_for(Flavor::Installed, both);
+        assert_eq!(o.full.as_ref().map(|a| a.name.as_str()), Some("Paneldeck-Setup-2.2.0-full.exe"));
+        let c = choose(&o, Some(Flavor::Installed), false, false).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.setup_with.len(), c.max), ("Paneldeck-Setup-2.2.0.exe", 0, MAX_ASSET), "nichts angehakt: wie bisher");
+        let c = choose(&o, Some(Flavor::Installed), true, false).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.setup_with.clone()), ("Paneldeck-Setup-2.2.0.exe", vec![WITH_LLAMACPP]), "nur llama.cpp: kleiner Installer mit /WITH=llamacpp");
+        let c = choose(&o, Some(Flavor::Installed), false, true).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.setup_with.clone(), c.max), ("Paneldeck-Setup-2.2.0-full.exe", vec![WITH_LANGPACK], MAX_FULL), "nur Sprachpaket: Full-Installer, llama.cpp nicht mit");
+        let c = choose(&o, Some(Flavor::Installed), true, true).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.setup_with.clone()), ("Paneldeck-Setup-2.2.0-full.exe", vec![WITH_LLAMACPP, WITH_LANGPACK]));
+        assert!(!c.llama_from_zip && !c.pack_from_zip);
+        // Portabel
+        let o = offer_for(Flavor::Portable, both);
+        let c = choose(&o, Some(Flavor::Portable), false, false).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.llama_from_zip, c.pack_from_zip), ("paneldeck-2.2.0-windows-x64.zip", false, false));
+        let c = choose(&o, Some(Flavor::Portable), true, false).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.llama_from_zip, c.pack_from_zip), ("paneldeck-2.2.0-windows-x64.zip", true, false), "llama.cpp steckt im kleinen ZIP");
+        let c = choose(&o, Some(Flavor::Portable), false, true).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.llama_from_zip, c.pack_from_zip, c.max), ("paneldeck-2.2.0-windows-x64-full.zip", false, true, MAX_FULL));
+        assert!(c.setup_with.is_empty(), "portabel: keine Setup-Schalter");
+        // Schon installierte Komponenten werden nicht angeboten: Häkchen zählen dann nicht
+        let o = offer_for(Flavor::Installed, Extras { llama: false, pack: false });
+        let c = choose(&o, Some(Flavor::Installed), true, true).unwrap();
+        assert_eq!((c.asset.name.as_str(), c.setup_with.len()), ("Paneldeck-Setup-2.2.0.exe", 0));
+        // Große Variante fehlt bzw. zu groß: kein Plan mit Sprachpaket
+        let mut o = offer_for(Flavor::Portable, both);
+        o.full = None;
+        assert!(choose(&o, Some(Flavor::Portable), false, true).is_none());
+        assert!(choose(&o, Some(Flavor::Portable), true, false).is_some());
+        let mut big = rel.clone();
+        big.assets.iter_mut().for_each(|a| a.size = MAX_FULL + 1);
+        assert!(full_asset(&big, Some(Flavor::Portable)).is_none());
+        // Andere Installationsarten: keine Komponenten, keine große Variante
+        assert!(full_asset(&rel, Some(Flavor::AppImage)).is_none() && full_asset(&rel, None).is_none());
+        let mut o = offer_for(Flavor::Portable, both);
+        o.plan = Plan::AnnounceOnly(NoInstall::NoAsset);
+        assert!(choose(&o, Some(Flavor::Portable), true, true).is_none());
+        assert!(is_full_name("paneldeck-2.2.0-windows-x64-full.zip") && is_full_name("Paneldeck-Setup-2.2.0-full.exe") && !is_full_name("paneldeck-2.2.0-windows-x64.zip"));
     }
 }

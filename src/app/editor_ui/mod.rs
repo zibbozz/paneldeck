@@ -17,6 +17,8 @@
 //! zeigt dieselben Dateien und Teilungen. Ein Dokument gibt es genau einmal (`docs`), auch wenn es in mehreren Teilungen
 //! offen ist; jeder Reiter hat seine eigene Ansicht (Cursor, Bildlauf).
 
+mod ai_inline;
+mod ai_page;
 mod diff_menu;
 mod diff_tab;
 mod doc;
@@ -31,6 +33,17 @@ mod marks;
 mod panes;
 mod persist;
 pub(crate) mod smart;
+pub(crate) mod smart_agent;
+#[cfg(test)]
+mod smart_agent_tests;
+mod smart_edit;
+#[cfg(test)]
+mod smart_edit_tests;
+mod smart_edit_ui;
+mod smart_info;
+mod smart_md;
+mod smart_outline;
+mod smart_nav;
 mod smart_ui;
 mod text;
 mod tree;
@@ -78,6 +91,29 @@ pub(crate) struct EditorPrefs {
     pub multi: MultiPrefs,
     /// Smart-Modus (#367): Vervollständigung öffnet sich von selbst.
     pub smart_auto: bool,
+    /// Hover nach dieser Ruhe der Maus (#397; `None` = aus).
+    pub smart_hover: Option<std::time::Duration>,
+    /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
+    pub smart_signature: bool,
+    /// Quick-Fixes (#397): Glühbirne am Rand nach dieser Ruhe des Cursors (`None` = aus; Strg+. geht immer).
+    pub smart_bulb: Option<std::time::Duration>,
+    /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
+    pub smart_format: SmartFormatPrefs,
+}
+
+/// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SmartFormatPrefs {
+    /// Beim Speichern höchstens so lange auf den Server warten (danach unformatiert speichern, Hinweis).
+    pub save_wait: std::time::Duration,
+    /// Formatierer je Sprache (fehlt = automatisch).
+    pub formatter: BTreeMap<String, crate::lsp::formatting::Formatter>,
+}
+
+impl Default for SmartFormatPrefs {
+    fn default() -> Self {
+        SmartFormatPrefs { save_wait: std::time::Duration::from_millis(1000), formatter: BTreeMap::new() }
+    }
 }
 
 /// Schalter der mehreren Cursor (#394, *Einstellungen → Editor*): Kürzel und Befehle, Alt+Klick, mittlere Maustaste.
@@ -89,7 +125,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 19] = [
+pub(crate) const MENU_KEYS: [&str; 22] = [
     "split_r",
     "split_d",
     "palette",
@@ -109,6 +145,9 @@ pub(crate) const MENU_KEYS: [&str; 19] = [
     "ed_problems",
     "ed_next_problem",
     "ed_prev_problem",
+    "ed_rename",
+    "ed_quick_fix",
+    "ed_outline",
 ];
 
 impl Default for EditorPrefs {
@@ -128,6 +167,10 @@ impl Default for EditorPrefs {
             diff_ignore_ws: false,
             multi: MultiPrefs::default(),
             smart_auto: true,
+            smart_hover: Some(std::time::Duration::from_millis(300)),
+            smart_signature: true,
+            smart_bulb: Some(std::time::Duration::from_millis(250)),
+            smart_format: SmartFormatPrefs::default(),
         }
     }
 }
@@ -244,6 +287,8 @@ pub(crate) struct EditorUi {
     pub(super) mark_popup: Option<marks::MarkPopup>,
     /// Smart-Modus (#367): Language Server, Vertrauen, Diagnosen, Vervollständigen.
     pub(crate) smart: smart::SmartUi,
+    /// KI-Inline-Vervollständigung (#397): Vorschlag, laufende Anfrage, Statusleiste.
+    pub(crate) ai: ai_inline::AiUi,
     /// Fenster „Vergleichen mit Revision …“.
     pub(super) rev_picker: Option<diff_menu::RevPicker>,
     /// Wächst nach dem Speichern und wenn das Fenster den Fokus bekommt: Vergleiche und Marken lesen die Stände in
@@ -258,6 +303,9 @@ pub(crate) struct EditorUi {
     /// *Speichern unter* auf eine Datei, die in einem anderen Reiter offen ist, schreibt im Hintergrund (WSL, #392):
     /// gespeichertes Dokument → anderes Dokument, das nach dem Schreiben neu lädt (bzw. die Leiste zeigt).
     pub(super) reload_after_save: HashMap<u64, u64>,
+    /// Formatieren beim Speichern über den Sprachserver, dessen Antwort noch aussteht (Review 3.5.0: ohne Warten im
+    /// UI-Thread; je Dokument).
+    pub(super) save_formats: HashMap<u64, smart_edit::SaveFormat>,
 }
 
 impl EditorUi {
@@ -827,6 +875,13 @@ impl super::App {
     /// Ordnerbaum einblenden.
     pub(crate) fn editor_show_tree(&mut self) {
         self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Files;
+    }
+
+    /// Linken Bereich mit dem Reiter „Gliederung“ einblenden (#397).
+    pub(crate) fn editor_show_outline(&mut self) {
+        self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Outline;
     }
 
     /// Suchleiste öffnen (mit Ersetzen) bzw. schließen.
@@ -886,6 +941,40 @@ impl super::App {
         self.editor_prefs_from_settings()
     }
 
+    /// Speichern, deren Formatieren über den Sprachserver fertig ist (Antwort, Frist abgelaufen oder Server weg;
+    /// Review 3.5.0, [`EditorUi::save_format_start`]): jetzt schreiben – mit dem Ergebnis, sonst unformatiert. Danach
+    /// wie nach einem gewöhnlichen Speichern Hinweis (Strg+S) und Hot-Exit-Kopie löschen; Fehler wie dort melden.
+    fn editor_save_formats_tick(&mut self, ctx: &eframe::egui::Context) {
+        if self.ed.save_formats.is_empty() {
+            return;
+        }
+        let lang = self.settings.language;
+        let dir = self.dir.clone();
+        for (id, path, origin) in self.ed.save_formats_ready() {
+            let hint_before = self.ed.hint.as_ref().map(|h| h.1);
+            let r = self.editor_save_with(id, path, origin);
+            // Was das Speichern nicht abgeholt hat (z. B. Regel inzwischen ohne *Formatieren*), fällt weg – nie zweimal.
+            self.ed.save_formats.remove(&id);
+            match r {
+                Ok(()) => {
+                    if let Some(d) = self.ed.docs.get_mut(&id)
+                        && !d.disk_busy()
+                    {
+                        d.drop_hot(&dir);
+                        if origin == crate::save_actions::SaveOrigin::User && self.ed.hint.as_ref().map(|h| h.1) == hint_before {
+                            let t = d.title(lang);
+                            self.ed.set_hint(format!("{t}: {}", lang.t("gespeichert", "saved")));
+                        }
+                    }
+                }
+                Err(e) => self.notify_text(e),
+            }
+        }
+        if !self.ed.save_formats.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+    }
+
     /// Jedes Bild im Hauptdurchgang, auch außerhalb des Editor-Reiters: fertige Formatier-Läufe übernehmen (#381),
     /// automatisches Speichern (Auslöser „automatisch“ für die Aktionen beim Speichern, #383).
     pub(crate) fn editor_tick(&mut self, ctx: &eframe::egui::Context) {
@@ -899,6 +988,17 @@ impl super::App {
         } else if self.ed.smart.servers.running() > 0 {
             // Antworten der Server kommen in Hilfsfäden an: ruhig nachsehen, solange einer läuft.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // Klicktest 3.5.0: Vervollständigung schließen bei Fokusverlust, Reiterwechsel, Klick, Änderung ohne Tippen.
+        let focused = ctx.memory(|m| m.focused()).and_then(|f| self.ed.panes.groups.keys().copied().find(|g| view::text_id(*g) == f));
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        self.ed.smart_completion_guard(focused, pointer);
+        // Review 3.5.0: Formatieren beim Speichern ohne Warten – mit der Antwort (bzw. nach der Frist) jetzt speichern.
+        self.editor_save_formats_tick(ctx);
+        // KI-Vervollständigung (#397): fällige Anfrage starten, Antwort abholen.
+        let c = ctx.clone();
+        if let Some(d) = self.ed.ai_tick(&self.settings.editor.ai, &self.settings.llm_servers, self.settings.language, std::sync::Arc::new(move || c.request_repaint())) {
+            ctx.request_repaint_after(d);
         }
         let Some(delay) = prefs.autosave else { return };
         let mut next: Option<std::time::Duration> = None;
@@ -926,9 +1026,11 @@ impl super::App {
         let dir = self.dir.clone();
         for id in due {
             let ok = self.editor_save_with(id, None, crate::save_actions::SaveOrigin::Autosave).is_ok();
+            // Review 3.5.0: Formatiert der Sprachserver noch, folgt das Schreiben in `editor_save_formats_tick`.
+            let waiting = self.ed.save_format_waiting(id);
             if let Some(d) = self.ed.docs.get_mut(&id) {
                 // WSL (#392): Speichern läuft noch im Hintergrund – die Hot-Exit-Kopie bleibt, bis es geschrieben ist.
-                if ok && !d.disk_busy() {
+                if ok && !d.disk_busy() && !waiting {
                     d.drop_hot(&dir);
                 }
                 d.edited_at = None;

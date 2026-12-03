@@ -260,7 +260,7 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
   | Feld | Standard | Bedeutung |
   |---|---|---|
   | `menu_bar` | `false` (seit 3.4.0; `true` in 3.2.0–3.3.x) | Menüleiste über jeder Teilung des Editors; seit 3.4.0 schaltet nur ein ausdrückliches `true` sie ein (ein gespeicherter Wert bleibt) |
-  | `agent_format` | `false` | Schalter *Agenten dürfen formatieren* (MCP `format_file` außer `validate`); nur ein ausdrückliches `true` schaltet ihn ein |
+  | `agent_format` | `false` | Schalter *Agenten dürfen formatieren* (MCP `format_file` außer `validate`, seit 3.5.0 auch `fix_all`); nur ein ausdrückliches `true` schaltet ihn ein |
 
 - `settings.json` → `keys` → `ed_format`, `ed_minify`, `ed_validate`, `ed_sort_keys`: eigene Kürzel der Format-Befehle (Standard `Alt+Shift+F`, `Alt+Shift+M`, `Alt+Shift+V`, keins); zweite Belegungen `ed_format_alt` (`Ctrl+Shift+I`), `ed_minify_alt`, `ed_validate_alt` (keine).
 Siehe [Umgebungsvariablen](terminals.md#umgebungsvariablen).
@@ -295,6 +295,16 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - `settings.json` → `editor.smart` ([Smart-Modus](editor.md#smart-modus)): `max_servers` (6, 1–32), `completion_timeout_ms` (5000), `max_diagnostics` (1000), `max_message_mb` (64), `max_file_mb` (5), `auto_complete` (`true`), `trace` (`false`), `idle_minutes` (10), `typing_pause_ms` (500), `crash_max` (3), `crash_window_minutes` (5), `own_paths` (Sprach-Id → absoluter Pfad), `own_args` (Sprach-Id → Argumente), `init_options` (Sprach-Id → JSON für `initializationOptions`), `disabled` (Sprach-Id → Kennungen abgewählter eingebauter Server); `default_mode`/`language_modes` nehmen auch `smart`. Vertrauenswürdige Ordner stehen in `trust.json` (internes Format, keine öffentliche API).
 - Kürzel-Kennungen `ed_complete` (Strg+Leertaste), `ed_problems` (Strg+Umschalt+M), `ed_next_problem` (F8), `ed_prev_problem` (Umschalt+F8).
 - Kürzel-Kennungen `ed_next_occurrence` (Strg+D), `ed_all_occurrences` (Strg+Umschalt+D), `ed_soft_undo` (Strg+U), `ed_toggle_comment` (Strg+/), `ed_toggle_comment_alt` (keins) in den Kürzel-Einstellungen, nur im Editor-Reiter.
+
+## Neue Felder in 3.4.1
+Optional; ältere Versionen ignorieren es (und lassen es beim Speichern weg), ein fehlendes Feld heißt „kein Startbefehl“.
+- `state.json` → je Sitzung `startup` (Text, Standard leer, nur geschrieben, wenn gesetzt): der eigene [Startbefehl](terminals.md#startbefehl-je-sitzung) der Sitzung – ein Befehl je Zeile (`\n`); jede Zeile wird bei jedem Start der Sitzung nach dem Startbefehl des Profils in die Shell getippt und mit Enter abgeschickt. Nur für Terminals ohne Claude. Zeilenenden werden vereinheitlicht, Steuerzeichen (außer Tab), Leerzeichen am Zeilenende und leere Zeilen entfernt, höchstens 4000 Zeichen; ein Wert, der kein Text ist, lädt als leer. Agenten können ihn nicht setzen (kein MCP-Werkzeug hat einen Parameter dafür), und `list_sessions`/`whoami` geben ihn nicht aus.
+
+## Neue Felder in 3.5.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards.
+- `settings.json` → `editor.ai` ([KI-Inline-Vervollständigung](editor.md#ki-inline-vervollständigung)): `enabled` (`false`; nur `true` schaltet ein), `server` (Kennung aus `llm_servers`, auch ein von Paneldeck gestarteter llama.cpp-Server), `model`, `api` (`auto`, `ollama`, `openai` oder `infill`), `delay_ms` (300, 100–2000), `before_tokens` (1500), `after_tokens` (500), `max_lines` (8), `max_tokens` (128), `stop_at_empty_line` (`true`), `exclude` (Muster wie .gitignore, Standard `[".env", ".env.*", "*.pem", "*.key", "id_*", "*.p12", "*.pfx", "*.kdbx", "*.asc", "*.gpg", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials*", "secrets.*"]`; eine leere Liste schließt nichts aus, der Datenordner bleibt immer ausgeschlossen), `exclude_gitignored` (`true`), `hint_hosts` (Server – Schema, Host und Port –, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist).
+- Kürzel-Kennung `ed_ai_complete` (standardmäßig keins): KI-Vorschlag anfragen, nur im Editor-Reiter.
+- `settings.json` → `time` → `clock_abbreviations` (Standard `true`): *Optionen → Zeitzonen-Kürzel in Weltuhren* im [Reiter „Zeit“](time.md#weltuhren); nur ein ausdrückliches `false` schaltet die Anzeige ab.
 
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.

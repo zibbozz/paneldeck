@@ -1,0 +1,4 @@
+{"source": {"name": "shellcheck"}, "diagnostics": [
+ {"message": "Double quote to prevent globbing", "location": {"path": "run.sh", "range": {"start": {"line": 4, "column": 2}, "end": {"line": 4, "column": 6}}}, "severity": "WARNING", "code": {"value": "SC2086"}},
+ {"message": "Use $(...)", "location": {"path": "run.sh", "range": {"start": {"line": 9}}}, "severity": "ERROR"}
+]}

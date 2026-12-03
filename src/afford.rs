@@ -99,6 +99,59 @@ impl Clickable for Response {
     }
 }
 
+/// Tooltip für einen möglicherweise gekürzten Text (#423): `clipped` = der Text ist in der Oberfläche abgeschnitten
+/// oder mit „…“ gekürzt. Dann steht der volle Text `full` oben; ein vorhandener Tooltip `existing` (leer = keiner)
+/// bleibt darunter erhalten. Ohne Kürzung bleibt es beim vorhandenen Tooltip (oder keinem).
+pub fn full_tip_text(clipped: bool, full: &str, existing: &str) -> Option<String> {
+    let (full, existing) = (full.trim(), existing.trim());
+    match (clipped && !full.is_empty(), existing.is_empty()) {
+        (false, true) => None,
+        (false, false) => Some(existing.to_string()),
+        (true, true) => Some(full.to_string()),
+        // Steht der volle Text schon im vorhandenen Tooltip (am Anfang oder als Ganzes), nicht doppelt.
+        (true, false) if existing == full || existing.starts_with(&format!("{full}\n")) => Some(existing.to_string()),
+        (true, false) => Some(format!("{full}\n{existing}")),
+    }
+}
+
+/// Breite eines Textes in einer Schrift (für „passt er in den Platz?“ bei selbst gezeichnetem Text).
+pub fn text_width(ui: &Ui, text: &str, font: egui::FontId) -> f32 {
+    ui.painter().layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER).size().x
+}
+
+/// Ist ein Text mit Breite `text_w` in `avail` abgeschnitten? (Eine halbe Bildpunkt-Toleranz gegen Rundung.)
+pub fn is_clipped(text_w: f32, avail: f32) -> bool {
+    text_w > avail + 0.5
+}
+
+/// Ist der Text eines egui-Knopfes (`Button::truncate`, einzeilig) in `resp` abgeschnitten? `framed`: Knopf mit Rahmen
+/// (dann zieht egui den Innenabstand ab).
+pub fn button_clipped(ui: &Ui, resp: &Response, text: impl Into<WidgetText>, framed: bool) -> bool {
+    let g = text.into().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+    let pad = if framed { ui.spacing().button_padding.x * 2.0 } else { 0.0 };
+    is_clipped(g.size().x, resp.rect.width() - pad)
+}
+
+/// Wird ein einzeiliger Text mit Kürzungs-Umbruch (`TextWrapping::truncate_at_width`, `overflow_character`) gekürzt?
+pub fn job_elided(ui: &Ui, job: &egui::text::LayoutJob) -> bool {
+    ui.fonts_mut(|f| f.layout_job(job.clone())).elided
+}
+
+/// Hängt an eine Antwort den Tooltip mit dem vollen Text, wenn der Text gekürzt ist ([`full_tip_text`]).
+pub trait FullTip: Sized {
+    /// `clipped`: Text gekürzt; `full`: voller Text; `existing`: bisheriger Tooltip (leer = keiner).
+    fn full_tip(self, clipped: bool, full: &str, existing: &str) -> Self;
+}
+
+impl FullTip for Response {
+    fn full_tip(self, clipped: bool, full: &str, existing: &str) -> Self {
+        match full_tip_text(clipped, full, existing) {
+            Some(t) => self.on_hover_text(t),
+            None => self,
+        }
+    }
+}
+
 /// Gemeinsamer Hover-Stil eigener Flächen: weich eingeblendete Hover-Farbe des Themas. Gibt den Hover-Anteil (0..1) zurück.
 pub fn hover_fill(ui: &Ui, rect: Rect, resp: &Response, radius: f32) -> f32 {
     let h = style::anim(ui.ctx(), resp.id.with("afford_h"), resp.enabled() && resp.hovered(), style::D_FAST);
@@ -359,5 +412,84 @@ pub mod tests {
         assert!(!text_colors.is_empty());
         assert!(text_colors.iter().all(|c| *c == strong || *c != accent), "Text: {text_colors:?}, stark {strong:?}");
         assert!(text_colors.contains(&strong), "Text: {text_colors:?}, stark {strong:?}");
+    }
+}
+
+/// Volltext-Tooltip bei gekürztem Text (#423).
+#[cfg(test)]
+mod full_tip_tests {
+    use super::tests::{frame_with, tooltip_at};
+    use super::*;
+
+    #[test]
+    fn tip_text_decides_between_full_text_existing_tip_and_nothing() {
+        assert_eq!(full_tip_text(false, "Langer Name", ""), None, "nicht gekürzt, kein Tooltip: keiner");
+        assert_eq!(full_tip_text(false, "Langer Name", "Pfad"), Some("Pfad".into()), "nicht gekürzt: vorhandener bleibt");
+        assert_eq!(full_tip_text(true, "Langer Name", ""), Some("Langer Name".into()), "gekürzt: voller Text");
+        assert_eq!(full_tip_text(true, "Langer Name", "Pfad\nMittelklick"), Some("Langer Name\nPfad\nMittelklick".into()), "gekürzt: voller Text oben, vorhandener darunter");
+        assert_eq!(full_tip_text(true, "Name", "Name"), Some("Name".into()), "nicht doppelt");
+        assert_eq!(full_tip_text(true, "Name", "Name\nPfad"), Some("Name\nPfad".into()), "steht schon oben: nicht doppelt");
+        assert_eq!(full_tip_text(true, "  ", ""), None, "leerer Text: kein Tooltip");
+        assert!(is_clipped(120.0, 100.0) && !is_clipped(100.0, 100.0) && !is_clipped(100.3, 100.0));
+    }
+
+    /// Eine selbst gezeichnete Zeile wie in der Seitenleiste: Name in einem Clip-Rechteck, Tooltip nur bei Kürzung.
+    fn row(name: &'static str, existing: &'static str) -> impl FnMut(&mut Ui) {
+        move |ui: &mut Ui| {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(150.0, 30.0), Sense::click());
+            let g = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(13.5), Color32::WHITE);
+            let clip = Rect::from_min_max(rect.min + Vec2::new(10.0, 0.0), rect.max - Vec2::new(10.0, 0.0));
+            let cut = is_clipped(g.size().x, clip.width());
+            ui.painter().with_clip_rect(clip).galley(clip.left_center() - Vec2::new(0.0, g.size().y / 2.0), g, Color32::WHITE);
+            resp.full_tip(cut, name, existing);
+        }
+    }
+
+    #[test]
+    fn a_clipped_row_gets_a_tooltip_with_the_full_text_and_a_short_one_does_not() {
+        let long = "ein-sehr-langer-sitzungsname-der-nicht-in-die-seitenleiste-passt";
+        let at = Pos2::new(60.0, 20.0);
+        assert!(tooltip_at(at, &mut row(long, "")), "gekürzt: Tooltip");
+        assert!(!tooltip_at(at, &mut row("kurz", "")), "nicht gekürzt: kein Tooltip");
+        assert!(tooltip_at(at, &mut row("kurz", "Status: läuft")), "vorhandener Tooltip bleibt");
+        assert!(tooltip_at(at, &mut row(long, "Status: läuft")), "gekürzt mit vorhandenem Tooltip");
+    }
+
+    /// Der Tooltip zeigt wirklich den vollen Text (nicht den gekürzten).
+    #[test]
+    fn the_tooltip_shows_the_full_text() {
+        let long = "ein-sehr-langer-sitzungsname-der-nicht-in-die-seitenleiste-passt";
+        let ctx = Context::default();
+        install(&ctx);
+        let mut t = 0.0;
+        let mut f = row(long, "Status: läuft");
+        frame_with(&ctx, &mut t, vec![egui::Event::PointerMoved(Pos2::new(60.0, 20.0))], &mut f);
+        let mut texts = Vec::new();
+        for _ in 0..30 {
+            let out = frame_with(&ctx, &mut t, vec![], &mut f);
+            for c in &out.shapes {
+                if let egui::Shape::Text(ts) = &c.shape {
+                    texts.push(ts.galley.job.text.clone());
+                }
+            }
+        }
+        assert!(texts.iter().any(|x| x == &format!("{long}\nStatus: läuft")), "Tooltip-Text: {texts:?}");
+    }
+
+    #[test]
+    fn truncated_buttons_and_jobs_are_detected() {
+        let ctx = Context::default();
+        let mut t = 0.0;
+        let long = "eine ziemlich lange Beschriftung für einen schmalen Knopf";
+        let mut seen = Vec::new();
+        for (text, w) in [(long, 80.0_f32), ("kurz", 200.0)] {
+            frame_with(&ctx, &mut t, vec![], &mut |ui: &mut Ui| {
+                let r = ui.allocate_ui(Vec2::new(w, 24.0), |ui| ui.add(egui::Button::selectable(false, text).truncate())).inner;
+                let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(13.0), Color32::WHITE);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(w - 10.0);
+                seen.push((button_clipped(ui, &r, text, true), job_elided(ui, &job)));
+            });
+        }
+        assert_eq!(seen, vec![(true, true), (false, false)]);
     }
 }

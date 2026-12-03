@@ -100,6 +100,9 @@ enum Pend {
     Format { job: crate::editor_svc::format_job::Job, doc: u64, op: crate::editor::format::Op },
     /// Arbeit im Hilfsthread (z. B. `editor_diff`, #385): das Ergebnis kommt über den Kanal.
     Job { rx: std::sync::mpsc::Receiver<R> },
+    /// Lauf über den Sprachserver (#397: `format_file` mit Server, `fix_all`; `app::editor_ui::smart_agent`) für dieses
+    /// Dokument.
+    Smart { job: u64, doc: u64 },
 }
 
 pub(super) struct PendingMcp {
@@ -886,6 +889,14 @@ impl App {
                 self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, r);
                 continue;
             }
+            if let Pend::Smart { job, doc } = &p.kind {
+                let (job, doc) = (*job, *doc);
+                match self.mcp_smart_done(ctx, &p, job, doc) {
+                    None => self.mcp.pending.push(p),
+                    Some(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, r),
+                }
+                continue;
+            }
             if let Pend::Job { rx } = &p.kind {
                 match rx.try_recv() {
                     Ok(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, r),
@@ -1249,7 +1260,12 @@ impl App {
             // Editor-Reiter (#54): Schalter und Pfadregeln in `editor_svc::tools`.
             // `format_file` (#381): im Hilfsthread, die Antwort kommt in einem späteren Bild.
             "format_file" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_format_start(ctx, args, &hidden)) {
-                Ok((job, doc, op)) => {
+                // #397: über den Sprachserver – die Antwort kommt mit `smart_tick`, angewendet wird in `poll_mcp`.
+                Ok(super::editor_services::FormatStart::Server(job, doc)) => {
+                    self.mcp_smart_pending(ctx, reply, tool, args, caller, how, job, doc);
+                    Out::Later
+                }
+                Ok(super::editor_services::FormatStart::Builtin(job, doc, op)) => {
                     self.mcp.pending.push(PendingMcp {
                         reply: reply.clone(),
                         tool: tool.to_string(),
@@ -1261,6 +1277,14 @@ impl App {
                         kind: Pend::Format { job, doc, op },
                     });
                     ctx.request_repaint_after(Duration::from_millis(50));
+                    Out::Later
+                }
+                Err(e) => Out::Now(Err(e)),
+            },
+            // #397: Korrekturen des Sprachservers (Schalter „Agenten dürfen formatieren“), Anfragen über `smart_agent`.
+            "fix_all" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_fix_all_start(args, hidden)) {
+                Ok((job, doc)) => {
+                    self.mcp_smart_pending(ctx, reply, tool, args, caller, how, job, doc);
                     Out::Later
                 }
                 Err(e) => Out::Now(Err(e)),
@@ -1280,6 +1304,47 @@ impl App {
             "close_session" => Out::Now(self.mcp_close(args, caller)),
             t if agent::TOOLS.contains(&t) => Out::Now(self.mcp_planning(t, args, caller, how)),
             _ => Out::Now(Err(er("not_found", tr("Unbekanntes Werkzeug", "Unknown tool")))),
+        }
+    }
+
+    /// Lauf über den Sprachserver (#397) warten lassen: Frist `smart_agent::AGENT_TIMEOUT` (die Brücke wartet 30 s).
+    #[allow(clippy::too_many_arguments)]
+    fn mcp_smart_pending(&mut self, ctx: &egui::Context, reply: &SyncSender<R>, tool: &str, args: &Value, caller: Option<u64>, how: &'static str, job: u64, doc: u64) {
+        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + super::editor_ui::smart_agent::AGENT_TIMEOUT, kind: Pend::Smart { job, doc } });
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
+    /// Wartender Lauf über den Sprachserver (#397): `None` = weiter warten. Fertig: Stufe, Regeln und Zugriff erneut
+    /// prüfen (sie können sich während des Wartens geändert haben), dann anwenden. Frist um oder gescheitert: abbrechen,
+    /// nichts ändert sich.
+    fn mcp_smart_done(&mut self, ctx: &egui::Context, p: &PendingMcp, job: u64, doc: u64) -> Option<R> {
+        use super::editor_ui::smart_agent::AgentPoll;
+        match self.ed.agent_poll(job) {
+            AgentPoll::Waiting if Instant::now() < p.deadline => None,
+            AgentPoll::Waiting => {
+                self.ed.agent_cancel(job);
+                Some(Err(er("timeout", tr("Der Sprachserver hat nicht rechtzeitig geantwortet – nichts wurde geändert.", "The language server did not answer in time – nothing was changed."))))
+            }
+            AgentPoll::Failed(e) => {
+                self.ed.agent_cancel(job);
+                Some(Err(e))
+            }
+            AgentPoll::Gone => Some(Err(er("internal", "job gone"))),
+            AgentPoll::Ready => {
+                let checked = self.deferred_access(&p.tool, &p.args, p.caller, p.how).and_then(|_| self.mcp_access_gate(&p.tool, &p.args, p.caller, p.how)).and_then(|_| self.editor_unlocked(&p.args, p.caller, p.how));
+                Some(match checked {
+                    Err(e) => {
+                        self.ed.agent_cancel(job);
+                        Err(e)
+                    }
+                    // Dokument inzwischen in einem gesperrten Ordner (oder weg): wie beim Start nicht für den Agenten.
+                    Ok(hidden) if !self.editor_list().into_iter().any(|d| d.id == doc && !d.path.as_deref().is_some_and(|x| access_gate::path_hidden(x, &hidden))) => {
+                        self.ed.agent_cancel(job);
+                        Err(er("not_found", tr("Das Dokument ist nicht mehr offen.", "The document is no longer open.")))
+                    }
+                    Ok(_) => self.mcp_smart_finish(ctx, &p.tool, job, doc),
+                })
+            }
         }
     }
 
@@ -2252,7 +2317,7 @@ impl App {
     /// `Some(Ergebnis)`, wenn ein wartender Aufruf fertig ist (Erfolg, Ende der Sitzung oder Frist).
     fn mcp_check(&self, p: &PendingMcp) -> Option<R> {
         // `create_session` mit Ordnerprüfung und `format_file` erledigt `poll_mcp` selbst (braucht `&mut self`).
-        if let Pend::Create { .. } | Pend::Format { .. } = &p.kind {
+        if let Pend::Create { .. } | Pend::Format { .. } | Pend::Smart { .. } = &p.kind {
             return None;
         }
         // Screenshots hängen an keiner Sitzung (Fenster-Screenshot: Sitzung 0); nur die Frist zählt.
@@ -2288,7 +2353,7 @@ impl App {
                 }
                 None
             }
-            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } => None,
+            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } => None,
             Pend::Run { cmd, prompt0, cwd0, start_abs, max_lines, cmd_shell, started, mark0, nested, zsh } => {
                 let Some(s) = &e.live else { return Some(Err(er("session_not_running", tr("Die Sitzung läuft nicht mehr.", "The session is no longer running.")))) };
                 let (advanced, exit, mark) = {

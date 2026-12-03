@@ -20,7 +20,7 @@ pub(crate) fn fake_exe() -> Option<PathBuf> {
 }
 
 /// Eigener Manager (lebt bis zum Ende des Tests), der immer `exe` findet.
-fn mgr(exe: PathBuf, cpu_seen: Arc<std::sync::Mutex<Vec<bool>>>) -> &'static Manager {
+pub(crate) fn mgr(exe: PathBuf, cpu_seen: Arc<std::sync::Mutex<Vec<bool>>>) -> &'static Manager {
     let m: &'static Manager = Box::leak(Box::new(Manager::new()));
     m.set_resolver(Arc::new(move |_own: &str, b: Backend, cpu: bool| {
         cpu_seen.lock().unwrap().push(cpu || b == Backend::Cpu);
@@ -37,7 +37,7 @@ fn work_dir() -> PathBuf {
 }
 
 /// Temporärer Ordner mit einer GGUF-Datei namens `name`.
-fn model_file(tag: &str, name: &str) -> PathBuf {
+pub(crate) fn model_file(tag: &str, name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("paneldeck-test-llama-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let p = d.join(name);
@@ -45,18 +45,29 @@ fn model_file(tag: &str, name: &str) -> PathBuf {
     p
 }
 
-/// Freier Port für einen Test (jeder Test bekommt einen eigenen Bereich).
-fn free_port() -> u16 {
-    std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port()
+/// Freier Port für einen Test. Der Port wird nach dem Suchen freigegeben und erst später vom Ersatz-Server belegt;
+/// damit parallele Tests sich nicht in die Quere kommen (Fehler 10048), vergibt der Prozess jeden Port nur einmal und
+/// hält ab ihm `PORT_TRIES` Ports frei von anderen Vergaben (der Manager weicht auf die folgenden Ports aus).
+pub(crate) fn free_port() -> u16 {
+    static GIVEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+    let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let p = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let tries = super::opts::PORT_TRIES;
+        if p <= u16::MAX - tries && !given.iter().any(|g| p < g + tries && *g < p + tries) {
+            given.push(p);
+            return p;
+        }
+    }
 }
 
-fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
+pub(crate) fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
     let mut o = LlamaOpts::with_file(&file.display().to_string());
     o.port = Some(port);
     LaunchSpec { key: Key::new(server, model), program: String::new(), opts: o, ctx: 4096, api_key: None, max_loaded: 1, idle: None }
 }
 
-fn wait_for(m: &'static Manager, key: &Key, what: impl Fn(&Phase) -> bool) -> Phase {
+pub(crate) fn wait_for(m: &'static Manager, key: &Key, what: impl Fn(&Phase) -> bool) -> Phase {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let p = m.phase(key).unwrap_or(Phase::Stopped(StopReason::User));
@@ -210,8 +221,8 @@ fn idle_unload_memory_warning_and_ports() {
     assert_eq!(wait_for(m2, &key, |p| *p == Phase::Ready), Phase::Ready);
     m2.stop_all();
     // Genau dieser Port, belegt: Fehler; sonst der nächste freie
-    let busy = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let bp = busy.local_addr().unwrap().port();
+    let bp = free_port();
+    let _busy = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, bp)).expect("vergebener Port ist frei");
     let mut s = spec("srv-port", "p", &model_file("port", "p.gguf"), bp);
     s.opts.exact_port = true;
     let key = s.key.clone();
@@ -485,4 +496,74 @@ fn errors_that_ask_for_jinja_are_recognised() {
     for no in ["", "Der Server meldet einen Fehler (HTTP 500): out of memory", "template not found", "jinja", "connection refused", "the chat template could not be applied"] {
         assert!(!error_needs_jinja(no), "{no}");
     }
+}
+
+/// KI-Inline-Vervollständigung (#397): `try_ready` wartet nie – `None`, solange der Server lädt, dann die Adresse;
+/// Fehler und unbekannte Modelle sofort.
+#[test]
+fn try_ready_never_blocks() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let lang = crate::state::Lang::En;
+    let port = free_port();
+    let s = spec("srv-try", "slow", &model_file("try", "slow-model.gguf"), port);
+    let key = s.key.clone();
+    assert!(matches!(m.try_ready(&key, lang), Some(Err(WaitError::Failed(_)))), "unbekannt: sofort ein Fehler");
+    m.request(s, Why::Preload, false);
+    let t0 = Instant::now();
+    assert!(m.try_ready(&key, lang).is_none(), "lädt noch (1,5 s)");
+    assert!(t0.elapsed() < Duration::from_millis(500), "wartet nicht");
+    wait_for(m, &key, |p| *p == Phase::Ready);
+    let r = m.try_ready(&key, lang).expect("fertig").expect("bereit");
+    assert_eq!(r.port, port);
+    m.stop(&key, StopReason::User);
+    wait_for(m, &key, |p| matches!(p, Phase::Stopped(_)));
+    assert!(matches!(m.try_ready(&key, lang), Some(Err(WaitError::Failed(t))) if t.contains("ended")));
+    // Abgestürzt: sofort der Text des Absturzes.
+    let c = spec("srv-try", "crash", &model_file("try-crash", "crash.gguf"), free_port());
+    let ck = c.key.clone();
+    m.request(c, Why::Preload, false);
+    wait_for(m, &ck, |p| *p == Phase::Crashed);
+    assert!(matches!(m.try_ready(&ck, lang), Some(Err(WaitError::Failed(t))) if t.contains("crashed")));
+}
+
+/// Review 3.5.0 (H1): Die KI-Inline-Vervollständigung (`Why::Inline`) lädt von selbst nie ein vom Nutzer gestopptes
+/// Modell neu und verdrängt nie das Modell eines Chats; von Hand (`Why::Chat`) geht beides wie bisher.
+#[test]
+fn inline_completion_neither_restarts_user_stopped_models_nor_swaps_others_out() {
+    let Some(exe) = fake_exe() else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+    let m = mgr(exe, Default::default());
+    let chat = spec("srv-inline", "chat", &model_file("inline", "chat.gguf"), free_port());
+    let code = spec("srv-inline", "code", &model_file("inline", "code.gguf"), free_port());
+    let (kc, kk) = (chat.key.clone(), code.key.clone());
+    // Neues Modell mit freiem Platz: lädt.
+    assert_ne!(m.request(code.clone(), Why::Inline, false), Phase::Stopped(StopReason::User));
+    assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
+    // Vom Nutzer gestoppt: von selbst nicht wieder (auch nicht während des Beendens).
+    m.stop(&kk, StopReason::User);
+    assert_ne!(m.request(code.clone(), Why::Inline, false), Phase::Queued, "kein Neustart nach dem Beenden");
+    assert_eq!(wait_for(m, &kk, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::User));
+    assert_eq!(m.request(code.clone(), Why::Inline, false), Phase::Stopped(StopReason::User));
+    std::thread::sleep(Duration::from_millis(200));
+    m.tick();
+    assert_eq!(m.phase(&kk), Some(Phase::Stopped(StopReason::User)), "bleibt gestoppt");
+    // Der Chat belegt den einzigen Platz („Höchstens geladen = 1“): Inline verdrängt ihn nicht …
+    m.request(chat.clone(), Why::Chat, false);
+    assert_eq!(wait_for(m, &kc, |p| *p == Phase::Ready), Phase::Ready);
+    // … auch nicht, nachdem es von Hand geladen und dann für den Chat entladen wurde.
+    m.request(code.clone(), Why::Chat, false);
+    assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
+    assert_eq!(wait_for(m, &kc, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::Swapped), "von Hand verdrängt wie bisher");
+    m.request(chat, Why::Chat, false);
+    assert_eq!(wait_for(m, &kc, |p| *p == Phase::Ready), Phase::Ready);
+    assert_eq!(wait_for(m, &kk, |p| matches!(p, Phase::Stopped(_))), Phase::Stopped(StopReason::Swapped));
+    assert_eq!(m.request(code.clone(), Why::Inline, false), Phase::Stopped(StopReason::Swapped), "kein Platz");
+    std::thread::sleep(Duration::from_millis(200));
+    m.tick();
+    assert_eq!((m.phase(&kc), m.phase(&kk)), (Some(Phase::Ready), Some(Phase::Stopped(StopReason::Swapped))));
+    // Von Hand lädt es trotzdem (und verdrängt den Chat wie bisher).
+    m.request(code, Why::Chat, false);
+    assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
+    m.stop_all();
+    m.wait_all_stopped(Duration::from_secs(10));
 }
