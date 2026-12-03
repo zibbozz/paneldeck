@@ -576,7 +576,7 @@ pub fn load(dir: &Path) -> (Config, FileMeta, Option<String>) {
         crate::datafile::Text::Ok(t) => t,
     };
     if let Some(why) = crate::datafile::not_a_json_object(&text) {
-        crate::datafile::quarantine(&path, crate::datafile::Reason::Invalid(why));
+        crate::datafile::quarantine(&path, why);
         return unreadable(&path);
     }
     let p = parse(&text);

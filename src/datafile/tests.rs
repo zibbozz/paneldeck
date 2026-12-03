@@ -103,7 +103,9 @@ fn processes_invalid_json_is_moved_aside() {
     std::fs::write(&p, b"\"just a string\"").unwrap();
     let (l, meta, _) = crate::procs::load(&d);
     assert!(l.is_empty() && meta.locked.is_none());
-    moved_intact(&one(&p), "processes", b"\"just a string\"");
+    let r = one(&p);
+    assert_eq!(r.reason, Reason::NotObject);
+    moved_intact(&r, "processes", b"\"just a string\"");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -121,7 +123,8 @@ fn failed_rename_blocks_every_later_save_of_that_file() {
     assert!(is_blocked(&p));
     assert!(!r.outcome(Lang::En).is_empty() && !r.outcome(Lang::De).is_empty());
     state::save_json(&p, &Settings::default());
-    assert!(state::write_atomic(&p, b"{}").is_err());
+    let e = state::write_atomic(&p, b"{}").unwrap_err().to_string();
+    assert!(e.contains("not saved") || e.contains("nicht gespeichert"), "{e}");
     assert_eq!(std::fs::read(&p).unwrap(), BAD_JSON, "nie überschrieben");
     assert!(!is_blocked(&d.join("prompts.json")), "nur diese Datei");
     let _ = std::fs::remove_dir_all(&d);
@@ -310,6 +313,7 @@ fn reasons_and_outcomes_have_both_languages() {
         p(Reason::Read("e".into()), Some(PathBuf::from("y"))),
         p(Reason::NotUtf8, Some(PathBuf::from("y"))),
         p(Reason::Invalid("e".into()), Some(PathBuf::from("y"))),
+        p(Reason::NotObject, Some(PathBuf::from("y"))),
         p(Reason::NotDatabase, Some(PathBuf::from("y"))),
         p(Reason::DbMissing, None),
         p(Reason::DbEmpty, None),

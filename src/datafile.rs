@@ -39,6 +39,8 @@ pub enum Reason {
     NotUtf8,
     /// Kein gültiges JSON bzw. falscher Aufbau (Fehlertext von serde).
     Invalid(String),
+    /// Gültiges JSON, aber kein Objekt (z. B. eine Liste statt `{…}`).
+    NotObject,
     /// Datenbank: keine SQLite-Datei.
     NotDatabase,
     /// Datenbank fehlt, obwohl `state.json` oder `settings.json` existieren.
@@ -55,6 +57,7 @@ impl Reason {
             Reason::Read(e) => format!("{} ({e})", lang.t("Die Datei ließ sich nicht lesen", "The file could not be read")),
             Reason::NotUtf8 => lang.t("Die Datei ist kein gültiger UTF-8-Text.", "The file is not valid UTF-8 text.").to_string(),
             Reason::Invalid(e) => format!("{} ({e})", lang.t("Die Datei ist kein gültiges JSON", "The file is not valid JSON")),
+            Reason::NotObject => lang.t("Die Datei ist gültiges JSON, aber kein JSON-Objekt.", "The file is valid JSON but not a JSON object.").to_string(),
             Reason::NotDatabase => lang.t("Die Datei ist keine SQLite-Datenbank.", "The file is not an SQLite database.").to_string(),
             Reason::DbMissing => lang
                 .t(
@@ -283,12 +286,12 @@ pub fn read_text(path: &Path) -> Text {
     }
 }
 
-/// Ist `text` kein JSON-Objekt (BOM erlaubt)? Dann der Grund (für [`Reason::Invalid`]), sonst `None`.
-pub fn not_a_json_object(text: &str) -> Option<String> {
+/// Ist `text` kein JSON-Objekt (BOM erlaubt)? Dann der Grund, sonst `None`.
+pub fn not_a_json_object(text: &str) -> Option<Reason> {
     match serde_json::from_str::<serde_json::Value>(crate::state::strip_bom(text)) {
         Ok(v) if v.is_object() => None,
-        Ok(_) => Some("not a JSON object".into()),
-        Err(e) => Some(e.to_string()),
+        Ok(_) => Some(Reason::NotObject),
+        Err(e) => Some(Reason::Invalid(e.to_string())),
     }
 }
 

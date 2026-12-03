@@ -1139,7 +1139,7 @@ pub fn save_json<T: Serialize>(path: &std::path::Path, value: &T) {
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     // Unlesbar und nicht beiseitezulegen (#470): in diesem Lauf nie überschreiben.
     if crate::datafile::is_blocked(path) {
-        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: not saved (unreadable at start)", path.display())));
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {}", path.display(), t("nicht gespeichert (beim Start unlesbar)", "not saved (unreadable at start)"))));
     }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".tmp");
@@ -1201,7 +1201,7 @@ pub fn load_saved(path: &std::path::Path) -> (SavedState, Option<String>) {
     let mut v = match serde_json::from_str::<serde_json::Value>(strip_bom(&text)) {
         Ok(v) if v.is_object() => v,
         Ok(_) => {
-            crate::datafile::quarantine(path, crate::datafile::Reason::Invalid("not a JSON object".into()));
+            crate::datafile::quarantine(path, crate::datafile::Reason::NotObject);
             return (SavedState::default(), None);
         }
         Err(e) => {
