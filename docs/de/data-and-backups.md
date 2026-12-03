@@ -360,6 +360,17 @@ Neben den Datenbank-Sicherungen kopiert Paneldeck einmal am Tag den **ganzen Dat
 
 Wiederherstellen lässt sich nur „alles“; einzelne Dateien holst du über **Ordner öffnen** und kopierst sie von Hand, während Paneldeck nicht läuft. Andere laufende Instanzen (Profile) werden nie angefasst. Die Wiederherstellung nur der Datenbank (Liste darunter) bleibt, wie sie ist.
 
+### Liste der Datenordner (`data-folders.txt`)
+Bei jedem Start trägt Paneldeck seinen Datenordner in `data-folders.txt` im Standardordner `Paneldeck-Backups` ein (`%LOCALAPPDATA%\Paneldeck-Backups`, Linux/macOS wie oben; immer dort, auch wenn ein anderer Wurzelordner gewählt oder die automatische Sicherung aus ist). Eine Zeile je Datenordner: Pfad, Paneldeck-Version und Zeit des letzten Starts, durch Tabs getrennt – der aktuelle zuerst, höchstens 20, nicht mehr vorhandene Ordner fallen weg. Mehrere Instanzen und Profile tragen je ihre eigene Zeile ein. Die Datei ist UTF-16-Text mit einem kurzen Kommentarkopf; jeder Editor kann sie öffnen, Löschen schadet nicht. Der Installer und der erste Start mit einem neuen Datenordner finden darüber deine Daten wieder (siehe unten).
+
+### Daten von einem anderen Ort übernehmen
+Startet Paneldeck mit einem **neuen, leeren Datenordner** (z. B. nach einer Installation in einen anderen Ordner), sucht es Paneldeck-Daten in den Ordnern aus `data-folders.txt` und an den Standardorten (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck\paneldeck-data`; Linux/macOS der Benutzer-Datenordner `Paneldeck`) – nie auf ganzen Laufwerken. Findet es welche, fragt es **einmal**: *Paneldeck-Daten an einem anderen Ort gefunden* zeigt jeden Ort mit letzter Änderung, Größe und Version.
+- **Übernehmen (kopieren) und neu starten** kopiert den gewählten Datenordner in den neuen und startet neu; das Original bleibt unberührt. Das läuft wie eine Wiederherstellung: Die Kopie wird vorbereitet und beim nächsten Start eingesetzt, bevor etwas geladen wird. Enthält das Ziel schon Daten, werden sie vorher gesichert (Art *Vor Wiederherstellung*).
+- **Nicht übernehmen** behält den leeren Datenordner; die Frage kommt nicht wieder (der Ordner hat ab jetzt Daten).
+- Profile (`profiles\…`) werden nie angeboten, und eine mit `--profile` gestartete Instanz fragt nicht.
+
+Der Installer bietet dasselbe auf einer eigenen Seite an (siehe [Updates](updates.md#sicherungen-und-die-übersichtsseite)).
+
 ## Aufräumen
 *Einstellungen → Daten & Sicherung → Pflege & Aufräumen → **Aufräumen …*** (auch *Aufräumen …* in der Befehls-Palette, `Strg+Umschalt+P`) öffnet ein Fenster, in dem du ankreuzt, was gelöscht werden soll. Jeder Eintrag zeigt Größe bzw. Anzahl (im Hintergrund ermittelt; *Neu ermitteln* rechnet neu) und eine kurze Erklärung, unten steht die Summe (*Wird gelöscht:*). Vorausgewählt ist nur Harmloses: Bilder aus der Zwischenablage, alte Sicherungsdateien (`*.bak-*`, `*.defekt-*`), `crash.log` sowie verwaiste Scrollback-/Chat-Dateien, zu denen es keine Sitzung mehr gibt. Das Fenster öffnet sich nur im Hauptfenster.
 

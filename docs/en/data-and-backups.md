@@ -360,6 +360,17 @@ Besides the database backups, Paneldeck copies the **whole data folder** once a 
 
 Only “everything” can be restored; for single files use **Open folder** and copy them by hand while Paneldeck is not running. Other running instances (profiles) are never touched. The database-only restore (list below) stays as it is.
 
+### List of data folders (`data-folders.txt`)
+At every start Paneldeck notes its data folder in `data-folders.txt` in the default `Paneldeck-Backups` folder (`%LOCALAPPDATA%\Paneldeck-Backups`, Linux/macOS as above; always there, also when another root folder is chosen or the automatic backup is off). One line per data folder: path, Paneldeck version and time of the last start, separated by tabs – the current one first, at most 20, folders that no longer exist are dropped. Several instances and profiles each add their own line. The file is UTF-16 text with a short comment header; any editor can open it, and deleting it does no harm. The installer and the first start with a new data folder use it to find your data again (see below).
+
+### Take over data from another place
+If Paneldeck starts with a **new, empty data folder** (e.g. after installing into another folder), it looks for Paneldeck data in the folders of `data-folders.txt` and in the standard places (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck\paneldeck-data`; Linux/macOS the user data folder `Paneldeck`) – never on whole drives. If it finds some, it asks **once**: *Paneldeck data found in another place* lists each place with last change, size and version.
+- **Take over (copy) and restart** copies the chosen data folder into the new one and restarts; the original stays untouched. It works like a restore: the copy is prepared first and swapped in at the next start before anything is loaded. If the target already holds data, it is backed up first (kind *Before restore*).
+- **Do not take over** keeps the empty data folder; the question does not come again (the folder has data from now on).
+- Profiles (`profiles\…`) are never offered, and an instance started with `--profile` does not ask.
+
+The installer offers the same on its own page (see [Updates](updates.md#backups-and-the-overview-page)).
+
 ## Clean up
 *Settings → Data & backup → Care & clean-up → **Clean up …*** (also *Clean up …* in the command palette, `Ctrl+Shift+P`) opens a window where you tick what to delete. Each item shows its size or count (calculated in the background; *Refresh* calculates again) and a short explanation; the bottom shows the total (*Will be deleted:*). Only harmless items are preselected: clipboard images, old backup files (`*.bak-*`, `*.defekt-*`), `crash.log` and orphaned scrollback/chat files that no session belongs to. The window opens in the main window only.
 

@@ -1557,8 +1557,8 @@ const DATA: &[Step] = &[
         spot: Some(Spot::DataFullRestore),
         title: tx("Alles wiederherstellen", "Restore everything"),
         body: tx(
-            "Hier stehen die Komplett-Sicherungen dieses Datenordners mit Datum, Art (täglich, vor Update), Version und Größe. „Wiederherstellen …“ sichert zuerst den aktuellen Stand, startet Paneldeck neu und setzt die Sicherung ein, bevor etwas geladen wird; „Ordner öffnen“ zeigt die Dateien, wenn du nur eine einzelne zurückholen willst.",
-            "These are the full backups of this data folder with date, kind (daily, before update), version and size. “Restore …” backs up the current state first, restarts Paneldeck and puts the backup in place before anything is loaded; “Open folder” shows the files if you only want to take back a single one.",
+            "Hier stehen die Komplett-Sicherungen dieses Datenordners mit Datum, Art (täglich, vor Update), Version und Größe. „Wiederherstellen …“ sichert zuerst den aktuellen Stand, startet Paneldeck neu und setzt die Sicherung ein, bevor etwas geladen wird; „Ordner öffnen“ zeigt die Dateien, wenn du nur eine einzelne zurückholen willst. Vor jedem Update entsteht eine solche Sicherung, und startet Paneldeck mit einem leeren Datenordner, bietet es an, Daten von einem anderen Ort zu kopieren.",
+            "These are the full backups of this data folder with date, kind (daily, before update), version and size. “Restore …” backs up the current state first, restarts Paneldeck and puts the backup in place before anything is loaded; “Open folder” shows the files if you only want to take back a single one. Every update makes such a backup first, and if Paneldeck starts with an empty data folder, it offers to copy data found in another place.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::DataRestore)],
         done: None,

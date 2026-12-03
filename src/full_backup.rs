@@ -55,6 +55,8 @@ pub const KEEP_PRE_UPDATE: usize = 5;
 pub const KEEP_PRE_RESTORE: usize = 5;
 const STAGING: &str = ".restore-staging";
 const OLD: &str = ".restore-old";
+/// Im Datenordner: Kopie eines anderen Datenordners, die beim nächsten Start eingespielt wird (#472, Übernahme).
+pub const TAKEOVER_DIR: &str = ".takeover-source";
 
 /// Einträge oben im Datenordner, die nie gesichert werden.
 pub const EXCLUDED: &[&str] = &[
@@ -69,6 +71,7 @@ pub const EXCLUDED: &[&str] = &[
     crate::cleanup::PENDING_FILE,
     STAGING,
     OLD,
+    TAKEOVER_DIR,
     ".probe",
 ];
 
@@ -531,10 +534,66 @@ impl Store {
             self.rotate_locked(usize::MAX);
             b
         };
-        let marker = Marker { backup: target.display().to_string(), pre_restore: Some(pre.path.display().to_string()) };
+        let marker = Marker { backup: target.display().to_string(), pre_restore: Some(pre.path.display().to_string()), takeover: None };
         let text = serde_json::to_string_pretty(&marker).map_err(|e| e.to_string())?;
         crate::state::write_atomic(&self.data_dir.join(RESTORE_MARKER), text.as_bytes()).map_err(|e| e.to_string())?;
         Ok(pre)
+    }
+
+    /// Übernahme eines anderen Datenordners vorbereiten (#472, blockierend): `source` wird nach `<Datenordner>\.takeover-source`
+    /// KOPIERT (Datenbank per `VACUUM INTO`, ohne Sperre, IPC, `backups/`, `profiles/` usw. wie bei einer Sicherung; das
+    /// Original bleibt unverändert). Hat der eigene Datenordner schon Inhalt, wird er vorher gesichert (`-pre-restore`;
+    /// scheitert das, ändert sich nichts). Dann steht der Marker, und beim nächsten Start ersetzt [`apply_pending_restore`]
+    /// den Inhalt durch die Kopie und löscht sie. Liefert die Sicherung des bisherigen Stands, falls es eine gab.
+    pub fn prepare_takeover(&self, source: &Path) -> Result<Option<BackupInfo>, String> {
+        if !is_real_dir(source) || !crate::takeover::has_data(source) {
+            return Err(format!("{}: {}", source.display(), crate::state::t("keine Paneldeck-Daten", "no Paneldeck data")));
+        }
+        if crate::takeover::inside(source, &self.data_dir) || crate::takeover::inside(&self.data_dir, source) {
+            return Err(format!("{}: {}", source.display(), crate::state::t("ist der eigene Datenordner", "is the own data folder")));
+        }
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let staging = self.data_dir.join(TAKEOVER_DIR);
+        if std::fs::symlink_metadata(&staging).is_ok() {
+            std::fs::remove_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+        }
+        let mut cache = DigestCache::default();
+        let run = |cache: &mut DigestCache| -> Result<Option<BackupInfo>, String> {
+            mkdir_private(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+            let fp = copy_data(source, &staging, &self.root, cache)?;
+            let meta = Meta {
+                format: 1,
+                kind: "takeover".into(),
+                created: chrono::Local::now().naive_local().format("%Y-%m-%dT%H:%M:%S").to_string(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                target_version: None,
+                source: source.display().to_string(),
+                fingerprint: fp,
+            };
+            let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+            write_private(&staging.join(META_FILE), text.as_bytes()).map_err(|e| e.to_string())?;
+            // Eigener Inhalt (alles, was eine Sicherung erfassen würde) → vorher sichern.
+            let pre = if entries(&self.data_dir, &self.root).is_empty() {
+                None
+            } else {
+                let b = self.create_locked(Kind::PreRestore, cache)?;
+                self.rotate_locked(usize::MAX);
+                Some(b)
+            };
+            let marker = Marker {
+                backup: staging.display().to_string(),
+                pre_restore: pre.as_ref().map(|b| b.path.display().to_string()),
+                takeover: Some(source.display().to_string()),
+            };
+            let text = serde_json::to_string_pretty(&marker).map_err(|e| e.to_string())?;
+            crate::state::write_atomic(&self.data_dir.join(RESTORE_MARKER), text.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(pre)
+        };
+        let r = run(&mut cache);
+        if r.is_err() {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        r
     }
 }
 
@@ -968,6 +1027,10 @@ struct Marker {
     backup: String,
     #[serde(default)]
     pre_restore: Option<String>,
+    /// Übernahme (#472): Ordner, aus dem die Kopie stammt. `backup` ist dann `<Datenordner>\.takeover-source` und wird nach
+    /// dem Einspielen gelöscht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    takeover: Option<String>,
 }
 
 /// Ergebnis einer beim Start eingespielten Wiederherstellung.
@@ -975,6 +1038,8 @@ struct Marker {
 pub struct RestoreReport {
     pub backup: PathBuf,
     pub pre_restore: Option<PathBuf>,
+    /// Übernahme aus einem anderen Datenordner (#472): dessen Pfad.
+    pub takeover: Option<PathBuf>,
 }
 
 /// Ergebnis des Starts (aus `main.rs`), für den Hinweis in der Oberfläche.
@@ -1025,13 +1090,21 @@ pub fn apply_pending_restore(data_dir: &Path) -> Option<Result<RestoreReport, St
     };
     let backup = PathBuf::from(&m.backup);
     let pre = m.pre_restore.as_ref().map(PathBuf::from);
+    let takeover = m.takeover.as_ref().map(PathBuf::from);
     let run = || -> Result<(), String> {
         check_backup(&backup)?;
         let mut protect = vec![backup.clone()];
         protect.extend(pre.clone());
         restore_into(data_dir, &backup, &protect)
     };
-    Some(run().map(|()| RestoreReport { backup, pre_restore: pre }))
+    let r = run();
+    // Die Kopie einer Übernahme ist verbraucht (bei einem Fehler ebenso: das Original liegt ja noch an seinem Ort). Nur genau
+    // dieser Ordner im eigenen Datenordner wird gelöscht.
+    let staging = data_dir.join(TAKEOVER_DIR);
+    if takeover.is_some() && same_path(&backup, &staging) && is_real_dir(&staging) {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    Some(r.map(|()| RestoreReport { backup, pre_restore: pre, takeover }))
 }
 
 /// Inhalt des Datenordners durch `backup` ersetzen. [`KEPT`] und Einträge, in denen ein Pfad aus `protect` liegt, bleiben.

@@ -47,6 +47,13 @@ Jedes Release wird vor der Veröffentlichung mit Microsoft Defender geprüft (`t
 - Nach einem Update wird `paneldeck.exe.old` neben einer portablen `paneldeck.exe` gelöscht, sobald die neue Version gestartet ist (ihr erstes Bild gezeichnet hat). Startet die neue Version gar nicht: Paneldeck beenden, `paneldeck.exe` löschen und `paneldeck.exe.old` wieder in `paneldeck.exe` umbenennen.
 - „Die Sperrprüfung des Zertifikats war nicht möglich …“: Eine Firewall, ein Proxy oder ein Virenscanner blockiert den Server für Sperrlisten. Aus Sicherheitsgründen wird nichts geladen; später erneut versuchen oder Firewall/Proxy prüfen – oder von Hand aktualisieren.
 
+## Daten nach einem Update weg?
+Einstellungen, Sitzungen oder Chats fehlen nach einem Update oder einer Neuinstallation? Solange du nichts löschst, ist nichts verloren – sieh hier nach:
+1. **`%LOCALAPPDATA%\Paneldeck-Backups`** (im Explorer in die Adresszeile tippen). Jedes Update sichert dort vorher: `<datum>_<uhrzeit>-pre-<version>` direkt in diesem Ordner (Installer) oder in einem Unterordner je Datenordner, z. B. `paneldeck-data-1a2b3c4d\…` (Paneldeck selbst, auch die täglichen Sicherungen). `-pre-uninstall` ist die Kopie vor *Daten löschen* im Deinstaller. `data-folders.txt` dort nennt jeden Datenordner, mit dem Paneldeck gestartet wurde (Pfad, Version, letzter Start).
+2. **Wiederherstellen:** *Einstellungen → Daten & Sicherung → Wiederherstellen* listet die Sicherungen des aktuellen Datenordners; *Wiederherstellen …* spielt eine zurück (siehe [Komplett-Sicherung wiederherstellen](data-and-backups.md#komplett-sicherung-wiederherstellen)). Der Start-Dialog bei beschädigtem Datenordner bietet dafür *Letzte Sicherung wiederherstellen …*.
+3. **Daten in einem anderen Ordner** (z. B. in einen neuen Ordner installiert, oder eine alte portable Kopie): Paneldeck mit dem neuen, leeren Datenordner starten – es bietet einmal an, die Daten herüberzukopieren (siehe [Daten übernehmen](data-and-backups.md#daten-von-einem-anderen-ort-übernehmen)); der Installer bietet dasselbe auf seiner Seite *Paneldeck-Daten gefunden*. Von Hand: Paneldeck beenden und den Inhalt des alten `paneldeck-data` (oder eines Sicherungsordners) in das neue `paneldeck-data` kopieren.
+4. Auch unter `%APPDATA%\Paneldeck` und neben der alten `paneldeck.exe` nachsehen – und prüfen, ob Paneldeck mit `--data-dir` oder `PANELDECK_DATA` läuft (siehe [Kommandozeile](command-line.md)).
+
 ## Anzeige
 - Sonderzeichen fehlen? Windows-Systemschriften werden als Fallback genutzt (Segoe UI Symbol, Microsoft YaHei, Yu Gothic, Malgun Gothic …). Für Powerline- oder Nerd-Font-Symbole eine solche Schrift unter *Einstellungen → Darstellung → Schrift & Skalierung → Terminalschrift* wählen.
 

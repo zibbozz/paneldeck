@@ -1,0 +1,20 @@
+<!-- Windows Sandbox for the installer scenarios of #472. Do not start this template directly: tools\sandbox-test.ps1
+     copies it into the prepared folder and replaces __HOST_FOLDER__ with that folder (mapped to C:\pd inside the
+     sandbox). No network; everything the sandbox writes outside C:\pd is gone when it is closed. -->
+<Configuration>
+  <Networking>Disable</Networking>
+  <vGPU>Disable</vGPU>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <MemoryInMB>4096</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>__HOST_FOLDER__</HostFolder>
+      <SandboxFolder>C:\pd</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell.exe -ArgumentList '-NoProfile','-NoExit','-ExecutionPolicy','Bypass','-File','C:\pd\run-in-sandbox.ps1'"</Command>
+  </LogonCommand>
+</Configuration>
