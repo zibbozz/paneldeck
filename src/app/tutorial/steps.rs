@@ -675,7 +675,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.smart_links",
-        since: "3.5.1",
+        since: "3.5.2",
         spot: Some(Spot::EditorText),
         title: tx("Smart-Modus: Links, Verwendungen, Hover-Größe", "Smart mode: links, usages, hover size"),
         body: tx(
@@ -688,7 +688,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.smart_symbols",
-        since: "3.5.1",
+        since: "3.5.2",
         spot: Some(Spot::EditorText),
         title: tx("Smart-Modus: Symbole suchen, Auswahl erweitern", "Smart mode: find symbols, grow selection"),
         body: tx(
@@ -701,7 +701,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.smart_live",
-        since: "3.5.1",
+        since: "3.5.2",
         spot: Some(Spot::EditorText),
         title: tx("Smart-Modus: Vorkommen, Tags, Farben", "Smart mode: occurrences, tags, colours"),
         body: tx(
@@ -740,7 +740,7 @@ const EDITOR: &[Step] = &[
     },
     Step {
         id: "editor.emmet",
-        since: "3.5.1",
+        since: "3.5.2",
         spot: Some(Spot::EditorEmmet),
         title: tx("Emmet mit Tab", "Emmet with Tab"),
         body: tx(
