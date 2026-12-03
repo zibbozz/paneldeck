@@ -192,6 +192,10 @@ pub struct Settings {
     pub daily_budget: f64,
     /// Budget je Sitzung in USD (0 = aus): Hinweis, sobald eine einzelne Sitzung es überschreitet (einmal je Sitzung).
     pub session_budget: f64,
+    /// Kontextauslastung der Claude-Sitzungen in der Seitenleiste als Token (`123.456 / 1.000.000`) statt als Prozent
+    /// (seit 3.6.0, #457, Standard aus = Prozent). Lässt sich auch per Klick auf den Wert umschalten. Fehlt in älteren Dateien (aus).
+    #[serde(deserialize_with = "lenient_false")]
+    pub claude_context_tokens: bool,
     /// Agenten-Schnittstelle (MCP): Aus / Nur lesen / Steuern. Standard: Aus.
     pub mcp_level: crate::mcp::McpLevel,
     /// Agenten dürfen auch Sitzungen schließen, die sie nicht selbst angelegt haben.
@@ -426,6 +430,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             daily_budget: 0.0,
             session_budget: 0.0,
+            claude_context_tokens: false,
             mcp_level: crate::mcp::McpLevel::Off,
             mcp_close_any: false,
             mcp_session_env: false,

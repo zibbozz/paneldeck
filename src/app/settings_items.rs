@@ -677,6 +677,26 @@ fn build() -> Vec<Item> {
             Def::A { modified: |a| a.hooks_global, reset: Some(App::reset_hooks_global) },
         )
         .risky(),
+        it(
+            ClaudeHooks,
+            "claude_statusline",
+            ("Nutzung in der Seitenleiste", "Usage in the sidebar"),
+            (
+                "Zeigt die Limits (5 Stunden, 7 Tage) oben in der Seitenleiste und Kontext und Modell an jeder Claude-Sitzung. Trägt Paneldeck als Statuszeile in ~/.claude/settings.json ein; die bisherige Statuszeile läuft unverändert weiter und wird beim Ausschalten wiederhergestellt.",
+                "Shows the limits (5 hours, 7 days) at the top of the sidebar and context and model on every Claude session. Registers Paneldeck as the status line in ~/.claude/settings.json; your current status line keeps running unchanged and is restored when you switch this off.",
+            ),
+            &["statusline", "statuszeile", "status line", "limit", "limits", "kontext", "context", "modell", "model", "5h", "7d", "nutzung", "usage", "settings.json"],
+            Def::A { modified: |a| a.statusline_on, reset: Some(App::reset_statusline) },
+        )
+        .risky(),
+        it(
+            ClaudeHooks,
+            "claude_context_tokens",
+            ("Kontext als Token anzeigen", "Show context as tokens"),
+            ("Statt Prozent steht an der Sitzungszeile die Zahl der Token (123.456 / 1.000.000). Ein Klick auf den Wert in der Seitenleiste schaltet ebenfalls um.", "Instead of a percentage the session row shows the token count (123,456 / 1,000,000). Clicking the value in the sidebar toggles it too."),
+            &["kontext", "context", "token", "tokens", "prozent", "percent", "statuszeile", "statusline"],
+            f!(claude_context_tokens),
+        ),
         // ---- Modelle
         it(
             ModelsServers,
@@ -1229,7 +1249,7 @@ mod tests {
     #[test]
     fn risky_entries_ask_first() {
         // Auch selbst eingegebene Listen (ein Klick würde sie sonst ohne Rückfrage löschen).
-        for k in ["remember_sessions", "mcp_level", "autostart", "hooks_global", "osc52_copy", "agent_open", "claude_defaults_access", "language_map", "language_modes", "search_exclude", "prices"] {
+        for k in ["remember_sessions", "mcp_level", "autostart", "hooks_global", "claude_statusline", "osc52_copy", "agent_open", "claude_defaults_access", "language_map", "language_modes", "search_exclude", "prices"] {
             assert!(item(k).is_some_and(|i| i.risky), "{k} fragt nach");
         }
         assert!(item("opacity").is_some_and(|i| !i.risky && i.resettable()));

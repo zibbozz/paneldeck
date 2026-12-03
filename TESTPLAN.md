@@ -1646,3 +1646,41 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Mehrere Cursor** (Einstellung *Mehrere Cursor* an, Strg+D zweimal): Alt+Umschalt+→ erweitert nur den Hauptcursor, die anderen Cursor bleiben unverändert; kein Absturz.
 - [ ] **Menü:** *Bearbeiten → Auswahl erweitern / verkleinern* mit den Kürzeln, klickbar; in Textmodus bzw. bei Server ohne Fähigkeit grau mit Grund. **Strg+W** schließt weiter den Reiter (nicht belegt um).
 - [ ] **Kürzel:** *Einstellungen → Tastenkürzel*: „Editor: Auswahl erweitern/verkleinern“ (Alt+Umschalt+→/←, zweite Belegung leer) umbelegbar; Ohne Smart-Modus (Textmodus) wählt Alt+Umschalt+→/← wie bisher ein Zeichen (die Kürzel greifen nur im Smart-Modus); Alt+Umschalt+↑/↓ tun weiter nichts (keine Zeile verschoben, kein zweiter Cursor).
+
+## 121 · Claude-Nutzung in der Seitenleiste: Limits, Kontext, Modell (#457, 3.6.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigenem Datenordner. **Nie das echte `~/.claude` verwenden:** Paneldeck und die Claude-Sitzungen mit `CLAUDE_CONFIG_DIR=E:\paneldeck-test\claude-cfg` starten (als Profil-Umgebungsvariable oder in der Shell vor dem Start); dort liegt eine `settings.json` mit einer eigenen Statuszeile, z. B. `{"statusLine":{"type":"command","command":"node \"E:/paneldeck-test/claude-cfg/line.js\"","padding":1}}` (`line.js` gibt eine erkennbare Zeile aus). Claude Code ist installiert und angemeldet (die Limits kommen nur mit einem Abo-Konto). Zwei Claude-Sitzungen A und B in zwei Ordnern.
+
+**§121a – Ein- und Ausschalten**
+
+- [ ] **Standard aus:** *Einstellungen → Claude → Hooks*: „Nutzung in der Seitenleiste“ ist **aus**; `settings.json` im Test-Claude-Ordner unverändert, in der Seitenleiste keine Balken, keine Kontext-/Modellangabe an den Sitzungen.
+- [ ] **Einschalten:** Schalter an → `settings.json` hat `statusLine` mit `… paneldeck.exe" --statusline` (und `padding: 1` wie vorher); daneben `paneldeck-statusline-backup.json` mit dem alten Eintrag; keine Fehlermeldung. Die übrigen Einträge der Datei sind unverändert.
+- [ ] **Alte Zeile bleibt:** in einer **neu gestarteten** Claude-Sitzung (Statuszeile wird beim Start gelesen) zeigt Claude Code weiter die Zeile aus `line.js`, unverändert (Farben, Text) – nicht die von Paneldeck.
+- [ ] **Ohne frühere Statuszeile:** Schalter aus, `statusLine` aus der Test-`settings.json` löschen, wieder an → Claude Code zeigt eine kurze Zeile `Modell | ctx n% | 5h n% | 7d n%`. Dann aus → der Eintrag ist wieder **ganz weg** (nicht `null`), die Sicherung gelöscht.
+- [ ] **Ausschalten:** (mit früherer Zeile) Schalter aus → `statusLine` ist wieder **genau** der alte Eintrag (Befehl und `padding`), `paneldeck-statusline-backup.json` ist weg, Balken und Kontextangaben verschwinden aus der Seitenleiste.
+- [ ] **Zurücksetzen (↺):** Schalter an, in der Einstellungsliste auf ↺ neben „Nutzung in der Seitenleiste“ klicken → Rückfrage, danach wie Ausschalten. Die Einstellung erscheint bei „Geändert“, solange sie an ist.
+- [ ] **Fremde Änderung:** Schalter an, dann `statusLine` in der Test-`settings.json` von Hand auf einen anderen Befehl ändern, Schalter aus → die Datei bleibt **unverändert** (fremder Befehl bleibt), die Sicherung wird gelöscht, keine Fehlermeldung.
+- [ ] **Deinstallation:** Schalter an, dann `paneldeck.exe --uninstall-hooks` (mit gesetztem `CLAUDE_CONFIG_DIR` des Tests, **nicht** gegen das echte `~/.claude` und nicht gegen die installierte Version) → alter Eintrag ist zurück, Sicherung weg. Mit dem Installer: nur in einer virtuellen Maschine oder mit Schein-Profil (`USERPROFILE`), nie mit dem echten Profil.
+- [ ] **Kaputte Datei:** `settings.json` mit ungültigem JSON → Einschalten zeigt eine rote Meldung, die Datei bleibt unverändert, der Schalter bleibt aus.
+- [ ] **Suche:** in den Einstellungen nach „statusline“, „Statuszeile“, „Token“ suchen → beide Einträge werden gefunden.
+
+**§121b – Balken, Kontext und Modell**
+
+- [ ] **Balken:** eine Nachricht in Sitzung A schicken → nach der Antwort erscheinen oben in der Seitenleiste zwei Balken „5 h“ und „7 d“ mit Prozent und „↻ 2h05m“ (Zeit bis zum Zurücksetzen); Farbe grün, ab 70 % gelb, ab 90 % rot; Balkenlänge passt zum Prozentwert. Tooltip: Name des Limits, „n % verbraucht“, Uhrzeit des Zurücksetzens, „Stand vor …“.
+- [ ] **Neuester Wert gilt für alle:** danach in Sitzung B eine Nachricht schicken → die Balken aktualisieren sich (Prozent steigt nie nach unten, solange das Fenster dasselbe ist); die Limits stehen nur einmal oben, nicht je Sitzung.
+- [ ] **Veraltet:** Systemuhr bzw. Reset-Zeit lässt sich nicht gut ändern → ersatzweise ein Limit mit kurzer Restzeit abwarten (oder im Test-Build die Uhr eines Test-Hubs vorstellen): nach Ablauf der Reset-Zeit ist der Balken **abgeblendet**, der Text zeigt „zurückgesetzt?“, der Tooltip „Veraltet …“; die nächste Antwort von Claude erneuert ihn.
+- [ ] **Sitzungszeile:** jede Claude-Sitzung zeigt in der zweiten Zeile `ctx 12%` und den Modellnamen (hinter Status, Ordner/Git und Kosten); bei langen Texten wird abgeschnitten, der volle Text steht im Tooltip. Ab 70 % Kontext wird der Wert gelb, ab 90 % rot. Terminals ohne Claude und Chats zeigen nichts davon.
+- [ ] **Umschalten per Klick:** Klick auf `ctx 12%` → wechselt zu `ctx 123.456 / 1.000.000` (Deutsch; Englisch `123,456 / 1,000,000`) und zurück; der Klick wählt **nicht** die Sitzung; der Mauszeiger ist über dem Wert eine Hand. Die Einstellung *Kontext als Token anzeigen* (*Einstellungen → Claude → Hooks*) folgt dem Klick und umgekehrt; nach einem Neustart bleibt die Wahl.
+- [ ] **Tooltip der Sitzung:** zeigt Modell, Kontext (Token und Prozent), **Ordner** (aktueller Arbeitsordner von Claude) und „Statuszeile, Stand vor …“. Über dem `ctx`-Wert zusätzlich der Hinweis zum Umschalten.
+- [ ] **Sitzung schließen:** eine Sitzung schließen → ihre Angaben verschwinden; die Limits bleiben.
+- [ ] **Neue Konversation:** in Sitzung A `/clear` → der Kontext springt auf den neuen Wert (kein alter Wert bleibt stehen).
+- [ ] **Sprache:** Deutsch/Englisch umschalten → Balkentexte, Tooltips und Einstellungen wechseln mit; Tausenderpunkte bzw. -kommas passend.
+
+**§121c – Robustheit und Agenten**
+
+- [ ] **Hub nicht erreichbar:** Paneldeck beenden, in der noch laufenden Claude-Sitzung weiterarbeiten → die Statuszeile von Claude Code bleibt **unverzögert** und zeigt weiter die alte Zeile (kein Hängen, keine Fehlerzeile).
+- [ ] **Claude außerhalb von Paneldeck** (normales PowerShell-Fenster mit demselben `CLAUDE_CONFIG_DIR`): die Statuszeile zeigt ebenfalls die alte Zeile; Paneldeck bekommt nichts davon und zeigt nichts Falsches.
+- [ ] **Hängende alte Zeile:** `line.js` künstlich länger als 8 s laufen lassen → Claude Code wartet nicht länger als nötig; die Statuszeile fällt auf Paneldecks eigene kurze Zeile zurück.
+- [ ] **MCP:** `get_usage` ohne `session` enthält `claude_limits` (`five_hour`, `seven_day` mit `used_percent`, `resets_at`, `updated_at`, `stale`), mit `session` das Feld `statusline` (`model`, `context_used_tokens`, `context_window_tokens`, `context_used_percent`, `updated_at`); bei ausgeschaltetem Schalter fehlen beide. Alle bisherigen Felder unverändert. Stufe *Aus* → `mcp_disabled`.
+- [ ] **Schein-Meldung:** von Hand eine Meldung ohne gültigen Token an den Hub-Port schicken → wird ignoriert; mit gültigem Token, aber unbekannter Sitzungsnummer → nur die Limits ändern sich.
+- [ ] **Hooks unberührt:** Status der Sitzungen (Arbeitet/Fertig/Freigabe) und globale Hooks verhalten sich wie vorher; *Hooks entfernen* lässt den `statusLine`-Eintrag in Ruhe und umgekehrt.

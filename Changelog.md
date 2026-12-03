@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Added
+
+- **Claude usage in the sidebar** (#457): two bars at the top of the sidebar show the account-wide **5-hour and 7-day limits** (percent used and time until the reset; the newest value from any Claude instance applies to all, a value whose reset time has passed is dimmed and marked as outdated). Every Claude session row shows its **context usage and model**; the context can be shown as **percent or as tokens** (`123,456 / 1,000,000`) – *Settings → Claude → Hooks → Show context as tokens* or a click on the value. The tooltip shows folder and details. The data comes from the **status line** of Claude Code: the new switch *Settings → Claude → Hooks → Usage in the sidebar* (**off by default**) registers Paneldeck as `statusLine` in `~/.claude/settings.json` (`paneldeck.exe --statusline`). It forwards the numbers to the hub (offline, short timeouts, never blocks the status line) and then runs your previous status line command with the same input and prints its output unchanged (without a previous one it prints a short line of its own). Switching it off – or uninstalling Paneldeck – restores the previous entry exactly; an entry that someone else changed in the meantime is left alone.
+- MCP (additive): `get_usage` also returns `claude_limits` (account-wide 5-hour and 7-day limit: `used_percent`, `resets_at`, `updated_at`, `stale`) in the total and `statusline` (`model`, `context_used_tokens`, `context_window_tokens`, `context_used_percent`, `updated_at`) for one session – only with the switch on and after the first status line message.
+- New optional field `claude_context_tokens` in `settings.json` (default `false`): show the context as tokens instead of percent.
+
 ## [3.5.1] - WIP
 
 ### Added
@@ -773,6 +781,8 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...HEAD
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

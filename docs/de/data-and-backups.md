@@ -311,6 +311,12 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - `settings.json` → `editor.smart` ([Hover-Popup](editor.md#smart-modus)): `hover_width` (560, 200–2000) und `hover_height` (320, 80–1500) – Breite und Höhe des Hover-Popups in Punkten, wie mit der Maus gezogen. Zur Laufzeit zusätzlich auf den Bildschirm begrenzt; ein Wert außerhalb der Grenzen wird begrenzt, ein unlesbarer Wert ist der Standard. Mit dem Standardwert 560 × 320 schrumpft das Popup auf den Inhalt, jeder andere Wert gilt fest.
 - `settings.json` → `editor.smart` → `go_to_usages` (Standard `true`): Strg+Klick und F12 auf der Deklaration eines Symbols zeigen dessen [Verwendungen](editor.md#smart-modus) statt auf sich selbst zu springen; nur ein ausdrückliches `false` schaltet es ab (dann geht es immer zur Definition).
 
+## Neue Felder in 3.6.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder bedeuten die Standardwerte.
+- `settings.json` → `claude_context_tokens` (Standard `false`): Kontext der Claude-Sitzungen in der Seitenleiste als Token (`123.456 / 1.000.000`) statt als Prozent anzeigen; nur ein ausdrückliches `true` schaltet es ein. Siehe [Nutzungsanzeige](claude-code.md#nutzungsanzeige-limits-kontext-und-modell).
+- Neben der `settings.json` von Claude legt Paneldeck bei eingeschalteter Nutzungsanzeige `paneldeck-statusline-backup.json` ab: `{"present": true|false, "previous": <der frühere statusLine-Eintrag>}`. Beim Ausschalten wird sie gelöscht; Paneldeck liest sie sonst nirgends.
+- MCP: `get_usage` liefert zusätzlich `claude_limits` (Summe) und `statusline` (je Sitzung), siehe [Agenten-Schnittstelle](agent-interface.md).
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

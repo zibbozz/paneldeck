@@ -7,6 +7,14 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Added
+
+- **Claude-Nutzung in der Seitenleiste** (#457): Zwei Balken oben in der Seitenleiste zeigen die **5-Stunden- und 7-Tage-Limits** des Kontos (Verbrauch in Prozent und Zeit bis zum Zurücksetzen; der neueste Wert irgendeiner Claude-Instanz gilt für alle, ein Wert mit abgelaufener Reset-Zeit ist abgeblendet und als veraltet gekennzeichnet). Jede Claude-Sitzungszeile zeigt **Kontextauslastung und Modell**; der Kontext lässt sich als **Prozent oder als Token** anzeigen (`123.456 / 1.000.000`) – *Einstellungen → Claude → Hooks → Kontext als Token anzeigen* oder per Klick auf den Wert. Im Tooltip stehen Ordner und Details. Die Daten kommen aus der **Statuszeile** von Claude Code: Der neue Schalter *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* (**standardmäßig aus**) trägt Paneldeck als `statusLine` in `~/.claude/settings.json` ein (`paneldeck.exe --statusline`). Der Aufruf reicht die Zahlen an den Hub (offline, kurze Zeitgrenzen, blockiert die Statuszeile nie) und führt danach den bisherigen Statuszeilen-Befehl mit derselben Eingabe aus und gibt dessen Ausgabe unverändert aus (ohne bisherigen Befehl eine kurze eigene Zeile). Ausschalten – oder Deinstallieren von Paneldeck – stellt den früheren Eintrag genau wieder her; ein Eintrag, den inzwischen jemand anderes geändert hat, bleibt unberührt.
+- MCP (additiv): `get_usage` liefert zusätzlich `claude_limits` (5-Stunden- und 7-Tage-Limit des Kontos: `used_percent`, `resets_at`, `updated_at`, `stale`) in der Summe und `statusline` (`model`, `context_used_tokens`, `context_window_tokens`, `context_used_percent`, `updated_at`) für eine Sitzung – nur bei eingeschaltetem Schalter und nach der ersten Meldung der Statuszeile.
+- Neues optionales Feld `claude_context_tokens` in `settings.json` (Standard `false`): Kontext als Token statt als Prozent anzeigen.
+
 ## [3.5.1] - WIP
 
 ### Added
@@ -773,6 +781,8 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...HEAD
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

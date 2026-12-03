@@ -41,6 +41,15 @@ Claude sessions can be started with options for Claude Code. You set them in thr
 
 <p align="center"><img src="../images/kosten.png" alt="Cost overview" width="85%"></p>
 
+## Usage display: limits, context and model
+Optional, **off by default** (*Settings → Claude → Hooks → Usage in the sidebar*; since 3.6.0).
+- **Two bars at the top of the sidebar** show the account-wide **5-hour** and **7-day** limits: percent used and the time until the reset. The limits belong to the account, so the **newest value from any Claude instance** applies to all sessions. When the reset time has passed, the bar is dimmed and its tooltip says the value is outdated until Claude's next response; the tooltip also shows the reset clock time and how old the value is.
+- **Every Claude session row** shows the **context usage** (`ctx 12%`) and the **model**. Click the value, or use *Settings → Claude → Hooks → Show context as tokens*, to switch between percent and tokens (`123,456 / 1,000,000`). The tooltip adds the folder and details.
+- The data comes from the **status line** of Claude Code. Switching on registers Paneldeck as `statusLine` in `~/.claude/settings.json` (`paneldeck.exe --statusline`; with `CLAUDE_CONFIG_DIR` in that folder). On every update Claude Code starts it, it passes the numbers to Paneldeck (on your computer only, with short timeouts – it never blocks the status line), then runs **your previous status line command** with the same input and prints its output unchanged; without a previous one it prints a short line of its own. The previous entry is saved next to the `settings.json` (`paneldeck-statusline-backup.json`).
+- **Switching off** (or uninstalling Paneldeck) restores the previous entry exactly, or removes the entry if there was none. If someone changed the `statusLine` entry in the meantime, Paneldeck leaves it alone.
+- Only sessions that run in a Paneldeck terminal report their numbers. Profiles with their own `CLAUDE_CONFIG_DIR` use another `settings.json`; the switch only changes the one Paneldeck sees.
+- Agents see the same numbers through `get_usage` (see [Agent interface](agent-interface.md)).
+
 ## History and resume
 - **Claude history** (sidebar): search previous conversations and resume them exactly.
 - *Resume Claude sessions at program start* (*Settings → Claude → General*): after a restart of Paneldeck (also after a self-update), Claude sessions start according to *Resume after restart* (*Continue*: `--continue`, *Pick conversation*: the choice appears, *Off*: a new conversation).

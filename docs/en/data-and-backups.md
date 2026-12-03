@@ -311,6 +311,12 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - `settings.json` → `editor.smart` ([hover popup](editor.md#smart-mode)): `hover_width` (560, 200–2000) and `hover_height` (320, 80–1500) – width and height of the hover popup in points, as dragged with the mouse. Additionally limited to the screen at run time; a value outside the limits is clamped, an unreadable value is the default. With the default 560 × 320 the popup shrinks to its content, any other value is fixed.
 - `settings.json` → `editor.smart` → `go_to_usages` (default `true`): Ctrl+click and F12 on the declaration of a symbol show its [usages](editor.md#smart-mode) instead of jumping to itself; only an explicit `false` turns it off (it then always goes to the definition).
 
+## New fields in 3.6.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `claude_context_tokens` (default `false`): show the context of Claude sessions in the sidebar as tokens (`123,456 / 1,000,000`) instead of percent; only an explicit `true` switches it on. See [Usage display](claude-code.md#usage-display-limits-context-and-model).
+- Next to Claude's `settings.json` Paneldeck keeps `paneldeck-statusline-backup.json` while the usage display is on: `{"present": true|false, "previous": <the former statusLine entry>}`. It is deleted when the display is switched off; Paneldeck itself does not read it from anywhere else.
+- MCP: `get_usage` gains `claude_limits` (total) and `statusline` (per session), see [Agent interface](agent-interface.md).
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 
