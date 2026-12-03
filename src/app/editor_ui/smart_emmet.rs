@@ -97,7 +97,7 @@ impl EditorUi {
                 return false;
             }
             c.cancel_completions();
-            if !c.complete(&uri, pos, None, ticket, MAX_ITEMS) {
+            if !c.complete(&uri, pos, None, ticket, MAX_ITEMS, "") {
                 return false;
             }
             c.wait_reply(ticket, wait)
@@ -138,6 +138,7 @@ mod tests {
             additional: Vec::new(),
             snippet: true,
             preselect: false,
+            ..Default::default()
         }
     }
 

@@ -1576,7 +1576,7 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
                 let (fill, tick) = occurrence_colors(*k, &u);
                 paint_range(&text_p, doc, g, rows, r.clone(), scroll, fill);
                 if *k == crate::lsp::features::HighlightKind::Write {
-                    paint_underline(&text_p, doc, g, rows, r.clone(), scroll, tick);
+                    paint_write_bar(&text_p, doc, g, rows, r.clone(), scroll, tick);
                 }
             }
         }
@@ -1706,7 +1706,7 @@ pub(super) fn occurrence_colors(kind: crate::lsp::features::HighlightKind, u: &c
 }
 
 /// Dünne Linie unter dem Bereich `range` (Schreibzugriff, #434).
-fn paint_underline(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: std::ops::Range<usize>, scroll: f32, col: Color32) {
+fn paint_write_bar(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: std::ops::Range<usize>, scroll: f32, col: Color32) {
     for r in rows {
         let base = doc.line_to_char(r.line);
         let (rs, re) = (base + r.start, base + r.end);
