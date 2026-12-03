@@ -1457,7 +1457,10 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
         .spot(Spot::EditorStatus);
     // Problemliste des Smart-Modus (#367) unten im Editor-Reiter.
     if ed.smart.problems_open {
-        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(150.0).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
+        // Höhe wird gemerkt (#452).
+        let h = crate::panelsize::get("ed_problems_h", 150.0, 60.0, 600.0, ctx.content_rect().height(), 0.5);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_problems_h", r.response.rect.height());
     }
     // Sprungliste der Gliederung (#397, Strg+R).
     if ed.smart.outline.jump.is_some() {
@@ -1469,7 +1472,9 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     }
     // Verweisliste (#397) unten, wie die Problemliste.
     if ed.smart.nav.refs_open && ed.smart.nav.refs.is_some() {
-        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(160.0).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+        let h = crate::panelsize::get("ed_references_h", 160.0, 60.0, 600.0, ctx.content_rect().height(), 0.5);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_references_h", r.response.rect.height());
     }
     if ed.smart.window_open {
         super::smart_ui::servers_window(ctx, ed, lang);

@@ -357,7 +357,6 @@ pub fn find<'a>(list: &'a [ProcDef], key: &Value) -> Option<&'a ProcDef> {
     list.iter().find(|d| d.name.trim() == s).or_else(|| list.iter().find(|d| d.name.trim().eq_ignore_ascii_case(s)))
 }
 
-/// Alle Gruppennamen (sortiert, ohne leere).
 /// Ein Projekt wurde gelöscht (#386): seine Prozesse ziehen mit den Sitzungen nach `to`. Gibt zurück, ob sich etwas änderte.
 pub fn move_project(list: &mut [ProcDef], from: u64, to: u64) -> bool {
     let mut changed = false;
@@ -368,6 +367,26 @@ pub fn move_project(list: &mut [ProcDef], from: u64, to: u64) -> bool {
     changed
 }
 
+/// Prozesse, deren Projekt es nicht (mehr) gibt, ziehen nach `to` (#449). Das passiert z. B. bei einem frischen Start
+/// („Sitzungen merken“ aus): Das Standardprojekt bekommt eine neue Kennung, die Einträge zeigten sonst auf ein
+/// verschwundenes Projekt – sie fehlten in der Liste und für Agenten, das Badge zählte sie trotzdem. Projekt 0
+/// („in allen Projekten“) bleibt. Gibt zurück, ob sich etwas änderte.
+pub fn adopt_orphans(list: &mut [ProcDef], valid: &[u64], to: u64) -> bool {
+    let mut changed = false;
+    for d in list.iter_mut().filter(|d| d.project != 0 && !valid.contains(&d.project)) {
+        d.project = to;
+        changed = true;
+    }
+    changed
+}
+
+/// Gehört der Eintrag in die Liste des Projekts `active`? „In allen Projekten“ (0) und Einträge eines unbekannten
+/// Projekts (`known` = alle vorhandenen Kennungen) immer, damit nichts unsichtbar bleibt (#449).
+pub fn listed_in(d: &ProcDef, active: u64, known: &[u64]) -> bool {
+    d.project == 0 || d.project == active || !known.contains(&d.project)
+}
+
+/// Alle Gruppennamen (sortiert, ohne leere).
 pub fn groups(list: &[ProcDef]) -> Vec<String> {
     let mut g: Vec<String> = list.iter().map(|d| d.group.trim().to_string()).filter(|g| !g.is_empty()).collect();
     g.sort_by_key(|s| s.to_lowercase());
@@ -1003,6 +1022,18 @@ mod tests {
         assert_eq!(v.iter().map(|d| d.project).collect::<Vec<_>>(), vec![5, 3, 0]);
         assert!(!move_project(&mut v, 2, 5), "nichts mehr zu verschieben");
         assert!(!move_project(&mut v, 0, 5), "„Allgemein“ zieht nie um");
+    }
+
+    #[test]
+    fn processes_of_a_vanished_project_move_to_the_first_one() {
+        // #449: frischer Start vergibt dem Standardprojekt eine neue Kennung.
+        let mut v = vec![ProcDef::new(1, "a", "x"), ProcDef::new(2, "b", "y"), ProcDef::new(3, "c", "z")];
+        v[0].project = 7;
+        v[1].project = 0;
+        v[2].project = 2;
+        assert!(adopt_orphans(&mut v, &[2, 9], 2));
+        assert_eq!(v.iter().map(|d| d.project).collect::<Vec<_>>(), vec![2, 0, 2]);
+        assert!(!adopt_orphans(&mut v, &[2, 9], 2), "nichts mehr zu verschieben");
     }
 
     #[test]

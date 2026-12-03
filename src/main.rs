@@ -33,6 +33,7 @@ mod launch;
 mod keys;
 mod osc;
 mod palette;
+mod panelsize;
 mod paths;
 mod planning;
 mod platform;
@@ -298,17 +299,25 @@ fn main() -> eframe::Result<()> {
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).
     let quiet_start = cli.tray || started_minimized();
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_active(!quiet_start)
-            .with_title("Paneldeck")
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([640.0, 400.0])
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_icon(app_icon()),
-        ..Default::default()
-    };
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_active(!quiet_start)
+        .with_title("Paneldeck")
+        .with_inner_size([1320.0, 820.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_transparent(true)
+        .with_decorations(false)
+        .with_icon(app_icon());
+    // Lage und Größe des Hauptfensters vom letzten Lauf (#452), an die angeschlossenen Monitore angepasst.
+    if let Some((pos, size, maximized)) = app::startup_window(&dir) {
+        viewport = viewport.with_inner_size(size);
+        if let Some(p) = pos {
+            viewport = viewport.with_position(p);
+        }
+        if maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Linux (#149): Hub als Subreaper – losgelöste Nachfahren der Sitzungen bleiben im Baum des Hubs
     // (Aufrufer-Zuordnung, `platform::unix_proc`). Nur im Hub, nicht in Brücke/Weiterleitungen (die enden oben).
     #[cfg(target_os = "linux")]

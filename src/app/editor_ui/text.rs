@@ -944,6 +944,8 @@ fn mouse(ui: &mut Ui, resp: &egui::Response, doc: &mut Document, view: &mut View
     let (pressed, down, pos, time, mods) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos(), i.time, i.modifiers));
     let (m_pressed, m_down) = ui.input(|i| (i.pointer.button_pressed(Middle), i.pointer.button_down(Middle)));
     let Some(p) = pos else { return (false, false) };
+    // Kommen Drücken und Bewegung im selben Bild an (langsames Bild), zählt die Stelle des Drückens, nicht die des Zeigers danach (#448).
+    let p = if pressed { ui.input(|i| i.pointer.press_origin()).unwrap_or(p) } else { p };
     let inside_text = Rect::from_min_max(Pos2::new(g.gutter.left(), g.text.top()), Pos2::new(g.text.right() + 4.0, g.text.bottom())).contains(p);
     if view.sels.is_none() {
         return (false, false);
@@ -961,7 +963,9 @@ fn mouse(ui: &mut Ui, resp: &egui::Response, doc: &mut Document, view: &mut View
         view.blink_epoch = time;
         return (false, false);
     }
-    if let Some(DragMode::Middle { line, row, v, press, base, moved, before }) = view.drag.take() {
+    // Nur ein laufendes Mittelklick-Ziehen herausnehmen: `take()` auf jedem Bild verwarf sonst das Ziehen mit links (#448).
+    let middle = if matches!(view.drag, Some(DragMode::Middle { .. })) { view.drag.take() } else { None };
+    if let Some(DragMode::Middle { line, row, v, press, base, moved, before }) = middle {
         if !m_down {
             let mut full = false;
             if !moved {

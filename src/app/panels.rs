@@ -222,7 +222,9 @@ impl App {
         let hidden = self.files_hidden;
         let running = self.entries.get(&self.focused).and_then(|e| e.live.as_ref()).is_some_and(|s| !s.has_exited());
         let open = self.files_open;
-        egui::SidePanel::right(style::salted(Id::new("files"))).resizable(true).default_width(270.0).width_range(180.0..=520.0).show_animated(ctx, open, |ui| fixed_body(ui, |ui| {
+        // Breite wird gemerkt (#452); in einem kleinen Fenster höchstens 45 % der Fensterbreite.
+        let files_w = crate::panelsize::get("files_w", 270.0, 180.0, 520.0, ctx.content_rect().width(), 0.45);
+        let files_resp = egui::SidePanel::right(style::salted(Id::new("files"))).resizable(true).default_width(files_w).width_range(180.0..=520.0).show_animated(ctx, open, |ui| fixed_body(ui, |ui| {
             let blocked = files_blocked(&root, running, lang);
             let slow = blocked.is_none() && is_slow_root(&root);
             let chain = tree_chain(&root, &cur);
@@ -261,6 +263,27 @@ impl App {
                 tree_children(ui, Path::new(&root), hidden, &mut self.tree_cache, actions, lang, &mark);
             });
         }));
+        if open && let Some(r) = files_resp {
+            crate::panelsize::put("files_w", r.response.rect.width());
+        }
+    }
+
+    /// Layout merken (#452): geänderte Panelgrößen und die Lage des Hauptfensters in die Einstellungen übernehmen
+    /// (gespeichert wie alle Einstellungen: alle 60 s und beim Beenden).
+    pub(super) fn track_layout(&mut self, ctx: &egui::Context) {
+        if let Some(m) = crate::panelsize::take_changed() {
+            self.settings.panel_sizes = m;
+        }
+        let (outer, inner, maximized, minimized, ppp) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.maximized.unwrap_or(false), v.minimized.unwrap_or(false), i.pixels_per_point)
+        });
+        let native = ctx.native_pixels_per_point().unwrap_or(ppp);
+        let zoom = if native > 0.0 { ppp / native } else { 1.0 };
+        let (o, s) = (outer.map(|r| (r.min.x, r.min.y)), inner.map(|r| (r.width(), r.height())));
+        if let Some(w) = crate::panelsize::window_to_save(self.settings.main_window, o, s, maximized, minimized, zoom, native) {
+            self.settings.main_window = Some(w);
+        }
     }
 
     pub(super) fn queue_ui(&mut self, ctx: &egui::Context) {
@@ -804,6 +827,7 @@ impl App {
             (lang.t("Warteschlange der Sitzung", "Session queue").into(), self.binding_text("queue"), Action::OpenQueue(f)),
             (lang.t("Änderungen (Diff) ein/aus", "Toggle changes (diff)").into(), self.binding_text("diff"), Action::ToggleDiff),
             (lang.t("Notizen der Sitzung", "Session notes").into(), self.binding_text("notes"), Action::OpenNotes(f)),
+            (lang.t("ID der Sitzung kopieren", "Copy session ID").into(), String::new(), Action::CopyId(f)),
             (lang.t("Prompt-Bibliothek", "Prompt library").into(), String::new(), Action::OpenPrompts),
             (lang.t("Sitzung in eigenem Fenster öffnen", "Open session in own window").into(), String::new(), Action::Detach(f)),
             (lang.t("CLAUDE.md / Claude-Dateien bearbeiten", "Edit CLAUDE.md / Claude files").into(), self.binding_text("editor"), Action::OpenEditor),

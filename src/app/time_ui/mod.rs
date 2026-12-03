@@ -270,9 +270,11 @@ impl TimeUi {
             // Der Kalender braucht die ganze Anwendung (`calendar_ui::show(app, ui)`): `App::time_view` zeichnet ihn im
             // Hauptbereich (eigener Detailbereich rechts), hier nur Leiste und Hinweise.
         } else {
-            egui::SidePanel::right(style::salted(Id::new("time_detail")))
+            // Breite wird gemerkt (#452).
+            let detail_w = crate::panelsize::get("time_detail_w", 400.0, 300.0, 700.0, ctx.content_rect().width(), 0.6);
+            let detail = egui::SidePanel::right(style::salted(Id::new("time_detail")))
                 .resizable(true)
-                .default_width(400.0)
+                .default_width(detail_w)
                 .width_range(300.0..=700.0)
                 .frame(egui::Frame::side_top_panel(&ctx.style()).fill(bg))
                 .show(ctx, |ui| {
@@ -293,6 +295,7 @@ impl TimeUi {
                         });
                     });
                 });
+            crate::panelsize::put("time_detail_w", detail.response.rect.width());
             egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).fill(bg)).show(ctx, |ui| match self.sub {
                 Sub::Alarms => self.alarm_list(ui, env),
                 Sub::Timers => self.timer_list(ui, env),

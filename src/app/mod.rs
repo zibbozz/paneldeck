@@ -535,6 +535,8 @@ enum Action {
     OpenCleanup,
     OpenPrompts,
     OpenNotes(u64),
+    /// ID der Sitzung (dieselbe wie bei den MCP-Werkzeugen) in die Zwischenablage (#454).
+    CopyId(u64),
     /// Agenten-Kette einer Sitzung aufheben (nur der Nutzer, Kontextmenü, #152).
     ResetAgentChain(u64),
     /// Mini-Suche „Ticket verknüpfen“ für die Sitzung öffnen.
@@ -1322,6 +1324,17 @@ fn build_fonts(choice: &str) -> egui::FontDefinitions {
     fonts
 }
 
+/// Gemerkte Lage des Hauptfensters für den Start (#452): Position (falls auf einem Monitor), Größe (in die Arbeitsfläche
+/// des Monitors begrenzt) und „maximiert“. `None`, wenn nichts gemerkt ist.
+pub fn startup_window(dir: &std::path::Path) -> Option<(Option<[f32; 2]>, [f32; 2], bool)> {
+    // Nur lesen (keine Sicherung einer defekten Datei: das macht `App::new`).
+    let text = std::fs::read_to_string(dir.join("settings.json")).ok()?;
+    let s: Settings = serde_json::from_str(state::strip_bom(&text)).ok()?;
+    let w = s.main_window.filter(|w| w.valid())?;
+    let (pos, size) = multiwin::fit_window(Some(Pos2::new(w.x, w.y)), Vec2::new(w.w, w.h), w.ppp, crate::platform::window::point_on_screen, crate::platform::window::work_area);
+    Some((pos.map(|p| [p.x, p.y]), [size.x, size.y], w.maximized))
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Schrift wird in update() über apply_font gesetzt.
@@ -1333,6 +1346,7 @@ impl App {
         });
         let mut settings: Settings = state::load_json(&dir.join("settings.json")).unwrap_or_default();
         settings.sanitize();
+        crate::panelsize::load(&settings.panel_sizes);
         // `--lang`: nur für diesen Start (beim Speichern bleibt die gespeicherte Sprache, siehe `state::ser_language`).
         if let Some(l) = crate::cli::get().lang {
             state::set_lang_override(l, settings.language);
@@ -1611,6 +1625,11 @@ impl App {
         }
         let first_project = app.projects[0].id;
         let valid: Vec<u64> = app.projects.iter().map(|p| p.id).collect();
+        // Einträge der Prozessliste sind Konfiguration (#449): zeigt ein Eintrag auf ein verschwundenes Projekt (frischer
+        // Start vergibt eine neue Kennung), zieht er ins erste Projekt um und wird gespeichert.
+        if crate::procs::adopt_orphans(&mut app.procs.defs, &valid, first_project) {
+            app.procs_save();
+        }
         for e in app.entries.values_mut() {
             if !valid.contains(&e.meta.project) {
                 e.meta.project = first_project;
@@ -4345,6 +4364,11 @@ impl App {
             Action::OpenNotes(id) => {
                 self.notes_open = if self.notes_open == Some(id) { None } else { Some(id) };
             }
+            Action::CopyId(id) => {
+                ctx.copy_text(id.to_string());
+                let lang = self.settings.language;
+                self.push_toast(format!("{} {id} {}", lang.t("Sitzungs-ID", "Session ID"), lang.t("kopiert", "copied")), toasts::ToastKind::Info, None);
+            }
             Action::ResetAgentChain(id) => {
                 if taint::reset(&mut self.entries, id) {
                     self.save_state();
@@ -5051,6 +5075,7 @@ impl eframe::App for App {
         // Warteschlangen, die vor einem Entwurf in der Eingabezeile warten (#447).
         self.poll_queue_drafts();
 
+        self.track_layout(ctx);
         if self.last_save.elapsed() > Duration::from_secs(60) {
             self.save_all();
             self.last_save = Instant::now();
@@ -5365,6 +5390,10 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
             cx.actions.push(Action::LinkTicket(id));
             ui.close();
         }
+        if ui.button(format!("{} ({id})", lang.t("ID kopieren", "Copy ID"))).clicked() {
+            cx.actions.push(Action::CopyId(id));
+            ui.close();
+        }
         for b in hidden_btns {
             let (label, action) = match b {
                 PaneBtn::Reload => (lang.t("Neu laden …", "Reload …"), Action::RequestReload(id)),
@@ -5457,6 +5486,25 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         }
         ui.painter().galley(Pos2::new(x - w, cy - g.size().y / 2.0), g, weak);
         x -= w + 12.0;
+    }
+    // Sitzungs-ID (#454) ausgegraut hinter dem Namen, wenn Platz ist: fokussierbar (Tab), Enter/Klick kopiert sie.
+    {
+        let g = ui.painter().layout_no_wrap(format!("#{id}"), FontId::proportional(11.0), weak.gamma_multiply(0.8));
+        let at = Pos2::new(name_end + 6.0, cy - g.size().y / 2.0);
+        if x - (at.x + g.size().x) > 12.0 {
+            let r = Rect::from_min_size(at, g.size()).expand2(Vec2::new(3.0, 2.0));
+            let resp = ui.interact(r, Id::new(("pane_id", id)), Sense::click());
+            let tip = format!("{} {id} – {}", lang.t("Sitzungs-ID", "Session ID"), lang.t("Klick oder Enter kopiert sie", "click or Enter copies it"));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{} {id}", lang.t("Sitzungs-ID", "Session ID"))));
+            let col = if resp.hovered() || resp.has_focus() { weak } else { weak.gamma_multiply(0.8) };
+            if resp.has_focus() {
+                ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0_f32, style::brand()), StrokeKind::Inside);
+            }
+            ui.painter().galley(at, g, col);
+            if resp.on_hover_text(tip).clicked() {
+                cx.actions.push(Action::CopyId(id));
+            }
+        }
     }
     ui.scope_builder(
         UiBuilder::new().max_rect(Rect::from_min_max(
