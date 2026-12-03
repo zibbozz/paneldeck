@@ -140,8 +140,8 @@ pub fn lang_from_disk(dir: &std::path::Path) -> Option<Lang> {
 
 /// Sprache aus `settings.json` des Datenordners übernehmen (für Prozesse ohne Oberfläche, z. B. die MCP-Brücke).
 pub fn init_lang_from_disk(dir: &std::path::Path) {
-    let l = load_json::<Settings>(&dir.join("settings.json")).map(|s| s.language).unwrap_or(Lang::En);
-    set_lang(l);
+    // Nur lesen (#470): Eine unlesbare Datei legt allein der Hub beiseite und meldet sie, nie die Brücke.
+    set_lang(lang_from_disk(dir).unwrap_or(Lang::En));
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1121,15 +1121,10 @@ pub fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
+/// JSON-Datendatei laden. `None` = fehlt oder unlesbar; eine unlesbare Datei (Lese-/UTF-8-/JSON-Fehler) wird zu
+/// `<name>.unlesbar-<zeit>.json` umbenannt und beim Start gemeldet (#470, `datafile`).
 pub fn load_json<T: for<'de> Deserialize<'de>>(path: &std::path::Path) -> Option<T> {
-    let s = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(strip_bom(&s)) {
-        Ok(v) => Some(v),
-        Err(_) => {
-            backup_corrupt(path);
-            None
-        }
-    }
+    crate::datafile::load_json(path)
 }
 
 /// Atomar schreiben (erst temporäre Datei, dann umbenennen).
@@ -1142,6 +1137,10 @@ pub fn save_json<T: Serialize>(path: &std::path::Path, value: &T) {
 /// Schreibt über eine temporäre Datei daneben und benennt sie dann um – ein Absturz mitten im
 /// Schreiben hinterlässt nie eine halb geschriebene Zieldatei.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    // Unlesbar und nicht beiseitezulegen (#470): in diesem Lauf nie überschreiben.
+    if crate::datafile::is_blocked(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {}", path.display(), t("nicht gespeichert (beim Start unlesbar)", "not saved (unreadable at start)"))));
+    }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".tmp");
     let tmp = path.with_file_name(name);
@@ -1195,13 +1194,20 @@ pub fn backup_corrupt(path: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// Zustand tolerant laden: eine einzelne ungültige Sitzung verwirft nicht alles. Gibt (Zustand, Hinweistext) zurück.
+/// Ganz unlesbar (Lesefehler, kein UTF-8, kein JSON-Objekt): umbenannt zu `state.unlesbar-<zeit>.json` und im
+/// Startdialog gemeldet (#470, `datafile`); einzelne ungültige Teile: übersprungen, Kopie `state.defekt-<sek>.json`.
 pub fn load_saved(path: &std::path::Path) -> (SavedState, Option<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else { return (SavedState::default(), None) };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(strip_bom(&text)) else {
-        let b = backup_corrupt(path);
-        let bk = b.map(|p| p.display().to_string()).unwrap_or_default();
-        let msg = if lang() == Lang::De { format!("Zustandsdatei war beschädigt – Sicherung: {bk}") } else { format!("State file was corrupt – backup: {bk}") };
-        return (SavedState::default(), Some(msg));
+    let crate::datafile::Text::Ok(text) = crate::datafile::read_text(path) else { return (SavedState::default(), None) };
+    let mut v = match serde_json::from_str::<serde_json::Value>(strip_bom(&text)) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            crate::datafile::quarantine(path, crate::datafile::Reason::NotObject);
+            return (SavedState::default(), None);
+        }
+        Err(e) => {
+            crate::datafile::quarantine(path, crate::datafile::Reason::Invalid(e.to_string()));
+            return (SavedState::default(), None);
+        }
     };
     let sessions_v = v.as_object_mut().and_then(|o| o.remove("sessions"));
     let mut note: Option<String> = None;

@@ -20,7 +20,7 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | File/folder | Contents |
 |---|---|
 | `settings.json` | settings (hand-editable); `settings.json.bak-<time>` = copy made by `--reset-settings` |
-| `state.json` | sessions, projects, layout, further windows (`state.defekt.json` = backup if the file was corrupted; `state.json.bak-<date>` = backup made when *Remember sessions* was switched off) |
+| `state.json` | sessions, projects, layout, further windows (`state.defekt-<seconds>.json` = copy made when single sessions or parts of the file were invalid and skipped; `state.json.bak-<date>` = backup made when *Remember sessions* was switched off) |
 | `paneldeck.db` | the local database (SQLite, schema version 13 since 3.2.0) with the to-do list, projects and tickets (`paneldeck.db-wal` / `-shm` exist while the app runs) |
 | `backups/` | automatic and manual copies of the database (the folder can be changed) |
 | `scrollback/` | saved terminal history |
@@ -44,6 +44,15 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `cleanup-pending.json` | clean-up steps scheduled for the next start (internal, see [Clean up](#clean-up); deleted once they ran) |
 
 `settings.json`, `state.json`, `prompts.json`, `themes/*.json`, `system-prompt.md`, `chats/*.json`, `processes.json`, `save-actions.json` and `mcp-log.jsonl` are stable formats: newer versions keep reading older files, and new fields are optional.
+
+### Unreadable files at start
+Paneldeck never silently replaces your data with defaults (since 3.5.2):
+- If `settings.json`, `state.json`, `prompts.json`, `templates.json`, `processes.json`, `save-actions.json` or `paneldeck.db` cannot be read (locked, e.g. by a virus scanner, no permission, not UTF-8) or cannot be understood (not valid JSON, not an SQLite database), the file is **renamed** to `<name>.unlesbar-<YYYYMMDD-HHMMSS>.<ext>` (e.g. `settings.unlesbar-20261203-101500.json`; never overwritten, `-2`, `-3` … if the name is taken; for the database `-wal`/`-shm` move along). Paneldeck then starts with defaults for that file.
+- If the file cannot even be renamed, it stays unchanged in place and is **not saved during this session** (quit Paneldeck, check the file, start again).
+- If `paneldeck.db` is missing or empty (0 bytes) although `state.json` or `settings.json` exist, this is reported as possible data loss; a new, empty database is created afterwards. Not after a clean-up that deleted the database on purpose.
+- A **dialog at start** lists each file, the reason and where the original went, with the buttons *Restore last backup …* (opens *Settings → Data & backup → Restore*), *Open folder* (the data folder) and *Continue with defaults*.
+- To use a moved file again, fix it, quit Paneldeck and rename it back. *Clean up* never deletes `*.unlesbar-*` files; delete them yourself once you no longer need them.
+- Single invalid entries in an otherwise readable file (a session in `state.json`, an entry in `processes.json` or `save-actions.json`) are skipped as before; the rest stays, and a copy `<name>.defekt-<seconds>.json` keeps the original (the newest 5 are kept). Older versions wrote `state.defekt.json`; such files are left alone.
 
 ## Chat histories
 Each [chat](chat.md) keeps its history in `chats/<id>.json` (`<id>` = the session id; format version 1, since 2.2.0):
@@ -101,7 +110,7 @@ The entries of the [process list](processes.md) (since 2.6.0, format version 1):
 
 - Required per entry: `id` (unique number > 0), `name`, `command`. Everything else is optional; a missing field means its default and is not written: `cwd` (empty = the shell's default folder), `shell` (the id of a detected shell such as `powershell`, `pwsh`, `cmd`, `gitbash`, `wsl:<distribution>`; empty = PowerShell), `env`, `project` (`0` = none), `group` (empty = none), `order` (`0`; lower starts first), `autostart` (`"never"` default, `"paneldeck"`, `"project"`; unknown values count as `"never"`), `log_file` (`false`).
 - `env`: a list of `{ "name", "value_protected" }`. The value is **only** stored as `value_protected` = Base64 of a Windows DPAPI blob (current user) – never as plain text; a value that cannot be decrypted (other user or computer) is left out at start with a notice. Names may not contain `=` or spaces, and names starting with `PANELDECK_` are refused.
-- Reading is tolerant: a BOM is allowed, an invalid entry is skipped (the file is first saved as `processes.defekt-<time>.json`), duplicate or missing ids are renumbered. **Unknown fields are kept** when Paneldeck saves (in the entries and at the top level), so newer versions can add fields. The file is written atomically. Paneldeck does not overwrite the file when it could not read it (e.g. locked) or could not back up a damaged file, or when its `version` is newer than the one this Paneldeck knows – changes to the list are then not saved, with a notice.
+- Reading is tolerant: a BOM is allowed, an invalid entry is skipped (the file is first saved as `processes.defekt-<time>.json`), duplicate or missing ids are renumbered. **Unknown fields are kept** when Paneldeck saves (in the entries and at the top level), so newer versions can add fields. The file is written atomically. A file that cannot be read at all is moved aside and reported (see [Unreadable files at start](#unreadable-files-at-start)). Paneldeck does not overwrite the file when it could neither read nor move it (e.g. locked) or could not back up a damaged file, or when its `version` is newer than the one this Paneldeck knows – changes to the list are then not saved, with a notice.
 - Run states, output and detected addresses are not stored: after a restart every entry is stopped.
 
 ## Actions on save (save-actions.json)

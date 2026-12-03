@@ -66,6 +66,7 @@ mod prompt_ui;
 mod palette_ui;
 mod osc52;
 mod link_ask;
+mod data_issues;
 mod list_edit;
 mod llama_settings_ui;
 mod llama_ui;
@@ -1141,6 +1142,8 @@ pub struct App {
     taskbar: crate::platform::taskbar::Taskbar,
     /// Offene Rückfrage „Link öffnen?“ für OSC-8-Links mit anderem Schema als http/https (#183, `link_ask.rs`).
     link_ask: Option<link_ask::LinkAsk>,
+    /// Beim Start nicht ladbare Datendateien (#470, `data_issues.rs`): offen, solange nicht leer.
+    data_issues: Vec<crate::datafile::Problem>,
     hwnd: Option<isize>,
     in_tray: bool,
     editor: Option<Editor>,
@@ -1339,6 +1342,8 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Schrift wird in update() über apply_font gesetzt.
         let dir = state::data_dir();
+        // Gab es Daten eines früheren Laufs? (#470: vor dem Laden fragen – eine unlesbare Datei wird dabei beiseitegelegt.)
+        let had_data = crate::datafile::had_data(&dir);
         // Vorgemerktes Aufräumen (#307) zuerst: es kann Einstellungen, Zustand und Datenbank betreffen.
         let cleanup_report = crate::cleanup::apply_pending(&dir, || {
             let s: Settings = state::load_json(&dir.join("settings.json")).unwrap_or_default();
@@ -1374,9 +1379,22 @@ impl App {
         // Sicherung von vor 3.2.0 (Schema < 13, #386): Zugriff der Ticket-Projekte steht danach auf den Standards.
         let restore_resets_access = matches!(restore_result, Some(Ok(_))) && mcp::access_gate::restore_resets_access(mcp::access_gate::file_schema_version(&dir.join(crate::db::FILE)));
         let backup_dir = crate::cli::get().backup_dir.clone().unwrap_or_else(|| crate::backup::dir(&dir, &settings.backup_dir));
-        let (db, db_error) = match crate::db::open(&dir, &backup_dir) {
-            Ok(d) => (Some(d), None),
-            Err(e) => (None, Some(e.message(settings.language))),
+        // #470: fehlende/leere Datenbank trotz Daten melden (nicht nach einem vorgemerkten Aufräumen, das sie bewusst
+        // löschen kann); eine unlesbare bzw. fremde Datei beiseitelegen. Ließ sie sich nicht beiseitelegen: nicht öffnen.
+        let db_path = dir.join(crate::db::FILE);
+        let db_ok = crate::datafile::check_db(&db_path, had_data && cleanup_report.is_none());
+        let (db, db_error) = if !db_ok {
+            (None, Some(settings.language.t("Die Datenbank ist unlesbar und wird in diesem Lauf nicht benutzt.", "The database is unreadable and is not used during this session.").to_string()))
+        } else {
+            match crate::db::open(&dir, &backup_dir) {
+                Ok(d) => (Some(d), None),
+                Err(e) => {
+                    if let crate::db::OpenError::Other(m) = &e {
+                        crate::datafile::report(crate::datafile::Problem { path: db_path.clone(), reason: crate::datafile::Reason::DbOpen(m.clone()), moved_to: None, move_error: None });
+                    }
+                    (None, Some(e.message(settings.language)))
+                }
+            }
         };
         let shells = shells::detect();
         crate::shellinit::init(&dir);
@@ -1531,6 +1549,7 @@ impl App {
             vt_limits: HashMap::new(),
             taskbar: Default::default(),
             link_ask: None,
+            data_issues: Vec::new(),
             hwnd: crate::platform::window::hwnd_from(cc),
             in_tray: false,
             editor: None,
@@ -3246,7 +3265,7 @@ impl App {
         // Ebenso die Rückfrage „Schließen“: kein Terminal hält den Fokus (der liegt auf „Abbrechen“), Esc/Enter gehören ihr.
         // Die Rückfrage vor dem Einfügen mehrerer Zeilen zeichnet erst nach den Terminals: ohne das bekäme das Terminal
         // im ersten Bild noch Tasten (#217).
-        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) {
+        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) {
             models_ui::release_focus(ctx);
         }
         // Weitere Dialoge über dem Terminal (#255): Neue Sitzung, Prompt an alle, Vorlagen, Worktree schließen. Nur ein
@@ -5040,6 +5059,8 @@ impl eframe::App for App {
             self.access_dialog_ui(ctx);
             self.time_overlay(ctx);
         }
+        // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.
+        self.data_issues_ui(ctx);
         self.detached_windows(ctx, &mut actions);
         self.text_prompt_ui(ctx, &mut actions);
         self.dialogs(ctx, &mut actions);
