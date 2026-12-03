@@ -7,6 +7,13 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Fixed
+
+- Installer: Nach dem Installieren über eine bestehende Installation konnte ein leerer Datenordner übrig bleiben, Einstellungen, Sitzungen und Projekte waren dann weg. Bevor der Installer etwas ändert, kopiert er jetzt einen vorhandenen Ordner `paneldeck-data` neben `paneldeck.exe` nach `%LOCALAPPDATA%\Paneldeck-Backups\<JJJJ-MM-TT_HHMMSS>-pre-<Version>`. Das gilt für das Setup von Hand und für das Selbst-Update. Der Datenordner wird dabei nur kopiert, nie verschoben oder verändert. Installer und Deinstaller löschen in `Paneldeck-Backups` nie etwas. Scheitert die Sicherung (Datenträger voll, kein Zugriff, gesperrte Datei), bricht das Setup mit einer Meldung ab und ändert nichts. Im stillen Modus (`/S`, Selbst-Update) endet es dann mit Exit-Code 2.
+- Deinstallation: Bei der Frage, ob der Datenordner (`paneldeck-data`) gelöscht werden soll, ist jetzt **Nein** vorausgewählt. Eine stille Deinstallation (`/S`) behält die Daten immer. Bisher löschte ein Druck auf Enter alle Einstellungen, Sitzungen und Verläufe.
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +760,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
