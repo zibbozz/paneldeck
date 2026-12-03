@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.5.1] - 2026-12-03
+
+### Fixed
+
+- Installer: an update could leave users with an empty data folder (settings, sessions and projects gone) after installing over an existing installation. Before it changes anything, the installer (manual setup and self-update alike) now copies an existing `paneldeck-data` folder next to `paneldeck.exe` to `%LOCALAPPDATA%\Paneldeck-Backups\<YYYY-MM-DD_HHMMSS>-pre-<version>`. The data folder itself is only copied, never moved or changed, and installer and uninstaller never delete anything in `Paneldeck-Backups`. If the backup fails (disk full, no access, locked file), setup stops with a message and changes nothing; in silent mode (`/S`, self-update) it exits with code 2.
+- Uninstaller: the question whether to delete the data folder (`paneldeck-data`) now has **No** as the default button, and a silent uninstall (`/S`) always keeps the data. Before, pressing Enter deleted all settings, sessions and history.
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +760,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

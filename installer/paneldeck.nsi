@@ -151,12 +151,21 @@ LangString STR_LlamaBusy ${LANG_GERMAN} "llama.cpp wird gerade benutzt (läuft e
 LangString STR_LlamaFail ${LANG_ENGLISH} "llama.cpp could not be written completely (disk full?). The previous llama.cpp was kept unchanged."
 LangString STR_LlamaFail ${LANG_GERMAN} "llama.cpp ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige llama.cpp bleibt unverändert."
 
+LangString STR_BackupFail ${LANG_ENGLISH} "Your Paneldeck data (paneldeck-data) could not be backed up before the update (disk full or no access?). Setup was cancelled and nothing was changed."
+LangString STR_BackupFail ${LANG_GERMAN} "Deine Paneldeck-Daten (paneldeck-data) konnten vor dem Update nicht gesichert werden (Datenträger voll oder kein Zugriff?). Das Setup wurde abgebrochen, nichts wurde geändert."
+
+; Sicherung des Datenordners vor dem Überinstallieren (3.5.1)
+!include "backup-data.nsh"
+
 Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
 FunctionEnd
 
 Section "$(NAME_Main)" SecMain
   SectionIn RO
+  ; Vor jeder Änderung: vorhandenen Datenordner nach %LOCALAPPDATA%\Paneldeck-Backups kopieren; scheitert das, endet das
+  ; Setup hier (Exit-Code 2), ohne etwas zu ändern.
+  Call BackupDataDir
   SetOutPath "$INSTDIR"
   ; Läuft Paneldeck gerade (Update), sind die Dateien gesperrt – umbenennen darf Windows aber (InstallBusyFile). Die laufende
   ; Instanz bleibt unberührt, die neuen Dateien liegen sofort am Platz. Reihenfolge: erst die ConPTY, dann paneldeck.exe –
@@ -564,7 +573,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\Paneldeck"
   ; Daten (Einstellungen, Verläufe) nur auf Wunsch löschen
   IfFileExists "$INSTDIR\paneldeck-data\*.*" 0 +3
-    MessageBox MB_YESNO|MB_ICONQUESTION "Einstellungen, Sitzungen und gespeicherte Verläufe (paneldeck-data) ebenfalls löschen?$\n$\nDelete settings, sessions and saved history (paneldeck-data) as well?" IDNO +2
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Einstellungen, Sitzungen und gespeicherte Verläufe (paneldeck-data) ebenfalls löschen?$\n$\nDelete settings, sessions and saved history (paneldeck-data) as well?" /SD IDNO IDNO +2
     RMDir /r "$INSTDIR\paneldeck-data"
   RMDir "$INSTDIR"
 SectionEnd
