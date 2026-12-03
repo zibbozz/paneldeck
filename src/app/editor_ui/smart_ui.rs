@@ -596,6 +596,7 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
     let u = style::ui();
     // Ergebnis der Ränder: neue Größe, Ziehen, Ende des Ziehens, Doppelklick.
     let mut grip: Option<((f32, f32), bool, bool, bool)> = None;
+    let mut held_grip = false;
     let r = egui::Area::new(id).order(egui::Order::Tooltip).fixed_pos(h.at + Vec2::new(0.0, 14.0)).constrain(true).show(ui.ctx(), |ui| {
         let fr = egui::Frame::popup(ui.style()).show(ui, |ui| {
             if fixed {
@@ -603,10 +604,9 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
             } else {
                 ui.set_max_width(w);
             }
-            let mut sa = egui::ScrollArea::vertical().id_salt("hover_scroll").max_height(hgt).auto_shrink([!fixed, !fixed]);
-            if fixed {
-                sa = sa.min_scrolled_height(hgt);
-            }
+            // Mindesthöhe = Zielhöhe: Die Fläche (Area) gibt nur die Größe des Vorbilds frei; ohne sie bliebe der
+            // Scrollbereich bei egui's 64 Punkten hängen. Mit der Standardgröße schrumpft er trotzdem auf kurzen Inhalt.
+            let sa = egui::ScrollArea::vertical().id_salt("hover_scroll").max_height(hgt).min_scrolled_height(hgt).auto_shrink([!fixed, !fixed]);
             sa.show(ui, |ui| {
                 for (sev, msg) in &h.diags {
                     let (icon, c) = match sev {
@@ -648,11 +648,16 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
             ("b", Rect::from_min_max(Pos2::new(rc.left() + t, rc.bottom() - t), Pos2::new(rc.right() - 14.0, rc.bottom())), egui::CursorIcon::ResizeVertical, (0.0, 1.0)),
             ("c", Rect::from_min_max(rc.right_bottom() - Vec2::splat(14.0), rc.right_bottom()), egui::CursorIcon::ResizeNwSe, (1.0, 1.0)),
         ];
-        let (mut dx, mut dy, mut dragging, mut stopped, mut double) = (0.0, 0.0, false, false, false);
+        let (mut dx, mut dy, mut dragging, mut stopped, mut double, mut held) = (0.0, 0.0, false, false, false, false);
         for (name, zone, cursor, (mx, my)) in zones {
             let resp = ui.interact(zone, id.with(name), Sense::click_and_drag()).on_hover_cursor(cursor);
             if resp.double_clicked() {
                 double = true;
+            }
+            // Schon das Drücken zählt: Zieht man schnell nach außen, verlässt der Zeiger das Popup, bevor egui das
+            // Ziehen erkennt – ohne das schlösse es sich.
+            if resp.is_pointer_button_down_on() {
+                held = true;
             }
             if resp.dragged() {
                 dragging = true;
@@ -670,12 +675,14 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
         if dragging || stopped || double {
             grip = Some(((w + dx, hgt + dy), dragging, stopped, double));
         }
+        held_grip = held;
     });
     let at_rect = r.response.rect;
     let mut save = None;
     if let Some(h) = ed.smart.info.hover.as_mut() {
         h.rect = Some(at_rect);
-        h.dragging = false;
+        // Gedrückt auf einem Griff gilt schon als Ziehen (offen halten), ohne die Größe zu ändern.
+        h.dragging = held_grip;
         if let Some((want, dragging, stopped, double)) = grip {
             if double {
                 h.live = None;
@@ -683,7 +690,7 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
             } else {
                 let (nw, nh) = super::smart_info::clamp_hover_size(want.0, want.1, screen);
                 h.live = Some((nw, nh));
-                h.dragging = dragging;
+                h.dragging = dragging || held_grip;
                 if stopped {
                     save = Some((nw.round() as u32, nh.round() as u32));
                 }
