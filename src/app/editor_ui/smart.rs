@@ -138,6 +138,9 @@ pub(crate) struct SmartUi {
     pub edit: super::smart_edit::EditState,
     /// Gliederung im linken Bereich und Sprungliste (#397).
     pub outline: super::smart_outline::Outline,
+    /// Symbol im Projekt suchen (#433) und Auswahl erweitern (#435).
+    pub symbols: super::smart_symbols::Symbols,
+    pub select: super::smart_select::SelectState,
     /// Läufe für MCP (#397): Formatieren über den Server, `fix_all`.
     pub agent: super::smart_agent::Agent,
     /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
@@ -624,7 +627,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) {
+            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) {
                 continue;
             }
             match r {
@@ -648,6 +651,7 @@ impl EditorUi {
             }
         }
         busy |= self.nav_tick();
+        busy |= self.symbols_tick(now);
         busy |= self.outline_tick(now, settings);
         // MCP-Läufe (#397) nach dem Einsortieren der Antworten: abgebrochene Anfragen erkennen.
         busy |= self.agent_tick();

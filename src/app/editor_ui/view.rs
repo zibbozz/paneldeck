@@ -152,6 +152,14 @@ pub(super) enum Cmd {
     OutlineJump(u64),
     OutlineJumpClose,
     OutlineGoto(u64, usize),
+    // ---- Symbol im Projekt suchen, Auswahl erweitern/verkleinern (#433, #435)
+    /// Suchfeld öffnen (Strg+T), schließen, zum Treffer springen.
+    SymbolSearch(u64),
+    SymbolSearchClose,
+    SymbolSearchGoto(usize),
+    /// Auswahl der Gruppe erweitern bzw. verkleinern.
+    ExtendSelection(u64),
+    ShrinkSelection(u64),
     // ---- Umbenennen, Quick-Fixes, Vorschau (#397)
     /// Umbenennen am Cursor der Gruppe (F2), Eingabe bestätigen bzw. abbrechen.
     Rename(u64),
@@ -275,12 +283,17 @@ impl super::super::App {
         let snippet = self.ed.smart.snippet.as_ref().is_some_and(|s| s.group == g);
         let mut smart_ids: Vec<&str> = vec!["ed_back", "ed_back_alt", "ed_forward", "ed_forward_alt"];
         if text_tab {
-            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt", "ed_rename", "ed_rename_alt", "ed_quick_fix", "ed_quick_fix_alt", "ed_outline", "ed_outline_alt"]);
+            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt", "ed_rename", "ed_rename_alt", "ed_quick_fix", "ed_quick_fix_alt", "ed_outline", "ed_outline_alt", "ed_symbol_search", "ed_symbol_search_alt"]);
+            // Alt+Umschalt+←/→ gehören ohne Smart-Modus weiter dem Text (Auswahl um ein Zeichen): nur dort verbrauchen (#435).
+            if doc.is_some_and(|d| matches!(self.ed.smart.state_of(d), super::smart::State::Running(_))) {
+                smart_ids.extend(["ed_extend_selection", "ed_extend_selection_alt", "ed_shrink_selection", "ed_shrink_selection_alt"]);
+            }
         }
         let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
         let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
         let renaming = self.ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g);
         let jumping = self.ed.smart.outline.jump.is_some();
+        let searching = self.ed.smart.symbols.search.is_some();
         let fix_menu = self.ed.smart.edit.fixes.as_ref().is_some_and(|f| f.group == g && f.menu);
         let problems_key = self.binding("ed_problems");
         // KI-Vervollständigung (#397): Tab, Strg+→ und Esc gehören einem Vorschlag; das Kürzel fragt von Hand.
@@ -328,6 +341,8 @@ impl super::super::App {
                 }
             } else if jumping && take0(Modifiers::NONE, Key::Escape) {
                 cmds.push(Cmd::OutlineJumpClose);
+            } else if searching && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::SymbolSearchClose);
             } else if renaming && take0(Modifiers::NONE, Key::Escape) {
                 cmds.push(Cmd::RenameCancel);
             } else if fix_menu && take0(Modifiers::NONE, Key::Escape) {
@@ -365,6 +380,9 @@ impl super::super::App {
                         "ed_rename" | "ed_rename_alt" => cmds.push(Cmd::Rename(g)),
                         "ed_quick_fix" | "ed_quick_fix_alt" => cmds.push(Cmd::QuickFix(g, None)),
                         "ed_outline" | "ed_outline_alt" => cmds.push(Cmd::OutlineJump(g)),
+                        "ed_symbol_search" | "ed_symbol_search_alt" => cmds.push(Cmd::SymbolSearch(g)),
+                        "ed_extend_selection" | "ed_extend_selection_alt" => cmds.push(Cmd::ExtendSelection(g)),
+                        "ed_shrink_selection" | "ed_shrink_selection_alt" => cmds.push(Cmd::ShrinkSelection(g)),
                         _ => cmds.push(Cmd::NavStep(false)),
                     }
                 }
@@ -854,6 +872,26 @@ impl super::super::App {
                 self.ed.want_focus = true;
             }
             Cmd::OutlineGoto(doc, row) => self.ed.outline_goto(doc, row),
+            Cmd::SymbolSearch(g) => {
+                if let Some(h) = self.ed.symbols_open(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::SymbolSearchClose => {
+                self.ed.symbols_close();
+                self.ed.want_focus = true;
+            }
+            Cmd::SymbolSearchGoto(i) => self.ed.symbols_goto(i),
+            Cmd::ExtendSelection(g) => {
+                if let Some(h) = self.ed.smart_extend_selection(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::ShrinkSelection(g) => {
+                if let Some(h) = self.ed.smart_shrink_selection(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
             Cmd::Rename(g) => {
                 if let Some(h) = self.ed.smart_rename_start(g) {
                     self.ed.set_hint(h);
@@ -1383,6 +1421,10 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     // Sprungliste der Gliederung (#397, Strg+R).
     if ed.smart.outline.jump.is_some() {
         super::smart_outline::jump_popup(ctx, ed, lang, cmds);
+    }
+    // Suchfeld „Symbol im Projekt“ (#433, Strg+T).
+    if ed.smart.symbols.search.is_some() {
+        super::smart_symbols::popup(ctx, ed, lang, cmds);
     }
     // Verweisliste (#397) unten, wie die Problemliste.
     if ed.smart.nav.refs_open && ed.smart.nav.refs.is_some() {

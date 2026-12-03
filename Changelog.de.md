@@ -7,6 +7,14 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Added
+
+- Editor, Smart-Modus: **Symbol im Projekt suchen** (#433) – **Strg+T** (oder *Bearbeiten → Symbol im Projekt suchen …*) öffnet ein Suchfeld; beim Tippen werden die Sprachserver des Projekts gefragt (`workspace/symbol`) und eine Liste zeigt Art, Name, umgebendes Symbol und Datei. ↑/↓/Bild-Tasten wählen, **Eingabe** oder ein Klick springt dorthin, **Esc** schließt, **Alt+←** kommt zurück. Eine neue Suche bricht die laufende ab. Server, die es nicht können, werden nicht gefragt; kann es keiner, ist der Menüpunkt grau und ein Hinweis nennt den Grund.
+- Editor, Smart-Modus: **Auswahl erweitern** mit **Alt+Umschalt+→** und **Auswahl verkleinern** mit **Alt+Umschalt+←** (#435) – Schritt für Schritt vom Wort nach außen (Ausdruck, Anweisung, Block, Funktion …) über den Sprachserver (`textDocument/selectionRange`); Verkleinern geht zurück bis zur Auswahl, von der du ausgegangen bist. Bei mehreren Cursorn macht nur der Hauptcursor mit. Strg+W (wie in JetBrains) bleibt *Reiter schließen*. Menüpunkte unter *Bearbeiten*, grau, wenn der Server es nicht kann.
+- Neue Tastenkürzel unter *Einstellungen → Tastenkürzel*, je mit leerer zweiter Belegung: `ed_symbol_search` (Strg+T), `ed_extend_selection` (Alt+Umschalt+→), `ed_shrink_selection` (Alt+Umschalt+←) (#433, #435).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -155,7 +163,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ### Removed
 
-- Editor: Alt+Umschalt+↑/↓ (Cursor darüber/darunter) und die Spaltenauswahl mit Alt+Umschalt+Ziehen bzw. Alt+Ziehen – Spalten markiert jetzt die mittlere Maustaste; Strg+Umschalt+L (alle Vorkommen) ist jetzt Strg+Umschalt+D. Strg+Alt+Pfeiltasten wechseln weiter die Teilung (#394).
+- Editor: Alt+Umschalt+→/← (Cursor darüber/darunter) und die Spaltenauswahl mit Alt+Umschalt+Ziehen bzw. Alt+Ziehen – Spalten markiert jetzt die mittlere Maustaste; Strg+Umschalt+L (alle Vorkommen) ist jetzt Strg+Umschalt+D. Strg+Alt+Pfeiltasten wechseln weiter die Teilung (#394).
 
 ## [3.2.0] - 2026-11-28
 
@@ -753,6 +761,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

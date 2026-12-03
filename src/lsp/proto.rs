@@ -465,6 +465,9 @@ pub struct Caps {
     pub formatting: bool,
     pub range_formatting: bool,
     pub document_symbol: bool,
+    /// Ab 3.5.1 (#433, #435): Symbole im Projekt suchen, Auswahl erweitern/verkleinern.
+    pub workspace_symbol: bool,
+    pub selection_range: bool,
 }
 
 impl Caps {
@@ -486,6 +489,8 @@ impl Caps {
             K::Formatting => self.formatting,
             K::RangeFormatting => self.range_formatting,
             K::DocumentSymbol => self.document_symbol,
+            K::WorkspaceSymbol => self.workspace_symbol,
+            K::SelectionRange => self.selection_range,
         }
     }
 }
@@ -541,6 +546,8 @@ pub fn parse_caps(init_result: &Value) -> Caps {
         formatting: provided(&c, "documentFormattingProvider"),
         range_formatting: provided(&c, "documentRangeFormattingProvider"),
         document_symbol: provided(&c, "documentSymbolProvider"),
+        workspace_symbol: provided(&c, "workspaceSymbolProvider"),
+        selection_range: provided(&c, "selectionRangeProvider"),
     }
 }
 
@@ -560,6 +567,7 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 "applyEdit": false,
                 "workspaceEdit": {"documentChanges": true, "resourceOperations": [], "failureHandling": "abort", "normalizesLineEndings": true},
                 "workspaceFolders": false,
+                "symbol": {"dynamicRegistration": false, "symbolKind": {"valueSet": (1..=26).collect::<Vec<i32>>()}, "tagSupport": {"valueSet": [1]}},
                 "configuration": true,
                 "didChangeConfiguration": {"dynamicRegistration": false}
             },
@@ -591,6 +599,7 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                     "resolveSupport": {"properties": ["edit"]},
                     "honorsChangeAnnotations": false
                 },
+                "selectionRange": {"dynamicRegistration": false},
                 "formatting": {"dynamicRegistration": false},
                 "rangeFormatting": {"dynamicRegistration": false},
                 "rename": {"dynamicRegistration": false, "prepareSupport": true, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false}
@@ -773,11 +782,12 @@ mod tests {
             "hoverProvider": true, "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [")", "ab"]},
             "definitionProvider": {"workDoneProgress": false}, "declarationProvider": false, "typeDefinitionProvider": null, "implementationProvider": {"id": "x"},
             "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor"], "resolveProvider": true},
-            "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"}
+            "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"},
+            "workspaceSymbolProvider": {"resolveProvider": true}, "selectionRangeProvider": true
         }}));
         assert!(c.hover && c.signature_help && c.definition && !c.declaration && !c.type_definition && c.implementation && c.references);
         assert_eq!((c.signature_triggers.clone(), c.signature_retriggers.clone()), (vec!["(".to_string(), ",".to_string()], vec![")".to_string()]));
-        assert!(c.rename && c.prepare_rename && c.code_action && c.code_action_resolve && c.formatting && c.range_formatting && c.document_symbol);
+        assert!(c.rename && c.prepare_rename && c.code_action && c.code_action_resolve && c.formatting && c.range_formatting && c.document_symbol && c.workspace_symbol && c.selection_range);
         assert_eq!(c.code_action_kinds, vec!["quickfix".to_string(), "refactor".to_string()]);
         let plain = parse_caps(&json!({"capabilities": {"renameProvider": true, "codeActionProvider": true}}));
         assert!(plain.rename && !plain.prepare_rename && plain.code_action && !plain.code_action_resolve);
@@ -789,9 +799,10 @@ mod tests {
         let w = &p["capabilities"]["workspace"];
         assert_eq!((w["applyEdit"].clone(), w["workspaceEdit"]["documentChanges"].clone(), w["workspaceEdit"]["resourceOperations"].clone(), w["workspaceEdit"]["failureHandling"].clone()), (json!(false), json!(true), json!([]), json!("abort")));
         let t = &p["capabilities"]["textDocument"];
-        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename"] {
+        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "selectionRange"] {
             assert!(t[k].is_object(), "{k}");
         }
+        assert!(w["symbol"]["symbolKind"]["valueSet"].is_array(), "workspace/symbol angeboten (#433)");
         assert_eq!(t["rename"]["prepareSupport"], json!(true));
         assert_eq!(t["documentSymbol"]["hierarchicalDocumentSymbolSupport"], json!(true));
         assert_eq!(t["codeAction"]["resolveSupport"]["properties"], json!(["edit"]));

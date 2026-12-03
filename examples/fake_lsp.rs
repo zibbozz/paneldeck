@@ -52,6 +52,7 @@ fn main() {
     let mut out = std::io::stdout();
     let mut versions: HashMap<String, String> = HashMap::new();
     let mut last_uri = String::new();
+    let mut open_uri = String::new();
     let mut symbol_requests = 0u32;
     let rng = |l0: u32, c0: u32, l1: u32, c1: u32| format!(r#"{{"start":{{"line":{l0},"character":{c0}}},"end":{{"line":{l1},"character":{c1}}}}}"#);
     while let Some(msg) = read(&mut r) {
@@ -59,13 +60,16 @@ fn main() {
         let id = field(&msg, "id").unwrap_or("0").to_string();
         match method {
             "initialize" => {
-                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"completionProvider":{{"triggerCharacters":["."]}},"renameProvider":{{"prepareProvider":true}},"codeActionProvider":{{"resolveProvider":true}},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentSymbolProvider":true}}}}}}"#));
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"completionProvider":{{"triggerCharacters":["."]}},"renameProvider":{{"prepareProvider":true}},"codeActionProvider":{{"resolveProvider":true}},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentSymbolProvider":true,"workspaceSymbolProvider":true,"selectionRangeProvider":true}}}}}}"#));
                 write(&mut out, r#"{"jsonrpc":"2.0","id":"x1","method":"workspace/applyEdit","params":{"edit":{}}}"#);
             }
             "textDocument/didOpen" | "textDocument/didChange" => {
                 let uri = field(&msg, "uri").unwrap_or("");
                 let version = field(&msg, "version").unwrap_or("1");
                 versions.insert(uri.to_string(), version.to_string());
+                if method == "textDocument/didOpen" {
+                    open_uri = uri.to_string();
+                }
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","version":{version},"diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":3}}}},"severity":1,"message":"fake error","source":"fake"}}]}}}}"#));
             }
             "textDocument/completion" => {
@@ -106,6 +110,21 @@ fn main() {
             "textDocument/documentSymbol" => {
                 symbol_requests += 1;
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"name":"main","kind":12,"detail":"{symbol_requests}","range":{},"selectionRange":{},"children":[{{"name":"inner","kind":13,"range":{},"selectionRange":{}}}]}}]}}"#, rng(0, 0, 0, 12), rng(0, 3, 0, 7), rng(0, 10, 0, 11), rng(0, 10, 0, 11)));
+            }
+            // Projektsuche (#433): ein Treffer `<Suchtext>_fn` in `other.rs` (Zeile 1, „other“) neben der zuletzt geöffneten Datei,
+            // Container `mod`; der Suchtext `none` findet nichts, `slow` bekommt nie eine Antwort.
+            "workspace/symbol" => {
+                let q = field(&msg, "query").unwrap_or("").to_string();
+                if q == "slow" {
+                    continue;
+                }
+                let other = format!("{}/other.rs", open_uri.rsplit_once('/').map(|x| x.0).unwrap_or(""));
+                let body = if q == "none" { "[]".to_string() } else { format!(r#"[{{"name":"{q}_fn","kind":12,"location":{{"uri":"{other}","range":{}}},"containerName":"mod"}},{{"name":"{q}_type","kind":23,"location":{{"uri":"{other}"}}}}]"#, rng(0, 3, 0, 8)) };
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{body}}}"#));
+            }
+            // Auswahl erweitern (#435): immer dieselbe Kette – Name (3..7), Zeile (0..12), ganze Datei (bis Zeile 2).
+            "textDocument/selectionRange" => {
+                write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"range":{},"parent":{{"range":{},"parent":{{"range":{}}}}}}}]}}"#, rng(0, 3, 0, 7), rng(0, 0, 0, 12), rng(0, 0, 1, 0)));
             }
             "textDocument/formatting" | "textDocument/rangeFormatting" => {
                 if !field(&msg, "uri").unwrap_or("").contains("slow") {

@@ -39,10 +39,14 @@ pub enum FeatureKind {
     Formatting,
     RangeFormatting,
     DocumentSymbol,
+    /// `workspace/symbol` (#433): Symbole im ganzen Projekt suchen (kein Dokument).
+    WorkspaceSymbol,
+    /// `textDocument/selectionRange` (#435): Auswahl erweitern/verkleinern.
+    SelectionRange,
 }
 
 impl FeatureKind {
-    pub const ALL: [FeatureKind; 14] = [
+    pub const ALL: [FeatureKind; 16] = [
         FeatureKind::Hover,
         FeatureKind::SignatureHelp,
         FeatureKind::Definition,
@@ -57,6 +61,8 @@ impl FeatureKind {
         FeatureKind::Formatting,
         FeatureKind::RangeFormatting,
         FeatureKind::DocumentSymbol,
+        FeatureKind::WorkspaceSymbol,
+        FeatureKind::SelectionRange,
     ];
 
     pub fn method(self) -> &'static str {
@@ -75,13 +81,15 @@ impl FeatureKind {
             FeatureKind::Formatting => "textDocument/formatting",
             FeatureKind::RangeFormatting => "textDocument/rangeFormatting",
             FeatureKind::DocumentSymbol => "textDocument/documentSymbol",
+            FeatureKind::WorkspaceSymbol => "workspace/symbol",
+            FeatureKind::SelectionRange => "textDocument/selectionRange",
         }
     }
 
     /// Kurze Anfragen beim Zeigen/Tippen: Zeitgrenze wie das Vervollständigen; die übrigen (Projekt durchsuchen,
     /// Umbenennen, Formatieren, Gliederung) bekommen die längere ([`super::client::ClientLimits::request_timeout`]).
     pub fn interactive(self) -> bool {
-        matches!(self, FeatureKind::Hover | FeatureKind::SignatureHelp | FeatureKind::PrepareRename | FeatureKind::CodeAction)
+        matches!(self, FeatureKind::Hover | FeatureKind::SignatureHelp | FeatureKind::PrepareRename | FeatureKind::CodeAction | FeatureKind::SelectionRange)
     }
 
     /// Das Ergebnis kann Text ändern (`WorkspaceEdit`): Stände aller offenen Dokumente beim Fragen merken.
@@ -400,6 +408,73 @@ fn symbols_of(a: &[Value], depth: usize, count: &mut usize, cut: &mut bool) -> V
     out
 }
 
+// ------------------------------------------------------------------------------------------------ Symbole im Projekt (#433)
+
+/// Treffer von `workspace/symbol`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSymbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub deprecated: bool,
+    /// Umgebendes Symbol (Klasse, Modul …), wenn der Server es nennt.
+    pub container: Option<String>,
+    /// Ziel; ohne Bereich (`WorkspaceSymbol` mit nur einer Adresse) springt Paneldeck an den Anfang der Datei.
+    pub loc: Location,
+}
+
+/// Höchstzahl Treffer je Antwort.
+pub const MAX_WORKSPACE_SYMBOLS: usize = 1000;
+
+/// `SymbolInformation[]` bzw. `WorkspaceSymbol[]` (Ort mit oder ohne Bereich) oder `null`; Ziele ohne erlaubten Pfad
+/// (anderes Schema, Netzwerk) fallen weg. `bool` = gekürzt.
+pub fn parse_workspace_symbols(v: &Value, scope: Option<&EditScope>) -> (Vec<WorkspaceSymbol>, bool) {
+    let Some(a) = v.as_array() else { return (Vec::new(), false) };
+    let mut out = Vec::new();
+    let cut = a.len() > MAX_WORKSPACE_SYMBOLS;
+    for s in a.iter().take(MAX_WORKSPACE_SYMBOLS) {
+        let Some(name) = s.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()) else { continue };
+        let Some(loc) = s.get("location") else { continue };
+        let Some(uri) = loc.get("uri").and_then(Value::as_str) else { continue };
+        let range = loc.get("range").and_then(Span::parse).unwrap_or_default();
+        let (path, inside_root) = super::edit::locate(scope, uri);
+        if path.is_none() {
+            continue;
+        }
+        let kind = SymbolKind::from_num(s.get("kind").and_then(Value::as_i64).unwrap_or(13));
+        let deprecated = s.get("deprecated").and_then(Value::as_bool) == Some(true) || s.get("tags").and_then(Value::as_array).is_some_and(|t| t.iter().any(|x| x.as_i64() == Some(1)));
+        let container = s.get("containerName").and_then(Value::as_str).filter(|c| !c.is_empty()).map(|c| cap(c, MAX_NAME));
+        out.push(WorkspaceSymbol { name: cap(name, MAX_NAME), kind, deprecated, container, loc: Location { uri: cap(uri, MAX_NAME), path, inside_root, range, selection: range, origin: None } });
+    }
+    (out, cut)
+}
+
+// ------------------------------------------------------------------------------------------------ Auswahl erweitern (#435)
+
+/// Höchstzahl Stufen einer Auswahlkette.
+const MAX_SELECTION_CHAIN: usize = 64;
+
+/// Antwort von `textDocument/selectionRange` für eine Stelle: die Bereiche von innen nach außen (`SelectionRange` mit
+/// `parent`-Kette); gleiche und nicht umschließende Stufen fallen weg, damit jede Stufe die vorige ganz enthält.
+pub fn parse_selection_chain(v: &Value) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    let mut at = v.as_array().and_then(|a| a.first()).or(Some(v)).filter(|x| x.is_object());
+    while let Some(n) = at {
+        if out.len() >= MAX_SELECTION_CHAIN {
+            break;
+        }
+        let Some(r) = n.get("range").and_then(Span::parse) else { break };
+        let ok = match out.last() {
+            None => true,
+            Some(p) => r != *p && r.start <= p.start && p.end <= r.end,
+        };
+        if ok {
+            out.push(r);
+        }
+        at = n.get("parent").filter(|p| p.is_object());
+    }
+    out
+}
+
 // ------------------------------------------------------------------------------------------------ Code-Aktionen
 
 /// Befehl einer Code-Aktion (wird nie ausgeführt; nur zur Anzeige).
@@ -624,6 +699,53 @@ mod tests {
         assert_eq!(parse_symbols(&Value::Null), (vec![], false));
         assert_eq!(SymbolKind::from_num(26), SymbolKind::TypeParameter);
         assert_eq!(SymbolKind::from_num(99), SymbolKind::Variable);
+    }
+
+    #[test]
+    fn workspace_symbols_read_both_location_forms_and_drop_foreign_targets() {
+        let r = json!({"start": {"line": 3, "character": 4}, "end": {"line": 3, "character": 9}});
+        let v = json!([
+            {"name": "run", "kind": 12, "location": {"uri": "file:///c:/p/a.rs", "range": r}, "containerName": "App", "tags": [1]},
+            {"name": "Lazy", "kind": 5, "location": {"uri": "file:///c:/p/b.rs"}},
+            {"name": "Net", "kind": 12, "location": {"uri": "https://example.com/x.rs", "range": r}},
+            {"name": "", "kind": 12, "location": {"uri": "file:///c:/p/c.rs", "range": r}},
+            {"kind": 12, "location": {"uri": "file:///c:/p/d.rs", "range": r}},
+            {"name": "NoLoc", "kind": 12}
+        ]);
+        let scope = EditScope::with_style(Path::new(r"C:\p"), super::super::edit::PathStyle::Windows);
+        let (items, cut) = parse_workspace_symbols(&v, Some(&scope));
+        assert!(!cut);
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        // Nur lesbare Ziele mit Namen und Ort; ohne Bereich (WorkspaceSymbol mit bloßer Adresse) = Anfang der Datei.
+        assert!(!names.contains(&"Net") && !names.contains(&"") && !names.contains(&"NoLoc"), "{names:?}");
+        let run = items.iter().find(|i| i.name == "run").expect("run");
+        assert_eq!((run.kind, run.container.as_deref(), run.deprecated, run.loc.selection), (SymbolKind::Function, Some("App"), true, sp(3, 4, 3, 9)));
+        let lazy = items.iter().find(|i| i.name == "Lazy").expect("Lazy");
+        assert_eq!((lazy.kind, lazy.loc.range), (SymbolKind::Class, Span::default()));
+        assert_eq!(parse_workspace_symbols(&Value::Null, Some(&scope)), (vec![], false));
+        let many: Vec<Value> = (0..MAX_WORKSPACE_SYMBOLS + 5).map(|i| json!({"name": format!("s{i}"), "kind": 13, "location": {"uri": "file:///c:/p/a.rs", "range": r}})).collect();
+        let (m, cut) = parse_workspace_symbols(&Value::Array(many), Some(&scope));
+        assert!(cut && m.len() == MAX_WORKSPACE_SYMBOLS);
+    }
+
+    #[test]
+    fn selection_chains_run_inside_out_without_repeats_or_non_enclosing_steps() {
+        let r = |l0: u32, c0: u32, l1: u32, c1: u32| json!({"start": {"line": l0, "character": c0}, "end": {"line": l1, "character": c1}});
+        let v = json!([{"range": r(1, 9, 1, 18), "parent": {"range": r(1, 9, 1, 18), "parent": {"range": r(1, 2, 1, 19), "parent": {"range": r(5, 0, 6, 0), "parent": {"range": r(0, 0, 9, 0)}}}}}]);
+        let c = parse_selection_chain(&v);
+        // Gleiche Stufe nur einmal; die Stufe, die die vorige nicht umschließt, fällt weg.
+        assert_eq!(c, vec![sp(1, 9, 1, 18), sp(1, 2, 1, 19), sp(0, 0, 9, 0)]);
+        // Ein einzelnes Objekt statt Liste, `null`, Unsinn
+        assert_eq!(parse_selection_chain(&json!({"range": r(0, 0, 0, 3)})), vec![sp(0, 0, 0, 3)]);
+        assert!(parse_selection_chain(&Value::Null).is_empty());
+        assert!(parse_selection_chain(&json!([{"parent": {}}])).is_empty());
+        // Tiefe begrenzt
+        let mut deep = json!({"range": r(0, 0, 100, 0)});
+        for i in 1..200u32 {
+            deep = json!({"range": r(0, 0, 100 - i.min(99), 0), "parent": deep});
+        }
+        let _ = parse_selection_chain(&json!([deep]));
+        assert!(FeatureKind::SelectionRange.interactive() && !FeatureKind::WorkspaceSymbol.interactive());
     }
 
     #[test]

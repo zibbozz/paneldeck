@@ -211,6 +211,10 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         Entry::Item(item("quick_fix", lang.t("Quick-Fix …", "Quick fix …"), key(prefs, lang, "ed_quick_fix"), f(Cmd::QuickFix(g, None))).off(need_text().or_else(|| need_smart.clone()))),
         // Gliederung (#397): Sprungliste mit Suche; der Reiter *Gliederung* steht im linken Bereich.
         Entry::Item(item("outline_jump", lang.t("Gehe zu Symbol …", "Go to symbol …"), key(prefs, lang, "ed_outline"), f(Cmd::OutlineJump(g))).off(need_text().or_else(|| need_smart.clone()))),
+        // Symbol im ganzen Projekt (#433) und Auswahl erweitern/verkleinern (#435): grau, wenn der Server es nicht kann.
+        Entry::Item(item("symbol_search", lang.t("Symbol im Projekt suchen …", "Go to symbol in project …"), key(prefs, lang, "ed_symbol_search"), f(Cmd::SymbolSearch(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.symbols_why_not(g, lang)))),
+        Entry::Item(item("extend_selection", lang.t("Auswahl erweitern", "Extend selection"), key(prefs, lang, "ed_extend_selection"), f(Cmd::ExtendSelection(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.select_why_not(g, lang)))),
+        Entry::Item(item("shrink_selection", lang.t("Auswahl verkleinern", "Shrink selection"), key(prefs, lang, "ed_shrink_selection"), f(Cmd::ShrinkSelection(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.select_why_not(g, lang)))),
     ];
 
     // ---- Auswahl (#394, wie Sublime Text): die Befehle der mehreren Cursor wirken nur mit dem Schalter.

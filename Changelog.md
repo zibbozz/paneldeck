@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Added
+
+- Editor, smart mode: **go to symbol in project** (#433) – **Ctrl+T** (or *Edit → Go to symbol in project …*) opens a search field; while you type, the language servers of the project are asked (`workspace/symbol`) and a list shows kind, name, surrounding symbol and file. ↑/↓/Page keys choose, **Enter** or a click jumps there, **Esc** closes; **Alt+←** comes back. A new search cancels the running one. Servers that cannot do it are not asked; if none can, the menu entry is grey and a hint says why.
+- Editor, smart mode: **extend selection** with **Alt+Shift+→** and **shrink selection** with **Alt+Shift+←** (#435) – step by step from the word outwards (expression, statement, block, function …) through the language server (`textDocument/selectionRange`); shrinking goes back to the selection you started from. With several cursors only the main cursor takes part. Ctrl+W (as in JetBrains) stays *Close tab*. Menu entries under *Edit*, grey when the server cannot do it.
+- New shortcuts in *Settings → Shortcuts*, each with an empty second binding: `ed_symbol_search` (Ctrl+T), `ed_extend_selection` (Alt+Shift+→), `ed_shrink_selection` (Alt+Shift+←) (#433, #435).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +761,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
