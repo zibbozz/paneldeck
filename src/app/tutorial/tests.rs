@@ -195,6 +195,8 @@ fn home(s: Spot) -> Home {
         McpLog => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
         DataCleanup => Home::Settings(Page::DataMaintenance),
+        DataFullBackup => Home::Settings(Page::DataBackup),
+        DataFullRestore => Home::Settings(Page::DataRestore),
         AboutInfo => Home::Settings(Page::AboutVersion),
         AboutUpdates => Home::Settings(Page::AboutUpdates),
         AboutTutorial => Home::Settings(Page::AboutTutorial),

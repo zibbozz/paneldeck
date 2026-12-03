@@ -77,6 +77,9 @@ spots! {
     ModelsCommands = "settings.models.commands",
     DataBackups = "settings.data.backups",
     DataCleanup = "settings.data.cleanup",
+    // Komplett-Sicherung und ihre Wiederherstellung (#468/#471, 3.5.2)
+    DataFullBackup = "settings.data.full_backup",
+    DataFullRestore = "settings.data.full_restore",
     AboutInfo = "settings.about.info",
     AboutUpdates = "settings.about.updates",
     AboutTutorial = "settings.about.tutorial",

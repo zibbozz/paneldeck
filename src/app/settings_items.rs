@@ -764,7 +764,29 @@ fn build() -> Vec<Item> {
         it(DataBackup, "backup_interval", ("Intervall", "Interval"), ("Stunden zwischen automatischen Sicherungen (0 = keine automatische Sicherung)", "Hours between automatic backups (0 = no automatic backup)"), &["sicherung", "backup", "automatisch", "automatic", "stunden", "hours"], f!(backup_interval_hours)),
         it(DataBackup, "backup_keep", ("Behaltene Kopien", "Copies to keep"), ("Zusätzlich zur Datenbank selbst; manuelle Sicherungen zählen nicht mit", "Besides the database itself; manual backups do not count"), &["sicherung", "backup", "kopien", "copies"], f!(backup_keep)),
         it(DataBackup, "backup_dir", ("Ordner", "Folder"), ("Wo die Sicherungen liegen; „Jetzt sichern“", "Where the backups are; “Back up now”"), &["sicherung", "backup", "ordner", "folder", "jetzt sichern", "back up now", "--backup-dir"], f!(backup_dir)),
-        it(DataRestore, "backups_list", ("Vorhandene Sicherungen", "Existing backups"), ("Wiederherstellen beendet Paneldeck und spielt die Sicherung beim nächsten Start ein", "Restoring quits Paneldeck and applies the backup at the next start"), &["wiederherstellen", "restore", "sicherung", "backup"], Def::None),
+        it(DataRestore, "backups_list", ("Datenbank-Sicherungen", "Database backups"), ("Wiederherstellen beendet Paneldeck und spielt die Sicherung beim nächsten Start ein", "Restoring quits Paneldeck and applies the backup at the next start"), &["wiederherstellen", "restore", "sicherung", "backup"], Def::None),
+        it(
+            DataBackup,
+            "full_backup",
+            ("Komplett-Sicherung", "Full backup"),
+            (
+                "Kopie des ganzen Datenordners (Einstellungen, Sitzungen, Chats, Datenbank …) außerhalb des Programmordners, je Datenordner ein Unterordner",
+                "Copy of the whole data folder (settings, sessions, chats, database …) outside the program folder, one subfolder per data folder",
+            ),
+            &["sicherung", "backup", "komplett", "full", "datenordner", "data folder", "paneldeck-backups", "täglich", "daily", "jetzt sichern", "back up now"],
+            f!(data_backup),
+        ),
+        it(
+            DataRestore,
+            "full_backups_list",
+            ("Komplett-Sicherungen", "Full backups"),
+            (
+                "Wiederherstellen sichert zuerst den aktuellen Stand, startet neu und spielt die Sicherung ein, bevor etwas geladen wird",
+                "Restoring backs up the current state first, restarts and applies the backup before anything is loaded",
+            ),
+            &["wiederherstellen", "restore", "komplett", "full", "sicherung", "backup", "datenordner", "data folder", "vor update", "before update"],
+            Def::None,
+        ),
         it(DataMaintenance, "db_care", ("Datenbankpflege", "Database care"), ("Prüfen, verdichten, reparieren, retten – auf der Wartungsseite", "Check, compact, repair, rescue – on the maintenance page"), &["prüfen", "check", "verdichten", "compact", "reparieren", "repair", "retten", "rescue", "wartung", "maintenance", "datenbank", "database"], Def::None),
         it(
             DataMaintenance,

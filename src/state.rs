@@ -347,6 +347,11 @@ pub struct Settings {
     /// Sekunden der Weltuhren (`time::settings`). Fehlt in älteren Dateien (dann die Standards); Unlesbares je Wert der Standard.
     #[serde(deserialize_with = "crate::time::settings::TimeSettings::lenient", skip_serializing_if = "crate::time::settings::TimeSettings::is_default")]
     pub time: crate::time::settings::TimeSettings,
+    /// Komplett-Sicherung des Datenordners (seit 3.5.2, #468, `full_backup`): `enabled` (Standard an), `dir` (leer =
+    /// `Paneldeck-Backups` neben den Benutzerdaten), `interval_hours` (24, 1–720), `keep` (7, 1–60). Fehlt = Standard;
+    /// Unlesbares je Wert der Standard. Die Datenbank-Sicherung (`backup_*`) bleibt davon unberührt.
+    #[serde(deserialize_with = "crate::full_backup::DataBackupSettings::lenient", skip_serializing_if = "crate::full_backup::DataBackupSettings::is_default")]
+    pub data_backup: crate::full_backup::DataBackupSettings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -501,6 +506,7 @@ impl Default for Settings {
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,
             time: Default::default(),
+            data_backup: Default::default(),
         }
     }
 }
@@ -1265,6 +1271,7 @@ impl Settings {
         self.cmd_notify_secs = self.cmd_notify_secs.min(3600);
         self.backup_interval_hours = self.backup_interval_hours.min(720);
         self.backup_keep = self.backup_keep.clamp(1, 50);
+        self.data_backup.sanitize();
         // auf den nächsten erlaubten Wert einrasten (0 aus einer alten/handbearbeiteten Datei → Standard 25)
         self.undo_steps = if self.undo_steps == 0 { 25 } else { *UNDO_STEP_CHOICES.iter().min_by_key(|c| c.abs_diff(self.undo_steps)).unwrap_or(&25) };
         for p in &mut self.profiles {
