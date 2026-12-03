@@ -14,6 +14,9 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Editor, smart mode: the **hover popup can be resized** with the mouse – drag its right edge, its bottom edge or the corner (double-click the corner = default size); the content scrolls vertically, the popup stays open while the mouse is on it or is dragged, **Esc** closes it. Size limited to the screen, at least 200 × 80. The size is remembered in `settings.json` → `editor.smart` (`hover_width`, `hover_height`, default 560 × 320, optional); with the default size the popup still shrinks to its content, a size of your own is fixed. *Settings → Editor → Smart mode* has a *Default size* button (#427).
 - Editor, smart mode: while **Ctrl** is held, a symbol under the mouse pointer for which the language server reports a definition now looks like a link – the pointer turns into a **hand** and the symbol is **underlined**, as in VS Code and JetBrains IDEs. The server is asked only after the mouse has rested for a moment, at most one request at a time, and the answer is remembered per word until the text changes. It also appears when Ctrl is pressed while the mouse is resting. Without Ctrl nothing changes (#428)
 - Editor, smart mode: **Ctrl+click** and **F12** on the **declaration** of a symbol now show its **usages**, like “Go to Declaration or Usages” in JetBrains IDEs: exactly one usage jumps straight there, several open the references list at the bottom (file, line, preview; **↑/↓** select, **Enter** opens, **Esc** closes). On a usage, Ctrl+click still jumps to the declaration. New setting *Ctrl+click on a declaration shows usages* (*Settings → Editor → Smart mode*, `editor.smart.go_to_usages`, default on; off = always jump to the definition as before) (#429)
+- Editor, smart mode: **go to symbol in project** (#433) – **Ctrl+T** (or *Edit → Go to symbol in project …*) opens a search field; while you type, the language servers of the project are asked (`workspace/symbol`) and a list shows kind, name, surrounding symbol and file. ↑/↓/Page keys choose, **Enter** or a click jumps there, **Esc** closes; **Alt+←** comes back. A new search cancels the running one. Servers that cannot do it are not asked; if none can, the menu entry is grey and a hint says why.
+- Editor, smart mode: **extend selection** with **Alt+Shift+→** and **shrink selection** with **Alt+Shift+←** (#435) – step by step from the word outwards (expression, statement, block, function …) through the language server (`textDocument/selectionRange`); shrinking goes back to the selection you started from. With several cursors only the main cursor takes part. Ctrl+W (as in JetBrains) stays *Close tab*. Menu entries under *Edit*, grey when the server cannot do it.
+- New shortcuts in *Settings → Shortcuts*, each with an empty second binding: `ed_symbol_search` (Ctrl+T), `ed_extend_selection` (Alt+Shift+→), `ed_shrink_selection` (Alt+Shift+←) (#433, #435).
 
 ### Fixed
 
@@ -770,7 +773,6 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

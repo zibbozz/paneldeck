@@ -489,6 +489,7 @@ impl EditorUi {
         if !matches!(st, State::Running(_)) {
             return Some(why_not(&st, lang));
         }
+        self.symbols_close();
         self.smart.outline.jump = Some(Jump { group: g, doc, query: String::new(), selected: 0, focus: true, scroll: true });
         self.smart.outline.seen = true;
         None
@@ -608,7 +609,7 @@ fn row_tip(rows: &[Row], i: usize, lang: Lang) -> String {
 }
 
 /// Zeile zeichnen: Einzug, Kürzel der Art in der Farbe der Klasse, Name, Detail gedämpft.
-fn row_paint(ui: &Ui, rect: egui::Rect, r: &Row, tag_color: egui::Color32, dim: egui::Color32) {
+pub(super) fn row_paint(ui: &Ui, rect: egui::Rect, r: &Row, tag_color: egui::Color32, dim: egui::Color32) {
     let p = ui.painter().with_clip_rect(rect);
     let font = egui::TextStyle::Small.resolve(ui.style());
     let mono = egui::TextStyle::Monospace.resolve(ui.style());

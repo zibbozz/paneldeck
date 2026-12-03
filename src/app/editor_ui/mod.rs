@@ -44,6 +44,10 @@ mod smart_info;
 mod smart_md;
 mod smart_outline;
 mod smart_link;
+#[cfg(test)]
+mod smart_search_tests;
+mod smart_select;
+mod smart_symbols;
 mod smart_nav;
 mod smart_ui;
 mod text;
@@ -130,7 +134,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 22] = [
+pub(crate) const MENU_KEYS: [&str; 25] = [
     "split_r",
     "split_d",
     "palette",
@@ -153,6 +157,9 @@ pub(crate) const MENU_KEYS: [&str; 22] = [
     "ed_rename",
     "ed_quick_fix",
     "ed_outline",
+    "ed_symbol_search",
+    "ed_extend_selection",
+    "ed_shrink_selection",
 ];
 
 impl Default for EditorPrefs {

@@ -10,7 +10,7 @@
 //! Nachrichten nur mit dem Schalter), nie auf der Platte und nie im MCP-Protokoll.
 
 use super::edit::{self, EditPlan, EditScope, Refusal, TextEdit};
-use super::features::{self, CodeAction, FeatureKind, FormatOptions, Hover, Location, PrepareRename, SignatureHelp, Symbol};
+use super::features::{self, CodeAction, FeatureKind, FormatOptions, Hover, Location, PrepareRename, SignatureHelp, Symbol, WorkspaceSymbol};
 use super::proto::{self, Caps, Completion, Diagnostic, Incoming, Pos, ReadError, Span};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -140,6 +140,10 @@ pub enum Feature {
     /// wenn sich das Dokument seit dem Fragen geändert hat.
     Formatting(Result<Vec<TextEdit>, Refusal>),
     Symbols { items: Vec<Symbol>, cut: bool },
+    /// `workspace/symbol` (#433).
+    WorkspaceSymbols { items: Vec<WorkspaceSymbol>, cut: bool },
+    /// `textDocument/selectionRange` (#435): die Bereiche von innen nach außen (Server-Kodierung).
+    SelectionRanges(Vec<Span>),
 }
 
 enum Pending {
@@ -579,6 +583,11 @@ impl Client {
     /// Art wird abgebrochen (`$/cancelRequest`). Die Antwort kommt als [`Reply::Feature`] bzw. [`Reply::Failed`].
     fn feature(&mut self, kind: FeatureKind, uri: &str, params: Value, ticket: u64) -> bool {
         let Some(&version) = self.docs.get(uri) else { return false };
+        self.feature_at(kind, uri, version, params, ticket)
+    }
+
+    /// Wie [`Client::feature`], aber ohne Dokument (`workspace/symbol`: `uri` leer, Stand 0).
+    fn feature_at(&mut self, kind: FeatureKind, uri: &str, version: i64, params: Value, ticket: u64) -> bool {
         if !self.supports(kind) {
             return false;
         }
@@ -670,6 +679,19 @@ impl Client {
         self.feature(FeatureKind::DocumentSymbol, uri, json!({"textDocument": {"uri": uri}}), ticket)
     }
 
+    /// Symbole im ganzen Projekt suchen (#433); eine offene Suche wird abgebrochen. Leere Suche: `false`.
+    pub fn workspace_symbols(&mut self, query: &str, ticket: u64) -> bool {
+        if query.trim().is_empty() || query.len() > 1000 {
+            return false;
+        }
+        self.feature_at(FeatureKind::WorkspaceSymbol, "", 0, json!({"query": query}), ticket)
+    }
+
+    /// Auswahlbereiche an `pos` (#435), von innen nach außen.
+    pub fn selection_ranges(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::SelectionRange, uri, json!({"textDocument": {"uri": uri}, "positions": [pos.json()]}), ticket)
+    }
+
     /// Offene Anfrage dieser Art abbrechen (die Antwort wird nie geliefert).
     pub fn cancel(&mut self, kind: FeatureKind) {
         let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { kind: k, .. } if *k == kind)).map(|(id, _)| *id).collect();
@@ -728,6 +750,11 @@ impl Client {
                 let (items, cut) = features::parse_symbols(v);
                 Feature::Symbols { items, cut }
             }
+            FeatureKind::WorkspaceSymbol => {
+                let (items, cut) = features::parse_workspace_symbols(v, scope);
+                Feature::WorkspaceSymbols { items, cut }
+            }
+            FeatureKind::SelectionRange => Feature::SelectionRanges(features::parse_selection_chain(v)),
         }
     }
 

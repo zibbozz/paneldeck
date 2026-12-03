@@ -101,6 +101,14 @@ pub(crate) struct Nav {
     pub peek: Option<Peek>,
 }
 
+#[cfg(test)]
+impl Nav {
+    /// Wartet kein Sprung mehr auf das Laden seines Dokuments? (Tests)
+    pub(super) fn jump_done(&self) -> bool {
+        self.jump.is_none()
+    }
+}
+
 /// Ausschnitt um `line` aus einem Text (Zeilen ab `first`).
 fn excerpt(text: &str, line: usize) -> (usize, Vec<String>) {
     let first = line.saturating_sub(2);
