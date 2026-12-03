@@ -1,10 +1,11 @@
 //! Weitere Anfragen des Smart-Modus (#397, 3.5.0): Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/
 //! Implementierung, Verweise, Umbenennen (mit Vorprüfung), Code-Aktionen (Quick-Fixes, samt `codeAction/resolve`),
-//! Formatieren über den Server und Gliederung. Hier nur die Arten, die Ergebnistypen und robuste Leser der Antworten
+//! Formatieren über den Server und Gliederung; ab 3.5.1 (#434, #436, #437) Vorkommen hervorheben, gekoppelte Bereiche
+//! (Tags), Formatieren beim Tippen und Farben. Hier nur die Arten, die Ergebnistypen und robuste Leser der Antworten
 //! (alle Formen aus LSP 3.17, Grenzen gegen riesige Antworten) – kein egui, keine Fäden. Bearbeitungen prüft
 //! [`super::edit`]; nichts davon schreibt auf die Platte, und Befehle (`command`) führt Paneldeck nie aus.
 
-use super::edit::{EditPlan, EditScope, Refusal};
+use super::edit::{EditPlan, EditScope, Refusal, TextEdit};
 use super::proto::{Encoding, Span};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -39,10 +40,16 @@ pub enum FeatureKind {
     Formatting,
     RangeFormatting,
     DocumentSymbol,
+    // Ab 3.5.1 (#434, #436, #437)
+    DocumentHighlight,
+    LinkedEditingRange,
+    OnTypeFormatting,
+    DocumentColor,
+    ColorPresentation,
 }
 
 impl FeatureKind {
-    pub const ALL: [FeatureKind; 14] = [
+    pub const ALL: [FeatureKind; 19] = [
         FeatureKind::Hover,
         FeatureKind::SignatureHelp,
         FeatureKind::Definition,
@@ -57,6 +64,11 @@ impl FeatureKind {
         FeatureKind::Formatting,
         FeatureKind::RangeFormatting,
         FeatureKind::DocumentSymbol,
+        FeatureKind::DocumentHighlight,
+        FeatureKind::LinkedEditingRange,
+        FeatureKind::OnTypeFormatting,
+        FeatureKind::DocumentColor,
+        FeatureKind::ColorPresentation,
     ];
 
     pub fn method(self) -> &'static str {
@@ -75,13 +87,21 @@ impl FeatureKind {
             FeatureKind::Formatting => "textDocument/formatting",
             FeatureKind::RangeFormatting => "textDocument/rangeFormatting",
             FeatureKind::DocumentSymbol => "textDocument/documentSymbol",
+            FeatureKind::DocumentHighlight => "textDocument/documentHighlight",
+            FeatureKind::LinkedEditingRange => "textDocument/linkedEditingRange",
+            FeatureKind::OnTypeFormatting => "textDocument/onTypeFormatting",
+            FeatureKind::DocumentColor => "textDocument/documentColor",
+            FeatureKind::ColorPresentation => "textDocument/colorPresentation",
         }
     }
 
     /// Kurze Anfragen beim Zeigen/Tippen: Zeitgrenze wie das Vervollständigen; die übrigen (Projekt durchsuchen,
     /// Umbenennen, Formatieren, Gliederung) bekommen die längere ([`super::client::ClientLimits::request_timeout`]).
     pub fn interactive(self) -> bool {
-        matches!(self, FeatureKind::Hover | FeatureKind::SignatureHelp | FeatureKind::PrepareRename | FeatureKind::CodeAction)
+        matches!(
+            self,
+            FeatureKind::Hover | FeatureKind::SignatureHelp | FeatureKind::PrepareRename | FeatureKind::CodeAction | FeatureKind::DocumentHighlight | FeatureKind::LinkedEditingRange | FeatureKind::OnTypeFormatting | FeatureKind::ColorPresentation
+        )
     }
 
     /// Das Ergebnis kann Text ändern (`WorkspaceEdit`): Stände aller offenen Dokumente beim Fragen merken.
@@ -463,6 +483,137 @@ pub fn parse_code_action(v: &Value, plan: &mut dyn FnMut(&Value) -> Result<EditP
     })
 }
 
+// ------------------------------------------------------------------------------------------------ Hervorheben (#434)
+
+/// Höchstzahl hervorgehobener Vorkommen je Antwort.
+pub const MAX_HIGHLIGHTS: usize = 5_000;
+
+/// Art eines Vorkommens (LSP `DocumentHighlightKind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum HighlightKind {
+    #[default]
+    Text,
+    Read,
+    Write,
+}
+
+/// Ein hervorzuhebendes Vorkommen (Server-Kodierung).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    pub range: Span,
+    pub kind: HighlightKind,
+}
+
+/// `DocumentHighlight[]` bzw. `null`; ohne Art gilt Text, unbekannte Arten ebenso.
+pub fn parse_highlights(v: &Value) -> Vec<Highlight> {
+    let Some(a) = v.as_array() else { return Vec::new() };
+    a.iter()
+        .take(MAX_HIGHLIGHTS)
+        .filter_map(|h| {
+            let range = h.get("range").and_then(Span::parse)?;
+            let kind = match h.get("kind").and_then(Value::as_u64) {
+                Some(2) => HighlightKind::Read,
+                Some(3) => HighlightKind::Write,
+                _ => HighlightKind::Text,
+            };
+            Some(Highlight { range, kind })
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------------------------------------ Gekoppelte Bereiche (#436)
+
+/// Höchstzahl gekoppelter Bereiche (Start- und End-Tag, selten mehr).
+pub const MAX_LINKED: usize = 16;
+
+/// Ergebnis von `textDocument/linkedEditingRange`: Bereiche, die beim Tippen gleich bleiben.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedRanges {
+    pub ranges: Vec<Span>,
+    /// Regulärer Ausdruck, dem der Inhalt der Bereiche genügen muss (fehlt = Wortzeichen und `-`, `:`, `.`).
+    pub word_pattern: Option<String>,
+}
+
+/// `null` bzw. weniger als zwei Bereiche = nichts zu koppeln.
+pub fn parse_linked_ranges(v: &Value) -> Option<LinkedRanges> {
+    let ranges: Vec<Span> = v.get("ranges")?.as_array()?.iter().take(MAX_LINKED).filter_map(Span::parse).collect();
+    (ranges.len() >= 2).then(|| LinkedRanges { ranges, word_pattern: v.get("wordPattern").and_then(Value::as_str).filter(|p| !p.is_empty() && p.len() <= 500).map(str::to_string) })
+}
+
+// ------------------------------------------------------------------------------------------------ Farben (#437)
+
+/// Höchstzahl Farbwerte je Antwort.
+pub const MAX_COLORS: usize = 5_000;
+
+/// Farbe des Servers: Anteile 0 bis 1 (sRGB, nicht vormultipliziert).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rgba {
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    pub alpha: f32,
+}
+
+impl Rgba {
+    fn parse(v: &Value) -> Option<Rgba> {
+        let f = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0) as f32);
+        Some(Rgba { red: f("red")?, green: f("green")?, blue: f("blue")?, alpha: f("alpha").unwrap_or(1.0) })
+    }
+
+    /// Für `colorPresentation`.
+    pub fn json(&self) -> Value {
+        serde_json::json!({"red": self.red, "green": self.green, "blue": self.blue, "alpha": self.alpha})
+    }
+
+    /// Als 8-Bit-Werte (rot, grün, blau, Deckkraft).
+    pub fn bytes(&self) -> [u8; 4] {
+        let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [b(self.red), b(self.green), b(self.blue), b(self.alpha)]
+    }
+
+    pub fn from_bytes(c: [u8; 4]) -> Rgba {
+        let f = |x: u8| x as f32 / 255.0;
+        Rgba { red: f(c[0]), green: f(c[1]), blue: f(c[2]), alpha: f(c[3]) }
+    }
+}
+
+/// Ein Farbwert im Text (Server-Kodierung).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorInfo {
+    pub range: Span,
+    pub color: Rgba,
+}
+
+/// `ColorInformation[]` bzw. `null`.
+pub fn parse_colors(v: &Value) -> Vec<ColorInfo> {
+    let Some(a) = v.as_array() else { return Vec::new() };
+    a.iter().take(MAX_COLORS).filter_map(|c| Some(ColorInfo { range: c.get("range").and_then(Span::parse)?, color: Rgba::parse(c.get("color")?)? })).collect()
+}
+
+/// Eine Schreibweise der Farbe (`colorPresentation`): Beschriftung und – falls der Server sie nennt – die Ersetzung.
+/// `additionalTextEdits` (z. B. Importe) übernimmt Paneldeck nicht.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColorPresentation {
+    pub label: String,
+    pub edit: Option<TextEdit>,
+}
+
+/// `ColorPresentation[]` bzw. `null` (höchstens 20).
+pub fn parse_color_presentations(v: &Value) -> Vec<ColorPresentation> {
+    let Some(a) = v.as_array() else { return Vec::new() };
+    a.iter()
+        .take(20)
+        .filter_map(|p| {
+            let label = cap(p.get("label")?.as_str()?, 200);
+            let edit = p.get("textEdit").and_then(TextEdit::parse).map(|mut e| {
+                e.new_text = cap(&e.new_text, 200);
+                e
+            });
+            (!label.is_empty()).then_some(ColorPresentation { label, edit })
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------------------------------------------ Umbenennen
 
 /// Ergebnis von `textDocument/prepareRename`.
@@ -654,6 +805,36 @@ mod tests {
         let mut p2 = |_: &Value| Ok(EditPlan::default());
         assert!(!parse_code_actions(&v, &mut p2, false)[2].resolvable, "Server ohne resolveProvider");
         assert!(parse_code_actions(&Value::Null, &mut p2, true).is_empty());
+    }
+
+    /// #434, #436, #437: Antworten lesen – Arten, Grenzen, kaputte Teile fallen weg.
+    #[test]
+    fn highlights_linked_ranges_and_colors_are_read_robustly() {
+        let r = |l: u32, a: u32, b: u32| json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}});
+        let h = parse_highlights(&json!([{"range": r(0, 1, 3), "kind": 3}, {"range": r(1, 0, 2), "kind": 2}, {"range": r(2, 0, 1)}, {"range": r(3, 0, 1), "kind": 9}, {"kind": 3}, 5]));
+        assert_eq!(h.iter().map(|x| x.kind).collect::<Vec<_>>(), vec![HighlightKind::Write, HighlightKind::Read, HighlightKind::Text, HighlightKind::Text]);
+        assert_eq!(h[0].range, sp(0, 1, 0, 3));
+        assert!(parse_highlights(&Value::Null).is_empty());
+        let many: Vec<Value> = (0..MAX_HIGHLIGHTS + 5).map(|i| json!({"range": r(i as u32, 0, 1)})).collect();
+        assert_eq!(parse_highlights(&Value::Array(many)).len(), MAX_HIGHLIGHTS);
+        // Gekoppelte Bereiche: mindestens zwei
+        let l = parse_linked_ranges(&json!({"ranges": [r(0, 1, 4), r(2, 2, 5), {"start": 1}], "wordPattern": "[a-z]+"})).unwrap();
+        assert_eq!((l.ranges.len(), l.word_pattern.as_deref()), (2, Some("[a-z]+")));
+        assert_eq!(parse_linked_ranges(&json!({"ranges": [r(0, 1, 4)]})), None, "ein Bereich koppelt nichts");
+        assert_eq!(parse_linked_ranges(&Value::Null), None);
+        assert_eq!(parse_linked_ranges(&json!({"ranges": [r(0, 0, 1), r(1, 0, 1)], "wordPattern": ""})).unwrap().word_pattern, None);
+        // Farben: Anteile 0..1 begrenzt, ohne Deckkraft = 1, unbrauchbare fallen weg
+        let c = parse_colors(&json!([{"range": r(0, 7, 14), "color": {"red": 1.0, "green": 0.5333333, "blue": 0.0, "alpha": 1.0}}, {"range": r(1, 0, 3), "color": {"red": 2.0, "green": -1.0, "blue": 0.2}}, {"range": r(2, 0, 3), "color": {"red": 1.0}}, {"color": {"red": 1.0, "green": 1.0, "blue": 1.0}}]));
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].color.bytes(), [255, 136, 0, 255]);
+        assert_eq!(c[1].color.bytes(), [255, 0, 51, 255]);
+        assert_eq!(Rgba::from_bytes([255, 136, 0, 255]).bytes(), [255, 136, 0, 255]);
+        assert_eq!(c[0].color.json()["green"].as_f64().map(|x| (x * 255.0).round() as u32), Some(136));
+        let p = parse_color_presentations(&json!([{"label": "#ff8800", "textEdit": {"range": r(0, 7, 14), "newText": "#ff8800"}}, {"label": "rgb(255, 136, 0)"}, {"label": ""}, {"textEdit": {}}, {"label": "x".repeat(500)}]));
+        assert_eq!(p.len(), 3, "leere Beschriftung und kaputte fallen weg");
+        assert_eq!(p[0].edit.as_ref().map(|e| (e.range, e.new_text.as_str())), Some((sp(0, 7, 0, 14), "#ff8800")));
+        assert!(p[1].edit.is_none() && p[2].label.len() <= 203);
+        assert!(parse_color_presentations(&Value::Null).is_empty());
     }
 
     #[test]

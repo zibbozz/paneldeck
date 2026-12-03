@@ -7,6 +7,16 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Added
+
+- Editor, Smart-Modus: **Verwendungen hervorheben** – steht der Cursor auf einem Symbol (250 ms Ruhe, jedes Wort der Datei), markiert der Sprachserver alle Vorkommen davon in der Datei: Lesen, Schreiben (zusätzlich unterstrichen) und sonstige Treffer in verschiedenen Farben des aktuellen Themes, auch als Striche in Minimap und Bildlaufleiste. Es zählt nur die Antwort zum aktuellen Text – eine Änderung oder ein Cursor außerhalb der Treffer verwirft sie, eine laufende Anfrage wird abgebrochen. Schaltbar unter *Einstellungen → Editor → Smart-Modus → Vorkommen hervorheben* (an) (#434).
+- Editor, Smart-Modus: **HTML-Tags gemeinsam umbenennen** – im Start- oder End-Tag von HTML, JSX und Ähnlichem (`textDocument/linkedEditingRange`) zieht das andere Tag nach, was im Namen getippt oder gelöscht wird, zusammen mit dem getippten Zeichen als ein Rückgängig-Schritt; Tippen außerhalb des Namens, ein Leerzeichen oder ein Zeichen, das das Muster des Servers nicht erlaubt, beendet das. Schaltbar unter *Einstellungen → Editor → Smart-Modus → HTML-Tags gemeinsam umbenennen* (an) (#436).
+- Editor, Smart-Modus: **Formatieren beim Tippen** – nach den Auslösezeichen, die der Server nennt (z. B. `}`, `;` oder Enter), richtet der Server die Zeile bzw. den Block aus (`textDocument/onTypeFormatting`). Nur bei einem Cursor, nur wenn sich Text und Cursor während der Antwort nicht geändert haben, und zusammen mit dem getippten Zeichen als ein Rückgängig-Schritt; die Änderungen durchlaufen dieselben Prüfungen wie das Formatieren über den Server. Schaltbar unter *Einstellungen → Editor → Smart-Modus → Formatieren beim Tippen* (standardmäßig aus) (#436).
+- Editor, Smart-Modus: **Farbvorschau** – ein kleines Farbkästchen vor Farbwerten wie `#ff8800` oder `rgb(…)` in CSS, SCSS, LESS und anderen Sprachen (`textDocument/documentColor`; in der Zelle vor dem Wert, sonst dahinter oder als dünner Balken darunter – es verdeckt nie ein Zeichen); ein Klick öffnet einen Farbwähler mit den Schreibweisen, die der Server anbietet (`colorPresentation`), ein Klick auf eine Schreibweise ersetzt den Wert als ein Rückgängig-Schritt. Schaltbar unter *Einstellungen → Editor → Smart-Modus → Farbvorschau* (an) (#437).
+- Datenformat: `settings.json` → `editor.smart` bekommt `document_highlight` (`true`), `linked_editing` (`true`), `on_type_formatting` (`false`) und `color_preview` (`true`) (#434, #436, #437).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +763,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

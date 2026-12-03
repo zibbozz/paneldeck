@@ -320,6 +320,10 @@ pub(super) struct TextCx<'a> {
     pub bulb: Option<bool>,
     /// Einträge des Smart-Modus im Kontextmenü (#397; `None` = nicht im Smart-Modus).
     pub smart_menu: Option<&'a SmartMenu>,
+    /// Vorkommen des Symbols am Cursor (#434): Zeichenbereiche (nach Anfang sortiert) und Art, nur zum aktuellen Stand.
+    pub occurrences: Option<&'a [(std::ops::Range<usize>, crate::lsp::features::HighlightKind)]>,
+    /// Farbwerte im Text (#437): je ein Farbkästchen davor.
+    pub swatches: Option<&'a [super::smart_extra::Swatch]>,
 }
 
 /// Einträge des Smart-Modus im Kontextmenü (#397): Umbenennen, Quick-Fix, die Code-Aktionen der Cursorzeile.
@@ -374,6 +378,11 @@ pub(super) struct TextOut {
     pub smart_pick: Option<SmartPick>,
     /// Kontextmenü geöffnet (Rechtsklick; #397: Code-Aktionen holen).
     pub context_opened: bool,
+    /// Klick auf ein Farbkästchen (#437): Index in [`TextCx::swatches`] und Unterkante des Kästchens (Anker des Farbwählers).
+    pub swatch_click: Option<(usize, Pos2)>,
+    /// Länge des Texts (Zeichen) vor den Eingaben dieses Bildes und ob Enter den Text geändert hat (#436).
+    pub len_before: usize,
+    pub newline: bool,
 }
 
 /// Eine sichtbare Bildschirmzeile.
@@ -433,6 +442,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         return out;
     };
     view.sync(doc);
+    out.len_before = doc.len_chars();
     // Für *Cursor/Auswahl zurücknehmen* (#394): Stand vor diesem Bild; Ziehen zählt nur beim Drücken. Nur kopieren,
     // wenn eine Eingabe die Auswahl ändern kann (nicht in jedem Bild – bei vielen Cursorn teuer).
     let was_dragging = view.drag.is_some();
@@ -458,9 +468,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     let mut edited = false;
     let mut typed = false;
     if focused {
-        let (e, t) = keyboard(ui, doc, view, &geo, cx);
+        let (e, t, nl) = keyboard(ui, doc, view, &geo, cx);
         edited |= e;
         typed = t;
+        out.newline = nl;
     }
     // Mausrad
     if resp.hovered() || ui.rect_contains_pointer(rect) {
@@ -501,7 +512,20 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             out.bulb_click = Some(b.left_bottom());
         }
     }
-    if out.strip_click.is_none() && out.bulb_click.is_none() {
+    // Farbkästchen (#437): ein Klick darauf öffnet den Farbwähler, statt den Cursor zu setzen.
+    let x_scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
+    let swatch_boxes = cx.swatches.map(|s| swatch_rects(doc, &geo, &rows, x_scroll, s)).unwrap_or_default();
+    {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed
+            && resp.hovered()
+            && let Some(p) = pos
+            && let Some((i, r)) = swatch_boxes.iter().find(|(_, r)| r.expand(1.0).contains(p))
+        {
+            out.swatch_click = Some((*i, r.left_bottom()));
+        }
+    }
+    if out.strip_click.is_none() && out.bulb_click.is_none() && out.swatch_click.is_none() {
         let full;
         (edited, full) = {
             let (e, f) = mouse(ui, &resp, doc, view, &geo, &rows, cx);
@@ -539,6 +563,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     }
     // Smart-Modus (#367): Wellenlinien der Diagnosen, Meldung beim Überfahren.
     let scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
+    // Farbkästchen (#437) über dem Text
+    let mut swatch_hover = false;
+    if let Some(list) = cx.swatches {
+        let boxes = swatch_rects(doc, &geo, &rows, scroll, list);
+        paint_swatches(ui, &geo, cx, list, &boxes);
+        swatch_hover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| resp.hovered() && boxes.iter().any(|(_, r)| r.expand(1.0).contains(p)));
+    }
     if let Some(list) = cx.diags.filter(|l| !l.is_empty()) {
         let u = style::ui();
         let p = ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0)));
@@ -677,7 +708,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     out.edited = edited;
     out.typed = edited && typed;
     if resp.hovered() && view.drag.is_none() && !ui.rect_contains_pointer(gutter) && !ui.rect_contains_pointer(scrollbar) && minimap.is_none_or(|m| !ui.rect_contains_pointer(m)) {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        ui.ctx().set_cursor_icon(if swatch_hover { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Text });
     }
     out
 }
@@ -1132,12 +1163,13 @@ pub(super) fn column_rows(doc: &Document, sels: &mut Selections, a: (usize, usiz
     full
 }
 
-/// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde und ob alle
-/// Änderungen Tippen waren ([`TextOut::typed`]).
-fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> (bool, bool) {
+/// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde, ob alle
+/// Änderungen Tippen waren ([`TextOut::typed`]) und ob Enter den Text geändert hat ([`TextOut::newline`]).
+fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> (bool, bool, bool) {
     let events = ui.input(|i| i.events.clone());
     let mut edited = false;
     let mut other = false;
+    let mut newline = false;
     let tab = g.tab;
     for e in events {
         let Some(sels) = view.sels.as_mut() else { break };
@@ -1170,7 +1202,9 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
                 match key_op(key, m, page) {
                     Some(KeyAct::Op(op)) => {
                         let typing = matches!(op, Op::Backspace(_) | Op::Delete(_));
+                        let is_enter = matches!(op, Op::Newline);
                         let e = super::doc::run(doc, sels, op, tab);
+                        newline |= is_enter && e;
                         if typing {
                             edited |= e;
                         } else {
@@ -1202,7 +1236,7 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
         }
     }
     let _ = cx;
-    (edited || other, edited && !other)
+    (edited || other, edited && !other, newline)
 }
 
 /// Bewegung des Cursors.
@@ -1518,6 +1552,22 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
             }
             paint_range(&text_p, doc, g, rows, m.clone(), scroll, u.info.gamma_multiply(0.16));
         }
+        // Vorkommen des Symbols am Cursor (#434): Lesen, Schreiben, Text in Farben des Themes; Schreiben zusätzlich unterstrichen
+        if let Some(occ) = cx.occurrences {
+            for (r, k) in occ {
+                if r.start > vis.end {
+                    break;
+                }
+                if r.end < vis.start {
+                    continue;
+                }
+                let (fill, tick) = occurrence_colors(*k, &u);
+                paint_range(&text_p, doc, g, rows, r.clone(), scroll, fill);
+                if *k == crate::lsp::features::HighlightKind::Write {
+                    paint_underline(&text_p, doc, g, rows, r.clone(), scroll, tick);
+                }
+            }
+        }
     }
     // Auswahlen
     if let Some(s) = sels {
@@ -1611,6 +1661,84 @@ fn paint_squiggle(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], rang
             let ym = r.y + g.row_h / 2.0;
             p.line_segment([Pos2::new(x0, ym), Pos2::new(x1, ym)], Stroke::new(1.0_f32, col.gamma_multiply(0.8)));
         }
+    }
+}
+
+/// Farben der Vorkommen (#434) aus den Farben des aktuellen Themes: (Fläche hinter dem Text, kräftige Farbe für
+/// Unterstreichung und Marken am Rand). Lesen = Information, Schreiben = Akzent, sonst gedämpfter Text – nur mit
+/// Deckkraft über dem Hintergrund, damit helle wie dunkle Themes lesbar bleiben.
+pub(super) fn occurrence_colors(kind: crate::lsp::features::HighlightKind, u: &crate::theme::tokens::UiColors) -> (Color32, Color32) {
+    use crate::lsp::features::HighlightKind as K;
+    match kind {
+        K::Text => (u.text_dim.gamma_multiply(0.2), u.text_dim),
+        K::Read => (u.info.gamma_multiply(0.24), u.info),
+        K::Write => (u.accent.gamma_multiply(0.38), u.accent),
+    }
+}
+
+/// Dünne Linie unter dem Bereich `range` (Schreibzugriff, #434).
+fn paint_underline(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: std::ops::Range<usize>, scroll: f32, col: Color32) {
+    for r in rows {
+        let base = doc.line_to_char(r.line);
+        let (rs, re) = (base + r.start, base + r.end);
+        if range.end <= rs || range.start >= re {
+            continue;
+        }
+        let a = range.start.max(rs) - base;
+        let b = range.end.min(re) - base;
+        let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
+        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll);
+        if x1 > x0 {
+            p.rect_filled(Rect::from_min_max(Pos2::new(x0, r.y + g.row_h - 2.5), Pos2::new(x1, r.y + g.row_h - 1.0)), 0.0, col);
+        }
+    }
+}
+
+/// Flächen der Farbkästchen (#437) in den sichtbaren Zeilen: (Index in `list`, Fläche). Das Kästchen steht in der Zelle
+/// vor dem Farbwert, wenn dort ein Leerzeichen ist, sonst hinter dem Wert (Leerzeichen oder Zeilenende), sonst als
+/// dünner Balken unter dem Wert – es verdeckt nie ein Zeichen.
+fn swatch_rects(doc: &Document, g: &Geo, rows: &[Row], scroll: f32, list: &[super::smart_extra::Swatch]) -> Vec<(usize, Rect)> {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return Vec::new() };
+    let vis = doc.line_to_char(first.line)..doc.line_to_char(last.line) + last.end + 1;
+    let side = g.cw.min(g.row_h - 6.0).max(6.0);
+    let mut out = Vec::new();
+    for (i, s) in list.iter().enumerate() {
+        if s.range.end < vis.start || s.range.start > vis.end {
+            continue;
+        }
+        let lc = et::pos_to_linecol(doc.rope(), s.range.start);
+        let Some(r) = rows.iter().rfind(|r| r.line == lc.line && r.start <= lc.col && lc.col <= r.end) else { continue };
+        let end_col = lc.col + s.range.len();
+        let x0 = g.x_of(r, vcol(doc, r.line, lc.col, g.tab), scroll);
+        let x1 = g.x_of(r, vcol(doc, r.line, end_col.min(r.end), g.tab), scroll);
+        let y = r.y + (g.row_h - side) / 2.0;
+        let before_free = lc.col > r.start && doc.char_at(s.range.start - 1) == Some(' ');
+        let after = doc.char_at(s.range.end);
+        let after_free = end_col <= r.end && after.is_none_or(|c| c == ' ' || c == '\n' || c == '\r') && x1 + g.cw <= g.text.right();
+        let rect = if before_free {
+            Rect::from_min_size(Pos2::new(x0 - g.cw + (g.cw - side) / 2.0, y), Vec2::splat(side))
+        } else if after_free {
+            Rect::from_min_size(Pos2::new(x1 + (g.cw - side) / 2.0, y), Vec2::splat(side))
+        } else {
+            Rect::from_min_max(Pos2::new(x0, r.y + g.row_h - 4.0), Pos2::new(x1.max(x0 + g.cw), r.y + g.row_h - 1.0))
+        };
+        if rect.right() > g.text.left() && rect.left() < g.text.right() {
+            out.push((i, rect));
+        }
+    }
+    out
+}
+
+/// Farbkästchen zeichnen: die Farbe (bei Durchsichtigkeit über dem Hintergrund) mit dünnem Rahmen.
+fn paint_swatches(ui: &Ui, g: &Geo, cx: &TextCx, list: &[super::smart_extra::Swatch], boxes: &[(usize, Rect)]) {
+    let u = style::ui();
+    let p = ui.painter_at(g.text.expand2(Vec2::new(2.0, 0.0)));
+    for (i, r) in boxes {
+        let Some(s) = list.get(*i) else { continue };
+        let [red, green, blue, a] = s.color.bytes();
+        p.rect_filled(*r, 1.0, cx.theme.bg.to_opaque());
+        p.rect_filled(*r, 1.0, Color32::from_rgba_unmultiplied(red, green, blue, a));
+        p.rect_stroke(*r, 1.0, Stroke::new(1.0_f32, u.text_dim.gamma_multiply(0.7)), egui::StrokeKind::Inside);
     }
 }
 
@@ -1763,6 +1891,16 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
             painter.rect_filled(Rect::from_min_size(Pos2::new(m.left() + 1.0, y0), Vec2::new(2.5, hh)), 0.0, super::marks::color(hk, &u));
         }
     }
+    // Vorkommen des Symbols am Cursor (#434) am rechten Rand der Minimap
+    if let Some(occ) = cx.occurrences {
+        for (r, k) in occ.iter().take(2000) {
+            let line = doc.char_to_line(r.start.min(doc.len_chars()));
+            if line >= first && line < first + fit {
+                let y = m.top() + (line - first) as f32 * MINIMAP_ROW;
+                painter.rect_filled(Rect::from_min_size(Pos2::new(m.right() - 4.0, y), Vec2::new(3.0, MINIMAP_ROW)), 0.0, occurrence_colors(*k, &u).1);
+            }
+        }
+    }
     // Sichtbarer Ausschnitt
     let vy = m.top() + (view.top_line.saturating_sub(first)) as f32 * MINIMAP_ROW;
     let vr = Rect::from_min_size(Pos2::new(m.left() + 1.0, vy), Vec2::new(m.width() - 1.0, vis_lines as f32 * MINIMAP_ROW));
@@ -1793,7 +1931,7 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
     let u = style::ui();
     let n = doc.len_lines().max(1) as f32;
     let vis = rows.iter().map(|r| r.line).collect::<std::collections::BTreeSet<_>>().len().max(1) as f32;
-    if vis >= n && view.top_line == 0 && cx.marks.is_none_or(|m| m.hunks.is_empty()) {
+    if vis >= n && view.top_line == 0 && cx.marks.is_none_or(|m| m.hunks.is_empty()) && cx.occurrences.is_none() {
         return;
     }
     let track = g.scrollbar.shrink2(Vec2::new(2.0, 2.0));
@@ -1802,6 +1940,14 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
             let y = track.top() + hk.lines.start as f32 / n * track.height();
             let hh = (hk.lines.len() as f32 / n * track.height()).max(2.0);
             ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.scrollbar.left() + 1.0, y), Vec2::new(3.0, hh)), 0.0, super::marks::color(hk, &u));
+        }
+    }
+    // Vorkommen des Symbols am Cursor (#434) neben den Änderungsmarken
+    if let Some(occ) = cx.occurrences {
+        for (r, k) in occ.iter().take(2000) {
+            let line = doc.char_to_line(r.start.min(doc.len_chars()));
+            let y = track.top() + line as f32 / n * track.height();
+            ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.scrollbar.left() + 5.0, y), Vec2::new(3.0, 2.0)), 0.0, occurrence_colors(*k, &u).1);
         }
     }
     let h = (track.height() * (vis / n)).clamp(24.0, track.height());

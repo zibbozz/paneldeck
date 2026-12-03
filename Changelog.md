@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Added
+
+- Editor, smart mode: **highlight usages** – with the cursor on a symbol (250 ms of rest, any word in the file) the language server marks all occurrences of it in the file: reads, writes (also underlined) and other matches in different colours taken from the current theme, also as ticks in the minimap and the scrollbar. Only the answer for the current text counts – a change or a move out of the matches drops it, a running request is cancelled. Switchable in *Settings → Editor → Smart mode → Highlight occurrences* (on) (#434).
+- Editor, smart mode: **rename HTML tags together** – in a start or end tag of HTML, JSX and similar (`textDocument/linkedEditingRange`) the other tag follows what you type or delete in the name, together with the typed character as one undo step; typing outside the name, a space or any character the server's pattern does not allow stops it. Switchable in *Settings → Editor → Smart mode → Rename HTML tags together* (on) (#436).
+- Editor, smart mode: **format while typing** – after the trigger characters the server names (e.g. `}`, `;` or Enter) the server fixes the line or block (`textDocument/onTypeFormatting`). With one cursor only, only if the text and the cursor did not change while the server answered, and together with the typed character as one undo step; the changes go through the same checks as formatting through the server. Switchable in *Settings → Editor → Smart mode → Format while typing* (off by default) (#436).
+- Editor, smart mode: **colour preview** – a small swatch before colour values such as `#ff8800` or `rgb(…)` in CSS, SCSS, LESS and other languages (`textDocument/documentColor`; in the cell before the value, otherwise behind it or as a thin bar under it – it never covers a character); a click opens a colour picker with the notations the server offers (`colorPresentation`), a click on a notation replaces the value as one undo step. Switchable in *Settings → Editor → Smart mode → Colour preview* (on) (#437).
+- Data format: `settings.json` → `editor.smart` gets `document_highlight` (`true`), `linked_editing` (`true`), `on_type_formatting` (`false`) and `color_preview` (`true`) (#434, #436, #437).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +763,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

@@ -465,6 +465,16 @@ pub struct Caps {
     pub formatting: bool,
     pub range_formatting: bool,
     pub document_symbol: bool,
+    // Ab 3.5.1 (#434, #436, #437):
+    pub document_highlight: bool,
+    /// `textDocument/linkedEditingRange` (HTML/JSX-Tags gemeinsam umbenennen).
+    pub linked_editing: bool,
+    /// `textDocument/onTypeFormatting`: der Server formatiert nach den Zeichen in `on_type_triggers`.
+    pub on_type_formatting: bool,
+    /// Zeichen, die das Formatieren beim Tippen auslösen (erstes und weitere, je ein Zeichen; auch `\n`).
+    pub on_type_triggers: Vec<String>,
+    /// `textDocument/documentColor` und `colorPresentation`.
+    pub color: bool,
 }
 
 impl Caps {
@@ -486,6 +496,10 @@ impl Caps {
             K::Formatting => self.formatting,
             K::RangeFormatting => self.range_formatting,
             K::DocumentSymbol => self.document_symbol,
+            K::DocumentHighlight => self.document_highlight,
+            K::LinkedEditingRange => self.linked_editing,
+            K::OnTypeFormatting => self.on_type_formatting,
+            K::DocumentColor | K::ColorPresentation => self.color,
         }
     }
 }
@@ -517,6 +531,16 @@ pub fn parse_caps(init_result: &Value) -> Caps {
     let sig = c.get("signatureHelpProvider");
     let ren = c.get("renameProvider");
     let ca = c.get("codeActionProvider");
+    let ot = c.get("documentOnTypeFormattingProvider").filter(|v| v.is_object());
+    let mut on_type_triggers: Vec<String> = Vec::new();
+    if let Some(o) = ot {
+        on_type_triggers.extend(char_list(o.get("firstTriggerCharacter").map(|f| Value::Array(vec![f.clone()])).as_ref()));
+        for t in char_list(o.get("moreTriggerCharacter")) {
+            if !on_type_triggers.contains(&t) {
+                on_type_triggers.push(t);
+            }
+        }
+    }
     Caps {
         sync_kind,
         completion: comp.is_some_and(|v| !v.is_null()),
@@ -541,13 +565,19 @@ pub fn parse_caps(init_result: &Value) -> Caps {
         formatting: provided(&c, "documentFormattingProvider"),
         range_formatting: provided(&c, "documentRangeFormattingProvider"),
         document_symbol: provided(&c, "documentSymbolProvider"),
+        document_highlight: provided(&c, "documentHighlightProvider"),
+        linked_editing: provided(&c, "linkedEditingRangeProvider"),
+        on_type_formatting: ot.is_some() && !on_type_triggers.is_empty(),
+        on_type_triggers,
+        color: provided(&c, "colorProvider"),
     }
 }
 
 /// Parameter für `initialize`: was Paneldeck kann – Vervollständigen, Diagnosen, Fortschritt (3.3.0), dazu (#397, 3.5.0)
 /// Hover, Signaturhilfe, Gehe zu, Verweise, Umbenennen, Code-Aktionen, Formatieren, Gliederung. Bearbeitungen kommen nur
 /// als Antwort auf eigene Anfragen (`documentChanges` mit Versionen, ohne Datei-Operationen, alles oder nichts); der
-/// Server darf nichts von sich aus ändern (`applyEdit: false`), Befehle führt Paneldeck nicht aus.
+/// Server darf nichts von sich aus ändern (`applyEdit: false`), Befehle führt Paneldeck nicht aus. Ab 3.5.1 (#434, #436, #437):
+/// Vorkommen hervorheben, Tags gemeinsam umbenennen, Formatieren beim Tippen, Farbvorschau.
 pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
     json!({
         "processId": pid,
@@ -593,6 +623,10 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 },
                 "formatting": {"dynamicRegistration": false},
                 "rangeFormatting": {"dynamicRegistration": false},
+                "documentHighlight": {"dynamicRegistration": false},
+                "linkedEditingRange": {"dynamicRegistration": false},
+                "onTypeFormatting": {"dynamicRegistration": false},
+                "colorProvider": {"dynamicRegistration": false},
                 "rename": {"dynamicRegistration": false, "prepareSupport": true, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false}
             }
         },
@@ -773,12 +807,19 @@ mod tests {
             "hoverProvider": true, "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [")", "ab"]},
             "definitionProvider": {"workDoneProgress": false}, "declarationProvider": false, "typeDefinitionProvider": null, "implementationProvider": {"id": "x"},
             "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor"], "resolveProvider": true},
-            "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"}
+            "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"},
+            "documentHighlightProvider": true, "linkedEditingRangeProvider": {}, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";", "\n", "ab", "}"]}, "colorProvider": {}
         }}));
         assert!(c.hover && c.signature_help && c.definition && !c.declaration && !c.type_definition && c.implementation && c.references);
         assert_eq!((c.signature_triggers.clone(), c.signature_retriggers.clone()), (vec!["(".to_string(), ",".to_string()], vec![")".to_string()]));
         assert!(c.rename && c.prepare_rename && c.code_action && c.code_action_resolve && c.formatting && c.range_formatting && c.document_symbol);
         assert_eq!(c.code_action_kinds, vec!["quickfix".to_string(), "refactor".to_string()]);
+        // 3.5.1: Treffer hervorheben, Tags koppeln, Formatieren beim Tippen (erstes + weitere Zeichen, ohne Doppelte und
+        // Zeichenketten), Farben
+        assert!(c.document_highlight && c.linked_editing && c.on_type_formatting && c.color);
+        assert_eq!(c.on_type_triggers, vec!["}".to_string(), ";".to_string(), "\n".to_string()]);
+        let no_trig = parse_caps(&json!({"capabilities": {"documentOnTypeFormattingProvider": {"firstTriggerCharacter": "xx"}, "colorProvider": false, "documentHighlightProvider": null}}));
+        assert!(!no_trig.on_type_formatting && !no_trig.color && !no_trig.document_highlight && no_trig.on_type_triggers.is_empty());
         let plain = parse_caps(&json!({"capabilities": {"renameProvider": true, "codeActionProvider": true}}));
         assert!(plain.rename && !plain.prepare_rename && plain.code_action && !plain.code_action_resolve);
         let none = parse_caps(&json!({"capabilities": {}}));
@@ -789,7 +830,7 @@ mod tests {
         let w = &p["capabilities"]["workspace"];
         assert_eq!((w["applyEdit"].clone(), w["workspaceEdit"]["documentChanges"].clone(), w["workspaceEdit"]["resourceOperations"].clone(), w["workspaceEdit"]["failureHandling"].clone()), (json!(false), json!(true), json!([]), json!("abort")));
         let t = &p["capabilities"]["textDocument"];
-        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename"] {
+        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "documentHighlight", "linkedEditingRange", "onTypeFormatting", "colorProvider"] {
             assert!(t[k].is_object(), "{k}");
         }
         assert_eq!(t["rename"]["prepareSupport"], json!(true));
