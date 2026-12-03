@@ -1,0 +1,7 @@
+{
+  "name": "paneldeck-langpack-emmet-language-server",
+  "private": true,
+  "dependencies": {
+    "@olrtg/emmet-language-server": "2.8.0"
+  }
+}

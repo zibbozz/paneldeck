@@ -26,6 +26,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Editor, smart mode: Markdown from language servers (hover, signature help, completion) shows escaped characters (`\-`, `\.`), HTML entities (`&lt;`) and links as plain text instead of the raw source (#432).
 - Editor, smart mode: the status of a server that reports several progress steps at the same time (e.g. rust-analyzer while loading and indexing) no longer disappears when the first of them ends (#432).
 - llama.cpp servers that Paneldeck started no longer stay in the *Processes* list after they were unloaded: a server that ended normally (stopped, unloaded when idle, swapped out for another model) disappears by itself, a crashed one or one that could not start stays with its message until it is removed (context menu **Remove**) or loaded again; a running server cannot be removed. In `list_processes` an ended server is simply gone (like a removed process); no tool, parameter or field changed (#431)
+- Editor: **Emmet works now** – with the new switch *Settings → Editor → Smart mode → Emmet with Tab* (off by default) **Tab** expands an abbreviation before the cursor (`ul>li.item*3`, `div.a#b`, in CSS `m10` or `df`) in HTML, XML, PHP, CSS, SCSS and Less (Vue, Svelte and Sass as soon as the editor knows them; not JSX/TSX, not Markdown); without an abbreviation Tab stays a normal Tab, and with a completion list or a snippet open it does what it did before. The expansion is one undo step, follows the indentation of the line and puts the cursor on the first placeholder (Tab goes on to the next). Emmet needs the **language pack** (the open-source `emmet-language-server` 2.8.0, MIT, runs offline next to the main server of the language) and smart mode; its suggestions never appear in the normal completion list. Data format: `settings.json` → `editor.smart.emmet` (#444).
 
 ## [3.5.0] - 2026-11-30
 
@@ -773,6 +774,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

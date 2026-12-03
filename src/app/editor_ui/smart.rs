@@ -72,12 +72,12 @@ pub(crate) struct Shown {
     pub code: Option<String>,
 }
 
-struct DocLsp {
-    key: lsp::Key,
-    uri: String,
-    sent_rev: u64,
-    edited_at: Instant,
-    encoding: proto::Encoding,
+pub(super) struct DocLsp {
+    pub(super) key: lsp::Key,
+    pub(super) uri: String,
+    pub(super) sent_rev: u64,
+    pub(super) edited_at: Instant,
+    pub(super) encoding: proto::Encoding,
 }
 
 /// Vervollständigen: offenes Popup.
@@ -188,7 +188,13 @@ pub(crate) struct SmartUi {
     extra: HashMap<u64, DocLsp>,
     /// Start von `paneldeck-ls tools` je Projektwurzel (im Hintergrund gesucht).
     tools_found: HashMap<PathBuf, Job<Option<servers::Launch>>>,
+    /// Emmet-Server (#444) je Dokument (nur mit dem Schalter, für Tab-Abkürzungen) und seine Suche je Projektwurzel.
+    pub(super) emmet: HashMap<u64, DocLsp>,
+    emmet_found: HashMap<PathBuf, Job<Option<servers::Launch>>>,
 }
+
+/// Sprachschlüssel des Emmet-Servers in [`lsp::Servers::ensure`] (eigene Absturz-Zählung, unabhängig vom Hauptserver).
+const EMMET_KEY: &str = "emmet";
 
 /// Projektwurzel einer Datei: Ordner (Vertrauen, Schlüssel) und unter WSL zusätzlich (Distribution, Linux-Pfad).
 #[derive(Clone, Debug, PartialEq)]
@@ -291,6 +297,7 @@ impl SmartUi {
         self.found.clear();
         self.tooldefs.clear();
         self.tools_found.clear();
+        self.emmet_found.clear();
     }
 
     /// Gefundene installierte Compiler (ISCC, makensis, Au3Check, Tidy) – für die Einstellungen.
@@ -562,6 +569,53 @@ impl EditorUi {
             {
                 c.close(&old.uri);
             }
+            // Emmet (#444): zusätzlicher Server nur für Tab-Abkürzungen (nie Vervollständigung, nie Diagnosen), nur mit dem
+            // Schalter, für die beschlossenen Sprachen und nicht in WSL.
+            let emmet_lang = servers::emmet_language(&lang).filter(|_| settings.emmet && root_info.wsl.is_none());
+            if let Some(elang) = emmet_lang {
+                let (pack5, tp5, r5) = (pack.clone(), settings.langpack.tool_paths.clone(), root.clone());
+                #[cfg(test)]
+                let test5 = self.smart.test_resolve.clone();
+                let found5 = job(&mut self.smart.emmet_found, &root, now, Some(RESOLVE_TTL), move || {
+                    #[cfg(test)]
+                    {
+                        let _ = (&pack5, &tp5, &r5);
+                        test5
+                    }
+                    #[cfg(not(test))]
+                    {
+                        let env = servers::Env::system(Some(&r5));
+                        servers::emmet_server(pack5.as_deref().map(|p| (p, &tp5)), &env)
+                    }
+                });
+                if let Some(Some(el)) = found5
+                    && let lsp::Ensure::Running(ek) = self.smart.servers.ensure(EMMET_KEY, &root, settings, &|_| Some((servers::EMMET.to_string(), el.clone())))
+                    && let Some(e) = self.docs.get(&id)
+                    && let Some(doc) = e.doc.as_ref()
+                {
+                    let rev = doc.revision();
+                    let uri = proto::path_to_uri(&uri_path);
+                    let cur = self.smart.emmet.get(&id).map(|x| (x.key.clone(), x.sent_rev));
+                    if let Some(c) = self.smart.servers.client(&ek) {
+                        if c.version(&uri).is_none() {
+                            // (neu) geöffnet, auch nach einem Neustart des Servers
+                            c.open(&uri, elang, &doc.text());
+                            let encoding = c.caps.encoding;
+                            self.smart.emmet.insert(id, DocLsp { key: ek.clone(), uri, sent_rev: rev, edited_at: now, encoding });
+                        } else if cur.is_some_and(|(k, r)| k == ek && r != rev) {
+                            c.change(&uri, &doc.text());
+                            if let Some(x) = self.smart.emmet.get_mut(&id) {
+                                x.sent_rev = rev;
+                                x.edited_at = now;
+                            }
+                        }
+                    }
+                }
+            } else if let Some(old) = self.smart.emmet.remove(&id)
+                && let Some(c) = self.smart.servers.client(&old.key)
+            {
+                c.close(&old.uri);
+            }
             let Some(e) = self.docs.get(&id) else { continue };
             let Some(doc) = e.doc.as_ref() else { continue };
             let rev = doc.revision();
@@ -595,6 +649,14 @@ impl EditorUi {
         let gone_extra: Vec<u64> = self.smart.extra.keys().filter(|d| !alive.contains(d)).copied().collect();
         for id in gone_extra {
             if let Some(old) = self.smart.extra.remove(&id)
+                && let Some(c) = self.smart.servers.client(&old.key)
+            {
+                c.close(&old.uri);
+            }
+        }
+        let gone_emmet: Vec<u64> = self.smart.emmet.keys().filter(|d| !alive.contains(d)).copied().collect();
+        for id in gone_emmet {
+            if let Some(old) = self.smart.emmet.remove(&id)
                 && let Some(c) = self.smart.servers.client(&old.key)
             {
                 c.close(&old.uri);
@@ -1018,16 +1080,25 @@ impl EditorUi {
             Some((t, idx)) if idx == i => Some(t),
             _ => self.completion_resolve_send(p.doc, &item),
         };
-        let Some(idx) = self.panes.groups.get(&p.group).map(|g| g.active) else { return false };
-        let (Some(view), Some(e)) = self.view_doc_mut(p.group, idx) else { return false };
+        self.smart_apply_item(p.doc, p.group, p.start, &item, enc, None, late_ticket)
+    }
+
+    /// Einen Vorschlag im aktiven Reiter der Gruppe `group` anwenden (ein Rückgängig-Schritt; Snippets mit Tab-Stopps).
+    /// `exact` = Bereich und Text, die statt der des Vorschlags gelten (Emmet, #444: Bereich genau die Abkürzung, Text
+    /// an die Einrückung angepasst). `late_ticket` = laufende Auflösung, deren Zusatzänderungen nachgereicht werden (#432).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn smart_apply_item(&mut self, doc_id: u64, group: u64, start: usize, item: &proto::Completion, enc: proto::Encoding, exact: Option<(Range<usize>, String)>, late_ticket: Option<u64>) -> bool {
+        let Some(idx) = self.panes.groups.get(&group).map(|g| g.active) else { return false };
+        let (Some(view), Some(e)) = self.view_doc_mut(group, idx) else { return false };
         let Some(doc) = e.doc.as_mut() else { return false };
         view.sync(doc);
         let Some(sels) = view.sels.as_mut() else { return false };
         let head = sels.primary().head.min(doc.len_chars());
-        let (range, raw) = match &item.text_edit {
+        let (range, raw) = match (exact, &item.text_edit) {
+            (Some(x), _) => x,
             // Bereich des Servers nur in der Zeile des Cursors und mit Anfang vor ihm – sonst ab dem Wortanfang.
-            Some((span, text)) => (accept_range(doc, Some(span_to_chars(doc, *span, enc)), head, p.start), text.clone()),
-            None => (accept_range(doc, None, head, p.start), item.insert.clone()),
+            (None, Some((span, text))) => (accept_range(doc, Some(span_to_chars(doc, *span, enc)), head, start), text.clone()),
+            (None, None) => (accept_range(doc, None, head, start), item.insert.clone()),
         };
         let (text, stops) = if item.snippet { expand_snippet(&raw) } else { (raw.clone(), Vec::new()) };
         let mut edits = vec![TextEdit::new(range.clone(), text.clone())];
@@ -1061,7 +1132,7 @@ impl EditorUi {
             Some((first, rest)) => {
                 *sels = mk(first.clone());
                 if !rest.is_empty() {
-                    snippet = Some(Snippet { doc: p.doc, group: p.group, stops: rest.iter().cloned().map(mk).collect() });
+                    snippet = Some(Snippet { doc: doc_id, group, stops: rest.iter().cloned().map(mk).collect() });
                 }
             }
             None => *sels = mk(len..len),
@@ -1069,12 +1140,12 @@ impl EditorUi {
         view.reveal = true;
         e.on_user_edit();
         self.smart.snippet = snippet;
-        self.smart.late = late_ticket.map(|ticket| LateResolve { doc: p.doc, group: p.group, ticket, rev, before, at: Instant::now() });
+        self.smart.late = late_ticket.map(|ticket| LateResolve { doc: doc_id, group, ticket, rev, before, at: Instant::now() });
         // Editor-Befehle des Vorschlags (CSS: nach `color: ` gleich die Werte vorschlagen).
         match item.command.as_deref() {
-            Some("editor.action.triggerSuggest") => self.smart_complete(p.doc, p.group, None),
+            Some("editor.action.triggerSuggest") => self.smart_complete(doc_id, group, None),
             Some("editor.action.triggerParameterHints") => {
-                self.signature_request(p.doc, p.group, None, false);
+                self.signature_request(doc_id, group, None, false);
             }
             _ => {}
         }

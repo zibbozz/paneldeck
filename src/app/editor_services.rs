@@ -408,6 +408,9 @@ impl App {
             style::toggle(ui, &mut s.quick_fix_bulb);
             ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));
         });
+        srow(ui, cx, "smart_emmet", |ui| {
+            style::toggle(ui, &mut s.emmet);
+        });
         srow(ui, cx, "smart_format_wait", |ui| {
             ui.add(egui::DragValue::new(&mut s.format_save_wait_ms).range(lsp::FORMAT_SAVE_WAIT_RANGE.0..=lsp::FORMAT_SAVE_WAIT_RANGE.1).suffix(" ms"));
         });
@@ -847,6 +850,7 @@ impl App {
             smart_usages: e.smart.go_to_usages,
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
+            smart_emmet: e.smart.emmet,
         }
     }
 

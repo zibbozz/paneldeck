@@ -115,6 +115,42 @@ pub fn tools_server(pack: Option<(&super::langpack::Pack, &std::collections::BTr
     find(PANELDECK_LS, &["tools"], env)
 }
 
+/// Kennung des Emmet-Servers (#444, 3.5.1; `@olrtg/emmet-language-server` im Sprachpaket). Er ist nie der Hauptserver einer
+/// Sprache (sonst kämen seine Abkürzungen in die normale Vervollständigung): nur [`emmet_server`] startet ihn, zusätzlich.
+pub const EMMET: &str = "emmet-language-server";
+
+/// Sprach-Id für den Emmet-Server, wenn Emmet für die Sprache des Editors gilt (#444): HTML, XML, Vue, Svelte, PHP sowie
+/// CSS, SCSS, Less, Sass. Nicht JSX/TSX, nicht Markdown. (Vue, Svelte und Sass kennt der Syntax-Modus noch nicht; die Ids
+/// stehen schon hier, damit Emmet mit einer solchen Sprache sofort geht.)
+pub fn emmet_language(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "html" => "html",
+        "xml" => "xml",
+        "vue" => "vue",
+        "svelte" => "svelte",
+        "php" => "php",
+        "css" => "css",
+        "scss" => "scss",
+        "less" => "less",
+        "sass" => "sass",
+        _ => return None,
+    })
+}
+
+/// Start des Emmet-Servers (#444): eigener Pfad des Werkzeugs `emmet-language-server`, sonst das Sprachpaket, sonst PATH.
+#[cfg_attr(test, allow(dead_code))]
+pub fn emmet_server(pack: Option<(&super::langpack::Pack, &std::collections::BTreeMap<String, PathBuf>)>, env: &Env) -> Option<Launch> {
+    if let Some((pack, tool_paths)) = pack
+        && let Some(t) = pack.tool(EMMET)
+        && let Some((prog, args)) = pack.command(t, "", tool_paths.get(EMMET).map(PathBuf::as_path), tool_paths)
+        && let Some(size) = (env.is_file)(&prog)
+    {
+        let ext = prog.extension().map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase())).unwrap_or_default();
+        return Some(launch_for(&prog, &ext, args, env, size));
+    }
+    find("emmet-language-server", &["--stdio"], env)
+}
+
 /// Sprachen, die nur mit eigenem Pfad gehen (kein eingebauter Server).
 pub const OWN_PATH_ONLY: &[&str] = &["powershell", "nsis", "sql"];
 
@@ -307,7 +343,8 @@ pub fn resolve_full(lang: &str, own: Option<&Path>, own_args: &[String], disable
     if let Some((pack, tool_paths)) = pack {
         // eingebaute Reihenfolge zuerst, dann weitere Server des Pakets für die Sprache
         let mut cands: Vec<&super::langpack::Tool> = known(lang).iter().filter_map(|k| pack.servers_for(lang).find(|t| t.name == k.id)).collect();
-        cands.extend(pack.servers_for(lang).filter(|t| !known(lang).iter().any(|k| k.id == t.name)));
+        // Emmet (#444) ist nie Hauptserver: seine Abkürzungen gehören nicht in die normale Vervollständigung.
+        cands.extend(pack.servers_for(lang).filter(|t| t.name != EMMET && !known(lang).iter().any(|k| k.id == t.name)));
         for t in cands {
             if disabled.iter().any(|d| d == &t.name) {
                 continue;
@@ -439,6 +476,42 @@ mod tests {
         assert_eq!(known("cmake")[0].args, &["stdio"]);
         assert!(known("typescript").iter().any(|k| k.id == "tsgo" && k.args == ["--lsp", "--stdio"]));
         assert_eq!(known("typescript")[0].id, "typescript-language-server", "Reihenfolge bleibt");
+    }
+
+    /// #444: Emmet gilt für die beschlossenen Sprachen (nicht JSX/TSX, nicht Markdown) und ist nie Hauptserver einer Sprache.
+    #[test]
+    fn emmet_languages_and_emmet_is_never_a_main_server() {
+        for l in ["html", "xml", "vue", "svelte", "php", "css", "scss", "less", "sass"] {
+            assert_eq!(emmet_language(l), Some(l), "{l}");
+        }
+        for l in ["tsx", "javascript", "typescript", "markdown", "rust", "json", "latex", "batch"] {
+            assert_eq!(emmet_language(l), None, "{l}");
+        }
+        assert!(known("html").iter().chain(known("css")).all(|k| k.id != EMMET), "kein eingebauter Server");
+        let exe_name = if cfg!(windows) { "x.exe" } else { "x" };
+        let d = std::env::temp_dir().join(format!("pd-emmet-{}", std::process::id()));
+        for (name, langs) in [(EMMET, vec!["html", "vue", "sass", "css"]), ("vscode-html-language-server", vec!["html"])] {
+            let t = d.join("tools").join(name);
+            std::fs::create_dir_all(&t).unwrap();
+            std::fs::write(t.join(exe_name), b"x").unwrap();
+            std::fs::write(t.join("tool.json"), serde_json::to_vec(&serde_json::json!({"format": 1, "name": name, "kind": "server", "languages": langs, "command": exe_name, "args": ["--stdio"]})).unwrap()).unwrap();
+        }
+        let pack = super::super::langpack::Pack::load(&d);
+        assert!(pack.tool(EMMET).is_some());
+        let f = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+        let e = Env { path: vec![], exts: if cfg!(windows) { vec![".exe".into()] } else { vec![] }, project: None, system32: PathBuf::from("C:/Windows/System32"), rustup_size: None, is_file: &f };
+        let none: std::collections::BTreeMap<String, PathBuf> = Default::default();
+        // HTML: der übliche Server, nicht Emmet
+        assert_eq!(resolve_full("html", None, &[], &[], None, Some((&pack, &none)), &e).unwrap().0, "vscode-html-language-server");
+        // Sprachen, in denen nur Emmet im Paket steht: kein Hauptserver (kein Smart-Server mit Emmet-Einträgen in der Liste)
+        assert!(resolve_full("vue", None, &[], &[], None, Some((&pack, &none)), &e).is_none());
+        assert!(resolve_full("css", None, &[], &[], None, Some((&pack, &none)), &e).is_none());
+        // der Emmet-Server selbst kommt aus dem Paket, mit `--stdio`
+        let l = emmet_server(Some((&pack, &none)), &e).unwrap();
+        assert_eq!((l.program, l.args), (d.join("tools").join(EMMET).join(exe_name), vec!["--stdio".to_string()]));
+        // ohne Paket (und ohne PATH-Eintrag): keiner
+        assert!(emmet_server(None, &e).is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

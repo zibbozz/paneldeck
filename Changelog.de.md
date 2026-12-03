@@ -26,6 +26,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Editor, Smart-Modus: Markdown der Sprachserver (Hover, Signaturhilfe, Vervollständigung) zeigt maskierte Zeichen (`\-`, `\.`), HTML-Entitäten (`&lt;`) und Links als normalen Text statt als Quelltext (#432).
 - Editor, Smart-Modus: Der Status eines Servers, der mehrere Fortschritte zugleich meldet (z. B. rust-analyzer beim Laden und Indizieren), verschwindet nicht mehr, sobald der erste davon endet (#432).
 - llama.cpp-Server, die Paneldeck gestartet hat, bleiben nach dem Entladen nicht mehr in der Liste *Prozesse*: Ein normal beendeter Server (gestoppt, im Leerlauf entladen, für ein anderes Modell verdrängt) verschwindet von selbst, ein abgestürzter oder nicht gestarteter bleibt mit seiner Meldung, bis er entfernt (Kontextmenü **Entfernen**) oder neu geladen wird; ein laufender Server lässt sich nicht entfernen. In `list_processes` fehlt ein beendeter Server einfach (wie ein entfernter Prozess); kein Werkzeug, Parameter oder Feld ändert sich (#431)
+- Editor: **Emmet funktioniert jetzt** – mit dem neuen Schalter *Einstellungen → Editor → Smart-Modus → Emmet mit Tab* (standardmäßig aus) expandiert **Tab** eine Abkürzung vor dem Cursor (`ul>li.item*3`, `div.a#b`, in CSS `m10` oder `df`) in HTML, XML, PHP, CSS, SCSS und Less (Vue, Svelte und Sass, sobald der Editor sie kennt; nicht JSX/TSX, nicht Markdown); steht dort keine Abkürzung, bleibt Tab ein normales Tab, und bei offener Vorschlagsliste oder offenem Snippet gilt wie bisher deren Tab. Die Expansion ist ein Rückgängig-Schritt, folgt der Einrückung der Zeile und setzt den Cursor auf den ersten Platzhalter (Tab springt zum nächsten). Emmet braucht das **Sprachpaket** (der offene `emmet-language-server` 2.8.0, MIT, läuft offline neben dem Hauptserver der Sprache) und den Smart-Modus; seine Vorschläge erscheinen nie in der normalen Vervollständigung. Datenformat: `settings.json` → `editor.smart.emmet` (#444).
 
 ## [3.5.0] - 2026-11-30
 
@@ -773,6 +774,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0
