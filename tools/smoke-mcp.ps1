@@ -1755,8 +1755,13 @@ c.close()
     $st = ''
     for ($i = 0; $i -lt 40 -and $st -ne 'off'; $i++) { Start-Sleep -Milliseconds 250; $st = (@((Tool 'list_models').data.servers | Where-Object { $_.id -eq 'srv-llama' }).models)[0].state }
     Check 'llamacpp_list_models: state off nach stop_process' ($st -eq 'off') $st
-    $rs = Tool 'start_process' @{ process = $pe.id }
-    Check 'llamacpp_start_process: laedt wieder' (-not $rs.err) $rs.text
+    # #431: ein normal beendeter Server verschwindet aus der Prozessliste; neu laden geht ueber load_model.
+    $gone = $true
+    for ($i = 0; $i -lt 20; $i++) { $gone = -not (@((Tool 'list_processes').data.processes) | Where-Object { $_.id -eq $pe.id }); if ($gone) { break }; Start-Sleep -Milliseconds 250 }
+    Check 'llamacpp_list_processes: gestoppter Server verschwindet (#431)' $gone
+    Check 'llamacpp_start_process: entfernter Server -> not_found (#431)' ((Code (Tool 'start_process' @{ process = $pe.id })) -eq 'not_found')
+    $rl = Tool 'load_model' @{ server = 'FakeLlama'; model = 'smoke-llama' }
+    Check 'llamacpp_load_model: laedt nach dem Stopp wieder' (-not $rl.err -and @('loading', 'loaded') -contains $rl.data.state) $rl.text
     [void](Tool 'close_session' @{ session = $LC })
   }
   Check 'Stufe Steuern ohne eigene Kontextlaenge: num_ctx nach Bedarf (32768/65536, #340), kein Kontext-Hinweis' (@($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"num_ctx"\s*:\s*(32768|65536)' }).Count -ge 1 -and -not ((Tool 'read_chat' @{ session = $C; last = 50 }).text -match 'larger than the model|too small for its tool level'))
