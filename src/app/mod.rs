@@ -55,6 +55,7 @@ mod editor_search_ui;
 pub(crate) mod folder_picker;
 mod fresh_start;
 mod full_backup_ui;
+mod takeover_ui;
 mod inbox_ui;
 mod closing;
 mod conv_pick;
@@ -1046,6 +1047,8 @@ pub struct App {
     restore_error: Option<String>,
     /// Komplett-Sicherung des Datenordners (#468/#471).
     fullbk: full_backup_ui::FullBackupUi,
+    /// Startdialog „Daten an einem anderen Ort gefunden“ (#472).
+    takeover: takeover_ui::TakeoverUi,
     hook_server: Option<HookServer>,
     hooks_file: Option<PathBuf>,
     hooks_global: bool,
@@ -1470,6 +1473,7 @@ impl App {
             confirm_restore: None,
             restore_error: None,
             fullbk: Default::default(),
+            takeover: Default::default(),
             hook_server: HookServer::start(&cc.egui_ctx),
             hooks_file: None,
             hooks_global: false,
@@ -1699,8 +1703,12 @@ impl App {
             app.notify_text(match r {
                 Ok(r) => format!(
                     "{} {}{}",
-                    lang.t("Komplett-Sicherung wiederhergestellt:", "Full backup restored:"),
-                    r.backup.display(),
+                    if r.takeover.is_some() {
+                        lang.t("Daten übernommen (kopiert, das Original bleibt) aus", "Data taken over (copied, the original stays) from")
+                    } else {
+                        lang.t("Komplett-Sicherung wiederhergestellt:", "Full backup restored:")
+                    },
+                    r.takeover.as_ref().unwrap_or(&r.backup).display(),
                     r.pre_restore.as_ref().map(|p| format!(" – {} {}", lang.t("der vorige Stand liegt in", "the previous state is in"), p.display())).unwrap_or_default()
                 ),
                 Err(e) => format!("{}: {e}", lang.t("Wiederherstellung der Komplett-Sicherung fehlgeschlagen – Daten unverändert", "Restoring the full backup failed – data unchanged")),
@@ -3280,7 +3288,7 @@ impl App {
         // Ebenso die Rückfrage „Schließen“: kein Terminal hält den Fokus (der liegt auf „Abbrechen“), Esc/Enter gehören ihr.
         // Die Rückfrage vor dem Einfügen mehrerer Zeilen zeichnet erst nach den Terminals: ohne das bekäme das Terminal
         // im ersten Bild noch Tasten (#217).
-        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) {
+        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) || (self.takeover.open() && self.wins.cur == 0) {
             models_ui::release_focus(ctx);
         }
         // Weitere Dialoge über dem Terminal (#255): Neue Sitzung, Prompt an alle, Vorlagen, Worktree schließen. Nur ein
@@ -5077,6 +5085,8 @@ impl eframe::App for App {
         }
         // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.
         self.data_issues_ui(ctx);
+        // Daten an einem anderen Ort gefunden (#472): einmal beim ersten Start mit frischem Datenordner.
+        self.takeover_ui(ctx);
         self.detached_windows(ctx, &mut actions);
         self.text_prompt_ui(ctx, &mut actions);
         self.dialogs(ctx, &mut actions);

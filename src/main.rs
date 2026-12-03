@@ -59,6 +59,7 @@ mod shells;
 mod state;
 mod style;
 mod sysfonts;
+mod takeover;
 mod tasks;
 mod templates;
 mod terminal;
@@ -305,6 +306,10 @@ fn main() -> eframe::Result<()> {
         if let Some(r) = full_backup::apply_pending_restore(&dir) {
             let _ = full_backup::RESTORED.set(r);
         }
+        // #472: frischer Datenordner (noch nichts geladen oder geschrieben) ohne Profil → einmal nach Daten an anderen Orten
+        // fragen; danach diesen Ordner in der Brotkrume vermerken (übersteht eine Deinstallation).
+        let _ = takeover::ASK.set(paths::get().profile.is_none() && takeover::is_fresh(&dir));
+        takeover::note_start(&dir);
     }
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).

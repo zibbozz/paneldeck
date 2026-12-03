@@ -26,7 +26,6 @@ pub(super) struct FullBackupUi {
 
 impl App {
     /// *Einstellungen → Daten & Sicherung → Wiederherstellen* öffnen (Liste der Komplett-Sicherungen oben).
-    #[allow(dead_code)] // für den Startdialog „Daten unlesbar“ (#470)
     pub(super) fn open_full_restore(&mut self) {
         self.fullbk.list = None;
         self.open_settings(super::settings_nav::Page::DataRestore);
@@ -79,21 +78,22 @@ impl App {
             Ok(Ok(_)) => {
                 self.fullbk.prep_rx = None;
                 // Der Marker steht; die Wiederherstellung läuft beim nächsten Start vor allem anderen.
-                match update::install::spawn_restart(&self.exe, false) {
-                    Ok(()) => {
-                        crate::platform::chrome::shutdown();
-                        self.tray = None;
-                        std::process::exit(0);
-                    }
-                    Err(e) => {
-                        self.fullbk.error = Some(format!(
-                            "{}: {e}",
-                            lang.t("Neustart fehlgeschlagen – bitte Paneldeck selbst neu starten, die Wiederherstellung läuft dann beim Start", "Restart failed – please restart Paneldeck yourself, the restore then runs at start")
-                        ));
-                    }
+                if let Err(e) = self.restart_for_restore() {
+                    self.fullbk.error = Some(format!(
+                        "{}: {e}",
+                        lang.t("Neustart fehlgeschlagen – bitte Paneldeck selbst neu starten, die Wiederherstellung läuft dann beim Start", "Restart failed – please restart Paneldeck yourself, the restore then runs at start")
+                    ));
                 }
             }
         }
+    }
+
+    /// Nach einem gesetzten Marker (Wiederherstellung, Übernahme #472) neu starten: kehrt nur im Fehlerfall zurück.
+    pub(super) fn restart_for_restore(&mut self) -> Result<(), String> {
+        update::install::spawn_restart(&self.exe, false)?;
+        crate::platform::chrome::shutdown();
+        self.tray = None;
+        std::process::exit(0);
     }
 
     /// Block *Komplett-Sicherung* auf *Einstellungen → Daten & Sicherung → Sicherung*.

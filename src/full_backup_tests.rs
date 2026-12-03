@@ -374,7 +374,7 @@ fn restore_replaces_the_content_and_keeps_the_kept_entries() {
     assert!(pre.path.join("chats").join("newer.json").is_file(), "neuere Chats liegen in der Sicherung davor");
     assert!(data.join(RESTORE_MARKER).is_file());
     let r = apply_pending_restore(&data).expect("vorgemerkt").unwrap();
-    assert_eq!(r, RestoreReport { backup: b.path.clone(), pre_restore: Some(pre.path.clone()) });
+    assert_eq!(r, RestoreReport { backup: b.path.clone(), pre_restore: Some(pre.path.clone()), takeover: None });
     assert_eq!(std::fs::read_to_string(data.join("settings.json")).unwrap(), r#"{"language":"En"}"#);
     assert!(data.join("chats").join("old-only.json").is_file());
     assert!(!data.join("chats").join("newer.json").exists() && !data.join("only-now.txt").exists());
@@ -441,7 +441,7 @@ fn restore_rejects_bad_backups_and_changes_nothing() {
     assert!(!data.join(RESTORE_MARKER).exists(), "nichts vorgemerkt");
     assert!(st.list(false).is_empty(), "keine Sicherung vor der Wiederherstellung angelegt");
     // Marker zeigt auf etwas Ungültiges: Fehler, Daten unverändert, Marker weg.
-    put(&data.join(RESTORE_MARKER), &serde_json::to_string(&Marker { backup: corrupt.display().to_string(), pre_restore: None }).unwrap());
+    put(&data.join(RESTORE_MARKER), &serde_json::to_string(&Marker { backup: corrupt.display().to_string(), pre_restore: None, takeover: None }).unwrap());
     assert!(apply_pending_restore(&data).unwrap().is_err());
     assert_eq!(std::fs::read_to_string(data.join("settings.json")).unwrap(), r#"{"language":"En"}"#);
     assert!(!data.join(RESTORE_MARKER).exists());

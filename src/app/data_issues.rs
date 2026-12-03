@@ -60,7 +60,8 @@ impl App {
         }
         if restore {
             self.data_issues.clear();
-            self.open_settings(super::settings_nav::Page::DataRestore);
+            // Öffnet die Seite und liest die Liste der Komplett-Sicherungen neu ein.
+            self.open_full_restore();
         } else if close {
             self.data_issues.clear();
             self.want_focus = Some(self.focused);
