@@ -88,6 +88,9 @@ pub struct SmartSettings {
     pub formatter: BTreeMap<String, formatting::Formatter>,
     /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
     pub langpack: langpack::PackSettings,
+    /// Emmet (#444, 3.5.1): Tab expandiert eine Abkürzung vor dem Cursor (nur Smart-Modus, nur mit dem Server aus dem
+    /// Sprachpaket); Standard aus.
+    pub emmet: bool,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -130,6 +133,7 @@ impl Default for SmartSettings {
             format_save_wait_ms: 1000,
             formatter: BTreeMap::new(),
             langpack: langpack::PackSettings::default(),
+            emmet: false,
         }
     }
 }
@@ -181,6 +185,8 @@ impl SmartSettings {
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
                 .unwrap_or_default(),
             langpack: langpack::PackSettings::from_value(o.get("langpack")),
+            // nur ein ausdrückliches `true` schaltet Emmet ein
+            emmet: o.get("emmet").and_then(Value::as_bool) == Some(true),
         }
     }
 
@@ -210,6 +216,7 @@ impl SmartSettings {
             "format_save_wait_ms": self.format_save_wait_ms,
             "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
             "langpack": self.langpack.to_value(),
+            "emmet": self.emmet,
         })
     }
 
@@ -553,6 +560,14 @@ mod tests {
         assert_eq!(f.formatter.len(), 2, "auto und unbekannte Werte fallen weg: {:?}", f.formatter);
         assert_eq!((f.formatter_for("json"), f.formatter_for("rust"), f.formatter_for("go")), (formatting::Formatter::Server, formatting::Formatter::Builtin, formatting::Formatter::Auto));
         assert_eq!(SmartSettings::from_value(Some(&f.to_value())), f);
+        // #444: Emmet standardmäßig aus; nur ein ausdrückliches `true` schaltet es ein
+        assert!(!d.emmet);
+        for off in [json!({}), json!({"emmet": false}), json!({"emmet": 1}), json!({"emmet": "true"}), json!({"emmet": null})] {
+            assert!(!SmartSettings::from_value(Some(&off)).emmet, "{off}");
+        }
+        let on = SmartSettings::from_value(Some(&json!({"emmet": true})));
+        assert!(on.emmet);
+        assert_eq!(SmartSettings::from_value(Some(&on.to_value())), on);
     }
 
     #[test]

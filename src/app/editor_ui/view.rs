@@ -286,6 +286,9 @@ impl super::super::App {
         // KI-Vervollständigung (#397): Tab, Strg+→ und Esc gehören einem Vorschlag; das Kürzel fragt von Hand.
         let ai_ghost = text_tab && !popup && self.ed.ai_has_ghost(g) && self.editor_text_focused(ctx);
         let ai_key = if text_tab { self.binding("ed_ai_complete") } else { None };
+        // Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor – nur mit dem Schalter, im Textfeld, ohne offenes
+        // Popup, ohne laufendes Snippet und ohne KI-Vorschlag (deren Tab geht vor).
+        let emmet_on = prefs.smart_emmet && text_tab && !popup && !snippet && !ai_ghost && self.editor_text_focused(ctx);
         ctx.input_mut(|i| {
             if ai_ghost {
                 if super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false) {
@@ -336,6 +339,11 @@ impl super::super::App {
                 cmds.push(Cmd::PeekClose);
             } else if self.ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g) && take0(Modifiers::NONE, Key::Escape) {
                 self.ed.smart.info.sig = None;
+            }
+            // Emmet (#444): nur, wenn dort eine Abkürzung steht und der Server rechtzeitig antwortet; sonst bleibt das Tab für
+            // das Textfeld (Einrücken).
+            if emmet_on && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if *modifiers == Modifiers::NONE)) && self.ed.smart_emmet_expand(g) {
+                super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false);
             }
             // Jede Taste schließt das Hover-Popup (#397).
             if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) {

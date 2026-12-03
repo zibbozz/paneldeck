@@ -68,6 +68,20 @@ fn main() {
                 versions.insert(uri.to_string(), version.to_string());
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","version":{version},"diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":3}}}},"severity":1,"message":"fake error","source":"fake"}}]}}}}"#));
             }
+            // Emmet (#444): Dateien mit `emmet` im Namen bekommen die Abkürzung `ul>li` expandiert (Bereich von der Spalte
+            // hinter `emmet` im Namen – `emmet2.html` = zwei Leerzeichen Einrückung – bis zum Cursor; davor ein Eintrag, der
+            // die Abkürzung nicht ersetzt); Dateien mit `slowemmet` im Namen bekommen nie eine Antwort.
+            "textDocument/completion" if field(&msg, "uri").unwrap_or("").contains("emmet") => {
+                let uri = field(&msg, "uri").unwrap_or("");
+                if !uri.contains("slowemmet") {
+                    let name = uri.rsplit('/').next().unwrap_or("");
+                    let start: u32 = name.trim_start_matches("emmet").chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
+                    let line: u32 = field(&msg, "line").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let ch: u32 = field(&msg, "character").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let r = rng(line, start, line, ch);
+                    write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"isIncomplete":true,"items":[{{"label":"address","detail":"Emmet Abbreviation","insertTextFormat":2,"textEdit":{{"range":{r},"newText":"<ul>\n\t<address>${{0}}</address>\n</ul>"}}}},{{"label":"ul>li","detail":"Emmet Abbreviation","insertTextFormat":2,"textEdit":{{"range":{r},"newText":"<ul>\n\t<li>${{1}}</li>\n\t<li>${{0}}</li>\n</ul>"}}}}]}}}}"#));
+                }
+            }
             "textDocument/completion" => {
                 write(&mut out, &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"label":"println","kind":3,"insertTextFormat":2,"insertText":"println!(\"$1\")$0"}},{{"label":"print","kind":3}}]}}"#));
             }

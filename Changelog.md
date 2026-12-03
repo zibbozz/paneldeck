@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.5.1] - WIP
+
+### Fixed
+
+- Editor: **Emmet works now** – with the new switch *Settings → Editor → Smart mode → Emmet with Tab* (off by default) **Tab** expands an abbreviation before the cursor (`ul>li.item*3`, `div.a#b`, in CSS `m10` or `df`) in HTML, XML, PHP, CSS, SCSS and Less (Vue, Svelte and Sass as soon as the editor knows them; not JSX/TSX, not Markdown); without an abbreviation Tab stays a normal Tab, and with a completion list or a snippet open it does what it did before. The expansion is one undo step, follows the indentation of the line and puts the cursor on the first placeholder (Tab goes on to the next). Emmet needs the **language pack** (the open-source `emmet-language-server` 2.8.0, MIT, runs offline next to the main server of the language) and smart mode; its suggestions never appear in the normal completion list. Data format: `settings.json` → `editor.smart.emmet` (#444).
+
 ## [3.5.0] - 2026-11-30
 
 ### Added
@@ -753,6 +759,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...HEAD
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
 [3.4.1]: https://github.com/zibbozz/paneldeck/compare/v3.4.0...v3.4.1
 [3.4.0]: https://github.com/zibbozz/paneldeck/compare/v3.3.1...v3.4.0

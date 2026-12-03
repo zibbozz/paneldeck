@@ -39,6 +39,9 @@ mod smart_agent_tests;
 mod smart_edit;
 #[cfg(test)]
 mod smart_edit_tests;
+mod smart_emmet;
+#[cfg(test)]
+mod smart_emmet_tests;
 mod smart_edit_ui;
 mod smart_info;
 mod smart_md;
@@ -99,6 +102,8 @@ pub(crate) struct EditorPrefs {
     pub smart_bulb: Option<std::time::Duration>,
     /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
     pub smart_format: SmartFormatPrefs,
+    /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
+    pub smart_emmet: bool,
 }
 
 /// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
@@ -171,6 +176,7 @@ impl Default for EditorPrefs {
             smart_signature: true,
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
+            smart_emmet: false,
         }
     }
 }
