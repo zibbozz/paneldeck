@@ -12,7 +12,7 @@ use super::EditorUi;
 use super::smart::State;
 use crate::lsp::client::{Feature, Reply};
 use crate::lsp::features::{Hover, SignatureHelp};
-use eframe::egui::{Pos2, Rect};
+use eframe::egui::{Pos2, Rect, Vec2};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,10 @@ pub(crate) struct HoverPopup {
     pub by_key: bool,
     /// Fläche im letzten Bild (die Maus darf hinein).
     pub rect: Option<Rect>,
+    /// Größe während und kurz nach dem Ziehen am Rand (#427), bis die Einstellung sie übernommen hat.
+    pub live: Option<(f32, f32)>,
+    /// Die Maus zieht gerade am Rand (das Popup bleibt offen, auch wenn der Zeiger es verlässt).
+    pub dragging: bool,
 }
 
 /// Offene Signaturhilfe.
@@ -55,6 +59,25 @@ pub(crate) struct Info {
     pub sig: Option<SigPopup>,
     /// Maus ruht: (Dokument, Zeichen, seit, Punkt).
     rest: Option<(u64, usize, Instant, Pos2)>,
+    /// Neue Popup-Größe (Breite, Höhe), die der Editor in `settings.json` speichern soll (#427).
+    pub size_save: Option<(u32, u32)>,
+}
+
+/// Kleinste und größte Größe des Hover-Popups (#427): die Grenzen der Einstellung, oben auf den Bildschirm
+/// (`screen`, abzüglich eines Rands) begrenzt – bei sehr kleinem Fenster hat die Mindestgröße Vorrang.
+pub(super) fn clamp_hover_size(w: f32, h: f32, screen: Vec2) -> (f32, f32) {
+    use crate::lsp::{HOVER_HEIGHT_RANGE as H, HOVER_WIDTH_RANGE as W};
+    const MARGIN: f32 = 40.0;
+    let one = |v: f32, (lo, hi): (u32, u32), room: f32| {
+        let (lo, hi) = (lo as f32, (hi as f32).min(room - MARGIN).max(lo as f32));
+        if v.is_nan() { lo } else { v.clamp(lo, hi) }
+    };
+    (one(w, W, screen.x), one(h, H, screen.y))
+}
+
+/// Weicht die Größe von der Standardgröße ab (dann gilt sie fest, sonst schrumpft das Popup auf den Inhalt)?
+pub(super) fn is_custom_size(size: (u32, u32)) -> bool {
+    size != (crate::lsp::HOVER_WIDTH_DEFAULT, crate::lsp::HOVER_HEIGHT_DEFAULT)
 }
 
 /// Unpassende offene Klammer vor `head` (in derselben Zeile oder davor, höchstens [`PAREN_SCAN`] Zeichen).
@@ -104,6 +127,10 @@ impl EditorUi {
             self.smart.info.hover = self.smart.info.hover.take().filter(|h| h.by_key);
             return false;
         };
+        // #427: Beim Ziehen am Rand bleibt das Popup offen, auch wenn der Zeiger es kurz verlässt.
+        if self.smart.info.hover.as_ref().is_some_and(|h| h.dragging) {
+            return false;
+        }
         if let Some(h) = &self.smart.info.hover
             && !h.by_key
             && h.group == g
@@ -156,7 +183,7 @@ impl EditorUi {
         if !waiting && diags.is_empty() {
             return;
         }
-        self.smart.info.hover = Some(HoverPopup { group: g, doc, at, range, diags, hover: None, waiting, ticket, by_key, rect: None });
+        self.smart.info.hover = Some(HoverPopup { group: g, doc, at, range, diags, hover: None, waiting, ticket, by_key, rect: None, live: None, dragging: false });
     }
 
     /// Kürzel `ed_hover`: Hover am Cursor der Gruppe (Popup unter dem Cursor `caret`).
@@ -312,6 +339,21 @@ mod tests {
 
     fn ch(s: &str) -> Vec<char> {
         s.chars().collect()
+    }
+
+    /// #427: Die Größe des Hover-Popups bleibt zwischen Mindest- und Höchstgröße und im Bildschirm.
+    #[test]
+    fn hover_size_is_limited() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        assert_eq!(clamp_hover_size(560.0, 320.0, screen), (560.0, 320.0), "Standard bleibt");
+        assert_eq!(clamp_hover_size(10.0, 5.0, screen), (200.0, 80.0), "Mindestgröße");
+        assert_eq!(clamp_hover_size(9999.0, 9999.0, screen), (1880.0, 1040.0), "Bildschirm minus Rand");
+        assert_eq!(clamp_hover_size(9999.0, 9999.0, Vec2::new(5000.0, 5000.0)), (2000.0, 1500.0), "Grenzen der Einstellung");
+        assert_eq!(clamp_hover_size(900.0, 700.0, Vec2::new(500.0, 300.0)), (460.0, 260.0), "kleines Fenster: Bildschirm minus Rand");
+        assert_eq!(clamp_hover_size(900.0, 700.0, Vec2::new(220.0, 100.0)), (200.0, 80.0), "winziges Fenster: Mindestgröße gewinnt");
+        assert_eq!(clamp_hover_size(f32::NAN, f32::NAN, screen), (200.0, 80.0));
+        assert!(!is_custom_size((560, 320)));
+        assert!(is_custom_size((561, 320)) && is_custom_size((560, 200)));
     }
 
     #[test]

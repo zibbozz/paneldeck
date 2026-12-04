@@ -70,6 +70,7 @@ Nur im Voll-Installer (Komponente „Sprachpaket“) und im ZIP mit Sprachpaket,
 | vscode-html-language-server | server (html) | MIT | https://github.com/hrsh7th/vscode-langservers-extracted |
 | vscode-css-language-server | server (css, scss, less) | MIT | https://github.com/hrsh7th/vscode-langservers-extracted |
 | vscode-json-language-server | server (json) | MIT | https://github.com/hrsh7th/vscode-langservers-extracted |
+| emmet-language-server | server (html, xml, vue, svelte, php, css, scss, less, sass; nur für Emmet) | MIT | https://github.com/olrtg/emmet-language-server |
 | yaml-language-server | server (yaml) | MIT | https://github.com/redhat-developer/yaml-language-server |
 | bash-language-server | server (shell) | MIT | https://github.com/bash-lsp/bash-language-server |
 | shellcheck | linter (shell) | GPL-3.0-only | https://github.com/koalaman/shellcheck |

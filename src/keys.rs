@@ -95,6 +95,15 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // Sprungliste der Gliederung mit Suche (#397), mit leerer zweiter Belegung.
     ("ed_outline", "Ctrl+R"),
     ("ed_outline_alt", ""),
+    // Symbol im Projekt suchen (#433, wie „Gehe zu Symbol im Arbeitsbereich“ in VS Code; Strg+Alt+Umschalt+N aus JetBrains
+    // ist auf deutschen Tastaturen AltGr). Auswahl erweitern/verkleinern (#435): Strg+W ist „Reiter schließen“, daher
+    // Alt+Umschalt+→/← wie in VS Code (Alt+Umschalt+↑/↓ bleibt frei, #394). Je mit leerer zweiter Belegung.
+    ("ed_symbol_search", "Ctrl+T"),
+    ("ed_symbol_search_alt", ""),
+    ("ed_extend_selection", "Alt+Shift+Right"),
+    ("ed_extend_selection_alt", ""),
+    ("ed_shrink_selection", "Alt+Shift+Left"),
+    ("ed_shrink_selection_alt", ""),
     // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
     ("ed_ai_complete", ""),
 ];
@@ -271,6 +280,12 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
         "ed_outline" => ("Editor: Gehe zu Symbol (Gliederung, Smart-Modus)", "Editor: go to symbol (outline, smart mode)"),
         "ed_outline_alt" => ("Editor: Gehe zu Symbol (zweite Belegung)", "Editor: go to symbol (alternative)"),
+        "ed_symbol_search" => ("Editor: Symbol im Projekt suchen (Smart-Modus)", "Editor: go to symbol in project (smart mode)"),
+        "ed_symbol_search_alt" => ("Editor: Symbol im Projekt suchen (zweite Belegung)", "Editor: go to symbol in project (alternative)"),
+        "ed_extend_selection" => ("Editor: Auswahl erweitern (Smart-Modus)", "Editor: extend selection (smart mode)"),
+        "ed_extend_selection_alt" => ("Editor: Auswahl erweitern (zweite Belegung)", "Editor: extend selection (alternative)"),
+        "ed_shrink_selection" => ("Editor: Auswahl verkleinern (Smart-Modus)", "Editor: shrink selection (smart mode)"),
+        "ed_shrink_selection_alt" => ("Editor: Auswahl verkleinern (zweite Belegung)", "Editor: shrink selection (alternative)"),
         "ed_ai_complete" => ("Editor: KI-Vorschlag anfragen", "Editor: request AI suggestion"),
         _ => ("?", "?"),
     };

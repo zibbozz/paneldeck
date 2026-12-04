@@ -8,6 +8,7 @@
 #                    die Linux- und macOS-Pakete aus GitHub Actions (release-build.yml, Jobs `linux`/`macos`) und hängt sie mit
 #                    an (#149, #150)
 #   --no-git         nur bauen und packen (Probelauf auf jedem Branch; kein Tag, kein Push)
+#   --skip-tests     Unit-Tests (cargo test) überspringen – nur für Notfall-Hotfixes
 #   --skip-smoke     Smoke-Test und Update-Test (tools/smoke-mcp.ps1, tools/update-test.ps1; nur Windows) überspringen
 #   --no-langpack    Sprachpaket (#368) weglassen (= SKIP_LANGPACK=1): kein ZIP mit Sprachpaket, keine Installer-Komponente; Probelauf ohne Cache/Netz
 #   --no-llamacpp    llama.cpp (#404) weglassen (= SKIP_LLAMACPP=1); beide Optionen zusammen bauen nur Setup.exe und das kleine ZIP
@@ -30,13 +31,14 @@ cd "$(dirname "$0")/.."
 source tools/common.sh
 
 V="${1:?Version fehlt}"; shift
-PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; IGNORE_DEFENDER=0; SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
+PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; SKIP_TESTS=0; IGNORE_DEFENDER=0; SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
 for a in "$@"; do
   case "$a" in
     --publish) PUBLISH=1 ;;
     --ignore-defender) IGNORE_DEFENDER=1 ;;
     --no-git) NOGIT=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
+    --skip-tests) SKIP_TESTS=1 ;;
     --no-langpack) SKIP_LANGPACK=1 ;;
     --no-llamacpp) SKIP_LLAMACPP=1 ;;
     *) echo "Unbekannte Option: $a"; exit 1 ;;
@@ -77,6 +79,7 @@ fi
 "$PY" tools/check_docs_images.py       # README/Doku: keine offenen Screenshot-Platzhalter, alle Bilder da, EN/DE gleich (tools/docs-shots.ps1)
 "$PY" tools/gen_licenses.py --check   # Lizenztexte der Abhängigkeiten passen zu Cargo.lock (sonst: python tools/gen_licenses.py)
 grep -q "^$V|" tools/titles.txt || { echo "tools/titles.txt hat keinen (englischen) Titel für $V"; exit 1; }
+grep -q "^$V|Paneldeck $V – ." tools/titles.txt || { echo "Titel in tools/titles.txt muss „Paneldeck $V – <Untertitel>“ lauten: $(grep "^$V|" tools/titles.txt)"; exit 1; }
 [ -f "docs/release-notes/$V.en.md" ] || { echo "docs/release-notes/$V.en.md fehlt (englischer Release-Text)"; exit 1; }
 
 # Früher Start der Linux-/macOS-Pakete (nur --publish): release-build.yml per workflow_dispatch auf genau diesem Commit von
@@ -167,7 +170,7 @@ defender_run() {
 
 fetch_conpty   # dist/conpty/{conpty.dll,OpenConsole.exe} für Tests, Installer und ZIP (geprüft per SHA-256)
 # Tests auch gegen die ausgelieferte ConPTY (conpty::tests::pty_runs_on_selected_host startet eine Sitzung darauf).
-PANELDECK_TEST_CONPTY_DIR="$(abspath dist/conpty)" cargo test --release --quiet  # bricht bei fehlschlagenden Tests ab (set -e)
+[ "$SKIP_TESTS" = 1 ] && echo "== Unit-Tests übersprungen (--skip-tests)" || PANELDECK_TEST_CONPTY_DIR="$(abspath dist/conpty)" cargo test --release --quiet  # bricht bei fehlschlagenden Tests ab (set -e)
 cargo build --release ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} 2>&1 | grep -E "^error|Finished"
 mkdir -p dist
 cp "$EXE_SRC" "dist/paneldeck-$V.exe"
@@ -496,4 +499,6 @@ if [ "$PUBLISH" = 1 ]; then
   PRE=(); [[ "$V" == *-* ]] && PRE=(--prerelease)
   "$GH" release create "v$V" "${ASSETS[@]}" --verify-tag ${PRE[@]+"${PRE[@]}"} \
     --title "$(cat "dist/gh-title-$V.txt")" --notes-file "dist/gh-notes-$V.md"
+  # Das veröffentlichte Release gegenprüfen (Titel, alle Dateien für Windows/Linux/macOS, Prüfsummen, Text EN/DE).
+  bash tools/check-release.sh "$V" || { echo "Das veröffentlichte Release v$V weicht ab – siehe oben, von Hand korrigieren"; exit 1; }
 fi

@@ -674,6 +674,45 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.smart_links",
+        since: "3.5.2",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: Links, Verwendungen, Hover-Größe", "Smart mode: links, usages, hover size"),
+        body: tx(
+            "Bei gedrückter Strg-Taste wird ein Name, zu dem der Sprachserver eine Definition kennt, zum Link: Der Zeiger wird zur Hand und der Name unterstrichen; Strg+Klick springt hin. Auf der Deklaration selbst zeigen Strg+Klick und {key:ed_goto_definition} stattdessen die Verwendungen: genau eine springt direkt, mehrere öffnen die Liste unten (abschaltbar unter Einstellungen → Editor → Smart-Modus). Das Hover-Popup lässt sich am Rand oder an der Ecke größer und kleiner ziehen (Doppelklick auf die Ecke = Standardgröße); Esc schließt es.",
+            "While Ctrl is held, a name for which the language server knows a definition becomes a link: the pointer turns into a hand and the name is underlined; Ctrl+click jumps there. On the declaration itself, Ctrl+click and {key:ed_goto_definition} show the usages instead: exactly one jumps straight there, several open the list at the bottom (can be turned off under Settings → Editor → Smart mode). The hover popup can be made larger or smaller by dragging its edge or corner (double-click the corner = default size); Esc closes it.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_symbols",
+        since: "3.5.2",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: Symbole suchen, Auswahl erweitern", "Smart mode: find symbols, grow selection"),
+        body: tx(
+            "{key:ed_symbol_search} sucht ein Symbol im ganzen Projekt: Beim Tippen fragt Paneldeck die Sprachserver, die Liste zeigt Art, Name und Datei; Eingabe oder Klick springt hin ({key:ed_back} kommt zurück). {key:ed_extend_selection} erweitert die Auswahl Schritt für Schritt vom Wort nach außen (Ausdruck, Anweisung, Block, Funktion …), {key:ed_shrink_selection} geht zurück bis zur ursprünglichen Auswahl.",
+            "{key:ed_symbol_search} finds a symbol in the whole project: while you type, Paneldeck asks the language servers, and the list shows kind, name and file; Enter or a click jumps there ({key:ed_back} comes back). {key:ed_extend_selection} grows the selection step by step from the word outwards (expression, statement, block, function …), {key:ed_shrink_selection} goes back down to the original selection.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_live",
+        since: "3.5.2",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: Vorkommen, Tags, Farben", "Smart mode: occurrences, tags, colours"),
+        body: tx(
+            "Steht der Cursor auf einem Symbol, markiert der Sprachserver alle Vorkommen in der Datei (Lesen, Schreiben, sonstige in verschiedenen Farben, auch in Minimap und Bildlaufleiste). In HTML und JSX benennt das Ändern eines Tag-Namens Start- und End-Tag zugleich um. In CSS und ähnlichen Sprachen zeigt ein Farbkästchen vor Werten wie #ff8800 die Farbe; ein Klick öffnet einen Farbwähler. Alle drei sind einzeln abschaltbar unter Einstellungen → Editor → Smart-Modus.",
+            "With the cursor on a symbol, the language server marks all its occurrences in the file (reads, writes, others in different colours, also in the minimap and scrollbar). In HTML and JSX, changing a tag name renames the start and end tag together. In CSS and similar languages a colour swatch before values like #ff8800 shows the colour; a click opens a colour picker. All three can be turned off individually under Settings → Editor → Smart mode.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.outline",
         since: "3.5.0",
         spot: Some(Spot::EditorOutline),
@@ -694,6 +733,19 @@ const EDITOR: &[Step] = &[
         body: tx(
             "Bringt ein vertrauenswürdiger Ordner eigene Sprachserver mit (node_modules/.bin, .venv, vendor/bin), fragt eine Leiste über dem Text einmal je Ordner „Projektversion verwenden?“ – mit Pfad und Version. Vorher wird nichts aus dem Projekt gestartet; bis dahin läuft der Server aus Sprachpaket bzw. PATH. Hier stehen die Antworten neben den vertrauenswürdigen Ordnern; „Entziehen“ beendet die Server des Projekts sofort.",
             "When a trusted folder brings its own language servers (node_modules/.bin, .venv, vendor/bin), a bar above the text asks once per folder “Use the project version?” – with path and version. Nothing from the project is started before that; until then the server from the language pack or PATH runs. Here the answers are listed next to the trusted folders; “Revoke” stops the project servers at once.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.emmet",
+        since: "3.5.2",
+        spot: Some(Spot::EditorEmmet),
+        title: tx("Emmet mit Tab", "Emmet with Tab"),
+        body: tx(
+            "Standardmäßig aus: Mit diesem Schalter expandiert Tab eine Abkürzung vor dem Cursor (z. B. ul>li.item*3 oder in CSS m10) in HTML, XML, PHP, CSS, SCSS und Less. Steht dort keine Abkürzung, bleibt Tab ein normaler Tab. Es braucht den Smart-Modus und das Sprachpaket.",
+            "Off by default: with this switch Tab expands an abbreviation before the cursor (e.g. ul>li.item*3 or, in CSS, m10) in HTML, XML, PHP, CSS, SCSS and Less. Without an abbreviation there, Tab stays a normal tab. It needs smart mode and the language pack.",
         ),
         prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
         done: None,
@@ -1485,6 +1537,34 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Komplett-Sicherung des Datenordners (#468, 3.5.2).
+        id: "data.full_backup",
+        since: "3.5.2",
+        spot: Some(Spot::DataFullBackup),
+        title: tx("Komplett-Sicherung", "Full backup"),
+        body: tx(
+            "Einmal am Tag kopiert Paneldeck den ganzen Datenordner – Einstellungen, Sitzungen, Chats, Datenbank – nach Paneldeck-Backups außerhalb des Programmordners, den Installer und Deinstallation nie löschen. Hat sich nichts geändert, entsteht keine neue Kopie; 7 werden behalten. Abstand, Anzahl und Ordner stellst du hier ein.",
+            "Once a day Paneldeck copies the whole data folder – settings, sessions, chats, database – to Paneldeck-Backups outside the program folder, which installer and uninstaller never delete. If nothing changed, no new copy is made; 7 are kept. Interval, number and folder are set here.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::DataBackup)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Komplett-Sicherung wiederherstellen (#471, 3.5.2).
+        id: "data.full_restore",
+        since: "3.5.2",
+        spot: Some(Spot::DataFullRestore),
+        title: tx("Alles wiederherstellen", "Restore everything"),
+        body: tx(
+            "Hier stehen die Komplett-Sicherungen dieses Datenordners mit Datum, Art (täglich, vor Update), Version und Größe. „Wiederherstellen …“ sichert zuerst den aktuellen Stand, startet Paneldeck neu und setzt die Sicherung ein, bevor etwas geladen wird; „Ordner öffnen“ zeigt die Dateien, wenn du nur eine einzelne zurückholen willst. Vor jedem Update entsteht eine solche Sicherung, und startet Paneldeck mit einem leeren Datenordner, bietet es an, Daten von einem anderen Ort zu kopieren.",
+            "These are the full backups of this data folder with date, kind (daily, before update), version and size. “Restore …” backs up the current state first, restarts Paneldeck and puts the backup in place before anything is loaded; “Open folder” shows the files if you only want to take back a single one. Every update makes such a backup first, and if Paneldeck starts with an empty data folder, it offers to copy data found in another place.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::DataRestore)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "data.cleanup",
         since: "2.6.0",
         spot: Some(Spot::DataCleanup),
@@ -1635,7 +1715,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.5.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.5.2";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

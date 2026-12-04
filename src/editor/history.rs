@@ -172,6 +172,25 @@ impl History {
         self.group_open = false;
     }
 
+    /// Join the last `n` transactions into one undo step (formatting while typing joins its change with the typed
+    /// character). Nothing happens when fewer than `n` (or fewer than two) exist. Returns whether steps were joined.
+    pub(crate) fn join_last(&mut self, n: usize) -> bool {
+        if n < 2 || self.undo.len() < n {
+            return false;
+        }
+        let rest = self.undo.split_off(self.undo.len() - n + 1);
+        let first = self.undo.last_mut().expect("checked");
+        for t in rest {
+            first.steps.extend(t.steps);
+            first.sel_after = t.sel_after;
+            first.last_at = t.last_at;
+            first.id = t.id;
+            first.size += t.size;
+        }
+        self.group_open = false;
+        true
+    }
+
     pub(crate) fn pop_undo(&mut self) -> Option<Transaction> {
         self.group_open = false;
         self.undo.pop()

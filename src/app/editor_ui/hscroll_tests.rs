@@ -46,7 +46,7 @@ impl H {
         let mut res = (false, false);
         let _ = self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-                let cx = TextCx { id: Id::new("hs_text"), font: FontId::monospace(FONT), theme: &th, prefs, wrap, minimap: false, request_focus: true, find: None, lang: crate::state::Lang::En, marks: None, popup_line: None, diags: None, bulb: None, smart_menu: None, ghost: None };
+                let cx = TextCx { id: Id::new("hs_text"), font: FontId::monospace(FONT), theme: &th, prefs, wrap, minimap: false, request_focus: true, find: None, lang: crate::state::Lang::En, marks: None, popup_line: None, diags: None, bulb: None, smart_menu: None, ghost: None, link: None, occurrences: None, swatches: None };
                 let o = text::show(ui, rect, d, view, &cx);
                 res = (o.edited, o.typed);
             });
