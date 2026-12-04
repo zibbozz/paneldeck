@@ -331,6 +331,12 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards.
 - `settings.json` → `data_backup` ([Komplett-Sicherung](#komplett-sicherung-des-datenordners)): `enabled` (`true`; nur ein ausdrückliches `false` schaltet die automatische Sicherung aus), `dir` (Wurzelordner der Komplett-Sicherungen; leer = der Standard `Paneldeck-Backups`), `interval_hours` (24, 1–720) und `keep` (7, 1–60; Zahl der behaltenen täglichen Sicherungen). Ein Wert außerhalb der Grenzen wird begrenzt, ein unlesbarer Wert ist der Standard. Die Felder der Datenbank-Sicherung (`backup_interval_hours`, `backup_keep`, `backup_dir`) bleiben unverändert.
 
+## Neue Felder in 3.6.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder bedeuten die Standardwerte.
+- `settings.json` → `claude_context_tokens` (Standard `false`): Kontext der Claude-Sitzungen in der Seitenleiste als Token (`123.456 / 1.000.000`) statt als Prozent anzeigen; nur ein ausdrückliches `true` schaltet es ein. Siehe [Nutzungsanzeige](claude-code.md#nutzungsanzeige-limits-kontext-und-modell).
+- Neben der `settings.json` von Claude legt Paneldeck bei eingeschalteter Nutzungsanzeige `paneldeck-statusline-backup.json` ab: `{"present": true|false, "previous": <der frühere statusLine-Eintrag>}`. Beim Ausschalten wird sie gelöscht; Paneldeck liest sie sonst nirgends.
+- MCP: `get_usage` liefert zusätzlich `claude_limits` (Summe) und `statusline` (je Sitzung), siehe [Agenten-Schnittstelle](agent-interface.md).
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

@@ -17,6 +17,7 @@ use crate::templates::{self, Template, TplItem};
 use crate::platform::tray::{Tray, TrayCmd};
 use crate::shells::{self, ShellSpec};
 use crate::state::{self, Lang, Profile, Project, SavedState, SessionKind, SessionMeta, Settings};
+use crate::statusline;
 use crate::chat::{self as chatmod, ChatBackend, ChatState};
 use crate::terminal::{CmdDone, Session, SpawnOptions};
 use crate::termview;
@@ -1059,6 +1060,12 @@ pub struct App {
     /// Die globalen Hooks stammen von einer älteren Version und decken nicht alle Ereignisse ab: Sitzungen bekommen die
     /// Hooks dann zusätzlich per `--settings`.
     hooks_incomplete: bool,
+    /// Paneldeck ist als Statuszeile von Claude Code eingetragen (#457, nur lesend aus der settings.json).
+    statusline_on: bool,
+    /// Fehlermeldung beim Ein-/Ausschalten der Statuszeile.
+    statusline_msg: String,
+    /// Limits (5 h/7 Tage, kontoweit) und Kontext/Modell je Sitzung aus den Statuszeilen (#457).
+    statusboard: statusline::Board,
     /// Letzte Gegenprobe des Claude-Status (`claude_status_tick`).
     last_status_check: Instant,
     hooks_msg: String,
@@ -1482,6 +1489,9 @@ impl App {
             hooks_global: false,
             hooks_foreign: None,
             hooks_incomplete: false,
+            statusline_on: false,
+            statusline_msg: String::new(),
+            statusboard: statusline::Board::default(),
             last_status_check: Instant::now(),
             hooks_msg: String::new(),
             // Linux-AppImage: die `.AppImage`-Datei (Selbst-Update, Neustart, Integrationen), nicht das eingehängte Abbild.
@@ -1599,6 +1609,7 @@ impl App {
         }
         app.hooks_file = hooks::write_session_settings(&app.dir, &app.exe);
         app.refresh_hooks_global();
+        app.refresh_statusline();
         if let Some(other) = &app.hooks_foreign {
             app.spawn_notes.borrow_mut().push(hooks_foreign_note(other));
         }
@@ -2132,6 +2143,41 @@ impl App {
         self.hooks_global = path.as_deref().is_some_and(hooks::global_installed);
         self.hooks_foreign = if self.hooks_global { path.as_deref().and_then(|p| hooks::global_foreign_exe(p, &self.exe)) } else { None };
         self.hooks_incomplete = self.hooks_global && path.as_deref().is_some_and(hooks::global_incomplete);
+    }
+
+    /// Stand der Statuszeile neu lesen (nur lesend): ist Paneldeck in der settings.json eingetragen?
+    fn refresh_statusline(&mut self) {
+        self.statusline_on = hooks::global_settings_path().as_deref().is_some_and(statusline::installed);
+    }
+
+    /// Statuszeile ein- oder ausschalten (#457): trägt Paneldeck als `statusLine` ein bzw. spielt den früheren Eintrag zurück.
+    pub(super) fn set_statusline(&mut self, on: bool) {
+        self.statusline_msg = match hooks::global_settings_path() {
+            Some(p) => match if on { statusline::install(&p, &self.exe) } else { statusline::uninstall(&p) } {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            },
+            None => state::t("~/.claude nicht gefunden", "~/.claude not found").into(),
+        };
+        if !on {
+            self.statusboard = statusline::Board::default();
+        }
+        self.refresh_statusline();
+    }
+
+    /// Meldungen von `--statusline` einarbeiten (#457).
+    fn poll_statusline(&mut self) {
+        let msgs: Vec<(u64, statusline::Info)> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
+        if msgs.is_empty() {
+            return;
+        }
+        let now = statusline::now_secs();
+        for (sid, info) in msgs {
+            // Ein Chat hat keinen Claude: seine Kennung (gefälscht oder veraltet) darf nichts ändern. Unbekannte Sitzung: nur Limits.
+            let known = self.entries.get(&sid).is_some_and(|e| !e.is_chat());
+            self.statusboard.apply(known.then_some(sid), info, now);
+        }
+        self.statusboard.retain_sessions(|id| self.entries.contains_key(&id));
     }
 
     /// Hat ein Terminal den Tastaturfokus?
@@ -5034,6 +5080,7 @@ impl eframe::App for App {
         self.quit_guard(ctx);
 
         self.poll_hooks(ctx);
+        self.poll_statusline();
         self.poll_shell(ctx);
         self.claude_status_tick(ctx);
         self.poll_vt(ctx);

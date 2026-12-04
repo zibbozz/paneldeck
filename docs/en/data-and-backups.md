@@ -331,6 +331,12 @@ All fields are optional; older versions ignore them, and missing fields mean the
 All fields are optional; older versions ignore them, and missing fields mean the defaults.
 - `settings.json` → `data_backup` ([full backup](#full-backup-of-the-data-folder)): `enabled` (`true`; only an explicit `false` switches the automatic backup off), `dir` (root folder of the full backups; empty = the default `Paneldeck-Backups`), `interval_hours` (24, 1–720) and `keep` (7, 1–60; number of daily backups kept). A value outside the limits is clamped, an unreadable value is the default. The fields of the database backup (`backup_interval_hours`, `backup_keep`, `backup_dir`) are unchanged.
 
+## New fields in 3.6.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `claude_context_tokens` (default `false`): show the context of Claude sessions in the sidebar as tokens (`123,456 / 1,000,000`) instead of percent; only an explicit `true` switches it on. See [Usage display](claude-code.md#usage-display-limits-context-and-model).
+- Next to Claude's `settings.json` Paneldeck keeps `paneldeck-statusline-backup.json` while the usage display is on: `{"present": true|false, "previous": <the former statusLine entry>}`. It is deleted when the display is switched off; Paneldeck itself does not read it from anywhere else.
+- MCP: `get_usage` gains `claude_limits` (total) and `statusline` (per session), see [Agent interface](agent-interface.md).
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 

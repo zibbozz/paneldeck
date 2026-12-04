@@ -501,6 +501,25 @@ fn attribute(peer: &crate::platform::process::PeerChain, sessions: &[CallerCand]
     }
 }
 
+/// Kontext und Modell einer Sitzung laut Statuszeile (#457) als MCP-Antwort; Felder ohne Wert fehlen. Der Arbeitsordner
+/// steht nicht darin (`list_sessions` nennt ihn schon).
+fn statusline_json(i: &statusline::Info, updated: u64) -> Value {
+    let mut v = json!({"updated_at": updated});
+    if let Some(m) = &i.model {
+        v["model"] = json!(m);
+    }
+    if let Some(u) = i.ctx_used {
+        v["context_used_tokens"] = json!(u);
+    }
+    if let Some(s) = i.ctx_size {
+        v["context_window_tokens"] = json!(s);
+    }
+    if let Some(p) = i.ctx_percent {
+        v["context_used_percent"] = json!((p * 10.0).round() / 10.0);
+    }
+    v
+}
+
 /// [`attribute`] ohne aufbewahrte Jobs (Tests).
 #[cfg(test)]
 fn pick_caller(peer: &crate::platform::process::PeerChain, sessions: &[CallerCand], hint: Option<(u64, &str)>) -> (Option<u64>, &'static str) {
@@ -1769,7 +1788,7 @@ impl App {
         if args.get("session").is_some() {
             let id = self.mcp_target(args, None, false)?;
             let u = self.usage.get(id);
-            return Ok(match u {
+            let mut out = match u {
                 Some(u) => json!({
                     "session": id, "input_tokens": u.total.input, "output_tokens": u.total.output,
                     "cache_read_tokens": u.total.cache_read, "cache_write_tokens": u.total.cache_write,
@@ -1777,7 +1796,12 @@ impl App {
                     "cost_usd": (u.cost() * 100.0).round() / 100.0,
                 }),
                 None => json!({"session": id, "note": tr("Kein Claude-Transkript für diese Sitzung.", "No Claude transcript for this session.")}),
-            });
+            };
+            // Seit 3.6.0 (#457), nur mit eingeschalteter Statuszeile und nach deren erster Meldung: Kontext und Modell laut Claude Code.
+            if let Some(st) = self.statusboard.sessions.get(&id) {
+                out["statusline"] = statusline_json(&st.info, st.updated);
+            }
+            return Ok(out);
         }
         let today = usage::utc_date(usage::today_secs());
         let (mut total, mut today_cost, mut tokens) = (0.0, 0.0, 0u64);
@@ -1790,14 +1814,21 @@ impl App {
                 tokens += u.total.input + u.total.output + u.total.cache_read + u.total.cache_write;
             }
         }
-        Ok(json!({
+        let mut out = json!({
             "total_cost_usd": (total * 100.0).round() / 100.0,
             "today_cost_usd": (today_cost * 100.0).round() / 100.0,
             "total_tokens": tokens,
             "daily_budget_usd": self.settings.daily_budget,
             "session_budget_usd": self.settings.session_budget,
             "note": tr("Nur eine Schätzung aus den lokalen Transkripten.", "Only an estimate from the local transcripts."),
-        }))
+        });
+        // Seit 3.6.0 (#457), nur mit eingeschalteter Statuszeile und nach deren erster Meldung: die Limits des Kontos.
+        if self.statusboard.has_limits() {
+            let now = statusline::now_secs();
+            let lim = |l: &Option<statusline::Limit>| l.as_ref().map(|l| json!({"used_percent": l.win.percent, "resets_at": l.win.resets_at, "updated_at": l.updated, "stale": l.stale(now)}));
+            out["claude_limits"] = json!({"five_hour": lim(&self.statusboard.five_hour), "seven_day": lim(&self.statusboard.seven_day)});
+        }
+        Ok(out)
     }
 
     /// `create_session`: sofort fertig, oder – bei einem Linux-`cwd` für WSL – erst nach der Ordnerprüfung im

@@ -805,6 +805,8 @@ pub struct HookServer {
     pub cmd_rx: Receiver<IpcCmd>,
     /// Anfragen des MCP-Servers (Agenten-Schnittstelle); werden in der UI-Schleife beantwortet.
     pub mcp_rx: Receiver<McpJob>,
+    /// Meldungen von `--statusline` (#457): Hub-Sitzung und Zahlen aus dem Statuszeilen-JSON von Claude Code.
+    pub status_rx: Receiver<(u64, crate::statusline::Info)>,
 }
 
 /// Eine Anfrage des MCP-Servers an die UI-Schleife. Die Antwort geht über `reply` zurück an den wartenden
@@ -836,6 +838,7 @@ impl HookServer {
         let (tx, rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
         let (mcp_tx, mcp_rx) = channel::<McpJob>();
+        let (status_tx, status_rx) = channel::<(u64, crate::statusline::Info)>();
         let (tok, ipc_tok) = (token.clone(), ipc_token.clone());
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -847,21 +850,31 @@ impl HookServer {
                     ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                     continue;
                 }
-                let (tx, cmd_tx, mcp_tx, tok, ipc_tok, ctx) = (tx.clone(), cmd_tx.clone(), mcp_tx.clone(), tok.clone(), ipc_tok.clone(), ctx.clone());
+                let (tx, cmd_tx, mcp_tx, status_tx, tok, ipc_tok, ctx) = (tx.clone(), cmd_tx.clone(), mcp_tx.clone(), status_tx.clone(), tok.clone(), ipc_tok.clone(), ctx.clone());
                 std::thread::spawn(move || {
-                    handle_connection(s, &tok, &ipc_tok, &tx, &cmd_tx, &mcp_tx, &ctx);
+                    handle_connection(s, &tok, &ipc_tok, &tx, &cmd_tx, &mcp_tx, &status_tx, &ctx);
                     ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }
         });
-        Some(HookServer { port, token, ipc_token, rx, cmd_rx, mcp_rx })
+        Some(HookServer { port, token, ipc_token, rx, cmd_rx, mcp_rx, status_rx })
     }
 }
 
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_CONN: usize = 32;
 
-fn handle_connection(mut s: TcpStream, token: &str, ipc_token: &str, tx: &std::sync::mpsc::Sender<HookMsg>, cmd_tx: &std::sync::mpsc::Sender<IpcCmd>, mcp_tx: &std::sync::mpsc::Sender<McpJob>, ctx: &egui::Context) {
+#[allow(clippy::too_many_arguments)]
+fn handle_connection(
+    mut s: TcpStream,
+    token: &str,
+    ipc_token: &str,
+    tx: &std::sync::mpsc::Sender<HookMsg>,
+    cmd_tx: &std::sync::mpsc::Sender<IpcCmd>,
+    mcp_tx: &std::sync::mpsc::Sender<McpJob>,
+    status_tx: &std::sync::mpsc::Sender<(u64, crate::statusline::Info)>,
+    ctx: &egui::Context,
+) {
     // Ein Werkzeugaufruf darf bis zu 64 Felder mit je 20 000 Zeichen tragen (bis zu 4 Byte je Zeichen); größere Anfragen sind zu groß.
     const MAX: usize = 512 * 1024;
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -901,6 +914,14 @@ fn handle_connection(mut s: TcpStream, token: &str, ipc_token: &str, tx: &std::s
                 handle_mcp(&mut s, &v, ipc_token, mcp_tx, ctx);
                 return;
             }
+        }
+    }
+    // Statuszeile von Claude Code (#457): Zahlen für die Seitenleiste, nie ein Hook-Ereignis.
+    if buf.contains("\"statusline\"") {
+        if let Some(m) = crate::statusline::parse_message(&buf, token) {
+            let _ = status_tx.send(m);
+            ctx.request_repaint();
+            return;
         }
     }
     if let Some(mut cmd) = parse_cmd(&buf, ipc_token) {
