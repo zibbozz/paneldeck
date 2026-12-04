@@ -561,7 +561,8 @@ LICENSE_NAMES = re.compile(r"^(licen[cs]e|copying|notice|copyright|third.?party)
 
 def tool_json(t, main_sha):
     return {"format": 1, "name": t["name"], "version": t.get("version", ""), "license": t["license"], "source_url": t["source_url"], "kind": t["kind"], "languages": t["languages"],
-            "command": t["command"], "args": t.get("args", []), "runtime": t.get("runtime", "none"), "version_args": t.get("version_args", []), "sha256": main_sha, "license_group": t["license_group"]}
+            "command": t["command"], "args": t.get("args", []), "runtime": t.get("runtime", "none"), "version_args": t.get("version_args", []), "sha256": main_sha, "license_group": t["license_group"],
+            **({"shared": t["shared"]} if t.get("shared") else {})}
 
 
 def dir_size(d):
@@ -585,6 +586,30 @@ def longest_path(pack):
     return max((str(p.relative_to(pack)).replace("/", "\\") for p in pathlib.Path(pack).rglob("*")), key=len, default="")
 
 
+def lock_without_name(t):
+    """Lockfile und package.json eines Werkzeugs ohne den Namen des Wurzelpakets (der heißt je Werkzeug anders)."""
+    out = []
+    for f in ("package.json", "package-lock.json"):
+        j = json.loads((LOCKS / t["name"] / f).read_text(encoding="utf-8"))
+        j.pop("name", None)
+        if "packages" in j:
+            j["packages"][""].pop("name", None)
+        out.append(j)
+    return out
+
+
+def check_shared(t, conf):
+    """Werkzeuge mit demselben `shared`-Ordner müssen dasselbe npm-Paket in derselben Version mit demselben Lockfile
+    haben (#420) – sonst gäbe es für einen Teil der Werkzeuge die falschen Dateien."""
+    for o in conf["tools"]:
+        if o is t or o.get("shared") != t.get("shared"):
+            continue
+        if o["source"] != t["source"] or o.get("version") != t.get("version") or o.get("sha256") != t.get("sha256"):
+            sys.exit(f"{t['name']}: shared {t['shared']}: {o['name']} hat ein anderes Paket/eine andere Version")
+        if lock_without_name(o) != lock_without_name(t):
+            sys.exit(f"{t['name']}: shared {t['shared']}: das Lockfile von {o['name']} weicht ab")
+
+
 def build(out, version=None, only=None, conf=None):
     conf = conf or load()
     # absolut (release.sh übergibt "dist/langpack-$V"): npm läuft mit cwd im Werkzeug-Ordner
@@ -602,16 +627,27 @@ def build(out, version=None, only=None, conf=None):
         elif not t.get("sha256"):
             print(f"{t['name']}: übersprungen (nicht geladen: fetch)")
             continue
+        elif t.get("shared"):
+            # eine installierte Kopie für mehrere Werkzeuge (#420): langpack/shared/<name>/, der Werkzeug-Ordner enthält nur
+            # tool.json und die Lizenzdateien; `command` gilt relativ zum gemeinsamen Ordner
+            check_shared(t, conf)
+            if t["source"]["type"] != "npm":
+                sys.exit(f"{t['name']}: shared geht nur für npm-Werkzeuge")
+            shared_dir = pack / "shared" / t["shared"]
+            if not shared_dir.exists():
+                npm_install(t, conf, shared_dir)
+            d.mkdir(parents=True)
         elif t["source"]["type"] == "npm":
             npm_install(t, conf, d)
         else:
             shutil.copytree(extracted(t), d)
-        main = d / t["command"]
+        base = pack / "shared" / t["shared"] if t.get("shared") else d
+        main = base / t["command"]
         if not main.is_file():
             sys.exit(f"{t['name']}: Hauptdatei fehlt: {t['command']}")
         # Lizenzdateien des Werkzeugs (Paketwurzel bzw. das npm-Paket selbst) an die Wurzel des Werkzeug-Ordners
         if t["source"]["type"] == "npm":
-            pkg = d / "node_modules" / t["source"]["package"]
+            pkg = base / "node_modules" / t["source"]["package"]
             for f in sorted(pkg.iterdir()):
                 if f.is_file() and LICENSE_NAMES.match(f.name):
                     shutil.copy2(f, d / f.name)
@@ -747,6 +783,42 @@ def selftest():
         pj = json.loads((b1 / "langpack" / "pack.json").read_text(encoding="utf-8"))
         check("pack.json: format = PACK_FORMAT, version = eigene Kennung lp-…", pj["format"] == PACK_FORMAT and pj["version"].startswith("lp-") and "3.5" not in json.dumps(pj))
         check("kein paneldeck-ls im Paket", not (b1 / "langpack" / "tools" / "paneldeck-ls").exists())
+        # gemeinsame Kopie (#420): zwei Werkzeuge mit `shared` bekommen ein gemeinsames Verzeichnis unter shared/, nur einmal installiert
+        shared_tools = [t for t in load()["tools"] if t.get("shared")]
+        check("shared: die vscode-Server teilen eine Kopie (gleiches Paket, gleiche Version, gleiches Lockfile)",
+              len(shared_tools) == 3 and not raises(lambda: [check_shared(t, load()) for t in shared_tools]))
+        installs = []
+
+        def fake_install(t, conf, dest):
+            installs.append(t["name"])
+            for rel, data in (("node_modules/srvpkg/package.json", "{}"), ("node_modules/srvpkg/LICENSE", "MIT"), ("node_modules/srvpkg/bin/a", "a"), ("node_modules/srvpkg/bin/b", "b")):
+                f = pathlib.Path(dest) / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(data, encoding="utf-8")
+
+        def npm_tool(name, script):
+            return {"name": name, "kind": "server", "languages": [name], "license": "MIT", "license_group": "permissive", "source_url": "https://example.invalid",
+                    "source": {"type": "npm", "package": "srvpkg"}, "version": "1.0.0", "sha256": "0" * 64, "runtime": "node", "shared": "srvpkg",
+                    "command": f"node_modules/srvpkg/bin/{script}", "args": ["--stdio"]}
+        saved_shared = (globals()["npm_install"], globals()["check_shared"], globals()["LOCKS"])
+        fake_locks_dir = tmp / "locks7"
+        for n in ("sa", "sb"):
+            (fake_locks_dir / n).mkdir(parents=True)
+            (fake_locks_dir / n / "package.json").write_text("{}", encoding="utf-8")
+            (fake_locks_dir / n / "package-lock.json").write_text("{}", encoding="utf-8")
+        globals()["npm_install"], globals()["check_shared"], globals()["LOCKS"] = fake_install, (lambda t, c: None), fake_locks_dir
+        try:
+            build(tmp / "b7", conf={"format": 1, "comment": "", "tools": [npm_tool("sa", "a"), npm_tool("sb", "b")]})
+        finally:
+            globals()["npm_install"], globals()["check_shared"], globals()["LOCKS"] = saved_shared
+        lp7 = tmp / "b7" / "langpack"
+        tja, tjb = (json.loads((lp7 / "tools" / n / "tool.json").read_text(encoding="utf-8")) for n in ("sa", "sb"))
+        check("shared: einmal installiert, ein gemeinsamer Ordner shared/srvpkg", installs == ["sa"] and (lp7 / "shared" / "srvpkg" / "node_modules" / "srvpkg" / "bin" / "b").is_file()
+              and not (lp7 / "tools" / "sa" / "node_modules").exists())
+        check("shared: tool.json mit shared, sha256 der gemeinsamen Datei, Lizenz im Werkzeug-Ordner",
+              tja["shared"] == tjb["shared"] == "srvpkg" and tja["sha256"] == sha256(b"a") and tjb["sha256"] == sha256(b"b") and (lp7 / "tools" / "sb" / "LICENSE").is_file())
+        bad_shared = [npm_tool("sa", "a"), {**npm_tool("sb", "b"), "version": "2.0.0"}]
+        check("shared: andere Version im selben Ordner wird abgelehnt", raises(lambda: check_shared(bad_shared[0], {"tools": bad_shared})))
         # Gegenprobe über ein ZIP (wie das Full-ZIP) und Marker-Datei ausgenommen
         (b1 / "langpack" / ".content-sha256").write_text(h1, encoding="utf-8")
         zf_path = tmp / "full.zip"
