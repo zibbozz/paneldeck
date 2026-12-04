@@ -40,6 +40,9 @@ pub(super) struct LlamaSettingsUi {
     pub install_seen: u64,
     /// Bild-Projektoren neben einer Modelldatei (Ordner nicht in jedem Bild lesen; alle 5 s neu).
     pub projectors: HashMap<String, (Instant, Vec<std::path::PathBuf>)>,
+    /// Speicher-Vorschau (#409): Entprellen je (Server, Modell) und „Neu berechnen“-Wünsche.
+    pub fit_tracks: HashMap<(String, String), super::llama_fit_ui::Track>,
+    pub fit_force: HashSet<(String, String)>,
 }
 
 impl LlamaSettingsUi {
@@ -104,7 +107,7 @@ fn help_text(ui: &mut Ui, st: &LlamaSettingsUi, id: &str, text: &str) {
 }
 
 /// Zeile: Beschriftung (feste Breite), Steuerelemente, „?“; der Hilfetext steht aufgeklappt darunter.
-fn row(ui: &mut Ui, st: &mut LlamaSettingsUi, id: &str, label: &str, tip: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn row(ui: &mut Ui, st: &mut LlamaSettingsUi, id: &str, label: &str, tip: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         let w = 170.0_f32.min(ui.available_width() * 0.4);
         ui.allocate_ui_with_layout(egui::Vec2::new(w, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -246,6 +249,8 @@ pub(super) fn server_section(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mu
     if let Some(i) = drop_dir {
         s.llamacpp.model_dirs.remove(i);
     }
+    // Speicher-Vorschau (#409)
+    super::llama_fit_ui::server_fields(ui, lang, s, st);
     // Grenzen
     let tip_max = lang.t(
         "So viele Modelle dürfen gleichzeitig geladen sein (Standard 1, höchstens 4). Jedes belegt seinen ganzen Speicher. Wird ein weiteres gebraucht, entlädt Paneldeck das am längsten unbenutzte – eines, das gerade antwortet, nie; das neue wartet dann.",
@@ -402,19 +407,6 @@ pub(super) fn model_head(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, st:
     let size = lm::model_bytes(&o);
     let line = lc::short_line(info.as_ref(), &o.file, size, !o.mmproj.is_empty(), lang);
     ui.label(RichText::new(&line).small().color(style::dim(ui))).on_hover_text(o.file.clone());
-    // Speicher-Schätzung (warnen, nie verhindern)
-    if let Some(i) = info.as_ref() {
-        let ctx = lc::start_ctx(s, name);
-        let (off, kv_gpu) = lm::offload_of(&o, i, o.backend == Backend::Cpu);
-        let need = memory::estimate(size, memory::kv_bytes(i, ctx, o.cache_type_k.as_deref(), o.cache_type_v.as_deref()), off, kv_gpu);
-        let free = memory::Free { ram: memory::free_ram(), vram: None };
-        let fits = memory::fits(&memory::Need { ram: need.ram, vram: 0 }, &free);
-        let text = match lang {
-            Lang::De => format!("Speicher (Schätzung, Kontext {ctx}): Arbeitsspeicher {}{} · frei {}", memory::gb(need.ram, lang), if need.vram > 0 { format!(", Grafikspeicher {}", memory::gb(need.vram, lang)) } else { String::new() }, free.ram.map(|r| memory::gb(r, lang)).unwrap_or_else(|| "?".into())),
-            Lang::En => format!("Memory (estimate, context {ctx}): RAM {}{} · free {}", memory::gb(need.ram, lang), if need.vram > 0 { format!(", VRAM {}", memory::gb(need.vram, lang)) } else { String::new() }, free.ram.map(|r| memory::gb(r, lang)).unwrap_or_else(|| "?".into())),
-        };
-        ui.label(RichText::new(text).small().color(if fits == Some(false) { warn_col() } else { style::dim(ui) }));
-    }
     egui::CollapsingHeader::new(RichText::new(lang.t("Details aus der GGUF-Datei", "Details from the GGUF file")).small()).id_salt(("llama_details", s.id.as_str(), name)).show(ui, |ui| {
         let Some(i) = info.as_ref() else {
             ui.label(RichText::new(lang.t("Der Dateikopf ließ sich nicht lesen.", "The file header could not be read.")).small().color(warn_col()));
@@ -544,6 +536,7 @@ pub(super) fn model_options(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, 
     let id = |k: &str| format!("{}:{name}:{k}", s.id);
     ui.add_space(S1);
     ui.label(RichText::new(lang.t("llama-server", "llama-server")).small().strong());
+    super::llama_fit_ui::panel(ui, lang, s, name, o, &mut cfg.context_length, st);
     // Variante
     row(ui, st, &id("backend"), lang.t("Variante", "Backend"), lang.t(
         "Automatisch: Vulkan, wenn llama.cpp ein Vulkan-Gerät meldet (--list-devices), sonst CPU. CPU läuft überall, aber langsamer. Vulkan braucht einen aktuellen Grafiktreiber; scheitert es, bietet der Chat „Mit CPU starten“. CUDA nur mit einem selbst ausgepackten CUDA-Build (siehe CUDA oben).",
@@ -575,6 +568,28 @@ pub(super) fn model_options(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, 
             ui.label(RichText::new(format!("{} {b}", lang.t("von", "of"))).small().color(style::dim(ui)));
         }
     });
+    // MoE-Experten auf der CPU (#409): nur bei Modellen mit Experten
+    if info.as_ref().is_some_and(|i| i.is_moe()) {
+        row(ui, st, &id("ncmoe"), lang.t("Experten auf CPU (-ncmoe)", "Experts on CPU (-ncmoe)"), lang.t(
+            "Nur für MoE-Modelle: Die Experten-Gewichte der ersten N Schichten bleiben im Arbeitsspeicher (CPU), der Rest kommt auf die GPU. „alle“ = alle Experten auf der CPU (-cmoe). Aus (Standard): nichts wird übergeben. Die Speicher-Vorschau kann einen Wert empfehlen.",
+            "MoE models only: the expert weights of the first N layers stay in RAM (CPU), the rest goes to the GPU. “all” = all experts on the CPU (-cmoe). Off (default): nothing is passed. The memory preview can recommend a value.",
+        ), |ui| {
+            let blocks = info.as_ref().and_then(|i| i.block_count).unwrap_or(32) as u32;
+            let is_n = matches!(o.n_cpu_moe, Some(opts::MoeCpu::N(_)));
+            let mut n = match o.n_cpu_moe {
+                Some(opts::MoeCpu::N(n)) => n,
+                _ => blocks / 2,
+            };
+            crate::afford::choice_value(ui, &mut o.n_cpu_moe, None, lang.t("aus", "off"), 0.0);
+            if crate::afford::choice(ui, is_n, lang.t("Zahl", "number"), 0.0).clicked() && !is_n {
+                o.n_cpu_moe = Some(opts::MoeCpu::N(n.max(1)));
+            }
+            if ui.add_enabled(is_n, egui::DragValue::new(&mut n).range(0..=9999)).changed() {
+                o.n_cpu_moe = Some(opts::MoeCpu::N(n));
+            }
+            crate::afford::choice_value(ui, &mut o.n_cpu_moe, Some(opts::MoeCpu::All), lang.t("alle", "all"), 0.0);
+        });
+    }
     row(ui, st, &id("fa"), lang.t("Flash Attention (-fa)", "Flash attention (-fa)"), lang.t(
         "Schnellere, sparsamere Berechnung der Aufmerksamkeit; nicht jedes Backend und Modell kann sie. Standard: aus. „auto“ lässt llama.cpp entscheiden.",
         "Faster, more economical attention computation; not every backend and model supports it. Default: off. “auto” lets llama.cpp decide.",

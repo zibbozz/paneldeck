@@ -258,6 +258,9 @@ def build(out, version):
         kept = [n for n in names if any(fnmatch.fnmatch(n.lower(), k.lower()) for k in conf["keep"])]
         if "llama-server.exe" not in kept:
             sys.exit(f"{v['asset']}: llama-server.exe fehlt")
+        for need in ("llama-fit-params.exe", "llama-fit-params-impl.dll"):
+            if need not in kept:
+                sys.exit(f"{v['asset']}: {need} fehlt (genaue Speicher-Vorschau, #409)")
         for n in kept:
             shutil.copy2(src / n, dst / n)
         print(f"  {v['name']}: {len(kept)} Dateien, {dir_size(dst) / 1048576:.1f} MB")
@@ -266,6 +269,13 @@ def build(out, version):
             r = subprocess.run([str(dst / "llama-server.exe"), "--version"], capture_output=True, text=True, timeout=60, cwd=dst)
             if r.returncode != 0 or conf["build"].lstrip("b") not in (r.stdout + r.stderr):
                 sys.exit(f"{v['name']}: llama-server --version scheitert im zusammengestellten Ordner:\n{r.stdout}{r.stderr}")
+        # llama-fit-params (#409) muss die Optionen kennen, die Paneldeck braucht (nur --help, nie ein Modell).
+        if os.name == "nt":
+            r = subprocess.run([str(dst / "llama-fit-params.exe"), "--help"], capture_output=True, text=True, timeout=60, cwd=dst)
+            text = r.stdout + r.stderr
+            missing = [f for f in ("--fit-print", "--fit-target", "--fit-ctx", "--log-jsonl") if f not in text]
+            if missing:
+                sys.exit(f"{v['name']}: llama-fit-params kennt {', '.join(missing)} nicht (zu alt für #409)")
     # Leere Ordner für selbst ausgepackte CUDA-Builds (bleiben bei Updates erhalten).
     for c in conf["cuda_dirs"]:
         (comp / c).mkdir()

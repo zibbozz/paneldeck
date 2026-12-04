@@ -545,5 +545,6 @@ pub(super) fn llama_model_fields(s: &LlmServer, name: &str) -> Value {
         "context_current": current,
         "images": vision,
         "jinja": o.jinja,
+        "fit": lc::fit_summary(s, name).json(),
     })
 }

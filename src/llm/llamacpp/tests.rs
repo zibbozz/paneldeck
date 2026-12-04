@@ -64,7 +64,7 @@ pub(crate) fn free_port() -> u16 {
 pub(crate) fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
     let mut o = LlamaOpts::with_file(&file.display().to_string());
     o.port = Some(port);
-    LaunchSpec { key: Key::new(server, model), program: String::new(), opts: o, ctx: 4096, api_key: None, max_loaded: 1, idle: None }
+    LaunchSpec { key: Key::new(server, model), program: String::new(), opts: o, ctx: 4096, api_key: None, max_loaded: 1, idle: None, fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true }
 }
 
 pub(crate) fn wait_for(m: &'static Manager, key: &Key, what: impl Fn(&Phase) -> bool) -> Phase {
@@ -566,4 +566,30 @@ fn inline_completion_neither_restarts_user_stopped_models_nor_swaps_others_out()
     assert_eq!(wait_for(m, &kk, |p| *p == Phase::Ready), Phase::Ready);
     m.stop_all();
     m.wait_all_stopped(Duration::from_secs(10));
+}
+
+/// #409: `list_models.fit` – ohne Datei nichts zu rechnen, mit abgeschalteter genauer Berechnung die Schätzung (≈) mit
+/// Grund, ohne Programm daneben die Schätzung mit dem Grund `missing`.
+#[test]
+fn fit_summary_reports_unavailable_disabled_and_missing_program() {
+    let missing = LlmServer { id: "srv-fit-none".into(), kind: ServerKind::LlamaCpp, ..Default::default() };
+    assert_eq!(fit_summary(&missing, "nope").json()["quality"], "unavailable", "unbekanntes Modell");
+    let file = model_file("fitsum", "Llama-3.1-8B-Instruct-Q4_K_M.gguf");
+    let mut s = LlmServer { id: "srv-fit-sum".into(), kind: ServerKind::LlamaCpp, ..Default::default() };
+    s.set_model_cfg(LlmModel { llamacpp: Some(LlamaOpts::with_file(&file.display().to_string())), ..LlmModel::named("m") });
+    s.llamacpp.fit_preview = false;
+    // Der Kopf wird im Hintergrund gelesen: kurz warten.
+    let t = Instant::now();
+    let j = loop {
+        let j = fit_summary(&s, "m").json();
+        if j["quality"] != "pending" || t.elapsed() > Duration::from_secs(10) {
+            break j;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(j["quality"], "approx", "{j}");
+    assert_eq!(j["reason"], "disabled", "{j}");
+    assert!(j["need_mb"]["ram"].as_u64().is_some() && j["recommended"]["context"].is_null(), "{j}");
+    let text = j.to_string();
+    assert!(!text.contains("fitsum") && !text.contains("paneldeck-test"), "keine Pfade: {text}");
 }

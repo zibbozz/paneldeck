@@ -7,7 +7,7 @@
 use super::opts::{self, Backend, Features};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Ordner der Komponente neben `paneldeck.exe`.
 pub const BUNDLE_DIR: &str = "llamacpp";
@@ -329,6 +329,27 @@ pub fn features(p: &Path) -> Option<Features> {
 pub fn devices(p: &Path) -> Option<Vec<Device>> {
     static C: Mutex<Vec<(Stamp, Vec<Device>)>> = Mutex::new(Vec::new());
     cached(&C, p, || run_capture(p, &["--list-devices"], Duration::from_secs(30)).ok().map(|t| parse_devices(&t)))
+}
+
+/// So alt darf der freie Grafikspeicher höchstens sein, wenn ein Modell geprüft wird (#409: nicht mehr ewig gemerkt).
+pub const FREE_MAX_AGE: Duration = Duration::from_secs(10);
+
+/// Wie [`devices`], aber der freie Speicher ist höchstens `max_age` alt (sonst wird `--list-devices` neu gefragt).
+pub fn devices_fresh(p: &Path, max_age: Duration) -> Option<Vec<Device>> {
+    static C: Mutex<Vec<(PathBuf, Instant, Vec<Device>)>> = Mutex::new(Vec::new());
+    {
+        let g = C.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, t, d)) = g.iter().find(|(x, _, _)| x == p) {
+            if t.elapsed() <= max_age {
+                return Some(d.clone());
+            }
+        }
+    }
+    let d = run_capture(p, &["--list-devices"], Duration::from_secs(30)).ok().map(|t| parse_devices(&t))?;
+    let mut g = C.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|(x, _, _)| x != p);
+    g.push((p.to_path_buf(), Instant::now(), d.clone()));
+    Some(d)
 }
 
 /// Echte Suche dieses Rechners.
