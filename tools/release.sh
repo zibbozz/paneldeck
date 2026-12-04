@@ -499,4 +499,6 @@ if [ "$PUBLISH" = 1 ]; then
   PRE=(); [[ "$V" == *-* ]] && PRE=(--prerelease)
   "$GH" release create "v$V" "${ASSETS[@]}" --verify-tag ${PRE[@]+"${PRE[@]}"} \
     --title "$(cat "dist/gh-title-$V.txt")" --notes-file "dist/gh-notes-$V.md"
+  # Das veröffentlichte Release gegenprüfen (Titel, alle Dateien für Windows/Linux/macOS, Prüfsummen, Text EN/DE).
+  bash tools/check-release.sh "$V" || { echo "Das veröffentlichte Release v$V weicht ab – siehe oben, von Hand korrigieren"; exit 1; }
 fi
