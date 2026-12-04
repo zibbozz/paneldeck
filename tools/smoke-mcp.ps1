@@ -307,7 +307,13 @@ function Send-Raw([string]$line) {
   $b = (New-Object Text.UTF8Encoding $false).GetBytes($line + "`n")
   $script:bridge.StandardInput.BaseStream.Write($b, 0, $b.Length); $script:bridge.StandardInput.BaseStream.Flush()
 }
-function Read-Line($ms = 20000) { $t = $script:bridge.StandardOutput.ReadLineAsync(); if ($t.Wait($ms)) { $t.Result | ConvertFrom-Json } else { $null } }
+# Ein nach Zeitablauf noch offenes Lesen wird beim naechsten Aufruf weiterverwendet (ein zweites ReadLineAsync auf
+# demselben Strom wirft) – noetig fuer Pruefungen, die auf "keine Antwort" warten (#460).
+function Read-Line($ms = 20000) {
+  if (-not $script:pendingRead -or -not [object]::ReferenceEquals($script:pendingFor, $script:bridge)) { $script:pendingRead = $script:bridge.StandardOutput.ReadLineAsync(); $script:pendingFor = $script:bridge }
+  $t = $script:pendingRead
+  if ($t.Wait($ms)) { $script:pendingRead = $null; $t.Result | ConvertFrom-Json } else { $null }
+}
 function Rpc($method, $params = $null, $ms = 20000) {
   $script:rpc++; $m = @{ jsonrpc = '2.0'; id = $script:rpc; method = $method }; if ($null -ne $params) { $m.params = $params }
   Send-Raw ($m | ConvertTo-Json -Depth 20 -Compress); Read-Line $ms
@@ -354,6 +360,16 @@ try {
   Check 'Stufe Aus: Aufruf verweigert' ((Code $off) -eq 'mcp_disabled')
   # #456: auch Fehler tragen request_id/server_time/duration_ms (in _meta, structuredContent und als letzte Textzeile)
   Check 'Fehlerantwort: request_id, server_time, duration_ms (#456)' ($off.raw._meta.request_id -match '^[0-9a-f]{6}-\d+$' -and $off.raw._meta.server_time -match '^\d{4}-\d\d-\d\dT' -and $off.raw._meta.duration_ms -ge 0 -and $off.data.request_id -eq $off.raw._meta.request_id -and $off.text -match "(?m)^request_id: $($off.raw._meta.request_id)$") $off.text
+  # #460: Grund, Hinweis, retryable und Start-Kennung des Hubs auch bei Stufe Aus
+  Check 'Stufe Aus: reason interface_off, hint, retryable false (#460)' ($off.data.error.reason -eq 'interface_off' -and $off.data.error.hint -and $off.data.error.retryable -eq $false -and $off.text -match '(?m)^reason: interface_off$' -and $off.text -match '(?m)^retryable: false$' -and $off.text.StartsWith('mcp_disabled: ')) $off.text
+  Check 'Fehlerantwort: boot_id (8 Hex) und boot_time in _meta, structuredContent und Text (#460)' ($off.raw._meta.boot_id -match '^[0-9a-f]{8}$' -and $off.raw._meta.boot_time -match '^\d{4}-\d\d-\d\dT' -and $off.data.boot_id -eq $off.raw._meta.boot_id -and $off.text -match "(?m)^boot_id: $($off.raw._meta.boot_id)$") $off.text
+  $script:boot0 = $off.raw._meta.boot_id
+  Check 'Stufe Aus: auch get_server_info und get_capabilities -> mcp_disabled (#460)' ((Code (Tool 'get_server_info')) -eq 'mcp_disabled' -and (Code (Tool 'get_capabilities')) -eq 'mcp_disabled')
+  # #460, Detail 15: unbekanntes Werkzeug / arguments kein Objekt sind Werkzeugfehler – bei Aus bleibt es mcp_disabled
+  $unk = Tool 'gibt_es_nicht_460'
+  Check 'Stufe Aus: unbekanntes Werkzeug -> mcp_disabled statt -32602 (#460)' ((Code $unk) -eq 'mcp_disabled' -and $unk.raw._meta.request_id) $unk.text
+  $na = Rpc 'tools/call' @{ name = 'list_sessions'; arguments = 5 }
+  Check 'Stufe Aus: arguments kein Objekt -> mcp_disabled statt -32602 (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'mcp_disabled') ($na | ConvertTo-Json -Compress -Depth 6)
 
   Write-Host "== Stufe: Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
@@ -366,6 +382,32 @@ try {
   $ls2 = Tool 'list_sessions'
   Check 'Antwort: request_id (je Aufruf neu), server_time, duration_ms in _meta und im Ergebnis (#456)' ($ls.raw._meta.request_id -and $ls2.raw._meta.request_id -and $ls.raw._meta.request_id -ne $ls2.raw._meta.request_id -and $ls.data.request_id -eq $ls.raw._meta.request_id -and $ls.data.server_time -and $null -ne $ls.data.duration_ms)
   Check 'mcp-log.jsonl: Eintrag mit derselben request_id (#456)' ((Get-Content -LiteralPath (Join-Path $data 'mcp-log.jsonl') -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('"request_id":"' + $ls.raw._meta.request_id + '"')) "request_id=$($ls.raw._meta.request_id)"
+  # #460: Selbstbeschreibung, strukturierte Fehler, Start-Kennung
+  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -eq $script:boot0 -and $ls2.data.boot_id -eq $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
+  $si = Tool 'get_server_info'
+  Check 'get_server_info: Version, Protokolle, boot_id wie in _meta (#460)' (-not $si.err -and $si.data.name -eq 'paneldeck' -and $si.data.version -match '^\d+\.\d+\.\d+' -and @($si.data.protocol_versions).Count -ge 1 -and $si.data.boot_id -eq $si.raw._meta.boot_id -and $si.data.level -eq 'read') $si.text
+  $cap = Tool 'get_capabilities'
+  Check 'get_capabilities: Stufe, Modus, Schalter, Grenzen, Funktionen (#460)' (-not $cap.err -and $cap.data.level -eq 'read' -and $cap.data.mode -in @('simple', 'expert') -and $cap.data.switches.close_any_session -is [bool] -and $cap.data.limits.max_concurrent_calls -eq 8 -and $cap.data.features.claude_mode -is [bool] -and $null -ne $cap.data.access) $cap.text
+  Check 'get_capabilities: keine Pfade, Ports oder Token (#460)' ($cap.text -notmatch '[A-Za-z]:\\\\' -and $cap.text -notmatch '(?i)"(port|token|path|dir)"') $cap.text
+  $gi = Tool 'get_instructions'
+  Check 'get_instructions: Regeln und Themenliste (#460)' (-not $gi.err -and $gi.data.rules -match 'own session' -and @($gi.data.topics).Count -ge 10 -and (@($gi.data.topics | ForEach-Object name) -contains 'errors')) $gi.text
+  $ge = Tool 'get_instructions' @{ topic = 'errors' }
+  Check 'get_instructions errors: Tabelle mit Gruenden (#460)' (-not $ge.err -and $ge.data.text -match 'interface_off' -and $ge.data.text -match 'unknown_tool') $ge.text
+  $gu = Tool 'get_instructions' @{ topic = 'gibt_es_nicht' }
+  Check 'get_instructions: unbekanntes Thema -> not_found/unknown_topic (#460)' ((Code $gu) -eq 'not_found' -and $gu.data.error.reason -eq 'unknown_topic') $gu.text
+  $hp = Tool 'help' @{ tool = 'run_command' }
+  Check 'help run_command: Schema, Stufe, bei Nur lesen nicht nutzbar (Grund level) (#460)' (-not $hp.err -and $hp.data.level -eq 'control' -and $hp.data.available_now -eq $false -and $hp.data.reason -eq 'level' -and $hp.data.input_schema.properties.command) $hp.text
+  Check 'help: tool und topic zugleich -> bad_args (#460)' ((Code (Tool 'help' @{ tool = 'whoami'; topic = 'rules' })) -eq 'bad_args')
+  $ft = Tool 'find_tool' @{ query = 'ticket comment'; include_schema = $true; limit = 5 }
+  Check 'find_tool: Treffer mit Stufe, available_now und Schema (#460)' (-not $ft.err -and @($ft.data.tools).Count -ge 1 -and @($ft.data.tools).Count -le 5 -and $null -ne $ft.data.tools[0].available_now -and $ft.data.tools[0].input_schema) $ft.text
+  $fl = Tool 'find_tool' @{ query = 'read_terminal' }
+  Check 'find_tool: genauer Name zuerst, jetzt nutzbar (#460)' ($fl.data.tools[0].name -eq 'read_terminal' -and $fl.data.tools[0].available_now -eq $true) $fl.text
+  $unk = Tool 'gibt_es_nicht_460'
+  Check 'unbekanntes Werkzeug: not_found/unknown_tool als Werkzeugfehler mit request_id (#460)' ((Code $unk) -eq 'not_found' -and $unk.data.error.reason -eq 'unknown_tool' -and $unk.data.error.hint -match 'find_tool' -and $unk.raw._meta.request_id) $unk.text
+  $na = Rpc 'tools/call' @{ name = 'list_sessions'; arguments = 5 }
+  Check 'arguments kein Objekt: bad_args/arguments_not_object (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'bad_args' -and $na.result.structuredContent.error.reason -eq 'arguments_not_object' -and $na.result._meta.request_id) ($na | ConvertTo-Json -Compress -Depth 6)
+  $fb = Tool 'send_text' @{ session = $ls.data.sessions[0].id; text = 'x' }
+  Check 'Stufe zu niedrig: forbidden/level, nicht wiederholbar (#460)' ((Code $fb) -eq 'forbidden' -and $fb.data.error.reason -eq 'level' -and $fb.data.error.retryable -eq $false) $fb.text
   $sid = $ls.data.sessions[0].id
   Check 'list_sessions: Feld window (0 = Hauptfenster)' ($ls.data.sessions[0].PSObject.Properties.Name -contains 'window' -and $ls.data.sessions[0].window -eq 0)
   Check 'list_sessions: Terminal hat kind = terminal' ($ls.data.sessions[0].kind -eq 'terminal') ($ls.data.sessions[0] | ConvertTo-Json -Compress)
@@ -429,6 +471,21 @@ try {
       $long = 'Write-Output hallo-lang # ' + ('z' * 220)
       $r = Tool 'run_command' @{ session = $id; command = $long; timeout_secs = 25 }
       Check "run_command $sh (langer Befehl: Ausgabe exakt)" ($r.data.output -eq 'hallo-lang' -and $r.data.quality -eq 'exact') "out='$($r.data.output)' q=$($r.data.quality)"
+      if ($sh -eq 'powershell') {
+        # #460, Detail 16: progressToken -> notifications/progress etwa alle 10 s; notifications/cancelled -> keine Antwort,
+        # der Hub verwirft den wartenden Aufruf (im Protokoll als cancelled)
+        $script:rpc++; $cid = $script:rpc
+        Send-Raw (@{ jsonrpc = '2.0'; id = $cid; method = 'tools/call'; params = @{ name = 'run_command'; arguments = @{ session = $id; command = 'Start-Sleep -Seconds 45'; timeout_secs = 60 }; _meta = @{ progressToken = 'smoke-460' } } } | ConvertTo-Json -Depth 20 -Compress)
+        $pr = Read-Line 15000
+        Check 'progressToken: notifications/progress nach etwa 10 s (#460)' ($pr.method -eq 'notifications/progress' -and $pr.params.progressToken -eq 'smoke-460' -and $pr.params.progress -eq 1) ($pr | ConvertTo-Json -Compress -Depth 5)
+        Send-Raw (@{ jsonrpc = '2.0'; method = 'notifications/cancelled'; params = @{ requestId = $cid; reason = 'smoke' } } | ConvertTo-Json -Depth 5 -Compress)
+        $after = Read-Line 5000
+        Check 'notifications/cancelled: keine Antwort auf den abgebrochenen Aufruf (#460)' ($null -eq $after) ($after | ConvertTo-Json -Compress -Depth 5)
+        $clog = [IO.File]::ReadAllText("$data\mcp-log.jsonl")
+        Check 'notifications/cancelled: Hub verwirft den Aufruf (mcp-log: cancelled) (#460)' ($clog -match '"tool":"run_command"[^\n]*"info":"cancelled: ') ''
+        [void](Tool 'send_keys' @{ session = $id; keys = @('ctrl+c') }); Start-Sleep -Milliseconds 800
+        Check 'nach dem Abbruch: Bruecke antwortet weiter (#460)' ((Rpc 'ping').result -ne $null)
+      }
       Test-WrapWidth $id $sh
       Test-FullHistory $id $sh
       Test-Osc52 $id $sh
@@ -467,7 +524,7 @@ try {
 
   Write-Host "== Besitz und Kurznamen (#460)" -ForegroundColor Cyan
   # Der Smoke kann im Hinweis nicht klicken: geprueft werden Besitz beim Anlegen, Kurznamen, Timeout (Frage bleibt offen),
-  # Zurueckziehen/Zurueckgeben und die Rechte. Zulassen/Ablehnen/Sperre: TESTPLAN Abschnitt 124.
+  # Zurueckziehen/Zurueckgeben und die Rechte. Zulassen/Ablehnen/Sperre: TESTPLAN Abschnitt 125.
   $tlo = Rpc 'tools/list'
   $ro = @($tlo.result.tools | Where-Object name -eq 'request_ownership')
   $rtSchema = @($tlo.result.tools | Where-Object name -eq 'read_terminal')

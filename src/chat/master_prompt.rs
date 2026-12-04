@@ -46,6 +46,36 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[("{}", "who am I")],
     },
     ToolDoc {
+        name: "get_server_info",
+        purpose: "Shows Paneldeck's version, protocol versions, `boot_id`/`boot_time` (new at every start), prompt language, platform and global level – never paths, ports or tokens.",
+        usage: &["A changed `boot_id` means Paneldeck was restarted: take session ids from `list_sessions` again."],
+        examples: &[("{}", "which Paneldeck runs")],
+    },
+    ToolDoc {
+        name: "get_capabilities",
+        purpose: "Shows what you may do right now: global level, your level per area (`access`), to-do mode, the user's switches (true/false), limits and features – without paths or values.",
+        usage: &["Check it instead of trying calls that the user's settings forbid; a switch that is off makes the matching tool return `forbidden` (reason `switch_off`)."],
+        examples: &[("{}", "what may I do")],
+    },
+    ToolDoc {
+        name: "get_instructions",
+        purpose: "Returns the guide for agents: without `topic` the hard rules and the topic list, with `topic` one topic (rules, access, sessions, claude_options, chats, tickets, time, editor, processes, errors).",
+        usage: &["Topic `errors` explains every error code with its `reason`, a hint and whether trying again can help."],
+        examples: &[("{}", "rules and topics"), (r#"{"topic": "errors"}"#, "error codes and reasons")],
+    },
+    ToolDoc {
+        name: "help",
+        purpose: "Explains one tool (full description, schema, level, mode, whether you can use it now and why not) or one topic of the guide.",
+        usage: &["Give `tool` or `topic`, not both."],
+        examples: &[(r#"{"tool": "run_command"}"#, "help for run_command"), (r#"{"topic": "access"}"#, "the access topic")],
+    },
+    ToolDoc {
+        name: "find_tool",
+        purpose: "Searches all tools by keywords in names and descriptions; per hit name, level, mode, whether you can use it now (with reason) and a short description.",
+        usage: &["Use it when you do not know which tool does something; `include_schema` adds the input schema of each hit."],
+        examples: &[(r#"{"query": "ticket comment"}"#, "tools for ticket comments"), (r#"{"query": "alarm", "limit": 3, "include_schema": true}"#, "alarm tools with schema")],
+    },
+    ToolDoc {
         name: "list_sessions",
         purpose: "Lists all sessions (terminals and chats) with id, name, folder, shell, kind, status, Claude start options, cost, git branch, window and whether the pane is shown.",
         usage: &[

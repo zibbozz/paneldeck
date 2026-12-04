@@ -357,13 +357,9 @@ fn clean_reason(args: &Value) -> String {
     crate::hooks::compact_text(&crate::hooks::untrusted_text(r, REASON_CHARS))
 }
 
-/// Fehler mit Grund in `details.reason` (Teil 1 von #460 baut die Fehler weiter aus).
-fn er_reason(code: &str, reason: &str, msg: &str) -> (String, String) {
-    er(code, mcp::with_details(msg, &json!({"reason": reason})))
-}
-
+/// `forbidden` mit Grund `not_owner` (`mcp::errors`, #460).
 pub(super) fn not_owner() -> (String, String) {
-    er_reason(
+    mcp::errors::er(
         "forbidden",
         "not_owner",
         tr(
@@ -374,7 +370,7 @@ pub(super) fn not_owner() -> (String, String) {
 }
 
 fn no_identity() -> (String, String) {
-    er_reason(
+    mcp::errors::er(
         "forbidden",
         "unattributable",
         tr(
@@ -432,7 +428,7 @@ impl App {
                 args["session"] = json!(id);
                 Ok(())
             }
-            None => Err(er_reason(
+            None => Err(mcp::errors::er(
                 "not_found",
                 "unknown_handle",
                 &if de() { format!("Keine Sitzung mit dem Kurznamen „{}“ (genau wie in list_sessions angeben)", mcp::short(&h, 40)) } else { format!("No session with the handle “{}” (give it exactly as in list_sessions)", mcp::short(&h, 40)) },
@@ -493,11 +489,11 @@ impl App {
                 "Der Nutzer hat den Besitz dieser Sitzung abgelehnt – vor Ablauf der Sperre nicht erneut fragen (details.retry_after_ms).",
                 "The user denied ownership of this session – do not ask again before the block ends (details.retry_after_ms).",
             );
-            return Out::Now(Err(er("ownership_denied", mcp::with_details(msg, &json!({"reason": "ownership_denied", "retry_after_ms": ms})))));
+            return Out::Now(Err(mcp::errors::er("ownership_denied", "ownership_denied", mcp::with_details(msg, &json!({"retry_after_ms": ms})))));
         }
         let timeout = args.get("timeout_secs").and_then(|t| t.as_u64()).unwrap_or(ASK_DEFAULT_SECS).clamp(1, mcp::MAX_WAIT_SECS);
         let Some(token) = self.mcp.own.open(&agent, id, clean_reason(args), now) else {
-            return Out::Now(Err(er_reason(
+            return Out::Now(Err(mcp::errors::er(
                 "busy",
                 "too_many_questions",
                 tr("Zu viele offene Fragen dieses Agenten – erst auf die Entscheidung des Nutzers warten.", "Too many open questions of this agent – wait for the user's decision first."),
@@ -521,6 +517,7 @@ impl App {
             session: id,
             deadline: now + Duration::from_secs(timeout),
             req: self.mcp.cur_req.clone(),
+            cancel: self.mcp.cur_cancel.clone(),
             kind: Pend::Owner { token, agent, started: now },
         });
         ctx.request_repaint_after(Duration::from_millis(100));

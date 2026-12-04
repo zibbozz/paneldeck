@@ -44,6 +44,7 @@ A tool above the current level returns `forbidden`. The level is checked in the 
 | Tool | Level | Purpose |
 |---|---|---|
 | `whoami`, `list_sessions`, `read_terminal`, `read_chat`, `list_models`, `theme_list`, `theme_get`, `screenshot`, `get_usage`, `search_history`, `cleanup_sizes` | Read | Who am I (the agent's own session), sessions (with their `kind` and the `window` they belong to), terminal text, the messages of a chat, the LLM servers and models for chats, the colour themes, image of window/session, costs, Claude history, sizes of Paneldeck's data |
+| `get_server_info`, `get_capabilities`, `get_instructions`, `help`, `find_tool` | Read | Self-description (since 3.7.0, in every to-do mode, never paths, ports or values): version, protocol, `boot_id`; what the agent may do now (levels per area, mode, the user's switches, limits, features); the guide for agents by topic; help for one tool; offline search for tools. See [Self-description](#self-description). |
 | `create_session`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `wait_for_status`, `rename_session`, `focus_session`, `close_session`, `send_chat_message`, `request_ownership`, `release_ownership` | Control | Create/control sessions (also chats), commands with output and exit code, wait for Claude or chat status, send a message to a chat |
 | `list_processes`, `read_process_output` | Read | The [process list](#process-list): entries with status, detected local addresses and error count; the output of an entry |
 | `start_process`, `stop_process`, `restart_process` | Control | Start, stop (Ctrl+C, after 5 s the whole tree) and restart an entry or a group of the process list |
@@ -114,7 +115,7 @@ Every session has an **owner** – the agent that may close it (`close_session`)
 - **Restart:** ownership is stored with the session in `state.json` (`agent_owner`, only when it differs from the creator) and survives a restart. An owning session that no longer exists after the restart makes the session belong to no agent; a bridge that ended in the meantime falls back to `external`.
 - **Short names (`handle`):** every session has a short unique name derived from its name (`api`, `api-2`, at most 32 characters `a-z 0-9 -`, starting with a letter). It is fixed for the session's lifetime (renaming does not change it; stored as `handle` in `state.json`) and not given to another session during the same run. Agents outside Paneldeck may pass it wherever a tool takes `session`; only an exact match counts (no prefixes, no similar names), an unknown handle returns `not_found`. Chats with local models keep using the numeric id (their approvals and safety rules are tied to it).
 - **Chats:** `request_ownership` and `release_ownership` are off by default for every model (tick them under *Settings → Models → Servers & models*); `owner`, `you_own` and `handle` are always there.
-- **Refusals** keep the code `forbidden` and carry `details.reason`: `not_owner` (not your session), `unattributable` (Paneldeck cannot tell which agent calls). Before 3.7.0 every agent outside Paneldeck counted as the creator of every session any external agent had created; now each one owns only its own.
+- **Refusals** keep the code `forbidden` and carry `reason`: `not_owner` (not your session), `unattributable` (Paneldeck cannot tell which agent calls). Before 3.7.0 every agent outside Paneldeck counted as the creator of every session any external agent had created; now each one owns only its own.
 
 ### Input line of Claude sessions
 Since 3.5.1 Paneldeck protects text that you typed into the input line of a Claude session but have not sent yet (a **draft**): agents never extend or send it.
@@ -308,23 +309,104 @@ When an agent connects, Paneldeck sends it a guide in the MCP `initialize` reply
 - **Preview** of the rendered text for the current level and mode, **Copy** (rendered text to the clipboard) and **Save as file…** (rendered text as `.md`).
 - A too large (over 64 KB), invalid (not UTF-8) or empty `system-prompt.md` falls back to the built-in template, with a message in the settings.
 
+## Self-description
+Since 3.7.0 five read tools let an agent find out what it may do without trying calls (level Read, every to-do mode; at level Off they return `mcp_disabled` like every tool; never paths, ports, tokens or values of settings – only on/off and numbers). They are not tied to a project, so a locked *General* does not block them; local chats get them automatically.
+- `get_server_info`: name, version, the MCP protocol versions, `boot_id` and `boot_time`, the prompt language (`en`/`de`), the platform, the global level and the number of tools.
+- `get_capabilities`: `level` (global), `access` (the agent's level per reachable area, as in `whoami.access`), `mode` (`simple`/`expert`), `switches` (`close_any_session`, `session_env`, `create_projects`, `delete`, `editor_open`, `editor_edit`, `editor_save`, `editor_format` as true/false), `limits` (`max_concurrent_calls` 8, `max_wait_secs` 600, `max_text_bytes`, `max_terminal_lines` 2000, `progress_interval_secs` 10) and `features` (`claude_mode`, `shell_integration`, `wsl`, `llama_cpp`, `chats`).
+- `get_instructions {topic}`: the guide for agents, built into the program, in the prompt language (*Settings → Agents → System prompt*, English by default). Without `topic`: the hard rules and the list of topics `rules`, `access`, `sessions`, `claude_options`, `chats`, `tickets`, `time`, `editor`, `processes`, `errors` (the table of error reasons below). Every tool is named in at least one topic. An unknown topic returns `not_found` with reason `unknown_topic`.
+- `help {tool | topic}`: for a tool its full description, input schema, level, mode, short description, the topics that name it and `available_now` with `reason`; for a topic the same as `get_instructions`. Both at once is `bad_args`.
+- `find_tool {query, include_schema, limit}`: offline search in tool names and descriptions (more matching words first, a name ranks above the description; `limit` 1–50, default 10). Per hit `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`), `short` and with `include_schema` the `input_schema`. Tools of the other to-do mode are found too, marked `mode`.
+
 ## Request id and timing
 Since 3.5.1 every answer to a tool call – errors included, also `hub_not_running`, `mcp_disabled` and `forbidden` – carries three additional fields, so a bug report can name the exact call:
 - `request_id`: a short identifier (a random part per bridge process and a counter, e.g. `3fa9c1-17`; it encodes nothing about the content), `server_time`: the time of the answer (ISO 8601 in local time with offset) and `duration_ms`: how long the call took (including the wait of tools such as `wait_for_status`).
 - **Where:** in the result's `_meta` (the place the MCP protocol provides for this), and – because models only see the content – also as top-level fields of the JSON answer (`structuredContent` and its text; fields a tool already has are kept). Errors keep the code at the start of the text; the identifier follows in a last line `request_id: <id>`, and `structuredContent.error` is now always present.
 - **In the call log:** the entry in `mcp-log.jsonl` has the same `request_id` (optional field; missing for calls of [chats](chat.md)). Answers of the protocol itself (`initialize`, `tools/list`, JSON-RPC errors) have none.
+- **`boot_id` and `boot_time`** (since 3.7.0): `boot_id` is 8 random hex characters, new at every start of Paneldeck, `boot_time` the time of that start (ISO 8601). Both are in `_meta`, in `structuredContent` and – for errors – in a text line `boot_id: …` before `request_id`. When no Paneldeck answered (`hub_not_running`) both are `null`. A new `boot_id` tells an agent that Paneldeck was restarted (session ids may belong to other sessions now).
 
 ## Error codes
 A failed call returns `isError` with a code at the start of the text (`code: message`) and may carry details (e.g. `details.missing_fields`). The most important codes:
+Since 3.7.0 every error also carries a stable sub-code, a hint and whether trying again can help (additive; `code`, `message`, `details` and the text start `code: message` stay as before):
+- `structuredContent.error.reason`: a stable snake_case sub-code from one central table (`src/mcp_errors.rs`, below). Without a special reason `reason` equals `code`.
+- `structuredContent.error.hint`: what to do, in the prompt language (*Settings → Agents → System prompt*, English by default). Codes that are not in the table get a general hint.
+- `structuredContent.error.retryable`: `true` when the same call can succeed later without changes (e.g. `busy`, `timeout`, `hub_not_running`).
+- In the text the lines `reason: …`, `retryable: …` and `hint: …` follow the message, then `boot_id: …` and last `request_id: …`.
+- Since 3.7.0 an unknown tool name and `arguments` that are not a JSON object are tool errors (`not_found` with reason `unknown_tool`, `bad_args` with reason `arguments_not_object`, with `request_id`) instead of JSON-RPC errors `-32602`; at level Off they stay `mcp_disabled`. Only a missing tool name is still `-32602`.
+
 - `mcp_disabled` (interface switched off), `hub_not_running` (Paneldeck not running, or another data folder), `forbidden` (level, level of the project, switch off or safety rules), `project_locked` (the project or General is locked for this agent, since 3.2.0), `not_found` (also for private items and items in the trash), `wrong_mode`, `permission_pending`, `input_not_empty` (since 3.5.1: unsent text of the user in the input line of a Claude session).
 - `bad_args`, `too_large`, `timeout`, `busy`, `internal`. `busy` from a write tool while a maintenance action writes carries `details.retry_after_ms` (since 2.6.0).
-- Ownership (since 3.7.0): `ownership_denied` (the user denied `request_ownership` for that session; `details.retry_after_ms`), `forbidden` with `details.reason` `not_owner` or `unattributable`, `not_found` for an unknown `handle`.
+- Ownership (since 3.7.0): `ownership_denied` (the user denied `request_ownership` for that session; `details.retry_after_ms`), `forbidden` with `reason` `not_owner` or `unattributable`, `not_found` for an unknown `handle`.
 - Chats: `not_a_terminal`, `not_a_chat`, `busy`, `no_model`, `permission_pending`, `plan_pending` (since 3.1.0).
 - Editor: `forbidden` (level, switch off, path not local, untitled tab or deleted file on save), `not_found` (document not open, file or `old_text` not found), `bad_args`, `too_large`, `conflict` (file changed on disk while unsaved; `format_file`: document changed while formatting), `not_supported` (`format_file`: neither JSON nor XML, since 3.2.0), since 3.5.0 `not_smart` (`fix_all`: the document is not in smart mode), `server_error` (`format_file` through the server, `fix_all`), `busy` (the language server is answering a request of the same kind).
 - Time tab: `bad_args`, `not_found`, `not_running` (lap on a stopped stopwatch), `db_unavailable`, `db_error`.
 - Sessions: `admin_profile`, `spawn_failed`, `session_not_running`, `session_exited`, `session_closed`, `not_claude`, `claude_session`, `claude_mode_off`, `status_unavailable`, `no_shell_integration`, `fullscreen_program`.
 - Screenshots: `window_hidden`, `not_visible`, `screenshot_timeout`, `empty_image`.
 - Tickets and to-do list: `invalid_value`, `required_missing`, `transition_needs_fields`, `transition_not_allowed`, `conditions_not_met`, `hierarchy_violation`, `link_not_allowed`, `already_exists`, `invalid_query`, `feature_disabled`, `no_workflow`, `status_not_in_workflow`, `conflict`, `db_error`, `db_unavailable`.
+
+### Error reasons
+The table of all codes with their own entry and their reasons (other codes, e.g. of tickets or the editor, carry `reason` = `code` and a general hint). `get_instructions` with topic `errors` returns the same table.
+
+| Code | Reason | Retryable | Hint |
+|---|---|---|---|
+| `mcp_disabled` | `mcp_disabled` | no | The agent interface is off. Tell the user; only they can switch it on (Settings → Agents → Access). |
+| `mcp_disabled` | `interface_off` | no | The user switched the agent interface off (Settings → Agents → Access). Tell the user and stop; retrying does not help until they switch it on. |
+| `hub_not_running` | `hub_not_running` | yes | Paneldeck is not running, or the bridge uses another data folder. Ask the user to start Paneldeck (or to fix --data-dir/--profile), then call again. |
+| `unauthorized` | `unauthorized` | no | The bridge could not authenticate with Paneldeck (outdated connection data). Reconnect the MCP server (e.g. /mcp in Claude Code) or ask the user to restart Paneldeck. |
+| `io` | `io` | yes | The connection to Paneldeck broke during the call; it may or may not have run. Check the state, then try once more. |
+| `cancelled` | `cancelled` | no | The client cancelled the call (notifications/cancelled); its result was dropped. Only in the call log. |
+| `forbidden` | `forbidden` | no | Not allowed for you. Read the message; do not repeat the same call – tell the user what you could not do. |
+| `forbidden` | `level` | no | The tool needs a higher level (Control). Only the user can raise it (Settings → Agents → Access); tell the user. |
+| `forbidden` | `project_level` | no | The level of this project is too low for this call. Only the user can change it (Settings → Agents → Access → Access per project). |
+| `forbidden` | `switch_off` | no | A switch only the user controls is off for this action (the message names it). Tell the user; do not retry. |
+| `forbidden` | `own_session` | no | You must never write into or close your own session. Use another session. |
+| `forbidden` | `agent_chain` | no | The target belongs to your agent chain (it created you or wrote into you). Never write there; tell the user if you need it. |
+| `forbidden` | `detached_process` | no | Your process cannot be attributed to a session (it was started detached from its shell), so this is refused. Call from the session's own process tree or ask the user. |
+| `forbidden` | `not_owner` | no | You do not own this session (close_session, link_terminal). Ask the user with request_ownership, or leave it alone. |
+| `forbidden` | `unattributable` | no | Paneldeck cannot tell which agent you are (detached process or unidentifiable bridge), so ownership is not possible. Call from a normal bridge or from your session's process tree. |
+| `forbidden` | `unidentified_caller` | yes | Paneldeck could not identify the calling process (it may have exited or closed the connection). Call again from a running process. |
+| `project_locked` | `project_locked` | no | The user switched this project (or General) off for agents. Never try to get around it; ask the user to release it. |
+| `wrong_mode` | `wrong_mode` | no | The tool belongs to the other to-do mode. Use the tools of the current mode; reload tools/list after the user switches. |
+| `wrong_mode` | `expert_mode_off` | no | Expert mode is off: use list_todos, add_todo and set_todo_done. Only the user can switch expert mode on. |
+| `wrong_mode` | `expert_mode_on` | no | Expert mode is on: use the ticket tools (create_ticket …); the to-do list is read-only. Only the user can switch it off. |
+| `ownership_denied` | `ownership_denied` | yes | The user denied your ownership request for this session. Do not ask again before details.retry_after_ms; work without it or tell the user why you need it. |
+| `not_found` | `not_found` | no | The id or name does not exist or is not visible to you. Look it up with the matching list tool instead of guessing. |
+| `not_found` | `unknown_tool` | no | There is no tool with that name. Search the tools with find_tool (keywords) or reload tools/list. |
+| `not_found` | `unknown_handle` | no | No session has this handle. Handles match exactly (case, no prefixes); look them up with list_sessions or use the numeric id. |
+| `not_found` | `unknown_topic` | no | There is no such topic. Call get_instructions without a topic for the list. |
+| `bad_args` | `bad_args` | no | The arguments are wrong. Fix exactly what the message names and call again; help with {"tool": "<name>"} shows the schema. |
+| `bad_args` | `arguments_not_object` | no | `arguments` must be a JSON object, e.g. {} or {"session": 3}. Fix the call and send it again. |
+| `bad_args` | `missing_tool` | no | The request names no tool. Send tools/call with the name of a tool. |
+| `too_large` | `too_large` | no | The request or text is too large. Shorten it or ask for less (fewer lines, a smaller limit). |
+| `timeout` | `timeout` | yes | It took too long. Try again later, or narrow the request (shorter wait, fewer items). |
+| `timeout` | `hub_timeout` | yes | Paneldeck's window did not answer in time (busy or hanging). Wait a moment and try once more; if it repeats, tell the user. |
+| `busy` | `busy` | yes | The target is busy. Wait (details.retry_after_ms when given), then try once more. |
+| `busy` | `too_many_questions` | yes | You already have too many open ownership questions. Wait for the user's decisions (call request_ownership again later) or withdraw one with release_ownership. |
+| `busy` | `too_many_requests` | yes | Too many calls run at the same time (at most 8). Wait until running calls finish or cancel them, then try again. |
+| `internal` | `internal` | no | An internal error in Paneldeck. Do not loop; tell the user. |
+| `internal` | `hub_not_ready` | yes | Paneldeck is starting or closing. Wait a few seconds and try again. |
+| `permission_pending` | `permission_pending` | yes | The session waits for the user's approval decision. Never answer it yourself; wait (wait_for_status) or tell the user. |
+| `input_not_empty` | `input_not_empty` | yes | The user has unsent text in the input line. Use queue_prompt (it waits until the line is empty) or ask the user. |
+| `admin_profile` | `admin_profile` | no | Administrator profiles cannot be used by agents. Pick another shell or profile. |
+| `spawn_failed` | `spawn_failed` | no | The session or model could not be started (e.g. shell or folder missing). Tell the user the message. |
+| `session_not_running` | `session_not_running` | no | The session is not running. Choose a running session (list_sessions). |
+| `session_exited` | `session_exited` | no | The process of this session has ended. Use another session or create one. |
+| `session_closed` | `session_closed` | no | The session was closed while the call ran. |
+| `not_claude` | `not_claude` | no | This needs a Claude session or a chat; the session is neither. |
+| `not_a_terminal` | `not_a_terminal` | no | The session is a chat, not a terminal. Use read_chat or send_chat_message. |
+| `not_a_chat` | `not_a_chat` | no | The session is a terminal, not a chat. Use the terminal tools. |
+| `claude_session` | `claude_session` | no | Claude sessions have no command line for run_command. Use queue_prompt or send_text. |
+| `claude_mode_off` | `claude_mode_off` | no | Paneldeck's Claude mode is switched off. Tell the user. |
+| `status_unavailable` | `status_unavailable` | no | No status is available (Claude mode or its hooks are off). Read the terminal instead. |
+| `no_shell_integration` | `no_shell_integration` | no | Shell integration is off, so run_command cannot see where a command ends. Use send_text and read_terminal. |
+| `fullscreen_program` | `fullscreen_program` | no | A full-screen program runs in the session. Use read_terminal with screen = true and send_keys. |
+| `no_model` | `no_model` | no | No LLM server or model is set up for chats (Settings → Models). Tell the user. |
+| `window_hidden` | `window_hidden` | yes | The Paneldeck window is minimized or in the tray. Ask the user to show it, then try again. |
+| `not_visible` | `not_visible` | yes | The session is not shown (or something covers it). Call focus_session first, then try again. |
+| `screenshot_timeout` | `screenshot_timeout` | yes | No image came from the window. Try again. |
+| `empty_image` | `empty_image` | yes | The screenshot was empty. Make sure the window is visible and try again. |
+
+## Cancelling and progress
+Since 3.7.0 the bridge honours `notifications/cancelled` of the client: it closes the connection of that call to Paneldeck, Paneldeck drops the waiting call (e.g. `wait_for_status`, `run_command`, a screenshot or a check before `create_session` – nothing more happens for it) and frees its place among the 8 concurrent calls at once; the call log records it as `cancelled`. As the protocol says, the cancelled request gets no answer. A call that the client sends with `_meta.progressToken` gets a `notifications/progress` about every 10 seconds while it waits (`progress` counts up, `message` names the waiting time).
 
 ## Uninstalling
 The uninstaller removes all Claude Code MCP registrations of this Paneldeck (`paneldeck` and `paneldeck-*` that point to the installed program; foreign entries stay), even when `claude` is not on the PATH; the rest of `.claude.json` is left unchanged.
