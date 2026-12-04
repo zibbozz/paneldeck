@@ -28,6 +28,8 @@ pub(crate) mod format;
 mod hscroll;
 #[cfg(test)]
 mod hscroll_tests;
+#[cfg(test)]
+mod select_tests;
 mod menu;
 mod marks;
 mod panes;
@@ -39,10 +41,19 @@ mod smart_agent_tests;
 mod smart_edit;
 #[cfg(test)]
 mod smart_edit_tests;
+mod smart_emmet;
+#[cfg(test)]
+mod smart_emmet_tests;
 mod smart_edit_ui;
+mod smart_extra;
 mod smart_info;
 mod smart_md;
 mod smart_outline;
+mod smart_link;
+#[cfg(test)]
+mod smart_search_tests;
+mod smart_select;
+mod smart_symbols;
 mod smart_nav;
 mod smart_ui;
 mod text;
@@ -93,12 +104,18 @@ pub(crate) struct EditorPrefs {
     pub smart_auto: bool,
     /// Hover nach dieser Ruhe der Maus (#397; `None` = aus).
     pub smart_hover: Option<std::time::Duration>,
+    /// Größe des Hover-Popups (Breite, Höhe; #427).
+    pub smart_hover_size: (u32, u32),
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
     pub smart_signature: bool,
+    /// Strg+Klick/F12 auf der Deklaration zeigt die Verwendungen (#429).
+    pub smart_usages: bool,
     /// Quick-Fixes (#397): Glühbirne am Rand nach dieser Ruhe des Cursors (`None` = aus; Strg+. geht immer).
     pub smart_bulb: Option<std::time::Duration>,
     /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
     pub smart_format: SmartFormatPrefs,
+    /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
+    pub smart_emmet: bool,
 }
 
 /// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
@@ -125,7 +142,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 22] = [
+pub(crate) const MENU_KEYS: [&str; 25] = [
     "split_r",
     "split_d",
     "palette",
@@ -148,6 +165,9 @@ pub(crate) const MENU_KEYS: [&str; 22] = [
     "ed_rename",
     "ed_quick_fix",
     "ed_outline",
+    "ed_symbol_search",
+    "ed_extend_selection",
+    "ed_shrink_selection",
 ];
 
 impl Default for EditorPrefs {
@@ -168,9 +188,12 @@ impl Default for EditorPrefs {
             multi: MultiPrefs::default(),
             smart_auto: true,
             smart_hover: Some(std::time::Duration::from_millis(300)),
+            smart_hover_size: (crate::lsp::HOVER_WIDTH_DEFAULT, crate::lsp::HOVER_HEIGHT_DEFAULT),
             smart_signature: true,
+            smart_usages: true,
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
+            smart_emmet: false,
         }
     }
 }
@@ -1000,6 +1023,16 @@ impl super::App {
         if let Some(d) = self.ed.ai_tick(&self.settings.editor.ai, &self.settings.llm_servers, self.settings.language, std::sync::Arc::new(move || c.request_repaint())) {
             ctx.request_repaint_after(d);
         }
+        // #427: Die mit der Maus gezogene Größe des Hover-Popups dauerhaft speichern.
+        if let Some((w, h)) = self.ed.smart.info.size_save.take() {
+            let s = &mut self.settings.editor.smart;
+            if (s.hover_width, s.hover_height) != (w, h) {
+                s.hover_width = w;
+                s.hover_height = h;
+                self.settings.sanitize();
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
+        }
         let Some(delay) = prefs.autosave else { return };
         let mut next: Option<std::time::Duration> = None;
         let mut due = Vec::new();
@@ -1193,6 +1226,16 @@ impl super::App {
         let mut v: Vec<((usize, usize), (usize, usize))> = vec![(lc(sels.primary().anchor), lc(sels.primary().head))];
         v.extend(sels.iter().enumerate().filter(|(i, _)| *i != p).map(|(_, s)| (lc(s.anchor), lc(s.head))));
         Some(v)
+    }
+
+    /// Dokument jetzt in den Speicher laden (ein unbenannter Tab mit Anfangstext lädt sonst erst beim Zeichnen; bis dahin
+    /// meldet `DocEntry::info` 0 Bytes/Zeilen und leere Kodierung, #451). Nur für Texte aus dem Speicher: ein Aufruf
+    /// für eine Datei liest sie synchron.
+    pub(crate) fn editor_ensure_loaded(&mut self, id: u64) {
+        let prefs = self.editor_prefs();
+        if let Some(d) = self.ed.docs.get_mut(&id) {
+            d.ensure_loaded_now(&prefs);
+        }
     }
 
     pub(crate) fn editor_text(&mut self, id: u64) -> Option<String> {

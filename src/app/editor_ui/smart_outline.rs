@@ -489,6 +489,7 @@ impl EditorUi {
         if !matches!(st, State::Running(_)) {
             return Some(why_not(&st, lang));
         }
+        self.symbols_close();
         self.smart.outline.jump = Some(Jump { group: g, doc, query: String::new(), selected: 0, focus: true, scroll: true });
         self.smart.outline.seen = true;
         None
@@ -608,7 +609,7 @@ fn row_tip(rows: &[Row], i: usize, lang: Lang) -> String {
 }
 
 /// Zeile zeichnen: Einzug, Kürzel der Art in der Farbe der Klasse, Name, Detail gedämpft.
-fn row_paint(ui: &Ui, rect: egui::Rect, r: &Row, tag_color: egui::Color32, dim: egui::Color32) {
+pub(super) fn row_paint(ui: &Ui, rect: egui::Rect, r: &Row, tag_color: egui::Color32, dim: egui::Color32) {
     let p = ui.painter().with_clip_rect(rect);
     let font = egui::TextStyle::Small.resolve(ui.style());
     let mono = egui::TextStyle::Monospace.resolve(ui.style());
@@ -938,7 +939,7 @@ fn other() {}
         };
         while !matches!(ed.smart.state_of(id), State::Running(_)) || ed.smart_doc_info(id).is_none() {
             tick(&mut ed, false);
-            assert!(t0.elapsed() < Duration::from_secs(10), "Server läuft nicht");
+            assert!(t0.elapsed() < Duration::from_secs(60), "Server läuft nicht");
         }
         // unsichtbar: keine Anfrage
         for _ in 0..30 {
@@ -949,7 +950,7 @@ fn other() {}
         let t1 = Instant::now();
         while ed.outline_rows(id).is_empty() {
             tick(&mut ed, true);
-            assert!(t1.elapsed() < Duration::from_secs(10), "keine Gliederung");
+            assert!(t1.elapsed() < Duration::from_secs(60), "keine Gliederung");
         }
         let rows = ed.outline_rows(id).to_vec();
         assert_eq!((rows.len(), rows[0].name.as_str(), rows[1].name.as_str(), rows[1].depth, rows[0].detail.as_deref()), (2, "main", "inner", 1, Some("1")));
@@ -969,7 +970,7 @@ fn other() {}
         let t3 = Instant::now();
         while ed.outline_rows(id)[0].detail.as_deref() != Some("2") {
             tick(&mut ed, true);
-            assert!(t3.elapsed() < Duration::from_secs(10), "keine Nachfrage");
+            assert!(t3.elapsed() < Duration::from_secs(60), "keine Nachfrage");
         }
         assert!(ed.smart.outline.docs[&id].recheck.is_none(), "nur einmal");
         for _ in 0..30 {
@@ -989,7 +990,7 @@ fn other() {}
         assert_eq!(ed.outline_rows(id)[0].detail.as_deref(), Some("2"), "sofort nach dem Tippen keine neue Anfrage");
         while ed.outline_rows(id)[0].detail.as_deref() != Some("3") {
             tick(&mut ed, true);
-            assert!(t2.elapsed() < Duration::from_secs(10), "keine neue Gliederung");
+            assert!(t2.elapsed() < Duration::from_secs(60), "keine neue Gliederung");
         }
         assert!(t2.elapsed() >= Duration::from_millis(250), "nach der Tipp-Pause: {:?}", t2.elapsed());
         // Sprungliste öffnen

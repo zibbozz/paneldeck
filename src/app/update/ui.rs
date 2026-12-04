@@ -45,9 +45,13 @@ impl App {
         self.entries.values().filter(|e| e.running()).count()
     }
 
-    fn update_backup_target(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-        let db = self.db.as_ref()?;
-        Some((db.path.clone(), crate::backup::dir(&self.dir, &self.settings.backup_dir)))
+    /// Sicherungen vor dem Installieren: Datenbank (Hauptversion) und Komplett-Sicherung (#472, vor jedem Update).
+    fn update_backup_target(&self) -> super::PreBackup {
+        let db = self.db.as_ref().map(|db| (db.path.clone(), crate::backup::dir(&self.dir, &self.settings.backup_dir)));
+        let mut cfg = self.settings.data_backup.clone();
+        cfg.sanitize();
+        let full = crate::full_backup::Store::for_app(&self.dir, &cfg).map(|s| (s, cfg.keep as usize));
+        super::PreBackup { db, full }
     }
 
     fn update_check_now(&mut self, manual: bool, ctx: &egui::Context) {
@@ -57,6 +61,8 @@ impl App {
 
     fn update_install_now(&mut self, ctx: &egui::Context) {
         self.updater.confirm_restart = false;
+        // Den aktuellen Stand auf die Platte: die Komplett-Sicherung vor dem Update (#472) soll ihn enthalten.
+        self.save_all();
         // G12: „llama.cpp installieren“ läuft noch – nichts beenden, `start_install` meldet es
         if super::llama::job().state() == super::llama::JobState::Running {
             let backup = self.update_backup_target();

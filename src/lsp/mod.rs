@@ -56,8 +56,15 @@ pub struct SmartSettings {
     pub hover: bool,
     /// … nach so vielen ms, Standard 300.
     pub hover_delay_ms: u32,
+    /// Größe des Hover-Popups (#427, ab 3.5.1): Breite und Höhe der Fläche in Punkten, vom Nutzer mit der Maus
+    /// gezogen. Standard 560 × 320 (= die bisherige Obergrenze, das Popup schrumpft dann wie früher auf den Inhalt).
+    pub hover_width: u32,
+    pub hover_height: u32,
     /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397), Standard an.
     pub signature_auto: bool,
+    /// Strg+Klick und F12 auf der Deklaration zeigen deren Verwendungen (#429), Standard an; aus = sie springen
+    /// wie bisher nur zur Definition.
+    pub go_to_usages: bool,
     /// Die Gliederung im linken Bereich folgt dem Cursor (hebt das Symbol hervor und rollt hin, #397), Standard an.
     pub outline_follow: bool,
     /// Ein Server ohne offenes Dokument endet nach so vielen Minuten, Standard 10 (Grenze aus dem Issue).
@@ -84,10 +91,21 @@ pub struct SmartSettings {
     /// Beim Speichern höchstens so lange auf das Formatieren des Servers warten (ms), Standard 1000; danach wird
     /// unformatiert gespeichert (Hinweis).
     pub format_save_wait_ms: u32,
+    /// Vorkommen des Symbols am Cursor hervorheben (`textDocument/documentHighlight`, #434), Standard an.
+    pub document_highlight: bool,
+    /// Start- und End-Tag gemeinsam umbenennen (`textDocument/linkedEditingRange`, #436), Standard an.
+    pub linked_editing: bool,
+    /// Der Server formatiert beim Tippen (`textDocument/onTypeFormatting`, #436), Standard aus (greift in den Text ein).
+    pub on_type_formatting: bool,
+    /// Farbkästchen vor Farbwerten und Farbwähler (`textDocument/documentColor`, #437), Standard an.
+    pub color_preview: bool,
     /// Formatierer je Sprache (`auto` = Server, außer JSON/XML; `server`; `builtin`). Fehlt = `auto`.
     pub formatter: BTreeMap<String, formatting::Formatter>,
     /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
     pub langpack: langpack::PackSettings,
+    /// Emmet (#444, 3.5.1): Tab expandiert eine Abkürzung vor dem Cursor (nur Smart-Modus, nur mit dem Server aus dem
+    /// Sprachpaket); Standard aus.
+    pub emmet: bool,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -100,6 +118,11 @@ pub const TYPING_PAUSE_RANGE: (u32, u32) = (50, 10_000);
 pub const CRASH_MAX_RANGE: (u32, u32) = (1, 100);
 pub const CRASH_WINDOW_RANGE: (u32, u32) = (1, 1440);
 pub const HOVER_DELAY_RANGE: (u32, u32) = (100, 3000);
+pub const HOVER_WIDTH_RANGE: (u32, u32) = (200, 2000);
+pub const HOVER_HEIGHT_RANGE: (u32, u32) = (80, 1500);
+/// Standardgröße des Hover-Popups (#427).
+pub const HOVER_WIDTH_DEFAULT: u32 = 560;
+pub const HOVER_HEIGHT_DEFAULT: u32 = 320;
 pub const CODE_ACTION_DELAY_RANGE: (u32, u32) = (100, 3000);
 pub const FORMAT_SAVE_WAIT_RANGE: (u32, u32) = (100, 10_000);
 
@@ -115,7 +138,10 @@ impl Default for SmartSettings {
             trace: false,
             hover: true,
             hover_delay_ms: 300,
+            hover_width: HOVER_WIDTH_DEFAULT,
+            hover_height: HOVER_HEIGHT_DEFAULT,
             signature_auto: true,
+            go_to_usages: true,
             outline_follow: true,
             idle_minutes: 10,
             typing_pause_ms: 500,
@@ -128,8 +154,13 @@ impl Default for SmartSettings {
             quick_fix_bulb: true,
             code_action_delay_ms: 250,
             format_save_wait_ms: 1000,
+            document_highlight: true,
+            linked_editing: true,
+            on_type_formatting: false,
+            color_preview: true,
             formatter: BTreeMap::new(),
             langpack: langpack::PackSettings::default(),
+            emmet: false,
         }
     }
 }
@@ -149,7 +180,10 @@ impl SmartSettings {
             trace: o.get("trace").and_then(Value::as_bool) == Some(true),
             hover: o.get("hover").and_then(Value::as_bool) != Some(false),
             hover_delay_ms: num("hover_delay_ms", d.hover_delay_ms, HOVER_DELAY_RANGE),
+            hover_width: num("hover_width", d.hover_width, HOVER_WIDTH_RANGE),
+            hover_height: num("hover_height", d.hover_height, HOVER_HEIGHT_RANGE),
             signature_auto: o.get("signature_auto").and_then(Value::as_bool) != Some(false),
+            go_to_usages: o.get("go_to_usages").and_then(Value::as_bool) != Some(false),
             outline_follow: o.get("outline_follow").and_then(Value::as_bool) != Some(false),
             idle_minutes: num("idle_minutes", d.idle_minutes, IDLE_MINUTES_RANGE),
             typing_pause_ms: num("typing_pause_ms", d.typing_pause_ms, TYPING_PAUSE_RANGE),
@@ -174,6 +208,10 @@ impl SmartSettings {
             quick_fix_bulb: o.get("quick_fix_bulb").and_then(Value::as_bool) != Some(false),
             code_action_delay_ms: num("code_action_delay_ms", d.code_action_delay_ms, CODE_ACTION_DELAY_RANGE),
             format_save_wait_ms: num("format_save_wait_ms", d.format_save_wait_ms, FORMAT_SAVE_WAIT_RANGE),
+            document_highlight: o.get("document_highlight").and_then(Value::as_bool) != Some(false),
+            linked_editing: o.get("linked_editing").and_then(Value::as_bool) != Some(false),
+            on_type_formatting: o.get("on_type_formatting").and_then(Value::as_bool) == Some(true),
+            color_preview: o.get("color_preview").and_then(Value::as_bool) != Some(false),
             // `auto` wird nicht gespeichert (fehlt = `auto`); unbekannte Werte fallen weg.
             formatter: o
                 .get("formatter")
@@ -181,6 +219,8 @@ impl SmartSettings {
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
                 .unwrap_or_default(),
             langpack: langpack::PackSettings::from_value(o.get("langpack")),
+            // nur ein ausdrückliches `true` schaltet Emmet ein
+            emmet: o.get("emmet").and_then(Value::as_bool) == Some(true),
         }
     }
 
@@ -195,7 +235,10 @@ impl SmartSettings {
             "trace": self.trace,
             "hover": self.hover,
             "hover_delay_ms": self.hover_delay_ms,
+            "hover_width": self.hover_width,
+            "hover_height": self.hover_height,
             "signature_auto": self.signature_auto,
+            "go_to_usages": self.go_to_usages,
             "outline_follow": self.outline_follow,
             "idle_minutes": self.idle_minutes,
             "typing_pause_ms": self.typing_pause_ms,
@@ -208,8 +251,13 @@ impl SmartSettings {
             "quick_fix_bulb": self.quick_fix_bulb,
             "code_action_delay_ms": self.code_action_delay_ms,
             "format_save_wait_ms": self.format_save_wait_ms,
+            "document_highlight": self.document_highlight,
+            "linked_editing": self.linked_editing,
+            "on_type_formatting": self.on_type_formatting,
+            "color_preview": self.color_preview,
             "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
             "langpack": self.langpack.to_value(),
+            "emmet": self.emmet,
         })
     }
 
@@ -520,6 +568,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn go_to_usages_is_optional_default_on_and_round_trips() {
+        assert!(SmartSettings::default().go_to_usages);
+        assert!(SmartSettings::from_value(None).go_to_usages, "fehlt = an (abwärtskompatibel)");
+        assert!(SmartSettings::from_value(Some(&json!({"hover": false}))).go_to_usages);
+        assert!(SmartSettings::from_value(Some(&json!({"go_to_usages": "x"}))).go_to_usages, "unlesbar = Standard");
+        let off = SmartSettings::from_value(Some(&json!({"go_to_usages": false})));
+        assert!(!off.go_to_usages);
+        assert_eq!(SmartSettings::from_value(Some(&off.to_value())), off);
+        assert_eq!(off.to_value()["go_to_usages"], json!(false));
+    }
+
+    #[test]
     fn settings_are_lenient_clamped_and_round_trip() {
         let d = SmartSettings::from_value(None);
         assert_eq!(d, SmartSettings::default());
@@ -546,13 +606,38 @@ mod tests {
         assert!(!h.hover && !h.signature_auto && h.hover_delay_ms == HOVER_DELAY_RANGE.0);
         assert!(!SmartSettings::from_value(Some(&json!({"outline_follow": false}))).outline_follow);
         assert_eq!(SmartSettings::from_value(Some(&h.to_value())), h);
+        // #427 (3.5.1): Größe des Hover-Popups – alte Dateien ohne die Felder = bisherige Größe, Werte begrenzt, Rundreise
+        assert_eq!((d.hover_width, d.hover_height), (560, 320));
+        let old = SmartSettings::from_value(Some(&json!({"hover": true, "hover_delay_ms": 300})));
+        assert_eq!((old.hover_width, old.hover_height), (HOVER_WIDTH_DEFAULT, HOVER_HEIGHT_DEFAULT));
+        let big = SmartSettings::from_value(Some(&json!({"hover_width": 99999, "hover_height": 1})));
+        assert_eq!((big.hover_width, big.hover_height), (HOVER_WIDTH_RANGE.1, HOVER_HEIGHT_RANGE.0));
+        let bad = SmartSettings::from_value(Some(&json!({"hover_width": "breit", "hover_height": -5})));
+        assert_eq!((bad.hover_width, bad.hover_height), (HOVER_WIDTH_DEFAULT, HOVER_HEIGHT_DEFAULT));
+        let own = SmartSettings::from_value(Some(&json!({"hover_width": 700, "hover_height": 450})));
+        assert_eq!(SmartSettings::from_value(Some(&own.to_value())), own);
+        assert_eq!((own.to_value()["hover_width"].as_u64(), own.to_value()["hover_height"].as_u64()), (Some(700), Some(450)));
         // #397: Glühbirne an, Code-Aktionen nach 250 ms, beim Speichern höchstens 1 s warten, Formatierer je Sprache
         assert!(d.quick_fix_bulb && d.code_action_delay_ms == 250 && d.format_save_wait_ms == 1000 && d.formatter.is_empty());
         let f = SmartSettings::from_value(Some(&json!({"quick_fix_bulb": false, "code_action_delay_ms": 1, "format_save_wait_ms": 999_999, "formatter": {"json": "server", "rust": "builtin", "go": "auto", "xml": "prettier", "c": 3}})));
         assert!(!f.quick_fix_bulb && f.code_action_delay_ms == CODE_ACTION_DELAY_RANGE.0 && f.format_save_wait_ms == FORMAT_SAVE_WAIT_RANGE.1);
+        // 3.5.1 (#434, #436, #437): Hervorheben, Tags und Farben an, Formatieren beim Tippen aus; nur additiv
+        assert!(d.document_highlight && d.linked_editing && !d.on_type_formatting && d.color_preview);
+        let n = SmartSettings::from_value(Some(&json!({"document_highlight": false, "linked_editing": false, "on_type_formatting": true, "color_preview": false})));
+        assert!(!n.document_highlight && !n.linked_editing && n.on_type_formatting && !n.color_preview);
+        assert_eq!(SmartSettings::from_value(Some(&n.to_value())), n, "Rundreise");
+        assert!(!SmartSettings::from_value(Some(&json!({"on_type_formatting": "yes"}))).on_type_formatting, "nur ein ausdrückliches true schaltet ein");
         assert_eq!(f.formatter.len(), 2, "auto und unbekannte Werte fallen weg: {:?}", f.formatter);
         assert_eq!((f.formatter_for("json"), f.formatter_for("rust"), f.formatter_for("go")), (formatting::Formatter::Server, formatting::Formatter::Builtin, formatting::Formatter::Auto));
         assert_eq!(SmartSettings::from_value(Some(&f.to_value())), f);
+        // #444: Emmet standardmäßig aus; nur ein ausdrückliches `true` schaltet es ein
+        assert!(!d.emmet);
+        for off in [json!({}), json!({"emmet": false}), json!({"emmet": 1}), json!({"emmet": "true"}), json!({"emmet": null})] {
+            assert!(!SmartSettings::from_value(Some(&off)).emmet, "{off}");
+        }
+        let on = SmartSettings::from_value(Some(&json!({"emmet": true})));
+        assert!(on.emmet);
+        assert_eq!(SmartSettings::from_value(Some(&on.to_value())), on);
     }
 
     #[test]

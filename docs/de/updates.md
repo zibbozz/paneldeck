@@ -38,6 +38,18 @@ Ein Sprung auf eine **neue Hauptversion** (z. B. 2.x → 3.0) zeigt eine deutlic
 
 Als *installiert* gilt eine Kopie, wenn der Deinstallations-Eintrag des Installers genau auf ihren Ordner zeigt; jede andere Kopie (auch eine portable neben einer Installation) ist *portabel*.
 
+## Sicherungen und die Übersichtsseite
+*(seit 3.5.2)* Vor jedem Update werden deine Daten gesichert – auch wenn etwas schiefgeht:
+- **Selbst-Update:** Bevor das Setup oder die neuen Dateien starten, legt Paneldeck eine [Komplett-Sicherung](data-and-backups.md#komplett-sicherung-des-datenordners) des Datenordners an (`<datum>_<uhrzeit>-pre-<neue version>` in `%LOCALAPPDATA%\Paneldeck-Backups`) – für installierte und portable Kopien, das AppImage und macOS. Scheitert diese Sicherung, wird das Update abgebrochen und nichts geändert. Der Installer bekommt den Schalter `/BACKUPDONE="<sicherung>"` und lässt dann seine eigene Kopie weg – aber nur, wenn es diese Sicherung wirklich gibt und sie zu seinem Datenordner gehört; sonst kopiert er selbst.
+- **Installer:** Bevor er etwas ändert, kopiert er ein vorhandenes `paneldeck-data` neben `paneldeck.exe` nach `Paneldeck-Backups\<datum>_<uhrzeit>-pre-<version>`. Scheitert das, endet er mit Exit-Code 2 und ändert nichts; das Selbst-Update sagt das dann (*Das Setup konnte deine Daten … nicht sichern …*) und nennt den Sicherungsordner.
+- **Deinstaller:** Die Daten bleiben standardmäßig erhalten. Die Komponente *Daten löschen* ist nicht angehakt; hakst du sie an, wird der Datenordner vorher nach `Paneldeck-Backups\<datum>_<uhrzeit>-pre-uninstall` kopiert (die löscht Paneldeck nie) und nur gelöscht, wenn das geklappt hat.
+
+Seiten des Installers (nicht im stillen Modus):
+- **Paneldeck-Daten gefunden:** Der Installer sucht Paneldeck-Daten an anderen Orten – in der Registry (Installationsordner, Autostart, Kontextmenü, `PANELDECK_DATA`), an den Standardorten (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck`) und in der Liste [`data-folders.txt`](data-and-backups.md#liste-der-datenordner-data-folderstxt), die Paneldeck bei jedem Start schreibt; nie auf ganzen Laufwerken. Jeder Fund zeigt Pfad, Version, letzte Änderung und Größe. Der gewählte wird in den Datenordner dieser Installation **kopiert** (das Original bleibt). Ist der Ziel-Datenordner noch leer, ist der neueste Fund vorausgewählt; hat er schon Daten, ist *Nicht übernehmen* vorausgewählt, und Übernehmen braucht das Häkchen *Ziel ersetzen (wird vorher gesichert)*. Die Seite erscheint nur, wenn etwas gefunden wurde. Ein stilles Setup (Selbst-Update) übernimmt nie.
+- **Übersicht** direkt vor dem Installieren: *Update von X (Full) auf Y (Full)*, *Neuinstallation*, *erneut installieren* oder *Downgrade* (mit Warnung), der Programmordner, der Datenordner mit Größe, die übernommene Kopie, wohin gesichert wird und jede Komponente mit *neu*, *aktualisiert* oder *bleibt, wie es ist*. Ändern über *Zurück*.
+
+Daten lassen sich auch später in Paneldeck übernehmen: siehe [Daten von einem anderen Ort übernehmen](data-and-backups.md#daten-von-einem-anderen-ort-übernehmen).
+
 ## Integrität
 - Jedes Release ab 2.1.0 hat eine zusätzliche Datei **`SHA256SUMS.txt`** mit den SHA-256-Prüfsummen von Installer und ZIP (Format von `sha256sum`). Der Download wird dagegen geprüft und **bei Abweichung verworfen** („Prüfsumme stimmt nicht – der Download wurde verworfen.“) und direkt vor der Installation noch einmal geprüft.
 - Releases **ohne** `SHA256SUMS.txt` (2.0.0 und älter) werden nur angekündigt, nie automatisch installiert.

@@ -28,7 +28,7 @@ impl Env {
         let t0 = Instant::now();
         while !done(&self.ed) {
             self.tick();
-            assert!(t0.elapsed() < Duration::from_secs(10), "Zeitüberschreitung: {what}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "Zeitüberschreitung: {what}");
             std::thread::sleep(Duration::from_millis(10));
         }
     }

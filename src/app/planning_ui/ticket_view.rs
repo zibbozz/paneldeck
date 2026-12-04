@@ -948,14 +948,17 @@ impl PlanUi {
         let (min_w, max_w) = panel_width_range(ctx.available_rect().width());
         // Ohne Rahmenlinie: oben läge sie direkt unter der Linie des Kopfs (doppelte, hellere Kante über dem Ticket, #236);
         // links trennt die Trennlinie des Panels. Der Inhalt kann das Panel nicht verbreitern (`fixed_body`).
-        egui::SidePanel::right("ticket_side_panel")
+        // Breite wird gemerkt (#452).
+        let remembered = crate::panelsize::get("ticket_side_w", 540.0, min_w, max_w, 0.0, 1.0);
+        let shown = egui::SidePanel::right("ticket_side_panel")
             .resizable(true)
-            .default_width(540.0_f32.clamp(min_w, max_w))
+            .default_width(remembered.clamp(min_w, max_w))
             .width_range(min_w..=max_w)
             .frame(egui::Frame::NONE.fill(bg).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 0 }))
             .show(ctx, |ui| {
                 super::super::panels::fixed_body(ui, |ui| self.ticket_content(ui, cx, true));
             });
+        crate::panelsize::put("ticket_side_w", shown.response.rect.width());
     }
 
     fn ticket_content(&mut self, ui: &mut Ui, cx: &Cx, panel: bool) {

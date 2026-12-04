@@ -77,6 +77,9 @@ spots! {
     ModelsCommands = "settings.models.commands",
     DataBackups = "settings.data.backups",
     DataCleanup = "settings.data.cleanup",
+    // Komplett-Sicherung und ihre Wiederherstellung (#468/#471, 3.5.2)
+    DataFullBackup = "settings.data.full_backup",
+    DataFullRestore = "settings.data.full_restore",
     AboutInfo = "settings.about.info",
     AboutUpdates = "settings.about.updates",
     AboutTutorial = "settings.about.tutorial",
@@ -120,6 +123,8 @@ spots! {
     EditorLangpack = "settings.editor.langpack",
     // Server des Projekts in vertrauenswürdigen Ordnern (#397, 3.5.0)
     EditorProjectServers = "settings.editor.project_servers",
+    // Schalter „Emmet mit Tab“ (#444, 3.5.1)
+    EditorEmmet = "settings.editor.emmet",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
 }

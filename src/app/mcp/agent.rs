@@ -63,7 +63,7 @@ impl App {
                     }
                     v
                 });
-                self.mcp_finish(&tx, &call.name, &json!({}), Some(chat), "chat", r);
+                self.mcp_finish(&tx, &call.name, &json!({}), Some(chat), "chat", None, r);
             }
             // Fragen an den Nutzer (#356): das Formular wartet im Chat; das Ergebnis schickt die Oberfläche beim Absenden
             // bzw. Abbrechen über diesen Kanal. Kein Zeitlimit.
@@ -72,16 +72,16 @@ impl App {
                     let form = crate::chat::ask::AskForm::new(call.id.clone(), questions, fixes, Some(tx.clone()));
                     match self.entries.get_mut(&chat).and_then(|e| e.chat.as_mut()) {
                         Some(c) => c.open_ask(form),
-                        None => self.mcp_finish(&tx, &call.name, &json!({}), Some(chat), "chat", Err(er("not_found", "The chat is gone."))),
+                        None => self.mcp_finish(&tx, &call.name, &json!({}), Some(chat), "chat", None, Err(er("not_found", "The chat is gone."))),
                     }
                     ctx.request_repaint();
                 }
-                Err(e) => self.mcp_finish(&tx, &call.name, &json!({}), Some(chat), "chat", Err(e)),
+                Err(e) => self.mcp_finish(&tx, &call.name, &json!({}), Some(chat), "chat", None, Err(e)),
             },
             "run_command" => self.agent_run(ctx, chat, &call.arguments, &tx),
             "command_status" | "command_output" | "stop_command" => {
                 let r = self.agent_bg_tool(ctx, chat, &call.name, &call.arguments, max_bytes);
-                self.mcp_finish(&tx, &call.name, &call.arguments, Some(chat), "chat", r);
+                self.mcp_finish(&tx, &call.name, &call.arguments, Some(chat), "chat", None, r);
             }
             _ => {
                 let mut env = self.agent_env(chat);
@@ -99,7 +99,7 @@ impl App {
                         Err((code, msg)) => format!("{code}: {}", mcp::short(msg, 80)),
                         Ok(_) => info,
                     };
-                    let entry = LogEntry { ts: usage::today_secs(), tool: name, session: None, caller: Some(chat), ok: r.is_ok(), info, how: log_how, model, project: None };
+                    let entry = LogEntry { ts: usage::today_secs(), tool: name, session: None, caller: Some(chat), ok: r.is_ok(), info, how: log_how, model, project: None, request_id: None };
                     mcp::append_log(&dir, &entry);
                     let _ = tx.try_send(r);
                     ctx2.request_repaint();
@@ -222,7 +222,7 @@ impl App {
         let chat = p.caller.unwrap_or(0);
         match self.chat_root_checked(ctx, chat) {
             None if Instant::now() < p.deadline => self.mcp.pending.push(p),
-            None => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, Err(er("timeout", "Checking the chat's project folder took too long; nothing was run. Try again."))),
+            None => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), Err(er("timeout", "Checking the chat's project folder took too long; nothing was run. Try again."))),
             Some(_) => self.agent_run(ctx, chat, &p.args, &p.reply),
         }
     }
@@ -262,21 +262,21 @@ impl App {
         })();
         let (req, mut fixes) = match parsed {
             Ok(x) => x,
-            Err(e) => return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", Err(e)),
+            Err(e) => return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", None, Err(e)),
         };
         // Ohne Projektordner kein Terminal (wie bisher). Geprüft im Hintergrund (Review 3.2.0); bis dahin wartet der Aufruf.
         match self.chat_root_checked(ctx, chat) {
             None => {
-                self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args: args.clone(), caller: Some(chat), how: "chat", session: 0, deadline: Instant::now() + ROOT_WAIT, kind: Pend::AgentRoot });
+                self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args: args.clone(), caller: Some(chat), how: "chat", session: 0, deadline: Instant::now() + ROOT_WAIT, req: None, kind: Pend::AgentRoot });
                 ctx.request_repaint_after(Duration::from_millis(50));
                 return;
             }
-            Some(Err(e)) => return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", Err(e)),
+            Some(Err(e)) => return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", None, Err(e)),
             Some(Ok(_)) => {}
         }
         if req.background {
             let r = self.agent_bg_start(ctx, chat, &req, &fixes);
-            return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", r);
+            return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", None, r);
         }
         let r = (|| -> Result<Value, (String, String)> {
             let pick = self.agent_shell(chat, req.shell.as_deref())?;
@@ -303,11 +303,11 @@ impl App {
         })();
         let args = match r {
             Ok(a) => a,
-            Err(e) => return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", Err(e)),
+            Err(e) => return self.mcp_finish(tx, "run_command", args, Some(chat), "chat", None, Err(e)),
         };
         let id = args["session"].as_u64().unwrap_or(0);
         // Frisch gestartet: auf die Shell-Integration warten (`poll_mcp` → `agent_ready`).
-        self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args, caller: Some(chat), how: "chat", session: id, deadline: Instant::now() + READY_WAIT, kind: Pend::AgentRun });
+        self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args, caller: Some(chat), how: "chat", session: id, deadline: Instant::now() + READY_WAIT, req: None, kind: Pend::AgentRun });
         ctx.request_repaint();
     }
 
@@ -317,12 +317,12 @@ impl App {
     pub(super) fn agent_ready(&mut self, p: PendingMcp) {
         let ready = self.entries.get(&p.session).and_then(|e| e.live.as_ref()).map(|s| s.has_exited() || s.shell_state.lock().unwrap_or_else(|x| x.into_inner()).integration_seen);
         match ready {
-            None => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, Err(er("session_closed", "The chat's terminal was closed before the command ran."))),
+            None => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), Err(er("session_closed", "The chat's terminal was closed before the command ran."))),
             Some(false) if Instant::now() < p.deadline => self.mcp.pending.push(p),
             _ => {
                 let max = self.settings.agent_tools.command_timeout_max_secs;
                 if let Out::Now(r) = self.mcp_run_for(&p.args, p.caller, &p.reply, &p.tool, p.how, max) {
-                    self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, r);
+                    self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r);
                 }
             }
         }

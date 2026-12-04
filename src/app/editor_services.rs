@@ -380,6 +380,19 @@ impl App {
         srow(ui, cx, "smart_auto_complete", |ui| {
             style::toggle(ui, &mut s.auto_complete);
         });
+        // Vorkommen, Tags, Formatieren beim Tippen, Farben (#434, #436, #437)
+        srow(ui, cx, "smart_highlight", |ui| {
+            style::toggle(ui, &mut s.document_highlight);
+        });
+        srow(ui, cx, "smart_linked_editing", |ui| {
+            style::toggle(ui, &mut s.linked_editing);
+        });
+        srow(ui, cx, "smart_on_type_formatting", |ui| {
+            style::toggle(ui, &mut s.on_type_formatting);
+        });
+        srow(ui, cx, "smart_color_preview", |ui| {
+            style::toggle(ui, &mut s.color_preview);
+        });
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });
@@ -387,9 +400,18 @@ impl App {
         srow(ui, cx, "smart_hover", |ui| {
             style::toggle(ui, &mut s.hover);
             ui.add_enabled(s.hover, egui::DragValue::new(&mut s.hover_delay_ms).range(lsp::HOVER_DELAY_RANGE.0..=lsp::HOVER_DELAY_RANGE.1).suffix(" ms"));
+            // #427: Größe des Popups – gezogen wird am Popup selbst, hier nur zurücksetzen.
+            let custom = (s.hover_width, s.hover_height) != (lsp::HOVER_WIDTH_DEFAULT, lsp::HOVER_HEIGHT_DEFAULT);
+            if ui.add_enabled(custom, egui::Button::new(cx.lang.t("Standardgröße", "Default size")).small()).on_hover_text(cx.lang.t("Größe des Hover-Popups zurücksetzen (gezogen wird am Rand des Popups)", "Reset the size of the hover popup (drag its edge to resize)")).clicked() {
+                s.hover_width = lsp::HOVER_WIDTH_DEFAULT;
+                s.hover_height = lsp::HOVER_HEIGHT_DEFAULT;
+            }
         });
         srow(ui, cx, "smart_signature", |ui| {
             style::toggle(ui, &mut s.signature_auto);
+        });
+        srow(ui, cx, "smart_go_to_usages", |ui| {
+            style::toggle(ui, &mut s.go_to_usages);
         });
         // Quick-Fixes und Formatieren über den Server (#397)
         srow(ui, cx, "smart_outline_follow", |ui| {
@@ -399,6 +421,11 @@ impl App {
             style::toggle(ui, &mut s.quick_fix_bulb);
             ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));
         });
+        let emmet_top = ui.cursor().min.y;
+        srow(ui, cx, "smart_emmet", |ui| {
+            style::toggle(ui, &mut s.emmet);
+        });
+        super::tutorial::spot_since(ui, Spot::EditorEmmet, emmet_top);
         srow(ui, cx, "smart_format_wait", |ui| {
             ui.add(egui::DragValue::new(&mut s.format_save_wait_ms).range(lsp::FORMAT_SAVE_WAIT_RANGE.0..=lsp::FORMAT_SAVE_WAIT_RANGE.1).suffix(" ms"));
         });
@@ -833,9 +860,12 @@ impl App {
             multi: super::editor_ui::MultiPrefs { on: e.multi_cursor, alt_click: e.multi_cursor_alt_click, middle: e.multi_cursor_middle },
             smart_auto: e.smart.auto_complete,
             smart_hover: e.smart.hover.then(|| std::time::Duration::from_millis(e.smart.hover_delay_ms as u64)),
+            smart_hover_size: (e.smart.hover_width, e.smart.hover_height),
             smart_signature: e.smart.signature_auto,
+            smart_usages: e.smart.go_to_usages,
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
+            smart_emmet: e.smart.emmet,
         }
     }
 
@@ -1010,7 +1040,10 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
-        Ok(self.app.editor_new(text, show, true))
+        let id = self.app.editor_new(text, show, true);
+        // #451: die Antwort (`bytes`, `lines`, `encoding`, `eol`) beschreibt den Stand nach dem Einfügen des Textes.
+        self.app.editor_ensure_loaded(id);
+        Ok(id)
     }
 
     fn apply_agent_edits(&mut self, doc: u64, edits: &[TextEdit]) -> Result<(), String> {

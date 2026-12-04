@@ -76,6 +76,18 @@ impl Phase {
         matches!(self, Phase::Queued | Phase::Starting | Phase::Loading | Phase::Ready | Phase::Stopping)
     }
 
+    /// Steht der Eintrag in der Prozessliste (Seitenleiste, MCP `list_processes`)? Ein normal beendeter Server
+    /// (gestoppt, Leerlauf, Modellwechsel) verschwindet von selbst (#431); abgestürzte, nicht gestartete und
+    /// Speicher-Warnungen bleiben, bis sie entfernt oder neu gestartet werden.
+    pub fn listed(&self) -> bool {
+        !matches!(self, Phase::Stopped(_))
+    }
+
+    /// Lässt sich der Eintrag aus der Liste entfernen (Kontextmenü „Entfernen“)? Nur wenn kein Prozess läuft.
+    pub fn removable(&self) -> bool {
+        matches!(self, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_) | Phase::Stopped(_))
+    }
+
     /// Wert von `state` in `list_models` (öffentliche API): `loaded`, `loading`, `off`, `error`.
     pub fn model_state(&self) -> &'static str {
         match self {
@@ -770,6 +782,20 @@ impl Manager {
         }
     }
 
+    /// Einen Eintrag der Prozessliste entfernen (#431): nur wenn kein Prozess läuft (abgestürzt, nicht gestartet,
+    /// Speicher-Warnung). `false`, wenn es ihn nicht gibt oder er noch läuft. Erneutes Laden legt ihn mit neuer Nummer an.
+    pub fn remove(&self, no: u64) -> bool {
+        let mut g = self.lock();
+        let Some(i) = g.entries.iter().position(|e| e.no == no && e.phase.listed()) else { return false };
+        if !g.entries[i].phase.removable() {
+            return false;
+        }
+        g.entries.remove(i);
+        drop(g);
+        self.cv.notify_all();
+        true
+    }
+
     /// Server von Modellen, die es nicht mehr gibt (Modell bzw. Server entfernt), beenden und vergessen.
     pub fn retain(&'static self, keep: impl Fn(&Key) -> bool) {
         let mut g = self.lock();
@@ -880,7 +906,7 @@ impl Manager {
 
     /// Momentaufnahme aller Server (Reiter „Prozesse“, MCP).
     pub fn snapshot(&self) -> Vec<Status> {
-        self.lock().entries.iter().map(Status::of).collect()
+        self.lock().entries.iter().filter(|e| e.phase.listed()).map(Status::of).collect()
     }
 
     pub fn status(&self, key: &Key) -> Option<Status> {
@@ -888,7 +914,7 @@ impl Manager {
     }
 
     pub fn status_no(&self, no: u64) -> Option<Status> {
-        self.lock().entries.iter().find(|e| e.no == no).map(Status::of)
+        self.lock().entries.iter().find(|e| e.no == no && e.phase.listed()).map(Status::of)
     }
 
     /// Letzte `n` Zeilen der Ausgabe.
@@ -1598,5 +1624,101 @@ pub(crate) mod tests {
         assert_eq!(exit_code_text(Some(-1)), "-1", "kein NTSTATUS");
         assert_eq!(exit_code_text(Some(i64::from(u32::MAX) + 1)), "4294967296");
         assert_eq!(exit_code_text(None), "?");
+    }
+
+    fn listed_manager(tag: &str) -> (&'static Manager, LaunchSpec) {
+        let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
+        let spec = LaunchSpec { key: Key::new(tag, "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
+        (m, spec)
+    }
+
+    fn mem_note() -> MemoryNote {
+        MemoryNote { need: Default::default(), free: Default::default(), smaller_ctx: None }
+    }
+
+    fn put(m: &Manager, spec: &LaunchSpec, no: u64, phase: Phase) {
+        let mut e = Entry::new(no, spec.clone());
+        e.phase = phase;
+        m.lock().entries.push(e);
+    }
+
+    /// #431: Ein normal beendeter Server (gestoppt, Leerlauf, Modellwechsel, Einstellungen, Beenden) steht nicht mehr in
+    /// der Prozessliste; ein abgestürzter oder nicht gestarteter bleibt.
+    #[test]
+    fn normally_ended_servers_leave_the_list_but_crashed_ones_stay() {
+        for why in [StopReason::User, StopReason::Agent, StopReason::Idle, StopReason::Swapped, StopReason::Settings, StopReason::Quit] {
+            let (m, spec) = listed_manager("srv-gone");
+            put(&m, &spec, 1, Phase::Stopping);
+            m.lock().entries[0].stop_reason = Some(why);
+            m.lock().entries[0].stopped();
+            assert_eq!(m.phase(&spec.key), Some(Phase::Stopped(why)));
+            assert!(m.snapshot().is_empty(), "{why:?}");
+            assert!(m.status_no(1).is_none());
+            assert!(!m.remove(1), "nichts mehr zu entfernen");
+        }
+        for ph in [Phase::Crashed, Phase::Failed, Phase::MemoryWarning(mem_note())] {
+            let (m, spec) = listed_manager("srv-stay");
+            put(&m, &spec, 4, ph.clone());
+            assert_eq!(m.snapshot().iter().map(|s| s.no).collect::<Vec<_>>(), vec![4]);
+            assert_eq!(m.status_no(4).map(|s| s.phase), Some(ph));
+        }
+        // Ein Server, der gestoppt wird, bleibt bis zum Ende des Prozesses sichtbar („wird beendet“).
+        let (m, spec) = listed_manager("srv-stopping");
+        put(&m, &spec, 2, Phase::Stopping);
+        assert_eq!(m.snapshot().len(), 1);
+    }
+
+    /// #431: Entfernen geht nur ohne laufenden Prozess.
+    #[test]
+    fn only_servers_without_a_process_can_be_removed() {
+        let (m, spec) = listed_manager("srv-remove");
+        for (i, ph) in [Phase::Queued, Phase::Starting, Phase::Loading, Phase::Ready, Phase::Stopping].into_iter().enumerate() {
+            let no = i as u64 + 1;
+            put(&m, &spec, no, ph.clone());
+            assert!(!ph.removable() && !m.remove(no), "{ph:?}");
+            assert_eq!(m.snapshot().len(), 1, "{ph:?} bleibt");
+            m.lock().entries.clear();
+        }
+        assert!(!m.remove(99), "unbekannt");
+        for (no, ph) in [(10, Phase::Crashed), (11, Phase::Failed), (12, Phase::MemoryWarning(mem_note()))] {
+            put(&m, &spec, no, ph);
+            m.lock().entries[0].message = Some("x".into());
+            assert!(m.remove(no));
+            assert!(m.snapshot().is_empty() && m.phase(&spec.key).is_none() && m.status_no(no).is_none());
+            assert!(!m.remove(no), "zweites Mal nicht");
+        }
+    }
+
+    /// #431: Erneutes Laden eines beendeten oder entfernten Servers legt ihn sauber neu an – genau ein Eintrag, ohne
+    /// Reste (Meldung, Exit-Code) des vorigen Laufs.
+    #[test]
+    fn loading_again_after_the_end_or_removal_starts_clean() {
+        let (m, spec) = listed_manager("srv-again");
+        m.hold_starts(true);
+        // beendet (unsichtbar): derselbe Eintrag wird wieder sichtbar
+        put(&m, &spec, 1, Phase::Stopped(StopReason::Idle));
+        assert!(m.snapshot().is_empty());
+        assert_eq!(m.request(spec.clone(), Why::Chat, false), Phase::Queued);
+        assert_eq!(m.snapshot().iter().map(|s| s.no).collect::<Vec<_>>(), vec![1]);
+        // abgestürzt: Neustart räumt Meldung und Exit-Code
+        {
+            let mut g = m.lock();
+            g.entries[0].phase = Phase::Crashed;
+            g.entries[0].message = Some("boom".into());
+            g.entries[0].exit_code = Some(3);
+        }
+        assert_eq!(m.request(spec.clone(), Why::Chat, false), Phase::Queued);
+        let st = m.status_no(1).unwrap();
+        assert_eq!((st.exit_code, st.message), (None, None));
+        // entfernt: neuer Eintrag mit neuer Nummer, kein zweiter
+        m.lock().entries[0].phase = Phase::Crashed;
+        m.lock().next_no = 50;
+        assert!(m.remove(1));
+        assert_eq!(m.request(spec.clone(), Why::Chat, false), Phase::Queued);
+        let list = m.snapshot();
+        assert_eq!(list.len(), 1);
+        assert_ne!(list[0].no, 1);
+        m.hold_starts(false);
     }
 }

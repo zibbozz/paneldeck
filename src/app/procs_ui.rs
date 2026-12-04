@@ -588,8 +588,12 @@ impl App {
             let open = state.is_open();
             // Gezählt werden auch die llama.cpp-Server (#404), die darunter in der Liste stehen.
             let servers = crate::llm::llamacpp::manager::manager().snapshot();
-            let running = self.procs.defs.iter().filter(|d| self.procs.status(d.id).active()).count() + servers.iter().filter(|s| s.phase.active()).count();
-            let total = self.procs.defs.len() + servers.len();
+            // Das Badge zählt genau, was die Liste zeigt (#449): Einträge anderer Projekte zählen nicht mit.
+            let pid = self.active_project;
+            let known: Vec<u64> = self.projects.iter().map(|p| p.id).collect();
+            let shown: Vec<u64> = self.procs.defs.iter().filter(|d| procs::listed_in(d, pid, &known) || self.procs.status(d.id).active()).map(|d| d.id).collect();
+            let running = shown.iter().filter(|id| self.procs.status(**id).active()).count() + servers.iter().filter(|s| s.phase.active()).count();
+            let total = shown.len() + servers.len();
             ui.horizontal(|ui| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new((ui.available_width() - 34.0).max(40.0), 22.0), Sense::click());
                 let p = ui.painter();
@@ -620,8 +624,6 @@ impl App {
             if !open {
                 return;
             }
-            let pid = self.active_project;
-            let shown: Vec<u64> = self.procs.defs.iter().filter(|d| d.project == 0 || d.project == pid || self.procs.status(d.id).active()).map(|d| d.id).collect();
             // llama.cpp-Server, die Paneldeck selbst gestartet hat (#404), stehen mit in der Liste.
             let llama = !servers.is_empty();
             if shown.is_empty() && llama {

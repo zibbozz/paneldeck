@@ -10,7 +10,7 @@
 //! Nachrichten nur mit dem Schalter), nie auf der Platte und nie im MCP-Protokoll.
 
 use super::edit::{self, EditPlan, EditScope, Refusal, TextEdit};
-use super::features::{self, CodeAction, FeatureKind, FormatOptions, Hover, Location, PrepareRename, SignatureHelp, Symbol};
+use super::features::{self, CodeAction, ColorInfo, ColorPresentation, FeatureKind, FormatOptions, Highlight, Hover, LinkedRanges, Location, PrepareRename, Rgba, SignatureHelp, Symbol, WorkspaceSymbol};
 use super::proto::{self, Caps, Completion, Diagnostic, Incoming, Pos, ReadError, Span};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -114,6 +114,8 @@ enum Event {
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Completions { ticket: u64, items: Vec<Completion>, incomplete: bool },
+    /// Antwort auf `completionItem/resolve` (#432): der aufgelöste Eintrag ([`Completion::merge_resolved`]).
+    CompletionResolved { ticket: u64, item: Value },
     /// Zeitgrenze oder Fehler des Servers (`ticket` der Anfrage).
     Failed { ticket: u64, message: String },
     /// Antwort auf eine Anfrage aus #397: Art, Dokument und dessen Version beim Fragen (die Oberfläche verwirft, was
@@ -138,12 +140,30 @@ pub enum Feature {
     /// wenn sich das Dokument seit dem Fragen geändert hat.
     Formatting(Result<Vec<TextEdit>, Refusal>),
     Symbols { items: Vec<Symbol>, cut: bool },
+    /// `workspace/symbol` (#433).
+    WorkspaceSymbols { items: Vec<WorkspaceSymbol>, cut: bool },
+    /// `textDocument/selectionRange` (#435): die Bereiche von innen nach außen (Server-Kodierung).
+    SelectionRanges(Vec<Span>),
+    /// Vorkommen des Symbols am Cursor (#434).
+    Highlights(Vec<Highlight>),
+    /// Gekoppelte Bereiche (#436; `None` = hier gibt es nichts zu koppeln).
+    LinkedEditing(Option<LinkedRanges>),
+    /// Änderungen nach einem Auslösezeichen (#436): geprüft wie beim Formatieren, abgelehnt, wenn sich das Dokument
+    /// seit dem Fragen geändert hat.
+    OnTypeFormatting(Result<Vec<TextEdit>, Refusal>),
+    /// Farbwerte des Dokuments (#437).
+    Colors(Vec<ColorInfo>),
+    /// Schreibweisen einer Farbe (#437).
+    ColorPresentations(Vec<ColorPresentation>),
 }
 
 enum Pending {
     Initialize,
     Shutdown,
-    Completion { ticket: u64, max: usize },
+    /// `typed` = beim Fragen schon getippter Wortanfang (#430: bestimmt, was beim Kürzen auf `max` bleibt).
+    Completion { ticket: u64, max: usize, typed: String },
+    /// `completionItem/resolve` (#432).
+    CompletionResolve { ticket: u64 },
     /// Diagnosen abholen (Pull): Adresse und Version beim Fragen.
     Diagnostic { uri: String, version: i64 },
     /// Anfrage aus #397: Dokument und Version beim Fragen; `asked` = alle offenen Dokumente beim Fragen (nur für
@@ -210,9 +230,51 @@ pub struct Client {
     started: Instant,
     /// Stand des Fortschritts (`$/progress`): Titel/Meldung, solange etwas läuft.
     pub progress: Option<String>,
+    /// Laufende Fortschritte je Token (#432: rust-analyzer meldet mehrere zugleich; das Ende des einen darf den
+    /// anderen nicht ausblenden). Angezeigt wird der zuletzt gemeldete.
+    progress_tokens: Vec<Progress>,
     /// Projektwurzel des Servers (#397): Grenze für Bearbeitungen, Umrechnung der Adressen in Pfade. Setzt
     /// [`super::Servers::ensure`]; ohne Bereich werden alle Bearbeitungen abgelehnt.
     pub scope: Option<EditScope>,
+}
+
+/// Einen `$/progress`-Schritt einsortieren (#432): `begin` legt den Token an (Titel), `report` ändert die Meldung
+/// (Titel bleibt), `end` entfernt nur diesen Token. Liefert die Anzeige: der zuletzt gemeldete laufende Fortschritt.
+fn progress_step(tokens: &mut Vec<Progress>, token: &str, v: Option<&Value>) -> Option<String> {
+    let text = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(80).collect::<String>());
+    match v.and_then(|v| v.get("kind")).and_then(Value::as_str) {
+        Some("begin") => {
+            tokens.retain(|p| p.token != token);
+            if tokens.len() >= 64 {
+                tokens.remove(0);
+            }
+            tokens.push(Progress { token: token.to_string(), title: text("title").unwrap_or_else(|| "…".into()), message: text("message") });
+        }
+        Some("report") => {
+            if let Some(i) = tokens.iter().position(|p| p.token == token) {
+                let mut p = tokens.remove(i);
+                if let Some(m) = text("message") {
+                    p.message = Some(m);
+                }
+                tokens.push(p);
+            }
+        }
+        Some("end") => tokens.retain(|p| p.token != token),
+        _ => {}
+    }
+    tokens.last().map(|p| match &p.message {
+        Some(m) if p.title != "…" => format!("{} – {m}", p.title).chars().take(80).collect(),
+        Some(m) => m.clone(),
+        None => p.title.clone(),
+    })
+}
+
+/// Ein laufender Fortschritt (`$/progress`, #432).
+#[derive(Clone, Debug, PartialEq)]
+struct Progress {
+    token: String,
+    title: String,
+    message: Option<String>,
 }
 
 impl Client {
@@ -284,6 +346,7 @@ impl Client {
             last_used: Instant::now(),
             started: Instant::now(),
             progress: None,
+            progress_tokens: Vec::new(),
             scope: None,
         };
         let root_s = root.to_string_lossy().to_string();
@@ -473,8 +536,9 @@ impl Client {
         }
     }
 
-    /// Vervollständigen an `pos` anfragen; die Antwort kommt als [`Reply::Completions`] mit diesem `ticket`.
-    pub fn complete(&mut self, uri: &str, pos: Pos, trigger: Option<char>, ticket: u64, max: usize) -> bool {
+    /// Vervollständigen an `pos` anfragen; die Antwort kommt als [`Reply::Completions`] mit diesem `ticket`, höchstens
+    /// `max` Einträge – bei mehr die zum schon getippten Wortanfang `typed` passenden ([`proto::parse_completions`]).
+    pub fn complete(&mut self, uri: &str, pos: Pos, trigger: Option<char>, ticket: u64, max: usize, typed: &str) -> bool {
         if self.state != State::Ready || !self.caps.completion || !self.docs.contains_key(uri) {
             return false;
         }
@@ -482,7 +546,21 @@ impl Client {
             Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string()}),
             None => json!({"triggerKind": 1}),
         };
-        self.request(Pending::Completion { ticket, max }, "textDocument/completion", json!({"textDocument": {"uri": uri}, "position": pos.json(), "context": context}));
+        self.request(Pending::Completion { ticket, max, typed: typed.to_string() }, "textDocument/completion", json!({"textDocument": {"uri": uri}, "position": pos.json(), "context": context}));
+        self.last_used = Instant::now();
+        true
+    }
+
+    /// Einen Vorschlag auflösen lassen (`completionItem/resolve`, #432): `raw` = der Eintrag, wie der Server ihn
+    /// geschickt hat. Die Antwort kommt als [`Reply::CompletionResolved`] mit diesem `ticket`. Eine noch offene
+    /// Auflösung wird abgebrochen (immer nur der markierte Eintrag).
+    pub fn resolve_completion(&mut self, raw: &Value, ticket: u64) -> bool {
+        if self.state != State::Ready || !self.caps.completion_resolve {
+            return false;
+        }
+        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::CompletionResolve { .. })).map(|(id, _)| *id).collect();
+        self.cancel_ids(ids);
+        self.request(Pending::CompletionResolve { ticket }, "completionItem/resolve", raw.clone());
         self.last_used = Instant::now();
         true
     }
@@ -516,6 +594,11 @@ impl Client {
     /// Art wird abgebrochen (`$/cancelRequest`). Die Antwort kommt als [`Reply::Feature`] bzw. [`Reply::Failed`].
     fn feature(&mut self, kind: FeatureKind, uri: &str, params: Value, ticket: u64) -> bool {
         let Some(&version) = self.docs.get(uri) else { return false };
+        self.feature_at(kind, uri, version, params, ticket)
+    }
+
+    /// Wie [`Client::feature`], aber ohne Dokument (`workspace/symbol`: `uri` leer, Stand 0).
+    fn feature_at(&mut self, kind: FeatureKind, uri: &str, version: i64, params: Value, ticket: u64) -> bool {
         if !self.supports(kind) {
             return false;
         }
@@ -607,6 +690,44 @@ impl Client {
         self.feature(FeatureKind::DocumentSymbol, uri, json!({"textDocument": {"uri": uri}}), ticket)
     }
 
+    /// Symbole im ganzen Projekt suchen (#433); eine offene Suche wird abgebrochen. Leere Suche: `false`.
+    pub fn workspace_symbols(&mut self, query: &str, ticket: u64) -> bool {
+        if query.trim().is_empty() || query.len() > 1000 {
+            return false;
+        }
+        self.feature_at(FeatureKind::WorkspaceSymbol, "", 0, json!({"query": query}), ticket)
+    }
+
+    /// Auswahlbereiche an `pos` (#435), von innen nach außen.
+    pub fn selection_ranges(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::SelectionRange, uri, json!({"textDocument": {"uri": uri}, "positions": [pos.json()]}), ticket)
+    }
+
+    /// Vorkommen des Symbols an `pos` (#434).
+    pub fn highlights(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::DocumentHighlight, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Gekoppelte Bereiche an `pos` (#436).
+    pub fn linked_editing(&mut self, uri: &str, pos: Pos, ticket: u64) -> bool {
+        self.feature(FeatureKind::LinkedEditingRange, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Formatieren nach dem getippten Zeichen `ch` (#436); `pos` = Cursor hinter dem Zeichen.
+    pub fn on_type_formatting(&mut self, uri: &str, pos: Pos, ch: char, options: &FormatOptions, ticket: u64) -> bool {
+        self.feature(FeatureKind::OnTypeFormatting, uri, json!({"textDocument": {"uri": uri}, "position": pos.json(), "ch": ch.to_string(), "options": options.json()}), ticket)
+    }
+
+    /// Farbwerte des Dokuments (#437).
+    pub fn document_colors(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::DocumentColor, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Schreibweisen der Farbe `color` an `range` (#437).
+    pub fn color_presentations(&mut self, uri: &str, color: Rgba, range: Span, ticket: u64) -> bool {
+        self.feature(FeatureKind::ColorPresentation, uri, json!({"textDocument": {"uri": uri}, "color": color.json(), "range": span_json(range)}), ticket)
+    }
+
     /// Offene Anfrage dieser Art abbrechen (die Antwort wird nie geliefert).
     pub fn cancel(&mut self, kind: FeatureKind) {
         let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { kind: k, .. } if *k == kind)).map(|(id, _)| *id).collect();
@@ -615,7 +736,7 @@ impl Client {
 
     /// Anfrage mit diesem `ticket` abbrechen (Vervollständigen oder #397).
     pub fn cancel_ticket(&mut self, ticket: u64) {
-        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { ticket: t, .. } | Pending::Completion { ticket: t, .. } if *t == ticket)).map(|(id, _)| *id).collect();
+        let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { ticket: t, .. } | Pending::Completion { ticket: t, .. } | Pending::CompletionResolve { ticket: t } if *t == ticket)).map(|(id, _)| *id).collect();
         self.cancel_ids(ids);
     }
 
@@ -652,19 +773,21 @@ impl Client {
             FeatureKind::Rename => Feature::Rename(plan(v)),
             FeatureKind::CodeAction => Feature::CodeActions(features::parse_code_actions(v, &mut plan, self.caps.code_action_resolve)),
             FeatureKind::CodeActionResolve => Feature::CodeActionResolved(features::parse_code_action(v, &mut plan, false)),
-            FeatureKind::Formatting | FeatureKind::RangeFormatting => Feature::Formatting((|| {
-                let current = docs.get(uri).copied();
-                if current != Some(version) {
-                    return Err(Refusal::VersionMismatch { expected: Some(version), current });
-                }
-                let list = edit::parse_text_edits(v)?;
-                let order = edit::check_edits(&list)?;
-                Ok(order.into_iter().map(|i| list[i].clone()).collect())
-            })()),
+            FeatureKind::Formatting | FeatureKind::RangeFormatting => Feature::Formatting(checked_edits(docs, uri, version, v)),
+            FeatureKind::OnTypeFormatting => Feature::OnTypeFormatting(checked_edits(docs, uri, version, v)),
+            FeatureKind::DocumentHighlight => Feature::Highlights(features::parse_highlights(v)),
+            FeatureKind::LinkedEditingRange => Feature::LinkedEditing(features::parse_linked_ranges(v)),
+            FeatureKind::DocumentColor => Feature::Colors(features::parse_colors(v)),
+            FeatureKind::ColorPresentation => Feature::ColorPresentations(features::parse_color_presentations(v)),
             FeatureKind::DocumentSymbol => {
                 let (items, cut) = features::parse_symbols(v);
                 Feature::Symbols { items, cut }
             }
+            FeatureKind::WorkspaceSymbol => {
+                let (items, cut) = features::parse_workspace_symbols(v, scope);
+                Feature::WorkspaceSymbols { items, cut }
+            }
+            FeatureKind::SelectionRange => Feature::SelectionRanges(features::parse_selection_chain(v)),
         }
     }
 
@@ -723,14 +846,14 @@ impl Client {
             .pending
             .iter()
             .filter(|(_, (p, at))| match p {
-                Pending::Completion { .. } => now.duration_since(*at) > short,
+                Pending::Completion { .. } | Pending::CompletionResolve { .. } => now.duration_since(*at) > short,
                 Pending::Feature { kind, .. } => now.duration_since(*at) > if kind.interactive() { short } else { long },
                 _ => false,
             })
             .map(|(id, _)| *id)
             .collect();
         for id in late {
-            if let Some((Pending::Completion { ticket, .. } | Pending::Feature { ticket, .. }, _)) = self.pending.remove(&id) {
+            if let Some((Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket } | Pending::Feature { ticket, .. }, _)) = self.pending.remove(&id) {
                 self.send(proto::notification("$/cancelRequest", json!({"id": id})));
                 self.replies.push(Reply::Failed { ticket, message: "timeout".into() });
                 any = true;
@@ -756,7 +879,7 @@ impl Client {
         if !matches!(self.state, State::Exited(_)) {
             self.state = State::Exited(why);
             for (_, (p, _)) in self.pending.drain() {
-                if let Pending::Completion { ticket, .. } | Pending::Feature { ticket, .. } = p {
+                if let Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket } | Pending::Feature { ticket, .. } = p {
                     self.replies.push(Reply::Failed { ticket, message: "server ended".into() });
                 }
             }
@@ -787,11 +910,12 @@ impl Client {
                         self.log.push(format!("initialize failed ({c}): {msg}"));
                         self.exited(format!("initialize failed: {msg}"));
                     }
-                    (Pending::Completion { ticket, max }, Ok(v)) => {
-                        let (items, incomplete) = proto::parse_completions(&v, max);
+                    (Pending::Completion { ticket, max, typed }, Ok(v)) => {
+                        let (items, incomplete) = proto::parse_completions(&v, max, &typed);
                         self.replies.push(Reply::Completions { ticket, items, incomplete });
                     }
-                    (Pending::Completion { ticket, .. }, Err((_, msg))) => self.replies.push(Reply::Failed { ticket, message: msg }),
+                    (Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket }, Err((_, msg))) => self.replies.push(Reply::Failed { ticket, message: msg }),
+                    (Pending::CompletionResolve { ticket }, Ok(item)) => self.replies.push(Reply::CompletionResolved { ticket, item }),
                     (Pending::Diagnostic { uri, version }, Ok(v)) => {
                         // Nur zum Stand, nach dem gefragt wurde; „unverändert“ lässt die alten stehen.
                         if self.docs.get(&uri) == Some(&version)
@@ -836,15 +960,9 @@ impl Client {
                         self.log.push(format!("{method}: {msg}"));
                     }
                     "$/progress" => {
+                        let token = params.get("token").map(|t| t.to_string()).unwrap_or_default();
                         let v = params.get("value");
-                        match v.and_then(|v| v.get("kind")).and_then(Value::as_str) {
-                            Some("begin") | Some("report") => {
-                                let t = v.and_then(|v| v.get("title").or_else(|| v.get("message"))).and_then(Value::as_str).unwrap_or("…");
-                                self.progress = Some(t.chars().take(80).collect());
-                            }
-                            Some("end") => self.progress = None,
-                            _ => {}
-                        }
+                        self.progress = progress_step(&mut self.progress_tokens, &token, v);
                     }
                     _ => {}
                 }
@@ -917,6 +1035,18 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Änderungen des Servers für das gefragte Dokument: nur zum Stand `version`, ohne Überlappung, in der Reihenfolge zum
+/// Anwenden (Formatieren, Formatieren beim Tippen).
+fn checked_edits(docs: &HashMap<String, i64>, uri: &str, version: i64, v: &Value) -> Result<Vec<TextEdit>, Refusal> {
+    let current = docs.get(uri).copied();
+    if current != Some(version) {
+        return Err(Refusal::VersionMismatch { expected: Some(version), current });
+    }
+    let list = edit::parse_text_edits(v)?;
+    let order = edit::check_edits(&list)?;
+    Ok(order.into_iter().map(|i| list[i].clone()).collect())
 }
 
 fn span_json(s: Span) -> Value {
@@ -1007,7 +1137,7 @@ pub(crate) mod tests {
                 let id = m.get("id").cloned();
                 match method.as_str() {
                     "initialize" => {
-                        let caps = if pull { json!({"textDocumentSync": 1, "diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}}) } else { json!({"textDocumentSync": 1, "completionProvider": {"triggerCharacters": ["."]}}) };
+                        let caps = if pull { json!({"textDocumentSync": 1, "diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}}) } else { json!({"textDocumentSync": 1, "completionProvider": {"triggerCharacters": ["."], "resolveProvider": true}}) };
                         let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), json!({"capabilities": caps})));
                         // Der Server versucht, eine Datei zu ändern: muss abgelehnt werden.
                         let _ = proto::write_message(&mut s_out, &json!({"jsonrpc": "2.0", "id": "s1", "method": "workspace/applyEdit", "params": {"edit": {}}}));
@@ -1026,7 +1156,15 @@ pub(crate) mod tests {
                         let _ = proto::write_message(&mut s_out, &proto::notification("textDocument/publishDiagnostics", json!({"uri": uri, "version": diag_version, "diagnostics": [d]})));
                     }
                     "textDocument/completion" => {
-                        let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), json!([{"label": "len", "kind": 2}, {"label": "last", "kind": 3}])));
+                        let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), json!([{"label": "len", "kind": 2, "data": {"n": 1}}, {"label": "last", "kind": 3}])));
+                    }
+                    // #432: Auflösen bringt Dokumentation und einen Auto-Import (der Eintrag kommt samt `data` zurück).
+                    "completionItem/resolve" => {
+                        let mut item = m["params"].clone();
+                        item["documentation"] = json!({"kind": "markdown", "value": "**len** of it"});
+                        item["additionalTextEdits"] = json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "use x;
+"}]);
+                        let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), item));
                     }
                     "shutdown" => {
                         let _ = proto::write_message(&mut s_out, &proto::response(&id.unwrap(), Value::Null));
@@ -1059,12 +1197,35 @@ pub(crate) mod tests {
         assert!(c.caps.completion && c.caps.triggers == vec![".".to_string()]);
         wait(&mut c, |c| c.diagnostics.contains_key("file:///c:/proj/a.rs"));
         assert_eq!(c.diagnostics["file:///c:/proj/a.rs"].items[0].message, "bad");
-        assert!(c.complete("file:///c:/proj/a.rs", Pos { line: 0, character: 3 }, Some('.'), 7, 100));
+        assert!(c.complete("file:///c:/proj/a.rs", Pos { line: 0, character: 3 }, Some('.'), 7, 100, ""));
         wait(&mut c, |c| !c.replies.is_empty());
         match &c.take_replies()[0] {
-            Reply::Completions { ticket, items, .. } => assert_eq!((*ticket, items.len()), (7, 2)),
+            Reply::Completions { ticket, items, incomplete } => assert_eq!((*ticket, items.len(), *incomplete), (7, 2, false)),
             r => panic!("{r:?}"),
         }
+        // #430: gekürzt bleibt, was zum getippten Wort passt, und die Liste gilt als unvollständig.
+        assert!(c.complete("file:///c:/proj/a.rs", Pos { line: 0, character: 2 }, None, 8, 1, "la"));
+        wait(&mut c, |c| !c.replies.is_empty());
+        match &c.take_replies()[0] {
+            Reply::Completions { ticket, items, incomplete } => assert_eq!((*ticket, items[0].label.as_str(), items.len(), *incomplete), (8, "last", 1, true)),
+            r => panic!("{r:?}"),
+        }
+        // #432: completionItem/resolve mit dem ursprünglichen Eintrag (samt `data`), Ergebnis wird übernommen.
+        assert!(c.caps.completion_resolve);
+        let raw = json!({"label": "len", "kind": 2, "data": {"n": 1}});
+        let mut item = proto::Completion::parse(&raw).unwrap();
+        assert!(item.needs_resolve() && item.documentation.is_none());
+        assert!(c.resolve_completion(item.raw.as_deref().unwrap(), 9));
+        wait(&mut c, |c| !c.replies.is_empty());
+        match c.take_replies().remove(0) {
+            Reply::CompletionResolved { ticket: 9, item: v } => item.merge_resolved(&v),
+            r => panic!("{r:?}"),
+        }
+        assert!(item.resolved && !item.needs_resolve() && item.doc_markdown);
+        assert_eq!(item.documentation.as_deref(), Some("**len** of it"));
+        assert_eq!(item.additional.len(), 1);
+        let sent = seen.lock().unwrap().iter().find(|m| m["method"] == "completionItem/resolve").cloned().unwrap();
+        assert_eq!(sent["params"]["data"], json!({"n": 1}), "data unverändert zurück");
         // Die Antwort auf applyEdit war ein Fehler
         let t0 = Instant::now();
         loop {
@@ -1223,6 +1384,82 @@ pub(crate) mod tests {
         }
     }
 
+    /// #434, #436, #437: die neuen Anfragen gegen einen Ersatz-Server – Parameter, Ergebnisse, nur wenn der Server es kann,
+    /// Formatieren beim Tippen nur zum gefragten Stand.
+    #[test]
+    fn highlight_linked_on_type_and_color_requests_round_trip() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (c_read, s_write) = pair();
+        let (s_read, c_write) = pair();
+        let mut s_out = s_write;
+        let (root, base) = proj();
+        let a = format!("{base}/a.html");
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(s_read);
+            let rng = |l: u32, a: u32, b: u32| json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}});
+            while let Ok(m) = proto::read_message(&mut r, proto::DEFAULT_MAX_MESSAGE) {
+                seen2.lock().unwrap().push(m.clone());
+                let id = m.get("id").cloned().unwrap_or(Value::Null);
+                let reply = match m["method"].as_str().unwrap_or("") {
+                    "initialize" => json!({"capabilities": {"textDocumentSync": 1, "documentHighlightProvider": true, "linkedEditingRangeProvider": true, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";"]}, "colorProvider": {}}}),
+                    "textDocument/documentHighlight" => json!([{"range": rng(0, 1, 4), "kind": 3}, {"range": rng(1, 1, 4), "kind": 2}]),
+                    "textDocument/linkedEditingRange" => json!({"ranges": [rng(0, 1, 4), rng(1, 2, 5)], "wordPattern": "[a-z]+"}),
+                    "textDocument/onTypeFormatting" => json!([{"range": rng(0, 0, 0), "newText": "  "}]),
+                    "textDocument/documentColor" => json!([{"range": rng(0, 7, 14), "color": {"red": 1.0, "green": 0.0, "blue": 0.0, "alpha": 1.0}}]),
+                    "textDocument/colorPresentation" => json!([{"label": "#00ff00", "textEdit": {"range": m["params"]["range"].clone(), "newText": "#00ff00"}}]),
+                    "shutdown" => Value::Null,
+                    "exit" => break,
+                    _ => continue,
+                };
+                let _ = proto::write_message(&mut s_out, &proto::response(&id, reply));
+            }
+        });
+        let mut c = Client::with_streams(Box::new(c_read), Box::new(c_write), &root, ClientLimits::default(), None);
+        c.scope = Some(EditScope::local(&root));
+        let t0 = Instant::now();
+        while c.state != State::Ready {
+            c.poll();
+            assert!(t0.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(c.caps.document_highlight && c.caps.linked_editing && c.caps.on_type_formatting && c.caps.color);
+        assert_eq!(c.caps.on_type_triggers, vec!["}".to_string(), ";".to_string()]);
+        c.open(&a, "html", "<a>\n</a>\n");
+        let p0 = Pos { line: 0, character: 1 };
+        assert!(c.highlights(&a, p0, 1));
+        match feature_reply(&mut c, 1) {
+            Ok(Feature::Highlights(h)) => assert_eq!(h.iter().map(|x| x.kind).collect::<Vec<_>>(), vec![features::HighlightKind::Write, features::HighlightKind::Read]),
+            other => panic!("{other:?}"),
+        }
+        assert!(c.linked_editing(&a, p0, 2));
+        assert!(matches!(feature_reply(&mut c, 2), Ok(Feature::LinkedEditing(Some(l))) if l.ranges.len() == 2 && l.word_pattern.as_deref() == Some("[a-z]+")));
+        assert!(c.on_type_formatting(&a, Pos { line: 0, character: 3 }, '}', &FormatOptions::default(), 3));
+        assert!(matches!(feature_reply(&mut c, 3), Ok(Feature::OnTypeFormatting(Ok(e))) if e.len() == 1 && e[0].new_text == "  "));
+        assert!(c.document_colors(&a, 4));
+        let color = match feature_reply(&mut c, 4) {
+            Ok(Feature::Colors(v)) => v[0].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(color.color.bytes(), [255, 0, 0, 255]);
+        assert!(c.color_presentations(&a, Rgba::from_bytes([0, 255, 0, 255]), color.range, 5));
+        assert!(matches!(feature_reply(&mut c, 5), Ok(Feature::ColorPresentations(p)) if p[0].label == "#00ff00" && p[0].edit.as_ref().is_some_and(|e| e.range == color.range)));
+        {
+            let seen = seen.lock().unwrap();
+            let on_type = seen.iter().find(|m| m["method"] == "textDocument/onTypeFormatting").unwrap();
+            assert_eq!((on_type["params"]["ch"].clone(), on_type["params"]["position"]["character"].clone(), on_type["params"]["options"]["tabSize"].clone()), (json!("}"), json!(3), json!(4)));
+            let pres = seen.iter().find(|m| m["method"] == "textDocument/colorPresentation").unwrap();
+            assert_eq!((pres["params"]["color"]["green"].clone(), pres["params"]["range"]["start"]["character"].clone()), (json!(1.0), json!(7)));
+        }
+        // Eine Änderung nach dem Fragen: das Ergebnis des Formatierens beim Tippen wird abgelehnt.
+        assert!(c.on_type_formatting(&a, Pos { line: 0, character: 3 }, ';', &FormatOptions::default(), 6));
+        c.change(&a, "<a>;\n</a>\n");
+        assert!(matches!(feature_reply(&mut c, 6), Ok(Feature::OnTypeFormatting(Err(Refusal::VersionMismatch { .. })))));
+        // Ohne Fähigkeit des Servers wird nicht gefragt
+        c.caps.linked_editing = false;
+        assert!(!c.linked_editing(&a, p0, 7));
+    }
+
     /// #397: alle neuen Anfragen gegen den Ersatz-Server – Ergebnisse, Abbrechen, Zeitgrenze, geprüfte Bearbeitungen.
     #[test]
     fn feature_requests_cancel_time_out_and_return_checked_edits() {
@@ -1340,12 +1577,25 @@ pub(crate) mod tests {
         c.open("file:///c:/t/a.rs", "rust", "abc");
         wait(&mut c, |c| c.diagnostics.contains_key("file:///c:/t/a.rs"));
         assert_eq!(c.diagnostics["file:///c:/t/a.rs"].items[0].message, "fake error");
-        assert!(c.complete("file:///c:/t/a.rs", Pos { line: 0, character: 1 }, None, 3, 50));
+        assert!(c.complete("file:///c:/t/a.rs", Pos { line: 0, character: 1 }, None, 3, 50, ""));
         wait(&mut c, |c| !c.replies.is_empty());
         assert!(matches!(&c.take_replies()[0], Reply::Completions { items, .. } if items[0].snippet));
         wait(&mut c, |c| c.log.lines().any(|l| l.contains("refused server request workspace/applyEdit")));
         c.stop();
         assert!(matches!(c.state, State::Exited(_)));
+    }
+
+    /// #432: Mehrere Fortschritte zugleich (rust-analyzer): das Ende des einen blendet den anderen nicht aus.
+    #[test]
+    fn progress_tokens_end_independently() {
+        let mut t = Vec::new();
+        let begin = |title: &str| json!({"kind": "begin", "title": title});
+        assert_eq!(progress_step(&mut t, "1", Some(&begin("Indexing"))).as_deref(), Some("Indexing"));
+        assert_eq!(progress_step(&mut t, "2", Some(&begin("Fetching"))).as_deref(), Some("Fetching"));
+        assert_eq!(progress_step(&mut t, "1", Some(&json!({"kind": "report", "message": "3/10"}))).as_deref(), Some("Indexing – 3/10"));
+        assert_eq!(progress_step(&mut t, "2", Some(&json!({"kind": "end"}))).as_deref(), Some("Indexing – 3/10"), "Indexing läuft weiter");
+        assert_eq!(progress_step(&mut t, "9", Some(&json!({"kind": "report", "message": "x"}))).as_deref(), Some("Indexing – 3/10"), "unbekannter Token");
+        assert_eq!(progress_step(&mut t, "1", Some(&json!({"kind": "end"}))), None);
     }
 
     /// Server hinter einer `.cmd`-Hülle in einem Pfad mit Leerzeichen startet wirklich (Review: cmd-Zeile über

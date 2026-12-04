@@ -144,7 +144,8 @@ try {
   Check 'Autostart bleibt erhalten' ((Reg $runKey 'Paneldeck') -eq $runVal)
   Check 'alte exe als paneldeck.exe.old zurückgeblieben (sie lief ja noch)' (Test-Path "$inst\paneldeck.exe.old")
   Write-Host '== Neuer Hub räumt die .old-Datei nach dem ersten Frame auf'
-  Stop-Process -Id $hub.Id -Force; Start-Sleep -Milliseconds 800
+  # Ist der Hub schon weg, hat das „Hub läuft weiter“ oben bereits als Fehler gemeldet.
+  Stop-Process -Id $hub.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800
   $iso = Enter-IsolatedTestEnv $tmp
   try { $hub2 = Start-Process "$inst\paneldeck.exe" -ArgumentList '--tray' -PassThru } finally { Exit-IsolatedTestEnv $iso }
   $t0 = Get-Date; while ((Test-Path "$inst\paneldeck.exe.old") -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 300 }

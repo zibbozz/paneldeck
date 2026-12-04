@@ -174,7 +174,7 @@ fn home(s: Spot) -> Home {
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
-        EditorProjectServers => Home::Settings(Page::EditorSmart),
+        EditorProjectServers | EditorEmmet => Home::Settings(Page::EditorSmart),
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
@@ -195,6 +195,8 @@ fn home(s: Spot) -> Home {
         McpLog => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
         DataCleanup => Home::Settings(Page::DataMaintenance),
+        DataFullBackup => Home::Settings(Page::DataBackup),
+        DataFullRestore => Home::Settings(Page::DataRestore),
         AboutInfo => Home::Settings(Page::AboutVersion),
         AboutUpdates => Home::Settings(Page::AboutUpdates),
         AboutTutorial => Home::Settings(Page::AboutTutorial),
@@ -367,7 +369,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2"].contains(&s.since))));
     // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
     let ai = ids("3.3.0", "3.5.0");
     assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
@@ -379,6 +381,17 @@ fn whats_new_lists_the_steps_since_a_version() {
     // Selbst-Update des Sprachpakets (#368) kam mit 3.5.0.
     assert!(ids("3.3.0", "3.5.0").contains(&"data.updates_pack") && !ids("3.3.0", "3.5.0").contains(&"data.updates"));
     assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == "editor.smart_project")).map(|s| s.spot), Some(Some(Spot::EditorProjectServers)));
+    // 3.5.2: Smart-Modus-Ergänzungen (#427–#437) zeigen auf den Text, Emmet (#444) auf seinen Schalter. Sie waren für 3.5.1
+    // geplant; der Hotfix 3.5.1 enthielt sie nicht, deshalb sehen auch Nutzer von 3.5.1 sie unter „Was ist neu“.
+    let new = ids("3.5.0", "3.5.2");
+    for id in ["editor.smart_links", "editor.smart_symbols", "editor.smart_live", "editor.emmet"] {
+        assert!(new.contains(&id), "{id} fehlt in „Was ist neu“ ab 3.5.0");
+        assert!(ids("3.5.1", "3.5.2").contains(&id), "{id} fehlt für Nutzer von 3.5.1");
+    }
+    assert!(!new.contains(&"editor.smart_nav"), "{new:?}");
+    for (id, spot) in [("editor.smart_links", Spot::EditorText), ("editor.smart_symbols", Spot::EditorText), ("editor.smart_live", Spot::EditorText), ("editor.emmet", Spot::EditorEmmet)] {
+        assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == id)).map(|s| s.spot), Some(Some(spot)), "{id}");
+    }
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.
