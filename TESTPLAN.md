@@ -1883,3 +1883,12 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Offenes Popup schließt:** Maus auf dem Farbwert ruhen lassen, bis das Hover-Popup erscheint, dann Kästchen anklicken → das Hover-Popup schließt sich, der Farbwähler steht vorn.
 - [ ] **Danach wieder Hover:** Farbwähler schließen (Esc oder Klick daneben), Maus kurz wegbewegen und auf dem Wert ruhen lassen → das Hover-Popup erscheint wieder wie gewohnt.
 - [ ] **Tastenhover:** bei offenem Farbwähler wirkt das Kürzel `ed_hover` weiterhin wie bisher (nur das Maus-Hover ist gesperrt).
+
+
+## 126 · Sprachpaket: PHP-Sprachserver phpactor unter Windows (#445, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **Sprachpaket mit Werkzeug phpactor** (Ordner `langpack\tools\phpactor` mit `phpactor-launcher.php` und `phpactor.phar`, dazu `langpack\tools\php`), Smart-Modus an. Testprojekt mit einer `.php`-Datei, die eine Funktion definiert und aufruft.
+
+- [ ] **Server startet:** `.php`-Datei öffnen, Modus *Smart* → die Statusleiste zeigt phpactor als laufenden Server (kein Fehler „Server beendet“/„nicht gestartet“).
+- [ ] **Hover / Definition / Vervollständigung:** Maus auf den Funktionsaufruf → Hover zeigt die Signatur; Ctrl+Klick springt zur Definition; in einer neuen Zeile `str` tippen → Vorschlagsliste mit PHP-Funktionen.
+- [ ] **Version prüfen:** *Einstellungen → Editor → Smart-Modus → Sprachpaket* → *Version prüfen* für phpactor zeigt die Version, keine Warnung „geändert“.

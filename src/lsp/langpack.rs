@@ -331,11 +331,7 @@ impl Pack {
                 let prog = self.runtime_program(rt, tool_paths)?;
                 let mut v = Vec::new();
                 if rt == Runtime::Php {
-                    // php.ini des Pakets (Erweiterungen), sonst keine ini aus dem System
-                    match prog.parent().map(|d| d.join("php.ini")).filter(|p| p.is_file()) {
-                        Some(ini) => v.extend(["-c".to_string(), ini.to_string_lossy().to_string()]),
-                        None => v.push("-n".into()),
-                    }
+                    v.extend(php_runtime_args(&prog));
                 }
                 v.push(main.to_string_lossy().to_string());
                 v.extend(args);
@@ -343,6 +339,26 @@ impl Pack {
             }
         }
     }
+}
+
+/// Anfang der PHP-Befehlszeile (#445): `php.ini` des Pakets (`-c`), sonst `-n` (keine ini aus dem System) – dann mit
+/// Erweiterungsordner `ext` neben `php.exe` und der Erweiterung `mbstring`, die phpactor braucht (die PHP-Runtime
+/// von php.net bringt keine `php.ini` mit; ohne `-d extension=…` wäre mbstring nie geladen).
+pub fn php_runtime_args(php: &Path) -> Vec<String> {
+    let dir = php.parent().unwrap_or_else(|| Path::new("."));
+    let ini = dir.join("php.ini");
+    if ini.is_file() {
+        return vec!["-c".into(), ini.to_string_lossy().to_string()];
+    }
+    let mut v = vec!["-n".to_string()];
+    let ext = dir.join("ext");
+    if ext.join("php_mbstring.dll").is_file() {
+        v.push("-d".into());
+        v.push(format!("extension_dir={}", ext.to_string_lossy()));
+        v.push("-d".into());
+        v.push("extension=mbstring".into());
+    }
+    v
 }
 
 /// Prüfsumme der Hauptdatei gegen `sha256` der `tool.json` (im Hilfsthread).
@@ -492,6 +508,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn php_command_line_loads_mbstring_without_ini() {
+        // #445: ohne php.ini: -n, aber Erweiterungsordner und mbstring (wenn die DLL im Paket liegt)
+        let d = std::env::temp_dir().join(format!("pd-php-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("ext")).unwrap();
+        let php = d.join("php.exe");
+        assert_eq!(php_runtime_args(&php), vec!["-n"], "ohne DLL nur -n");
+        std::fs::write(d.join("ext").join("php_mbstring.dll"), b"x").unwrap();
+        let a = php_runtime_args(&php);
+        assert_eq!(a[0], "-n");
+        assert!(a.contains(&"extension=mbstring".to_string()));
+        assert!(a.iter().any(|x| x.starts_with("extension_dir=") && x.ends_with("ext")));
+        // mit php.ini des Pakets: nur -c
+        std::fs::write(d.join("php.ini"), b"").unwrap();
+        let a = php_runtime_args(&php);
+        assert_eq!(a[0], "-c");
+        assert_eq!(a.len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -57,6 +57,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONF = ROOT / "tools" / "langpack.json"
 LOCKS = ROOT / "tools" / "langpack-locks"
+EXTRA = ROOT / "tools" / "langpack-extra"  # eigene Startdateien einzelner Werkzeuge (#445)
 UA = "paneldeck-langpack-build"
 REGISTRY = "https://registry.npmjs.org"
 # fetch --locked (release.sh): nichts nachtragen, alles muss gepinnt sein
@@ -559,9 +560,9 @@ def extracted(t):
 LICENSE_NAMES = re.compile(r"^(licen[cs]e|copying|notice|copyright|third.?party)", re.I)
 
 
-def tool_json(t, main_sha):
+def tool_json(t, main_sha, command=None):
     return {"format": 1, "name": t["name"], "version": t.get("version", ""), "license": t["license"], "source_url": t["source_url"], "kind": t["kind"], "languages": t["languages"],
-            "command": t["command"], "args": t.get("args", []), "runtime": t.get("runtime", "none"), "version_args": t.get("version_args", []), "sha256": main_sha, "license_group": t["license_group"]}
+            "command": command or t["command"], "args": t.get("args", []), "runtime": t.get("runtime", "none"), "version_args": t.get("version_args", []), "sha256": main_sha, "license_group": t["license_group"]}
 
 
 def dir_size(d):
@@ -577,6 +578,8 @@ def pack_id(conf, names):
         if t["source"]["type"] == "npm":
             for f in ("package.json", "package-lock.json"):
                 h.update((LOCKS / t["name"] / f).read_bytes())
+        if t.get("launcher"):
+            h.update((EXTRA / t["launcher"]).read_bytes())
     return "lp-" + h.hexdigest()[:16]
 
 
@@ -609,6 +612,15 @@ def build(out, version=None, only=None, conf=None):
         main = d / t["command"]
         if not main.is_file():
             sys.exit(f"{t['name']}: Hauptdatei fehlt: {t['command']}")
+        command = None
+        if t.get("launcher"):
+            # eigene Startdatei (tools/langpack-extra/) vor dem Programm des Werkzeugs, z. B. phpactor unter Windows (#445);
+            # die Datei des Werkzeugs bleibt unverändert, `sha256` in tool.json gilt dann der Startdatei
+            command = t["launcher"]
+            if pathlib.PurePath(command).name != command or not (EXTRA / command).is_file():
+                sys.exit(f"{t['name']}: Startdatei {command} fehlt in tools/langpack-extra/")
+            shutil.copy2(EXTRA / command, d / command)
+            main = d / command
         # Lizenzdateien des Werkzeugs (Paketwurzel bzw. das npm-Paket selbst) an die Wurzel des Werkzeug-Ordners
         if t["source"]["type"] == "npm":
             pkg = d / "node_modules" / t["source"]["package"]
@@ -623,7 +635,7 @@ def build(out, version=None, only=None, conf=None):
             sys.exit(f"{t['name']}: keine LICENSE/NOTICE im Werkzeug-Ordner")
         if t["license_group"] in ("gpl", "epl"):
             (d / "SOURCE.txt").write_text(f"{t['name']} {t.get('version', '')}\nLicense: {t['license']}\nSource code: {t['source_url']}\nThis program is shipped as a separate program; it is not linked into Paneldeck.\n", encoding="utf-8")
-        (d / "tool.json").write_text(json.dumps(tool_json(t, sha256(main.read_bytes())), indent=2), encoding="utf-8")
+        (d / "tool.json").write_text(json.dumps(tool_json(t, sha256(main.read_bytes()), command), indent=2), encoding="utf-8")
         sizes[t["name"]] = dir_size(d)
     # pack.json: `format` = Kompatibilität mit der App, `version` = eigene Paketkennung (nicht die Programmversion, W4)
     (pack / "pack.json").write_text(json.dumps({"format": PACK_FORMAT, "version": pack_id(conf, sizes), "size_bytes": dir_size(pack), "tools": sorted(sizes)}, indent=2), encoding="utf-8")
@@ -747,6 +759,26 @@ def selftest():
         pj = json.loads((b1 / "langpack" / "pack.json").read_text(encoding="utf-8"))
         check("pack.json: format = PACK_FORMAT, version = eigene Kennung lp-…", pj["format"] == PACK_FORMAT and pj["version"].startswith("lp-") and "3.5" not in json.dumps(pj))
         check("kein paneldeck-ls im Paket", not (b1 / "langpack" / "tools" / "paneldeck-ls").exists())
+        # eigene Startdatei (#445): kommt in den Werkzeug-Ordner, tool.json zeigt darauf, sha256 gilt der Startdatei
+        real_extra = EXTRA
+        globals()["EXTRA"] = tmp / "extra"
+        try:
+            EXTRA.mkdir()
+            (EXTRA / "run.php").write_bytes(b"<?php // launcher")
+            lt = tool("lau", "1.0.0", {"lau.exe": b"MZ lau", "LICENSE": b"MIT"})
+            lt["launcher"], lt["runtime"] = "run.php", "php"
+            build(tmp / "b5", conf={"format": 1, "comment": "", "tools": [lt]})
+            ltj = json.loads((tmp / "b5" / "langpack" / "tools" / "lau" / "tool.json").read_text(encoding="utf-8"))
+            check("launcher: tool.json zeigt auf die Startdatei, sha256 = Startdatei, Programm des Werkzeugs bleibt im Ordner",
+                  ltj["command"] == "run.php" and ltj["sha256"] == sha256(b"<?php // launcher") and (tmp / "b5" / "langpack" / "tools" / "lau" / "lau.exe").is_file())
+            id1 = pack_id({"tools": [lt]}, ["lau"])
+            (EXTRA / "run.php").write_bytes(b"<?php // geaendert")
+            check("launcher: Paketkennung ändert sich mit der Startdatei", id1 != pack_id({"tools": [lt]}, ["lau"]))
+            lt3 = json.loads(json.dumps(lt))
+            lt3["launcher"] = "fehlt.php"
+            check("launcher: fehlende Startdatei bricht ab", raises(lambda: build(tmp / "b6", conf={"format": 1, "comment": "", "tools": [lt3]})))
+        finally:
+            globals()["EXTRA"] = real_extra
         # Gegenprobe über ein ZIP (wie das Full-ZIP) und Marker-Datei ausgenommen
         (b1 / "langpack" / ".content-sha256").write_text(h1, encoding="utf-8")
         zf_path = tmp / "full.zip"
