@@ -762,9 +762,19 @@ impl Manager {
     /// Server beenden, die (womöglich) ein Programm der mitgelieferten Komponente nutzen – auch solche, deren Programm noch
     /// gesucht wird. Server aus einem CUDA-Ordner, einem eigenen Pfad oder dem PATH laufen weiter. Liefert die Zahl.
     pub fn stop_bundled(&self) -> usize {
+        self.stop_where(|o| matches!(o, None | Some(Origin::Bundled)))
+    }
+
+    /// Wie [`Manager::stop_bundled`] für Server aus dem CUDA-Paket (#482: „CUDA-Paket installieren“ ersetzt `cuda\` und
+    /// `llamacpp\cuda\`; auch selbst gefüllte CUDA-Ordner nutzen `cuda\`).
+    pub fn stop_cuda(&self) -> usize {
+        self.stop_where(|o| matches!(o, None | Some(Origin::CudaPack) | Some(Origin::Cuda)))
+    }
+
+    fn stop_where(&self, pred: impl Fn(Option<Origin>) -> bool) -> usize {
         let mut g = self.lock();
         let mut n = 0;
-        for e in g.entries.iter_mut().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) && matches!(e.origin, None | Some(Origin::Bundled))) {
+        for e in g.entries.iter_mut().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) && pred(e.origin)) {
             e.restart_spec = None;
             Self::stop_locked(e, StopReason::Settings);
             n += 1;
@@ -998,6 +1008,11 @@ impl Manager {
             Lang::De => say2(&format!("Programm: {prog_s} ({})", prog.origin.label(lang)), &format!("Programm: llama-server ({})", prog.origin.label(lang))),
             Lang::En => say2(&format!("program: {prog_s} ({})", prog.origin.label(lang)), &format!("program: llama-server ({})", prog.origin.label(lang))),
         }
+        // #482: gewählter Build fehlt bzw. NVIDIA-Treiber passt nicht (dann läuft der CPU-Build) – als Hinweis ins Protokoll
+        if let Some(n) = &prog.note {
+            let t = n.text(lang);
+            say2(&t, &t);
+        }
         let Some(feat) = program::features(&prog.path) else { return fail(lang.t("llama-server antwortet nicht auf --help (kein llama-server oder beschädigt).", "llama-server does not answer --help (not llama-server or damaged).").into()) };
         if stop.load(Ordering::SeqCst) {
             return early_stop();
@@ -1100,6 +1115,10 @@ impl Manager {
             cmd.env("LLAMA_API_KEY", k);
         }
         cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+        // CUDA-Build des Pakets (#482): die Laufzeit-DLLs (cudart, cublas, cublasLt) liegen im gemeinsamen Ordner `cuda\`
+        if let Some(p) = program::path_with(program::runtime_path(&prog.path).as_deref()) {
+            cmd.env("PATH", p);
+        }
         crate::platform::process::hide_window(&mut cmd);
         // Linux: endet mit Paneldeck, auch wenn Paneldeck abstürzt (macOS: beim normalen Beenden, `stop_all`).
         crate::platform::process::die_with_parent(&mut cmd);
@@ -1498,7 +1517,7 @@ pub(crate) mod tests {
     #[test]
     fn overlapping_holds_keep_starts_back_until_the_last_ends() {
         let m: &'static Manager = Box::leak(Box::new(Manager::new()));
-        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NotFound)));
         let spec = LaunchSpec { key: Key::new("srv-hold", "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
         m.hold_starts(true);
         m.hold_starts(true);
@@ -1628,7 +1647,7 @@ pub(crate) mod tests {
 
     fn listed_manager(tag: &str) -> (&'static Manager, LaunchSpec) {
         let m: &'static Manager = Box::leak(Box::new(Manager::new()));
-        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NotFound)));
         let spec = LaunchSpec { key: Key::new(tag, "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
         (m, spec)
     }

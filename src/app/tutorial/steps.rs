@@ -1258,6 +1258,19 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        id: "chat.llamacpp-build",
+        since: "3.9.0",
+        spot: Some(Spot::ModelsServers),
+        title: tx("Build: CPU, Vulkan oder CUDA", "Build: CPU, Vulkan or CUDA"),
+        body: tx(
+            "Neu: Jeder llama.cpp-Server hat eine Wahl „Build“. CPU ist der Standard und läuft überall; Vulkan nutzt die Grafikkarte über den Grafiktreiber, CUDA (nur Windows) NVIDIA-Grafikkarten. Für CUDA lädt „CUDA-Paket installieren“ das CUDA-Paket dieser Version (etwa 750 MB), und Paneldeck prüft den NVIDIA-Treiber. Fehlt der gewählte Build, startet der CPU-Build mit Hinweis.",
+            "New: Each llama.cpp server has a “Build” choice. CPU is the default and runs everywhere; Vulkan uses the graphics card through the graphics driver, CUDA (Windows only) NVIDIA graphics cards. For CUDA, “Install CUDA pack” downloads the CUDA pack of this version (about 750 MB), and Paneldeck checks the NVIDIA driver. If the chosen build is missing, the CPU build starts with a hint.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.levels",
         since: "2.2.0",
         spot: Some(Spot::ModelsServers),
@@ -1715,7 +1728,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.5.2";
+pub(super) const TUTORIAL_VERSION: &str = "3.9.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

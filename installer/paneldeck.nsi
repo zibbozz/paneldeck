@@ -146,8 +146,12 @@ LangString STR_PackFail ${LANG_ENGLISH} "The language pack could not be written 
 LangString STR_PackFail ${LANG_GERMAN} "Das Sprachpaket ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige Sprachpaket bleibt unverändert."
 LangString NAME_Llama ${LANG_ENGLISH} "llama.cpp (local models, CPU and Vulkan)"
 LangString NAME_Llama ${LANG_GERMAN} "llama.cpp (lokale Modelle, CPU und Vulkan)"
-LangString DESC_Llama ${LANG_ENGLISH} "llama-server (CPU and Vulkan build) for chats with local GGUF models, which Paneldeck starts itself; in the folder llamacpp. Models are not included. Empty folders llamacpp\cuda12 and llamacpp\cuda13 take a CUDA build you unpack yourself."
-LangString DESC_Llama ${LANG_GERMAN} "llama-server (CPU- und Vulkan-Build) für Chats mit lokalen GGUF-Modellen, das Paneldeck selbst startet; im Ordner llamacpp. Modelle sind nicht enthalten. Leere Ordner llamacpp\cuda12 und llamacpp\cuda13 nehmen einen selbst ausgepackten CUDA-Build auf."
+LangString DESC_Llama ${LANG_ENGLISH} "llama-server (CPU and Vulkan build) for chats with local GGUF models, which Paneldeck starts itself; in the folder llamacpp. Models are not included. CUDA (NVIDIA): the CUDA pack (Settings or the full installer) or an own build in llamacpp\cuda12 / llamacpp\cuda13."
+LangString DESC_Llama ${LANG_GERMAN} "llama-server (CPU- und Vulkan-Build) für Chats mit lokalen GGUF-Modellen, das Paneldeck selbst startet; im Ordner llamacpp. Modelle sind nicht enthalten. CUDA (NVIDIA): das CUDA-Paket (Einstellungen oder Full-Installer) oder ein eigener Build in llamacpp\cuda12 / llamacpp\cuda13."
+LangString NAME_CudaPack ${LANG_ENGLISH} "CUDA pack for NVIDIA graphics cards (download, about 750 MB)"
+LangString NAME_CudaPack ${LANG_GERMAN} "CUDA-Paket für NVIDIA-Grafikkarten (Download, etwa 750 MB)"
+LangString DESC_CudaPack ${LANG_ENGLISH} "Paneldeck downloads the CUDA pack of this version from its GitHub release on the next start and checks it against SHA256SUMS.txt: the CUDA build of llama-server and only the CUDA runtime DLLs (cudart, cublas, cublasLt; NVIDIA CUDA EULA). Too big for this installer. Needs a current NVIDIA driver, no admin rights. Also available later: Settings - Models - Servers and models."
+LangString DESC_CudaPack ${LANG_GERMAN} "Paneldeck lädt beim nächsten Start das CUDA-Paket dieser Version aus ihrem GitHub-Release und prüft es gegen SHA256SUMS.txt: den CUDA-Build von llama-server und nur die CUDA-Laufzeit-DLLs (cudart, cublas, cublasLt; NVIDIA-CUDA-EULA). Zu groß für diesen Installer. Braucht einen aktuellen NVIDIA-Treiber, keine Admin-Rechte. Auch später möglich: Einstellungen - Modelle - Server und Modelle."
 LangString STR_LlamaLicTitle ${LANG_ENGLISH} "llama.cpp licenses"
 LangString STR_LlamaLicTitle ${LANG_GERMAN} "Lizenzen von llama.cpp"
 LangString STR_LlamaLicSub ${LANG_ENGLISH} "llama.cpp is a separate program under its own licenses."
@@ -492,6 +496,22 @@ Function LlamaLicensePre
     Abort
   ${EndIf}
 FunctionEnd
+
+!ifdef FULL
+; CUDA-Paket (#482): zu groß für den Full-Installer (NSIS: über 2 GiB Daten, tools/cudapack.py plan) und NSIS lädt nichts über
+; HTTPS. Die Komponente (standardmäßig NICHT angehakt) legt nur die Anforderung cuda-pack.request ab; Paneldeck lädt das Paket
+; beim nächsten Start aus dem Release dieser Version und prüft es gegen SHA256SUMS.txt (app/update/cuda_pack.rs).
+Section /o "$(NAME_CudaPack)" SecCudaPack
+  ${IfNot} ${FileExists} "$INSTDIR\cuda\cuda-pack.json"
+    ClearErrors
+    FileOpen $0 "$INSTDIR\cuda-pack.request" w
+    ${IfNot} ${Errors}
+      FileWrite $0 "${VERSION}"
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+SectionEnd
+!endif
 !endif
 
 Section "$(NAME_Desktop)" SecDesktop
@@ -535,6 +555,9 @@ LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: Open in Paneldeck / S
 !endif
 !ifdef LLAMACPP
   !insertmacro MUI_DESCRIPTION_TEXT ${SecLlama} $(DESC_Llama)
+!ifdef FULL
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCudaPack} $(DESC_CudaPack)
+!endif
 !endif
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -647,6 +670,16 @@ Section "un.$(NAME_UnMain)" SecUnMain
   RMDir /r /REBOOTOK "$INSTDIR\llamacpp\vulkan.old"
   Delete "$INSTDIR\llamacpp\llamacpp.json.new"
   Delete "$INSTDIR\llamacpp\LICENSES.txt.new"
+  ; CUDA-Paket (#482): gehört Paneldeck (Laufzeit in cuda, CUDA-Build in llamacpp\cuda), samt Resten eines Tauschs und der
+  ; Anforderung des Full-Installers. Die selbst gefüllten Ordner cuda12/cuda13 bleiben, wenn darin etwas liegt.
+  RMDir /r /REBOOTOK "$INSTDIR\cuda"
+  RMDir /r /REBOOTOK "$INSTDIR\cuda.new"
+  RMDir /r /REBOOTOK "$INSTDIR\cuda.old"
+  RMDir /r /REBOOTOK "$INSTDIR\.cuda-pack.check"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cuda"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cuda.new"
+  RMDir /r /REBOOTOK "$INSTDIR\llamacpp\cuda.old"
+  Delete "$INSTDIR\cuda-pack.request"
   RMDir "$INSTDIR\llamacpp\cuda12"
   RMDir "$INSTDIR\llamacpp\cuda13"
   RMDir "$INSTDIR\llamacpp"

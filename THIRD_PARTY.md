@@ -113,7 +113,17 @@ Nur im Voll-Installer (Komponente „llama.cpp“, standardmäßig nicht angehak
 | xxHash | BSD-2-Clause |
 | sha1 (clibs), sha256.c | gemeinfrei |
 
-Die Texte liegen in `tools/license-extra/llamacpp/`, in der Komponente als `llamacpp\LICENSES.txt` und stehen auch in `THIRD_PARTY_LICENSES.txt`. `release.sh` bricht ab, wenn ein Text fehlt oder ein Archiv eine Lizenzdatei enthält, die `tools/llamacpp.json` nicht nennt. CUDA-Builds liefert Paneldeck nicht mit (die leeren Ordner `llamacpp\cuda12` und `llamacpp\cuda13` füllt der Nutzer selbst).
+Die Texte liegen in `tools/license-extra/llamacpp/`, in der Komponente als `llamacpp\LICENSES.txt` und stehen auch in `THIRD_PARTY_LICENSES.txt`. `release.sh` bricht ab, wenn ein Text fehlt oder ein Archiv eine Lizenzdatei enthält, die `tools/llamacpp.json` nicht nennt. Selbst ausgepackte CUDA-Builds in `llamacpp\cuda12`/`llamacpp\cuda13` bringt der Nutzer mit; für sie gilt, was dort liegt.
+
+## CUDA-Paket (seit 3.9.0, #482, nur Windows)
+Eigene Release-Datei `paneldeck-<version>-cuda-pack.zip`, die Paneldeck nur auf Klick („CUDA-Paket installieren“ bzw. Häkchen im Full-Installer) aus dem Release der installierten Version lädt. Inhalt, unverändert aus den offiziellen Release-Archiven von llama.cpp (gepinnt mit SHA-256 in `tools/cudapack.json`, derselbe Build wie die CPU-/Vulkan-Builds):
+
+| Teil | Lizenz |
+|---|---|
+| CUDA-Build von llama.cpp/ggml (`llamacpp\cuda\`, u. a. `ggml-cuda.dll`) | MIT, dazu die Bestandteile wie bei llama.cpp oben (`llamacpp\cuda\LICENSES.txt`) |
+| NVIDIA-CUDA-Laufzeit 12.4: nur `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` (`cuda\`) | NVIDIA CUDA Toolkit EULA (weitergebbare Dateien, Attachment A) – https://docs.nvidia.com/cuda/eula/index.html |
+
+Kein weiterer Teil des CUDA-Toolkits und nicht der NVIDIA-Treiber. Der Hinweis zur Weitergabe liegt in `tools/license-extra/cuda/`, im Paket als `cuda\LICENSES.txt`; `tools/cudapack.py licenses --check` (in `release.sh`) bricht ab, wenn er fehlt.
 
 ## Installer
 Das Setup wird mit NSIS erstellt (zlib/libpng-Lizenz).

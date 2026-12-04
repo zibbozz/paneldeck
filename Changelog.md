@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.9.0] - WIP
+
+### Added
+
+- Local models (llama.cpp): **build choice CPU, Vulkan or CUDA** per llama.cpp server (*Settings → Models → Servers & models → Build*). **CPU stays the default**; CUDA is offered on Windows only. Models with the backend *As server* start with the chosen build. Stored in `settings.json` as the optional field `build` of the server (`"vulkan"`/`"cuda"`, only written when not CPU; unknown values read as CPU) (#482).
+- Local models: **CUDA pack** for NVIDIA graphics cards (Windows) as the separate release file `paneldeck-<version>-cuda-pack.zip` (about 750 MB): the CUDA build of llama-server (the same pinned llama.cpp build, CUDA 12.4) and only the CUDA runtime DLLs `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` – no CUDA toolkit, no admin rights. It is too big for the full installer and the full ZIP (NSIS limit of 2 GiB). **Install CUDA pack** in the settings or the new, unchecked component **CUDA pack (download)** of the full installer downloads it from the release of the installed version and checks it against `SHA256SUMS.txt`. The runtime goes into the shared folder `cuda\` next to `paneldeck.exe` (shared by all components with the same CUDA major version), the build into `llamacpp\cuda\`. Own builds in `llamacpp\cuda12`/`cuda13` keep working and take precedence (#482).
+- Local models: **NVIDIA driver check** (Windows, without admin rights): Paneldeck reads the version of `nvcuda.dll` and says clearly when the driver is missing, too old for CUDA 12 (below 527.41) or older than recommended for CUDA 12.4 (below 551.61) (#482).
+
+### Changed
+
+- Local models: the model backend **Auto** is now **As server** – it follows the server's build choice (CPU by default) instead of picking Vulkan on its own when `--list-devices` reports a Vulkan device. Choose *Vulkan* under *Build* (or per model) to keep using the graphics card. Stored values stay the same (`"auto"`) (#482).
+- Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
+
 ## [3.6.0] - WIP
 
 ### Fixed
@@ -829,6 +842,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1

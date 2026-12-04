@@ -1,5 +1,5 @@
 #!/bin/bash
-# Verwendung: tools/release.sh <version> [--publish] [--skip-smoke] [--no-git] [--ignore-defender] [--no-langpack] [--no-llamacpp]
+# Verwendung: tools/release.sh <version> [--publish] [--skip-smoke] [--no-git] [--ignore-defender] [--no-langpack] [--no-llamacpp] [--no-cuda]
 #
 # Release-Lauf für den Branch release/x.y (siehe CLAUDE.md, „Branching- und Release-Strategie“). Dieses Skript committet NICHT:
 # Versionsnummer, Changelog-Datum und Titel kommen vorher über einen Pull Request in release/x.y (tools/release-prep.sh).
@@ -12,7 +12,8 @@
 #   --skip-smoke     Smoke-Test und Update-Test (tools/smoke-mcp.ps1, tools/update-test.ps1; nur Windows) überspringen
 #   --no-langpack    Sprachpaket (#368) weglassen (= SKIP_LANGPACK=1): kein ZIP mit Sprachpaket, keine Installer-Komponente; Probelauf ohne Cache/Netz
 #   --no-llamacpp    llama.cpp (#404) weglassen (= SKIP_LLAMACPP=1); beide Optionen zusammen bauen nur Setup.exe und das kleine ZIP
-#                    Beide nie zusammen mit --publish (ein Release braucht alle vier Windows-Dateien aus genau diesem Lauf).
+#   --no-cuda        CUDA-Paket (#482, paneldeck-<v>-cuda-pack.zip) weglassen (= SKIP_CUDA=1); Probelauf ohne die großen CUDA-Archive
+#                    Alle drei nie zusammen mit --publish (ein Release braucht alle vier Windows-Dateien aus genau diesem Lauf).
 #                    In GitHub Actions (GITHUB_ACTIONS=true) werden beide Pakete automatisch ausgelassen: der Cache liegt nur auf dem
 #                    Build-Rechner und CI lädt nichts (kostenlos, kein Netz). Das Release baut der Nutzer lokal mit --publish.
 #   --ignore-defender  trotz Defender-Treffer weitermachen (nur nach Rücksprache mit dem Nutzer; Fehlalarm vorher bei Microsoft melden)
@@ -31,7 +32,7 @@ cd "$(dirname "$0")/.."
 source tools/common.sh
 
 V="${1:?Version fehlt}"; shift
-PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; SKIP_TESTS=0; IGNORE_DEFENDER=0; SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
+PUBLISH=0; NOGIT=0; SKIP_SMOKE=0; SKIP_TESTS=0; IGNORE_DEFENDER=0; SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"; SKIP_CUDA="${SKIP_CUDA:-0}"
 for a in "$@"; do
   case "$a" in
     --publish) PUBLISH=1 ;;
@@ -41,18 +42,19 @@ for a in "$@"; do
     --skip-tests) SKIP_TESTS=1 ;;
     --no-langpack) SKIP_LANGPACK=1 ;;
     --no-llamacpp) SKIP_LLAMACPP=1 ;;
+    --no-cuda) SKIP_CUDA=1 ;;
     *) echo "Unbekannte Option: $a"; exit 1 ;;
   esac
 done
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   # CI hat keinen lokalen Cache der optionalen großen Pakete und lädt nichts: sauber auslassen (kein Fehler).
   echo "Hinweis: GitHub Actions – Sprachpaket (#368) und llama.cpp (#404) werden ausgelassen (Cache nur auf dem Build-Rechner); es entstehen nur Setup.exe und das kleine ZIP."
-  SKIP_LANGPACK=1; SKIP_LLAMACPP=1
+  SKIP_LANGPACK=1; SKIP_LLAMACPP=1; SKIP_CUDA=1
 fi
-export SKIP_LANGPACK SKIP_LLAMACPP
+export SKIP_LANGPACK SKIP_LLAMACPP SKIP_CUDA
 # W6: Ein Release braucht die vier Windows-Dateien aus genau diesem Lauf – nie Reste eines früheren Probelaufs.
-if [ "$PUBLISH" = 1 ] && { [ "$SKIP_LANGPACK" = 1 ] || [ "$SKIP_LLAMACPP" = 1 ]; }; then
-  echo "--publish geht nicht mit --no-langpack/--no-llamacpp (bzw. SKIP_LANGPACK/SKIP_LLAMACPP/GitHub Actions): ein Release braucht alle vier Windows-Dateien aus diesem Lauf"; exit 1
+if [ "$PUBLISH" = 1 ] && { [ "$SKIP_LANGPACK" = 1 ] || [ "$SKIP_LLAMACPP" = 1 ] || [ "$SKIP_CUDA" = 1 ]; }; then
+  echo "--publish geht nicht mit --no-langpack/--no-llamacpp/--no-cuda (bzw. SKIP_LANGPACK/SKIP_LLAMACPP/SKIP_CUDA/GitHub Actions): ein Release braucht alle Windows-Dateien aus diesem Lauf"; exit 1
 fi
 [ "$PUBLISH" = 1 ] && [ "$NOGIT" = 1 ] && { echo "--publish und --no-git passen nicht zusammen"; exit 1; }
 [ "$PUBLISH" = 1 ] && [ -z "$GH" ] && { echo "gh (GitHub CLI) nicht gefunden: winget install GitHub.cli"; exit 1; }
@@ -122,9 +124,12 @@ fi
 
 # W6: Dateien früherer Läufe dieser Version löschen – nichts aus einem alten Probelauf darf in SHA256SUMS.txt oder ins Release.
 rm -rf "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha256" "dist/Paneldeck-Setup-$V.exe" "dist/Paneldeck-Setup-$V-full.exe" \
-  "dist/paneldeck-$V-windows-x64.zip" "dist/paneldeck-$V-windows-x64-full.zip" "dist/langpack-$V" "dist/llamacpp-$V" "dist/sums-$V"
+  "dist/paneldeck-$V-windows-x64.zip" "dist/paneldeck-$V-windows-x64-full.zip" "dist/langpack-$V" "dist/llamacpp-$V" "dist/sums-$V" \
+  "dist/cudapack-$V" "dist/paneldeck-$V-cuda-pack.zip"
 # Prüfungen des Sprachpaket-Skripts ohne Netz (Inhalts-Hash unabhängig von der Version, Lockfiles, Pfadlängen, sichere Pfade)
 PYTHONUTF8=1 "$PY" tools/langpack.py selftest
+# ebenso das CUDA-Paket (#482): Pins vollständig, gleicher llama.cpp-Build, Aufteilung, Größenentscheidung
+PYTHONUTF8=1 "$PY" tools/cudapack.py selftest
 
 # Defender: Exit-Code einer Prüfung auswerten (0 sauber, 1 Treffer, 3 nicht möglich). Treffer: Abbruch (außer --ignore-defender).
 # Nicht möglich: mit --publish Abbruch (G7; Freigabe nur per --ignore-defender), sonst deutliche Warnung. G15: jeder andere Code
@@ -234,6 +239,20 @@ if [ "$IS_WIN" = 1 ] && [ "${SKIP_LLAMACPP:-0}" != 1 ]; then
   printf '%s' "$LLAMA_HASH" > "$LLAMA_DIR/.content-sha256"
   echo "llama.cpp: Inhalts-Hash $LLAMA_HASH"
 fi
+# CUDA-Paket (#482, nur Windows): CUDA-Build von llama.cpp (derselbe gepinnte Build) und nur die Laufzeit-DLLs cudart, cublas,
+# cublasLt (tools/cudapack.json, sha256 + GitHub-Digest), geladen nur hier in den Cache (PANELDECK_CUDAPACK_CACHE) und vor dem ersten
+# Ausführen von Defender geprüft. Zu groß für Full-ZIP/Full-Installer (NSIS: über 2 GiB Daten) → eigene Release-Datei
+# paneldeck-<v>-cuda-pack.zip; „CUDA-Paket installieren“ lädt sie auf Klick. SKIP_CUDA=1 (--no-cuda, GitHub Actions) lässt es weg.
+CUDA_DIR=""
+if [ "$IS_WIN" = 1 ] && [ "${SKIP_CUDA:-0}" != 1 ]; then
+  PYTHONUTF8=1 "$PY" tools/cudapack.py fetch --locked
+  echo "== Defender-Prüfung der CUDA-Archive (vor dem ersten Ausführen)"
+  defender_run "Archive des CUDA-Pakets" env PYTHONUTF8=1 "$PY" tools/cudapack.py scan
+  rm -rf "dist/cudapack-$V"
+  PYTHONUTF8=1 "$PY" tools/cudapack.py build "dist/cudapack-$V" --version "$V"
+  PYTHONUTF8=1 "$PY" tools/cudapack.py licenses "dist/cudapack-$V/cuda-pack" --check
+  CUDA_DIR="dist/cudapack-$V/cuda-pack"
+fi
 if [ -n "$MAKENSIS" ]; then
   # Zwei Installer (ab 3.5.0): Lite (Paneldeck-Setup-<v>.exe, das Selbst-Update nimmt ihn) mit der Komponente „llama.cpp“
   # (#404, standardmäßig NICHT angehakt) und Full (…-full.exe, -DFULL) mit „llama.cpp“ und „Sprachpaket“ (#368), beide
@@ -278,6 +297,18 @@ done
 # Beide ZIPs schon hier (H15: vor dem lokalen Tag bauen und prüfen – ein Treffer hinterlässt so kein Tag, das den nächsten Lauf
 # blockiert). Das normale ZIP enthält llama.cpp, das Full-ZIP zusätzlich das Sprachpaket; beide paneldeck-ls.exe.
 PACK_DIR="$PACK_DIR" LLAMA_DIR="$LLAMA_DIR" LS_EXE="dist/paneldeck-ls-$V.exe" tools/package.sh "$V"
+# CUDA-Paket (#482) als eigene Release-Datei, dazu die Größenentscheidung: passt CUDA in Full-ZIP (GitHub 2 GiB) und Full-Installer
+# (NSIS 2 GiB Daten)? Paneldeck liefert CUDA als eigenes Paket aus; sagt die Prüfung „embed“, gibt es nur einen Hinweis.
+if [ -n "$CUDA_DIR" ]; then
+  PYTHONUTF8=1 "$PY" tools/cudapack.py zip "$CUDA_DIR" "dist/paneldeck-$V-cuda-pack.zip" --version "$V"
+  FULL_FOR_PLAN="dist/paneldeck-$V-windows-x64-full.zip"; [ -f "$FULL_FOR_PLAN" ] || FULL_FOR_PLAN="dist/paneldeck-$V-windows-x64.zip"
+  CUDA_PLAN="$(PYTHONUTF8=1 "$PY" tools/cudapack.py plan --full-zip "$FULL_FOR_PLAN" --pack-zip "dist/paneldeck-$V-cuda-pack.zip" --cuda-dir "$CUDA_DIR")" \
+    || { echo "Größenprüfung des CUDA-Pakets fehlgeschlagen"; exit 1; }
+  echo "$CUDA_PLAN"
+  if ! grep -qx 'decision: pack' <<<"$CUDA_PLAN"; then
+    echo "HINWEIS: CUDA würde in Full-ZIP und Full-Installer passen – ausgeliefert wird trotzdem das eigene CUDA-Paket (Einbetten ist nicht umgesetzt, #482)."
+  fi
+fi
 # Gegenprobe des Inhalts-Hashes (G6): derselbe Hash über paneldeck-<v>/langpack/ im Full-ZIP (ohne Auspacken), vor dem Tag.
 if [ -n "$PACK_HASH" ]; then
   [ -f "dist/paneldeck-$V-windows-x64-full.zip" ] || { echo "Full-ZIP fehlt trotz Sprachpaket"; exit 1; }
@@ -307,7 +338,7 @@ if [ "$IS_WIN" = 1 ]; then
     [ -f "dist/$f" ] && DEF_FILES+=("$(abspath "dist/$f")")
   done
   defender_scan "${DEF_FILES[@]}"
-  for z in "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip"; do
+  for z in "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip" "paneldeck-$V-cuda-pack.zip"; do
     if [ -f "dist/$z" ]; then
       echo "== Defender-Prüfung von $z"
       defender_scan "$(abspath "dist/$z")"
@@ -321,7 +352,7 @@ fi
 # H16 – GitHub nimmt höchstens 2 GiB je Release-Datei an: größer → Abbruch, bevor ein Tag entsteht oder gepusht wird.
 check_sizes() {
   local f s
-  for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip"; do
+  for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip" "paneldeck-$V-cuda-pack.zip"; do
     [ -f "dist/$f" ] || continue
     s="$(wc -c < "dist/$f" | tr -d ' ')"
     printf '  %-44s %6d MiB\n' "$f" "$((s / 1048576))"
@@ -346,8 +377,8 @@ check_sizes
 # Die vier Windows-Dateien (Lite/Full-Installer, ZIP/Full-ZIP) gehören zusammen zum Release und stammen alle aus diesem Lauf (W6:
 # dist/ wurde oben geleert): ohne die großen Caches (CI, --no-llamacpp, --no-langpack) ist das ein Probe-Build – kein Release.
 if [ "$PUBLISH" = 1 ]; then
-  for f in "Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip" "paneldeck-ls-$V.exe"; do
-    [ -f "dist/$f" ] || { echo "dist/$f fehlt – ohne llama.cpp, Sprachpaket und paneldeck-ls kein Release (--publish)"; exit 1; }
+  for f in "Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip" "paneldeck-ls-$V.exe" "paneldeck-$V-cuda-pack.zip"; do
+    [ -f "dist/$f" ] || { echo "dist/$f fehlt – ohne llama.cpp, Sprachpaket, CUDA-Paket und paneldeck-ls kein Release (--publish)"; exit 1; }
   done
   [ -d "dist/llamacpp-$V/llamacpp/cpu" ] && [ -d "dist/langpack-$V/langpack/tools" ] && [ -n "$PACK_HASH" ] && [ -n "$LLAMA_HASH" ] || { echo "llama.cpp-/Sprachpaket-Ordner oder Inhalts-Hash fehlen – kein Release"; exit 1; }
 fi
@@ -381,7 +412,7 @@ fi
 SUMS_DIR="dist/sums-$V"
 mkdir -p "$SUMS_DIR"
 : > "$SUMS_DIR/SHA256SUMS.txt"
-for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip"; do
+for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip" "paneldeck-$V-cuda-pack.zip"; do
   [ -f "dist/$f" ] || continue
   printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
 done
@@ -493,6 +524,8 @@ if [ "$PUBLISH" = 1 ]; then
   [ -f "dist/paneldeck-$V-windows-x64-full.zip" ] && ASSETS+=("dist/paneldeck-$V-windows-x64-full.zip")
   [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V-full.exe")
   [ -f "dist/Paneldeck-Setup-$V.exe" ] && ASSETS+=("dist/Paneldeck-Setup-$V.exe")
+  # CUDA-Paket (#482): eigene Release-Datei, „CUDA-Paket installieren“ lädt sie (geprüft gegen SHA256SUMS.txt)
+  [ -f "dist/paneldeck-$V-cuda-pack.zip" ] && ASSETS+=("dist/paneldeck-$V-cuda-pack.zip")
   for f in "${LINUX_FILES[@]}"; do ASSETS+=("$LINUX_DIR/$f"); done
   for f in "${MACOS_FILES[@]}"; do ASSETS+=("$MACOS_DIR/$f"); done
   ASSETS+=("$SUMS_DIR/SHA256SUMS.txt")

@@ -13,6 +13,7 @@
 pub(super) mod http;
 pub mod install;
 /// llama.cpp-Komponente: Knopf „llama.cpp installieren“ und Auffrischen beim portablen Update (#404).
+pub(crate) mod cuda_pack;
 pub(crate) mod llama;
 /// Sprachpaket im Selbst-Update (#368).
 pub(crate) mod pack;

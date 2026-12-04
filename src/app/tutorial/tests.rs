@@ -290,6 +290,21 @@ fn step(id: &str) -> &'static Step {
 
 /// #393: Der Schritt zur Stufe eines Modells erklärt die Werkzeugliste mit genau dem Kennzeichen, das die Liste in
 /// *Einstellungen → Modelle → Server & Modelle* neben standardmäßig ausgeschalteten Werkzeugen zeigt.
+/// #482: Der Schritt zur Build-Wahl zeigt auf *Einstellungen → Modelle → Server & Modelle*, nennt CPU als Standard, CUDA nur
+/// für Windows und den Knopf „CUDA-Paket installieren“ mit genau seinem Text.
+#[test]
+fn the_build_step_names_cpu_default_and_the_cuda_pack() {
+    let s = step("chat.llamacpp-build");
+    assert_eq!((s.since, s.spot), ("3.9.0", Some(Spot::ModelsServers)));
+    assert!(s.prep.contains(&Prep::Settings(Page::ModelsServers)));
+    for (text, std, win, button) in [(s.body.de, "Standard", "nur Windows", "CUDA-Paket installieren"), (s.body.en, "default", "Windows only", "Install CUDA pack")] {
+        for want in ["CPU", "Vulkan", "CUDA", std, win, button] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+    }
+    assert!(steps::whats_new_steps("3.5.2", "3.9.0").iter().any(|x| x.id == "chat.llamacpp-build"), "„Was ist neu“ nach dem Update");
+}
+
 #[test]
 fn the_model_level_step_names_the_off_by_default_mark() {
     let s = step("chat.levels");
