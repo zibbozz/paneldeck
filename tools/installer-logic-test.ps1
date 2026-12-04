@@ -50,6 +50,10 @@ LoadLanguageFile "`${NSISDIR}\Contrib\Language files\English.nlf"
 LangString STR_BackupFail `${LANG_ENGLISH} "backup failed"
 LangString STR_TakeFail `${LANG_ENGLISH} "takeover failed"
 LangString STR_TakeBusy `${LANG_ENGLISH} "takeover busy"
+LangString STR_TakeRestored `${LANG_ENGLISH} "takeover restored"
+LangString STR_TakeLeftover `${LANG_ENGLISH} "takeover leftover"
+LangString STR_TakeRollback `${LANG_ENGLISH} "takeover rollback"
+LangString STR_TakeKept `${LANG_ENGLISH} "takeover kept"
 !addincludedir "$repo\installer"
 !include "backup-data.nsh"
 !include "data-logic.nsh"
@@ -70,9 +74,12 @@ Section
   `${Loop}
   Call PdNewest
   FileWrite `$Log "newest=`$0`$\r`$\n"
+  Call PdDataBusy
+  FileWrite `$Log "busy=`$PdBusy`$\r`$\n"
+  ; wie im echten Setup: die Wahl der Seite steht vor SecMain fest
+  ReadEnvStr `$PdTakeSrc PD_TEST_TAKE
   Call BackupDataDir
   FileWrite `$Log "backup=`$PdBkDest|`$PdBkFail`$\r`$\n"
-  ReadEnvStr `$PdTakeSrc PD_TEST_TAKE
   Call PdApplyTakeover
   StrCpy `$PdBkSuffix "-pre-uninstall"
   StrCpy `$PdBkDest ""
@@ -85,15 +92,17 @@ Section
   FileClose `$Log
 SectionEnd
 "@ | Set-Content -Encoding UTF8 $nsi
-& $makensis -V1 "-DVERSION=9.9.9" "-DBACKUP_ROOT=$bk" "-DPD_TEST_NO_SYSTEM" "-DPD_TEST_SILENT_TAKEOVER" $nsi | Out-Host
+& $makensis -V1 "-DVERSION=9.9.9" "-DBACKUP_ROOT=$bk" "-DPD_TEST_NO_SYSTEM" "-DPD_TEST_SILENT_TAKEOVER" "-DPD_TEST_HOOKS" $nsi | Out-Host
 if (-not (Test-Path $mini)) { throw 'Mini-Installer nicht gebaut' }
 
-function Run([string[]]$extra = @(), [string]$take = '', [string]$envData = '', [switch]$uninstall) {
+# -fail: Testhaken PD_TEST_FAIL, z. B. ',swap,rollback,' (Umbenennungen in PdApplyTakeover scheitern lassen)
+function Run([string[]]$extra = @(), [string]$take = '', [string]$envData = '', [switch]$uninstall, [string]$fail = '') {
   Remove-Item $log -ErrorAction SilentlyContinue
-  $saved = @{ PANELDECK_DATA = $env:PANELDECK_DATA; PD_TEST_TAKE = $env:PD_TEST_TAKE; PD_TEST_UNINSTALL = $env:PD_TEST_UNINSTALL }
+  $saved = @{ PANELDECK_DATA = $env:PANELDECK_DATA; PD_TEST_TAKE = $env:PD_TEST_TAKE; PD_TEST_UNINSTALL = $env:PD_TEST_UNINSTALL; PD_TEST_FAIL = $env:PD_TEST_FAIL }
   try {
-    $env:PANELDECK_DATA = $envData; $env:PD_TEST_TAKE = $take; $env:PD_TEST_UNINSTALL = $(if ($uninstall) { '1' } else { '' })
-    $p = Start-Process $mini -ArgumentList (@('/S') + $extra + @("/D=$inst")) -PassThru
+    $env:PANELDECK_DATA = $envData; $env:PD_TEST_TAKE = $take; $env:PD_TEST_UNINSTALL = $(if ($uninstall) { '1' } else { '' }); $env:PD_TEST_FAIL = $fail
+    # Arbeitsordner = Temp-Ordner: relative Zeilen der Brotkrume würden dort gefunden (und müssen verworfen werden)
+    $p = Start-Process $mini -ArgumentList (@('/S') + $extra + @("/D=$inst")) -WorkingDirectory $root -PassThru
     if (-not $p.WaitForExit(60000)) { $p.Kill(); return @{ code = -999; lines = @() } }
     $lines = if (Test-Path $log) { Get-Content $log } else { @() }
     return @{ code = $p.ExitCode; lines = $lines }
@@ -103,6 +112,14 @@ function Run([string[]]$extra = @(), [string]$take = '', [string]$envData = '', 
 }
 function Val($r, $key) { ($r.lines | Where-Object { $_ -like "$key=*" } | Select-Object -First 1) -replace "^$key=", '' }
 function Finds($r) { @($r.lines | Where-Object { $_ -like 'find=*' } | ForEach-Object { $_ -replace '^find=', '' }) }
+function ResetTarget() {
+  Get-ChildItem $inst -Directory -Filter 'paneldeck-data*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  Put "$target\state.json" '{"t":"old"}'
+  Put "$target\profiles\p\settings.json" '{"t":"prof"}'
+  Put "$target\backups\auto.db" 'target-backup'
+}
+function Raw($p) { if (Test-Path $p) { Get-Content $p -Raw } else { '' } }
+function NoTemp() { -not (Test-Path "$inst\paneldeck-data.takeover") -and -not (Test-Path "$inst\paneldeck-data.replaced") }
 function PreUpdate() { @(Get-ChildItem $bk -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*-pre-9.9.9*' }) }
 
 try {
@@ -122,13 +139,18 @@ try {
   $fv = (Get-Item (Join-Path $root 'old\paneldeck.exe')).VersionInfo
   $exeVer = "$($fv.FileMajorPart).$($fv.FileMinorPart).$($fv.FileBuildPart)"
   Put "$envDir\state.json" '{"from":"env"}'
+  Put "$target.bak\settings.json" '{}'
   New-Item -ItemType Directory -Force $bk | Out-Null
   $crumb = "# Paneldeck data folders`r`n" +
     "$target`t3.5.2`t2026-12-03T10:00:00`r`n" +
     "$old`t3.4.1`t2026-12-01T10:00:00`r`n" +
     "$old\profiles\p`t3.4.1`t`r`n" +
     "$(Join-Path $root 'missing')`t3.4.1`t`r`n" +
-    "$old\`t3.4.1`t`r`n"
+    "$old\`t3.4.1`t`r`n" +
+    "$($old -replace '\\', '/')`t3.4.1`t`r`n" +
+    "$root\old\..\old\paneldeck-data`t3.4.1`t`r`n" +
+    "old\paneldeck-data`t3.4.1`t`r`n" +
+    "$target.bak`t3.4.1`t`r`n"
   [IO.File]::WriteAllText((Join-Path $bk 'data-folders.txt'), $crumb, [Text.Encoding]::Unicode)
   $oldHash = Hash $old
 
@@ -136,11 +158,12 @@ try {
   $r = Run -take $old -envData $envDir -uninstall
   Check 'A: läuft durch (Code 0)' ($r.code -eq 0 -and $r.lines -contains 'end') "code=$($r.code)"
   $f = Finds $r
-  Check 'A: zwei Funde (Ziel, Profil, fehlender Ordner und Doppelte fallen weg)' ($f.Count -eq 2) ($f -join ' / ')
+  Check 'A: zwei Funde (Ziel, Profil, fehlender Ordner, Doppelte, „/“, „..“, relativ, Geschwister des Ziels fallen weg)' ($f.Count -eq 2) ($f -join ' / ')
   Check 'A: Fund 1 = alte Installation mit Version der paneldeck.exe daneben' ($f[0] -like "$old|$exeVer|*") $f[0]
   Check 'A: Fund 2 = PANELDECK_DATA, ohne Version' ($f.Count -ge 2 -and $f[1] -like "$envDir|–|*") $f[1]
   Check 'A: Funde mit Zeit und Größe' (($f | Where-Object { $_ -match '\|\d{4}-\d{1,2}-\d{1,2} \d{1,2}:\d{1,2}\|\d+ KB$' }).Count -eq 2) ($f -join ' / ')
   Check 'A: Ziel frisch' ((Val $r 'targetdata') -eq '')
+  Check 'A: keine laufende Instanz' ((Val $r 'busy') -eq '')
   Check 'A: keine Sicherung nötig (noch keine Daten)' ((Val $r 'backup') -eq '|' -and (PreUpdate).Count -eq 0) (Val $r 'backup')
   Check 'A: Daten kopiert' ((Get-Content "$target\settings.json" -Raw) -like '*De*' -and (Test-Path "$target\paneldeck.db-wal") -and (Test-Path "$target\themes\mine.json"))
   $skipped = @('instance.lock', 'ipc.json', 'x.tmp', 'paneldeck.db-shm', 'profiles', 'backups') | Where-Object { Test-Path (Join-Path $target $_) }
@@ -180,11 +203,81 @@ try {
   Check 'D: kein Zwischenordner übrig' (-not (Test-Path "$inst\paneldeck-data.takeover") -and -not (Test-Path "$inst\paneldeck-data.replaced"))
 
   Write-Host '== E: Sicherung scheitert (gesperrte Datei) → Exit-Code 2, nichts geändert'
+  $n0 = (PreUpdate).Count
   $lock = [IO.File]::Open("$target\state.json", 'Open', 'ReadWrite', 'None')
   try { $r = Run -take $old } finally { $lock.Close() }
   Check 'E: Exit-Code 2' ($r.code -eq 2) "code=$($r.code)"
+  Check 'E: halbe Sicherung wieder entfernt' ((PreUpdate).Count -eq $n0) "vorher $n0, nachher $((PreUpdate).Count)"
   Check 'E: keine Übernahme danach' ((Get-Content "$target\state.json" -Raw) -like '*env*' -and -not (Test-Path "$target\settings.json"))
   Check 'E: Ende nicht erreicht (Setup abgebrochen)' (-not ($r.lines -contains 'end'))
+  Write-Host '== F: Übernahme ersetzt ein Ziel mit Profilen und Sicherungen → profiles\ und backups\ des Ziels bleiben'
+  ResetTarget
+  $r = Run -take $old
+  Check 'F: übernommen' ($r.code -eq 0 -and (Raw "$target\settings.json") -like '*De*')
+  Check 'F: profiles\ des bisherigen Ziels mitgenommen' ((Raw "$target\profiles\p\settings.json") -like '*prof*') (Raw "$target\profiles\p\settings.json")
+  Check 'F: backups\ des bisherigen Ziels mitgenommen' ((Raw "$target\backups\auto.db") -like '*target-backup*') (Raw "$target\backups\auto.db")
+  Check 'F: kein Zwischenordner übrig' (NoTemp)
+
+  Write-Host '== G: Quelle fehlt bzw. hat keine Paneldeck-Daten → Ziel unverändert'
+  ResetTarget
+  $before = Hash $target
+  $r = Run -take (Join-Path $root 'gone')
+  Check 'G: fehlende Quelle: Ziel unverändert' ($r.code -eq 0 -and (SameHash $before (Hash $target)) -and (NoTemp))
+  Put "$root\nodata\themes\x.json" '{}'
+  $r = Run -take "$root\nodata"
+  Check 'G: Quelle ohne Erkennungsdatei: Ziel unverändert' ($r.code -eq 0 -and (SameHash $before (Hash $target)) -and (NoTemp))
+
+  Write-Host '== H: Tausch scheitert → bisheriger Datenordner kommt zurück'
+  ResetTarget
+  $before = Hash $target
+  $r = Run -take $old -fail ',swap,'
+  Check 'H: Ziel unverändert, keine Reste' ($r.code -eq 0 -and (SameHash $before (Hash $target)) -and (NoTemp))
+
+  Write-Host '== I: Tausch UND Zurückholen scheitern → .replaced bleibt, nichts gelöscht'
+  ResetTarget
+  $r = Run -take $old -fail ',swap,rollback,'
+  Check 'I: läuft durch' ($r.code -eq 0 -and $r.lines -contains 'end') "code=$($r.code)"
+  Check 'I: bisheriger Datenordner liegt vollständig in .replaced' ((SameHash $before (Hash "$inst\paneldeck-data.replaced")) -and -not (Test-Path $target))
+
+  Write-Host '== J: nächster Lauf holt .replaced zurück und übernimmt nichts'
+  $r = Run -take $old
+  Check 'J: Ziel zurückgeholt, nichts übernommen' ($r.code -eq 0 -and (SameHash $before (Hash $target)) -and (NoTemp))
+
+  Write-Host '== K: altes .replaced neben dem Ziel → nichts übernehmen, nichts löschen'
+  ResetTarget
+  Put "$inst\paneldeck-data.replaced\state.json" 'leftover'
+  $r = Run -take $old
+  Check 'K: Ziel und .replaced unverändert' ($r.code -eq 0 -and (SameHash $before (Hash $target)) -and (Raw "$inst\paneldeck-data.replaced\state.json") -eq 'leftover')
+  Remove-Item -Recurse -Force "$inst\paneldeck-data.replaced"
+
+  Write-Host '== L: profiles\ lässt sich nicht verschieben → übernommen, .replaced bleibt mit profiles\'
+  ResetTarget
+  $r = Run -take $old -fail ',carry,'
+  Check 'L: übernommen' ($r.code -eq 0 -and (Raw "$target\settings.json") -like '*De*')
+  Check 'L: .replaced behalten (mit profiles\ und backups\)' ((Raw "$inst\paneldeck-data.replaced\profiles\p\settings.json") -like '*prof*' -and (Test-Path "$inst\paneldeck-data.replaced\backups\auto.db"))
+  Remove-Item -Recurse -Force "$inst\paneldeck-data.replaced"
+
+  Write-Host '== M: Paneldeck läuft auf dem Ziel (instance.lock gesperrt, auch im Profil) → nichts übernommen'
+  ResetTarget
+  Put "$target\instance.lock" ''
+  $before = Hash $target
+  $fs = [IO.File]::Open("$target\instance.lock", 'Open', 'ReadWrite', 'ReadWrite')
+  try { $fs.Lock(0, 1); $r = Run -take $old } finally { $fs.Close() }
+  Check 'M: gesperrt erkannt' ((Val $r 'busy') -eq "$target\instance.lock") (Val $r 'busy')
+  Check 'M: Ziel unverändert' ($r.code -eq 0 -and (SameHash $before (Hash $target)) -and (NoTemp))
+  Put "$target\profiles\p\instance.lock" ''
+  $fs = [IO.File]::Open("$target\profiles\p\instance.lock", 'Open', 'ReadWrite', 'ReadWrite')
+  try { $fs.Lock(0, 1); $r = Run } finally { $fs.Close() }
+  Check 'M: gesperrtes Profil erkannt' ((Val $r 'busy') -eq "$target\profiles\p\instance.lock") (Val $r 'busy')
+  $r = Run
+  Check 'M: ohne Sperre frei (liegengebliebene instance.lock)' ((Val $r 'busy') -eq '') (Val $r 'busy')
+
+  Write-Host '== N: gültiges /BACKUPDONE, aber mit Übernahme → Installer sichert selbst'
+  ResetTarget
+  Put "$mine\paneldeck-backup.json" '{}'
+  $n0 = (PreUpdate).Count
+  $r = Run -extra @("/BACKUPDONE=`"$mine`"") -take $old
+  Check 'N: eigene Sicherung trotz /BACKUPDONE' ((Val $r 'backup') -like "$bk\*-pre-9.9.9*|" -and (PreUpdate).Count -eq $n0 + 1 -and (Test-Path "$((Val $r 'backup') -replace '\|$','')\profiles\p\settings.json")) (Val $r 'backup')
 }
 finally {
   if (-not $Keep) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue } else { Write-Host "Ordner: $root" }

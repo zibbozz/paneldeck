@@ -7,7 +7,9 @@
 ; Uninstall\Paneldeck InstallLocation, Run-Werte „Paneldeck…“, Kontextmenü-Befehle, PANELDECK_DATA in HKCU\Environment)
 ; samt Prozess-Umgebung PANELDECK_DATA, Standardorte %APPDATA%\Paneldeck und %LOCALAPPDATA%\Programs\Paneldeck\paneldeck-data.
 ; Ein Fund zählt nur, wenn darin settings.json, state.json oder paneldeck.db liegt; nie der Ziel-Datenordner selbst, keiner
-; darin oder darüber, keine Profile (…\profiles\…), höchstens PD_MAX_FINDS. Mit -DPD_TEST_NO_SYSTEM (nur Tests,
+; darin oder darüber, keine Geschwister wie paneldeck-data.replaced, keine Profile (…\profiles\…), nur volle Pfade (X:\…
+; oder \\server\freigabe\…; keine Laufwerks-/Freigabe-Wurzel, kein „/“, „..“, „?“), höchstens PD_MAX_FINDS. Mit
+; -DPD_TEST_NO_SYSTEM (nur Tests,
 ; tools/installer-logic-test.ps1) nur die Brotkrume und PANELDECK_DATA der Prozess-Umgebung – keine Registry, keine echten
 ; Standardorte.
 ;
@@ -17,7 +19,9 @@
 ; Modus erscheint keine Seite und es wird nie übernommen.
 ;
 ; Übernahme (PdApplyTakeover, in SecMain nach BackupDataDir): immer KOPIEREN (das Original bleibt), erst nach
-; paneldeck-data.takeover, dann tauschen; der bisherige Inhalt liegt in der Sicherung vor dem Update.
+; paneldeck-data.takeover, dann tauschen; profiles\ und backups\ des bisherigen Datenordners wandern in den neuen, der
+; ganze bisherige Inhalt liegt außerdem in der Sicherung vor dem Update. Läuft Paneldeck auf dem Ziel, wird nichts
+; übernommen. Einzelheiten: data-logic.nsh.
 
 
 !include "data-logic.nsh"
