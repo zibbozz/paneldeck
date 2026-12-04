@@ -1,10 +1,11 @@
 ﻿# Bereitet einen Lauf der Installer-Szenarien von #472 in der Windows Sandbox vor – STARTET sie aber nicht.
 # Dort laufen die echten Installer und Deinstaller (Registry, %LOCALAPPDATA%, Startmenü) – auf dem Entwicklungsrechner
 # nie. Die Sandbox ist eine Wegwerf-VM ohne Netz; nach dem Schließen ist alles weg außer dem gemappten Ordner.
-#   .\tools\sandbox-test.ps1 -Old <alter Setup.exe> -New <neuer Setup.exe> [-NewFull <neuer Setup-full.exe>] [-Out <ordner>] [-Manual]
+#   .\tools\sandbox-test.ps1 -Old <alter Setup.exe> -New <neuer Setup.exe> [-NewFull <neuer Setup-full.exe>] [-Out <ordner>] [-Exe <paneldeck.exe>] [-Manual]
 # -Old:     der alte Installer, z. B. Paneldeck-Setup-3.4.1-full.exe (selbst bereitstellen – das Skript lädt nichts herunter).
 # -New:     der neue Installer (Lite), z. B. dist\Paneldeck-Setup-3.5.2.exe oder ein Probelauf von release.sh --no-git.
 # -NewFull: optional der neue Full-Installer (für update-test.ps1 -Full).
+# -Exe:     die paneldeck.exe zum neuen Installer (Standard: dist\paneldeck-<version>.exe neben -New).
 # -Out:     der Ordner, der in die Sandbox gemappt wird (Standard: %TEMP%\pd-sandbox-<zeit>); wird neu angelegt.
 # -Manual:  nach den automatischen Szenarien auch die Schritte zum Klicken (Seite „Daten gefunden“, Übersicht,
 #           Deinstaller mit „Daten löschen“) – das Fenster in der Sandbox führt durch und prüft danach.
