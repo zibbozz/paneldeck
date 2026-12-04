@@ -464,6 +464,54 @@ try {
   Check 'unbekannte Sitzung' ((Code (Tool 'send_text' @{ session = 99999; text = 'x' })) -eq 'not_found')
   Check 'Fehlertexte sind standardmaessig englisch (keine Umlaute)' ((Tool 'send_text' @{ session = 99999; text = 'x' }).text -notmatch '[äöüÄÖÜß]')
   Check 'fremde Sitzung nicht schliessbar' ((Code (Tool 'close_session' @{ session = $sid })) -eq 'forbidden')
+
+  Write-Host "== Besitz und Kurznamen (#460)" -ForegroundColor Cyan
+  # Der Smoke kann im Hinweis nicht klicken: geprueft werden Besitz beim Anlegen, Kurznamen, Timeout (Frage bleibt offen),
+  # Zurueckziehen/Zurueckgeben und die Rechte. Zulassen/Ablehnen/Sperre: TESTPLAN Abschnitt 124.
+  $tlo = Rpc 'tools/list'
+  $ro = @($tlo.result.tools | Where-Object name -eq 'request_ownership')
+  $rtSchema = @($tlo.result.tools | Where-Object name -eq 'read_terminal')
+  Check 'tools/list: request_ownership und release_ownership (Steuern), session nimmt auch den Kurznamen (#460)' ($ro.Count -eq 1 -and @($tlo.result.tools | Where-Object name -eq 'release_ownership').Count -eq 1 -and @($rtSchema[0].inputSchema.properties.session.type) -contains 'string') ($ro | ConvertTo-Json -Compress -Depth 6)
+  $own = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Smoke Own' }
+  $OW = $own.data.id
+  Check 'create_session: owner = eigene Bruecke (ext-xxxx), handle aus dem Namen (#460)' (-not $own.err -and "$($own.data.owner)" -match '^ext-[0-9a-f]{4}$' -and "$($own.data.handle)" -match '^smoke-own(-\d+)?$') $own.text
+  $lsO = (Tool 'list_sessions').data.sessions
+  $mine = $lsO | Where-Object { $_.id -eq $OW }
+  $usr = $lsO | Where-Object { $_.id -eq $sid }
+  Check 'list_sessions: owner/you_own/handle (#460)' ($mine.owner -eq $own.data.owner -and $mine.you_own -eq $true -and $mine.handle -eq $own.data.handle -and $usr.owner -eq 'user' -and $usr.you_own -eq $false -and "$($usr.handle)" -match '^[a-z][a-z0-9-]*$') ($mine | ConvertTo-Json -Compress -Depth 4)
+  $wo = Tool 'whoami'
+  Check 'whoami von aussen: agent_label = owner, owned enthaelt die Sitzung (#460)' ($wo.data.agent_label -eq $own.data.owner -and @($wo.data.owned) -contains $OW -and @($wo.data.owned) -notcontains $sid) $wo.text
+  Start-Sleep 3
+  $rh = Tool 'read_terminal' @{ session = $own.data.handle; lines = 5 }
+  Check 'Kurzname statt Kennung: read_terminal (#460)' (-not $rh.err -and $rh.data.session -eq $OW) $rh.text
+  foreach ($bad in @("$($own.data.handle)".ToUpper(), 'smoke', "$($own.data.handle)-", 'gibts-nicht-460')) {
+    Check "Kurzname nur exakt: '$bad' -> not_found (#460)" ((Code (Tool 'read_terminal' @{ session = $bad })) -eq 'not_found')
+  }
+  $nf = Tool 'send_text' @{ session = 'gibts-nicht-460'; text = 'x' }
+  Check 'unbekannter Kurzname: details.reason unknown_handle (#460)' ((Code $nf) -eq 'not_found' -and $nf.text -match 'unknown_handle') $nf.text
+  # Fremde Sitzung (vom Nutzer): forbidden mit not_owner; Frage nach Besitz -> timeout, Frage bleibt offen.
+  $cf = Tool 'close_session' @{ session = $sid }
+  Check 'close_session auf Sitzung des Nutzers: forbidden, details.reason not_owner (#460)' ((Code $cf) -eq 'forbidden' -and $cf.text -match 'not_owner') $cf.text
+  $t0 = Get-Date
+  $rq = Tool 'request_ownership' @{ session = $sid; reason = 'smoke #460'; timeout_secs = 2 } 30000
+  $took = ((Get-Date) - $t0).TotalSeconds
+  Check 'request_ownership: ohne Antwort des Nutzers result timeout, question_open (#460)' (-not $rq.err -and $rq.data.result -eq 'timeout' -and $rq.data.question_open -eq $true -and $rq.data.owner -eq 'user' -and $took -ge 1.5 -and $took -lt 20) "$took s: $($rq.text)"
+  $rq2 = Tool 'request_ownership' @{ session = $usr.handle; timeout_secs = 1 } 30000
+  Check 'request_ownership mit Kurzname: dieselbe offene Frage, wieder timeout (#460)' (-not $rq2.err -and $rq2.data.result -eq 'timeout' -and $rq2.data.session -eq $sid) $rq2.text
+  $wd = Tool 'release_ownership' @{ session = $sid }
+  Check 'release_ownership ohne Besitz: zieht die offene Frage zurueck (#460)' (-not $wd.err -and $wd.data.withdrawn -eq $true -and $wd.data.released -eq $false) $wd.text
+  $wd2 = Tool 'release_ownership' @{ session = $sid }
+  Check 'release_ownership ohne Besitz und ohne Frage: forbidden not_owner (#460)' ((Code $wd2) -eq 'forbidden' -and $wd2.text -match 'not_owner') $wd2.text
+  $ra = Tool 'request_ownership' @{ session = $OW; timeout_secs = 5 }
+  Check 'request_ownership auf eigene Sitzung: sofort granted, already (#460)' (-not $ra.err -and $ra.data.result -eq 'granted' -and $ra.data.already -eq $true) $ra.text
+  [void](Tool 'release_ownership' @{ session = $sid })
+  # Zurueckgeben: danach gehoert die Sitzung keinem Agenten - auch der Anleger darf sie nicht mehr schliessen.
+  $rl = Tool 'release_ownership' @{ session = $OW }
+  Check 'release_ownership: released, owner none (#460)' (-not $rl.err -and $rl.data.released -eq $true -and $rl.data.owner -eq 'none') $rl.text
+  $cl2 = Tool 'close_session' @{ session = $OW }
+  Check 'nach release_ownership: close_session forbidden (not_owner) (#460)' ((Code $cl2) -eq 'forbidden' -and $cl2.text -match 'not_owner') $cl2.text
+  # Die Sitzung bleibt (nur der Nutzer kann sie jetzt schliessen); ihr Prozess wird beendet, damit nichts weiterlaeuft.
+  [void](Tool 'send_text' @{ session = $OW; text = 'exit'; submit = $true })
   Check 'unbekannte Shell' ((Code (Tool 'create_session' @{ shell = 'gibtsnicht' })) -eq 'bad_args')
   Check 'ungueltiger Ordner' ((Code (Tool 'create_session' @{ cwd = "$work\gibtsnicht" })) -eq 'bad_args')
 
@@ -621,6 +669,12 @@ $wait
   Check 'Eltern-Agent steuert sein Kind (run_command)' ($rc.structuredContent.output.Trim() -eq 'kind-ok') ($rc | ConvertTo-Json -Compress -Depth 5)
   $self = InA 'send_text' @{ session = $A; text = 'x' }
   Check 'Eltern-Agent darf nicht in die eigene Sitzung schreiben' ($self.isError -eq $true -and $self.content[0].text -like 'forbidden*')
+  $ownSelf = InA 'request_ownership' @{ session = $A; timeout_secs = 1 }
+  Check 'request_ownership auf die eigene Sitzung: forbidden (#460)' ($ownSelf.isError -eq $true -and $ownSelf.content[0].text -like 'forbidden*') ($ownSelf | ConvertTo-Json -Compress -Depth 5)
+  $kOwn = InA 'request_ownership' @{ session = $K; timeout_secs = 1 }
+  Check 'Agent in Sitzung: angelegtes Kind gehoert ihm (granted, already) (#460)' ($kOwn.isError -ne $true -and $kOwn.structuredContent.result -eq 'granted' -and $kOwn.structuredContent.already -eq $true) ($kOwn | ConvertTo-Json -Compress -Depth 5)
+  $kl2 = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $K })
+  Check 'list_sessions: Kind gehoert der Eltern-Sitzung (owner session:<id>), nicht der Bruecke (#460)' ($kl2.owner -eq "session:$A" -and $kl2.you_own -eq $false) ($kl2 | ConvertTo-Json -Compress -Depth 3)
   # Agenten-Kette, gelockert (#152, Entscheidung des Nutzers): Der Eltern-Agent wurde vom Nutzer gestartet (keine Kette),
   # also ist sein Kind nicht markiert und darf in ihn zurueckschreiben.
   $kw = InS $K 'whoami' @{}

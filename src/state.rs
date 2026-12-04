@@ -609,6 +609,87 @@ pub struct SessionMeta {
     /// fehlend (= vom Nutzer angelegt, das Engste).
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "AgentCreator::lenient")]
     pub agent_creator: Option<AgentCreator>,
+    /// Besitzer der Sitzung für die Agenten-Schnittstelle (seit 3.7.0, #460), nur wenn er vom Anleger abweicht:
+    /// `"user"` (der Nutzer hat den Besitz zurückgenommen), `"none"` (zurückgegeben, gehört keinem Agenten),
+    /// `"external"` (alle Agenten außerhalb von Paneldeck), die Kennung einer Paneldeck-Sitzung (Zahl) oder
+    /// `{"bridge": "<16 Hex>", "pid": <Zahl>}` (eine bestimmte MCP-Brücke außerhalb von Paneldeck; der Schlüssel ist ein
+    /// Hash aus PID und Startzeit des Brücken-Prozesses, vom Hub selbst gebildet). Fehlt: Besitzer = Anleger
+    /// (`agent_creator`) bzw. der Nutzer. Wie `agent_creator` nur beim Speichern gefüllt und beim Laden in den Speicher
+    /// übernommen; Unlesbares lädt als fehlend. Ältere Versionen ignorieren das Feld.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "AgentOwner::lenient")]
+    pub agent_owner: Option<AgentOwner>,
+    /// Kurzer, eindeutiger Name der Sitzung für Agenten (seit 3.7.0, #460, `handle` in den MCP-Antworten), aus dem
+    /// Sitzungsnamen gebildet und für die Lebensdauer der Sitzung fest. Nur beim Speichern gefüllt und beim Laden in den
+    /// Speicher übernommen; Unlesbares (falscher Typ, ungültige Zeichen) lädt als fehlend und wird neu vergeben.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_handle")]
+    pub handle: Option<String>,
+}
+
+/// Wem eine Sitzung für die Agenten-Schnittstelle gehört, so wie es in `state.json` steht (#460).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentOwner {
+    /// Der Nutzer (Besitz zurückgenommen).
+    User,
+    /// Kein Agent (Besitz zurückgegeben).
+    Nobody,
+    /// Alle Agenten außerhalb von Paneldeck (wie vor 3.7.0).
+    External,
+    /// Der Agent in dieser Paneldeck-Sitzung.
+    Session(u64),
+    /// Eine bestimmte MCP-Brücke außerhalb von Paneldeck: Schlüssel (16 Hex-Zeichen) und PID ihres Prozesses.
+    Bridge { key: String, pid: u32 },
+}
+
+/// Gültiger Brücken-Schlüssel: genau 16 Kleinbuchstaben-Hex-Zeichen.
+pub fn valid_bridge_key(k: &str) -> bool {
+    k.len() == 16 && k.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Gültiger Kurzname einer Sitzung (#460): 1–32 Zeichen aus `a-z`, `0-9` und `-`, beginnt mit einem Buchstaben.
+pub fn valid_handle(h: &str) -> bool {
+    (1..=32).contains(&h.len()) && h.starts_with(|c: char| c.is_ascii_lowercase()) && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn lenient_handle<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str().filter(|h| valid_handle(h)).map(str::to_string))
+}
+
+impl AgentOwner {
+    /// Nachsichtig lesen: `"user"`, `"none"`, `"external"`, eine Sitzungskennung > 0 oder `{"bridge", "pid"}` mit
+    /// gültigem Schlüssel und PID > 0; alles andere zählt als fehlend.
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match &v {
+            serde_json::Value::String(s) if s == "user" => Some(AgentOwner::User),
+            serde_json::Value::String(s) if s == "none" => Some(AgentOwner::Nobody),
+            serde_json::Value::String(s) if s == "external" => Some(AgentOwner::External),
+            serde_json::Value::Number(n) => n.as_u64().filter(|n| *n > 0).map(AgentOwner::Session),
+            serde_json::Value::Object(o) => match (o.get("bridge").and_then(|k| k.as_str()), o.get("pid").and_then(|p| p.as_u64())) {
+                (Some(k), Some(pid)) if valid_bridge_key(k) && pid > 0 && pid <= u32::MAX as u64 => Some(AgentOwner::Bridge { key: k.to_string(), pid: pid as u32 }),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+}
+
+impl Serialize for AgentOwner {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            AgentOwner::User => s.serialize_str("user"),
+            AgentOwner::Nobody => s.serialize_str("none"),
+            AgentOwner::External => s.serialize_str("external"),
+            AgentOwner::Session(id) => s.serialize_u64(*id),
+            AgentOwner::Bridge { key, pid } => serde_json::json!({"bridge": key, "pid": pid}).serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentOwner {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        AgentOwner::lenient(d)?.ok_or_else(|| serde::de::Error::custom("agent_owner: \"user\", \"none\", \"external\", a session id or {\"bridge\", \"pid\"}"))
+    }
 }
 
 /// Wer eine Sitzung per MCP angelegt hat, so wie es in `state.json` steht (#450).
@@ -829,6 +910,8 @@ impl Default for SessionMeta {
             env: Vec::new(),
             startup: String::new(),
             agent_creator: None,
+            agent_owner: None,
+            handle: None,
         }
     }
 }
@@ -1943,6 +2026,37 @@ mod kind_tests {
             let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"agent_creator":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
             assert_eq!(m.agent_creator, None, "{bad}");
             assert_eq!(m.id, 4);
+        }
+    }
+
+    /// #460: Besitzer und Kurzname sind optionale Felder – ohne sie (ältere Dateien) fehlen sie und werden nicht
+    /// geschrieben; Unlesbares lädt als fehlend, die Sitzung bleibt.
+    #[test]
+    fn agent_owner_and_handle_roundtrip_and_lenient_loading() {
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert_eq!((m.agent_owner.clone(), m.handle.clone()), (None, None));
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(!s.contains("agent_owner") && !s.contains("handle"), "{s}");
+        let key = "0123456789abcdef".to_string();
+        for (o, json) in [
+            (AgentOwner::User, r#""agent_owner":"user""#.to_string()),
+            (AgentOwner::Nobody, r#""agent_owner":"none""#.to_string()),
+            (AgentOwner::External, r#""agent_owner":"external""#.to_string()),
+            (AgentOwner::Session(7), r#""agent_owner":7"#.to_string()),
+            (AgentOwner::Bridge { key: key.clone(), pid: 4242 }, format!(r#""agent_owner":{{"bridge":"{key}","pid":4242}}"#)),
+        ] {
+            let s = serde_json::to_string(&SessionMeta { id: 9, agent_owner: Some(o.clone()), handle: Some("api-2".into()), ..SessionMeta::default() }).unwrap();
+            assert!(s.contains(&json) && s.contains(r#""handle":"api-2""#), "{s}");
+            let back: SessionMeta = serde_json::from_str(&s).unwrap();
+            assert_eq!((back.agent_owner, back.handle.as_deref()), (Some(o), Some("api-2")));
+        }
+        for bad in [r#"0"#, r#""User""#, r#""closed""#, r#"true"#, r#"null"#, r#"{"bridge":"xyz","pid":1}"#, r#"{"bridge":"0123456789abcdef","pid":0}"#, r#"{"bridge":"0123456789ABCDEF","pid":3}"#, r#"{"pid":3}"#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"agent_owner":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!((m.agent_owner, m.id), (None, 4), "{bad}");
+        }
+        for bad in [r#""""#, r#""API""#, r#""2api""#, r#""a b""#, r#"5"#, r#""-a""#, r#""abcdefghijklmnopqrstuvwxyzabcdefg""#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"handle":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!((m.handle, m.id), (None, 4), "{bad}");
         }
     }
 

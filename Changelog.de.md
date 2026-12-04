@@ -7,6 +7,27 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.7.0] - WIP
+
+### Added
+
+- Agenten-Schnittstelle: **Sitzungen haben einen Besitzer** (#460). Der Besitzer ist der Agent, der eine Sitzung schließen und mit Tickets verknüpfen darf: der Agent, der sie angelegt hat, oder einer, dem der Nutzer sie überlassen hat. `list_sessions` zeigt `owner` (`user`, `none`, `external` = alle Agenten außerhalb von Paneldeck, `session:<id>`, `ext-xxxx` = ein bestimmter Agent außerhalb von Paneldeck, `agent` = eine Sitzung, die du nicht sehen darfst) und `you_own`; `whoami` zeigt `owned` (deine Sitzungen), `handle` und für Agenten außerhalb von Paneldeck `agent_label`; `create_session` liefert `owner` und `handle`. Der Besitz übersteht einen Neustart.
+- Agenten-Schnittstelle: neue Werkzeuge **`request_ownership`** und **`release_ownership`** (#460, Stufe Steuern). `request_ownership {session, reason?, timeout_secs?}` fragt den Nutzer und wartet bis zu `timeout_secs` (Standard 60, höchstens 600) auf die Entscheidung: `result` ist `granted`, `denied` oder `timeout`. Nach einem Timeout bleibt die Frage offen, eine spätere Zusage gilt trotzdem. Der Nutzer wird immer gefragt, auch bei Sitzungen ohne Besitzer; nur `create_session` macht ohne Frage zum Besitzer. `release_ownership` gibt den Besitz zurück (danach gehört die Sitzung keinem Agenten) oder zieht die offene Frage zurück. Neuer Fehlercode `ownership_denied` mit `details.retry_after_ms`: Nach „Ablehnen“ darf derselbe Agent 5 Minuten lang nicht erneut nach dieser Sitzung fragen.
+- **Besitz-Hinweis** im Fenster (#460): Fragt ein Agent nach einer Sitzung, erscheint oben rechts ein Hinweis mit *Zulassen* und *Ablehnen*. Er zeigt, wer fragt, so wie Paneldeck es ermittelt hat (die Sitzung des Agenten bzw. `ext-xxxx` mit der Prozess-ID der Brücke eines Agenten außerhalb von Paneldeck), und den Grund des Agenten gekürzt und als Angabe des Agenten gekennzeichnet. Der Hinweis nimmt nie den Tastaturfokus, keine Taste bestätigt ihn – nur ein Mausklick –, und seine Knöpfe reagieren erst eine Sekunde nach dem Erscheinen. Höchstens drei Hinweise übereinander; eine offene Frage je Agent und Sitzung.
+- Kontextmenü der Sitzung: **Besitz zurücknehmen** (#460) – erscheint, solange ein Agent die Sitzung besitzt; danach gehört sie wieder dir, und kein Agent darf sie schließen.
+- Agenten-Schnittstelle: **Kurznamen für Sitzungen** (`handle`, #460), z. B. `api` oder `api-2`, aus dem Sitzungsnamen gebildet und fest für die Lebensdauer der Sitzung (Umbenennen ändert ihn nicht). Agenten außerhalb von Paneldeck dürfen den Kurznamen überall dort angeben, wo ein Werkzeug `session` nimmt; es zählt nur die genaue Schreibweise (kein Anfang, nichts Ähnliches), ein unbekannter Kurzname ergibt `not_found`. Chats nutzen weiter die Nummer.
+- Chats mit lokalen Modellen: `request_ownership` und `release_ownership` sind je Modell standardmäßig aus (anhaken unter *Einstellungen → Modelle → Server & Modelle*); `owner`, `you_own` und `handle` sind immer da.
+- Tutorial: Schritt *Wem eine Sitzung gehört* in der Tour *Agenten-Schnittstelle (MCP)* (Hinweis und Eintrag im Kontextmenü).
+- Datenformat: `state.json` → Sitzungen bekommen die optionalen Felder `agent_owner` (`"user"`, `"none"`, `"external"`, eine Sitzungskennung oder `{"bridge": "<Schlüssel>", "pid": <n>}`) und `handle`. Beide werden nur geschrieben, wenn sie gesetzt sind; ältere Versionen ignorieren sie, Unlesbares lädt als fehlend.
+
+### Changed
+
+- Agenten-Schnittstelle: **Der Besitz ersetzt die Rechte des Anlegers** (#460). `close_session` und `link_terminal` auf einer anderen Sitzung brauchen jetzt den Besitz statt „selbst angelegt“; ohne Zusage bleibt der Anleger der Besitzer, für schon angelegte Sitzungen ändert sich also nichts. Schreiben in Sitzungen folgt denselben Regeln wie bisher, und der Besitz hebt nie die Sperre einer Agenten-Kette auf. Ablehnungen behalten den Code `forbidden` und tragen `details.reason` = `not_owner`.
+
+### Security
+
+- Agenten-Schnittstelle: **Ein Agent außerhalb von Paneldeck kann die Sitzungen, die ein anderer Agent außerhalb von Paneldeck angelegt hat, nicht mehr schließen oder verknüpfen** (#460). Bisher galt jeder externe Agent als Anleger jeder Sitzung, die irgendein externer Agent angelegt hatte. Eine Sitzung, die ein externer Agent anlegt, gehört jetzt genau seinem Brücken-Prozess (Schlüssel = Hash aus Prozess-ID und Startzeit, von Paneldeck ermittelt, nie vom Client übernommen; Antworten zeigen nur `ext-xxxx`). Endet diese Brücke, fällt die Sitzung wie bisher an „alle Agenten außerhalb von Paneldeck“ zurück. Vor 3.7.0 angelegte Sitzungen behalten die alte Regel, bis jemand den Besitz übernimmt.
+
 ## [3.6.0] - WIP
 
 ### Fixed
@@ -829,6 +850,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1

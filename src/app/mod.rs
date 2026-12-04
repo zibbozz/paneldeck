@@ -542,6 +542,8 @@ enum Action {
     CopyId(u64),
     /// Agenten-Kette einer Sitzung aufheben (nur der Nutzer, Kontextmenü, #152).
     ResetAgentChain(u64),
+    /// Besitz eines Agenten an der Sitzung zurücknehmen (nur der Nutzer, Kontextmenü, #460).
+    TakeBackOwnership(u64),
     /// Mini-Suche „Ticket verknüpfen“ für die Sitzung öffnen.
     LinkTicket(u64),
     /// Ticket öffnen (Chip, Palette).
@@ -1633,6 +1635,9 @@ impl App {
         // Herkunft der von Agenten angelegten Sitzungen (#450): zurück in `mcp.created` (dort allein gepflegt).
         let origins: Vec<(u64, Option<state::AgentCreator>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_creator.take())).collect();
         app.mcp.restore_created(&origins);
+        // Besitzer und Kurznamen (#460): ebenso zurück in den Speicher (`mcp.own`).
+        let owners: Vec<(u64, Option<state::AgentOwner>, Option<String>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_owner.take(), e.meta.handle.take())).collect();
+        app.restore_owners(&owners);
         // Keine Id vergeben, zu der noch Verlauf/Scrollback daliegt (Absturz vor dem Speichern, zurückgesetzte state.json).
         app.next_id = app.next_id.max(chatmod::store::max_used_id(&app.dir).saturating_add(1));
         // Projekte: ältere Stände ohne Projekte bekommen ein Standardprojekt.
@@ -3016,6 +3021,8 @@ impl App {
                 .map(|(id, e)| {
                     let mut m = e.meta.clone();
                     m.agent_creator = self.mcp.creator_saved(*id);
+                    // Besitzer und Kurzname (#460, `McpState::own`).
+                    (m.agent_owner, m.handle) = self.owner_saved(*id);
                     m
                 })
                 .collect(),
@@ -4416,6 +4423,7 @@ impl App {
                     self.save_state();
                 }
             }
+            Action::TakeBackOwnership(id) => self.take_back_ownership(id),
             Action::LinkTicket(id) => self.tlinks_open_picker(id),
             Action::OpenTicket(id) => self.open_ticket_from_anywhere(id),
             Action::UnlinkTicket(session, ticket) => self.tlinks_unlink(ticket, session),
@@ -5081,6 +5089,8 @@ impl eframe::App for App {
             self.notice_ui(ctx);
             self.toasts_ui(ctx);
             self.access_dialog_ui(ctx);
+            // Besitz-Fragen der Agenten (#460): nicht modal, nimmt nie den Fokus.
+            self.ownership_ui(ctx);
             self.time_overlay(ctx);
         }
         // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.

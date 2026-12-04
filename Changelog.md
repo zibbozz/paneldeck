@@ -7,6 +7,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.7.0] - WIP
+
+### Added
+
+- Agent interface: **sessions have an owner** (#460). The owner is the agent that may close a session and link it to tickets: the agent that created it, or one the user handed it to. `list_sessions` shows `owner` (`user`, `none`, `external` = every agent outside Paneldeck, `session:<id>`, `ext-xxxx` = one particular agent outside Paneldeck, `agent` = a session you cannot see) and `you_own`; `whoami` shows `owned` (the sessions you own), `handle` and, for agents outside Paneldeck, `agent_label`; `create_session` returns `owner` and `handle`. Ownership survives a restart.
+- Agent interface: new tools **`request_ownership`** and **`release_ownership`** (#460, level Control). `request_ownership {session, reason?, timeout_secs?}` asks the user and waits up to `timeout_secs` (default 60, at most 600) for the decision: `result` is `granted`, `denied` or `timeout`. After a timeout the question stays open and a later approval still applies. The user is always asked, also for sessions without an owner; `create_session` is the only way to ownership without asking. `release_ownership` gives ownership back (the session then belongs to no agent) or withdraws the open question. New error code `ownership_denied` with `details.retry_after_ms`: after Deny the same agent may not ask for that session again for 5 minutes.
+- **Ownership notice** in the window (#460): when an agent asks for a session, a notice appears at the top right with *Allow* and *Deny*. It shows who asks as Paneldeck determined it (the agent's session, or `ext-xxxx` with the process ID of the bridge of an agent outside Paneldeck) and the agent's reason, shortened and marked as stated by the agent. The notice never takes the keyboard focus, no key confirms it – only a mouse click – and its buttons react only one second after it appears. At most three notices are stacked; one open question per agent and session.
+- Session context menu: **Take back ownership** (#460) – shown while an agent owns the session; afterwards it belongs to you again and no agent may close it.
+- Agent interface: **short session names** (`handle`, #460), e.g. `api` or `api-2`, derived from the session name and fixed for the session's lifetime (renaming does not change it). Agents outside Paneldeck may pass the handle wherever a tool takes `session`; only an exact match counts (no prefixes, no similar names), an unknown handle returns `not_found`. Chats keep using the numeric id.
+- Chats with local models: `request_ownership` and `release_ownership` are off by default per model (tick them in *Settings → Models → Servers & models*); `owner`, `you_own` and `handle` are always there.
+- Tutorial: step *Who owns a session* in the tour *Agent interface (MCP)* (notice and context menu entry).
+- Data format: `state.json` → sessions get the optional fields `agent_owner` (`"user"`, `"none"`, `"external"`, a session id or `{"bridge": "<key>", "pid": <n>}`) and `handle`. Both are only written when set; older versions ignore them, unreadable values load as missing.
+
+### Changed
+
+- Agent interface: **ownership replaces the creator's rights** (#460). `close_session` and `link_terminal` on another session now need ownership instead of "created it"; without a grant the creator stays the owner, so nothing changes for sessions created before. Writing into sessions follows the same rules as before, and ownership never lifts an agent-chain lock. Refusals keep the code `forbidden` and carry `details.reason` = `not_owner`.
+
+### Security
+
+- Agent interface: **one agent outside Paneldeck can no longer close or link the sessions another agent outside Paneldeck created** (#460). Until now every external agent counted as the creator of every session any external agent had created. A session an external agent creates now belongs to exactly its bridge process (key = hash of process ID and start time, determined by Paneldeck, never taken from the client; replies only show `ext-xxxx`). When that bridge ends, the session falls back to "all agents outside Paneldeck" as before. Sessions created before 3.7.0 keep the old rule until someone takes over ownership.
+
 ## [3.6.0] - WIP
 
 ### Fixed
@@ -829,6 +850,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1

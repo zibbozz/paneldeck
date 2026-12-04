@@ -817,6 +817,19 @@ impl App {
                 actions.push(Action::ResetAgentChain(id));
                 ui.close();
             }
+            // Besitz (#460): nur der Nutzer nimmt ihn zurück (nie über MCP); danach darf kein Agent die Sitzung schließen.
+            if self.session_agent_owned(id)
+                && ui
+                    .button(lang.t("Besitz zurücknehmen", "Take back ownership"))
+                    .on_hover_text(lang.t(
+                        "Die Sitzung gehört gerade einem Agenten (er darf sie schließen und verknüpfen). Zurücknehmen: sie gehört wieder dir.",
+                        "An agent owns this session (it may close and link it). Take back: it belongs to you again.",
+                    ))
+                    .clicked()
+            {
+                actions.push(Action::TakeBackOwnership(id));
+                ui.close();
+            }
             if self.tlinks.enabled && ui.button(lang.t("Ticket verknüpfen …", "Link ticket …")).clicked() {
                 actions.push(Action::LinkTicket(id));
                 ui.close();

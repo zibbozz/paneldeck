@@ -862,6 +862,8 @@ impl App {
             self.notice_ui(ctx);
             self.toasts_ui(ctx);
             self.time_overlay(ctx);
+            // Besitz-Fragen (#460) dort, wo der Nutzer gerade arbeitet.
+            self.ownership_ui(ctx);
         }
         self.text_prompt_ui(ctx, &mut actions);
         self.dialogs(ctx, &mut actions);
