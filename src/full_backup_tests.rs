@@ -77,6 +77,19 @@ fn names_round_trip() {
 }
 
 #[test]
+#[cfg(not(windows))]
+fn folder_name_is_stable_per_data_folder() {
+    // Unter Linux/macOS ist `\` kein Trenner – dieselben Regeln mit Unix-Pfaden.
+    let a = folder_name(Path::new("/home/x/.local/share/paneldeck/paneldeck-data"));
+    assert!(a.starts_with("paneldeck-data-") && a.len() == "paneldeck-data-".len() + 8, "{a}");
+    assert_eq!(a, folder_name(Path::new("/home/x/.local/share/paneldeck/paneldeck-data/")));
+    assert_ne!(a, folder_name(Path::new("/opt/pd/paneldeck-data")), "gleicher Name, anderer Ordner → anderer Unterordner");
+    assert!(folder_name(Path::new("/opt/pd/profiles/Mein Profil")).starts_with("Mein_Profil-"));
+    assert!(folder_name(Path::new("/")).starts_with("data-"));
+}
+
+#[test]
+#[cfg(windows)]
 fn folder_name_is_stable_per_data_folder() {
     let a = folder_name(Path::new(r"C:\Users\x\AppData\Local\Programs\Paneldeck\paneldeck-data"));
     assert!(a.starts_with("paneldeck-data-") && a.len() == "paneldeck-data-".len() + 8, "{a}");
