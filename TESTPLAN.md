@@ -1809,11 +1809,11 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Absturz:** (nur falls der Treiber abstürzt) „Genaue Berechnung nicht möglich (llama-fit-params ist abgestürzt …)“, kein Windows-Absturzdialog; nach Neustart von Paneldeck „… schon abgestürzt …, nicht erneut versucht“ und **Erneut versuchen** probiert es noch einmal.
 - [ ] **Freier Grafikspeicher:** ein zweites Programm belegt Grafikspeicher (z. B. Spiel/Browser-Video) → nach **Neu berechnen** sinkt „frei“, das Urteil kann auf **knapp**/**passt nicht** wechseln.
 
-## 124 · Claude-Nutzung in der Seitenleiste: Limits, Kontext, Modell (#457, 3.6.0)
+## 125 · Claude-Nutzung in der Seitenleiste: Limits, Kontext, Modell (#457, 3.6.0)
 
 Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigenem Datenordner. **Nie das echte `~/.claude` verwenden:** Paneldeck und die Claude-Sitzungen mit `CLAUDE_CONFIG_DIR=E:\paneldeck-test\claude-cfg` starten (als Profil-Umgebungsvariable oder in der Shell vor dem Start); dort liegt eine `settings.json` mit einer eigenen Statuszeile, z. B. `{"statusLine":{"type":"command","command":"node \"E:/paneldeck-test/claude-cfg/line.js\"","padding":1}}` (`line.js` gibt eine erkennbare Zeile aus). Claude Code ist installiert und angemeldet (die Limits kommen nur mit einem Abo-Konto). Zwei Claude-Sitzungen A und B in zwei Ordnern.
 
-**§121a – Ein- und Ausschalten**
+**§125a – Ein- und Ausschalten**
 
 - [ ] **Standard aus:** *Einstellungen → Claude → Hooks*: „Nutzung in der Seitenleiste“ ist **aus**; `settings.json` im Test-Claude-Ordner unverändert, in der Seitenleiste keine Balken, keine Kontext-/Modellangabe an den Sitzungen.
 - [ ] **Einschalten:** Schalter an → `settings.json` hat `statusLine` mit `… paneldeck.exe" --statusline` (und `padding: 1` wie vorher); daneben `paneldeck-statusline-backup.json` mit dem alten Eintrag; keine Fehlermeldung. Die übrigen Einträge der Datei sind unverändert.
@@ -1826,7 +1826,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Kaputte Datei:** `settings.json` mit ungültigem JSON → Einschalten zeigt eine rote Meldung, die Datei bleibt unverändert, der Schalter bleibt aus.
 - [ ] **Suche:** in den Einstellungen nach „statusline“, „Statuszeile“, „Token“ suchen → beide Einträge werden gefunden.
 
-**§121b – Balken, Kontext und Modell**
+**§125b – Balken, Kontext und Modell**
 
 - [ ] **Balken:** eine Nachricht in Sitzung A schicken → nach der Antwort erscheinen oben in der Seitenleiste zwei Balken „5 h“ und „7 d“ mit Prozent und „↻ 2h05m“ (Zeit bis zum Zurücksetzen); Farbe grün, ab 70 % gelb, ab 90 % rot; Balkenlänge passt zum Prozentwert. Tooltip: Name des Limits, „n % verbraucht“, Uhrzeit des Zurücksetzens, „Stand vor …“.
 - [ ] **Neuester Wert gilt für alle:** danach in Sitzung B eine Nachricht schicken → die Balken aktualisieren sich (Prozent steigt nie nach unten, solange das Fenster dasselbe ist); die Limits stehen nur einmal oben, nicht je Sitzung.
@@ -1838,7 +1838,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Neue Konversation:** in Sitzung A `/clear` → der Kontext springt auf den neuen Wert (kein alter Wert bleibt stehen).
 - [ ] **Sprache:** Deutsch/Englisch umschalten → Balkentexte, Tooltips und Einstellungen wechseln mit; Tausenderpunkte bzw. -kommas passend.
 
-**§121c – Robustheit und Agenten**
+**§125c – Robustheit und Agenten**
 
 - [ ] **Hub nicht erreichbar:** Paneldeck beenden, in der noch laufenden Claude-Sitzung weiterarbeiten → die Statuszeile von Claude Code bleibt **unverzögert** und zeigt weiter die alte Zeile (kein Hängen, keine Fehlerzeile).
 - [ ] **Claude außerhalb von Paneldeck** (normales PowerShell-Fenster mit demselben `CLAUDE_CONFIG_DIR`): die Statuszeile zeigt ebenfalls die alte Zeile; Paneldeck bekommt nichts davon und zeigt nichts Falsches.
@@ -1848,7 +1848,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Claude außerhalb von Paneldeck / Projekt mit eigener `statusLine`:** Claude in einem fremden Terminal ändert die Anzeige nicht (keine PANELDECK_*-Umgebung, nichts wird gemeldet). Projekt mit eigener `statusLine` in `.claude/settings.json`: die Sitzung zeigt im Tooltip nur den Hinweis „Statuszeile: keine Daten …“; die Projektdatei bleibt unverändert.
 - [ ] **Hooks unberührt:** Status der Sitzungen (Arbeitet/Fertig/Freigabe) und globale Hooks verhalten sich wie vorher; *Hooks entfernen* lässt den `statusLine`-Eintrag in Ruhe und umgekehrt.
 
-## 124 · Eigene Systemprompts für Chats (#479, 3.6.0)
+## 126 · Eigene Systemprompts für Chats (#479, 3.6.0)
 
 Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner; ein Ollama-/OpenAI-kompatibler Server (oder ein Schein-Server) mit mindestens zwei Modellen eingetragen. Für Textdateien zwei Dateien `Pirat.md` („Du bist {{char}} auf {{os}}.“) und `Kurz.txt` anlegen.
 
@@ -1867,7 +1867,7 @@ Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner; ein Ollama-
 - [ ] **Kompatibilität:** `system-prompts.json` von Hand beschädigen (ein Eintrag mit falschem Typ, ein kaputtes Zeichen am Dateiende) → kaputter Eintrag fehlt, Rest lädt; unlesbare Datei → Hinweis-Dialog des Starts (#470). Ältere Version mit den neuen Dateien starten → läuft, ignoriert sie.
 
 
-## 124 · Agenten-Schnittstelle: editor_open/editor_list bei noch nicht geladenen Tabs (#465, 3.6.0)
+## 127 · Agenten-Schnittstelle: editor_open/editor_list bei noch nicht geladenen Tabs (#465, 3.6.0)
 
 Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner, MCP-Stufe Steuern, Schalter *Agenten dürfen Dateien öffnen* an.
 
@@ -1875,7 +1875,7 @@ Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner, MCP-Stufe S
 - [ ] **WSL:** liegt eine WSL-Datei in einem wiederhergestellten Tab, blockiert `editor_open`/`editor_list` die Oberfläche nicht (die Werte können zunächst noch 0 sein und stimmen beim nächsten Aufruf).
 
 
-## 125 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
+## 128 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
 
 Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner; Smart-Modus an, ein Sprachserver für CSS verfügbar, Hover aktiv (*Einstellungen → Editor → Smart-Modus*).
 
@@ -1885,7 +1885,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Tastenhover:** bei offenem Farbwähler wirkt das Kürzel `ed_hover` weiterhin wie bisher (nur das Maus-Hover ist gesperrt).
 
 
-## 126 · Sprachpaket: PHP-Sprachserver phpactor unter Windows (#445, 3.6.0)
+## 129 · Sprachpaket: PHP-Sprachserver phpactor unter Windows (#445, 3.6.0)
 
 Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **Sprachpaket mit Werkzeug phpactor** (Ordner `langpack\tools\phpactor` mit `phpactor-launcher.php` und `phpactor.phar`, dazu `langpack\tools\php`), Smart-Modus an. Testprojekt mit einer `.php`-Datei, die eine Funktion definiert und aufruft.
 
@@ -1894,7 +1894,7 @@ Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **
 - [ ] **Version prüfen:** *Einstellungen → Editor → Smart-Modus → Sprachpaket* → *Version prüfen* für phpactor zeigt die Version, keine Warnung „geändert“.
 
 
-## 127 · Sprachpaket: eine gemeinsame Kopie der CSS-, HTML- und JSON-Server (#420, 3.6.0)
+## 130 · Sprachpaket: eine gemeinsame Kopie der CSS-, HTML- und JSON-Server (#420, 3.6.0)
 
 Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **frisch gebauten Sprachpaket** (`python tools/langpack.py build <Ordner>`), Smart-Modus an.
 
