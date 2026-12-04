@@ -1065,6 +1065,11 @@ pub struct App {
     statusline_msg: String,
     /// Limits (5 h/7 Tage, kontoweit) und Kontext/Modell je Sitzung aus den Statuszeilen (#457).
     statusboard: statusline::Board,
+    /// Die Sicherung des früheren Statuszeilen-Befehls passt nicht mehr zur Prüfsumme (außerhalb von Paneldeck geändert,
+    /// #457 Review L4): `--statusline` führt ihn nicht aus; Hinweis im Tooltip der Claude-Sitzungen.
+    statusline_blocked: bool,
+    /// Letzte Prüfung von `statusline_blocked` (beim Eintreffen von Meldungen höchstens alle 30 s).
+    statusline_checked: Option<Instant>,
     /// Letzte Gegenprobe des Claude-Status (`claude_status_tick`).
     last_status_check: Instant,
     hooks_msg: String,
@@ -1489,6 +1494,8 @@ impl App {
             statusline_on: false,
             statusline_msg: String::new(),
             statusboard: statusline::Board::default(),
+            statusline_blocked: false,
+            statusline_checked: None,
             last_status_check: Instant::now(),
             hooks_msg: String::new(),
             // Linux-AppImage: die `.AppImage`-Datei (Selbst-Update, Neustart, Integrationen), nicht das eingehängte Abbild.
@@ -1606,6 +1613,7 @@ impl App {
         }
         app.hooks_file = hooks::write_session_settings(&app.dir, &app.exe);
         app.refresh_hooks_global();
+        app.repair_statusline();
         app.refresh_statusline();
         if let Some(other) = &app.hooks_foreign {
             app.spawn_notes.borrow_mut().push(hooks_foreign_note(other));
@@ -2142,15 +2150,27 @@ impl App {
         self.hooks_incomplete = self.hooks_global && path.as_deref().is_some_and(hooks::global_incomplete);
     }
 
-    /// Stand der Statuszeile neu lesen (nur lesend): ist Paneldeck in der settings.json eingetragen?
+    /// Stand der Statuszeile neu lesen (nur lesend): ist Paneldeck in der settings.json eingetragen, und passt die
+    /// Sicherung des früheren Befehls noch zu ihrer Prüfsumme?
     fn refresh_statusline(&mut self) {
-        self.statusline_on = hooks::global_settings_path().as_deref().is_some_and(statusline::installed);
+        let path = hooks::global_settings_path();
+        self.statusline_on = path.as_deref().is_some_and(statusline::installed);
+        self.statusline_blocked = self.statusline_on && path.as_deref().is_some_and(|p| statusline::previous_command(p, std::slice::from_ref(&self.dir)) == statusline::Previous::Blocked);
+        self.statusline_checked = Some(Instant::now());
+    }
+
+    /// Beim Start (#457 Review L6): zeigt unser `statusLine`-Eintrag auf eine .exe, die es nicht mehr gibt, auf diese
+    /// umschreiben (die Sicherung des früheren Eintrags bleibt). Fehler werden still übergangen (nur lesend geprüft).
+    fn repair_statusline(&mut self) {
+        if let Some(p) = hooks::global_settings_path() {
+            let _ = statusline::repair(&p, &self.exe, Some(self.dir.as_path()));
+        }
     }
 
     /// Statuszeile ein- oder ausschalten (#457): trägt Paneldeck als `statusLine` ein bzw. spielt den früheren Eintrag zurück.
     pub(super) fn set_statusline(&mut self, on: bool) {
         self.statusline_msg = match hooks::global_settings_path() {
-            Some(p) => match if on { statusline::install(&p, &self.exe) } else { statusline::uninstall(&p) } {
+            Some(p) => match if on { statusline::install(&p, &self.exe, Some(self.dir.as_path())) } else { statusline::uninstall(&p).and_then(|()| statusline::forget_trust(&self.dir, &p)) } {
                 Ok(()) => String::new(),
                 Err(e) => e,
             },
@@ -2164,17 +2184,24 @@ impl App {
 
     /// Meldungen von `--statusline` einarbeiten (#457).
     fn poll_statusline(&mut self) {
-        let msgs: Vec<(u64, statusline::Info)> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
+        let msgs: Vec<statusline::Report> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
         if msgs.is_empty() {
             return;
         }
         let now = statusline::now_secs();
-        for (sid, info) in msgs {
-            // Ein Chat hat keinen Claude: seine Kennung (gefälscht oder veraltet) darf nichts ändern. Unbekannte Sitzung: nur Limits.
-            let known = self.entries.get(&sid).is_some_and(|e| !e.is_chat());
-            self.statusboard.apply(known.then_some(sid), info, now);
+        for r in msgs {
+            // Wie die Hooks (#260): nur von einer Claude-Sitzung mit dem Schlüssel ihres laufenden Starts. Alles andere
+            // (unbekannte Sitzung, Chat, Terminal ohne Claude, falscher oder fehlender Schlüssel) ändert nichts – auch
+            // nicht die Limits.
+            let session = self.entries.get(&r.session).map(|e| (e.is_claude(), e.session_key.as_str()));
+            if statusline::admit(session, r.key.as_deref()) {
+                self.statusboard.apply(Some(r.session), r.info, now);
+            }
         }
         self.statusboard.retain_sessions(|id| self.entries.contains_key(&id));
+        if self.statusline_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+            self.refresh_statusline();
+        }
     }
 
     /// Hat ein Terminal den Tastaturfokus?

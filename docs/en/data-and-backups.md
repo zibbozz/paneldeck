@@ -335,6 +335,7 @@ All fields are optional; older versions ignore them, and missing fields mean the
 All fields are optional; older versions ignore them, and missing fields mean the defaults.
 - `settings.json` → `claude_context_tokens` (default `false`): show the context of Claude sessions in the sidebar as tokens (`123,456 / 1,000,000`) instead of percent; only an explicit `true` switches it on. See [Usage display](claude-code.md#usage-display-limits-context-and-model).
 - Next to Claude's `settings.json` Paneldeck keeps `paneldeck-statusline-backup.json` while the usage display is on: `{"present": true|false, "previous": <the former statusLine entry>}`. It is deleted when the display is switched off; Paneldeck itself does not read it from anywhere else.
+- `statusline-trust.json` (data folder, new): per Claude `settings.json` (path) the SHA-256 of `paneldeck-statusline-backup.json` as Paneldeck wrote it. `paneldeck.exe --statusline` only runs the previous status line command if the backup still matches; it looks in the data folder of the hub whose terminal Claude runs in, otherwise in the normal data folder. Removed again when the display is switched off. Older versions ignore it.
 - MCP: `get_usage` gains `claude_limits` (total) and `statusline` (per session), see [Agent interface](agent-interface.md).
 
 ## Backups

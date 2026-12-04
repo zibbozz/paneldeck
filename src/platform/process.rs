@@ -563,12 +563,20 @@ impl SessionJob {
     /// das nie (dort entscheidet der Nutzer, siehe oben). `true`, wenn die Grenze gesetzt ist.
     #[cfg(windows)]
     pub fn kill_on_close(&self) -> bool {
+        self.set_kill_on_close(true)
+    }
+
+    /// Die Grenze `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` setzen oder wieder aufheben (der Job hat sonst keine Grenzen). Für
+    /// `--statusline` (#457): während der frühere Befehl läuft gesetzt, danach aufgehoben, damit absichtlich im
+    /// Hintergrund gestartete Prozesse das Ende von Paneldeck überleben.
+    #[cfg(windows)]
+    pub fn set_kill_on_close(&self, on: bool) -> bool {
         use windows_sys::Win32::System::JobObjects::{JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
         jobs().iter().find(|(k, _)| *k == self.key).is_some_and(|&(_, jh)| {
-            // SAFETY: genullte Struktur mit nur dem einen Grenz-Flag; gültiges Job-Handle unter der Sperre.
+            // SAFETY: genullte Struktur mit höchstens dem einen Grenz-Flag; gültiges Job-Handle unter der Sperre.
             unsafe {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                info.BasicLimitInformation.LimitFlags = if on { JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } else { 0 };
                 SetInformationJobObject(jh as windows_sys::Win32::Foundation::HANDLE, JobObjectExtendedLimitInformation, (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) != 0
             }
         })

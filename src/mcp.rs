@@ -229,7 +229,7 @@ pub fn tools() -> Vec<ToolDef> {
             name: "get_usage",
             level: Read,
             group: Group::Always,
-            description: "Token usage and estimated cost (USD) from Claude transcripts: for one session, or the total and today when `session` is omitted. With the status line switched on (Settings > Claude > Hooks) it also returns `claude_limits` (account-wide 5-hour/7-day limits: used_percent, resets_at, updated_at, stale) in the total, and `statusline` (model, context tokens and percent) for a session.",
+            description: "Token usage and estimated cost (USD) from Claude transcripts: for one session, or the total and today when `session` is omitted. With the status line switched on (Settings > Claude > Hooks) it also returns `claude_limits` (account-wide 5-hour/7-day limits: used_percent, resets_at, updated_at, stale) in the total, and `statusline` (model, context tokens and percent, untrusted `note`) for a session.",
             schema: schema(json!({"session": session}), &[]),
         },
         ToolDef {
