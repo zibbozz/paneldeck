@@ -802,7 +802,8 @@ pub fn result_message(tool: &str, r: ToolResult, max: usize) -> (ToolStatus, Str
             }
             (ToolStatus::Ok, cap_for(tool, v, max))
         }
-        Err((code, msg)) => (ToolStatus::Error, cap(error_json(&code, &msg), max)),
+        // Grund-Markierung (#460, `mcp::errors`) abnehmen: das Modell sieht nur die Meldung.
+        Err((code, msg)) => (ToolStatus::Error, cap(error_json(&code, crate::mcp::errors::strip(&msg)), max)),
     }
 }
 

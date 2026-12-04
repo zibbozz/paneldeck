@@ -57,7 +57,7 @@ Paneldeck {{version}} manages the user's real terminals, to-do list and tickets.
 1. Call `whoami` first: your session (null = outside Paneldeck), the sessions you created, your `access` per project, the error codes.
 2. `list_sessions` finds the sessions to work with. Keep calls small: limited `lines`, paging, short timeouts.
 3. To-do mode: {{mode}}. A tool of the other mode returns `wrong_mode`; reload tools/list after the user switches.
-4. All details (access per project, Claude start options, WSL, templates, environment variables, chats, tickets, time, calendar, error codes) are in the descriptions of the tools.
+4. Details (access per project, Claude start options, WSL, templates, environment variables, chats, tickets, time, calendar, error codes) are in the tool descriptions and in `get_instructions`; `find_tool` searches the tools.
 "#;
 
 const BUILTIN_DE: &str = r#"# Paneldeck – Anleitung für Agenten
@@ -80,7 +80,7 @@ Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tic
 1. Rufe zuerst `whoami` auf: deine Sitzung (null = außerhalb von Paneldeck), deine angelegten Sitzungen, dein `access` je Projekt, die Fehlercodes.
 2. `list_sessions` findet die Sitzungen. Halte Aufrufe klein: begrenzte `lines`, Seiten, kurze Wartezeiten.
 3. Todo-Modus: {{mode}}. Ein Werkzeug des anderen Modus liefert `wrong_mode`; lade tools/list neu, wenn der Nutzer umschaltet.
-4. Alle Einzelheiten (Zugriff je Projekt, Claude-Startoptionen, WSL, Vorlagen, Umgebungsvariablen, Chats, Tickets, Zeit, Kalender, Fehlercodes) stehen in den Beschreibungen der Werkzeuge.
+4. Einzelheiten (Zugriff je Projekt, Claude-Startoptionen, WSL, Vorlagen, Umgebungsvariablen, Chats, Tickets, Zeit, Kalender, Fehlercodes) stehen in den Werkzeugbeschreibungen und in `get_instructions`; `find_tool` sucht Werkzeuge.
 "#;
 
 /// Kurzbeschreibung eines Werkzeugs für die Liste im Prompt: (Deutsch, Englisch). Jedes Werkzeug aus `tools()` braucht
@@ -88,6 +88,11 @@ Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tic
 pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name {
         "whoami" => ("Eigene Sitzung und selbst angelegte Sitzungen (Kinder) – zuerst aufrufen.", "Your own session and the sessions you created (children) – call this first."),
+        "get_server_info" => ("Version, Protokoll, Start-Kennung und Sprache von Paneldeck.", "Version, protocol, boot id and language of Paneldeck."),
+        "get_capabilities" => ("Stufen, Modus, Schalter, Grenzen und Funktionen – ohne Pfade oder Werte.", "Levels, mode, switches, limits and features – without paths or values."),
+        "get_instructions" => ("Leitfaden für Agenten: Regeln und Themen (rules, access, sessions, errors …).", "Guide for agents: rules and topics (rules, access, sessions, errors …)."),
+        "help" => ("Vollständige Beschreibung und Schema eines Werkzeugs oder ein Thema des Leitfadens.", "Full description and schema of a tool, or a topic of the guide."),
+        "find_tool" => ("Werkzeuge nach Stichwörtern suchen, mit Stufe und ob gerade nutzbar.", "Search the tools by keyword, with level and whether usable now."),
         "list_sessions" => ("Alle Sitzungen (Terminals und Chats) mit Name, Ordner, Shell, Art und Status.", "All sessions (terminals and chats) with name, folder, shell, kind and status."),
         "read_terminal" => ("Text einer Sitzung lesen (letzte Zeilen oder sichtbarer Bildschirm).", "Read the text of a session (last lines or the visible screen)."),
         "screenshot" => ("Bildschirmfoto des Fensters oder einer Sitzung.", "Screenshot of the window or of one session."),

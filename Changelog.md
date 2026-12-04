@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.7.0] - WIP
+
+### Added
+
+- Agent interface: **errors explain themselves** (#460) – besides `code` and `message` (unchanged) every failed tool call carries `reason` (a stable sub-code from one documented table, e.g. `forbidden`/`level`, `forbidden`/`own_session`, `busy`/`too_many_requests`; without a special reason it equals `code`), `hint` (what to do, in the prompt language from *Settings → Agents → System prompt*) and `retryable` (`true` when the same call can succeed later) – in `structuredContent.error` and as text lines after the message. The table is in the documentation and in `get_instructions` (topic `errors`).
+- Agent interface: every answer carries **`boot_id`** (8 hex characters, new at every start of Paneldeck) and **`boot_time`** next to `request_id` – in `_meta`, the JSON answer and the error text; both `null` when Paneldeck is not running (`hub_not_running`). A new `boot_id` tells an agent that Paneldeck restarted (#460).
+- Agent interface: five **self-description tools** at level Read, in every to-do mode and also for local chats (#460): `get_server_info` (version, protocol versions, `boot_id`, prompt language), `get_capabilities` (global level, level per reachable area, mode, every switch of the user as true/false, limits, features such as Claude mode, WSL, llama.cpp and chats – never paths, ports or values), `get_instructions` (the guide for agents built into the program, English or German: rules, access, sessions, Claude options, chats, tickets, time, editor, processes, errors), `help` (full description and schema of one tool with `available_now` and the reason, or one topic) and `find_tool` (offline search in tool names and descriptions). A locked *General* does not block them.
+- Agent interface: **cancelling and progress** (#460) – the bridge honours `notifications/cancelled`: Paneldeck drops the waiting call (nothing more happens for it, the call log says `cancelled`) and frees its place among the 8 concurrent calls at once. A call sent with `progressToken` gets `notifications/progress` about every 10 seconds while it waits.
+
+### Changed
+
+- Agent interface: an **unknown tool name** and **`arguments` that are not a JSON object** now return a tool error (`not_found` with reason `unknown_tool`, `bad_args` with reason `arguments_not_object`, with `request_id`) instead of the JSON-RPC error `-32602`, so the model sees the hint; at level Off it stays `mcp_disabled`. Only a missing tool name is still `-32602` (#460).
+- Agent interface: the short instructions at `initialize` point to `get_instructions` and `find_tool` (still under 2 KB) (#460).
 ## [3.6.0] - WIP
 
 ### Fixed
@@ -829,6 +842,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
