@@ -3,7 +3,8 @@
 //! startet sonst einen kleinen HTTP-Server mit `/health`, `/props`, `/v1/models`, `/v1/chat/completions` (Datenstrom),
 //! `/tokenize` und `/infill` (KI-Inline-Vervollständigung, #397). Verhalten nach dem Namen der Modelldatei: `crash` =
 //! beim Laden mit Exit-Code 3 beenden, `slow` = 1,5 s laden, `die-later` = nach dem Laden in 1 s abstürzen, `nofim` =
-//! `/infill` antwortet wie llama-server bei einem Modell ohne FIM-Tokens (501). Mit `LLAMA_API_KEY` in der Umgebung braucht alles außer
+//! `/infill` antwortet wie llama-server bei einem Modell ohne FIM-Tokens (501). Unter dem Dateinamen
+//! `llama-fit-params(.exe)` antwortet er wie dieses Programm (#409, siehe [`fit_params`]). Mit `LLAMA_API_KEY` in der Umgebung braucht alles außer
 //! `/health` den Schlüssel. Kein Teil der veröffentlichten Programme; `cargo test` baut ihn als Beispiel.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,8 +17,101 @@ fn arg(args: &[String], names: &[&str]) -> Option<String> {
     args.iter().position(|a| names.contains(&a.as_str())).and_then(|i| args.get(i + 1)).cloned()
 }
 
+const FIT_HELP: &str = include_str!("../src/llm/llamacpp/testdata/fit-params-help-b12835.txt");
+
+/// Wie `llama-fit-params` (#409): heißt die Datei `llama-fit-params(.exe)`, antwortet der Ersatz-Server so, wie das echte
+/// Programm es tut (Format an Build b12835 gemessen, siehe `src/llm/llamacpp/testdata/fit-*.jsonl`): `--help`,
+/// `--version`, sonst JSONL-Zeilen und als letzte Zeile die angepassten Argumente. Server-Optionen (`--host`, `--jinja`,
+/// `--mmproj` …) lehnt es mit Exit-Code 1 ab. Verhalten nach dem Namen der Modelldatei: `fitno` = passt nicht (Exit 1),
+/// `fitload` = Ladefehler (Exit 1), `fitcrash` = Absturz (Windows 0xC0000005, sonst SIGSEGV), `fitslow` = hängt (Zeitlimit),
+/// `fitsmall` = ohne `-c` höchstens 70000 Kontext, `moe` = Experten-Muster (`-ot`) für 3 Schichten bei `-ngl auto`,
+/// `gpu` = eine (Ersatz-)Grafikkarte, wenn nicht `-dev none` (Zahlen frei erfunden: der Entwicklungsrechner konnte das
+/// echte Format der Zeilen für Grafikkarten nicht messen). Die Zahl der Aufrufe zählt `PANELDECK_FAKE_FIT_LOG` (Datei, wenn gesetzt).
+fn fit_params(args: &[String]) {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{FIT_HELP}");
+        return;
+    }
+    if args.iter().any(|a| a == "--version") {
+        println!("version: 1.1.0-dev (build 12835, commit fake)");
+        return;
+    }
+    if let Ok(f) = std::env::var("PANELDECK_FAKE_FIT_LOG") {
+        use std::io::Write as _;
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+            let _ = writeln!(o, "{}", args.join(" "));
+        }
+    }
+    for a in args {
+        if ["--host", "--port", "--jinja", "--no-jinja", "--mmproj", "--api-key", "--no-webui", "-a", "--alias", "--chat-template", "--temp", "-t"].contains(&a.as_str()) {
+            eprintln!("error: invalid argument: {a}");
+            std::process::exit(1);
+        }
+    }
+    let model = arg(args, &["-m", "--model"]).unwrap_or_default();
+    let lower = std::path::Path::new(&model).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let log = |level: &str, msg: &str| println!("{}", serde_json::json!({"type": "log", "time": 1, "level": level, "msg": format!("{msg}\n")}));
+    log("info", "common_params_fit_impl: getting device memory data for initial parameters:");
+    if lower.contains("fitslow") {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+    if lower.contains("fitcrash") {
+        #[cfg(windows)]
+        std::process::exit(0xC000_0005u32 as i32);
+        #[cfg(unix)]
+        // SAFETY: nur ein Signal an den eigenen Prozess (Absturz nachstellen).
+        unsafe {
+            libc::raise(libc::SIGSEGV);
+        }
+    }
+    if lower.contains("fitload") {
+        log("error", &format!("gguf_init_from_file: failed to open GGUF file '{model}' (No such file or directory)"));
+        log("error", "llama_model_load_from_file_impl: failed to load model");
+        log("error", "common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model");
+        log("error", "llama_fit_params: failed to fit CLI arguments to free memory, exiting...");
+        std::process::exit(1);
+    }
+    let ctx: Option<u64> = arg(args, &["-c", "--ctx-size"]).and_then(|c| c.parse().ok());
+    let ngl = arg(args, &["-ngl", "--n-gpu-layers", "--gpu-layers"]).unwrap_or_else(|| "auto".into());
+    let cpu_only = arg(args, &["-dev", "--device"]).is_some_and(|d| d == "none");
+    let gpu = lower.contains("gpu") && !cpu_only && ngl != "0";
+    let (mib_model, mib_compute) = (if lower.contains("gpu") { 8000u64 } else { 1000 }, 200u64);
+    let use_ctx = ctx.unwrap_or_else(|| arg(args, &["-fitc", "--fit-ctx"]).and_then(|c| c.parse().ok()).unwrap_or(4096));
+    let mib_ctx = use_ctx / 64;
+    let rows = |dev: bool| {
+        let host = serde_json::json!({"kind": "host", "name": "Host", "self": if dev { 300 } else { mib_model + mib_ctx + mib_compute }, "model": if dev { 100 } else { mib_model }, "context": if dev { 100 } else { mib_ctx }, "compute": if dev { 100 } else { mib_compute }});
+        if dev {
+            let used = mib_model + mib_ctx + mib_compute;
+            serde_json::json!({"type": "fit_memory_breakdown", "data": {"unit": "MiB", "rows": [{"kind": "device", "name": "Vulkan0 (Fake GPU)", "total": 8192, "free": 6000, "self": used, "model": mib_model, "context": mib_ctx, "compute": mib_compute}, host]}})
+        } else {
+            serde_json::json!({"type": "fit_memory_breakdown", "data": {"unit": "MiB", "rows": [host]}})
+        }
+    };
+    println!("{}", rows(gpu));
+    log("info", "common_params_fit_impl: projected to use 1 MiB of host memory vs. 65536 MiB of total host memory");
+    if lower.contains("fitno") {
+        log("warn", "common_fit_params: failed to fit params to free device memory: was unable to fit model into system memory by reducing context, abort");
+        log("error", "llama_fit_params: failed to fit CLI arguments to free memory, exiting...");
+        std::process::exit(1);
+    }
+    log("info", "common_fit_params: successfully fit params to free device memory");
+    log("info", "llama_fit_params: printing fitted CLI arguments to stdout...");
+    let fitted_ctx = ctx.unwrap_or(if lower.contains("fitsmall") { 70_000 } else { 200_000 });
+    let fitted_ngl: i64 = if gpu && ngl == "auto" { 33 } else if gpu { ngl.parse().unwrap_or(-1) } else { -1 };
+    let mut line = format!("-c {fitted_ctx} -ngl {fitted_ngl}");
+    if lower.contains("moe") && ngl == "auto" && arg(args, &["-ncmoe"]).is_none() && !args.iter().any(|a| a == "-cmoe") {
+        let ot: Vec<String> = (0..3).map(|i| format!("blk\\.{i}\\.ffn_(up|down|gate)_(ch|)exps=CPU")).collect();
+        line.push_str(&format!(" -ot {}", ot.join(",")));
+    }
+    println!("{line}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let me = std::env::current_exe().ok().and_then(|e| e.file_stem().map(|n| n.to_string_lossy().to_ascii_lowercase())).unwrap_or_default();
+    if me.starts_with("llama-fit-params") {
+        return fit_params(&args);
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         return;

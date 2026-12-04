@@ -64,7 +64,7 @@ pub(crate) fn free_port() -> u16 {
 pub(crate) fn spec(server: &str, model: &str, file: &std::path::Path, port: u16) -> LaunchSpec {
     let mut o = LlamaOpts::with_file(&file.display().to_string());
     o.port = Some(port);
-    LaunchSpec { key: Key::new(server, model), program: String::new(), opts: o, ctx: 4096, api_key: None, max_loaded: 1, idle: None }
+    LaunchSpec { key: Key::new(server, model), program: String::new(), opts: o, ctx: 4096, api_key: None, max_loaded: 1, idle: None, fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true }
 }
 
 pub(crate) fn wait_for(m: &'static Manager, key: &Key, what: impl Fn(&Phase) -> bool) -> Phase {

@@ -15,14 +15,14 @@ pub enum RegOp {
 }
 
 #[cfg(windows)]
-pub use win::{apply, get_str, install_location, values};
+pub use win::{apply, get_str, get_str_machine, install_location, values};
 
 #[cfg(windows)]
 mod win {
     use super::RegOp;
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE,
+        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
         REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
     };
 
@@ -43,6 +43,15 @@ mod win {
     /// `None`, wenn nicht vorhanden. Nur `RRF_RT_REG_SZ`: `RegGetValueW` erweitert `REG_EXPAND_SZ` selbst und meldet
     /// es dann als `REG_SZ`; `RRF_RT_REG_EXPAND_SZ` ohne `RRF_NOEXPAND` wäre `ERROR_INVALID_PARAMETER`.
     pub fn get_str(subkey: &str, value: Option<&str>) -> Option<String> {
+        get_str_in(HKEY_CURRENT_USER, subkey, value)
+    }
+
+    /// Like [`get_str`], but under HKLM (read only; e.g. the graphics driver version for the llama.cpp crash memory).
+    pub fn get_str_machine(subkey: &str, value: Option<&str>) -> Option<String> {
+        get_str_in(HKEY_LOCAL_MACHINE, subkey, value)
+    }
+
+    fn get_str_in(hive: HKEY, subkey: &str, value: Option<&str>) -> Option<String> {
         let sk = wide(subkey);
         let vn = value.map(wide);
         let vp = vn.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
@@ -50,14 +59,14 @@ mod win {
         for _ in 0..3 {
             let mut size: u32 = 0;
             // SAFETY: gültige, nullterminierte UTF-16-Puffer; dieser Aufruf fragt nur die Größe ab.
-            let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, sk.as_ptr(), vp, flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) };
+            let rc = unsafe { RegGetValueW(hive, sk.as_ptr(), vp, flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) };
             if rc != ERROR_SUCCESS {
                 return None;
             }
             let mut buf = vec![0u16; (size as usize).div_ceil(2) + 1];
             let mut cb = (buf.len() * 2) as u32;
             // SAFETY: `buf` ist `cb` Bytes groß.
-            let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, sk.as_ptr(), vp, flags, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut cb) };
+            let rc = unsafe { RegGetValueW(hive, sk.as_ptr(), vp, flags, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut cb) };
             if rc == ERROR_SUCCESS {
                 return Some(from_wide(&buf));
             }
@@ -157,6 +166,12 @@ mod win {
 #[cfg(not(windows))]
 #[cfg_attr(unix, allow(dead_code))] // Linux/macOS: Dateien statt Registry (`platform::desktop`)
 pub fn get_str(_subkey: &str, _value: Option<&str>) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+#[cfg_attr(unix, allow(dead_code))]
+pub fn get_str_machine(_subkey: &str, _value: Option<&str>) -> Option<String> {
     None
 }
 
