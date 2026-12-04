@@ -918,7 +918,7 @@ mod tests {
             eprintln!("fake_lsp fehlt – übersprungen");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("pd-smart-extra-{}", std::process::id()));
+        let dir = crate::lsp::client::tests::temp_root().join(format!("pd-smart-extra-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let proj = dir.join("proj");
         std::fs::create_dir_all(proj.join(".git")).unwrap();

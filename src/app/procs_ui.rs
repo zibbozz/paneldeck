@@ -22,6 +22,9 @@ pub(super) struct ProcRun {
     /// Nächste noch nicht ausgewertete absolute Zeile der Ausgabe.
     scanned: Option<u64>,
     stamp: u64,
+    /// Der letzte Durchgang hat bis zum Cursor ausgewertet, nachdem die Ausgabe ruhte (kein weiterer Durchgang nötig,
+    /// solange nichts Neues kommt).
+    settled: bool,
     /// Erkannte lokale Adressen (neueste zuletzt).
     pub urls: Vec<String>,
     /// Gezählte Fehlerzeilen des laufenden bzw. letzten Laufs.
@@ -36,6 +39,25 @@ pub(super) struct ProcRun {
     pub leftover: bool,
     /// Nächste Prüfung auf solche Nachfahren (nach dem Ende, dann jede Sekunde, solange welche laufen).
     leftover_check: Option<Instant>,
+}
+
+/// So lange muss die Ausgabe ruhen, bevor die Zeilen direkt über dem Cursor ausgewertet werden.
+const SCAN_SETTLE: Duration = Duration::from_millis(300);
+/// So viele Zeilen über dem Cursor werden erst nach der Ruhepause ausgewertet.
+const SCAN_LAG: u64 = 2;
+
+/// Bis wohin (ausschließlich, absolute Zeile) die Ausgabe ausgewertet wird. Die Pseudokonsole kann den Cursor schon
+/// weiterbewegen, bevor sie die Zeile darüber zeichnet; eine zu früh gelesene leere Zeile würde nie wieder angesehen
+/// (Fehlerzeilen gingen verloren). Darum zählen die letzten [`SCAN_LAG`] Zeilen erst nach einer Ruhepause (`quiet`);
+/// `flush` (Prozess beendet) wertet auch die Cursor-Zeile aus.
+fn scan_end(cur: u64, quiet: bool, flush: bool) -> u64 {
+    if flush {
+        cur + 1
+    } else if quiet {
+        cur
+    } else {
+        cur.saturating_sub(SCAN_LAG)
+    }
 }
 
 impl ProcRun {
@@ -501,6 +523,7 @@ impl App {
                 run.life.on_spawned(Ok(()));
                 run.scanned = None;
                 run.stamp = 0;
+                run.settled = false;
                 run.urls.clear();
                 run.errors = 0;
                 run.log = log;
@@ -528,17 +551,19 @@ impl App {
         let Some(run) = self.procs.runs.get_mut(&id) else { return };
         let Some(s) = run.session.as_ref() else { return };
         let stamp = s.output_stamp();
-        if !flush && stamp == run.stamp {
+        if !flush && stamp == run.stamp && run.settled {
             return;
         }
         run.stamp = stamp;
         if s.alt_screen() {
             return;
         }
+        let quiet = s.quiet_for() >= SCAN_SETTLE;
         let cur = s.abs_cursor_line();
         let base = s.hist_base();
         let from = run.scanned.unwrap_or(base).max(base);
-        let end = if flush { cur + 1 } else { cur };
+        let end = scan_end(cur, quiet, flush);
+        run.settled = flush || quiet;
         if end <= from {
             return;
         }
@@ -1420,6 +1445,43 @@ fn section_title(lang: Lang, running: usize, total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Die Pseudokonsole zeichnet eine Zeile erst, nachdem der Cursor schon darunter steht: die Zeile wird nicht in
+    /// dem Durchgang ausgewertet, in dem der Cursor vorbeikommt, sondern erst nach der Ruhepause (Fehlerzeilen zählten
+    /// sonst je nach Zeitpunkt 0).
+    #[test]
+    fn rows_just_above_the_cursor_wait_for_a_quiet_moment() {
+        // Während die Ausgabe läuft: die letzten Zeilen über dem Cursor bleiben offen, die Cursor-Zeile sowieso.
+        assert_eq!(scan_end(5, false, false), 3);
+        assert_eq!(scan_end(1, false, false), 0);
+        assert_eq!(scan_end(0, false, false), 0);
+        // Nach der Ruhepause: alles vor dem Cursor.
+        assert_eq!(scan_end(5, true, false), 5);
+        // Prozessende: auch die Cursor-Zeile.
+        assert_eq!(scan_end(5, false, true), 6);
+        assert_eq!(scan_end(5, true, true), 6);
+
+        // Ablauf: Zeile 3 ist beim ersten Durchgang noch leer (der Cursor steht schon in Zeile 5), erst danach kommt der
+        // Text. Mit dem alten Verhalten (Auswertung bis zum Cursor) wäre sie verloren.
+        let mut rows = vec!["Serving".to_string(), "".into(), "".into(), "".into(), "".into(), "".into()];
+        let mut scanned = 0;
+        let mut errors = 0;
+        let pass = |rows: &Vec<String>, cur: u64, quiet: bool, scanned: &mut u64, errors: &mut usize| {
+            let end = scan_end(cur, quiet, false);
+            for r in rows.iter().take(end as usize).skip(*scanned as usize) {
+                if procs::is_error_line(r) {
+                    *errors += 1;
+                }
+            }
+            *scanned = (*scanned).max(end);
+        };
+        pass(&rows, 5, false, &mut scanned, &mut errors);
+        rows[3] = "ERROR: boom".into();
+        pass(&rows, 5, true, &mut scanned, &mut errors);
+        assert_eq!(errors, 1, "late drawn row counted once");
+        pass(&rows, 5, true, &mut scanned, &mut errors);
+        assert_eq!(errors, 1, "never counted twice");
+    }
 
     /// Klicktest 3.4.0: „PROZESSE 0“ über einem laufenden llama.cpp-Server – die Zahl zählt sie jetzt mit (die App
     /// übergibt Prozesse + Server).
