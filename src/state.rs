@@ -229,6 +229,11 @@ pub struct Settings {
     pub update_last_check: i64,
     /// Vom Nutzer übersprungene Version (`X.Y.Z`, leer = keine); die automatische Prüfung bietet sie nicht mehr an.
     pub update_skip_version: String,
+    /// Terminal-Sitzungen laufen bei Update und „Neu starten“ im Sitzungs-Host weiter (seit 3.6.0, #475; Standard aus).
+    /// Aus = genau das bisherige Verhalten (die Pseudo-Terminals gehören dem Hub, Entscheidung 3). Noch ohne Wirkung,
+    /// bis die Anbindung an den Hub folgt.
+    #[serde(deserialize_with = "lenient_false")]
+    pub keep_sessions_on_restart: bool,
     /// LLM-Server für Chats (seit 2.2.0, `llm::config`). Unlesbare Einträge bleiben unverändert erhalten.
     #[serde(skip_serializing_if = "crate::llm::config::LlmServers::is_blank")]
     pub llm_servers: crate::llm::config::LlmServers,
@@ -478,6 +483,7 @@ impl Default for Settings {
             update_auto_check: false,
             update_last_check: 0,
             update_skip_version: String::new(),
+            keep_sessions_on_restart: false,
             llm_servers: Default::default(),
             agent_tools: Default::default(),
             last_chat_model: None,
@@ -1514,6 +1520,20 @@ mod tests {
         assert!(back.update_auto_check);
         assert_eq!(back.update_last_check, 1_800_000_000);
         assert_eq!(back.update_skip_version, "3.0.0");
+    }
+
+    #[test]
+    fn keep_sessions_on_restart_is_off_unless_set() {
+        // #475: fehlt in älteren Dateien, unlesbar oder Standard = aus (Entscheidung 3: dann alles wie bisher).
+        assert!(!Settings::default().keep_sessions_on_restart);
+        let s: Settings = serde_json::from_str(r#"{"language":"En"}"#).unwrap();
+        assert!(!s.keep_sessions_on_restart);
+        let s: Settings = serde_json::from_str(r#"{"keep_sessions_on_restart":"yes"}"#).unwrap();
+        assert!(!s.keep_sessions_on_restart, "unlesbar = aus");
+        let s: Settings = serde_json::from_str(r#"{"keep_sessions_on_restart":true}"#).unwrap();
+        assert!(s.keep_sessions_on_restart);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.keep_sessions_on_restart);
     }
 
     #[test]
