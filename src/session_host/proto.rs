@@ -26,6 +26,8 @@ pub const MAX_HELLO_FRAME: usize = 4096;
 pub const MAX_CHUNK: usize = 64 * 1024;
 /// Größter Teil einer Momentaufnahme je Rahmen.
 pub const MAX_SNAPSHOT_PART: usize = 1 << 20;
+/// Längste fertige Antwort (DA1/DA2) im Antwortspeicher.
+pub const MAX_REPLY: usize = 256;
 /// Größte Metadaten je Sitzung (vom Hub gesetzt, für den Host undurchsichtig).
 pub const MAX_META: usize = 64 * 1024;
 /// Länge des Tokens in Bytes.
@@ -161,6 +163,9 @@ pub struct SpawnSpec {
     pub buffer: u64,
     /// Metadaten des Hubs (undurchsichtig, höchstens [`MAX_META`]).
     pub meta: Vec<u8>,
+    /// Kennung des Sitzungs-Jobs (Entscheidung 4A): Windows = Name des Job Objects, das der Host anlegt und der Hub
+    /// per Name öffnet; Linux/macOS = Markierung in der Umgebung der Shell. Leer = kein Job.
+    pub job: String,
 }
 
 /// Eine Sitzung in `SessionList`.
@@ -219,6 +224,8 @@ pub enum Msg {
     SessionList { sessions: Vec<SessionInfo> },
     /// H→S: normales Beenden (Entscheidung 17): alle Sitzungen und den Host beenden.
     Shutdown,
+    /// H→S: Antworten, die der Host ohne Hub auf Abfragen gibt (Entscheidung 7), je Sitzung.
+    Replies { id: u64, cache: super::answer::ReplyCache },
 }
 
 /// Fehler beim Lesen/Zerlegen eines Rahmens.
@@ -269,6 +276,7 @@ mod ty {
     pub const LIST: u8 = 0x1c;
     pub const SESSION_LIST: u8 = 0x1d;
     pub const SHUTDOWN: u8 = 0x1e;
+    pub const REPLIES: u8 = 0x1f;
 }
 
 /// Schreibhilfe für den Inhalt eines Rahmens.
@@ -396,7 +404,7 @@ impl Msg {
                 for (k, v) in &spec.env {
                     e.str(k).str(v);
                 }
-                e.u16(spec.cols).u16(spec.rows).u16(spec.px_w).u16(spec.px_h).u64(spec.buffer).bytes(&spec.meta);
+                e.u16(spec.cols).u16(spec.rows).u16(spec.px_w).u16(spec.px_h).u64(spec.buffer).bytes(&spec.meta).str(&spec.job);
                 ty::SPAWN
             }
             Msg::Spawned { req, id, pid } => {
@@ -454,6 +462,13 @@ impl Msg {
                 ty::SESSION_LIST
             }
             Msg::Shutdown => ty::SHUTDOWN,
+            Msg::Replies { id, cache } => {
+                e.u64(*id).bytes(&cache.da1).bytes(&cache.da2).u32(cache.colors.len() as u32);
+                for (i, [r, g, b]) in &cache.colors {
+                    e.u16(*i).u8(*r).u8(*g).u8(*b);
+                }
+                ty::REPLIES
+            }
         };
         let body = e.0;
         let mut out = Vec::with_capacity(body.len() + 5);
@@ -499,7 +514,11 @@ impl Msg {
                 if meta.len() > MAX_META {
                     return Err(ProtoError::Malformed("meta too large"));
                 }
-                Msg::Spawn { req, spec: SpawnSpec { program, args, cwd, env, cols, rows, px_w, px_h, buffer, meta } }
+                let job = d.str()?;
+                if job.len() > 128 {
+                    return Err(ProtoError::Malformed("job name too long"));
+                }
+                Msg::Spawn { req, spec: SpawnSpec { program, args, cwd, env, cols, rows, px_w, px_h, buffer, meta, job } }
             }
             ty::SPAWNED => Msg::Spawned { req: d.u32()?, id: d.u64()?, pid: d.opt_u32()? },
             ty::ATTACH => Msg::Attach { id: d.u64()?, seq: d.u64()? },
@@ -531,6 +550,22 @@ impl Msg {
                 Msg::SessionList { sessions }
             }
             ty::SHUTDOWN => Msg::Shutdown,
+            ty::REPLIES => {
+                let (id, da1, da2) = (d.u64()?, d.bytes()?, d.bytes()?);
+                if da1.len() > MAX_REPLY || da2.len() > MAX_REPLY {
+                    return Err(ProtoError::Malformed("reply too large"));
+                }
+                let n = d.count(259)?;
+                let mut colors = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let i = d.u16()?;
+                    if i > 258 {
+                        return Err(ProtoError::Malformed("color index"));
+                    }
+                    colors.push((i, [d.u8()?, d.u8()?, d.u8()?]));
+                }
+                Msg::Replies { id, cache: super::answer::ReplyCache { da1, da2, colors } }
+            }
             _ => return Err(ProtoError::Malformed("unknown frame type")),
         };
         d.end()?;
@@ -603,6 +638,7 @@ mod tests {
             px_h: 720,
             buffer: 8 << 20,
             meta: br#"{"name":"claude"}"#.to_vec(),
+            job: r"Local\paneldeck-job-0123".into(),
         };
         for m in [
             Msg::Hello { proto_min: 1, proto_max: 3, version: "3.6.0".into(), token: vec![7; TOKEN_LEN] },
@@ -633,6 +669,7 @@ mod tests {
                 ],
             },
             Msg::Shutdown,
+            Msg::Replies { id: 5, cache: super::super::answer::ReplyCache { da1: b"\x1b[?62c".to_vec(), da2: vec![], colors: vec![(0, [1, 2, 3]), (258, [4, 5, 6])] } },
         ] {
             roundtrip(m);
         }

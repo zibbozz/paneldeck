@@ -6,7 +6,7 @@ use super::server::{Config, Host, DEFAULT_BUFFER, MIN_BUFFER};
 use super::transport;
 use std::io::Write;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -23,7 +23,7 @@ fn start_host(idle: Duration) -> (Arc<Host>, String, Token) {
 
 /// Ein Schein-Hub: schreibt Rahmen, liest in einem Thread in einen Kanal.
 struct Hub {
-    w: Box<dyn Write + Send>,
+    w: Arc<Mutex<Box<dyn Write + Send>>>,
     rx: Receiver<Msg>,
 }
 
@@ -49,18 +49,30 @@ impl Hub {
     fn wrap(c: Client) -> Hub {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut r = c.reader;
+        let w = Arc::new(Mutex::new(c.writer));
+        // Schwach: Das Verwerfen des Hubs schließt die Verbindung (der Lese-Thread hält sie nicht offen).
+        let answer = Arc::downgrade(&w);
         std::thread::spawn(move || {
             while let Ok(m) = proto::read_msg(&mut *r, proto::MAX_FRAME) {
+                // Wie der echte Hub: die Frage des Konsolen-Hosts nach der Cursorposition beantworten (ConPTY wartet
+                // beim Start darauf).
+                if let Msg::Output { id, data, .. } = &m {
+                    if data.windows(4).any(|x| x == b"\x1b[6n") {
+                        if let Some(w) = answer.upgrade() {
+                            let _ = Msg::Input { id: *id, data: b"\x1b[1;1R".to_vec() }.write_to(&mut **w.lock().unwrap());
+                        }
+                    }
+                }
                 if tx.send(m).is_err() {
                     break;
                 }
             }
         });
-        Hub { w: c.writer, rx }
+        Hub { w, rx }
     }
 
     fn send(&mut self, m: Msg) {
-        m.write_to(&mut *self.w).expect("senden");
+        m.write_to(&mut **self.w.lock().unwrap()).expect("senden");
     }
 
     /// Rahmen sammeln, bis `done` einen erkennt (der zählt mit).
@@ -146,7 +158,7 @@ fn script(s: &str, buffer: u64) -> SpawnSpec {
     let (program, args) = ("cmd.exe", vec!["/d".to_string(), "/c".to_string(), s.to_string()]);
     #[cfg(unix)]
     let (program, args) = ("/bin/sh", vec!["-c".to_string(), s.to_string()]);
-    SpawnSpec { program: program.into(), args, cwd: None, env: env(), cols: 100, rows: 30, px_w: 0, px_h: 0, buffer, meta: b"fake".to_vec() }
+    SpawnSpec { program: program.into(), args, cwd: None, env: env(), cols: 100, rows: 30, px_w: 0, px_h: 0, buffer, meta: b"fake".to_vec(), job: String::new() }
 }
 
 /// Interaktive Schein-Shell.
@@ -155,7 +167,7 @@ fn interactive() -> SpawnSpec {
     let (program, args) = ("cmd.exe", vec!["/d".to_string()]);
     #[cfg(unix)]
     let (program, args) = ("/bin/sh", vec![]);
-    SpawnSpec { program: program.into(), args, cwd: None, env: env(), cols: 100, rows: 30, px_w: 0, px_h: 0, buffer: 0, meta: vec![] }
+    SpawnSpec { program: program.into(), args, cwd: None, env: env(), cols: 100, rows: 30, px_w: 0, px_h: 0, buffer: 0, meta: vec![], job: String::new() }
 }
 
 /// Rechnung in der Shell: das Ergebnis steht nicht im Echo der Eingabe.
@@ -217,7 +229,7 @@ fn nothing_but_a_small_hello_is_accepted_before_login() {
 fn a_malformed_frame_after_login_is_answered_and_the_connection_stays() {
     let (_host, ep, token) = start_host(Duration::from_secs(3600));
     let mut hub = Hub::connect(&ep, &token);
-    hub.w.write_all(&[2, 0, 0, 0, 0xee, 1]).unwrap();
+    hub.w.lock().unwrap().write_all(&[2, 0, 0, 0, 0xee, 1]).unwrap();
     assert!(matches!(hub.until(|_| true).pop(), Some(Msg::Error { code: ErrCode::Malformed, .. })));
     hub.send(Msg::Output { id: 1, seq: 0, data: vec![] });
     assert!(matches!(hub.until(|_| true).pop(), Some(Msg::Error { code: ErrCode::Malformed, .. })), "Rahmen nur vom Host an den Hub");
@@ -300,8 +312,7 @@ fn a_full_buffer_pauses_the_program_and_nothing_is_lost() {
     let id = a.spawn(script(&cmd, MIN_BUFFER as u64));
     let a_rx = {
         let Hub { w, rx } = a;
-        let mut w = w;
-        let _ = Msg::Detach.write_to(&mut *w);
+        let _ = Msg::Detach.write_to(&mut **w.lock().unwrap());
         rx
     };
     let mut b = Hub::connect_retry(&ep, &token);

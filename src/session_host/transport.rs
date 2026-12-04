@@ -23,6 +23,9 @@ fn random_hex(n: usize) -> std::io::Result<String> {
 
 #[cfg(windows)]
 pub use win::{connect, new_endpoint, Listener};
+/// Sicherheitsbeschreibung „nur der eigene Benutzer“ (auch für die benannten Sitzungs-Jobs, #475).
+#[cfg(windows)]
+pub use win::pipe_sddl as own_only_sddl;
 
 #[cfg(unix)]
 pub use unix::{connect, new_endpoint, Listener};

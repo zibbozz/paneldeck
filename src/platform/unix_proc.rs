@@ -408,6 +408,15 @@ pub fn job_new() -> Option<u64> {
     Some(key)
 }
 
+/// Like [`job_new`] with a given tag (#475: the hub chose it, the session host starts the shell with it).
+pub fn job_new_tagged(tag: &str) -> Option<u64> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
+    let key = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    remember_tag(tag);
+    jobs().push(Job { key, tag: tag.to_string(), shell: None });
+    Some(key)
+}
+
 pub fn job_env(key: u64) -> Option<(&'static str, String)> {
     jobs().iter().find(|j| j.key == key).map(|j| (JOB_ENV, j.tag.clone()))
 }

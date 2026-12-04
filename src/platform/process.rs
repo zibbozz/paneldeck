@@ -439,6 +439,13 @@ fn process_parents() -> Vec<(u32, u32)> {
     out
 }
 
+/// Kennung eines benannten Jobs: Windows `Local\paneldeck-job-<32 hex>`, sonst `<32 hex>` (nichts anderes wird angelegt
+/// oder geöffnet).
+fn valid_job_name(name: &str) -> bool {
+    let hex = if cfg!(windows) { name.strip_prefix(r"Local\paneldeck-job-") } else { Some(name) };
+    hex.is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
 /// Job Object einer Sitzung (#168): Der Hub steckt die Shell direkt nach dem Start hinein ([`SessionJob::adopt`]); jeder
 /// Nachfahre erbt ihn – auch losgelöste (`Start-Process`, `cmd /c start`), verwaiste und solche, deren Eltern-PID neu
 /// vergeben ist. So ordnet [`resolve_peer`] einen Absender seiner Sitzung zu, ohne den Prozessbaum zu brauchen.
@@ -489,6 +496,103 @@ impl SessionJob {
     #[cfg(unix)]
     pub fn new() -> Option<SessionJob> {
         super::unix_proc::job_new().map(|key| SessionJob { key })
+    }
+
+    /// Neue, zufällige Kennung für einen benannten Job (#475, Entscheidung 4A): Der Hub erzeugt sie, der Sitzungs-Host
+    /// legt den Job damit an ([`SessionJob::new_named`]), der Hub öffnet ihn später damit ([`SessionJob::open_named`]).
+    pub fn random_name() -> Option<String> {
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).ok()?;
+        let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        #[cfg(windows)]
+        {
+            Some(format!(r"Local\paneldeck-job-{hex}"))
+        }
+        #[cfg(unix)]
+        {
+            Some(hex)
+        }
+    }
+
+    /// Windows: Job Object mit Namen `name` anlegen (nur der eigene Benutzer hat Zugriff). `None`, wenn das nicht geht
+    /// oder der Name schon vergeben ist.
+    #[cfg(windows)]
+    pub fn new_named(name: &str) -> Option<SessionJob> {
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, CloseHandle};
+        use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+        use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+        use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
+        if !valid_job_name(name) {
+            return None;
+        }
+        let sddl: Vec<u16> = crate::session_host::transport::own_only_sddl().ok()?.encode_utf16().chain([0]).collect();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: gültige, nullterminierte SDDL; `sd` wird unten mit LocalFree freigegeben.
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) } == 0 {
+            return None;
+        }
+        let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
+        let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: gültige Attribute und nullterminierter Name; ein Nullhandle ist ein Fehler.
+        let h = unsafe { CreateJobObjectW(&sa, w.as_ptr()) };
+        // SAFETY: einfacher Abruf direkt nach dem Aufruf; `sd` stammt von der Umwandlung oben.
+        let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        unsafe { windows_sys::Win32::Foundation::LocalFree(sd as _) };
+        if h.is_null() {
+            return None;
+        }
+        if existed {
+            // Fremder oder alter Job mit demselben Namen: nicht übernehmen.
+            // SAFETY: eben geöffnetes Handle, genau einmal geschlossen.
+            unsafe { CloseHandle(h) };
+            return None;
+        }
+        Some(Self::register(h as isize))
+    }
+
+    /// Windows: den benannten Job einer Sitzung öffnen, die der Sitzungs-Host gestartet hat (`pid` ungenutzt).
+    #[cfg(windows)]
+    pub fn open_named(name: &str, _pid: Option<u32>) -> Option<SessionJob> {
+        use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+        // Zugriffsrechte auf Job Objects (winnt.h; in windows-sys nur unter `SystemServices`).
+        const JOB_OBJECT_ASSIGN_PROCESS: u32 = 0x1;
+        const JOB_OBJECT_SET_ATTRIBUTES: u32 = 0x2;
+        const JOB_OBJECT_QUERY: u32 = 0x4;
+        const JOB_OBJECT_TERMINATE: u32 = 0x8;
+        if !valid_job_name(name) {
+            return None;
+        }
+        let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: nullterminierter Name; ein Nullhandle ist ein Fehler.
+        let h = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE | JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_SET_ATTRIBUTES, 0, w.as_ptr()) };
+        if h.is_null() {
+            return None;
+        }
+        Some(Self::register(h as isize))
+    }
+
+    #[cfg(windows)]
+    fn register(h: isize) -> SessionJob {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
+        let key = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        jobs().push((key, h));
+        SessionJob { key }
+    }
+
+    /// Linux/macOS: Markierung `name` statt einer zufälligen (der Hub hat sie erzeugt).
+    #[cfg(unix)]
+    pub fn new_named(name: &str) -> Option<SessionJob> {
+        valid_job_name(name).then(|| super::unix_proc::job_new_tagged(name)).flatten().map(|key| SessionJob { key })
+    }
+
+    /// Linux/macOS: Job einer Sitzung des Hosts: Markierung `name` und die Shell `pid`.
+    #[cfg(unix)]
+    pub fn open_named(name: &str, pid: Option<u32>) -> Option<SessionJob> {
+        let job = Self::new_named(name)?;
+        if let Some(p) = pid {
+            job.adopt_pid(p);
+        }
+        Some(job)
     }
 
     /// Variable, die in die Umgebung der Shell gehört (Linux/macOS: die Markierung der Sitzung); Windows: keine.

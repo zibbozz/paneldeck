@@ -64,6 +64,7 @@ mod sysfonts;
 mod takeover;
 mod tasks;
 mod templates;
+mod term_snapshot;
 mod terminal;
 mod undo;
 mod vtkeys;

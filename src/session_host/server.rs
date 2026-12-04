@@ -66,6 +66,13 @@ struct SState {
     /// `Kill`: wartenden Lese-Thread freigeben.
     closing: bool,
     meta: Vec<u8>,
+    /// Antworten ohne Hub (Entscheidung 7): Scanner und der Speicher des Hubs.
+    answerer: super::answer::Answerer,
+    replies: Option<super::answer::ReplyCache>,
+    /// Erstes Ausgabestück noch nicht gesehen: ConPTY fragt beim Start nach der Cursorposition und gibt erst nach der
+    /// Antwort etwas aus. Ohne Hub antwortet der Host darauf (nur auf diese eine Frage, Entscheidung 7 gilt für
+    /// Programme).
+    start_query: bool,
 }
 
 struct HSession {
@@ -352,6 +359,11 @@ impl Host {
                         lock(&s.st).meta = data;
                     }
                 }
+                Msg::Replies { id, cache } => {
+                    if let Some(s) = self.session(id) {
+                        lock(&s.st).replies = Some(cache);
+                    }
+                }
                 Msg::List => {
                     let sessions: Vec<SessionInfo> = lock(&self.sessions).values().map(|s| s.info()).collect();
                     if !send(&Msg::SessionList { sessions }) {
@@ -414,7 +426,7 @@ impl Host {
             cmd.env(k, v);
         }
         let size = portable_pty::PtySize { rows: spec.rows.max(1), cols: spec.cols.max(2), pixel_width: spec.px_w, pixel_height: spec.px_h };
-        let spawned = crate::pty_backend::LocalPty::spawn(cmd, size)?;
+        let spawned = crate::pty_backend::LocalPty::spawn_with_job(cmd, size, Some(spec.job.as_str()).filter(|j| !j.is_empty()))?;
         let cap = if spec.buffer == 0 { self.cfg.default_buffer } else { (spec.buffer.min(MAX_BUFFER as u64) as usize).max(MIN_BUFFER) };
         let s = Arc::new(HSession {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
@@ -432,6 +444,9 @@ impl Host {
                 paused: false,
                 closing: false,
                 meta: spec.meta.clone(),
+                answerer: Default::default(),
+                replies: None,
+                start_query: cfg!(windows),
             }),
             cv: Condvar::new(),
             input: Mutex::new(spawned.writer),
@@ -463,6 +478,19 @@ fn read_loop(s: &HSession, reader: &mut dyn Read) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
+        let answer = {
+            let mut st = lock(&s.st);
+            let SState { answerer, replies, attached, start_query, .. } = &mut *st;
+            let mut a = answerer.feed(&buf[..n], replies.as_ref().filter(|_| attached.is_none()));
+            if std::mem::take(start_query) && attached.is_none() && buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
+                a.extend_from_slice(b"\x1b[1;1R");
+            }
+            a
+        };
+        if !answer.is_empty() {
+            let mut w = lock(&s.input);
+            let _ = w.write_all(&answer).and_then(|_| w.flush());
+        }
         let mut rest = &buf[..n];
         let mut st = lock(&s.st);
         while !rest.is_empty() && !st.closing {

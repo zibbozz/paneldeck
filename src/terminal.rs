@@ -374,6 +374,10 @@ pub struct CmdDone {
 }
 
 pub struct Session {
+    /// Läuft die Sitzung im Sitzungs-Host (#475): Verbindung, Kennung im Host, wieder angehängt nach einem Neustart.
+    host: Option<HostSide>,
+    /// Stand der zuletzt verarbeiteten Ausgabe (nur im Sitzungs-Host).
+    host_processed: Option<Arc<std::sync::atomic::AtomicU64>>,
     pub shell_state: Arc<Mutex<ShellState>>,
     pub term: Arc<Mutex<Term<Listener>>>,
     /// Aus dem Verlauf gefallene Zeilen (#197), nur unter der Sperre von `term` geändert: absolute Zeile =
@@ -583,12 +587,82 @@ pub fn child_env_lookup(inherit: bool, extra: &[(String, String)]) -> impl Fn(&s
     move |name: &str| all.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone())
 }
 
+/// Sitzung im Sitzungs-Host (#475).
+#[allow(dead_code)] // #475: die App-Anbindung folgt
+struct HostSide {
+    link: Arc<crate::session_host::link::Link>,
+    id: u64,
+    reattached: bool,
+}
+
 impl Session {
     pub fn spawn(ctx: &egui::Context, opts: SpawnOptions) -> Result<Session, String> {
         let (cols, rows) = (100u16, 30u16);
         let cmd = Self::command(&opts);
         let spawned = crate::pty_backend::LocalPty::spawn(cmd, PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         Ok(Self::start(ctx, opts, spawned, cols, rows))
+    }
+
+    #[allow(dead_code)] // #475: die App-Anbindung folgt
+    /// Wie [`Session::spawn`], aber das Programm läuft im Sitzungs-Host (#475) und überlebt Update/Neustart.
+    /// `buffer` = Puffer ohne Hub in Bytes, `meta` = Daten des Hubs zum Wiederfinden nach dem Neustart.
+    pub fn spawn_in_host(ctx: &egui::Context, opts: SpawnOptions, link: &Arc<crate::session_host::link::Link>, buffer: u64, meta: Vec<u8>) -> Result<Session, String> {
+        let (cols, rows) = (100u16, 30u16);
+        let cmd = Self::command(&opts);
+        let argv = cmd.get_argv();
+        let text = |o: &std::ffi::OsString| o.to_str().map(str::to_string).ok_or_else(|| "non-UTF-8 command line".to_string());
+        let program = argv.first().map(text).transpose()?.unwrap_or_default();
+        let args = argv.iter().skip(1).map(text).collect::<Result<Vec<_>, _>>()?;
+        let cwd = cmd.get_cwd().map(text).transpose()?;
+        let env = cmd.iter_full_env_as_str().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let job = crate::platform::process::SessionJob::random_name().unwrap_or_default();
+        let spec = crate::session_host::proto::SpawnSpec { program, args, cwd, env, cols, rows, px_w: 0, px_h: 0, buffer, meta, job: job.clone() };
+        let hs = link.spawn(spec)?;
+        Ok(Self::from_host(ctx, opts, link, hs, &job, cols, rows, false))
+    }
+
+    #[allow(dead_code)] // #475: die App-Anbindung folgt
+    /// An eine Sitzung des Hosts anhängen, die einen Neustart überlebt hat (#475): zuerst das Abbild des alten Hubs,
+    /// dann die seither gepufferte Ausgabe (Entscheidung 6). `job` aus den Metadaten der Sitzung.
+    pub fn attach_in_host(ctx: &egui::Context, opts: SpawnOptions, link: &Arc<crate::session_host::link::Link>, info: &crate::session_host::proto::SessionInfo, job: &str) -> Result<Session, String> {
+        let (cols, rows) = (100u16, 30u16);
+        let hs = link.attach(info)?;
+        Ok(Self::from_host(ctx, opts, link, hs, job, cols, rows, true))
+    }
+
+    #[allow(clippy::too_many_arguments, dead_code)]
+    fn from_host(ctx: &egui::Context, opts: SpawnOptions, link: &Arc<crate::session_host::link::Link>, hs: crate::session_host::link::HostSession, job: &str, cols: u16, rows: u16, reattached: bool) -> Session {
+        let id = hs.id;
+        let job = (!job.is_empty()).then(|| crate::platform::process::SessionJob::open_named(job, hs.pid)).flatten();
+        let spawned = crate::pty_backend::Spawned { backend: hs.backend, reader: hs.reader, writer: hs.writer, console_host: None, shell_pid: hs.pid, job, tap: Some(hs.tap) };
+        let mut s = Self::start(ctx, opts, spawned, cols, rows);
+        s.host = Some(HostSide { link: link.clone(), id, reattached });
+        s
+    }
+
+    #[allow(dead_code)] // #475: die App-Anbindung folgt
+    /// Läuft im Sitzungs-Host? (Kennung dort, nach einem Neustart wieder angehängt.)
+    pub fn host_session(&self) -> Option<(u64, bool)> {
+        self.host.as_ref().map(|h| (h.id, h.reattached))
+    }
+
+    #[allow(dead_code)] // #475: die App-Anbindung folgt
+    /// Vor Update/Neustart (#475): Abbild der Emulation zum Stand der zuletzt verarbeiteten Ausgabe an den Host.
+    pub fn send_host_snapshot(&self) -> bool {
+        let (Some(h), Some(p)) = (&self.host, &self.host_processed) else { return false };
+        let (seq, data) = {
+            let mut t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+            (p.load(Ordering::Relaxed), crate::term_snapshot::snapshot(&mut t))
+        };
+        h.link.send_snapshot(h.id, seq, &data).is_ok()
+    }
+
+    #[allow(dead_code)] // #475: die App-Anbindung folgt
+    /// Metadaten der Sitzung im Host setzen (#475, zum Wiederfinden nach dem Neustart).
+    pub fn set_host_meta(&self, meta: Vec<u8>) {
+        if let Some(h) = &self.host {
+            h.link.set_meta(h.id, meta);
+        }
     }
 
     /// Befehl für die Shell einer Sitzung: Programm, Argumente, Startordner und Umgebung (#175, #183, #384).
@@ -614,7 +688,9 @@ impl Session {
     /// Sitzung um ein gestartetes Programm aufbauen (#475: gleich, wo es läuft): Emulation, Lese- und
     /// Verarbeitungs-Thread, Antworten; danach `initial_input` senden.
     fn start(ctx: &egui::Context, opts: SpawnOptions, spawned: crate::pty_backend::Spawned, cols: u16, rows: u16) -> Session {
-        let crate::pty_backend::Spawned { backend, mut reader, writer, console_host, shell_pid, job } = spawned;
+        let crate::pty_backend::Spawned { backend, mut reader, writer, console_host, shell_pid, job, tap } = spawned;
+        // Sitzungs-Host (#475): Stand der zuletzt verarbeiteten Ausgabe (unter der Sperre von `term` gesetzt).
+        let processed = tap.as_ref().map(|t| Arc::new(std::sync::atomic::AtomicU64::new(t.seq())));
         let writer: SharedWriter = Arc::new(Mutex::new(writer));
 
         let listener = Listener::new(writer.clone());
@@ -655,17 +731,20 @@ impl Session {
             let stale = stale_modes.clone();
             let win32 = win32_input.clone();
             let view = view.clone();
+            let processed = processed.clone();
             // Lesen und Verarbeiten getrennt: Der Verarbeitungs-Thread muss die Frist eines „Synchronized Update“
             // (CSI ?2026h) selbst durchsetzen. vte puffert sonst nach einem abgebrochenen Update (Programm stirbt
             // mitten im Frame, `cat` einer Datei mit ESC[?2026h) bis zu 2 MiB und das Terminal zeigt nichts mehr an.
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+            // Je Stück: Bytes, nachgespielt (Sitzungs-Host, #475: Antworten verwerfen), Stand danach.
+            let (tx, rx) = std::sync::mpsc::sync_channel::<(Vec<u8>, bool, u64)>(64);
             std::thread::spawn(move || {
                 let mut buf = vec![0u8; READ_BUF];
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if tx.send(buf[..n].to_vec()).is_err() {
+                            let (replay, seq) = tap.as_ref().map_or((false, 0), |t| (t.replaying(), t.seq()));
+                            if tx.send((buf[..n].to_vec(), replay, seq)).is_err() {
                                 break;
                             }
                         }
@@ -692,7 +771,7 @@ impl Session {
                         None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
                     match msg {
-                        Ok(bytes) => {
+                        Ok((bytes, replay, seq)) => {
                             activity.store(mono_ms(), Ordering::Relaxed);
                             // Weniger als der Lesepuffer: die Pipe war leer, das Stück endet mit einem Frame von conhost.
                             let short_read = bytes.len() < READ_BUF;
@@ -719,7 +798,13 @@ impl Session {
                                 process_chunk(&mut processor, &mut t, &bytes, (events, positions), &mut rd);
                                 conhost_wrap.chunk_end(&processor, &t, short_read);
                                 release_deferred(&processor, &lst, &mut deferred);
-                                lst.take_reply_bytes(&t, &view)
+                                if let Some(p) = &processed {
+                                    p.store(seq, Ordering::Relaxed);
+                                }
+                                let r = lst.take_reply_bytes(&t, &view);
+                                // Nachgespielte Ausgabe (#475): gefragt hat ein Programm, das schon geantwortet bekam
+                                // oder keine Antwort mehr erwartet.
+                                if replay { Vec::new() } else { r }
                             };
                             lst.write_out(&replies);
                             ctx.request_repaint();
@@ -790,6 +875,8 @@ impl Session {
             paste_ask: Mutex::new(None),
             theme_cache: Mutex::new(None),
             console_host,
+            host: None,
+            host_processed: processed,
         };
         if let Some(input) = opts.initial_input {
             session.write(input.as_bytes());

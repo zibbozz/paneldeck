@@ -13,7 +13,9 @@
 // Die Anbindung an den Hub folgt in den nächsten Teilschritten (#475); bis dahin nutzen nur Host und Tests alles.
 #![allow(dead_code)]
 
+pub mod answer;
 pub mod client;
+pub mod link;
 pub mod proto;
 pub mod ring;
 pub mod server;

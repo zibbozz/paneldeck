@@ -34,6 +34,8 @@ pub struct Spawned {
     pub shell_pid: Option<u32>,
     /// Job Object (#168) bzw. Sitzungs-Markierung (Unix) der Shell, falls vorhanden.
     pub job: Option<crate::platform::process::SessionJob>,
+    /// Nur im Sitzungs-Host (#475): Stand und „nachgespielt“ des zuletzt gelesenen Stücks.
+    pub tap: Option<crate::session_host::link::Tap>,
 }
 
 /// Pseudo-Terminal im eigenen Prozess (ConPTY unter Windows): das bisherige Verhalten.
@@ -45,7 +47,13 @@ pub struct LocalPty {
 impl LocalPty {
     /// Pseudo-Terminal der Größe `size` öffnen und `cmd` darin starten (Umgebung, Ordner und Argumente stehen schon in
     /// `cmd`). Die Shell startet in einem eigenen Job Object (#168) bzw. mit Sitzungs-Markierung (Unix).
-    pub fn spawn(mut cmd: CommandBuilder, size: PtySize) -> Result<Spawned, String> {
+    pub fn spawn(cmd: CommandBuilder, size: PtySize) -> Result<Spawned, String> {
+        Self::spawn_with_job(cmd, size, None)
+    }
+
+    /// Wie [`LocalPty::spawn`], mit benanntem Job (`job_name`, Sitzungs-Host #475, Entscheidung 4A). Lässt sich der
+    /// benannte Job nicht anlegen, startet die Sitzung ohne Job (der Prozessbaum bleibt als Rückfallweg).
+    pub fn spawn_with_job(mut cmd: CommandBuilder, size: PtySize, job_name: Option<&str>) -> Result<Spawned, String> {
         // Mitgelieferte ConPTY (Einstellung, Dateien neben paneldeck.exe) oder die von Windows (#183).
         let (pty, want_bundled) = crate::platform::conpty::pty_system();
         let pair = pty.openpty(size).map_err(|e| e.to_string())?;
@@ -56,7 +64,10 @@ impl LocalPty {
         // `PROC_THREAD_ATTRIBUTE_JOB_LIST`) – kein Zeitfenster zwischen Start und Zuweisung. Ihre Nachfahren gehören
         // dann sicher zu ihr, auch losgelöst. Lehnt Windows den Job beim Start ab, wird die Shell direkt danach
         // zugewiesen (mit Nachholen schon gestarteter Kinder); scheitert auch das, bleibt der Prozessbaum.
-        let job = crate::platform::process::SessionJob::new();
+        let job = match job_name {
+            Some(n) => crate::platform::process::SessionJob::new_named(n),
+            None => crate::platform::process::SessionJob::new(),
+        };
         // Linux/macOS: Markierung der Sitzung in der Umgebung (erben alle Nachfahren, `platform::unix_proc`).
         if let Some((k, v)) = job.as_ref().and_then(|j| j.env_var()) {
             cmd.env(k, v);
@@ -75,7 +86,7 @@ impl LocalPty {
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let backend = LocalPty { master: pair.master, child: Mutex::new(child) };
-        Ok(Spawned { backend: Box::new(backend), reader, writer, console_host, shell_pid, job })
+        Ok(Spawned { backend: Box::new(backend), reader, writer, console_host, shell_pid, job, tap: None })
     }
 }
 
