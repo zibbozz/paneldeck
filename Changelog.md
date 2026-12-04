@@ -30,6 +30,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Changed
 
 - llama.cpp: the memory line in the model settings is now the preview described above; the rough estimate stays as the fallback (≈). The warning when a model starts says whether it is exact or an estimate.
+- New application icon: a terminal prompt on a calmer tile, drawn separately for small sizes so it stays sharp at 16 px. The setup, full setup and uninstaller have their own badges, the installer has a new header and welcome picture, and Linux packages also include a 256 px icon (#473).
 
 ### Fixed
 

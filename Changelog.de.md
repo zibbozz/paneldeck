@@ -30,6 +30,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Changed
 
 - llama.cpp: Die Speicher-Zeile in den Modelleinstellungen ist jetzt die oben beschriebene Vorschau; die grobe Schätzung bleibt als Rückfall (≈). Die Warnung beim Start eines Modells sagt, ob sie exakt oder geschätzt ist.
+- Neues Programmsymbol: ein Terminal-Prompt auf einer ruhigeren Kachel, für kleine Größen eigens gezeichnet, damit es auch bei 16 px scharf bleibt. Setup, Full-Setup und Deinstaller haben eigene Abzeichen, der Installer ein neues Kopf- und Willkommensbild, und die Linux-Pakete enthalten zusätzlich ein Symbol mit 256 px (#473).
 
 ### Fixed
 
