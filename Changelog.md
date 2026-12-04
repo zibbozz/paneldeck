@@ -34,6 +34,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - Processes: **error lines in a process's output could be missed** – the pseudo console sometimes draws a row only after the cursor has already moved past it, and that row was never looked at again, so the *error lines* counter stayed too low. The last rows above the cursor are now evaluated after a short pause in the output (or when the process ends).
+- Windows 10: the window content no longer appears shifted down (with a see-through strip at the top when maximized), so clicks land on the buttons again instead of above them. Paneldeck removes the title bar styles that the window library sets on the frameless window and keeps the maximized window inside the work area, so the taskbar stays visible (#480).
 
 ## [3.5.2] - 2026-12-04
 
