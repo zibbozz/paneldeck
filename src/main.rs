@@ -198,6 +198,12 @@ fn main() -> eframe::Result<()> {
         let ok = hooks::global_settings_candidates().iter().all(|p| !p.exists() || hooks::uninstall_global(p).is_ok());
         // Statuszeile (#457): den früheren Eintrag zurückspielen, sonst zeigt `statusLine` auf eine gelöschte .exe.
         let ok = hooks::global_settings_candidates().iter().all(|p| !p.exists() || statusline::uninstall(p).is_ok()) && ok;
+        // … und die Prüfsummen der Sicherungen im Datenordner (#457) vergessen.
+        if let Some(d) = paths::peek_dir(&paths::inputs(cli)) {
+            for p in hooks::global_settings_candidates() {
+                let _ = statusline::forget_trust(&d, &p);
+            }
+        }
         // Ebenso eine Registrierung als MCP-Server in Claude Code, falls sie auf diese .exe zeigt.
         mcp::unregister_if_ours();
         // Autostart-Werte `Paneldeck (…)` von Instanzen mit Profil/Datenordner (den Standardwert löscht der Installer).

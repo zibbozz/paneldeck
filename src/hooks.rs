@@ -805,8 +805,8 @@ pub struct HookServer {
     pub cmd_rx: Receiver<IpcCmd>,
     /// Anfragen des MCP-Servers (Agenten-Schnittstelle); werden in der UI-Schleife beantwortet.
     pub mcp_rx: Receiver<McpJob>,
-    /// Meldungen von `--statusline` (#457): Hub-Sitzung und Zahlen aus dem Statuszeilen-JSON von Claude Code.
-    pub status_rx: Receiver<(u64, crate::statusline::Info)>,
+    /// Meldungen von `--statusline` (#457): Hub-Sitzung, Schlüssel des Starts und Zahlen aus dem Statuszeilen-JSON von Claude Code.
+    pub status_rx: Receiver<crate::statusline::Report>,
 }
 
 /// Eine Anfrage des MCP-Servers an die UI-Schleife. Die Antwort geht über `reply` zurück an den wartenden
@@ -838,7 +838,7 @@ impl HookServer {
         let (tx, rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
         let (mcp_tx, mcp_rx) = channel::<McpJob>();
-        let (status_tx, status_rx) = channel::<(u64, crate::statusline::Info)>();
+        let (status_tx, status_rx) = channel::<crate::statusline::Report>();
         let (tok, ipc_tok) = (token.clone(), ipc_token.clone());
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -872,7 +872,7 @@ fn handle_connection(
     tx: &std::sync::mpsc::Sender<HookMsg>,
     cmd_tx: &std::sync::mpsc::Sender<IpcCmd>,
     mcp_tx: &std::sync::mpsc::Sender<McpJob>,
-    status_tx: &std::sync::mpsc::Sender<(u64, crate::statusline::Info)>,
+    status_tx: &std::sync::mpsc::Sender<crate::statusline::Report>,
     ctx: &egui::Context,
 ) {
     // Ein Werkzeugaufruf darf bis zu 64 Felder mit je 20 000 Zeichen tragen (bis zu 4 Byte je Zeichen); größere Anfragen sind zu groß.
@@ -1370,7 +1370,8 @@ pub fn global_foreign_exe(path: &Path, exe: &Path) -> Option<String> {
     foreign
 }
 
-fn load_settings(path: &Path) -> Result<Value, String> {
+/// Claude-`settings.json` lesen (auch für die Statuszeile, #457): fehlende/leere Datei = `{}`, BOM erlaubt.
+pub(crate) fn load_settings(path: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
         Ok(s) if crate::state::strip_bom(&s).trim().is_empty() => Ok(json!({})),
         Ok(s) => serde_json::from_str(crate::state::strip_bom(&s)).map_err(|e| format!("{}: {e}", path.display())),
@@ -1380,21 +1381,57 @@ fn load_settings(path: &Path) -> Result<Value, String> {
     }
 }
 
-fn store_settings(path: &Path, v: &Value) -> Result<(), String> {
-    // Original genau einmal sichern (nicht bei jeder Installation überschreiben); schlägt das Backup fehl, wird abgebrochen.
-    if path.exists() {
-        let backup = path.with_extension("json.paneldeck-backup");
-        if !backup.exists() {
-            std::fs::copy(path, &backup).map_err(|e| format!("Backup fehlgeschlagen ({}): {e}", backup.display()))?;
+/// Ziel einer Verknüpfung (z. B. `settings.json` aus einem dotfiles-Repository): geschrieben wird die Zieldatei, die
+/// Verknüpfung bleibt erhalten. Höchstens 8 Stufen; keine Verknüpfung = der Pfad selbst.
+fn resolve_link(path: &Path) -> PathBuf {
+    let mut p = path.to_path_buf();
+    for _ in 0..8 {
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => match std::fs::read_link(&p) {
+                Ok(t) if t.is_absolute() => p = t,
+                Ok(t) => p = p.parent().map(|d| d.join(&t)).unwrap_or(t),
+                Err(_) => break,
+            },
+            _ => break,
         }
     }
-    if let Some(p) = path.parent() {
+    p
+}
+
+/// Einmalige Sicherung des Originals einer Claude-`settings.json` (neben der Zieldatei einer Verknüpfung).
+pub(crate) fn settings_backup_path(path: &Path) -> PathBuf {
+    resolve_link(path).with_extension("json.paneldeck-backup")
+}
+
+/// Claude-`settings.json` schreiben (Hooks und Statuszeile, #457): Original genau einmal sichern (nicht bei jeder
+/// Installation überschreiben; schlägt das fehl, wird abgebrochen), dann atomar über eine temporäre Datei daneben. Eine
+/// Verknüpfung wird aufgelöst und ihr Ziel geschrieben; die temporäre Datei bleibt bei einem Fehler nicht liegen. Die
+/// Reihenfolge der Schlüssel folgt `serde_json` (alphabetisch, ohne `preserve_order`).
+pub(crate) fn store_settings(path: &Path, v: &Value) -> Result<(), String> {
+    let target = resolve_link(path);
+    if target.exists() {
+        let backup = target.with_extension("json.paneldeck-backup");
+        if !backup.exists() {
+            std::fs::copy(&target, &backup).map_err(|e| format!("{} ({}): {e}", crate::state::t("Sicherung fehlgeschlagen", "Backup failed"), backup.display()))?;
+        }
+    }
+    if let Some(p) = target.parent() {
         let _ = std::fs::create_dir_all(p);
     }
-    // Atomar schreiben: erst temporäre Datei, dann umbenennen.
-    let tmp = path.with_extension("json.paneldeck-tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    let tmp = target.with_extension("json.paneldeck-tmp");
+    let res = std::fs::write(&tmp, text).and_then(|()| {
+        // Linux/macOS: Rechte der bisherigen Datei übernehmen.
+        #[cfg(unix)]
+        if let Ok(m) = std::fs::metadata(&target) {
+            let _ = std::fs::set_permissions(&tmp, m.permissions());
+        }
+        std::fs::rename(&tmp, &target)
+    });
+    res.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", target.display())
+    })
 }
 
 /// Trägt die Hooks in die globale Claude-Konfiguration ein (bestehende Hooks bleiben erhalten).

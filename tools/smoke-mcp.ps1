@@ -699,8 +699,11 @@ $wait
     $wr = (Read-Line 15000).result.structuredContent
     Check 'asynchrones wait_for_status endet mit Stop-Hook' ($wr.matched -eq $true -and $wr.waited_ms -ge 1500)
     # #457: Meldung der Statuszeile (--statusline) an den Hub: gleicher Zugang wie die Hooks, aber eigener Nachrichtentyp.
-    function Status-Msg($wire, $sess = [uint64]$cid, $tk = $hookTok) {
-      $body = @{ token = $tk; session = $sess; statusline = $wire } | ConvertTo-Json -Compress -Depth 6
+    # Seit dem Review: nur mit dem Schluessel des laufenden Starts ($hookKey) einer Claude-Sitzung (wie die Hooks, #260).
+    function Status-Msg($wire, $sess = [uint64]$cid, $tk = $hookTok, $key = $hookKey) {
+      $msg = @{ token = $tk; session = $sess; statusline = $wire }
+      if ($null -ne $key) { $msg.key = $key }
+      $body = $msg | ConvertTo-Json -Compress -Depth 6
       $cl = New-Object Net.Sockets.TcpClient('127.0.0.1', [int]$port); $st = $cl.GetStream(); $by = [Text.Encoding]::UTF8.GetBytes($body)
       $st.Write($by, 0, $by.Length); $cl.Client.Shutdown('Send'); Start-Sleep -Milliseconds 700; $cl.Close()
     }
@@ -717,6 +720,7 @@ $wait
     Check 'get_usage (#457): bisherige Felder unveraendert' ($null -ne $ul.total_cost_usd -and $null -ne $ul.today_cost_usd -and $null -ne $ul.total_tokens -and $null -ne $ul.daily_budget_usd -and $null -ne $ul.session_budget_usd -and $ul.note)
     $us = (Tool 'get_usage' @{ session = $cid }).data
     Check 'get_usage mit session (#457): statusline mit Modell und Kontext' ($us.statusline.model -eq 'Smoke Model' -and $us.statusline.context_used_tokens -eq 120000 -and $us.statusline.context_window_tokens -eq 1000000 -and $us.statusline.context_used_percent -eq 12 -and $us.statusline.updated_at -gt 0) ($us | ConvertTo-Json -Compress -Depth 6)
+    Check 'get_usage mit session (#457): statusline.note kennzeichnet die Angaben als nicht vertrauenswuerdig' ([string]$us.statusline.note -match 'untrusted|vertrauensw') ($us.statusline | ConvertTo-Json -Compress)
     Check 'get_usage (#457): Sitzung ohne Meldung hat kein statusline' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline)
     # Limits gelten kontoweit: ein niedrigerer Prozentwert im selben Fenster senkt die Anzeige nie (Regel „Prozent sinkt nie“),
     # ein Wert eines aelteren Fensters wird ignoriert.
@@ -726,8 +730,18 @@ $wait
     Check 'Statuszeile (#457): Meldung eines aelteren Fensters wird ignoriert' ((Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 37.5 -and (Tool 'get_usage').data.claude_limits.five_hour.resets_at -eq ($now + 3600))
     Status-Msg @{ five_hour = @{ percent = 41; resets_at = ($now + 3600) } }
     Check 'Statuszeile (#457): hoeherer Prozentwert im selben Fenster gilt' ((Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
-    Status-Msg @{ model = 'Fremd' } 999999
-    Check 'Statuszeile (#457): unbekannte Sitzungsnummer aendert nur die Limits, legt keine Sitzung an' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline -and (Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model')
+    Status-Msg @{ model = 'Fremd'; five_hour = @{ percent = 60; resets_at = ($now + 3600) } } 999999
+    Check 'Statuszeile (#457): unbekannte Sitzungsnummer aendert nichts (auch nicht die Limits), legt keine Sitzung an' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline -and (Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model' -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Falscher Schluessel'; five_hour = @{ percent = 70; resets_at = ($now + 3600) } } $cid $hookTok '0123456789abcdef0123456789abcdef'
+    Check 'Statuszeile (#457): Meldung mit fremdem Schluessel aendert nichts' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model' -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Ohne Schluessel'; five_hour = @{ percent = 71; resets_at = ($now + 3600) } } $cid $hookTok $null
+    Check 'Statuszeile (#457): Meldung ohne Schluessel aendert nichts' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model' -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Terminal'; five_hour = @{ percent = 72; resets_at = ($now + 3600) } } ([uint64]$psid)
+    Check 'Statuszeile (#457): Meldung fuer ein Terminal ohne Claude aendert nichts' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ five_hour = @{ percent = 1; resets_at = ($now + 30 * 86400) }; seven_day = @{ percent = 1; resets_at = ($now + 90 * 86400) } }
+    Check 'Statuszeile (#457): Reset-Zeit weit in der Zukunft wird ignoriert' ((Tool 'get_usage').data.claude_limits.five_hour.resets_at -eq ($now + 3600) -and (Tool 'get_usage').data.claude_limits.seven_day.resets_at -eq ($now + 86400))
+    Status-Msg @{ model = 'Evil <b>; `rm`!' }
+    Check 'Statuszeile (#457): Modellname nur mit einfachen Zeichen' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Evil b rm') ((Tool 'get_usage' @{ session = $cid }).data.statusline | ConvertTo-Json -Compress)
     # #260: Meldungen ohne bzw. mit fremdem Schluessel oder aus einer anderen Konversation aendern den Status nicht.
     $stOf = { ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $cid }).status }
     Hook 'Notification' @{ notification_type = 'permission_prompt'; message = 'gefaelscht' } ''; Start-Sleep 0.5

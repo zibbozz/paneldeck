@@ -584,6 +584,14 @@ impl App {
             );
             status_tip.push('\n');
         }
+        if claude && self.statusline_blocked {
+            // Die Sicherung des früheren Statuszeilen-Befehls wurde außerhalb von Paneldeck geändert (#457 Review L4).
+            status_tip += lang.t(
+                "Statuszeile: Die Sicherung des früheren Befehls (paneldeck-statusline-backup.json) wurde außerhalb von Paneldeck geändert und wird nicht ausgeführt – Claude zeigt Paneldecks eigene Zeile. Prüfe die Datei; Ausschalten stellt ihren Eintrag in der settings.json wieder her.",
+                "Status line: the backup of the previous command (paneldeck-statusline-backup.json) was changed outside Paneldeck and is not run – Claude shows Paneldeck's own line. Check the file; switching the status line off restores its entry in settings.json.",
+            );
+            status_tip.push('\n');
+        }
         for part in [e.meta.notes.trim().to_string(), e.status_msg.clone()] {
             if !part.is_empty() {
                 status_tip += &part;
