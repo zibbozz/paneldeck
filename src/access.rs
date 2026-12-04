@@ -333,13 +333,13 @@ pub fn locked_error() -> (String, String) {
 }
 
 pub fn too_low_error() -> (String, String) {
-    (
-        "forbidden".to_string(),
+    crate::mcp::errors::er(
+        "forbidden",
+        "project_level",
         crate::state::t(
             "Die Stufe dieses Projekts erlaubt das nicht (nur lesen) – der Nutzer kann sie in Paneldeck ändern (Einstellungen → Agenten → Zugriff).",
             "The level of this project does not allow this (read only) – the user can change it in Paneldeck (Settings → Agents → Access).",
-        )
-        .to_string(),
+        ),
     )
 }
 
@@ -385,7 +385,24 @@ pub enum ToolScope {
 
 /// Werkzeuge, die ihre Ziele selbst prüfen und Listen selbst filtern ([`ToolScope::Own`]): ausdrücklich aufgezählt –
 /// ein neues, nicht eingeteiltes Werkzeug gilt als „Allgemein“ (sicherer Fall, nie „prüft selbst“).
-const OWN_TOOLS: &[&str] = &["whoami", "list_sessions", "screenshot", "create_session", "list_processes", "read_process_output", "start_process", "stop_process", "restart_process"];
+const OWN_TOOLS: &[&str] = &[
+    // Selbstbeschreibung (#460): nur über die Schnittstelle selbst, nie Inhalte eines Bereichs – eine Sperre von
+    // „Allgemein“ darf sie nicht verhindern.
+    "get_server_info",
+    "get_capabilities",
+    "get_instructions",
+    "help",
+    "find_tool",
+    "whoami",
+    "list_sessions",
+    "screenshot",
+    "create_session",
+    "list_processes",
+    "read_process_output",
+    "start_process",
+    "stop_process",
+    "restart_process",
+];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
 const SESSION_TOOLS: &[&str] = &["read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message"];

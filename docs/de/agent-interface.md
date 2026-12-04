@@ -44,6 +44,7 @@ Ein Werkzeug oberhalb der aktuellen Stufe liefert `forbidden`. Die Stufe wird im
 | Werkzeug | Stufe | Zweck |
 |---|---|---|
 | `whoami`, `list_sessions`, `read_terminal`, `read_chat`, `list_models`, `theme_list`, `theme_get`, `screenshot`, `get_usage`, `search_history`, `cleanup_sizes` | Lesen | Wer bin ich (Sitzung des Agenten), Sitzungen (mit Art `kind` und Fenster `window`), Terminaltext, die Nachrichten eines Chats, die LLM-Server und Modelle für Chats, die Farbthemes, Bild von Fenster/Sitzung, Kosten, Claude-Verlauf, Größen der Paneldeck-Daten |
+| `get_server_info`, `get_capabilities`, `get_instructions`, `help`, `find_tool` | Lesen | Selbstbeschreibung (seit 3.7.0, in jedem Todo-Modus, nie Pfade, Ports oder Werte): Version, Protokoll, `boot_id`; was der Agent gerade darf (Stufen je Bereich, Modus, Schalter des Nutzers, Grenzen, Funktionen); der Leitfaden für Agenten nach Themen; Hilfe zu einem Werkzeug; Offline-Suche nach Werkzeugen. Siehe [Selbstbeschreibung](#selbstbeschreibung). |
 | `create_session`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `wait_for_status`, `rename_session`, `focus_session`, `close_session`, `send_chat_message` | Steuern | Sitzungen anlegen/steuern (auch Chats), Befehle mit Ausgabe und Exit-Code, auf Claude- oder Chat-Status warten, Nachricht an einen Chat senden |
 | `list_processes`, `read_process_output` | Lesen | Die [Prozessliste](#prozessliste): Einträge mit Status, erkannten lokalen Adressen und Fehlerzahl; die Ausgabe eines Eintrags |
 | `start_process`, `stop_process`, `restart_process` | Steuern | Einen Eintrag oder eine Gruppe der Prozessliste starten, stoppen (Strg+C, nach 5 s der ganze Baum) und neu starten |
@@ -293,14 +294,30 @@ Verbindet sich ein Agent, schickt Paneldeck ihm in der MCP-Antwort auf `initiali
 - **Vorschau** des gerenderten Texts für aktuelle Stufe und aktuellen Modus, **Kopieren** (gerenderter Text in die Zwischenablage) und **Als Datei speichern …** (gerenderter Text als `.md`).
 - Eine zu große (über 64 KB), ungültige (kein UTF-8) oder leere `system-prompt.md` fällt auf die eingebaute Vorlage zurück, mit einem Hinweis in den Einstellungen.
 
+## Selbstbeschreibung
+Seit 3.7.0 zeigen fünf Lese-Werkzeuge einem Agenten, was er darf, ohne Aufrufe auszuprobieren (Stufe Lesen, jeder Todo-Modus; bei Stufe Aus liefern sie wie jedes Werkzeug `mcp_disabled`; nie Pfade, Ports, Token oder Werte von Einstellungen – nur an/aus und Zahlen). Sie gehören zu keinem Projekt, eine Sperre von *Allgemein* hält sie also nicht auf; lokale Chats bekommen sie automatisch.
+- `get_server_info`: Name, Version, die MCP-Protokollversionen, `boot_id` und `boot_time`, die Prompt-Sprache (`en`/`de`), die Plattform, die globale Stufe und die Zahl der Werkzeuge.
+- `get_capabilities`: `level` (global), `access` (die Stufe des Agenten je erreichbarem Bereich, wie `whoami.access`), `mode` (`simple`/`expert`), `switches` (`close_any_session`, `session_env`, `create_projects`, `delete`, `editor_open`, `editor_edit`, `editor_save`, `editor_format` als true/false), `limits` (`max_concurrent_calls` 8, `max_wait_secs` 600, `max_text_bytes`, `max_terminal_lines` 2000, `progress_interval_secs` 10) und `features` (`claude_mode`, `shell_integration`, `wsl`, `llama_cpp`, `chats`).
+- `get_instructions {topic}`: der Leitfaden für Agenten, fest im Programm, in der Prompt-Sprache (*Einstellungen → Agenten → Systemprompt*, Standard Englisch). Ohne `topic`: die harten Regeln und die Liste der Themen `rules`, `access`, `sessions`, `claude_options`, `chats`, `tickets`, `time`, `editor`, `processes`, `errors` (die Tabelle der Fehlergründe unten). Jedes Werkzeug steht in mindestens einem Thema. Ein unbekanntes Thema liefert `not_found` mit Grund `unknown_topic`.
+- `help {tool | topic}`: zu einem Werkzeug die volle Beschreibung, das Eingabe-Schema, Stufe, Modus, Kurzbeschreibung, die Themen, die es nennen, und `available_now` mit `reason`; zu einem Thema dasselbe wie `get_instructions`. Beides zugleich ist `bad_args`.
+- `find_tool {query, include_schema, limit}`: Offline-Suche in Namen und Beschreibungen der Werkzeuge (mehr passende Wörter zuerst, ein Treffer im Namen zählt mehr als in der Beschreibung; `limit` 1–50, Standard 10). Je Treffer `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`), `short` und mit `include_schema` das `input_schema`. Werkzeuge des anderen Todo-Modus werden auch gefunden, gekennzeichnet über `mode`.
+
 ## Kennung und Dauer eines Aufrufs
 Seit 3.5.1 trägt jede Antwort auf einen Werkzeugaufruf – auch Fehler, ebenso `hub_not_running`, `mcp_disabled` und `forbidden` – drei zusätzliche Felder, damit ein Fehlerbericht genau den Aufruf nennen kann:
 - `request_id`: eine kurze Kennung (ein Zufallsanteil je Brücken-Prozess und ein Zähler, z. B. `3fa9c1-17`; sie kodiert nichts Inhaltliches), `server_time`: Zeitpunkt der Antwort (ISO 8601 in Ortszeit mit Versatz) und `duration_ms`: wie lange der Aufruf dauerte (einschließlich der Wartezeit von Werkzeugen wie `wait_for_status`).
 - **Wo:** im `_meta` des Ergebnisses (dafür sieht das MCP-Protokoll den Platz vor) und – weil Modelle nur den Inhalt sehen – zusätzlich als Felder der JSON-Antwort (`structuredContent` und dessen Text; Felder, die ein Werkzeug schon hat, bleiben). Fehler beginnen weiter mit dem Code; die Kennung folgt in einer letzten Zeile `request_id: <Kennung>`, und `structuredContent.error` ist jetzt immer vorhanden.
 - **Im Aufrufprotokoll:** der Eintrag in `mcp-log.jsonl` hat dieselbe `request_id` (optionales Feld; fehlt bei Aufrufen von [Chats](chat.md)). Antworten des Protokolls selbst (`initialize`, `tools/list`, JSON-RPC-Fehler) haben keine.
+- **`boot_id` und `boot_time`** (seit 3.7.0): `boot_id` sind 8 zufällige Hex-Zeichen, neu bei jedem Start von Paneldeck, `boot_time` der Zeitpunkt dieses Starts (ISO 8601). Beide stehen in `_meta`, in `structuredContent` und – bei Fehlern – in einer Textzeile `boot_id: …` vor `request_id`. Hat kein Paneldeck geantwortet (`hub_not_running`), sind beide `null`. Eine neue `boot_id` zeigt dem Agenten, dass Paneldeck neu gestartet wurde (Sitzungskennungen können jetzt zu anderen Sitzungen gehören).
 
 ## Fehlercodes
 Ein fehlgeschlagener Aufruf liefert `isError` mit einem Code am Anfang des Texts (`code: meldung`) und evtl. Details (z. B. `details.missing_fields`). Die wichtigsten Codes:
+Seit 3.7.0 trägt jeder Fehler zusätzlich einen stabilen Untercode, einen Hinweis und ob ein neuer Versuch helfen kann (zusätzlich; `code`, `message`, `details` und der Textanfang `code: message` bleiben wie bisher):
+- `structuredContent.error.reason`: stabiler Untercode in snake_case aus einer zentralen Tabelle (`src/mcp_errors.rs`, unten). Ohne besonderen Grund ist `reason` gleich `code`.
+- `structuredContent.error.hint`: was zu tun ist, in der Prompt-Sprache (*Einstellungen → Agenten → Systemprompt*, Standard Englisch). Codes, die nicht in der Tabelle stehen, bekommen einen allgemeinen Hinweis.
+- `structuredContent.error.retryable`: `true`, wenn derselbe Aufruf später ohne Änderung gelingen kann (z. B. `busy`, `timeout`, `hub_not_running`).
+- Im Text folgen der Meldung die Zeilen `reason: …`, `retryable: …` und `hint: …`, dann `boot_id: …` und zuletzt `request_id: …`.
+- Seit 3.7.0 sind ein unbekannter Werkzeugname und `arguments`, die kein JSON-Objekt sind, Werkzeugfehler (`not_found` mit Grund `unknown_tool`, `bad_args` mit Grund `arguments_not_object`, mit `request_id`) statt JSON-RPC-Fehler `-32602`; bei Stufe Aus bleibt es `mcp_disabled`. Nur ein fehlender Werkzeugname ist weiter `-32602`.
+
 - `mcp_disabled` (Schnittstelle aus), `hub_not_running` (Paneldeck läuft nicht oder mit anderem Datenordner), `forbidden` (Stufe, Stufe des Projekts, Schalter aus oder Sicherheitsregeln), `project_locked` (das Projekt oder Allgemein ist für diesen Agenten gesperrt, seit 3.2.0), `not_found` (auch für private Einträge und Einträge im Papierkorb), `wrong_mode`, `permission_pending`, `input_not_empty` (seit 3.5.1: nicht abgeschickter Text des Nutzers in der Eingabezeile einer Claude-Sitzung).
 - `bad_args`, `too_large`, `timeout`, `busy`, `internal`. `busy` bei einem schreibenden Werkzeug, während eine Wartungsaktion schreibt, trägt `details.retry_after_ms` (seit 2.6.0).
 - Chats: `not_a_terminal`, `not_a_chat`, `busy`, `no_model`, `permission_pending`, `plan_pending` (seit 3.1.0).
@@ -309,6 +326,66 @@ Ein fehlgeschlagener Aufruf liefert `isError` mit einem Code am Anfang des Texts
 - Sitzungen: `admin_profile`, `spawn_failed`, `session_not_running`, `session_exited`, `session_closed`, `not_claude`, `claude_session`, `claude_mode_off`, `status_unavailable`, `no_shell_integration`, `fullscreen_program`.
 - Screenshots: `window_hidden`, `not_visible`, `screenshot_timeout`, `empty_image`.
 - Tickets und Todo-Liste: `invalid_value`, `required_missing`, `transition_needs_fields`, `transition_not_allowed`, `conditions_not_met`, `hierarchy_violation`, `link_not_allowed`, `already_exists`, `invalid_query`, `feature_disabled`, `no_workflow`, `status_not_in_workflow`, `conflict`, `db_error`, `db_unavailable`.
+
+### Fehlergründe
+Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. B. von Tickets oder dem Editor, tragen `reason` = `code` und einen allgemeinen Hinweis). `get_instructions` mit dem Thema `errors` liefert dieselbe Tabelle.
+
+| Code | Grund (`reason`) | Wiederholbar | Hinweis |
+|---|---|---|---|
+| `mcp_disabled` | `mcp_disabled` | nein | Die Agenten-Schnittstelle ist aus. Sag es dem Nutzer; nur er kann sie einschalten (Einstellungen → Agenten → Zugriff). |
+| `mcp_disabled` | `interface_off` | nein | Der Nutzer hat die Agenten-Schnittstelle ausgeschaltet (Einstellungen → Agenten → Zugriff). Sag es ihm und hör auf; erneut versuchen hilft erst, wenn er sie einschaltet. |
+| `hub_not_running` | `hub_not_running` | ja | Paneldeck läuft nicht, oder die Brücke nutzt einen anderen Datenordner. Bitte den Nutzer, Paneldeck zu starten (oder --data-dir/--profile zu korrigieren), dann erneut aufrufen. |
+| `unauthorized` | `unauthorized` | nein | Die Brücke konnte sich bei Paneldeck nicht ausweisen (veraltete Verbindungsdaten). Verbinde den MCP-Server neu (z. B. /mcp in Claude Code) oder bitte den Nutzer, Paneldeck neu zu starten. |
+| `io` | `io` | ja | Die Verbindung zu Paneldeck brach während des Aufrufs ab; er ist vielleicht gelaufen. Prüfe den Zustand, dann versuche es noch einmal. |
+| `cancelled` | `cancelled` | nein | Der Client hat den Aufruf abgebrochen (notifications/cancelled); das Ergebnis wurde verworfen. Nur im Aufrufprotokoll. |
+| `forbidden` | `forbidden` | nein | Für dich nicht erlaubt. Lies die Meldung; wiederhole den Aufruf nicht – sag dem Nutzer, was du nicht tun konntest. |
+| `forbidden` | `level` | nein | Das Werkzeug braucht eine höhere Stufe (Steuern). Nur der Nutzer kann sie erhöhen (Einstellungen → Agenten → Zugriff); sag es ihm. |
+| `forbidden` | `project_level` | nein | Die Stufe dieses Projekts reicht für diesen Aufruf nicht. Nur der Nutzer kann sie ändern (Einstellungen → Agenten → Zugriff → Zugriff je Projekt). |
+| `forbidden` | `switch_off` | nein | Ein Schalter, den nur der Nutzer stellt, ist für diese Aktion aus (die Meldung nennt ihn). Sag es dem Nutzer; nicht erneut versuchen. |
+| `forbidden` | `own_session` | nein | Du darfst nie in deine eigene Sitzung schreiben oder sie schließen. Nimm eine andere Sitzung. |
+| `forbidden` | `agent_chain` | nein | Das Ziel gehört zu deiner Agenten-Kette (es hat dich angelegt oder in dich geschrieben). Schreibe nie dorthin; sag es dem Nutzer, wenn du es brauchst. |
+| `forbidden` | `detached_process` | nein | Dein Prozess lässt sich keiner Sitzung zuordnen (losgelöst von seiner Shell gestartet), deshalb wird das abgelehnt. Rufe aus dem Prozessbaum der Sitzung auf oder frag den Nutzer. |
+| `forbidden` | `unidentified_caller` | ja | Paneldeck konnte den aufrufenden Prozess nicht bestimmen (beendet oder Verbindung weg). Rufe aus einem laufenden Prozess erneut auf. |
+| `project_locked` | `project_locked` | nein | Der Nutzer hat dieses Projekt (oder „Allgemein“) für Agenten abgeschaltet. Umgehe das nie; bitte den Nutzer, es freizugeben. |
+| `wrong_mode` | `wrong_mode` | nein | Das Werkzeug gehört zum anderen Todo-Modus. Nutze die Werkzeuge des aktuellen Modus; lade tools/list neu, wenn der Nutzer umschaltet. |
+| `wrong_mode` | `expert_mode_off` | nein | Der Expertenmodus ist aus: nutze list_todos, add_todo und set_todo_done. Nur der Nutzer kann den Expertenmodus einschalten. |
+| `wrong_mode` | `expert_mode_on` | nein | Der Expertenmodus ist an: nutze die Ticket-Werkzeuge (create_ticket …); die Todo-Liste ist nur lesbar. Nur der Nutzer kann ihn ausschalten. |
+| `not_found` | `not_found` | nein | Die Kennung oder der Name existiert nicht oder ist für dich nicht sichtbar. Schlag ihn mit dem passenden Listen-Werkzeug nach, statt zu raten. |
+| `not_found` | `unknown_tool` | nein | Ein Werkzeug mit diesem Namen gibt es nicht. Such mit find_tool (Stichwörter) oder lade tools/list neu. |
+| `not_found` | `unknown_topic` | nein | Dieses Thema gibt es nicht. Rufe get_instructions ohne topic auf, dann kommt die Liste. |
+| `bad_args` | `bad_args` | nein | Die Argumente sind falsch. Korrigiere genau, was die Meldung nennt, und rufe erneut auf; help mit {"tool": "<name>"} zeigt das Schema. |
+| `bad_args` | `arguments_not_object` | nein | `arguments` muss ein JSON-Objekt sein, z. B. {} oder {"session": 3}. Korrigiere den Aufruf und sende ihn erneut. |
+| `bad_args` | `missing_tool` | nein | Die Anfrage nennt kein Werkzeug. Sende tools/call mit dem Namen eines Werkzeugs. |
+| `too_large` | `too_large` | nein | Die Anfrage oder der Text ist zu groß. Kürze ihn oder frag weniger ab (weniger Zeilen, kleineres limit). |
+| `timeout` | `timeout` | ja | Es dauerte zu lange. Versuche es später erneut oder schränke die Anfrage ein (kürzer warten, weniger Einträge). |
+| `timeout` | `hub_timeout` | ja | Das Paneldeck-Fenster hat nicht rechtzeitig geantwortet (beschäftigt oder hängt). Warte kurz und versuche es noch einmal; wiederholt es sich, sag es dem Nutzer. |
+| `busy` | `busy` | ja | Das Ziel ist beschäftigt. Warte (details.retry_after_ms, wenn angegeben), dann versuche es noch einmal. |
+| `busy` | `too_many_requests` | ja | Zu viele Aufrufe laufen gleichzeitig (höchstens 8). Warte, bis laufende Aufrufe fertig sind, oder brich sie ab, dann versuche es erneut. |
+| `internal` | `internal` | nein | Ein interner Fehler in Paneldeck. Nicht in einer Schleife wiederholen; sag es dem Nutzer. |
+| `internal` | `hub_not_ready` | ja | Paneldeck startet gerade oder wird beendet. Warte ein paar Sekunden und versuche es erneut. |
+| `permission_pending` | `permission_pending` | ja | Die Sitzung wartet auf die Freigabe-Entscheidung des Nutzers. Beantworte sie nie selbst; warte (wait_for_status) oder sag es dem Nutzer. |
+| `input_not_empty` | `input_not_empty` | ja | Der Nutzer hat ungesendeten Text in der Eingabezeile. Nutze queue_prompt (wartet, bis die Zeile leer ist) oder frag den Nutzer. |
+| `admin_profile` | `admin_profile` | nein | Administrator-Profile sind für Agenten nicht nutzbar. Wähle eine andere Shell oder ein anderes Profil. |
+| `spawn_failed` | `spawn_failed` | nein | Die Sitzung oder das Modell ließ sich nicht starten (z. B. Shell oder Ordner fehlt). Nenne dem Nutzer die Meldung. |
+| `session_not_running` | `session_not_running` | nein | Die Sitzung läuft nicht. Wähle eine laufende Sitzung (list_sessions). |
+| `session_exited` | `session_exited` | nein | Der Prozess dieser Sitzung ist beendet. Nimm eine andere Sitzung oder lege eine an. |
+| `session_closed` | `session_closed` | nein | Die Sitzung wurde geschlossen, während der Aufruf lief. |
+| `not_claude` | `not_claude` | nein | Dafür braucht es eine Claude-Sitzung oder einen Chat; die Sitzung ist keins von beiden. |
+| `not_a_terminal` | `not_a_terminal` | nein | Die Sitzung ist ein Chat, kein Terminal. Nutze read_chat oder send_chat_message. |
+| `not_a_chat` | `not_a_chat` | nein | Die Sitzung ist ein Terminal, kein Chat. Nutze die Terminal-Werkzeuge. |
+| `claude_session` | `claude_session` | nein | Claude-Sitzungen haben keine Befehlszeile für run_command. Nutze queue_prompt oder send_text. |
+| `claude_mode_off` | `claude_mode_off` | nein | Der Claude-Modus von Paneldeck ist aus. Sag es dem Nutzer. |
+| `status_unavailable` | `status_unavailable` | nein | Es gibt keinen Status (Claude-Modus oder seine Hooks sind aus). Lies stattdessen das Terminal. |
+| `no_shell_integration` | `no_shell_integration` | nein | Die Shell-Integration ist aus, run_command erkennt das Ende eines Befehls nicht. Nutze send_text und read_terminal. |
+| `fullscreen_program` | `fullscreen_program` | nein | In der Sitzung läuft ein Vollbildprogramm. Nutze read_terminal mit screen = true und send_keys. |
+| `no_model` | `no_model` | nein | Für Chats ist kein LLM-Server oder Modell eingerichtet (Einstellungen → Modelle). Sag es dem Nutzer. |
+| `window_hidden` | `window_hidden` | ja | Das Paneldeck-Fenster ist minimiert oder im Tray. Bitte den Nutzer, es anzuzeigen, dann erneut versuchen. |
+| `not_visible` | `not_visible` | ja | Die Sitzung ist nicht zu sehen (oder etwas liegt darüber). Rufe zuerst focus_session auf, dann erneut versuchen. |
+| `screenshot_timeout` | `screenshot_timeout` | ja | Vom Fenster kam kein Bild. Versuche es erneut. |
+| `empty_image` | `empty_image` | ja | Der Screenshot war leer. Sorge dafür, dass das Fenster sichtbar ist, und versuche es erneut. |
+
+## Abbrechen und Fortschritt
+Seit 3.7.0 beachtet die Brücke `notifications/cancelled` des Clients: Sie schließt die Verbindung dieses Aufrufs zu Paneldeck, Paneldeck verwirft den wartenden Aufruf (z. B. `wait_for_status`, `run_command`, ein Screenshot oder eine Prüfung vor `create_session` – für ihn passiert nichts mehr) und gibt seinen Platz unter den 8 gleichzeitigen Aufrufen sofort frei; im Aufrufprotokoll steht er als `cancelled`. Wie im Protokoll vorgesehen bekommt die abgebrochene Anfrage keine Antwort. Ein Aufruf, den der Client mit `_meta.progressToken` schickt, bekommt etwa alle 10 Sekunden eine `notifications/progress`, solange er wartet (`progress` zählt hoch, `message` nennt die Wartezeit).
 
 ## Deinstallieren
 Das Deinstallationsprogramm entfernt alle Claude-Code-MCP-Registrierungen dieses Paneldeck (`paneldeck` und `paneldeck-*`, die auf das installierte Programm zeigen; fremde Einträge bleiben), auch wenn `claude` nicht im PATH ist; der Rest von `.claude.json` bleibt unverändert.
