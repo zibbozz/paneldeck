@@ -333,9 +333,9 @@ fn a_full_buffer_pauses_the_program_and_nothing_is_lost() {
     let text = String::from_utf8_lossy(&all);
     if cfg!(unix) {
         // Unverändert durchgereicht: jede Zeile genau einmal, in Reihenfolge.
-        let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| l.starts_with("line-")).collect();
+        let got: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| l.starts_with("line-")).collect();
         let want: Vec<String> = (0..lines).map(|i| format!("line-{i}")).collect();
-        assert_eq!(lines, want);
+        assert_eq!(got, want);
     } else {
         assert!(text.contains("line-2999"), "{}", &text[text.len().saturating_sub(300)..]);
     }

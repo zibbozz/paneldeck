@@ -11,7 +11,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ### Added
 
-- Vorbereitung dafür, dass Terminal-Sitzungen ein Update oder einen Neustart überleben (#475): neue Einstellung `keep_sessions_on_restart` in `settings.json` (Standard **aus**). In Arbeit: Die Einstellung wirkt noch nicht, Paneldeck verhält sich genau wie bisher; der Schalter unter *Einstellungen → Updates* und seine Nutzung des neuen internen Sitzungs-Hosts (`paneldeck session-host`, startet Paneldeck selbst, nicht zum direkten Aufruf) folgen in den nächsten Schritten von #475.
+- Vorbereitung dafür, dass Terminal-Sitzungen ein Update oder einen Neustart überleben (#475): neue Einstellungen `keep_sessions_on_restart` (Standard **aus**) und `session_host_buffer_mib` (Ausgabepuffer je Sitzung, während Paneldeck neu startet, 1–1024 MiB, Standard 8; nur in der Datei) in `settings.json`. In Arbeit: Die Einstellungen wirken noch nicht, Paneldeck verhält sich genau wie bisher; der Schalter unter *Einstellungen → Updates* und seine Nutzung des neuen internen Sitzungs-Hosts (`paneldeck session-host`, startet Paneldeck selbst, nicht zum direkten Aufruf) folgen in den nächsten Schritten von #475.
 
 ## [3.5.2] - 2026-12-04
 

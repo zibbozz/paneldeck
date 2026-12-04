@@ -60,7 +60,7 @@ struct SState {
     /// … und bis hierher an sie geschickt.
     sent: u64,
     /// Zählt jedes Anhängen: eine ältere Pumpe hört auf.
-    gen: u64,
+    epoch: u64,
     /// Puffer voll, Lese-Thread wartet.
     paused: bool,
     /// `Kill`: wartenden Lese-Thread freigeben.
@@ -246,18 +246,18 @@ impl Host {
             match msg {
                 Msg::Spawn { req, spec } => match self.spawn(&spec) {
                     Ok(s) => {
-                        let gen = {
+                        let epoch = {
                             let mut st = lock(&s.st);
                             st.attached = Some(conn);
                             st.sent = 0;
-                            st.gen += 1;
-                            st.gen
+                            st.epoch += 1;
+                            st.epoch
                         };
                         lock(&self.sessions).insert(s.id, s.clone());
                         if !send(&Msg::Spawned { req, id: s.id, pid: s.pid }) {
                             break;
                         }
-                        self.start_pump(&s, conn, gen, &out);
+                        self.start_pump(&s, conn, epoch, &out);
                     }
                     Err(e) => {
                         send(&err(req, ErrCode::SpawnFailed, &e));
@@ -268,7 +268,7 @@ impl Host {
                         send(&err(0, ErrCode::NotFound, "no such session"));
                         continue;
                     };
-                    let (attached, snap, gen) = {
+                    let (attached, snap, epoch) = {
                         let mut st = lock(&s.st);
                         let snap = st.snapshot.take_if(|(at, _)| seq <= *at);
                         let from = match &snap {
@@ -279,9 +279,9 @@ impl Host {
                         st.attached = Some(conn);
                         st.sent = from;
                         st.exit_sent = false;
-                        st.gen += 1;
+                        st.epoch += 1;
                         s.cv.notify_all();
-                        (Msg::Attached { id, from_seq: from, end_seq: st.ring.end(), snapshot: snap.is_some(), paused: st.paused }, snap, st.gen)
+                        (Msg::Attached { id, from_seq: from, end_seq: st.ring.end(), snapshot: snap.is_some(), paused: st.paused }, snap, st.epoch)
                     };
                     // Pumpe erst nach `Attached` und der Momentaufnahme: der Hub bekommt alles in Reihenfolge.
                     let mut ok = send(&attached);
@@ -297,7 +297,7 @@ impl Host {
                     if !ok {
                         break;
                     }
-                    self.start_pump(&s, conn, gen, &out);
+                    self.start_pump(&s, conn, epoch, &out);
                 }
                 Msg::Input { id, data } => {
                     if let Some(s) = self.session(id) {
@@ -428,7 +428,7 @@ impl Host {
                 eof: false,
                 attached: None,
                 sent: 0,
-                gen: 0,
+                epoch: 0,
                 paused: false,
                 closing: false,
                 meta: spec.meta.clone(),
@@ -449,9 +449,9 @@ impl Host {
         Ok(s)
     }
 
-    fn start_pump(&self, s: &Arc<HSession>, conn: u64, gen: u64, out: &SharedOut) {
+    fn start_pump(&self, s: &Arc<HSession>, conn: u64, epoch: u64, out: &SharedOut) {
         let (s, out) = (s.clone(), out.clone());
-        std::thread::spawn(move || pump(&s, conn, gen, &out));
+        std::thread::spawn(move || pump(&s, conn, epoch, &out));
     }
 }
 
@@ -532,14 +532,14 @@ fn watch_exit(s: &HSession) {
     drop(b);
 }
 
-/// Ausgabe und Ende einer Sitzung an die Verbindung `conn` schicken, solange sie (mit diesem `gen`) angehängt ist.
+/// Ausgabe und Ende einer Sitzung an die Verbindung `conn` schicken, solange sie (mit diesem `epoch`) angehängt ist.
 /// Endet nach `Exit`. Ein Hub verwirft `Output`, dessen Folgenummer vor seinem Stand liegt (Wiederanhängen).
-fn pump(s: &HSession, conn: u64, gen: u64, out: &SharedOut) {
+fn pump(s: &HSession, conn: u64, epoch: u64, out: &SharedOut) {
     loop {
         let msg = {
             let mut st = lock(&s.st);
             loop {
-                if st.attached != Some(conn) || st.gen != gen {
+                if st.attached != Some(conn) || st.epoch != epoch {
                     return;
                 }
                 if st.ring.end() > st.sent {
@@ -556,7 +556,7 @@ fn pump(s: &HSession, conn: u64, gen: u64, out: &SharedOut) {
         let ok = msg.write_to(&mut **lock(out)).is_ok();
         let mut st = lock(&s.st);
         if !ok {
-            if st.attached == Some(conn) && st.gen == gen {
+            if st.attached == Some(conn) && st.epoch == epoch {
                 st.attached = None;
             }
             s.cv.notify_all();
@@ -566,7 +566,7 @@ fn pump(s: &HSession, conn: u64, gen: u64, out: &SharedOut) {
             return;
         }
         if let Msg::Output { seq, data, .. } = &msg {
-            if st.attached == Some(conn) && st.gen == gen {
+            if st.attached == Some(conn) && st.epoch == epoch {
                 st.sent = seq + data.len() as u64;
                 if st.snapshot.is_none() {
                     // Beim Hub angekommen: darf verdrängt werden (gibt einen angehaltenen Lese-Thread frei).

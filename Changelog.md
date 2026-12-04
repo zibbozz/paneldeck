@@ -11,7 +11,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ### Added
 
-- Groundwork for keeping terminal sessions running during an update or restart (#475): new setting `keep_sessions_on_restart` in `settings.json` (**off** by default). Work in progress: the setting has no effect yet and Paneldeck behaves exactly as before; the switch in *Settings → Updates* and its use of the new internal session host (`paneldeck session-host`, started by Paneldeck itself, not for direct use) follow in the next steps of #475.
+- Groundwork for keeping terminal sessions running during an update or restart (#475): new settings `keep_sessions_on_restart` (**off** by default) and `session_host_buffer_mib` (output buffer per session while Paneldeck restarts, 1–1024 MiB, default 8; only in the file) in `settings.json`. Work in progress: the settings have no effect yet and Paneldeck behaves exactly as before; the switch in *Settings → Updates* and its use of the new internal session host (`paneldeck session-host`, started by Paneldeck itself, not for direct use) follow in the next steps of #475.
 
 ## [3.5.2] - 2026-12-04
 

@@ -193,6 +193,35 @@ mod win {
         }
     }
 
+    impl Half {
+        /// Überlapptes ConnectNamedPipe. War der Hub schneller (`ERROR_PIPE_CONNECTED`), ist keine E/A unterwegs und
+        /// es darf nicht gewartet werden: das Ereignis würde nie gesetzt.
+        fn connect(&self) -> std::io::Result<()> {
+            // SAFETY: OVERLAPPED ist ein reines Datenobjekt; null ist ein gültiger Anfangszustand.
+            let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+            ov.hEvent = self.event.0;
+            let h = self.pipe.0;
+            // SAFETY: gültige Pipe; `ov` lebt, bis unten auf das Ende gewartet wurde.
+            if unsafe { ConnectNamedPipe(h, &mut ov) } != 0 {
+                return Ok(());
+            }
+            // SAFETY: einfacher Abruf des letzten Fehlers.
+            match unsafe { GetLastError() } {
+                ERROR_PIPE_CONNECTED => Ok(()),
+                ERROR_IO_PENDING => {
+                    let mut n = 0u32;
+                    // SAFETY: `ov` lebt bis zum Ende des Aufrufs (wir warten hier darauf).
+                    if unsafe { GetOverlappedResult(h, &ov, &mut n, 1) } == 0 {
+                        // SAFETY: einfacher Abruf des letzten Fehlers.
+                        return Err(std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32));
+                    }
+                    Ok(())
+                }
+                e => Err(std::io::Error::from_raw_os_error(e as i32)),
+            }
+        }
+    }
+
     fn closed_or(e: u32) -> std::io::Result<Option<usize>> {
         if matches!(e, ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA) {
             Ok(None)
@@ -283,12 +312,7 @@ mod win {
             };
             let pipe = Arc::new(pipe);
             let waiter = Half::new(pipe.clone(), false)?;
-            // SAFETY: überlapptes ConnectNamedPipe; `run` wartet auf das Ende.
-            let r = waiter.run(|h, ov| {
-                let ok = unsafe { ConnectNamedPipe(h, ov) };
-                // Schon verbunden (Hub war schneller als ConnectNamedPipe): kein Fehler.
-                if ok == 0 && unsafe { GetLastError() } == ERROR_PIPE_CONNECTED { 1 } else { ok }
-            });
+            let r = waiter.connect();
             // Nächste freie Instanz sofort, auch nach einem Fehler.
             if let Ok(n) = self.instance(false) {
                 *self.next.lock().unwrap_or_else(|e| e.into_inner()) = Some(n);

@@ -234,6 +234,10 @@ pub struct Settings {
     /// bis die Anbindung an den Hub folgt.
     #[serde(deserialize_with = "lenient_false")]
     pub keep_sessions_on_restart: bool,
+    /// Puffer je Sitzung im Sitzungs-Host, solange kein Hub verbunden ist (MiB, 1–1024, Standard 8; seit 3.6.0, #475,
+    /// nur in der Datei, keine Oberfläche). Unlesbar = Standard, außerhalb der Grenzen = nächste Grenze.
+    #[serde(deserialize_with = "lenient_buffer_mib")]
+    pub session_host_buffer_mib: u32,
     /// LLM-Server für Chats (seit 2.2.0, `llm::config`). Unlesbare Einträge bleiben unverändert erhalten.
     #[serde(skip_serializing_if = "crate::llm::config::LlmServers::is_blank")]
     pub llm_servers: crate::llm::config::LlmServers,
@@ -371,6 +375,19 @@ fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error
     Ok(v.as_bool() != Some(false))
 }
 
+/// Puffer des Sitzungs-Hosts (#475): Standard und Grenzen in MiB.
+pub const SESSION_HOST_BUFFER_MIB_DEFAULT: u32 = 8;
+pub const SESSION_HOST_BUFFER_MIB_MAX: u32 = 1024;
+
+/// `session_host_buffer_mib` tolerant lesen: keine Zahl = Standard, sonst auf 1–1024 begrenzt.
+fn lenient_buffer_mib<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v.as_f64() {
+        Some(n) if n.is_finite() => n.round().clamp(1.0, SESSION_HOST_BUFFER_MIB_MAX as f64) as u32,
+        _ => SESSION_HOST_BUFFER_MIB_DEFAULT,
+    })
+}
+
 /// Tolerant lesen: nur `true` schaltet ein, alles andere (auch ein falscher Typ) ist `false`.
 fn lenient_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
@@ -484,6 +501,7 @@ impl Default for Settings {
             update_last_check: 0,
             update_skip_version: String::new(),
             keep_sessions_on_restart: false,
+            session_host_buffer_mib: SESSION_HOST_BUFFER_MIB_DEFAULT,
             llm_servers: Default::default(),
             agent_tools: Default::default(),
             last_chat_model: None,
@@ -1534,6 +1552,20 @@ mod tests {
         assert!(s.keep_sessions_on_restart);
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(back.keep_sessions_on_restart);
+    }
+
+    #[test]
+    fn session_host_buffer_is_lenient_and_limited() {
+        // #475, Entscheidung 3A: nur in settings.json, 1–1024 MiB, Standard 8.
+        let mib = |j: &str| serde_json::from_str::<Settings>(j).unwrap().session_host_buffer_mib;
+        assert_eq!(Settings::default().session_host_buffer_mib, 8);
+        assert_eq!(mib("{}"), 8);
+        assert_eq!(mib(r#"{"session_host_buffer_mib":64}"#), 64);
+        assert_eq!(mib(r#"{"session_host_buffer_mib":0}"#), 1);
+        assert_eq!(mib(r#"{"session_host_buffer_mib":-5}"#), 1);
+        assert_eq!(mib(r#"{"session_host_buffer_mib":99999}"#), 1024);
+        assert_eq!(mib(r#"{"session_host_buffer_mib":"viel"}"#), 8, "unlesbar = Standard");
+        assert_eq!(mib(r#"{"session_host_buffer_mib":null}"#), 8);
     }
 
     #[test]
