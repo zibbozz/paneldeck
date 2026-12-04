@@ -139,13 +139,13 @@ pub(super) fn hint(entries: &BTreeMap<u64, Entry>, id: u64) -> Option<String> {
 
 /// Fehler, wenn ein Agent in eine Sitzung seiner Kette schreiben will.
 pub(super) fn chain_error() -> (String, String) {
-    (
-        "forbidden".to_string(),
+    crate::mcp::errors::er(
+        "forbidden",
+        "agent_chain",
         state::t(
             "Ein Agent darf nicht in eine Sitzung seiner Agenten-Kette schreiben (die Sitzung, die ihn angelegt oder in ihn geschrieben hat, direkt oder über andere Sitzungen).",
             "An agent must not write into a session of its agent chain (the session that created it or wrote into it, directly or through other sessions).",
-        )
-        .to_string(),
+        ),
     )
 }
 
@@ -165,13 +165,13 @@ pub(super) fn orphan_target_forbidden(entries: &BTreeMap<u64, Entry>, id: u64) -
 /// Fehler für einen nicht zuzuordnenden Absender (losgelöster Prozess), der in einen möglichen Vorfahren oder einen
 /// Agenten schreiben, einen Agenten starten oder `--open --claude` aufrufen will.
 pub(super) fn orphan_error() -> (String, String) {
-    (
-        "forbidden".to_string(),
+    crate::mcp::errors::er(
+        "forbidden",
+        "detached_process",
         state::t(
             "Der aufrufende Prozess lässt sich keiner Sitzung zuordnen (losgelöst von seiner Shell gestartet) – er darf weder in Sitzungen einer Agenten-Kette, Claude-Sitzungen oder Chats schreiben noch Claude-Sitzungen oder Chats starten.",
             "The calling process cannot be attributed to a session (it was started detached from its shell) – it must not write into sessions of an agent chain, Claude sessions or chats, nor start Claude sessions or chats.",
-        )
-        .to_string(),
+        ),
     )
 }
 
