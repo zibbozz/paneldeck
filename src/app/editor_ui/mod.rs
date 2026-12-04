@@ -1234,7 +1234,12 @@ impl super::App {
     pub(crate) fn editor_ensure_loaded(&mut self, id: u64) {
         let prefs = self.editor_prefs();
         if let Some(d) = self.ed.docs.get_mut(&id) {
-            d.ensure_loaded_now(&prefs);
+            // WSL-Dateien (#392) nie im UI-Thread abwarten: Laden anstoßen, die Antwort zeigt es später (#465).
+            if d.path.as_deref().is_some_and(doc::is_wsl_path) {
+                d.ensure_loaded(&prefs);
+            } else {
+                d.ensure_loaded_now(&prefs);
+            }
         }
     }
 

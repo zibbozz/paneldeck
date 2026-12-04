@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Fixed
+
+- **Agent interface:** `editor_open` on a file that is already open in a restored tab that has not been shown yet (restored tabs load lazily) no longer answers with `bytes: 0`, `lines: 0` and empty `encoding`/`eol` (#465); the document is loaded first, so the answer describes it. `editor_list` shows the same correct values for such tabs. WSL files still load asynchronously. Field names and types are unchanged.
+
 ## [3.5.2] - 2026-12-04
 
 ### Added
@@ -823,6 +829,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
