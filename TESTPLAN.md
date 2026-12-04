@@ -1847,3 +1847,21 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Schein-Meldung:** von Hand eine Meldung ohne gültigen Token an den Hub-Port schicken → wird ignoriert; mit gültigem Token, aber unbekannter Sitzungsnummer → nur die Limits ändern sich.
 - [ ] **Claude außerhalb von Paneldeck / Projekt mit eigener `statusLine`:** Claude in einem fremden Terminal ändert die Anzeige nicht (keine PANELDECK_*-Umgebung, nichts wird gemeldet). Projekt mit eigener `statusLine` in `.claude/settings.json`: die Sitzung zeigt im Tooltip nur den Hinweis „Statuszeile: keine Daten …“; die Projektdatei bleibt unverändert.
 - [ ] **Hooks unberührt:** Status der Sitzungen (Arbeitet/Fertig/Freigabe) und globale Hooks verhalten sich wie vorher; *Hooks entfernen* lässt den `statusLine`-Eintrag in Ruhe und umgekehrt.
+
+## 124 · Eigene Systemprompts für Chats (#479, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner; ein Ollama-/OpenAI-kompatibler Server (oder ein Schein-Server) mit mindestens zwei Modellen eingetragen. Für Textdateien zwei Dateien `Pirat.md` („Du bist {{char}} auf {{os}}.“) und `Kurz.txt` anlegen.
+
+- [ ] **Seite:** *Einstellungen → Modelle → Systemprompts* ist da (auch über die Suche „persona“); leere Liste zeigt „Noch keine Prompts“; deutsch und englisch lesbar.
+- [ ] **Anlegen:** *Neu* → Name „Coder“, Beschreibung, Tags „a, b“, Text mit `{{date}} {{user}} {{unbekannt}}` → *Speichern* ist erst mit Name und Text aktiv; Eintrag erscheint mit Tokenzahl; `system-prompts.json` im Datenordner enthält ihn.
+- [ ] **Zähler und Vorschau:** im Editor zeigt die Zeile Größe (KB von 64), ~Tokens und Anteil am Kontext des gewählten Modells (Auswahl *Kontext von*); sehr langen Text einfügen → ab 25 % gelbe Warnung, bei 64 KB wird gekürzt (rot). *Vorschau* ersetzt Datum/Name, `{{unbekannt}}` bleibt stehen.
+- [ ] **Name `{{user}}`:** Feld „Dein Name“ setzen → Vorschau übernimmt ihn; leer → „user“. Nach Neustart noch gesetzt.
+- [ ] **Bearbeiten/Duplizieren/Löschen:** *Bearbeiten* und Klick auf den Namen öffnen den Editor; *Duplizieren* legt „Coder (Kopie)“ an und öffnet ihn; *Löschen* fragt „Wirklich löschen“ (Abbrechen geht); Suche findet nach Name, Beschreibung, Tag und Text.
+- [ ] **Export:** *Exportieren …* an einem Eintrag, *Auswahl exportieren …* (zwei angehakt), *Alle exportieren …* → JSON mit `format`, `version` und `prompts`; Meldung nennt den Pfad.
+- [ ] **Import:** exportierte Datei importieren → bei gleichen Namen erscheint die Frage; *Umbenennen* ergibt „Coder (2)“, *Überspringen* ändert nichts, *Ersetzen* behält Kennung und überschreibt den Text, *Abbrechen* nichts. `Pirat.md` und `Kurz.txt` zusammen auswählen → zwei Einträge „Pirat“, „Kurz“. Eine kaputte `.json` / Datei über 64 KB → rote Meldung, nichts aufgenommen.
+- [ ] **Standard je Modell:** *Server & Modelle* → Modell → *Systemprompt (Standard)* = Coder; Modell B bleibt „Keiner“. Nach Neustart erhalten. Eintrag in der Bibliothek löschen → das Feld zeigt „(gelöscht)“, neue Chats bekommen keinen Prompt.
+- [ ] **Neuer Chat:** Dialog zeigt *Systemprompt* mit „Standard des Modells: Coder“ + Zähler + Vorschau; Modellwechsel aktualisiert die Zeile. Wahl *Kein eigener Prompt* → Chat ohne Chip. Wahl *Pirat* → Chat hat in der Kopfzeile *Systemprompt: Pirat*; der Chip zeigt den Text.
+- [ ] **Wirkung:** Chat mit Prompt „Antworte nur mit dem Wort {{model}}.“ → das Modell antwortet entsprechend (Prompt steht vor den Paneldeck-Anweisungen); Füllanzeige des Kontexts steigt um die Tokens des Prompts.
+- [ ] **Chat behält seinen Prompt:** Bibliothekseintrag ändern/löschen → bestehender Chat nutzt weiter den alten Text; Paneldeck neu starten (Sitzungen merken an) → Chip und Prompt sind noch da; *Duplizieren* eines Chats übernimmt den Prompt.
+- [ ] **Agenten:** MCP `create_session` mit Modell (Stufe Steuern) → neuer Chat hat den Standard des Modells; kein Werkzeug und kein Parameter kann einen Prompt setzen (`tools/list`); `read_chat` zeigt weiterhin keinen Systemprompt.
+- [ ] **Kompatibilität:** `system-prompts.json` von Hand beschädigen (ein Eintrag mit falschem Typ, ein kaputtes Zeichen am Dateiende) → kaputter Eintrag fehlt, Rest lädt; unlesbare Datei → Hinweis-Dialog des Starts (#470). Ältere Version mit den neuen Dateien starten → läuft, ignoriert sie.

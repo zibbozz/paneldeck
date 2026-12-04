@@ -44,6 +44,7 @@ mod save_actions;
 // Dienste des Editor-Reiters (#54): MCP-Werkzeuge, Suche in Dateien, Plattenänderungen, Einstellungen.
 mod editor_svc;
 mod prompts;
+mod user_prompts;
 mod query;
 mod search;
 mod session_env;

@@ -92,6 +92,7 @@ mod shot_start;
 #[cfg(unix)]
 mod secret_ui;
 mod sidebar;
+mod sysprompts_ui;
 mod sysprompt_ui;
 mod taint;
 mod tasks_ui;
@@ -687,6 +688,9 @@ struct NewOpts {
     project: Option<u64>,
     /// Chat statt Terminal: mit diesem Server/Modell (kein Prozess, Verlauf in `chats/<id>.json`).
     chat: Option<state::ChatMeta>,
+    /// Systemprompt des neuen Chats (#479): `Some(…)` = gewählt (Dialog „Neuer Chat“, Duplikat; `Some(None)` = keiner),
+    /// `None` = der Standard des Modells (so legen Agenten Chats an – sie können keinen Prompt wählen).
+    sys_prompt: Option<Option<crate::user_prompts::ChatPrompt>>,
     /// Eigene Farbe (Dialog „Neue Sitzung“, #292); None = Farbe des Profils bzw. automatisch.
     color: Option<[u8; 3]>,
     tags: Vec<String>,
@@ -1005,6 +1009,9 @@ pub struct App {
     new_dialog: Option<NewDialog>,
     /// Dialog „Neuer Chat“ (Server und Modell wählen).
     new_chat: Option<models_ui::NewChatDlg>,
+    /// Bibliothek der Systemprompts für Chats (#479; `system-prompts.json`) und der Zustand ihrer Einstellungsseite.
+    sys_prompts: Vec<crate::user_prompts::Entry>,
+    sysprompt_ui: sysprompts_ui::State,
     confirm_close: Option<closing::CloseAsk>,
     /// Rückfrage „Sitzung neu laden?“ (#169).
     reload_ask: Option<session_settings::ReloadAsk>,
@@ -1453,6 +1460,8 @@ impl App {
             spawn_notes: Default::default(),
             new_dialog: None,
             new_chat: None,
+            sys_prompts: Vec::new(),
+            sysprompt_ui: Default::default(),
             confirm_close: None,
             reload_ask: None,
             conv_pick: Default::default(),
@@ -1604,6 +1613,7 @@ impl App {
         crate::afford::install(&cc.egui_ctx); // Hand-Zeiger über allem, was wie ein Knopf funktioniert (#187)
         app.reload_themes();
         app.prompts = state::load_json(&app.dir.join("prompts.json")).unwrap_or_else(|| prompts::defaults(state::persisted_lang(app.settings.language)));
+        app.sys_prompts = crate::user_prompts::load(&app.dir);
         if let Some(h) = &app.hook_server {
             hooks::write_ipc_file(&app.dir, h.port, &h.ipc_token);
         }
@@ -2730,7 +2740,12 @@ impl App {
                 // `\\wsl.localhost\<D>\…` – die Datei-Werkzeuge des Chats arbeiten über den Windows-Zugriff (#392).
                 let cwd = self.chat_root(&meta.cwd, meta.project);
                 let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, ..meta };
-                let mut chat = ChatState::new(chatmod::ChatFile::default(), None);
+                // Systemprompt (#479): gewählt, sonst der Standard des Modells – als Momentaufnahme im Chat.
+                let sys_prompt = match o.sys_prompt.clone() {
+                    Some(p) => p,
+                    None => meta.chat.as_ref().and_then(|c| self.settings.llm_servers.iter().find(|s| s.id == c.server).map(|s| (s, &c.model))).and_then(|(s, m)| crate::user_prompts::model_default(&self.sys_prompts, &s.model_cfg(m))),
+                };
+                let mut chat = ChatState::new(chatmod::ChatFile { system_prompt: sys_prompt, ..Default::default() }, None);
                 chat.focus_input = true;
                 Entry::new_chat(meta, chat)
             }
@@ -3812,6 +3827,7 @@ impl App {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         serde_json::to_vec(&self.settings.llm_servers).unwrap_or_default().hash(&mut h);
         serde_json::to_vec(&self.settings.chat_prompt_parts).unwrap_or_default().hash(&mut h);
+        self.settings.chat_user_name.hash(&mut h);
         crate::mcp::expert_mode().hash(&mut h);
         let base = h.finish();
         for id in idle {
@@ -3819,6 +3835,7 @@ impl App {
             let (Some(c), Some(meta)) = (e.chat.as_ref(), e.meta.chat.as_ref()) else { continue };
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (base, c.rev(), c.token_scale.to_bits(), &meta.server, &meta.model, &e.meta.cwd, self.chat_project_cap(id).as_u8()).hash(&mut h);
+            c.file.system_prompt.as_ref().map(|p| &p.text).hash(&mut h);
             self.projects.iter().find(|p| p.id == e.meta.project).map(|p| &p.name).hash(&mut h);
             let key = h.finish();
             if c.context_key == Some(key) {
@@ -3921,6 +3938,8 @@ impl App {
             images: self.chat_turn_images(id),
             // Stufe des Projekts (#386, Review 3.2.0): Werkzeuge, Prompt und Kontext der Anfrage folgen ihr.
             project_cap: self.chat_project_cap(id),
+            user_prompt: e.and_then(|e| e.chat.as_ref()).and_then(|c| c.file.system_prompt.clone()),
+            user_name: self.settings.chat_user_name.clone(),
         }
     }
 
@@ -4907,6 +4926,7 @@ impl App {
                             window: Some(src.meta.window),
                             project: Some(src.meta.project),
                             chat: Some(chat),
+                            sys_prompt: Some(src.chat.as_ref().and_then(|c| c.file.system_prompt.clone())),
                             ..NewOpts::default()
                         };
                         self.new_session(ctx, o);

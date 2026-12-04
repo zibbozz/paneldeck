@@ -259,12 +259,16 @@ pub struct ChatFile {
     /// nur die Nummern (`ChatMsg::images`). Unlesbares und unsichere Dateinamen fallen weg.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "super::images::lenient_entries")]
     pub images: Vec<super::images::ImageEntry>,
+    /// Eigener Systemprompt des Chats (#479, seit 3.6.0): Momentaufnahme (Kennung, Name, Text) des beim Anlegen gewählten
+    /// Prompts; steht vor dem Master-Prompt. Fehlt = keiner. Unlesbares ergibt keinen Prompt.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::user_prompts::lenient_chat_prompt")]
+    pub system_prompt: Option<crate::user_prompts::ChatPrompt>,
     pub messages: Vec<ChatMsg>,
 }
 
 impl Default for ChatFile {
     fn default() -> Self {
-        ChatFile { version: VERSION, context_start: None, always_allow: Vec::new(), todos: Vec::new(), images: Vec::new(), plan: None, messages: Vec::new() }
+        ChatFile { version: VERSION, context_start: None, always_allow: Vec::new(), todos: Vec::new(), images: Vec::new(), plan: None, system_prompt: None, messages: Vec::new() }
     }
 }
 
@@ -543,7 +547,7 @@ pub fn serialize_capped(file: &ChatFile, cap: usize) -> Vec<u8> {
     let dropped = drop_to - keep_from;
     // Gekürzt: der Index rückt nach; lag er im weggefallenen Teil, sieht das Modell ohnehin alles Übrige.
     let context_start = if dropped == 0 { file.context_start } else { file.context_start.and_then(|c| (c >= drop_to).then(|| c - dropped)).filter(|c| *c > keep_from) };
-    let head = ChatFile { version: file.version, context_start, always_allow: file.always_allow.clone(), todos: file.todos.clone(), images: file.images.clone(), plan: file.plan.clone(), messages: Vec::new() };
+    let head = ChatFile { version: file.version, context_start, always_allow: file.always_allow.clone(), todos: file.todos.clone(), images: file.images.clone(), plan: file.plan.clone(), system_prompt: file.system_prompt.clone(), messages: Vec::new() };
     let mut data = serde_json::to_vec(&head).unwrap_or_default();
     // `messages` ist das letzte Feld: `…"messages":[]}` → Nachrichten zwischen die Klammern setzen.
     data.truncate(data.len().saturating_sub(2));
@@ -642,7 +646,7 @@ mod tests {
         t.status = Some(ToolStatus::Ok);
         let mut e = ChatMsg::new(Role::Assistant, "");
         e.error = Some("connection refused".into());
-        ChatFile { version: VERSION, context_start: Some(1), always_allow: vec![rule("send_text", Some(4))], todos: Vec::new(), images: Vec::new(), plan: None, messages: vec![ChatMsg::new(Role::User, "Hi ä 😀"), a, t, ChatMsg::new(Role::Assistant, "**done**"), e] }
+        ChatFile { version: VERSION, context_start: Some(1), always_allow: vec![rule("send_text", Some(4))], todos: Vec::new(), images: Vec::new(), plan: None, system_prompt: None, messages: vec![ChatMsg::new(Role::User, "Hi ä 😀"), a, t, ChatMsg::new(Role::Assistant, "**done**"), e] }
     }
 
     #[test]
