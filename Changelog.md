@@ -37,6 +37,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Processes: **error lines in a process's output could be missed** – the pseudo console sometimes draws a row only after the cursor has already moved past it, and that row was never looked at again, so the *error lines* counter stayed too low. The last rows above the cursor are now evaluated after a short pause in the output (or when the process ends).
 - Windows 10: the window content no longer appears shifted down (with a see-through strip at the top when maximized), so clicks land on the buttons again instead of above them. Paneldeck removes the title bar styles that the window library sets on the frameless window and keeps the maximized window inside the work area, so the taskbar stays visible (#480).
 - **Agent interface:** `editor_open` on a file that is already open in a restored tab that has not been shown yet (restored tabs load lazily) no longer answers with `bytes: 0`, `lines: 0` and empty `encoding`/`eol` (#465); the document is loaded first, so the answer describes it. `editor_list` shows the same correct values for such tabs. WSL files still load asynchronously. Field names and types are unchanged.
+- Editor, smart mode: the **hover popup no longer covers the colour picker** – while the picker opened from a colour swatch is open, no hover popup appears, and one that is already open closes when the picker opens (#466)
 
 ## [3.5.2] - 2026-12-04
 

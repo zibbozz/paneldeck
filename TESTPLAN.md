@@ -1873,3 +1873,13 @@ Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner, MCP-Stufe S
 
 - [ ] **Wiederhergestellter Tab:** im Editor zwei Dateien öffnen (z. B. `a.txt` mit CRLF-Zeilenenden, mehrere Zeilen), Paneldeck beenden und neu starten, **nicht** in den Editor-Reiter wechseln. Per MCP `editor_open` mit dem Pfad von `a.txt` → `already_open: true`, `bytes` und `lines` > 0, `encoding` `utf-8`, `eol` `crlf` (nicht 0 und leer). `editor_list` zeigt für beide Dateien dieselben richtigen Werte.
 - [ ] **WSL:** liegt eine WSL-Datei in einem wiederhergestellten Tab, blockiert `editor_open`/`editor_list` die Oberfläche nicht (die Werte können zunächst noch 0 sein und stimmen beim nächsten Aufruf).
+
+
+## 125 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner; Smart-Modus an, ein Sprachserver für CSS verfügbar, Hover aktiv (*Einstellungen → Editor → Smart-Modus*).
+
+- [ ] **Farbwähler bleibt frei:** eine `.css`-Datei mit `color: #ff0000;` öffnen, auf das Farbkästchen klicken → Farbwähler geht auf. Maus auf dem Farbwert ruhen lassen (mehr als die Hover-Ruhezeit) → es erscheint **kein** Hover-Popup, der Farbwähler bleibt ganz sichtbar.
+- [ ] **Offenes Popup schließt:** Maus auf dem Farbwert ruhen lassen, bis das Hover-Popup erscheint, dann Kästchen anklicken → das Hover-Popup schließt sich, der Farbwähler steht vorn.
+- [ ] **Danach wieder Hover:** Farbwähler schließen (Esc oder Klick daneben), Maus kurz wegbewegen und auf dem Wert ruhen lassen → das Hover-Popup erscheint wieder wie gewohnt.
+- [ ] **Tastenhover:** bei offenem Farbwähler wirkt das Kürzel `ed_hover` weiterhin wie bisher (nur das Maus-Hover ist gesperrt).
