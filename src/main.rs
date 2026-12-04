@@ -47,6 +47,7 @@ mod editor_svc;
 mod prompts;
 mod query;
 mod search;
+mod session_host;
 mod session_env;
 mod layout;
 mod links;
@@ -175,6 +176,10 @@ fn main() -> eframe::Result<()> {
     }
     // Kommandozeile lesen (nach `--hook`, das eigene Argumente von Claude Code mitbringt). Fehler: Exit-Code 2.
     let args = command_line_args();
+    // Interner Sitzungs-Host (#475, nicht in der Hilfe): vor allem anderen, ohne Fenster, Instanzsperre oder Weiterleitung.
+    if args.get(1).map(|s| s.as_str()) == Some(session_host::SUBCOMMAND) {
+        std::process::exit(session_host::main_entry(&args[2..]));
+    }
     // `mcp`: stdout gehört dem Protokoll – Meldungen nur auf stderr, nie ein Meldungsfenster.
     let mcp_mode = args.get(1).map(|s| s.as_str()) == Some("mcp");
     let cli = match cli::parse(&args, &cli::abs_from_cwd, &cli::fs_kind) {
