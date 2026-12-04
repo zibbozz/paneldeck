@@ -74,8 +74,20 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "Paneldeck ${VERSION}"
 
-!define MUI_ICON "..\assets\icon.ico"
-!define MUI_UNICON "..\assets\icon.ico"
+; Symbole und Bilder (#473, Variante B): Setup mit Paket-Abzeichen (Full mit eigenem), Deinstaller mit eigenem Abzeichen;
+; Kopfbild und Willkommensseite (Full mit eigener Variante).
+!ifdef FULL
+  !define MUI_ICON "..\assets\setup-full.ico"
+  !define MUI_WELCOMEFINISHPAGE_BITMAP "images\welcome-full.bmp"
+!else
+  !define MUI_ICON "..\assets\setup.ico"
+  !define MUI_WELCOMEFINISHPAGE_BITMAP "images\welcome.bmp"
+!endif
+!define MUI_UNICON "..\assets\uninstall.ico"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "images\welcome.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_BITMAP "images\header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "images\header.bmp"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\paneldeck.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "$(STR_RunNow)"
