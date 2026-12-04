@@ -157,15 +157,19 @@ pub struct MemoryNote {
     pub free: memory::Free,
     /// Größter Kontext, der laut Schätzung passt (`None` = nicht einmal 4K).
     pub smaller_ctx: Option<u32>,
+    /// Aus der genauen Berechnung mit `llama-fit-params` (sonst die grobe Schätzung, ≈; #409).
+    pub exact: bool,
 }
 
 impl MemoryNote {
     pub fn text(&self, lang: Lang) -> String {
         let need = memory::gb(self.need.total(), lang);
         let free = memory::gb(self.free.ram.unwrap_or(0) + self.free.vram.unwrap_or(0), lang);
-        match lang {
-            Lang::De => format!("Das Modell passt laut Schätzung nicht in den freien Speicher (braucht etwa {need}, frei sind {free}). Laden kann den Rechner stark verlangsamen."),
-            Lang::En => format!("By estimate the model does not fit into free memory (needs about {need}, {free} are free). Loading it can slow the computer down a lot."),
+        match (lang, self.exact) {
+            (Lang::De, false) => format!("Das Modell passt laut Schätzung (≈) nicht in den freien Speicher (braucht etwa {need}, frei sind {free}). Laden kann den Rechner stark verlangsamen."),
+            (Lang::En, false) => format!("By estimate (≈) the model does not fit into free memory (needs about {need}, {free} are free). Loading it can slow the computer down a lot."),
+            (Lang::De, true) => format!("Das Modell passt laut genauer Berechnung (exakt) nicht in den freien Speicher (braucht {need}, frei sind {free}). Laden kann den Rechner stark verlangsamen."),
+            (Lang::En, true) => format!("By exact calculation (exact) the model does not fit into free memory (needs {need}, {free} are free). Loading it can slow the computer down a lot."),
         }
     }
 }
@@ -199,6 +203,10 @@ pub struct LaunchSpec {
     pub max_loaded: u32,
     /// Leerlauf (`None` = nie).
     pub idle: Option<Duration>,
+    /// Sicherheitsabstand je Gerät für die genaue Speicher-Prüfung in MiB (`-fitt`, #409).
+    pub fit_margin_mib: u32,
+    /// Genaue Speicher-Prüfung mit `llama-fit-params` (Einstellung des Servers, Standard an).
+    pub fit_preview: bool,
 }
 
 /// `Debug` zeigt den Schlüssel nicht.
@@ -340,6 +348,8 @@ pub struct Entry {
     pub by_agent: Option<String>,
     /// Vom Nutzer gestoppt (seit dem letzten Start): [`Why::Inline`] lädt es dann nicht von selbst neu.
     user_stopped: bool,
+    /// Bedarf laut genauer Berechnung beim Start (`llama-fit-params`, #409): sein eigener Anteil am belegten Speicher.
+    pub fit_need: Option<memory::Need>,
 }
 
 impl Entry {
@@ -372,6 +382,7 @@ impl Entry {
             ignore_memory: false,
             by_agent: None,
             user_stopped: false,
+            fit_need: None,
         }
     }
 
@@ -452,7 +463,7 @@ fn now_secs() -> u64 {
 }
 
 fn system_free(p: &program::Program) -> memory::Free {
-    let vram = if p.cpu_only { None } else { program::devices(&p.path).and_then(|d| d.iter().filter_map(|x| x.free_mib).max()).map(|m| m * (1 << 20)) };
+    let vram = if p.cpu_only { None } else { program::devices_fresh(&p.path, program::FREE_MAX_AGE).and_then(|d| d.iter().filter_map(|x| x.free_mib).max()).map(|m| m * (1 << 20)) };
     memory::Free { ram: memory::free_ram(), vram }
 }
 
@@ -939,16 +950,33 @@ impl Manager {
 
     fn update(&self, key: &Key, run_no: u64, f: impl FnOnce(&mut Entry)) -> bool {
         let mut g = self.lock();
+        let mut moved = false;
         let ok = match g.entries.iter_mut().find(|e| &e.spec.key == key && e.run_no == run_no) {
             Some(e) => {
+                let (was_active, was_ready) = (e.phase.active(), e.phase == Phase::Ready);
                 f(e);
+                // Ein Server belegt Speicher bzw. gibt ihn frei: Ergebnisse mit Grafikkarte sind überholt (#409).
+                moved = was_active != e.phase.active() || was_ready != (e.phase == Phase::Ready);
                 true
             }
             None => false,
         };
         drop(g);
+        if moved {
+            super::fit_service::bump_gpu_epoch();
+        }
         self.cv.notify_all();
         ok
+    }
+
+    /// Wie viele Server starten oder laden gerade (Wartende zählen nicht)? Solange > 0, rechnet `llama-fit-params` nicht.
+    pub fn loading_count(&self) -> usize {
+        self.lock().entries.iter().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading)).count()
+    }
+
+    /// Arbeitsordner der Prozesse (auch für `llama-fit-params`).
+    pub fn work_dir(&self) -> Option<PathBuf> {
+        self.work_dir.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Ein Lauf: Programm suchen und prüfen, Speicher schätzen, Port wählen, starten, auf `/health` warten, überwachen.
@@ -1019,14 +1047,19 @@ impl Manager {
         let Some(wd) = self.work_dir.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return fail(lang.t("Interner Fehler: Paneldeck hat noch keinen Arbeitsordner für llama-server – bitte erneut versuchen.", "Internal error: Paneldeck has no working folder for llama-server yet – please try again.").into());
         };
-        // Speicher schätzen (warnen, nie verhindern: „Trotzdem laden“ übergeht die Warnung).
+        // Speicher prüfen (warnen, nie verhindern: „Trotzdem laden“ übergeht die Warnung): mit der genauen Berechnung von
+        // `llama-fit-params`, wenn es für genau diese Startargumente eine gültige gibt (ohne zu warten), sonst grob (≈).
+        let exact = fit_for_spec(&spec, &prog);
+        let fit_need = exact.as_ref().map(super::fit_service::need_of);
         if !ignore_memory {
             let free = (self.free_mem.lock().unwrap_or_else(|e| e.into_inner()).clone())(&prog);
-            if let Some(note) = memory_check(&spec, &prog, &free) {
+            if let Some(note) = memory_check(&spec, &prog, &free, exact.as_ref()) {
                 let (need, have) = (note.need.total() >> 20, (free.ram.unwrap_or(0) + free.vram.unwrap_or(0)) >> 20);
-                let t = match lang {
-                    Lang::De => format!("Speicher-Warnung: braucht etwa {need} MB, frei sind {have} MB"),
-                    Lang::En => format!("memory warning: needs about {need} MB, {have} MB free"),
+                let t = match (lang, note.exact) {
+                    (Lang::De, false) => format!("Speicher-Warnung (≈): braucht etwa {need} MB, frei sind {have} MB"),
+                    (Lang::En, false) => format!("memory warning (≈): needs about {need} MB, {have} MB free"),
+                    (Lang::De, true) => format!("Speicher-Warnung (exakt): braucht {need} MB, frei sind {have} MB"),
+                    (Lang::En, true) => format!("memory warning (exact): needs {need} MB, {have} MB free"),
                 };
                 say2(&t, &t);
                 self.update(&key, run_no, |e| {
@@ -1145,6 +1178,7 @@ impl Manager {
             e.port = Some(port);
             e.origin = Some(origin);
             e.variant = variant;
+            e.fit_need = fit_need;
         }) {
             stop.store(true, Ordering::SeqCst);
         }
@@ -1302,18 +1336,44 @@ pub fn failure_text(e: &Entry, lang: Lang) -> String {
     }
 }
 
-/// Speicher prüfen: `Some`, wenn es laut Schätzung nicht passt.
-pub fn memory_check(spec: &LaunchSpec, prog: &program::Program, free: &memory::Free) -> Option<MemoryNote> {
+/// Genaue Berechnung für genau diese Startargumente (`None`: keine gültige da, ausgeschaltet oder nur Fallback).
+pub fn fit_for_spec(spec: &LaunchSpec, prog: &program::Program) -> Option<super::fit::FitResult> {
+    if !spec.fit_preview {
+        return None;
+    }
+    let req = super::fit_service::Request {
+        key: spec.key.clone(),
+        program: spec.program.clone(),
+        backend: spec.opts.backend,
+        force_cpu: prog.cpu_only,
+        input: super::fit::FitInput::from_opts(&spec.opts, spec.ctx, spec.fit_margin_mib, prog.cpu_only),
+        gpu_suggestion: false,
+    };
+    super::fit_service::service().exact_now(&req, prog)
+}
+
+/// Speicher prüfen: `Some`, wenn es nicht passt – laut genauer Berechnung (`exact`, wenn eine gültige für genau diese
+/// Startargumente vorliegt) oder sonst laut grober Schätzung (≈). Warnt nur, verhindert nie.
+pub fn memory_check(spec: &LaunchSpec, prog: &program::Program, free: &memory::Free, exact: Option<&super::fit::FitResult>) -> Option<MemoryNote> {
     let info = super::scan::header(std::path::Path::new(&spec.opts.file)).ok().unwrap_or_default();
     let weights = model_bytes(&spec.opts);
     let (offload, kv_gpu) = offload_of(&spec.opts, &info, prog.cpu_only);
     let kv = memory::kv_bytes(&info, spec.ctx, spec.opts.cache_type_k.as_deref(), spec.opts.cache_type_v.as_deref());
+    let smaller = || memory::largest_fitting_ctx(weights, &info, spec.ctx.saturating_sub(1).max(4096), offload, kv_gpu, spec.opts.cache_type_k.as_deref(), spec.opts.cache_type_v.as_deref(), free).filter(|c| *c < spec.ctx);
+    if let Some(res) = exact {
+        let need = super::fit_service::need_of(res);
+        let now = super::fit::FreeNow { ram_free_mib: free.ram.map(|r| r >> 20), ram_total_mib: memory::total_ram().map(|r| r >> 20), ..Default::default() };
+        let no = super::fit::verdict(res, &now, u64::from(spec.fit_margin_mib)) == Some(super::fit::Verdict::No);
+        if !no && memory::fits(&need, free) != Some(false) {
+            return None;
+        }
+        return Some(MemoryNote { need, free: *free, smaller_ctx: smaller(), exact: true });
+    }
     let need = memory::estimate(weights, kv, offload, kv_gpu);
     if memory::fits(&need, free) != Some(false) {
         return None;
     }
-    let smaller = memory::largest_fitting_ctx(weights, &info, spec.ctx.saturating_sub(1).max(4096), offload, kv_gpu, spec.opts.cache_type_k.as_deref(), spec.opts.cache_type_v.as_deref(), free).filter(|c| *c < spec.ctx);
-    Some(MemoryNote { need, free: *free, smaller_ctx: smaller })
+    Some(MemoryNote { need, free: *free, smaller_ctx: smaller(), exact: false })
 }
 
 /// Wie viel auf die GPU kommt (für die Schätzung).
@@ -1426,6 +1486,8 @@ pub struct Status {
     pub host_all: bool,
     pub force_cpu: bool,
     pub idle_left: Option<Duration>,
+    /// Bedarf laut genauer Berechnung beim Start (`llama-fit-params`), sein eigener Anteil am belegten Speicher.
+    pub fit_need: Option<memory::Need>,
 }
 
 impl Status {
@@ -1452,6 +1514,7 @@ impl Status {
             host_all: e.spec.opts.host_all,
             force_cpu: e.force_cpu,
             idle_left,
+            fit_need: e.fit_need,
         }
     }
 
@@ -1499,7 +1562,7 @@ pub(crate) mod tests {
     fn overlapping_holds_keep_starts_back_until_the_last_ends() {
         let m: &'static Manager = Box::leak(Box::new(Manager::new()));
         m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
-        let spec = LaunchSpec { key: Key::new("srv-hold", "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
+        let spec = LaunchSpec { key: Key::new("srv-hold", "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None, fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true };
         m.hold_starts(true);
         m.hold_starts(true);
         let mut e = Entry::new(1, spec.clone());
@@ -1579,7 +1642,7 @@ pub(crate) mod tests {
     fn idle_changes_apply_to_a_running_server() {
         let m: &'static Manager = Box::leak(Box::new(Manager::new()));
         let key = Key::new("srv-idle-live", "m");
-        let spec = LaunchSpec { key: key.clone(), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: Some(Duration::from_secs(600)) };
+        let spec = LaunchSpec { key: key.clone(), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: Some(Duration::from_secs(600)), fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true };
         let mut e = Entry::new(1, spec.clone());
         e.phase = Phase::Ready;
         e.last_used = Instant::now() - Duration::from_secs(120);
@@ -1629,12 +1692,12 @@ pub(crate) mod tests {
     fn listed_manager(tag: &str) -> (&'static Manager, LaunchSpec) {
         let m: &'static Manager = Box::leak(Box::new(Manager::new()));
         m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NoVulkan)));
-        let spec = LaunchSpec { key: Key::new(tag, "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None };
+        let spec = LaunchSpec { key: Key::new(tag, "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None, fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true };
         (m, spec)
     }
 
     fn mem_note() -> MemoryNote {
-        MemoryNote { need: Default::default(), free: Default::default(), smaller_ctx: None }
+        MemoryNote { need: Default::default(), free: Default::default(), smaller_ctx: None, exact: false }
     }
 
     fn put(m: &Manager, spec: &LaunchSpec, no: u64, phase: Phase) {

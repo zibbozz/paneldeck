@@ -1,0 +1,15 @@
+{"type":"log","time":38646,"level":"info","msg":"common_params_fit_impl: getting device memory data for initial parameters:\n"}
+{"type":"log","time":73786,"level":"info","msg":"common_memory_breakdown_print: | memory breakdown [MiB] | total   free    self   model   context   compute    unaccounted |\n"}
+{"type":"log","time":73794,"level":"info","msg":"common_memory_breakdown_print: |   - Host               |                   31 =     5 +      20 +       5                |\n"}
+{"type":"fit_memory_breakdown","data":{"unit":"MiB","rows":[{"kind":"host","name":"Host","self":31,"model":5,"context":20,"compute":5}]}}
+{"type":"log","time":74484,"level":"info","msg":"common_params_fit_impl: projected to use 31 MiB of host memory vs. 130992 MiB of total host memory\n"}
+{"type":"log","time":74495,"level":"info","msg":"common_params_fit_impl: cannot meet free memory target of 130975 MiB, need to reduce device memory by 13 MiB\n"}
+{"type":"log","time":108076,"level":"info","msg":"common_memory_breakdown_print: | memory breakdown [MiB] | total   free    self   model   context   compute    unaccounted |\n"}
+{"type":"log","time":108086,"level":"info","msg":"common_memory_breakdown_print: |   - Host               |                   10 =     5 +       2 +       1                |\n"}
+{"type":"fit_memory_breakdown","data":{"unit":"MiB","rows":[{"kind":"host","name":"Host","self":10,"model":5,"context":2,"compute":1}]}}
+{"type":"log","time":108728,"level":"info","msg":"common_params_fit_impl: context size reduced from 4096 to 1792 -> need 13 MiB less memory in total\n"}
+{"type":"log","time":108740,"level":"info","msg":"common_params_fit_impl: entire model can be fit by reducing context\n"}
+{"type":"log","time":108744,"level":"info","msg":"common_fit_params: successfully fit params to free device memory\n"}
+{"type":"log","time":108749,"level":"info","msg":"common_fit_params: fitting params to free memory took 0.07 seconds\n"}
+{"type":"log","time":108751,"level":"info","msg":"llama_fit_params: printing fitted CLI arguments to stdout...\n"}
+-c 1792 -ngl -1

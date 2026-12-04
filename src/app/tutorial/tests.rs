@@ -392,6 +392,11 @@ fn whats_new_lists_the_steps_since_a_version() {
     for (id, spot) in [("editor.smart_links", Spot::EditorText), ("editor.smart_symbols", Spot::EditorText), ("editor.smart_live", Spot::EditorText), ("editor.emmet", Spot::EditorEmmet)] {
         assert_eq!(steps::tour("editor").and_then(|t| t.steps.iter().find(|s| s.id == id)).map(|s| s.spot), Some(Some(spot)), "{id}");
     }
+    // 3.6.0: genaue Speicher-Vorschau für llama.cpp-Modelle (#409), Ziel ist die Serverseite unter Einstellungen → Modelle.
+    let fit = ids("3.5.2", "3.6.0");
+    assert!(fit.contains(&"chat.llamacpp_fit") && !fit.contains(&"editor.smart_links"), "{fit:?}");
+    assert_eq!(steps::tour("chat").and_then(|t| t.steps.iter().find(|s| s.id == "chat.llamacpp_fit")).map(|s| s.spot), Some(Some(Spot::ModelsServers)));
+    assert!(!ids("3.5.2", "3.6.0").contains(&"chat.llamacpp"), "der Schritt von 3.4.0 ist nicht neu");
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.

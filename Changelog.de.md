@@ -9,6 +9,21 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ## [3.6.0] - WIP
 
+### Added
+
+- llama.cpp: **genaue Speicher-Vorschau** (#409) – in *Einstellungen → Modelle → Server & Modelle → llama-server* eines jeden Modells fragt Paneldeck im Hintergrund `llama-fit-params` (liegt neben `llama-server`), wie viel Speicher das Modell mit genau seinen Einstellungen braucht, statt zu schätzen. Die Zeile zeigt *passt*, *knapp* oder *passt nicht* mit dem Bedarf an GPU und Arbeitsspeicher gegen den jetzt freien Speicher, eine Tabelle den Speicher je Gerät (Modell, Kontext, Rechnen, Gesamt, Frei), und eine Zeile sagt, wie viele andere Modelle Paneldeck geladen hat und wie viel sie belegen. Gerechnet wird beim Aufklappen des Modells, nach jeder Änderung seiner Einstellungen (700 ms danach) und mit *Neu berechnen*; das Modell wird dafür nie geladen. Ergebnisse mit Grafikkarte verfallen nach 60 Sekunden und wenn ein Server startet oder endet. Ist die genaue Berechnung nicht möglich (Programm fehlt oder zu alt, Zeitlimit, Absturz, Datei nicht lesbar), steht die grobe Schätzung (≈) mit dem Grund da; nach einem Absturz mit einem Grafiktreiber versucht Paneldeck es erst nach Klick auf *Erneut versuchen* wieder. Die Prüfung beim Start eines Modells nimmt das genaue Ergebnis, wenn es eines für genau diese Einstellungen gibt (und schreibt in der Warnung *exakt* oder *≈*); sie warnt weiterhin nur und verhindert nie etwas.
+- llama.cpp: **Empfehlung** – *Empfehlung übernehmen* schreibt die Werte, die llama.cpp berechnet hat (GPU-Schichten bei `auto`, `-ncmoe` bei MoE-Modellen), in die Einstellungen des Modells; ein Vorschlag *Mit GPU* zeigt, was eine Grafikkarte bei einem Modell mit 0 Schichten ändern würde. Tensor-Aufteilungen und Überschreib-Muster, die sich in den Einstellungen nicht ausdrücken lassen, erscheinen nur als Hinweis.
+- llama.cpp: die Knöpfe **Kontext auf 64K** und **N Plätze einrichten** (bis zu N Plätze zu je 64K passen) setzen nur `-c` und `-np`, zeigen den genauen Bedarf und sagen, dass sie nach einem Neustart des Modells gelten – es wird nichts automatisch neu gestartet.
+- llama.cpp: neues Modellfeld **Experten auf CPU (`-ncmoe` / `-cmoe`)** für MoE-Modelle (*aus*, eine Zahl oder *alle*); neue Serverfelder **Genaue Berechnung** (an/aus) und **Sicherheitsabstand** (Standard 1024 MiB, 256 bis 16384; geht als `-fitt` in die Berechnung und in das Urteil ein).
+- Agenten-Schnittstelle: `list_models` gibt llama.cpp-Modellen das Feld **`fit`** (additiv): `quality` (`exact`, `approx`, `pending`, `unavailable`), `verdict` (`ok`, `tight`, `no`, `null`), `need_mb` (`gpu`, `ram`), `recommended` (`gpu_layers`, `n_cpu_moe`, `context`) und bei Schätzungen `reason`. Solange gerechnet wird, ist `quality` `pending` und die übrigen Felder sind `null`. Nie Pfade oder Gerätenamen.
+- Datenformat: `settings.json` → Server `llamacpp.fit_margin_mib` und `llamacpp.fit_preview` (nur geschrieben, wenn vom Standard abweichend), Modell `llamacpp.n_cpu_moe` (Zahl oder `"all"`); alle optional.
+- Die mitgelieferte llama.cpp-Komponente enthält jetzt `llama-fit-params`.
+- Tutorial: Die Tour „Was ist neu“ hat einen Schritt zur genauen Speicher-Vorschau.
+
+### Changed
+
+- llama.cpp: Die Speicher-Zeile in den Modelleinstellungen ist jetzt die oben beschriebene Vorschau; die grobe Schätzung bleibt als Rückfall (≈). Die Warnung beim Start eines Modells sagt, ob sie exakt oder geschätzt ist.
+
 ### Fixed
 
 - Prozesse: **Fehlerzeilen in der Ausgabe eines Prozesses konnten übersehen werden** – die Pseudokonsole zeichnet eine Zeile manchmal erst, nachdem der Cursor schon darunter steht, und diese Zeile wurde nie wieder angesehen; der Zähler *Fehlerzeilen* blieb dann zu niedrig. Die letzten Zeilen über dem Cursor werden jetzt nach einer kurzen Pause der Ausgabe (oder beim Ende des Prozesses) ausgewertet.
