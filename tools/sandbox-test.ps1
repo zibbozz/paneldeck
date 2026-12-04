@@ -16,6 +16,7 @@ param(
   [Parameter(Mandatory = $true)][string]$New,
   [string]$NewFull = '',
   [string]$Out = '',
+  [string]$Exe = '',
   [switch]$Manual
 )
 $ErrorActionPreference = 'Stop'
@@ -31,6 +32,14 @@ Copy-Item $New (Join-Path $Out 'in\new-setup.exe')
 if ($NewFull) { Copy-Item $NewFull (Join-Path $Out 'in\new-setup-full.exe') }
 # Version des neuen Installers aus dem Dateinamen (Paneldeck-Setup-<version>[-full].exe), sonst leer (keine Prüfung).
 $ver = if ((Split-Path -Leaf $New) -match 'Paneldeck-Setup-(\d+\.\d+\.\d+)') { $Matches[1] } else { '' }
+# update-test.ps1 vergleicht die installierte paneldeck.exe mit der gebauten (-Exe): Standard ist die von release.sh
+# daneben abgelegte dist\paneldeck-<version>.exe (und paneldeck-ls-<version>.exe, falls vorhanden).
+$dir = Split-Path -Parent (Resolve-Path $New).Path
+if (-not $Exe -and $ver) { $Exe = Join-Path $dir "paneldeck-$ver.exe" }
+if (-not $Exe -or -not (Test-Path $Exe)) { throw "paneldeck.exe zum neuen Installer fehlt (-Exe angeben): $Exe" }
+Copy-Item $Exe (Join-Path $Out 'in\paneldeck.exe')
+$ls = Join-Path (Split-Path -Parent (Resolve-Path $Exe).Path) "paneldeck-ls-$ver.exe"
+if ($ver -and (Test-Path $ls)) { Copy-Item $ls (Join-Path $Out 'in\paneldeck-ls.exe') }
 $cfg = @{ new_version = $ver; full = [bool]$NewFull; manual = [bool]$Manual; old_name = (Split-Path -Leaf $Old); new_name = (Split-Path -Leaf $New) }
 [IO.File]::WriteAllText((Join-Path $Out 'in\config.json'), ($cfg | ConvertTo-Json))
 Copy-Item "$repo\tools\update-test.ps1", "$repo\tools\test-env.ps1" (Join-Path $Out 'tools')
