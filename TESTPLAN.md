@@ -1786,7 +1786,7 @@ Vorbereitung: Paneldeck immer aus einer **Kopie** (`E:\paneldeck-test\...`) mit 
 - [ ] **Start-Dialog:** beschädigte Datendatei (Abschnitt 121) → *Letzte Sicherung wiederherstellen …* öffnet *Wiederherstellen* mit frisch eingelesener Liste (eine eben angelegte Komplett-Sicherung steht darin).
 
 
-## 124 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
+## 125 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
 
 Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner; Smart-Modus an, ein Sprachserver für CSS verfügbar, Hover aktiv (*Einstellungen → Editor → Smart-Modus*).
 
