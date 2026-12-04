@@ -24,6 +24,8 @@ const EDGE: f32 = 6.0;
 impl App {
     /// Fensterleiste zeichnen; setzt `self.mode` bei Klick auf einen Reiter.
     pub(super) fn titlebar(&mut self, ctx: &egui::Context) {
+        // #480: unter Windows 10 die Titelleisten-Stile, die winit wieder setzt, jedes Frame entfernen (sonst Versatz).
+        crate::platform::chrome::frame_guard();
         let lang = self.settings.language;
         // Titelleiste und Reiter folgen der Seitenleiste (Deckkraft des Bereichs, #387).
         let theme = self.theme_for(crate::theme::background::Area::Sidebar);

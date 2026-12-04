@@ -7,6 +7,12 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Fixed
+
+- Windows 10: Der Fensterinhalt erscheint nicht mehr nach unten verschoben (maximiert oben mit einem durchsichtigen Streifen), Klicks treffen die Knöpfe wieder statt darüber. Paneldeck entfernt die Titelleisten-Stile, die die Fensterbibliothek dem rahmenlosen Fenster gibt, und hält das maximierte Fenster im Arbeitsbereich, sodass die Taskleiste sichtbar bleibt (#480).
+
 ## [3.5.2] - 2026-12-04
 
 ### Added
@@ -823,6 +829,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0
