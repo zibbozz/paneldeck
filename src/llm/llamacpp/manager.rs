@@ -1697,7 +1697,7 @@ pub(crate) mod tests {
     }
 
     fn mem_note() -> MemoryNote {
-        MemoryNote { need: Default::default(), free: Default::default(), smaller_ctx: None }
+        MemoryNote { need: Default::default(), free: Default::default(), smaller_ctx: None, exact: false }
     }
 
     fn put(m: &Manager, spec: &LaunchSpec, no: u64, phase: Phase) {

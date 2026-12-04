@@ -49,7 +49,7 @@ pub fn without_crash_dialogs<T>(f: impl FnOnce() -> T) -> T {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
-        extern "system" {
+        unsafe extern "system" {
             fn SetErrorMode(mode: u32) -> u32;
         }
         const SEM_FAILCRITICALERRORS: u32 = 0x1;
