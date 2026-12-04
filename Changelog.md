@@ -31,6 +31,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - llama.cpp: the memory line in the model settings is now the preview described above; the rough estimate stays as the fallback (≈). The warning when a model starts says whether it is exact or an estimate.
 - New application icon: a terminal prompt on a calmer tile, drawn separately for small sizes so it stays sharp at 16 px. The setup, full setup and uninstaller have their own badges, the installer has a new header and welcome picture, and Linux packages also include a 256 px icon (#473).
+- Language pack: the **CSS, HTML and JSON language servers now share one installed copy** of `vscode-langservers-extracted` (`langpack/shared/vscode-langservers-extracted/`) instead of three identical copies of 77 MB each; each server entry only points to its own start script. The pack, the full ZIP and the full installer become about 150 MB smaller. Licenses, the checksum check per server, *Check version* and smart mode work as before (#420)
 
 ### Fixed
 

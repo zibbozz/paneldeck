@@ -1892,3 +1892,13 @@ Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **
 - [ ] **Server startet:** `.php`-Datei öffnen, Modus *Smart* → die Statusleiste zeigt phpactor als laufenden Server (kein Fehler „Server beendet“/„nicht gestartet“).
 - [ ] **Hover / Definition / Vervollständigung:** Maus auf den Funktionsaufruf → Hover zeigt die Signatur; Ctrl+Klick springt zur Definition; in einer neuen Zeile `str` tippen → Vorschlagsliste mit PHP-Funktionen.
 - [ ] **Version prüfen:** *Einstellungen → Editor → Smart-Modus → Sprachpaket* → *Version prüfen* für phpactor zeigt die Version, keine Warnung „geändert“.
+
+
+## 127 · Sprachpaket: eine gemeinsame Kopie der CSS-, HTML- und JSON-Server (#420, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **frisch gebauten Sprachpaket** (`python tools/langpack.py build <Ordner>`), Smart-Modus an.
+
+- [ ] **Ordnerstruktur:** im Paket gibt es `langpack\shared\vscode-langservers-extracted\node_modules` **einmal**; `langpack\tools\vscode-css-language-server`, `…-html-…` und `…-json-…` enthalten nur `tool.json` und die Lizenzdatei (kein `node_modules`). Das Paket ist rund 150 MB kleiner als das 3.5.x-Paket.
+- [ ] **Alle drei Server laufen:** `.css`, `.html` und `.json` öffnen, Modus *Smart* → Diagnosen/Vervollständigung kommen (z. B. in CSS `col` + Strg+Leertaste → `color`; in JSON ein Komma zu viel → Fehler markiert; in HTML `<di` → `div`).
+- [ ] **Einstellungen → Editor → Sprachpaket:** die drei Server stehen mit Version 4.10.0 und Herkunft *Sprachpaket* in der Liste, ohne Warnung „geändert“ und ohne Eintrag unter Problemen; *Version prüfen* zeigt keinen Fehler. Der Ordner `shared` erscheint nicht als Werkzeug.
+- [ ] **Lizenzen:** *Info → Lizenzen* nennt `vscode-langservers-extracted` (MIT) wie zuvor.

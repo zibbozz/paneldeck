@@ -31,6 +31,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - llama.cpp: Die Speicher-Zeile in den Modelleinstellungen ist jetzt die oben beschriebene Vorschau; die grobe Schätzung bleibt als Rückfall (≈). Die Warnung beim Start eines Modells sagt, ob sie exakt oder geschätzt ist.
 - Neues Programmsymbol: ein Terminal-Prompt auf einer ruhigeren Kachel, für kleine Größen eigens gezeichnet, damit es auch bei 16 px scharf bleibt. Setup, Full-Setup und Deinstaller haben eigene Abzeichen, der Installer ein neues Kopf- und Willkommensbild, und die Linux-Pakete enthalten zusätzlich ein Symbol mit 256 px (#473).
+- Sprachpaket: Die **Sprachserver für CSS, HTML und JSON teilen sich jetzt eine installierte Kopie** von `vscode-langservers-extracted` (`langpack/shared/vscode-langservers-extracted/`) statt dreier gleicher Kopien mit je 77 MB; jeder Server-Eintrag zeigt nur noch auf sein eigenes Startskript. Paket, Voll-ZIP und Voll-Installer werden um rund 150 MB kleiner. Lizenzen, Prüfsummen-Check je Server, *Version prüfen* und Smart-Modus funktionieren wie bisher (#420)
 
 ### Fixed
 
