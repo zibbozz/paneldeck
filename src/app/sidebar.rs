@@ -576,6 +576,13 @@ impl App {
         if let Some(st) = &live {
             status_tip += &live_tip(&st.info, st.updated, lang);
             status_tip.push('\n');
+        } else if claude && self.statusline_on {
+            // Z. B. ein Projekt mit eigener `statusLine` in `.claude/settings.json`: Paneldeck fasst Projektdateien nie an (#457).
+            status_tip += lang.t(
+                "Statuszeile: keine Daten (Claude meldet nichts, z. B. bei eigener statusLine im Projekt).",
+                "Status line: no data (Claude reports nothing, e.g. a project with its own statusLine).",
+            );
+            status_tip.push('\n');
         }
         for part in [e.meta.notes.trim().to_string(), e.status_msg.clone()] {
             if !part.is_empty() {

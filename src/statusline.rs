@@ -890,6 +890,7 @@ mod tests {
     #[test]
     fn install_without_previous_entry_and_without_file() {
         let d = tmp("none");
+        std::fs::create_dir_all(d.join("sub")).unwrap(); // der Ordner .claude existiert; nur settings.json fehlt
         let s = d.join("sub").join("settings.json");
         install(&s, &exe()).unwrap();
         assert!(installed(&s));
