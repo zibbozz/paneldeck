@@ -380,6 +380,19 @@ impl App {
         srow(ui, cx, "smart_auto_complete", |ui| {
             style::toggle(ui, &mut s.auto_complete);
         });
+        // Vorkommen, Tags, Formatieren beim Tippen, Farben (#434, #436, #437)
+        srow(ui, cx, "smart_highlight", |ui| {
+            style::toggle(ui, &mut s.document_highlight);
+        });
+        srow(ui, cx, "smart_linked_editing", |ui| {
+            style::toggle(ui, &mut s.linked_editing);
+        });
+        srow(ui, cx, "smart_on_type_formatting", |ui| {
+            style::toggle(ui, &mut s.on_type_formatting);
+        });
+        srow(ui, cx, "smart_color_preview", |ui| {
+            style::toggle(ui, &mut s.color_preview);
+        });
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });
@@ -408,6 +421,11 @@ impl App {
             style::toggle(ui, &mut s.quick_fix_bulb);
             ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));
         });
+        let emmet_top = ui.cursor().min.y;
+        srow(ui, cx, "smart_emmet", |ui| {
+            style::toggle(ui, &mut s.emmet);
+        });
+        super::tutorial::spot_since(ui, Spot::EditorEmmet, emmet_top);
         srow(ui, cx, "smart_format_wait", |ui| {
             ui.add(egui::DragValue::new(&mut s.format_save_wait_ms).range(lsp::FORMAT_SAVE_WAIT_RANGE.0..=lsp::FORMAT_SAVE_WAIT_RANGE.1).suffix(" ms"));
         });
@@ -847,6 +865,7 @@ impl App {
             smart_usages: e.smart.go_to_usages,
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
+            smart_emmet: e.smart.emmet,
         }
     }
 
@@ -1021,7 +1040,10 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
-        Ok(self.app.editor_new(text, show, true))
+        let id = self.app.editor_new(text, show, true);
+        // #451: die Antwort (`bytes`, `lines`, `encoding`, `eol`) beschreibt den Stand nach dem Einfügen des Textes.
+        self.app.editor_ensure_loaded(id);
+        Ok(id)
     }
 
     fn apply_agent_edits(&mut self, doc: u64, edits: &[TextEdit]) -> Result<(), String> {

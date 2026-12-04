@@ -824,6 +824,8 @@ pub struct McpJob {
     pub peer: crate::platform::process::PeerChain,
     /// `PANELDECK_SESSION_KEY` der Brücke (nur für die Zuordnung über `caller` in WSL).
     pub caller_key: Option<String>,
+    /// Kennung des Aufrufs von der Brücke (#456; nur wenn sie `mcp::valid_request_id` besteht), fürs Aufrufprotokoll.
+    pub request_id: Option<String>,
     pub reply: std::sync::mpsc::SyncSender<Result<Value, (String, String)>>,
 }
 
@@ -1037,6 +1039,7 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
     let caller = v.get("caller").and_then(|c| c.as_u64());
     let caller_key = v.get("caller_key").and_then(|c| c.as_str()).map(str::to_string);
+    let request_id = v.get("request_id").and_then(|c| c.as_str()).filter(|r| mcp::valid_request_id(r)).map(str::to_string);
     // Nie die Angabe des Clients: der Prozessbaum am anderen Ende der Verbindung (#152). Nicht zu ermitteln → abweisen.
     let Some(peer) = peer else {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -1049,7 +1052,7 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
         ));
     };
     let (rtx, rrx) = std::sync::mpsc::sync_channel(1);
-    let out = if mcp_tx.send(McpJob { tool: tool.to_string(), args, caller, peer, caller_key, reply: rtx }).is_err() {
+    let out = if mcp_tx.send(McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, reply: rtx }).is_err() {
         mcp_err("internal", crate::state::t("Hub nicht bereit", "Hub not ready"))
     } else {
         ctx.request_repaint();
@@ -1064,7 +1067,13 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
 }
 
 /// Werkzeugaufruf an die laufende Instanz (Brücke → Hub). Fehler als `(Code, Text)`.
+#[cfg(test)]
 pub fn call_mcp(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>) -> Result<Value, (String, String)> {
+    call_mcp_with(dir, tool, args, caller, key, None)
+}
+
+/// Wie [`call_mcp`], mit der Kennung des Aufrufs (`request_id`, #456), die der Hub ins Aufrufprotokoll schreibt.
+pub fn call_mcp_with(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>) -> Result<Value, (String, String)> {
     let down = || {
         let msg = format!(
             "{} {} {}",
@@ -1083,7 +1092,7 @@ pub fn call_mcp(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: 
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port as u16));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|_| down())?;
     // `caller_pid` wertet der Hub seit 2.3.0 nicht mehr aus (er ermittelt den Absender selbst); `caller_key` belegt `caller`.
-    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key});
+    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id});
     stream.write_all(body.to_string().as_bytes()).map_err(|_| down())?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(crate::mcp::MAX_WAIT_SECS + 30)));

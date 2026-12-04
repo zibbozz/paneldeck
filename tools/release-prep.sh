@@ -22,6 +22,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source tools/common.sh
 V="${1:?Version fehlt}"; TITLE="${2:?Englischer Titel fehlt}"; shift 2
+# Der Release-Titel lautet immer „Paneldeck <version> – <Untertitel>“. Wer nur den Untertitel übergibt, bekommt den Vorsatz
+# ergänzt (3.5.2 erschien sonst ohne Namen und Version im Titel); ein Titel mit anderer Version bricht ab.
+case "$TITLE" in
+  "Paneldeck $V – "?*) ;;
+  Paneldeck\ *) echo "Titel muss mit „Paneldeck $V – “ beginnen: $TITLE"; exit 1 ;;
+  *) TITLE="Paneldeck $V – $TITLE" ;;
+esac
 PR=0; NOTES=""; PICKS=(); SHOTS=1
 while [ $# -gt 0 ]; do
   case "$1" in

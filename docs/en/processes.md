@@ -76,7 +76,7 @@ If the shell ends but programs it started keep running (e.g. a server started in
 | crashed (code X) | Ended by itself with another exit code. You get a notification (like for Claude), the entry turns red and the output shows *Restart*. |
 | failed to start | The command or shell was not found or the folder is missing; the message is in the output, without an exit code. |
 
-**After a restart of Paneldeck** the list is still there and every process is stopped – only entries with *With Paneldeck* (and *When the project is opened* for the open project) start by themselves.
+**After a restart of Paneldeck** the list is still there – also with *Remember sessions* off (the entries are configuration, not sessions) – and every process is stopped. An entry whose project no longer exists (a fresh start gives the default project a new id) moves into the first project, and the counter next to *PROCESSES* counts exactly the entries the list shows. Only entries with *With Paneldeck* (and *When the project is opened* for the open project) start by themselves.
 
 **Quitting Paneldeck** while processes run asks first: *Stop all* or *Cancel* (there is no *keep running* – the processes end with Paneldeck anyway). Hiding Paneldeck in the tray doesn't ask and doesn't stop anything.
 

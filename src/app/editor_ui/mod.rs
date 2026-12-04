@@ -28,6 +28,8 @@ pub(crate) mod format;
 mod hscroll;
 #[cfg(test)]
 mod hscroll_tests;
+#[cfg(test)]
+mod select_tests;
 mod menu;
 mod marks;
 mod panes;
@@ -39,7 +41,11 @@ mod smart_agent_tests;
 mod smart_edit;
 #[cfg(test)]
 mod smart_edit_tests;
+mod smart_emmet;
+#[cfg(test)]
+mod smart_emmet_tests;
 mod smart_edit_ui;
+mod smart_extra;
 mod smart_info;
 mod smart_md;
 mod smart_outline;
@@ -108,6 +114,8 @@ pub(crate) struct EditorPrefs {
     pub smart_bulb: Option<std::time::Duration>,
     /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
     pub smart_format: SmartFormatPrefs,
+    /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
+    pub smart_emmet: bool,
 }
 
 /// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
@@ -185,6 +193,7 @@ impl Default for EditorPrefs {
             smart_usages: true,
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
+            smart_emmet: false,
         }
     }
 }
@@ -1217,6 +1226,16 @@ impl super::App {
         let mut v: Vec<((usize, usize), (usize, usize))> = vec![(lc(sels.primary().anchor), lc(sels.primary().head))];
         v.extend(sels.iter().enumerate().filter(|(i, _)| *i != p).map(|(_, s)| (lc(s.anchor), lc(s.head))));
         Some(v)
+    }
+
+    /// Dokument jetzt in den Speicher laden (ein unbenannter Tab mit Anfangstext lädt sonst erst beim Zeichnen; bis dahin
+    /// meldet `DocEntry::info` 0 Bytes/Zeilen und leere Kodierung, #451). Nur für Texte aus dem Speicher: ein Aufruf
+    /// für eine Datei liest sie synchron.
+    pub(crate) fn editor_ensure_loaded(&mut self, id: u64) {
+        let prefs = self.editor_prefs();
+        if let Some(d) = self.ed.docs.get_mut(&id) {
+            d.ensure_loaded_now(&prefs);
+        }
     }
 
     pub(crate) fn editor_text(&mut self, id: u64) -> Option<String> {

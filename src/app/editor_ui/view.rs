@@ -174,6 +174,11 @@ pub(super) enum Cmd {
     PreviewCancel,
     /// Letzte Änderung über mehrere Dateien in allen zurücknehmen.
     UndoMulti,
+    /// Farbvorschau (#437): Farbwähler für Kästchen `Index` der Gruppe öffnen (Anker = Unterkante des Kästchens), Schreibweise
+    /// übernehmen, schließen.
+    ColorOpen(u64, usize, Pos2),
+    ColorApply(usize),
+    ColorClose,
     /// KI-Vervollständigung (#397): Vorschlag der Gruppe übernehmen (`true` = alles, sonst das nächste Wort), von Hand
     /// anfragen, Server nach dem Hinweis erlauben, ausschalten, Einstellungen öffnen.
     AiAccept(u64, bool),
@@ -300,6 +305,9 @@ impl super::super::App {
         // KI-Vervollständigung (#397): Tab, Strg+→ und Esc gehören einem Vorschlag; das Kürzel fragt von Hand.
         let ai_ghost = text_tab && !popup && self.ed.ai_has_ghost(g) && self.editor_text_focused(ctx);
         let ai_key = if text_tab { self.binding("ed_ai_complete") } else { None };
+        // Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor – nur mit dem Schalter, im Textfeld, ohne offenes
+        // Popup, ohne laufendes Snippet und ohne KI-Vorschlag (deren Tab geht vor).
+        let emmet_on = prefs.smart_emmet && text_tab && !popup && !snippet && !ai_ghost && self.editor_text_focused(ctx);
         ctx.input_mut(|i| {
             if ai_ghost {
                 if super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false) {
@@ -365,6 +373,11 @@ impl super::super::App {
                 }
             } else if self.ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g) && take0(Modifiers::NONE, Key::Escape) {
                 self.ed.smart.info.sig = None;
+            }
+            // Emmet (#444): nur, wenn dort eine Abkürzung steht und der Server rechtzeitig antwortet; sonst bleibt das Tab für
+            // das Textfeld (Einrücken).
+            if emmet_on && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if *modifiers == Modifiers::NONE)) && self.ed.smart_emmet_expand(g) {
+                super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false);
             }
             // Jede Taste schließt das Hover-Popup (#397).
             if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) {
@@ -946,6 +959,20 @@ impl super::super::App {
                 let h = self.ed.smart_undo_multi();
                 self.ed.set_hint(h);
             }
+            Cmd::ColorOpen(g, i, at) => {
+                if let Some(h) = self.ed.color_open(g, i, at) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::ColorApply(i) => {
+                if let Some(h) = self.ed.color_apply(i) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::ColorClose => {
+                self.ed.smart.ext.picker = None;
+                self.ed.want_focus = true;
+            }
             Cmd::FocusGroup(g) => {
                 if self.ed.panes.groups.contains_key(&g) {
                     self.ed.panes.focused = g;
@@ -1430,7 +1457,10 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
         .spot(Spot::EditorStatus);
     // Problemliste des Smart-Modus (#367) unten im Editor-Reiter.
     if ed.smart.problems_open {
-        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(150.0).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
+        // Höhe wird gemerkt (#452).
+        let h = crate::panelsize::get("ed_problems_h", 150.0, 60.0, 600.0, ctx.content_rect().height(), 0.5);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_problems_h", r.response.rect.height());
     }
     // Sprungliste der Gliederung (#397, Strg+R).
     if ed.smart.outline.jump.is_some() {
@@ -1442,7 +1472,9 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     }
     // Verweisliste (#397) unten, wie die Problemliste.
     if ed.smart.nav.refs_open && ed.smart.nav.refs.is_some() {
-        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(160.0).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+        let h = crate::panelsize::get("ed_references_h", 160.0, 60.0, 600.0, ctx.content_rect().height(), 0.5);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_references_h", r.response.rect.height());
     }
     if ed.smart.window_open {
         super::smart_ui::servers_window(ctx, ed, lang);
@@ -1684,6 +1716,10 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let ghost = ed.ai_ghost_for(g, doc_id);
     // Strg+Klick als Link (#428): Unterstreichung des Wortes, das im letzten Bild als Ziel galt.
     let link = ed.smart.nav.link.active.as_ref().filter(|(d, _)| *d == doc_id).map(|(_, r)| r.clone());
+    // Vorkommen und Farbkästchen (#434, #437): nur zum Stand des Dokuments, zu dem sie gehören.
+    let rev_now = ed.docs.get(&doc_id).and_then(|e| e.doc.as_ref()).map(|d| d.revision());
+    let occurrences = rev_now.and_then(|r| ed.extra_occurrences(doc_id, r));
+    let swatches = rev_now.and_then(|r| ed.extra_swatches(doc_id, r));
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -1692,7 +1728,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let marks = d.marks.result.clone().filter(|_| cx.prefs.markers);
     let base_git = d.marks.base.as_ref().is_some_and(|b| b.is_git());
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
-    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link };
+    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link, occurrences: occurrences.as_deref().map(Vec::as_slice), swatches: swatches.as_deref().map(Vec::as_slice) };
     let tcx_link_shown = tcx.link.is_some();
     let out = text::show(ui, body, d, view, &tcx);
     // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
@@ -1708,6 +1744,9 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     }
     if out.context_opened {
         ed.smart_context_opened(g);
+    }
+    if let Some((i, at)) = out.swatch_click {
+        cmds.push(Cmd::ColorOpen(g, i, at));
     }
     if let Some(at) = out.caret
         && ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g && b.doc == doc_id)
@@ -1731,6 +1770,8 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature && out.typed);
         // KI-Vervollständigung (#397): Weitertippen behält einen passenden Vorschlag, sonst nach der Pause neu.
         ed.ai_after_edit(doc_id, g);
+        // Tags gemeinsam umbenennen und Formatieren beim Tippen (#436)
+        ed.extra_after_edit(doc_id, g, out.len_before, out.typed, out.newline);
     }
     // Hover (#397): Ruhe der Maus über dem Text; Popup unter der Maus bzw. dem Cursor.
     if let Some(c) = out.caret {
@@ -1760,6 +1801,10 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         ui.ctx().request_repaint_after(Duration::from_millis(40));
     } else if ed.smart.nav.link.active.as_ref().is_some_and(|(d, _)| *d == doc_id) != tcx_link_shown {
         ui.ctx().request_repaint();
+    }
+    // Farbwähler (#437) unter dem angeklickten Farbkästchen
+    if ed.smart.ext.picker.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id) {
+        super::smart_extra::color_picker_popup(ui, ed, cx.lang, cmds);
     }
     // Strg+Klick (#397): Gehe zu Definition an der Stelle des Klicks (der Cursor steht schon dort); auf der Deklaration
     // zeigt es stattdessen die Verwendungen (#429).

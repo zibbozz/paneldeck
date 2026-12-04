@@ -140,8 +140,8 @@ pub fn lang_from_disk(dir: &std::path::Path) -> Option<Lang> {
 
 /// Sprache aus `settings.json` des Datenordners übernehmen (für Prozesse ohne Oberfläche, z. B. die MCP-Brücke).
 pub fn init_lang_from_disk(dir: &std::path::Path) {
-    let l = load_json::<Settings>(&dir.join("settings.json")).map(|s| s.language).unwrap_or(Lang::En);
-    set_lang(l);
+    // Nur lesen (#470): Eine unlesbare Datei legt allein der Hub beiseite und meldet sie, nie die Brücke.
+    set_lang(lang_from_disk(dir).unwrap_or(Lang::En));
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -289,6 +289,15 @@ pub struct Settings {
     /// begrenzt (`wsl::RECENT_MAX`). Fehlt in älteren Dateien; Unlesbares/Ungültiges wird beim Laden verworfen.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "lenient_wsl_recent")]
     pub wsl_recent: std::collections::BTreeMap<String, Vec<String>>,
+    /// Gemerkte Größen ziehbarer Bereiche in Punkten (seit 3.5.1, #452): Schlüssel wie `files_w`, `ticket_side_w`,
+    /// `time_detail_w`, `ed_problems_h`, `ed_references_h`. Fehlt in älteren Dateien (dann die Standardgrößen); Unlesbares
+    /// und Unsinniges wird beim Laden verworfen. Gilt auch mit „Sitzungen merken“ aus (reine Darstellung).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "lenient_panel_sizes")]
+    pub panel_sizes: std::collections::BTreeMap<String, f32>,
+    /// Lage und Größe des Hauptfensters (seit 3.5.1, #452). Fehlt in älteren Dateien (dann die Standardgröße); Unlesbares
+    /// ergibt ebenfalls die Standardgröße. Beim Start an die angeschlossenen Monitore angepasst.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_main_window")]
+    pub main_window: Option<crate::panelsize::MainWindow>,
     /// Umgebung von Paneldeck erben (seit 2.3.0, #175, Standard aus): Terminals starten mit der Umgebung des
     /// Paneldeck-Prozesses statt mit der frisch aus der Registry gelesenen (portable-pty: Prozessumgebung, darüber System-
     /// und Benutzervariablen aus der Registry – so wirkt `setx` sofort). An: genau die Prozessumgebung, z. B. für einen Start
@@ -342,6 +351,11 @@ pub struct Settings {
     /// Sekunden der Weltuhren (`time::settings`). Fehlt in älteren Dateien (dann die Standards); Unlesbares je Wert der Standard.
     #[serde(deserialize_with = "crate::time::settings::TimeSettings::lenient", skip_serializing_if = "crate::time::settings::TimeSettings::is_default")]
     pub time: crate::time::settings::TimeSettings,
+    /// Komplett-Sicherung des Datenordners (seit 3.5.2, #468, `full_backup`): `enabled` (Standard an), `dir` (leer =
+    /// `Paneldeck-Backups` neben den Benutzerdaten), `interval_hours` (24, 1–720), `keep` (7, 1–60). Fehlt = Standard;
+    /// Unlesbares je Wert der Standard. Die Datenbank-Sicherung (`backup_*`) bleibt davon unberührt.
+    #[serde(deserialize_with = "crate::full_backup::DataBackupSettings::lenient", skip_serializing_if = "crate::full_backup::DataBackupSettings::is_default")]
+    pub data_backup: crate::full_backup::DataBackupSettings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -377,6 +391,27 @@ fn lenient_wsl_recent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::col
     }
     crate::wsl::sanitize_recent(&mut m);
     Ok(m)
+}
+
+/// `panel_sizes` tolerant lesen (#452): kein Objekt oder ein Eintrag mit falschem Typ/Wert wird verworfen.
+fn lenient_panel_sizes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, f32>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let mut m = std::collections::BTreeMap::new();
+    if let serde_json::Value::Object(o) = v {
+        for (k, x) in o {
+            if let Some(n) = x.as_f64() {
+                m.insert(k, n as f32);
+            }
+        }
+    }
+    crate::panelsize::sanitize(&mut m);
+    Ok(m)
+}
+
+/// `main_window` tolerant lesen (#452): Unlesbares oder Unsinniges ergibt `None` (Standardgröße).
+fn lenient_main_window<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::panelsize::MainWindow>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<crate::panelsize::MainWindow>(v).ok().filter(|w| w.valid()))
 }
 
 /// Was das Mausrad in einem Vollbildprogramm (alternativer Bildschirm) tut, das keine Mausereignisse angefordert hat.
@@ -462,6 +497,8 @@ impl Default for Settings {
             claude_bypass_dropped: false,
             bundled_conpty: true,
             wsl_recent: Default::default(),
+            panel_sizes: Default::default(),
+            main_window: None,
             inherit_env: false,
             program_notify: true,
             bell_toast: false,
@@ -474,6 +511,7 @@ impl Default for Settings {
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,
             time: Default::default(),
+            data_backup: Default::default(),
         }
     }
 }
@@ -569,6 +607,53 @@ pub struct SessionMeta {
     /// Sitzung, Duplizieren), nie ein Agent. Fehlt in der Datei, wenn leer; ein falscher Typ lädt als leer.
     #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "lenient_startup")]
     pub startup: String,
+    /// Herkunft einer von einem Agenten per MCP angelegten Sitzung (seit 3.5.1, #450): `"external"` (Agent ohne
+    /// Paneldeck-Sitzung), die Kennung der anlegenden Paneldeck-Sitzung (Zahl) oder `"closed"` (die anlegende Sitzung ist
+    /// geschlossen, das Kind gehört keinem Agenten mehr). Fehlt bei vom Nutzer angelegten Sitzungen. Nur beim Speichern
+    /// aus `McpState::created` gefüllt und beim Laden dorthin übernommen (danach im Speicher leer); Unlesbares lädt als
+    /// fehlend (= vom Nutzer angelegt, das Engste).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "AgentCreator::lenient")]
+    pub agent_creator: Option<AgentCreator>,
+}
+
+/// Wer eine Sitzung per MCP angelegt hat, so wie es in `state.json` steht (#450).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentCreator {
+    /// Ein Agent ohne Paneldeck-Sitzung.
+    External,
+    /// Der Agent in dieser Paneldeck-Sitzung (Kennungen werden nie wiederverwendet).
+    Session(u64),
+    /// Die anlegende Sitzung ist geschlossen.
+    Closed,
+}
+
+impl AgentCreator {
+    /// Nachsichtig lesen: `"external"`, `"closed"` oder eine Sitzungskennung > 0; alles andere zählt als fehlend.
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match &v {
+            serde_json::Value::String(s) if s == "external" => Some(AgentCreator::External),
+            serde_json::Value::String(s) if s == "closed" => Some(AgentCreator::Closed),
+            serde_json::Value::Number(n) => n.as_u64().filter(|n| *n > 0).map(AgentCreator::Session),
+            _ => None,
+        })
+    }
+}
+
+impl Serialize for AgentCreator {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            AgentCreator::External => s.serialize_str("external"),
+            AgentCreator::Closed => s.serialize_str("closed"),
+            AgentCreator::Session(id) => s.serialize_u64(*id),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentCreator {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        AgentCreator::lenient(d)?.ok_or_else(|| serde::de::Error::custom("agent_creator: \"external\", \"closed\" or a session id"))
+    }
 }
 
 /// Höchstlänge des Startbefehls einer Sitzung (Zeichen).
@@ -748,6 +833,7 @@ impl Default for SessionMeta {
             agent_chain: Vec::new(),
             env: Vec::new(),
             startup: String::new(),
+            agent_creator: None,
         }
     }
 }
@@ -1046,15 +1132,10 @@ pub fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
+/// JSON-Datendatei laden. `None` = fehlt oder unlesbar; eine unlesbare Datei (Lese-/UTF-8-/JSON-Fehler) wird zu
+/// `<name>.unlesbar-<zeit>.json` umbenannt und beim Start gemeldet (#470, `datafile`).
 pub fn load_json<T: for<'de> Deserialize<'de>>(path: &std::path::Path) -> Option<T> {
-    let s = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(strip_bom(&s)) {
-        Ok(v) => Some(v),
-        Err(_) => {
-            backup_corrupt(path);
-            None
-        }
-    }
+    crate::datafile::load_json(path)
 }
 
 /// Atomar schreiben (erst temporäre Datei, dann umbenennen).
@@ -1067,6 +1148,10 @@ pub fn save_json<T: Serialize>(path: &std::path::Path, value: &T) {
 /// Schreibt über eine temporäre Datei daneben und benennt sie dann um – ein Absturz mitten im
 /// Schreiben hinterlässt nie eine halb geschriebene Zieldatei.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    // Unlesbar und nicht beiseitezulegen (#470): in diesem Lauf nie überschreiben.
+    if crate::datafile::is_blocked(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {}", path.display(), t("nicht gespeichert (beim Start unlesbar)", "not saved (unreadable at start)"))));
+    }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".tmp");
     let tmp = path.with_file_name(name);
@@ -1120,13 +1205,20 @@ pub fn backup_corrupt(path: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// Zustand tolerant laden: eine einzelne ungültige Sitzung verwirft nicht alles. Gibt (Zustand, Hinweistext) zurück.
+/// Ganz unlesbar (Lesefehler, kein UTF-8, kein JSON-Objekt): umbenannt zu `state.unlesbar-<zeit>.json` und im
+/// Startdialog gemeldet (#470, `datafile`); einzelne ungültige Teile: übersprungen, Kopie `state.defekt-<sek>.json`.
 pub fn load_saved(path: &std::path::Path) -> (SavedState, Option<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else { return (SavedState::default(), None) };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(strip_bom(&text)) else {
-        let b = backup_corrupt(path);
-        let bk = b.map(|p| p.display().to_string()).unwrap_or_default();
-        let msg = if lang() == Lang::De { format!("Zustandsdatei war beschädigt – Sicherung: {bk}") } else { format!("State file was corrupt – backup: {bk}") };
-        return (SavedState::default(), Some(msg));
+    let crate::datafile::Text::Ok(text) = crate::datafile::read_text(path) else { return (SavedState::default(), None) };
+    let mut v = match serde_json::from_str::<serde_json::Value>(strip_bom(&text)) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            crate::datafile::quarantine(path, crate::datafile::Reason::NotObject);
+            return (SavedState::default(), None);
+        }
+        Err(e) => {
+            crate::datafile::quarantine(path, crate::datafile::Reason::Invalid(e.to_string()));
+            return (SavedState::default(), None);
+        }
     };
     let sessions_v = v.as_object_mut().and_then(|o| o.remove("sessions"));
     let mut note: Option<String> = None;
@@ -1184,6 +1276,7 @@ impl Settings {
         self.cmd_notify_secs = self.cmd_notify_secs.min(3600);
         self.backup_interval_hours = self.backup_interval_hours.min(720);
         self.backup_keep = self.backup_keep.clamp(1, 50);
+        self.data_backup.sanitize();
         // auf den nächsten erlaubten Wert einrasten (0 aus einer alten/handbearbeiteten Datei → Standard 25)
         self.undo_steps = if self.undo_steps == 0 { 25 } else { *UNDO_STEP_CHOICES.iter().min_by_key(|c| c.abs_diff(self.undo_steps)).unwrap_or(&25) };
         for p in &mut self.profiles {
@@ -1554,6 +1647,27 @@ mod tests {
     }
 
     #[test]
+    fn panel_sizes_and_main_window_back_compat_and_roundtrip() {
+        // Alte Datei ohne die Felder: Standard, und die Felder werden nicht geschrieben.
+        let s: Settings = serde_json::from_str(r#"{"language":"De"}"#).unwrap();
+        assert!(s.panel_sizes.is_empty() && s.main_window.is_none());
+        let j = serde_json::to_value(&s).unwrap();
+        assert!(j.get("panel_sizes").is_none() && j.get("main_window").is_none());
+        // Kaputte Werte: Standard statt Ladefehler, brauchbare Einträge bleiben.
+        let s: Settings = serde_json::from_str(r#"{"panel_sizes": 5, "main_window": "x", "confirm_close": false}"#).unwrap();
+        assert!(s.panel_sizes.is_empty() && s.main_window.is_none() && !s.confirm_close);
+        let s: Settings = serde_json::from_str(r#"{"panel_sizes": {"files_w": 320.5, "bad": "x", "huge": 1e9, "tiny": 1}, "main_window": {"x": -32000, "y": -32000, "w": 160, "h": 28}}"#).unwrap();
+        assert_eq!(s.panel_sizes.len(), 1);
+        assert_eq!(s.panel_sizes["files_w"], 320.5);
+        assert!(s.main_window.is_none(), "minimiertes Fenster wird nicht gemerkt");
+        let mut s = s;
+        s.main_window = Some(crate::panelsize::MainWindow { x: 40.0, y: 30.0, w: 1300.0, h: 800.0, maximized: true, ppp: 1.25 });
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.panel_sizes, s.panel_sizes);
+        assert_eq!(back.main_window, s.main_window);
+    }
+
+    #[test]
     fn wsl_recent_back_compat_and_roundtrip() {
         // settings.json von 2.2.0 (ohne das Feld) lädt mit leerer Liste und schreibt das Feld nicht.
         let old = r#"{"language":"De","remember_sessions":false}"#;
@@ -1815,6 +1929,26 @@ mod kind_tests {
         let m: SessionMeta = serde_json::from_str(r#"{"id":1,"agent_chain":"5"}"#).unwrap();
         assert!(m.agent_chain.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_creator_roundtrip_and_lenient_loading() {
+        // Ohne Feld (vom Nutzer angelegt, Dateien vor 3.5.1): fehlt, und es wird auch nicht geschrieben.
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert_eq!(m.agent_creator, None);
+        assert!(!serde_json::to_string(&m).unwrap().contains("agent_creator"));
+        for (c, json) in [(AgentCreator::External, r#""agent_creator":"external""#), (AgentCreator::Closed, r#""agent_creator":"closed""#), (AgentCreator::Session(7), r#""agent_creator":7"#)] {
+            let s = serde_json::to_string(&SessionMeta { id: 9, agent_creator: Some(c), ..SessionMeta::default() }).unwrap();
+            assert!(s.contains(json), "{s}");
+            let back: SessionMeta = serde_json::from_str(&s).unwrap();
+            assert_eq!(back.agent_creator, Some(c));
+        }
+        // Fremdes lädt als fehlend (= vom Nutzer angelegt: kein Agent darf sie deshalb schließen), die Sitzung bleibt.
+        for bad in [r#"0"#, r#"-4"#, r#"1.5"#, r#""External""#, r#""session""#, r#"true"#, r#"null"#, r#"[5]"#, r#"{"session":5}"#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"agent_creator":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!(m.agent_creator, None, "{bad}");
+            assert_eq!(m.id, 4);
+        }
     }
 
     #[test]

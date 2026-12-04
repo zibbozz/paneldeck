@@ -91,10 +91,21 @@ pub struct SmartSettings {
     /// Beim Speichern höchstens so lange auf das Formatieren des Servers warten (ms), Standard 1000; danach wird
     /// unformatiert gespeichert (Hinweis).
     pub format_save_wait_ms: u32,
+    /// Vorkommen des Symbols am Cursor hervorheben (`textDocument/documentHighlight`, #434), Standard an.
+    pub document_highlight: bool,
+    /// Start- und End-Tag gemeinsam umbenennen (`textDocument/linkedEditingRange`, #436), Standard an.
+    pub linked_editing: bool,
+    /// Der Server formatiert beim Tippen (`textDocument/onTypeFormatting`, #436), Standard aus (greift in den Text ein).
+    pub on_type_formatting: bool,
+    /// Farbkästchen vor Farbwerten und Farbwähler (`textDocument/documentColor`, #437), Standard an.
+    pub color_preview: bool,
     /// Formatierer je Sprache (`auto` = Server, außer JSON/XML; `server`; `builtin`). Fehlt = `auto`.
     pub formatter: BTreeMap<String, formatting::Formatter>,
     /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
     pub langpack: langpack::PackSettings,
+    /// Emmet (#444, 3.5.1): Tab expandiert eine Abkürzung vor dem Cursor (nur Smart-Modus, nur mit dem Server aus dem
+    /// Sprachpaket); Standard aus.
+    pub emmet: bool,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -143,8 +154,13 @@ impl Default for SmartSettings {
             quick_fix_bulb: true,
             code_action_delay_ms: 250,
             format_save_wait_ms: 1000,
+            document_highlight: true,
+            linked_editing: true,
+            on_type_formatting: false,
+            color_preview: true,
             formatter: BTreeMap::new(),
             langpack: langpack::PackSettings::default(),
+            emmet: false,
         }
     }
 }
@@ -192,6 +208,10 @@ impl SmartSettings {
             quick_fix_bulb: o.get("quick_fix_bulb").and_then(Value::as_bool) != Some(false),
             code_action_delay_ms: num("code_action_delay_ms", d.code_action_delay_ms, CODE_ACTION_DELAY_RANGE),
             format_save_wait_ms: num("format_save_wait_ms", d.format_save_wait_ms, FORMAT_SAVE_WAIT_RANGE),
+            document_highlight: o.get("document_highlight").and_then(Value::as_bool) != Some(false),
+            linked_editing: o.get("linked_editing").and_then(Value::as_bool) != Some(false),
+            on_type_formatting: o.get("on_type_formatting").and_then(Value::as_bool) == Some(true),
+            color_preview: o.get("color_preview").and_then(Value::as_bool) != Some(false),
             // `auto` wird nicht gespeichert (fehlt = `auto`); unbekannte Werte fallen weg.
             formatter: o
                 .get("formatter")
@@ -199,6 +219,8 @@ impl SmartSettings {
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
                 .unwrap_or_default(),
             langpack: langpack::PackSettings::from_value(o.get("langpack")),
+            // nur ein ausdrückliches `true` schaltet Emmet ein
+            emmet: o.get("emmet").and_then(Value::as_bool) == Some(true),
         }
     }
 
@@ -229,8 +251,13 @@ impl SmartSettings {
             "quick_fix_bulb": self.quick_fix_bulb,
             "code_action_delay_ms": self.code_action_delay_ms,
             "format_save_wait_ms": self.format_save_wait_ms,
+            "document_highlight": self.document_highlight,
+            "linked_editing": self.linked_editing,
+            "on_type_formatting": self.on_type_formatting,
+            "color_preview": self.color_preview,
             "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
             "langpack": self.langpack.to_value(),
+            "emmet": self.emmet,
         })
     }
 
@@ -594,9 +621,23 @@ mod tests {
         assert!(d.quick_fix_bulb && d.code_action_delay_ms == 250 && d.format_save_wait_ms == 1000 && d.formatter.is_empty());
         let f = SmartSettings::from_value(Some(&json!({"quick_fix_bulb": false, "code_action_delay_ms": 1, "format_save_wait_ms": 999_999, "formatter": {"json": "server", "rust": "builtin", "go": "auto", "xml": "prettier", "c": 3}})));
         assert!(!f.quick_fix_bulb && f.code_action_delay_ms == CODE_ACTION_DELAY_RANGE.0 && f.format_save_wait_ms == FORMAT_SAVE_WAIT_RANGE.1);
+        // 3.5.1 (#434, #436, #437): Hervorheben, Tags und Farben an, Formatieren beim Tippen aus; nur additiv
+        assert!(d.document_highlight && d.linked_editing && !d.on_type_formatting && d.color_preview);
+        let n = SmartSettings::from_value(Some(&json!({"document_highlight": false, "linked_editing": false, "on_type_formatting": true, "color_preview": false})));
+        assert!(!n.document_highlight && !n.linked_editing && n.on_type_formatting && !n.color_preview);
+        assert_eq!(SmartSettings::from_value(Some(&n.to_value())), n, "Rundreise");
+        assert!(!SmartSettings::from_value(Some(&json!({"on_type_formatting": "yes"}))).on_type_formatting, "nur ein ausdrückliches true schaltet ein");
         assert_eq!(f.formatter.len(), 2, "auto und unbekannte Werte fallen weg: {:?}", f.formatter);
         assert_eq!((f.formatter_for("json"), f.formatter_for("rust"), f.formatter_for("go")), (formatting::Formatter::Server, formatting::Formatter::Builtin, formatting::Formatter::Auto));
         assert_eq!(SmartSettings::from_value(Some(&f.to_value())), f);
+        // #444: Emmet standardmäßig aus; nur ein ausdrückliches `true` schaltet es ein
+        assert!(!d.emmet);
+        for off in [json!({}), json!({"emmet": false}), json!({"emmet": 1}), json!({"emmet": "true"}), json!({"emmet": null})] {
+            assert!(!SmartSettings::from_value(Some(&off)).emmet, "{off}");
+        }
+        let on = SmartSettings::from_value(Some(&json!({"emmet": true})));
+        assert!(on.emmet);
+        assert_eq!(SmartSettings::from_value(Some(&on.to_value())), on);
     }
 
     #[test]
