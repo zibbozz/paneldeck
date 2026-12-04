@@ -8,7 +8,7 @@ use alacritty_terminal::term::color::{Colors, COUNT as COLOR_COUNT};
 use alacritty_terminal::term::{test::TermSize, Config, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, Rgb};
 use eframe::egui;
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{CommandBuilder, PtySize};
 use std::io::{Read, Write};
 use crate::osc::{OscEvent, OscScanner, Query};
 use crate::search::SearchState;
@@ -385,8 +385,8 @@ pub struct Session {
     /// (#246). Tote Einträge (Halter weg) räumt `resize` ab.
     pins: Mutex<Vec<std::sync::Weak<std::sync::atomic::AtomicU64>>>,
     writer: SharedWriter,
-    master: Box<dyn MasterPty + Send>,
-    child: Mutex<Box<dyn Child + Send + Sync>>,
+    /// Wo das Programm läuft (#475): eigenes Pseudo-Terminal (heute immer) oder später der Sitzungs-Host.
+    backend: Box<dyn crate::pty_backend::PtyBackend>,
     title: Arc<Mutex<Option<String>>>,
     exited: Arc<AtomicBool>,
     /// Glocke (BEL) seit dem letzten Abholen (`App::poll_vt`).
@@ -586,14 +586,13 @@ pub fn child_env_lookup(inherit: bool, extra: &[(String, String)]) -> impl Fn(&s
 impl Session {
     pub fn spawn(ctx: &egui::Context, opts: SpawnOptions) -> Result<Session, String> {
         let (cols, rows) = (100u16, 30u16);
-        // Mitgelieferte ConPTY (Einstellung, Dateien neben paneldeck.exe) oder die von Windows (#183).
-        let (pty, want_bundled) = crate::platform::conpty::pty_system();
-        let pair = pty
-            .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-            .map_err(|e| e.to_string())?;
-        let console_host = crate::platform::conpty::host_of(&*pair.master);
-        crate::platform::conpty::note_spawn(want_bundled, console_host);
+        let cmd = Self::command(&opts);
+        let spawned = crate::pty_backend::LocalPty::spawn(cmd, PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+        Ok(Self::start(ctx, opts, spawned, cols, rows))
+    }
 
+    /// Befehl für die Shell einer Sitzung: Programm, Argumente, Startordner und Umgebung (#175, #183, #384).
+    fn command(opts: &SpawnOptions) -> CommandBuilder {
         let mut cmd = CommandBuilder::new(&opts.shell.program);
         for a in &opts.shell.args {
             cmd.arg(a);
@@ -609,31 +608,14 @@ impl Session {
         let mut extra: Vec<(String, String)> = term_env().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         extra.extend(opts.env.iter().cloned());
         apply_env(&mut cmd, opts.inherit_env, std::env::vars_os(), &opts.user_env, &extra);
+        cmd
+    }
 
-        // Job Object der Sitzung (#168): Die Shell startet schon darin (vendored portable-pty,
-        // `PROC_THREAD_ATTRIBUTE_JOB_LIST`) – kein Zeitfenster zwischen Start und Zuweisung. Ihre Nachfahren gehören
-        // dann sicher zu ihr, auch losgelöst. Lehnt Windows den Job beim Start ab, wird die Shell direkt danach
-        // zugewiesen (mit Nachholen schon gestarteter Kinder); scheitert auch das, bleibt der Prozessbaum.
-        let job = crate::platform::process::SessionJob::new();
-        // Linux/macOS: Markierung der Sitzung in der Umgebung (erben alle Nachfahren, `platform::unix_proc`).
-        if let Some((k, v)) = job.as_ref().and_then(|j| j.env_var()) {
-            cmd.env(k, v);
-        }
-        let (spawned, in_job) = crate::platform::process::spawn_in_job(job.as_ref(), || pair.slave.spawn_command(cmd));
-        let child = spawned.map_err(|e| e.to_string())?;
-        let job = Self::adopt_into_job(job, in_job, child.as_ref());
-        let shell_pid = child.process_id();
-        // Linux: eigenes Kind – der Subreaper-Aufräumer fasst es nie an (`platform::unix_proc::note_own_child`).
-        #[cfg(unix)]
-        if let Some(p) = shell_pid {
-            crate::platform::unix_proc::note_own_child(p);
-        }
-        drop(pair.slave);
-
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer: SharedWriter = Arc::new(Mutex::new(
-            pair.master.take_writer().map_err(|e| e.to_string())?,
-        ));
+    /// Sitzung um ein gestartetes Programm aufbauen (#475: gleich, wo es läuft): Emulation, Lese- und
+    /// Verarbeitungs-Thread, Antworten; danach `initial_input` senden.
+    fn start(ctx: &egui::Context, opts: SpawnOptions, spawned: crate::pty_backend::Spawned, cols: u16, rows: u16) -> Session {
+        let crate::pty_backend::Spawned { backend, mut reader, writer, console_host, shell_pid, job } = spawned;
+        let writer: SharedWriter = Arc::new(Mutex::new(writer));
 
         let listener = Listener::new(writer.clone());
         let (title, bell, clipboard) = (listener.title.clone(), listener.bell.clone(), listener.clipboard.clone());
@@ -776,8 +758,7 @@ impl Session {
             pins: Mutex::new(Vec::new()),
             shell_state,
             writer,
-            master: pair.master,
-            child: Mutex::new(child),
+            backend,
             title,
             exited,
             bell,
@@ -813,26 +794,7 @@ impl Session {
         if let Some(input) = opts.initial_input {
             session.write(input.as_bytes());
         }
-        Ok(session)
-    }
-
-    /// Job Object der gerade gestarteten Shell (#168): `in_job` = schon im Job gestartet (`platform::process::spawn_in_job`), sonst
-    /// jetzt zuweisen (mit Nachholen schon gestarteter Kinder). `None` ohne Windows oder wenn das scheitert.
-    #[cfg(windows)]
-    fn adopt_into_job(job: Option<crate::platform::process::SessionJob>, in_job: bool, child: &(dyn Child + Send + Sync)) -> Option<crate::platform::process::SessionJob> {
-        let job = job?;
-        if in_job {
-            return Some(job);
-        }
-        let (h, pid) = (child.as_raw_handle()?, child.process_id()?);
-        job.adopt(h, pid).then_some(job)
-    }
-
-    /// Linux/macOS: die Shell merken (Prozessbaum ab ihr; die Markierung steckt schon in ihrer Umgebung).
-    #[cfg(unix)]
-    fn adopt_into_job(job: Option<crate::platform::process::SessionJob>, _in_job: bool, child: &(dyn Child + Send + Sync)) -> Option<crate::platform::process::SessionJob> {
-        let job = job?;
-        job.adopt_pid(child.process_id()?).then_some(job)
+        session
     }
 
     /// Job Object herausnehmen (Schließen/Neustart, #218): Der Hub behält es, solange noch Prozesse darin laufen, damit
@@ -882,12 +844,12 @@ impl Session {
         if self.shell_pid.is_some_and(crate::platform::process::kill_group) {
             return true;
         }
-        self.child.try_lock().is_ok_and(|mut c| c.kill().is_ok())
+        self.backend.kill()
     }
 
     /// Exit-Code des Kindprozesses, sobald er beendet ist (`None`, solange er läuft oder der Code unbekannt ist).
     pub fn exit_code(&self) -> Option<u32> {
-        self.child.try_lock().ok().and_then(|mut c| c.try_wait().ok().flatten()).map(|s| s.exit_code())
+        self.backend.exit_code()
     }
 
     /// Ausgabe leeren (Prozessliste, #243): Bildschirm und Verlauf; die gelöschten Zeilen zählen als verworfen, damit
@@ -968,7 +930,7 @@ impl Session {
 
     /// Prozess-ID der Shell dieser Sitzung (Kind des Pseudo-Terminals).
     pub fn pid(&self) -> Option<u32> {
-        self.child.try_lock().ok().and_then(|c| c.process_id())
+        self.backend.process_id()
     }
 
     /// Prozess-ID der Shell, beim Start festgehalten (anders als [`Session::pid`] ohne Sperre).
@@ -1205,7 +1167,7 @@ impl Session {
             // dort nur ein Neuzeichnen aus. Sonst (Unix) bekommt das Programm die neue Pixelgröße (TIOCSWINSZ).
             #[cfg(not(windows))]
             {
-                let _ = self.master.resize(self.pty_size());
+                self.backend.resize(self.pty_size());
             }
         }
     }
@@ -1263,7 +1225,7 @@ impl Session {
             return true;
         }
         // Unter ConPTY kommt das EOF am Ausgabekanal erst mit ClosePseudoConsole – also den Prozess selbst fragen.
-        let gone = self.child.try_lock().is_ok_and(|mut c| matches!(c.try_wait(), Ok(Some(_))));
+        let gone = self.backend.has_exited();
         if gone {
             self.exited.store(true, Ordering::Relaxed);
         }
@@ -1303,7 +1265,7 @@ impl Session {
             }
             HistoryTrack::resized(&self.hist_primary, &t);
         }
-        let _ = self.master.resize(self.pty_size());
+        self.backend.resize(self.pty_size());
     }
 
     /// Absolute Zeile festhalten, die über Größenwechsel mit Umbruch gültig bleiben soll (#246): `AbsPin::get` liefert die
@@ -2060,7 +2022,7 @@ pub fn find_echo(rows: &[String], cmd: &str) -> Option<(usize, usize)> {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.child.get_mut().unwrap_or_else(|e| e.into_inner()).kill();
+        self.backend.terminate();
     }
 }
 
