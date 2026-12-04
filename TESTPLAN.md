@@ -1865,3 +1865,11 @@ Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner; ein Ollama-
 - [ ] **Chat behält seinen Prompt:** Bibliothekseintrag ändern/löschen → bestehender Chat nutzt weiter den alten Text; Paneldeck neu starten (Sitzungen merken an) → Chip und Prompt sind noch da; *Duplizieren* eines Chats übernimmt den Prompt.
 - [ ] **Agenten:** MCP `create_session` mit Modell (Stufe Steuern) → neuer Chat hat den Standard des Modells; kein Werkzeug und kein Parameter kann einen Prompt setzen (`tools/list`); `read_chat` zeigt weiterhin keinen Systemprompt.
 - [ ] **Kompatibilität:** `system-prompts.json` von Hand beschädigen (ein Eintrag mit falschem Typ, ein kaputtes Zeichen am Dateiende) → kaputter Eintrag fehlt, Rest lädt; unlesbare Datei → Hinweis-Dialog des Starts (#470). Ältere Version mit den neuen Dateien starten → läuft, ignoriert sie.
+
+
+## 124 · Agenten-Schnittstelle: editor_open/editor_list bei noch nicht geladenen Tabs (#465, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner, MCP-Stufe Steuern, Schalter *Agenten dürfen Dateien öffnen* an.
+
+- [ ] **Wiederhergestellter Tab:** im Editor zwei Dateien öffnen (z. B. `a.txt` mit CRLF-Zeilenenden, mehrere Zeilen), Paneldeck beenden und neu starten, **nicht** in den Editor-Reiter wechseln. Per MCP `editor_open` mit dem Pfad von `a.txt` → `already_open: true`, `bytes` und `lines` > 0, `encoding` `utf-8`, `eol` `crlf` (nicht 0 und leer). `editor_list` zeigt für beide Dateien dieselben richtigen Werte.
+- [ ] **WSL:** liegt eine WSL-Datei in einem wiederhergestellten Tab, blockiert `editor_open`/`editor_list` die Oberfläche nicht (die Werte können zunächst noch 0 sein und stimmen beim nächsten Aufruf).

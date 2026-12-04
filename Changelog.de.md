@@ -36,6 +36,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Prozesse: **Fehlerzeilen in der Ausgabe eines Prozesses konnten übersehen werden** – die Pseudokonsole zeichnet eine Zeile manchmal erst, nachdem der Cursor schon darunter steht, und diese Zeile wurde nie wieder angesehen; der Zähler *Fehlerzeilen* blieb dann zu niedrig. Die letzten Zeilen über dem Cursor werden jetzt nach einer kurzen Pause der Ausgabe (oder beim Ende des Prozesses) ausgewertet.
 - Windows 10: Der Fensterinhalt erscheint nicht mehr nach unten verschoben (maximiert oben mit einem durchsichtigen Streifen), Klicks treffen die Knöpfe wieder statt darüber. Paneldeck entfernt die Titelleisten-Stile, die die Fensterbibliothek dem rahmenlosen Fenster gibt, und hält das maximierte Fenster im Arbeitsbereich, sodass die Taskleiste sichtbar bleibt (#480).
+- **Agenten-Schnittstelle:** `editor_open` auf eine Datei, die schon in einem wiederhergestellten, noch nicht gezeigten Tab offen ist (wiederhergestellte Tabs laden erst bei Bedarf), antwortet nicht mehr mit `bytes: 0`, `lines: 0` und leerem `encoding`/`eol` (#465); das Dokument wird vorher geladen, die Antwort beschreibt es also. `editor_list` zeigt für solche Tabs dieselben richtigen Werte. WSL-Dateien laden weiterhin asynchron. Feldnamen und Typen bleiben unverändert.
 
 ## [3.5.2] - 2026-12-04
 

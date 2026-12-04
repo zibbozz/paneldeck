@@ -1054,6 +1054,11 @@ impl EditorHost for BridgeHost<'_> {
         self.app.editor_focus(doc);
     }
 
+    fn ensure_loaded(&mut self, doc: u64) {
+        // #465: wiederhergestellte Tabs laden erst bei Bedarf (WSL-Dateien bleiben asynchron, siehe `editor_ensure_loaded`).
+        self.app.editor_ensure_loaded(doc);
+    }
+
     fn selections(&mut self, doc: u64) -> Option<Vec<((usize, usize), (usize, usize))>> {
         self.app.editor_selections(doc)
     }
