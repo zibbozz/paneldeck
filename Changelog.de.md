@@ -7,6 +7,15 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Added
+
+- Chats: **eigene Systemprompts für lokale Chats** (#479). Neue Seite *Einstellungen → Modelle → Systemprompts* mit einer **Bibliothek** (anlegen, bearbeiten, duplizieren, löschen, suchen; Name, Beschreibung, Tags; bis 64 KB je Prompt, der Editor zeigt die geschätzten Tokens und den Anteil am Kontext des Modells, mit Warnung ab 25 %). Ein **Standard je Modell** wird in den Einstellungen des Modells gewählt, im Dialog *Neuer Chat* lässt sich für einen Chat ein anderer Prompt (oder keiner) wählen. Der Prompt steht **vor** den Anweisungen von Paneldeck (deren Teile-Schalter bleiben); die im Code durchgesetzten Sicherheitsregeln bleiben unberührt. Der Chat zeigt seinen Prompt in der Kopfzeile (*Systemprompt: …*) und behält ihn als Kopie, spätere Änderungen oder das Löschen des Bibliothekseintrags ändern laufende Chats nicht. Agenten können keinen Prompt setzen oder ändern; von Agenten angelegte Chats nutzen den Standard des Modells.
+- Chats: **Platzhalter** in Systemprompts, beim Senden ersetzt (die Vorschau im Editor zeigt das Ergebnis, unbekannte bleiben stehen): `{{date}}`, `{{time}}`, `{{weekday}}`, `{{os}}`, `{{model}}`, `{{project}}`, `{{user}}` (dein Name, auf derselben Seite einstellbar; leer = `user`) und `{{char}}` (Name des Prompts).
+- Chats: **Import und Export** von Systemprompts – einzeln, Auswahl oder alle als JSON-Datei (mit Kopf samt Formatversion), Import dieser Datei oder einfacher `.txt`-/`.md`-Dateien (eine Datei = ein Prompt); bei gleichen Namen wählst du *Umbenennen*, *Überspringen* oder *Ersetzen*.
+- Datenformat: neue Datei `system-prompts.json` (Liste mit `id`, `name`, `text`, `description`, `tags`, `created`, `updated`); neue optionale Felder `settings.json` → `chat_user_name` und `llm_servers[].models[].system_prompt` (Bibliotheks-Kennung) sowie `chats/<id>.json` → `system_prompt` (`id`, `name`, `text`). Alles wird tolerant gelesen; ältere Versionen ignorieren es.
+
 ## [3.5.2] - 2026-12-04
 
 ### Added
@@ -823,6 +832,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...v3.6.0
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0

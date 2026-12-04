@@ -330,6 +330,9 @@ pub struct Settings {
     /// je Wert den Standard, Zahlen werden auf ihre Grenzen gesetzt.
     #[serde(skip_serializing_if = "crate::chat::compact::CompactSettings::is_default")]
     pub chat_compact: crate::chat::compact::CompactSettings,
+    /// Dein Name für den Platzhalter `{{user}}` in den Systemprompts der Chats (seit 3.6.0, #479). Leer = „user“.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub chat_user_name: String,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -502,6 +505,7 @@ impl Default for Settings {
             theme_checks_off: Vec::new(),
             chat_prompt_parts: Default::default(),
             chat_compact: Default::default(),
+            chat_user_name: String::new(),
             editor: Default::default(),
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,

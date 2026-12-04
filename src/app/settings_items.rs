@@ -708,6 +708,14 @@ fn build() -> Vec<Item> {
             &["compact", "kompaktieren", "zusammenfassung", "summary", "kontext", "context", "/compact"],
             f!(chat_compact),
         ),
+        it(
+            ModelsPrompts,
+            "system_prompts",
+            ("Systemprompts der Chats", "System prompts for chats"),
+            ("Eigene Systemprompts für lokale Chats: Bibliothek, Standard je Modell, Import und Export, Platzhalter", "Your own system prompts for local chats: library, default per model, import and export, placeholders"),
+            &["systemprompt", "system prompt", "prompt", "persona", "rolle", "role", "platzhalter", "placeholder", "import", "export", "bibliothek", "library", "name", "user"],
+            fm!(chat_user_name),
+        ),
         // ---- Agenten › Zugriff
         it(
             AgentsAccess,

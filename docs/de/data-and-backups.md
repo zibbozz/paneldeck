@@ -31,6 +31,7 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `save-actions.json` | Regeln der [Aktionen beim Speichern](editor.md#aktionen-beim-speichern) des Editors (siehe [unten](#aktionen-beim-speichern-save-actionsjson), seit 3.2.0) |
 | `save-action-logs/` | Protokolldateien von Aktionen beim Speichern mit eingeschalteter *Ausgabe in eine Protokolldatei* (seit 3.2.0) |
 | `prompts.json` | Prompt-Bibliothek |
+| `system-prompts.json` | deine [Systemprompts für Chats](chat.md#systemprompts-ab-360) (ab 3.6.0) |
 | `themes/*.json` | eigene Themes (Beispiel liegt bei; Format und Farbnamen: [Themes](themes.md#dateiformat), optionales Feld `ui` seit 2.6.0, optionales Feld `background` seit 3.2.0, höchstens 1 MB) |
 | `system-prompt.md` | deine eigene Vorlage des [Systemprompts für Agenten](agent-interface.md#systemprompt) (nur wenn du eine gespeichert hast); `system-prompt.md.bak` = die vorige Vorlage nach *Auf Standard zurücksetzen* |
 | `clipboard/` | Bilder aus der Zwischenablage (nach 14 Tagen gelöscht) |
@@ -330,6 +331,12 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 ## Neue Felder in 3.5.2
 Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards.
 - `settings.json` → `data_backup` ([Komplett-Sicherung](#komplett-sicherung-des-datenordners)): `enabled` (`true`; nur ein ausdrückliches `false` schaltet die automatische Sicherung aus), `dir` (Wurzelordner der Komplett-Sicherungen; leer = der Standard `Paneldeck-Backups`), `interval_hours` (24, 1–720) und `keep` (7, 1–60; Zahl der behaltenen täglichen Sicherungen). Ein Wert außerhalb der Grenzen wird begrenzt, ein unlesbarer Wert ist der Standard. Die Felder der Datenbank-Sicherung (`backup_interval_hours`, `backup_keep`, `backup_dir`) bleiben unverändert.
+
+## Neue Felder in 3.6.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standardwerte.
+- `system-prompts.json` (#479): Liste von Einträgen mit `id`, `name`, `text` (höchstens 64 KB), `description`, `tags` und `created`/`updated` (Sekunden seit 1970). Unlesbare Einträge werden übersprungen. Die Exportdatei hat dieselben Einträge unter `prompts` plus `format` (`paneldeck-system-prompts`) und `version` (`1`).
+- `settings.json` → `chat_user_name` (Name für `{{user}}`) und `llm_servers[].models[].system_prompt` (`id` des Standard-Prompts des Modells).
+- `chats/<id>.json` → `system_prompt` (`id`, `name`, `text`): der eigene Prompt des Chats (eine Kopie).
 
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.

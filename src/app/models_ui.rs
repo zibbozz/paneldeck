@@ -900,6 +900,8 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
                 });
             }
         }
+        // Standard-Systemprompt dieses Modells (#479).
+        super::sysprompts_ui::model_default_row(ui, lang, &format!("{}/{name}", s.id), &prompt.library, &mut cfg.system_prompt);
         // Teile des Master-Prompts für dieses Modell (#341).
         super::prompt_ui::model_section(ui, lang, s, name, &mut cfg, prompt, expert);
     });
@@ -929,6 +931,8 @@ pub(super) struct NewChatDlg {
     /// Fenster und Projekt des neuen Chats (`None` = das aktuelle), z. B. beim Duplizieren eines Chats ohne Modell.
     pub window: Option<u64>,
     pub project: Option<u64>,
+    /// Systemprompt des neuen Chats (#479): Standard des Modells, keiner oder ein Eintrag der Bibliothek.
+    pub prompt: crate::user_prompts::Choice,
 }
 
 impl NewChatDlg {
@@ -940,7 +944,7 @@ impl NewChatDlg {
             Some(m) => (m.server.clone(), m.model.clone()),
             None => (servers.first().map(|s| s.id.clone()).unwrap_or_default(), String::new()),
         };
-        let mut d = NewChatDlg { server, model, cwd, group, window: None, project: None };
+        let mut d = NewChatDlg { server, model, cwd, group, window: None, project: None, prompt: Default::default() };
         d.fix_model(servers);
         d
     }
@@ -978,7 +982,7 @@ fn take_enter(ui: &Ui) -> bool {
 
 /// Inhalt des Dialogs „Neuer Chat“. Enter legt den Chat an (wenn ein Modell gewählt ist). Esc und Klick daneben
 /// schließt der Rahmen ([`egui::Modal`], ein offenes Aufklappmenü schließt Esc zuerst).
-pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang) -> DlgOut {
+pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang, env: super::sysprompts_ui::Env) -> DlgOut {
     let mut out = DlgOut::default();
     if servers.is_empty() {
         ui.label(lang.t(
@@ -1030,6 +1034,8 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
     });
     if !d.model.is_empty() {
         ui.label(RichText::new(model_summary(server, &d.model, lang)).small().color(style::dim(ui)));
+        // Systemprompt (#479): Standard des Modells, keiner oder ein Eintrag der Bibliothek.
+        super::sysprompts_ui::chat_choice(ui, lang, env, &server.model_cfg(&d.model), &d.model, server.request_context(&d.model, None), &mut d.prompt);
     }
     ui.horizontal(|ui| {
         let busy = conn.busy(&server.id);
@@ -1063,13 +1069,13 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
 }
 
 /// Der Dialog als [`egui::Modal`]: sperrt alles dahinter (auch Klicks ins Terminal), Esc/Klick daneben bricht ab.
-pub(super) fn new_chat_modal(ctx: &egui::Context, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang) -> DlgOut {
+pub(super) fn new_chat_modal(ctx: &egui::Context, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang, env: super::sysprompts_ui::Env) -> DlgOut {
     let mut out = DlgOut::default();
     let r = crate::style::modal(egui::Id::new("new_chat_modal")).show(ctx, |ui| {
         ui.set_width(400.0);
         ui.label(RichText::new(lang.t("Neuer Chat", "New chat")).heading());
         ui.add_space(S1);
-        out = new_chat_body(ui, d, servers, conn, lang);
+        out = new_chat_body(ui, d, servers, conn, lang, env);
     });
     if r.should_close() {
         out.cancel = true;
@@ -1116,6 +1122,7 @@ impl super::App {
                 changed = true;
             }
             self.models_ui.prompt.global = self.settings.chat_prompt_parts;
+            self.models_ui.prompt.library = self.sys_prompts.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
             self.models_ui.prompt.repaint = Some(Self::llm_repaint(&ctx));
             let out = models_tab(ui, lang, &mut self.settings.llm_servers, &mut self.models_ui, &self.llm_conn, crate::mcp::expert_mode());
             self.settings.chat_prompt_parts = self.models_ui.prompt.global;
@@ -1174,7 +1181,7 @@ impl super::App {
         let Some(mut d) = self.new_chat.take() else { return };
         let lang = self.settings.language;
         let before = (d.server.clone(), d.model.clone());
-        let out = new_chat_modal(ctx, &mut d, &self.settings.llm_servers, &self.llm_conn, lang);
+        let out = new_chat_modal(ctx, &mut d, &self.settings.llm_servers, &self.llm_conn, lang, super::sysprompts_ui::Env { lib: &self.sys_prompts, user: &self.settings.chat_user_name });
         // llama.cpp (#404): das gewählte Modell lädt schon im Hintergrund.
         if (d.server.clone(), d.model.clone()) != before && !d.model.is_empty() {
             if let Some(s) = self.settings.llm_servers.iter().find(|s| s.id == d.server) {
@@ -1194,7 +1201,10 @@ impl super::App {
                     self.settings.last_chat_model = Some(meta.clone());
                     crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
                 }
-                self.new_session(ctx, super::NewOpts { cwd: d.cwd.clone(), group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), ..super::NewOpts::default() });
+                // Gewählter Prompt als Momentaufnahme (#479); ein gelöschter Eintrag ergibt keinen.
+                let cfg = self.settings.llm_servers.iter().find(|s| s.id == meta.server).map(|s| s.model_cfg(&meta.model)).unwrap_or_default();
+                let sys_prompt = crate::user_prompts::resolve(&d.prompt, &self.sys_prompts, &cfg);
+                self.new_session(ctx, super::NewOpts { cwd: d.cwd.clone(), group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), sys_prompt: Some(sys_prompt), ..super::NewOpts::default() });
                 return;
             }
         }
@@ -1643,9 +1653,9 @@ mod tests {
             let conn = Connector::with_transport(Arc::new(Fake::default()));
             let mut d = NewChatDlg::default();
             let mut h = H::new();
-            h.run(vec![], |ui| new_chat_body(ui, &mut d, &[], &conn, lang));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &[], &conn, lang, crate::app::sysprompts_ui::NO_ENV));
             assert!(h.has(lang.t("Einstellungen → Modelle → Server & Modelle", "Settings → Models → Servers & models")), "{:?}", h.texts);
-            let o = h.click(lang.t("Einstellungen öffnen", "Open settings"), |ui| new_chat_body(ui, &mut d, &[], &conn, lang), merge_dlg);
+            let o = h.click(lang.t("Einstellungen öffnen", "Open settings"), |ui| new_chat_body(ui, &mut d, &[], &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert!(o.open_settings && !o.create);
         }
     }
@@ -1669,7 +1679,7 @@ mod tests {
                 }
                 behind_enter = r.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
-            out = new_chat_modal(ctx, d, servers, conn, Lang::En);
+            out = new_chat_modal(ctx, d, servers, conn, Lang::En, crate::app::sysprompts_ui::NO_ENV);
         });
         (out, behind_enter)
     }
@@ -1711,19 +1721,19 @@ mod tests {
             let empty = vec![LlmServer { id: "a".into(), name: "Box".into(), ..Default::default() }];
             let mut d = NewChatDlg { server: "a".into(), ..Default::default() };
             let mut h = H::new();
-            h.run(vec![], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
             assert!(h.has(lang.t("Noch keine Modelle bekannt", "No models known yet")));
             let enter = || key_ev(Key::Enter);
-            assert!(!h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang)).create, "ohne Modell legt Enter nichts an");
-            let o = h.click(lang.t("Verbinden", "Connect"), |ui| new_chat_body(ui, &mut d, &empty, &conn, lang), merge_dlg);
+            assert!(!h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang, crate::app::sysprompts_ui::NO_ENV)).create, "ohne Modell legt Enter nichts an");
+            let o = h.click(lang.t("Verbinden", "Connect"), |ui| new_chat_body(ui, &mut d, &empty, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert_eq!(o.connect.as_deref(), Some("a"));
             // Nach dem Verbinden: Modell vorausgewählt, Enter legt an
             let full = vec![LlmServer { last_models: vec![info("llama3", Some(false))], ..empty[0].clone() }];
-            h.run(vec![], |ui| new_chat_body(ui, &mut d, &full, &conn, lang));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &full, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
             assert_eq!(d.model, "llama3");
             assert!(h.has(lang.t("keine Werkzeuge", "no tools")), "{:?}", h.texts);
-            assert!(h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &full, &conn, lang)).create);
-            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &full, &conn, lang), merge_dlg);
+            assert!(h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &full, &conn, lang, crate::app::sysprompts_ui::NO_ENV)).create);
+            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &full, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert!(o.create);
         }
     }

@@ -1297,6 +1297,19 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        id: "chat.sysprompt",
+        since: "3.6.0",
+        spot: None,
+        title: tx("Eigene Systemprompts", "Your own system prompts"),
+        body: tx(
+            "Neu: Unter Einstellungen → Modelle → Systemprompts legst du eigene Systemprompts an (mit Platzhaltern wie {{date}}, Import und Export). Einen Standard wählst du je Modell, im Dialog „Neuer Chat“ für einen einzelnen Chat. Der Prompt steht vor den Anweisungen von Paneldeck.",
+            "New: under Settings → Models → System prompts you create your own system prompts (with placeholders such as {{date}}, import and export). You choose a default per model and, in the “New chat” dialog, one for a single chat. The prompt is placed in front of Paneldeck's instructions.",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
         // Der Schalter steht nur in einem offenen Chat (das Tutorial legt keinen an): Schritt ohne Ziel.
         id: "chat.plan",
         since: "3.1.0",
@@ -1715,7 +1728,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.5.2";
+pub(super) const TUTORIAL_VERSION: &str = "3.6.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Added
+
+- Chats: **your own system prompts for local chats** (#479). New page *Settings → Models → System prompts* with a **library** (add, edit, duplicate, delete, search; name, description, tags; up to 64 KB per prompt, the editor shows the estimated tokens and the share of the model's context, with a warning from 25 %). A **default per model** is chosen in the model's settings, and the *New chat* dialog can pick another prompt (or none) for one chat. The prompt is placed **in front of** Paneldeck's instructions (the part switches stay); the safety rules enforced in code are not affected. The chat shows its prompt in the header (*System prompt: …*) and keeps it as a copy, so later changes or deleting the library entry do not change running chats. Agents cannot set or change a prompt; chats created by agents use the model default.
+- Chats: **placeholders** in system prompts, replaced when sending (the editor preview shows the result, unknown ones stay as they are): `{{date}}`, `{{time}}`, `{{weekday}}`, `{{os}}`, `{{model}}`, `{{project}}`, `{{user}}` (your name, set on the same page; empty = `user`) and `{{char}}` (name of the prompt).
+- Chats: **import and export** of system prompts – one, a selection or all as a JSON file (with a format version header), import of that file or of plain `.txt`/`.md` files (one file = one prompt); at equal names you choose *Rename*, *Skip* or *Replace*.
+- Data format: new file `system-prompts.json` (list of `id`, `name`, `text`, `description`, `tags`, `created`, `updated`); new optional fields `settings.json` → `chat_user_name` and `llm_servers[].models[].system_prompt` (library id), and `chats/<id>.json` → `system_prompt` (`id`, `name`, `text`). All are read tolerantly; older versions ignore them.
+
 ## [3.5.2] - 2026-12-04
 
 ### Added
@@ -823,6 +832,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...v3.6.0
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0

@@ -186,6 +186,17 @@ pub fn save_json(_default_name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Öffnen-Dialog für Systemprompts (#479): JSON-Export oder Textdateien (mehrere möglich); anderswo leer.
+#[cfg(any(windows, unix))]
+pub fn pick_prompt_files() -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter(crate::state::t("Prompts (JSON, Text, Markdown)", "Prompts (JSON, text, Markdown)"), &["json", "txt", "md", "markdown"]).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_prompt_files() -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
 /// Öffnen-Dialog für ein Hintergrundbild eines Themes (#387); anderswo `None`.
 #[cfg(any(windows, unix))]
 pub fn pick_background_image() -> Option<std::path::PathBuf> {

@@ -1047,6 +1047,11 @@ $wait
   Check 'Nur lesen: list_todos ja, add_todo nein' ($names -contains 'list_todos' -and $names -notcontains 'add_todo' -and $names -notcontains 'set_todo_done')
   Check 'Nur lesen: add_todo verboten' ((Code (Tool 'add_todo' @{ title = 'x' })) -eq 'forbidden')
   Check 'Nur lesen: list_todos liest die Karte' ((Tool 'list_todos' @{ state = 'all' }).data.total -eq 1)
+  # #479: Agenten koennen keinen Systemprompt eines Chats setzen oder aendern (kein Werkzeug, kein Parameter).
+  Set-Level 'Control'
+  $sp = @((Rpc 'tools/list').result.tools | Where-Object { ($_.name -match 'system_?prompt') -or ($_.inputSchema.properties.PSObject.Properties.Name -contains 'system_prompt') -or ($_.inputSchema.properties.PSObject.Properties.Name -contains 'user_prompt') })
+  Check '#479: kein MCP-Werkzeug setzt einen Chat-Systemprompt (weder Name noch Parameter system_prompt)' ($sp.Count -eq 0) (($sp | ForEach-Object name) -join ',')
+  Set-Level 'Read'
 
   Write-Host "== Aufgaben-Werkzeuge: Projekte und Tickets (Expertenmodus an)" -ForegroundColor Cyan
   $py = Get-Command python -ErrorAction SilentlyContinue

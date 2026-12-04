@@ -109,6 +109,10 @@ pub struct TurnContext {
     /// Stufe des Projekts des Chats für die Paneldeck-Werkzeuge (#386; `ToolPolicy::with_project_cap`): die Anfrage bietet
     /// nur, was sie erlaubt, und der Prompt nennt die wirksame Stufe (Review 3.2.0). Ohne Projekt-Grenze „Steuern“.
     pub project_cap: crate::mcp::McpLevel,
+    /// Eigener Systemprompt des Chats (#479): steht vor dem Master-Prompt, Platzhalter werden beim Senden ersetzt.
+    pub user_prompt: Option<crate::user_prompts::ChatPrompt>,
+    /// Name für den Platzhalter `{{user}}` (`Settings::chat_user_name`).
+    pub user_name: String,
 }
 
 impl Default for TurnContext {
@@ -126,6 +130,8 @@ impl Default for TurnContext {
             images: Default::default(),
             plan: None,
             project_cap: crate::mcp::McpLevel::Control,
+            user_prompt: None,
+            user_name: String::new(),
         }
     }
 }

@@ -146,6 +146,11 @@ pub struct LlmModel {
     /// `Some(false)` auch dann, wenn der Server ein Bild abgelehnt hat (Paneldeck merkt sich das hier).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// Standard-Systemprompt dieses Modells (#479, seit 3.6.0): Kennung eines Eintrags aus `system-prompts.json`. Fehlt =
+    /// keiner; ein unbekannter oder gelöschter Eintrag gilt wie fehlend. Neue Chats übernehmen ihn (Dialog „Neuer Chat“
+    /// kann abweichen).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
     /// Nur bei `kind: "llamacpp"` (#404, seit 3.4.0): GGUF-Datei und die festen Felder für `llama-server`
     /// (`llm::llamacpp::opts::LlamaOpts`, je Feld tolerant).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -168,6 +173,7 @@ impl Default for LlmModel {
             prompt_parts: PromptOverride::default(),
             prompt_family: None,
             vision: None,
+            system_prompt: None,
             llamacpp: None,
         }
     }
@@ -200,6 +206,7 @@ impl<'de> Deserialize<'de> for LlmModel {
             prompt_parts: get(o, "prompt_parts", PromptOverride::default()),
             prompt_family: get(o, "prompt_family", None),
             vision: get(o, "vision", None),
+            system_prompt: get::<Option<String>>(o, "system_prompt", None).filter(|s| !s.trim().is_empty()),
             llamacpp: o.get("llamacpp").filter(|v| v.is_object()).and_then(|v| serde_json::from_value(v.clone()).ok()),
             name: def.name,
         })

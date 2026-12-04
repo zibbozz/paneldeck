@@ -137,7 +137,15 @@ pub fn system_prompt_variant(policy: &ToolPolicy, model: &str, cx: &TurnContext,
         text = format!("{}\n\n{}", text.trim_end(), part);
     }
     let line = context_line(cx);
-    if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) }
+    let text = if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) };
+    // Eigener Systemprompt (#479): vor dem Master-Prompt; die Durchsetzung der Regeln im Code bleibt davon unberührt.
+    match &cx.user_prompt {
+        Some(p) => {
+            let vars = crate::user_prompts::Vars::now(model, &cx.project, &cx.user_name, &p.name);
+            crate::user_prompts::compose(Some(p), &vars, &text)
+        }
+        None => text,
+    }
 }
 
 /// Kurze Kontextzeile mit Projekt und Ordner des Chats (Englisch wie der Prompt; leer, wenn beides fehlt).

@@ -226,6 +226,15 @@ Switching off the **safety rules** shows a warning: the model is no longer told 
 - Stored in `settings.json` as `chat_prompt_parts` (global, only written when something is off) and per model as `prompt_parts` / `prompt_family` in `llm_servers[].models[]`; missing fields mean "on" / "automatic".
 
 <!-- Section "Agent tools" (#338, 2.7.0) – kept self-contained. -->
+### System prompts (since 3.6.0)
+*Settings → Models → System prompts* holds your own system prompts for chats. A prompt is placed **in front of** Paneldeck's own instructions (the [prompt parts](#prompt-parts-settings--models--servers--models) stay as they are); the safety rules that Paneldeck enforces in code are not affected, and external agents cannot set or change a prompt.
+
+- **Library:** *New*, *Edit*, *Duplicate*, *Delete*, search over name, description, tags and text. A prompt has a name, a description, tags and the text (at most 64 KB). The editor shows the size, the estimated tokens and the share of the context of a model you pick, with a warning from 25 %.
+- **Default per model:** in the model's settings (*Settings → Models → Servers & models*), *System prompt (default)*. New chats get it; chats created by agents always get the model default.
+- **Per chat:** the *New chat* dialog has a *System prompt* choice (*Model default*, *No own prompt* or a prompt from the library) with a preview. The chat keeps a **copy** of the prompt (shown in its header as *System prompt: …*), so later edits or deleting the library entry do not change existing chats. Duplicating a chat copies the prompt.
+- **Placeholders**, replaced when sending (the preview shows the result; unknown ones stay as written): `{{date}}` (`2026-12-04`), `{{time}}` (`09:05`), `{{weekday}}` (English), `{{os}}`, `{{model}}`, `{{project}}` (`none` without project), `{{user}}` (your name from this page; empty = `user`) and `{{char}}` (name of the prompt).
+- **Import and export:** *Export …* (one prompt), *Export selection …*, *Export all …* write a JSON file with a format version header. *Import …* reads such a file or plain `.txt`/`.md` files (one file = one prompt, named after the file). If names already exist you choose *Rename* (`Name (2)`), *Skip* or *Replace*.
+
 ## Agent tools
 Besides the Paneldeck tools, chat models get **agent tools** for working in the chat's **project folder** (the folder the chat was started in). They exist **only in Paneldeck's own chats** – external MCP clients do not get them. Every tool is offered to every model; single tools can be unchecked per model (*Settings → Models → Servers & models*, list *Agent tools*). Since 3.4.0 the model also knows the tools above its level and those that cannot run right now (without a project folder the file, search and git tools; `web_fetch` switched off; no search service; no background command) – such a call is refused before any approval prompt with the reason.
 

@@ -31,6 +31,7 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `save-actions.json` | rules of the editor's [actions on save](editor.md#actions-on-save) (see [below](#actions-on-save-save-actionsjson), since 3.2.0) |
 | `save-action-logs/` | log files of actions on save with *Output to a log file* switched on (since 3.2.0) |
 | `prompts.json` | prompt library |
+| `system-prompts.json` | your [system prompts for chats](chat.md#system-prompts-since-360) (since 3.6.0) |
 | `themes/*.json` | custom themes (an example is included; format and colour names: [Themes](themes.md#file-format), optional field `ui` since 2.6.0, optional field `background` since 3.2.0, at most 1 MB) |
 | `system-prompt.md` | your own template of the [system prompt for agents](agent-interface.md#system-prompt) (only if you saved one); `system-prompt.md.bak` = the previous template after *Reset to default* |
 | `clipboard/` | images from the clipboard (deleted after 14 days) |
@@ -330,6 +331,12 @@ All fields are optional; older versions ignore them, and missing fields mean the
 ## New fields in 3.5.2
 All fields are optional; older versions ignore them, and missing fields mean the defaults.
 - `settings.json` → `data_backup` ([full backup](#full-backup-of-the-data-folder)): `enabled` (`true`; only an explicit `false` switches the automatic backup off), `dir` (root folder of the full backups; empty = the default `Paneldeck-Backups`), `interval_hours` (24, 1–720) and `keep` (7, 1–60; number of daily backups kept). A value outside the limits is clamped, an unreadable value is the default. The fields of the database backup (`backup_interval_hours`, `backup_keep`, `backup_dir`) are unchanged.
+
+## New fields in 3.6.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `system-prompts.json` (#479): a list of entries with `id`, `name`, `text` (at most 64 KB), `description`, `tags` and `created`/`updated` (seconds since 1970). Unreadable entries are skipped. The export file has the same entries under `prompts` plus `format` (`paneldeck-system-prompts`) and `version` (`1`).
+- `settings.json` → `chat_user_name` (name for `{{user}}`) and `llm_servers[].models[].system_prompt` (`id` of the model's default prompt).
+- `chats/<id>.json` → `system_prompt` (`id`, `name`, `text`): the chat's own prompt (a copy).
 
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
