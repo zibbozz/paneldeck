@@ -1784,3 +1784,13 @@ Vorbereitung: Paneldeck immer aus einer **Kopie** (`E:\paneldeck-test\...`) mit 
 - [ ] **Deinstaller – Paneldeck läuft noch:** (Sandbox) Paneldeck aus dem Installationsordner laufen lassen (bzw. nur ein Profil mit `--profile x`), Deinstaller starten, *Daten löschen* anhaken → Meldung „Paneldeck läuft noch mit diesem Datenordner (oder einem Profil darin), darum wurden deine Daten (paneldeck-data) weder gesichert noch gelöscht …“ mit dem Pfad der gesperrten `instance.lock`; `paneldeck-data` vollständig da, kein neuer `…-pre-uninstall`-Ordner. Paneldeck beenden, Deinstaller erneut → Sicherung, dann gelöscht. Englisch: *Paneldeck is still running on this data folder …*.
 - [ ] **Installer – Übernahme behält Profile und Sicherungen:** (Sandbox) Ziel-`paneldeck-data` mit `profiles\work\…` und `backups\…`, auf der Seite *Daten gefunden* einen anderen Fund wählen, *Ziel ersetzen* anhaken → danach hat `paneldeck-data` die übernommenen Daten **und** die bisherigen `profiles\` und `backups\` (Profil `--profile work` startet mit seinen Daten), kein `paneldeck-data.replaced`/`.takeover` übrig, der ganze bisherige Stand liegt zusätzlich in `…-pre-<version>`. Läuft Paneldeck auf dem Ziel → Meldung *Der Datenordner wird gerade benutzt …*, nichts übernommen. Liegt ein altes `paneldeck-data.replaced` neben dem Ziel → Meldung mit dessen Pfad, nichts übernommen und nichts gelöscht. Die Fehlerfälle (Tausch/Zurückholen/Verschieben scheitert, Quelle fehlt) deckt `tools\installer-logic-test.ps1` ab.
 - [ ] **Start-Dialog:** beschädigte Datendatei (Abschnitt 121) → *Letzte Sicherung wiederherstellen …* öffnet *Wiederherstellen* mit frisch eingelesener Liste (eine eben angelegte Komplett-Sicherung steht darin).
+
+
+## 124 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner; Smart-Modus an, ein Sprachserver für CSS verfügbar, Hover aktiv (*Einstellungen → Editor → Smart-Modus*).
+
+- [ ] **Farbwähler bleibt frei:** eine `.css`-Datei mit `color: #ff0000;` öffnen, auf das Farbkästchen klicken → Farbwähler geht auf. Maus auf dem Farbwert ruhen lassen (mehr als die Hover-Ruhezeit) → es erscheint **kein** Hover-Popup, der Farbwähler bleibt ganz sichtbar.
+- [ ] **Offenes Popup schließt:** Maus auf dem Farbwert ruhen lassen, bis das Hover-Popup erscheint, dann Kästchen anklicken → das Hover-Popup schließt sich, der Farbwähler steht vorn.
+- [ ] **Danach wieder Hover:** Farbwähler schließen (Esc oder Klick daneben), Maus kurz wegbewegen und auf dem Wert ruhen lassen → das Hover-Popup erscheint wieder wie gewohnt.
+- [ ] **Tastenhover:** bei offenem Farbwähler wirkt das Kürzel `ed_hover` weiterhin wie bisher (nur das Maus-Hover ist gesperrt).
