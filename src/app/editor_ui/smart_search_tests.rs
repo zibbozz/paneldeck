@@ -66,7 +66,7 @@ impl Env {
 
 fn setup(name: &str) -> Option<Env> {
     let exe = crate::lsp::client::tests::fake_server_exe()?;
-    let dir = std::env::temp_dir().join(format!("pd-smart-search-{name}-{}", std::process::id()));
+    let dir = crate::lsp::client::tests::temp_root().join(format!("pd-smart-search-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let proj = dir.join("proj");
     std::fs::create_dir_all(proj.join(".git")).unwrap();
