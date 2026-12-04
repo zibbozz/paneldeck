@@ -20,7 +20,7 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | File/folder | Contents |
 |---|---|
 | `settings.json` | settings (hand-editable); `settings.json.bak-<time>` = copy made by `--reset-settings` |
-| `state.json` | sessions, projects, layout, further windows (`state.defekt.json` = backup if the file was corrupted; `state.json.bak-<date>` = backup made when *Remember sessions* was switched off) |
+| `state.json` | sessions, projects, layout, further windows (`state.defekt-<seconds>.json` = copy made when single sessions or parts of the file were invalid and skipped; `state.json.bak-<date>` = backup made when *Remember sessions* was switched off) |
 | `paneldeck.db` | the local database (SQLite, schema version 13 since 3.2.0) with the to-do list, projects and tickets (`paneldeck.db-wal` / `-shm` exist while the app runs) |
 | `backups/` | automatic and manual copies of the database (the folder can be changed) |
 | `scrollback/` | saved terminal history |
@@ -41,9 +41,19 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `profiles/<name>/` | data folders of the [profiles](command-line.md#profiles-and-several-instances), each with the same structure |
 | `editor-state.json` | open folder, tabs, splits and recent files of the [Editor tab](editor.md) (internal, since 3.0.0) |
 | `ipc.json` | port and token of the running instance (internal) |
+| `full-restore.pending` | full backup to restore at the next start (internal, see [Full backup](#full-backup-of-the-data-folder); deleted when the start applies it) |
 | `cleanup-pending.json` | clean-up steps scheduled for the next start (internal, see [Clean up](#clean-up); deleted once they ran) |
 
 `settings.json`, `state.json`, `prompts.json`, `themes/*.json`, `system-prompt.md`, `chats/*.json`, `processes.json`, `save-actions.json` and `mcp-log.jsonl` are stable formats: newer versions keep reading older files, and new fields are optional.
+
+### Unreadable files at start
+Paneldeck never silently replaces your data with defaults (since 3.5.2):
+- If `settings.json`, `state.json`, `prompts.json`, `templates.json`, `processes.json`, `save-actions.json` or `paneldeck.db` cannot be read (locked, e.g. by a virus scanner, no permission, not UTF-8) or cannot be understood (not valid JSON, not an SQLite database), the file is **renamed** to `<name>.unlesbar-<YYYYMMDD-HHMMSS>.<ext>` (e.g. `settings.unlesbar-20261203-101500.json`; never overwritten, `-2`, `-3` … if the name is taken; for the database `-wal`/`-shm` move along). Paneldeck then starts with defaults for that file.
+- If the file cannot even be renamed, it stays unchanged in place and is **not saved during this session** (quit Paneldeck, check the file, start again).
+- If `paneldeck.db` is missing or empty (0 bytes) although `state.json` or `settings.json` exist, this is reported as possible data loss; a new, empty database is created afterwards. Not after a clean-up that deleted the database on purpose.
+- A **dialog at start** lists each file, the reason and where the original went, with the buttons *Restore last backup …* (opens *Settings → Data & backup → Restore*), *Open folder* (the data folder) and *Continue with defaults*.
+- To use a moved file again, fix it, quit Paneldeck and rename it back. *Clean up* never deletes `*.unlesbar-*` files; delete them yourself once you no longer need them.
+- Single invalid entries in an otherwise readable file (a session in `state.json`, an entry in `processes.json` or `save-actions.json`) are skipped as before; the rest stays, and a copy `<name>.defekt-<seconds>.json` keeps the original (the newest 5 are kept). Older versions wrote `state.defekt.json`; such files are left alone.
 
 ## Chat histories
 Each [chat](chat.md) keeps its history in `chats/<id>.json` (`<id>` = the session id; format version 1, since 2.2.0):
@@ -101,7 +111,7 @@ The entries of the [process list](processes.md) (since 2.6.0, format version 1):
 
 - Required per entry: `id` (unique number > 0), `name`, `command`. Everything else is optional; a missing field means its default and is not written: `cwd` (empty = the shell's default folder), `shell` (the id of a detected shell such as `powershell`, `pwsh`, `cmd`, `gitbash`, `wsl:<distribution>`; empty = PowerShell), `env`, `project` (`0` = none), `group` (empty = none), `order` (`0`; lower starts first), `autostart` (`"never"` default, `"paneldeck"`, `"project"`; unknown values count as `"never"`), `log_file` (`false`).
 - `env`: a list of `{ "name", "value_protected" }`. The value is **only** stored as `value_protected` = Base64 of a Windows DPAPI blob (current user) – never as plain text; a value that cannot be decrypted (other user or computer) is left out at start with a notice. Names may not contain `=` or spaces, and names starting with `PANELDECK_` are refused.
-- Reading is tolerant: a BOM is allowed, an invalid entry is skipped (the file is first saved as `processes.defekt-<time>.json`), duplicate or missing ids are renumbered. **Unknown fields are kept** when Paneldeck saves (in the entries and at the top level), so newer versions can add fields. The file is written atomically. Paneldeck does not overwrite the file when it could not read it (e.g. locked) or could not back up a damaged file, or when its `version` is newer than the one this Paneldeck knows – changes to the list are then not saved, with a notice.
+- Reading is tolerant: a BOM is allowed, an invalid entry is skipped (the file is first saved as `processes.defekt-<time>.json`), duplicate or missing ids are renumbered. **Unknown fields are kept** when Paneldeck saves (in the entries and at the top level), so newer versions can add fields. The file is written atomically. A file that cannot be read at all is moved aside and reported (see [Unreadable files at start](#unreadable-files-at-start)). Paneldeck does not overwrite the file when it could neither read nor move it (e.g. locked) or could not back up a damaged file, or when its `version` is newer than the one this Paneldeck knows – changes to the list are then not saved, with a notice.
 - Run states, output and detected addresses are not stored: after a restart every entry is stopped.
 
 ## Actions on save (save-actions.json)
@@ -306,6 +316,21 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Shortcut id `ed_ai_complete` (none by default): request an AI suggestion, Editor tab only.
 - `settings.json` → `time` → `clock_abbreviations` (default `true`): *Options → Time zone abbreviations in world clocks* in the [Time tab](time.md#world-clocks); only an explicit `false` switches the display off.
 
+## New fields in 3.5.1
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `editor.smart` ([hover popup](editor.md#smart-mode)): `hover_width` (560, 200–2000) and `hover_height` (320, 80–1500) – width and height of the hover popup in points, as dragged with the mouse. Additionally limited to the screen at run time; a value outside the limits is clamped, an unreadable value is the default. With the default 560 × 320 the popup shrinks to its content, any other value is fixed.
+- `settings.json` → `editor.smart` → `go_to_usages` (default `true`): Ctrl+click and F12 on the declaration of a symbol show its [usages](editor.md#smart-mode) instead of jumping to itself; only an explicit `false` turns it off (it then always goes to the definition).
+- `settings.json` → `editor.smart.emmet` (default `false`; only an explicit `true` switches it on): *Settings → Editor → Smart mode → Emmet with Tab* – [Tab expands an Emmet abbreviation](editor.md#smart-mode) in smart mode (needs the language pack).
+- `settings.json` → `editor.smart` ([Smart mode](editor.md#smart-mode)): `document_highlight` (`true`; only an explicit `false` switches it off) – highlight the usages of the symbol at the cursor; `linked_editing` (`true`) – rename start and end tag together; `on_type_formatting` (`false`; only an explicit `true` switches it on) – let the server format while typing; `color_preview` (`true`) – colour swatches and picker.
+- `state.json` → per session `agent_creator` (only for sessions an agent created with `create_session`; missing = created by you): `"external"` (an agent outside Paneldeck), the id of the creating Paneldeck session (a number) or `"closed"` (the creating session is closed – the session belongs to no agent). Paneldeck restores `created_by_agent`/`parent` from it after a restart ([agent interface](agent-interface.md#tools)); a session id that no longer exists after loading counts as `"closed"`, any other value loads as missing (the narrowest choice: no agent may close the session). Older versions ignore the field and drop it when they save.
+- `mcp-log.jsonl` → optional field `request_id` per entry: the identifier of the call, the same as in the answer of the [agent interface](agent-interface.md#request-id-and-timing) (missing for calls of chats and in entries of older versions).
+- `settings.json` → `panel_sizes` (#452): remembered sizes of draggable areas in points, e.g. `files_w` (file tree on the right, 180–520), `ticket_side_w` (ticket side panel), `time_detail_w` (detail area of the *Time* tab, 300–700), `ed_problems_h` and `ed_references_h` (problem and usages lists in the editor, 60–600). Missing keys mean the default size; unreadable or senseless values are dropped on load. At run time every value is limited to its range and to a share of the window, so a smaller screen or a different scaling never hides the content. The width of the session list is `sidebar_width`, the width of the editor file tree is in `editor-state.json` (both as before).
+- `settings.json` → `main_window` (#452): `x`, `y`, `w`, `h` (position and inner size of the main window in logical points), `maximized` and `ppp` (pixels per point when saved). Missing or unreadable means the default size; at start the window is moved onto a connected monitor and shrunk to its work area. Remembered even with “Remember sessions” off (pure appearance).
+
+## New fields in 3.5.2
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `data_backup` ([full backup](#full-backup-of-the-data-folder)): `enabled` (`true`; only an explicit `false` switches the automatic backup off), `dir` (root folder of the full backups; empty = the default `Paneldeck-Backups`), `interval_hours` (24, 1–720) and `keep` (7, 1–60; number of daily backups kept). A value outside the limits is clamped, an unreadable value is the default. The fields of the database backup (`backup_interval_hours`, `backup_keep`, `backup_dir`) are unchanged.
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 
@@ -313,6 +338,38 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Before an update to a **new major version**, the self-update makes a database backup first (see [Updates](updates.md)).
 - **Database care** (check, statistics, compact, repair, rescue into a new file) is on the [maintenance page](todo-and-tickets.md#maintenance) of an expert project; *Settings → Data & backup → Care & clean-up → Open the maintenance page* takes you there.
 - The **undo history** of the to-do list (3 to 100 steps, default 25) is set on the same tab.
+
+## Full backup of the data folder
+Besides the database backups, Paneldeck copies the **whole data folder** once a day into a folder of its own that the installer, the update and the uninstaller never delete (*Settings → Data & backup → Backup*, block *Full backup*; on by default):
+
+| | |
+|---|---|
+| Where | `%LOCALAPPDATA%\Paneldeck-Backups\<name>-<short hash>\<date>_<time>` – Linux `$XDG_DATA_HOME/Paneldeck-Backups/…` (default `~/.local/share`), macOS `~/Library/Application Support/Paneldeck-Backups/…`. *Choose folder …* sets another root folder. |
+| One subfolder per data folder | `<name>-<short hash>` (e.g. `paneldeck-data-1a2b3c4d`, `work-5e6f7a8b` for the profile `work`) with a `source.txt` naming the data folder. Every instance (every profile) backs up only its own data folder; limits and clean-up never touch another subfolder. |
+| What | everything in the data folder except `instance.lock`, `ipc.json`, pending markers (`restore.pending`, `full-restore.pending`, `cleanup-pending.json`), `clipboard/`, `backups/`, `llamacpp-work/`, `profiles/` and half-written `*.tmp` files. Links (symlinks, junctions) are not followed. API keys stay encrypted as in the data folder. |
+| How | a plain folder (no ZIP, no size limit). The database is copied with `VACUUM INTO`, so the copy is consistent while Paneldeck runs; all other files are copied one by one (Paneldeck writes them atomically). A backup is first written as `.<name>.partial` and renamed when complete. `paneldeck-backup.json` in each backup records kind, time, Paneldeck version, source and a fingerprint (internal). Linux/macOS: folders 0700, files 0600. |
+| When | caught up at start and checked every minute in a background thread: a backup is due when the newest daily one is older than the interval (24 hours). If nothing changed since the last backup (same content), none is made. *Back up now* makes one at once. |
+| Kept | the newest 7 daily backups (1–60). Backups **before an update** (`<date>_<time>-pre-<version>`, also the ones the 3.5.1 installer writes directly into `Paneldeck-Backups` for `paneldeck-data` next to the installed `paneldeck.exe`) have their own limit of 5, backups **before a restore** (`-pre-restore`) too. No size limit; the list shows the size. |
+
+### Restore a full backup
+*Settings → Data & backup → Restore* lists the full backups of this data folder (date, kind *Daily* / *Before update to …* / *Before restore*, Paneldeck version, size) above the database backups.
+1. Click **Restore …** next to the backup and then **Restore and restart**.
+2. Paneldeck first backs up the current state (kind *Before restore*) – newer chats and settings are in that backup afterwards.
+3. Paneldeck restarts. At the start, **before anything is loaded**, the content of the data folder is replaced by the backup. `backups/`, `profiles/`, `instance.lock` and `ipc.json` are kept, as are the work folders `clipboard/` and `llamacpp-work/`. The backup is first copied next to the data folder and swapped in afterwards; if anything fails, the data folder stays as it was.
+4. A notice after the start names the restored backup (or the error).
+
+Only “everything” can be restored; for single files use **Open folder** and copy them by hand while Paneldeck is not running. Other running instances (profiles) are never touched. The database-only restore (list below) stays as it is.
+
+### List of data folders (`data-folders.txt`)
+At every start Paneldeck notes its data folder in `data-folders.txt` in the default `Paneldeck-Backups` folder (`%LOCALAPPDATA%\Paneldeck-Backups`, Linux/macOS as above; always there, also when another root folder is chosen or the automatic backup is off). One line per data folder: path, Paneldeck version and time of the last start, separated by tabs – the current one first, at most 20, folders that no longer exist are dropped. Several instances and profiles each add their own line. The file is UTF-16 text with a short comment header; any editor can open it, and deleting it does no harm. The installer and the first start with a new data folder use it to find your data again (see below).
+
+### Take over data from another place
+If Paneldeck starts with a **new, empty data folder** (e.g. after installing into another folder), it looks for Paneldeck data in the folders of `data-folders.txt` and in the standard places (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck\paneldeck-data`; Linux/macOS the user data folder `Paneldeck`) – never on whole drives. If it finds some, it asks **once**: *Paneldeck data found in another place* lists each place with last change, size and version.
+- **Take over (copy) and restart** copies the chosen data folder into the new one and restarts; the original stays untouched. It works like a restore: the copy is prepared first and swapped in at the next start before anything is loaded. If the target already holds data, it is backed up first (kind *Before restore*).
+- **Do not take over** keeps the empty data folder; the question does not come again (the folder has data from now on).
+- Profiles (`profiles\…`) are never offered, and an instance started with `--profile` does not ask.
+
+The installer offers the same on its own page (see [Updates](updates.md#backups-and-the-overview-page)).
 
 ## Clean up
 *Settings → Data & backup → Care & clean-up → **Clean up …*** (also *Clean up …* in the command palette, `Ctrl+Shift+P`) opens a window where you tick what to delete. Each item shows its size or count (calculated in the background; *Refresh* calculates again) and a short explanation; the bottom shows the total (*Will be deleted:*). Only harmless items are preselected: clipboard images, old backup files (`*.bak-*`, `*.defekt-*`), `crash.log` and orphaned scrollback/chat files that no session belongs to. The window opens in the main window only.

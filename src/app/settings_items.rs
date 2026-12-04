@@ -466,14 +466,17 @@ fn build() -> Vec<Item> {
         .risky(),
         // ---- Editor › Smart-Modus
         it(EditorSmart, "smart_auto_complete", ("Vervollständigen von selbst", "Complete automatically"), ("Nach Auslösezeichen und 2 Wortzeichen; Strg+Leertaste geht immer", "After trigger characters and 2 word characters; Ctrl+Space always works"), &["completion", "vervollständigen", "autocomplete", "lsp"], f!(editor.smart.auto_complete)),
-        it(EditorSmart, "smart_hover", ("Hover nach Ruhe der Maus", "Hover after the mouse rests"), ("Diagnose und Dokumentation in einem Popup; das Kürzel geht immer", "Diagnostic and documentation in one popup; the shortcut always works"), &["hover", "tooltip", "dokumentation", "documentation", "maus", "mouse", "ms", "lsp"], Def::S {
-            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.hover != d.editor.smart.hover || s.editor.smart.hover_delay_ms != d.editor.smart.hover_delay_ms),
+        it(EditorSmart, "smart_hover", ("Hover nach Ruhe der Maus", "Hover after the mouse rests"), ("Diagnose und Dokumentation in einem Popup (Größe mit der Maus am Rand ziehen); das Kürzel geht immer", "Diagnostic and documentation in one popup (drag its edge to resize); the shortcut always works"), &["hover", "tooltip", "dokumentation", "documentation", "maus", "mouse", "ms", "lsp"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.hover != d.editor.smart.hover || s.editor.smart.hover_delay_ms != d.editor.smart.hover_delay_ms || s.editor.smart.hover_width != d.editor.smart.hover_width || s.editor.smart.hover_height != d.editor.smart.hover_height),
             reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
                 s.editor.smart.hover = d.editor.smart.hover;
                 s.editor.smart.hover_delay_ms = d.editor.smart.hover_delay_ms;
+                s.editor.smart.hover_width = d.editor.smart.hover_width;
+                s.editor.smart.hover_height = d.editor.smart.hover_height;
             })),
         }),
         it(EditorSmart, "smart_signature", ("Signaturhilfe von selbst", "Signature help automatically"), ("Nach den Auslösezeichen des Servers, z. B. „(“; Strg+Umschalt+Leertaste geht immer", "After the server's trigger characters, e.g. “(”; Ctrl+Shift+Space always works"), &["signature", "signatur", "parameter", "argumente", "arguments", "lsp"], f!(editor.smart.signature_auto)),
+        it(EditorSmart, "smart_go_to_usages", ("Strg+Klick auf Deklaration zeigt Verwendungen", "Ctrl+click on a declaration shows usages"), ("Strg+Klick und F12 auf der Deklaration eines Symbols zeigen dessen Verwendungen (eine: Sprung, mehrere: Liste), auf einer Verwendung geht es zur Deklaration; aus = immer zur Definition", "Ctrl+click and F12 on a symbol's declaration show its usages (one: jump, several: list); on a usage they go to the declaration; off = always to the definition"), &["usages", "verwendungen", "deklaration", "declaration", "strg+klick", "ctrl+click", "gehe zu", "go to", "f12", "lsp"], f!(editor.smart.go_to_usages)),
         it(EditorSmart, "smart_outline_follow", ("Gliederung folgt dem Cursor", "Outline follows the cursor"), ("Der Reiter „Gliederung“ im linken Bereich hebt das Symbol am Cursor hervor und rollt hin; aus = er zeigt nur die Liste", "The “Outline” tab in the left panel highlights the symbol at the cursor and scrolls to it; off = it only shows the list"), &["outline", "gliederung", "symbole", "symbols", "cursor", "folgt", "follow", "lsp"], f!(editor.smart.outline_follow)),
         it(EditorSmart, "smart_quick_fix", ("Glühbirne der Quick-Fixes", "Quick-fix light bulb"), ("Am Rand der Cursorzeile, wenn der Server dort einen Quick-Fix hat; Code-Aktionen nach dieser Ruhe des Cursors. Strg+. geht immer", "In the gutter of the cursor line when the server has a quick fix there; code actions after the cursor rests this long. Ctrl+. always works"), &["quick fix", "quick-fix", "glühbirne", "light bulb", "code action", "code-aktion", "lsp", "ms"], Def::S {
             modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.quick_fix_bulb != d.editor.smart.quick_fix_bulb || s.editor.smart.code_action_delay_ms != d.editor.smart.code_action_delay_ms),
@@ -482,7 +485,12 @@ fn build() -> Vec<Item> {
                 s.editor.smart.code_action_delay_ms = d.editor.smart.code_action_delay_ms;
             })),
         }),
-        it(EditorSmart, "smart_format_wait", ("Beim Speichern auf den Server warten", "Wait for the server on save"), ("Höchstens so lange formatiert der Sprachserver bei der Aktion „Formatieren“; ist er langsamer, wird unformatiert gespeichert", "At most this long the language server formats for the “Format” action; if it is slower, the file is saved unformatted"), &["format on save", "beim speichern formatieren", "formatieren", "format", "timeout", "zeitgrenze", "ms", "lsp"], f!(editor.smart.format_save_wait_ms)),
+        it(EditorSmart, "smart_emmet", ("Emmet mit Tab", "Emmet with Tab"), ("Tab expandiert eine Abkürzung vor dem Cursor (z. B. ul>li*3 oder m10) in HTML, XML, PHP, CSS, SCSS, Less (und Vue, Svelte, Sass); sonst bleibt Tab normal. Braucht den Smart-Modus und das Sprachpaket; Standard aus", "Tab expands an abbreviation before the cursor (e.g. ul>li*3 or m10) in HTML, XML, PHP, CSS, SCSS, Less (and Vue, Svelte, Sass); otherwise Tab stays normal. Needs Smart mode and the language pack; default off"), &["emmet", "tab", "abkürzung", "abbreviation", "expandieren", "expand", "html", "css", "snippet", "lsp"], f!(editor.smart.emmet)),
+        it(EditorSmart, "smart_format_wait",("Beim Speichern auf den Server warten", "Wait for the server on save"), ("Höchstens so lange formatiert der Sprachserver bei der Aktion „Formatieren“; ist er langsamer, wird unformatiert gespeichert", "At most this long the language server formats for the “Format” action; if it is slower, the file is saved unformatted"), &["format on save", "beim speichern formatieren", "formatieren", "format", "timeout", "zeitgrenze", "ms", "lsp"], f!(editor.smart.format_save_wait_ms)),
+        it(EditorSmart, "smart_highlight", ("Vorkommen hervorheben", "Highlight occurrences"), ("Steht der Cursor auf einem Symbol, markiert der Sprachserver alle Vorkommen in der Datei: Lesen, Schreiben und sonstige Treffer in verschiedenen Farben", "With the cursor on a symbol the language server marks all its occurrences in the file: reads, writes and other matches in different colours"), &["highlight", "hervorheben", "vorkommen", "occurrences", "usages", "verwendungen", "symbol", "lsp"], f!(editor.smart.document_highlight)),
+        it(EditorSmart, "smart_linked_editing", ("HTML-Tags gemeinsam umbenennen", "Rename HTML tags together"), ("Wer den Namen des Start-Tags ändert, ändert den des End-Tags mit (HTML, JSX …, wenn der Server es kann)", "Changing the name of a start tag changes the end tag too (HTML, JSX …, if the server supports it)"), &["linked editing", "tags", "html", "jsx", "xml", "umbenennen", "rename", "lsp"], f!(editor.smart.linked_editing)),
+        it(EditorSmart, "smart_on_type_formatting", ("Formatieren beim Tippen", "Format while typing"), ("Der Sprachserver richtet nach bestimmten Zeichen (z. B. }, ; oder Enter) die Zeile bzw. den Block aus – ein Schritt mit dem getippten Zeichen rückgängig; nur bei einem Cursor, standardmäßig aus", "After certain characters (e.g. }, ; or Enter) the language server fixes the line or block – undone in one step with the typed character; with one cursor only, off by default"), &["on type", "format on type", "beim tippen", "formatieren", "format", "typing", "lsp"], f!(editor.smart.on_type_formatting)),
+        it(EditorSmart, "smart_color_preview", ("Farbvorschau", "Colour preview"), ("Kleines Farbkästchen vor Farbwerten wie #ff8800 oder rgb(…) in CSS, SCSS und anderen Sprachen; ein Klick öffnet den Farbwähler", "A small colour swatch before colour values such as #ff8800 or rgb(…) in CSS, SCSS and other languages; a click opens the colour picker"), &["color", "colour", "farbe", "farbwähler", "picker", "vorschau", "preview", "css", "hex", "rgb", "lsp"], f!(editor.smart.color_preview)),
         it(EditorSmart, "smart_trace", ("Nachrichten mitschneiden", "Trace messages"), ("Im Protokoll des Servers (nur im Speicher)", "In the server's log (in memory only)"), &["trace", "log", "protokoll", "lsp"], f!(editor.smart.trace)),
         it(EditorSmart, "smart_max_servers", ("Höchstens Server", "At most servers"), ("Der am längsten unbenutzte endet", "The one unused for the longest ends"), &["server", "limit", "grenze"], f!(editor.smart.max_servers)),
         it(EditorSmart, "smart_completion_timeout", ("Zeitgrenze Vervollständigen", "Completion timeout"), NO, &["timeout", "zeitlimit", "ms"], f!(editor.smart.completion_timeout_ms)),
@@ -756,7 +764,29 @@ fn build() -> Vec<Item> {
         it(DataBackup, "backup_interval", ("Intervall", "Interval"), ("Stunden zwischen automatischen Sicherungen (0 = keine automatische Sicherung)", "Hours between automatic backups (0 = no automatic backup)"), &["sicherung", "backup", "automatisch", "automatic", "stunden", "hours"], f!(backup_interval_hours)),
         it(DataBackup, "backup_keep", ("Behaltene Kopien", "Copies to keep"), ("Zusätzlich zur Datenbank selbst; manuelle Sicherungen zählen nicht mit", "Besides the database itself; manual backups do not count"), &["sicherung", "backup", "kopien", "copies"], f!(backup_keep)),
         it(DataBackup, "backup_dir", ("Ordner", "Folder"), ("Wo die Sicherungen liegen; „Jetzt sichern“", "Where the backups are; “Back up now”"), &["sicherung", "backup", "ordner", "folder", "jetzt sichern", "back up now", "--backup-dir"], f!(backup_dir)),
-        it(DataRestore, "backups_list", ("Vorhandene Sicherungen", "Existing backups"), ("Wiederherstellen beendet Paneldeck und spielt die Sicherung beim nächsten Start ein", "Restoring quits Paneldeck and applies the backup at the next start"), &["wiederherstellen", "restore", "sicherung", "backup"], Def::None),
+        it(DataRestore, "backups_list", ("Datenbank-Sicherungen", "Database backups"), ("Wiederherstellen beendet Paneldeck und spielt die Sicherung beim nächsten Start ein", "Restoring quits Paneldeck and applies the backup at the next start"), &["wiederherstellen", "restore", "sicherung", "backup"], Def::None),
+        it(
+            DataBackup,
+            "full_backup",
+            ("Komplett-Sicherung", "Full backup"),
+            (
+                "Kopie des ganzen Datenordners (Einstellungen, Sitzungen, Chats, Datenbank …) außerhalb des Programmordners, je Datenordner ein Unterordner",
+                "Copy of the whole data folder (settings, sessions, chats, database …) outside the program folder, one subfolder per data folder",
+            ),
+            &["sicherung", "backup", "komplett", "full", "datenordner", "data folder", "paneldeck-backups", "täglich", "daily", "jetzt sichern", "back up now"],
+            f!(data_backup),
+        ),
+        it(
+            DataRestore,
+            "full_backups_list",
+            ("Komplett-Sicherungen", "Full backups"),
+            (
+                "Wiederherstellen sichert zuerst den aktuellen Stand, startet neu und spielt die Sicherung ein, bevor etwas geladen wird",
+                "Restoring backs up the current state first, restarts and applies the backup before anything is loaded",
+            ),
+            &["wiederherstellen", "restore", "komplett", "full", "sicherung", "backup", "datenordner", "data folder", "vor update", "before update"],
+            Def::None,
+        ),
         it(DataMaintenance, "db_care", ("Datenbankpflege", "Database care"), ("Prüfen, verdichten, reparieren, retten – auf der Wartungsseite", "Check, compact, repair, rescue – on the maintenance page"), &["prüfen", "check", "verdichten", "compact", "reparieren", "repair", "retten", "rescue", "wartung", "maintenance", "datenbank", "database"], Def::None),
         it(
             DataMaintenance,
