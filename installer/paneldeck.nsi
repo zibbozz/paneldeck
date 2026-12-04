@@ -221,16 +221,26 @@ LangString STR_TakeFail ${LANG_ENGLISH} "The data could not be copied (disk full
 LangString STR_TakeFail ${LANG_GERMAN} "Die Daten konnten nicht kopiert werden (Datenträger voll oder kein Zugriff?). Der Datenordner bleibt unverändert; die Installation geht weiter."
 LangString STR_TakeBusy ${LANG_ENGLISH} "The data folder is in use (is Paneldeck running?). It was left unchanged; the installation goes on. Quit Paneldeck and run Setup again to take over the data."
 LangString STR_TakeBusy ${LANG_GERMAN} "Der Datenordner wird gerade benutzt (läuft Paneldeck?). Er bleibt unverändert; die Installation geht weiter. Paneldeck beenden und das Setup erneut starten, um die Daten zu übernehmen."
+LangString STR_TakeRestored ${LANG_ENGLISH} "An earlier takeover was interrupted. Its previous data folder (paneldeck-data.replaced) was put back as paneldeck-data, and nothing was taken over this time; the installation goes on. Run Setup again to take over the data."
+LangString STR_TakeRestored ${LANG_GERMAN} "Eine frühere Übernahme wurde unterbrochen. Ihr bisheriger Datenordner (paneldeck-data.replaced) wurde als paneldeck-data zurückgeholt, diesmal wurde nichts übernommen; die Installation geht weiter. Das Setup erneut starten, um die Daten zu übernehmen."
+LangString STR_TakeLeftover ${LANG_ENGLISH} "An earlier takeover left the folder below, which holds older data. Nothing was taken over and nothing was deleted; the installation goes on. Check the folder, move or delete it, then run Setup again to take over the data."
+LangString STR_TakeLeftover ${LANG_GERMAN} "Eine frühere Übernahme hat den Ordner unten mit älteren Daten hinterlassen. Es wurde nichts übernommen und nichts gelöscht; die Installation geht weiter. Den Ordner prüfen, verschieben oder löschen, dann das Setup erneut starten, um die Daten zu übernehmen."
+LangString STR_TakeRollback ${LANG_ENGLISH} "The data could not be taken over, and the previous data folder could not be put back. It is in the folder below – quit Paneldeck and rename it to paneldeck-data. It is also in the backup before the update in %LOCALAPPDATA%\Paneldeck-Backups."
+LangString STR_TakeRollback ${LANG_GERMAN} "Die Daten konnten nicht übernommen werden, und der bisherige Datenordner ließ sich nicht zurückholen. Er liegt im Ordner unten – Paneldeck beenden und ihn in paneldeck-data umbenennen. Er steckt außerdem in der Sicherung vor dem Update in %LOCALAPPDATA%\Paneldeck-Backups."
+LangString STR_TakeKept ${LANG_ENGLISH} "The data was taken over. The profiles or backups of the previous data folder could not be moved into the new one, so the previous data folder was kept in the folder below. Move profiles and backups from there yourself if you need them."
+LangString STR_TakeKept ${LANG_GERMAN} "Die Daten wurden übernommen. Profile oder Sicherungen des bisherigen Datenordners ließen sich nicht in den neuen verschieben, darum bleibt der bisherige Datenordner im Ordner unten liegen. Bei Bedarf profiles und backups von dort selbst verschieben."
 LangString NAME_UnMain ${LANG_ENGLISH} "Paneldeck (program files, shortcuts, registry entries)"
 LangString NAME_UnMain ${LANG_GERMAN} "Paneldeck (Programmdateien, Verknüpfungen, Registry-Einträge)"
 LangString NAME_UnData ${LANG_ENGLISH} "Delete data (paneldeck-data, backed up first)"
 LangString NAME_UnData ${LANG_GERMAN} "Daten löschen (paneldeck-data, wird vorher gesichert)"
 LangString DESC_UnMain ${LANG_ENGLISH} "Removes Paneldeck. Your data (settings, sessions, history) is kept."
 LangString DESC_UnMain ${LANG_GERMAN} "Entfernt Paneldeck. Deine Daten (Einstellungen, Sitzungen, Verläufe) bleiben."
-LangString DESC_UnData ${LANG_ENGLISH} "Also deletes the data folder paneldeck-data. It is copied to %LOCALAPPDATA%\Paneldeck-Backups first; if that fails, the data is kept."
-LangString DESC_UnData ${LANG_GERMAN} "Löscht auch den Datenordner paneldeck-data. Er wird vorher nach %LOCALAPPDATA%\Paneldeck-Backups kopiert; scheitert das, bleiben die Daten."
+LangString DESC_UnData ${LANG_ENGLISH} "Also deletes the data folder paneldeck-data. It is copied to %LOCALAPPDATA%\Paneldeck-Backups first; if that fails, or while Paneldeck is running, the data is kept."
+LangString DESC_UnData ${LANG_GERMAN} "Löscht auch den Datenordner paneldeck-data. Er wird vorher nach %LOCALAPPDATA%\Paneldeck-Backups kopiert; scheitert das oder läuft Paneldeck noch, bleiben die Daten."
 LangString STR_UnBackupFail ${LANG_ENGLISH} "Your data (paneldeck-data) could not be backed up (disk full or no access?), so it was NOT deleted."
 LangString STR_UnBackupFail ${LANG_GERMAN} "Deine Daten (paneldeck-data) konnten nicht gesichert werden (Datenträger voll oder kein Zugriff?) und wurden deshalb NICHT gelöscht."
+LangString STR_UnDataBusy ${LANG_ENGLISH} "Paneldeck is still running on this data folder (or one of its profiles), so your data (paneldeck-data) was neither backed up nor deleted. Quit Paneldeck and delete the folder yourself if you no longer need it."
+LangString STR_UnDataBusy ${LANG_GERMAN} "Paneldeck läuft noch mit diesem Datenordner (oder einem Profil darin), darum wurden deine Daten (paneldeck-data) weder gesichert noch gelöscht. Paneldeck beenden und den Ordner selbst löschen, wenn du ihn nicht mehr brauchst."
 
 ; Sicherung des Datenordners vor dem Überinstallieren (3.5.1) bzw. vor „Daten löschen“ (#472)
 !include "backup-data.nsh"
@@ -659,16 +669,23 @@ SectionEnd
 
 ; Daten (Einstellungen, Verläufe) nur auf Wunsch löschen (#472: Komponente, nicht angehakt; im stillen Modus nie) – und
 ; nur nach einer Sicherung nach Paneldeck-Backups (<zeit>-pre-uninstall; Paneldeck räumt sie nicht auf). Scheitert die
-; Sicherung, bleiben die Daten.
+; Sicherung, bleiben die Daten. Läuft Paneldeck noch auf dem Datenordner (oder einem Profil darin: instance.lock
+; gesperrt), wird weder gesichert noch gelöscht – sonst wäre die Kopie der offenen Datenbank unsicher und der Ordner
+; danach nur halb gelöscht.
 Section /o "un.$(NAME_UnData)" SecUnData
   ${If} ${FileExists} "$INSTDIR\paneldeck-data\*.*"
-    StrCpy $PdBkSuffix "-pre-uninstall"
-    Call un.PdCopyData
-    ${If} $PdBkFail != ""
-      MessageBox MB_OK|MB_ICONSTOP "$(STR_UnBackupFail)$\n$\n$PdBkFail$\n$\n-> $PdBkDest" /SD IDOK
+    Call un.PdDataBusy
+    ${If} $PdBusy != ""
+      MessageBox MB_OK|MB_ICONSTOP "$(STR_UnDataBusy)$\n$\n$PdBusy" /SD IDOK
     ${Else}
-      DetailPrint "paneldeck-data -> $PdBkDest"
-      RMDir /r "$INSTDIR\paneldeck-data"
+      StrCpy $PdBkSuffix "-pre-uninstall"
+      Call un.PdCopyData
+      ${If} $PdBkFail != ""
+        MessageBox MB_OK|MB_ICONSTOP "$(STR_UnBackupFail)$\n$\n$PdBkFail$\n$\n-> $PdBkDest" /SD IDOK
+      ${Else}
+        DetailPrint "paneldeck-data -> $PdBkDest"
+        RMDir /r "$INSTDIR\paneldeck-data"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 SectionEnd

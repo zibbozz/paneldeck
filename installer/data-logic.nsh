@@ -1,7 +1,8 @@
 ﻿; Logik der Datensuche und Übernahme (#472): Suche, Übernahme (kopieren). Ohne Seiten, ohne Sections – darum auch im
 ; Mini-Installer von tools/installer-logic-test.ps1 nutzbar. Eingebunden von data-finder.nsh; braucht LogicLib.nsh,
-; FileFunc.nsh, TextFunc.nsh, ${StrStr} (StrFunc), BACKUP_ROOT (backup-data.nsh) und die LangStrings STR_TakeFail,
-; STR_TakeBusy. Beschreibung der Suche und Übernahme: siehe data-finder.nsh.
+; FileFunc.nsh, TextFunc.nsh, ${StrStr} (StrFunc), aus backup-data.nsh BACKUP_ROOT, $PdTakeSrc, PD_HAS_DATA und
+; PdDataBusy, und die LangStrings STR_TakeFail, STR_TakeBusy, STR_TakeRestored, STR_TakeLeftover, STR_TakeRollback,
+; STR_TakeKept. Beschreibung der Suche und Übernahme: siehe data-finder.nsh.
 
 !define PD_MAX_FINDS 4
 
@@ -9,16 +10,10 @@ Var PdFindIni
 Var PdFindCount
 Var PdTarget
 Var PdTargetData
-Var PdTakeSrc
 
 ; Ordner $R0 mit Paneldeck-Daten? → $R1 = "1" oder "".
 Function PdHasData
-  StrCpy $R1 ""
-  ${If} ${FileExists} "$R0\settings.json"
-  ${OrIf} ${FileExists} "$R0\state.json"
-  ${OrIf} ${FileExists} "$R0\paneldeck.db"
-    StrCpy $R1 "1"
-  ${EndIf}
+  !insertmacro PD_HAS_DATA "$R0" $R1
 FunctionEnd
 
 ; $R0 bis zum ersten Zeichen $R1 teilen: $R2 = Teil davor (ganz, wenn es fehlt), $R3 = Rest danach. Benutzt $8, $9.
@@ -69,7 +64,7 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-; Fund $5 (Pfad) mit Versionshinweis $6 aufnehmen, wenn er zählt (siehe oben). Benutzt $0-$4, $7-$9, $R0, $R1.
+; Fund $5 (Pfad) mit Versionshinweis $6 aufnehmen, wenn er zählt (siehe oben). Benutzt $0-$4, $7-$9, $R0-$R3.
 Function PdAddFind
   ${DoWhile} $5 != ""
     StrCpy $0 $5 1 -1
@@ -82,13 +77,55 @@ Function PdAddFind
   ${OrIf} $PdFindCount >= ${PD_MAX_FINDS}
     Return
   ${EndIf}
-  ; nie das Ziel, nichts darin, nichts darüber
+  ; Nur volle Pfade (X:\… oder \\server\freigabe\…), keine Laufwerks- oder Freigabe-Wurzel, kein „/“, „..“ oder „?“
+  ; (\\?\…): sonst wären Vergleiche unten unsicher, und die Größe würde über ein ganzes Laufwerk gezählt.
+  ${StrStr} $0 $5 "/"
+  ${If} $0 != ""
+    Return
+  ${EndIf}
+  ${StrStr} $0 $5 "?"
+  ${If} $0 != ""
+    Return
+  ${EndIf}
+  ${StrStr} $0 "$5\" "\..\"
+  ${If} $0 != ""
+    Return
+  ${EndIf}
+  ${StrStr} $0 "$5\" "\.\"
+  ${If} $0 != ""
+    Return
+  ${EndIf}
+  StrCpy $0 $5 2
+  ${If} $0 == "\\"
+    ; \\server\freigabe\ordner: nach „\\“ mindestens drei Teile
+    StrCpy $R0 $5 "" 2
+    StrCpy $R1 "\"
+    Call PdUpTo
+    StrCpy $R0 $R3
+    Call PdUpTo
+    ${If} $R3 == ""
+      Return
+    ${EndIf}
+  ${Else}
+    StrCpy $0 $5 2 1
+    StrLen $1 $5
+    ${If} $0 != ":\"
+    ${OrIf} $1 < 4
+      Return
+    ${EndIf}
+  ${EndIf}
+  ; nie das Ziel, nichts darin, nichts darüber, keine Geschwister wie paneldeck-data.takeover/.replaced
   ${If} $5 == $PdTarget
     Return
   ${EndIf}
   StrLen $1 "$PdTarget\"
   StrCpy $0 "$5" $1
   ${If} $0 == "$PdTarget\"
+    Return
+  ${EndIf}
+  StrLen $1 "$PdTarget."
+  StrCpy $0 "$5" $1
+  ${If} $0 == "$PdTarget."
     Return
   ${EndIf}
   StrLen $1 "$5\"
@@ -395,8 +432,50 @@ Function PdSkipName
   ${EndIf}
 FunctionEnd
 
-; Gewählten Fund in den Ziel-Datenordner KOPIEREN (nach BackupDataDir). Scheitert etwas, bleibt der bisherige Datenordner
-; und eine Meldung sagt es; das Setup läuft weiter.
+; Testhaken (nur tools/installer-logic-test.ps1, -DPD_TEST_HOOKS): Umgebungsvariable PD_TEST_FAIL = Liste wie
+; ",swap,rollback," lässt die genannten Umbenennungen scheitern.
+!ifdef PD_TEST_HOOKS
+Var PdTestFail
+!endif
+; FROM → TO umbenennen; danach Fehlerflag wie bei Rename. Benutzt $R1 (nur mit Testhaken).
+!macro PD_TAKE_RENAME FROM TO POINT
+!ifdef PD_TEST_HOOKS
+  ${StrStr} $R1 "$PdTestFail" ",${POINT},"
+  ClearErrors
+  ${If} $R1 != ""
+    SetErrors
+  ${Else}
+    Rename "${FROM}" "${TO}"
+  ${EndIf}
+!else
+  ClearErrors
+  Rename "${FROM}" "${TO}"
+!endif
+!macroend
+
+; Ordner NAME (profiles, backups) des bisherigen Datenordners in den neuen übernehmen (die Übernahme bringt ihn nie mit,
+; PdSkipName). Hat der neue ihn schon oder scheitert das Verschieben: $3 = Pfad von .replaced (bleibt dann liegen).
+!macro PD_TAKE_CARRY NAME
+  ${If} $3 == ""
+  ${AndIf} ${FileExists} "$INSTDIR\paneldeck-data.replaced\${NAME}"
+    ${If} ${FileExists} "$INSTDIR\paneldeck-data\${NAME}"
+      StrCpy $3 "$INSTDIR\paneldeck-data.replaced"
+    ${Else}
+      !insertmacro PD_TAKE_RENAME "$INSTDIR\paneldeck-data.replaced\${NAME}" "$INSTDIR\paneldeck-data\${NAME}" "carry"
+      ${If} ${Errors}
+        StrCpy $3 "$INSTDIR\paneldeck-data.replaced"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Gewählten Fund in den Ziel-Datenordner KOPIEREN (nach BackupDataDir). Ablauf: Kopie nach paneldeck-data.takeover (muss
+; settings.json, state.json oder paneldeck.db enthalten), bisherigen Datenordner nach paneldeck-data.replaced, Kopie an
+; seinen Platz, profiles\ und backups\ aus .replaced in den neuen Ordner verschieben, erst dann .replaced löschen.
+; Scheitert etwas vor dem Tausch, bleibt der bisherige Datenordner unverändert; scheitert das Zurückholen oder das
+; Verschieben, bleibt .replaced liegen und die Meldung nennt den Pfad. Nie wird ein vorhandenes .replaced gelöscht: fehlt
+; paneldeck-data, kommt es zurück (Rest eines abgebrochenen Tauschs), sonst wird nichts übernommen. Läuft Paneldeck auf dem
+; Ziel (instance.lock gesperrt, auch in profiles\…), wird nichts übernommen. Das Setup läuft in jedem Fall weiter.
 Function PdApplyTakeover
   ${If} $PdTakeSrc == ""
     Return
@@ -413,8 +492,33 @@ Function PdApplyTakeover
   Push $3
   Push $4
   Push $R0
+  Push $R1
+!ifdef PD_TEST_HOOKS
+  ReadEnvStr $PdTestFail PD_TEST_FAIL
+!endif
+  ; paneldeck-data.takeover ist nur ein Arbeitsordner des Setups (Kopie der Quelle, die bleibt)
   StrCpy $4 "$INSTDIR\paneldeck-data.takeover"
   RMDir /r "$4"
+  ; Rest eines abgebrochenen Tauschs: paneldeck-data fehlt, .replaced ist da → zurückholen, nichts übernehmen (dieser
+  ; Stand ist in diesem Lauf nicht gesichert worden). Ist .replaced neben paneldeck-data da → nichts anfassen.
+  ${If} ${FileExists} "$INSTDIR\paneldeck-data.replaced"
+    ${IfNot} ${FileExists} "$INSTDIR\paneldeck-data"
+      !insertmacro PD_TAKE_RENAME "$INSTDIR\paneldeck-data.replaced" "$INSTDIR\paneldeck-data" "recover"
+      ${IfNot} ${Errors}
+        DetailPrint "paneldeck-data: restored from paneldeck-data.replaced"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeRestored)" /SD IDOK
+        Goto pd_take_done
+      ${EndIf}
+    ${EndIf}
+    DetailPrint "paneldeck-data: leftover $INSTDIR\paneldeck-data.replaced"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeLeftover)$\n$\n$INSTDIR\paneldeck-data.replaced" /SD IDOK
+    Goto pd_take_done
+  ${EndIf}
+  Call PdDataBusy
+  ${If} $PdBusy != ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeBusy)" /SD IDOK
+    Goto pd_take_done
+  ${EndIf}
   StrCpy $3 ""
   ClearErrors
   CreateDirectory "$4"
@@ -424,21 +528,33 @@ Function PdApplyTakeover
     DetailPrint "paneldeck-data <- $PdTakeSrc"
     ClearErrors
     FindFirst $R0 $1 "$PdTakeSrc\*.*"
-    ${DoWhile} $1 != ""
-      Call PdSkipName
-      ${If} $0 != "1"
-        ClearErrors
-        CopyFiles /SILENT "$PdTakeSrc\$1" "$4"
-        ${If} ${Errors}
-        ${OrIfNot} ${FileExists} "$4\$1"
-          StrCpy $3 "$PdTakeSrc\$1"
-          ${Break}
+    ${If} ${Errors}
+      ; Quelle weg oder nicht lesbar: nie eine leere Kopie einsetzen
+      StrCpy $3 "$PdTakeSrc"
+    ${Else}
+      ${DoWhile} $1 != ""
+        Call PdSkipName
+        ${If} $0 != "1"
+          ClearErrors
+          CopyFiles /SILENT "$PdTakeSrc\$1" "$4"
+          ${If} ${Errors}
+          ${OrIfNot} ${FileExists} "$4\$1"
+            StrCpy $3 "$PdTakeSrc\$1"
+            ${Break}
+          ${EndIf}
         ${EndIf}
-      ${EndIf}
-      ClearErrors
-      FindNext $R0 $1
-    ${Loop}
-    FindClose $R0
+        ClearErrors
+        FindNext $R0 $1
+      ${Loop}
+      FindClose $R0
+    ${EndIf}
+  ${EndIf}
+  ; Die Kopie muss Paneldeck-Daten enthalten
+  ${If} $3 == ""
+    !insertmacro PD_HAS_DATA "$4" $0
+    ${If} $0 != "1"
+      StrCpy $3 "$PdTakeSrc"
+    ${EndIf}
   ${EndIf}
   ${If} $3 != ""
     RMDir /r "$4"
@@ -446,28 +562,48 @@ Function PdApplyTakeover
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeFail)$\n$\n$3" /SD IDOK
     Goto pd_take_done
   ${EndIf}
-  RMDir /r "$INSTDIR\paneldeck-data.replaced"
-  ${If} ${FileExists} "$INSTDIR\paneldeck-data\*.*"
-    ClearErrors
-    Rename "$INSTDIR\paneldeck-data" "$INSTDIR\paneldeck-data.replaced"
+  ; Tauschen; $2 = "1", wenn der bisherige Datenordner nach .replaced ging
+  StrCpy $2 ""
+  ${If} ${FileExists} "$INSTDIR\paneldeck-data"
+    !insertmacro PD_TAKE_RENAME "$INSTDIR\paneldeck-data" "$INSTDIR\paneldeck-data.replaced" "replace"
     ${If} ${Errors}
       RMDir /r "$4"
       MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeBusy)" /SD IDOK
       Goto pd_take_done
     ${EndIf}
+    StrCpy $2 "1"
   ${EndIf}
-  ClearErrors
-  Rename "$4" "$INSTDIR\paneldeck-data"
+  !insertmacro PD_TAKE_RENAME "$4" "$INSTDIR\paneldeck-data" "swap"
   ${If} ${Errors}
-    Rename "$INSTDIR\paneldeck-data.replaced" "$INSTDIR\paneldeck-data"
+    ${If} $2 == "1"
+      !insertmacro PD_TAKE_RENAME "$INSTDIR\paneldeck-data.replaced" "$INSTDIR\paneldeck-data" "rollback"
+      ${If} ${Errors}
+        ; Kopie bleibt in .takeover, der bisherige Stand in .replaced – beide nennen, nichts löschen
+        DetailPrint "paneldeck-data: rollback failed ($INSTDIR\paneldeck-data.replaced)"
+        MessageBox MB_OK|MB_ICONSTOP "$(STR_TakeRollback)$\n$\n$INSTDIR\paneldeck-data.replaced" /SD IDOK
+        Goto pd_take_done
+      ${EndIf}
+    ${EndIf}
     RMDir /r "$4"
+    DetailPrint "paneldeck-data: takeover failed (rename)"
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeFail)" /SD IDOK
     Goto pd_take_done
   ${EndIf}
-  ; Der bisherige Inhalt liegt in der Sicherung vor dem Update (BackupDataDir).
-  RMDir /r "$INSTDIR\paneldeck-data.replaced"
+  ${If} $2 == "1"
+    ; profiles\ und backups\ des bisherigen Datenordners mitnehmen; erst dann .replaced löschen (sein Inhalt liegt
+    ; zusätzlich in der Sicherung vor dem Update, BackupDataDir)
+    !insertmacro PD_TAKE_CARRY "profiles"
+    !insertmacro PD_TAKE_CARRY "backups"
+    ${If} $3 == ""
+      RMDir /r "$INSTDIR\paneldeck-data.replaced"
+    ${Else}
+      DetailPrint "paneldeck-data: kept $3"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_TakeKept)$\n$\n$3" /SD IDOK
+    ${EndIf}
+  ${EndIf}
   pd_take_done:
   ClearErrors
+  Pop $R1
   Pop $R0
   Pop $4
   Pop $3
