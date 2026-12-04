@@ -36,6 +36,9 @@ pub enum TurnEvent {
     Context(super::context::ContextParts),
     /// Verbrauch der Anfrage laut Server (Tokens der Eingabe und der Antwort), kurz vor `Done`.
     Usage { prompt_tokens: Option<u32>, completion_tokens: Option<u32> },
+    /// Statistik der Antwort (#328): Tokens, Geschwindigkeit, Zeiten (genau vom Server oder gemessen), kurz vor `Done`.
+    Stats(super::agent_mode::MsgStats),
+
     /// Hinweis zur Antwort (z. B. „an der Token-Grenze abgeschnitten“), landet in [`ChatMsg::note`].
     Note(String),
     /// Hinweis „Kontext zu klein für die Werkzeug-Stufe“ (eigene Kontextlänge des Nutzers): landet wie `Note` an der
@@ -109,6 +112,33 @@ pub struct TurnContext {
     /// Stufe des Projekts des Chats für die Paneldeck-Werkzeuge (#386; `ToolPolicy::with_project_cap`): die Anfrage bietet
     /// nur, was sie erlaubt, und der Prompt nennt die wirksame Stufe (Review 3.2.0). Ohne Projekt-Grenze „Steuern“.
     pub project_cap: crate::mcp::McpLevel,
+    /// Agentenmodus (#328): Rolle, Vorlage des Agenten-Prompts, Höchstzahl, `AGENTS.md`, Sperre, llama.cpp-Platz.
+    /// `None` = Chat-Modus.
+    pub agent_mode: Option<AgentTurn>,
+}
+
+/// Was eine Anfrage im Agentenmodus (#328) zusätzlich braucht.
+#[derive(Clone, Debug)]
+pub struct AgentTurn {
+    pub role: super::agent_mode::AgentRole,
+    /// Vorlage des Agenten-Teils im Systemprompt (`agent-prompt.md` bzw. Standard; nur der Hauptagent).
+    pub template: String,
+    /// Höchstzahl der Werkzeugaufrufe der Aufgabe (für die Vorlage).
+    pub max_steps: u32,
+    /// `CLAUDE.md` zusätzlich zu `AGENTS.md` lesen (Schalter, Standard aus).
+    pub claude_md: bool,
+    /// Warum keine Anfrage starten darf (unter 64K, keine Werkzeuge); dann hält der Lauf mit diesem Grund an.
+    pub block: Option<String>,
+    /// llama.cpp: Anfrage an diesen Platz binden (`id_slot`).
+    pub slot: Option<i32>,
+    /// „Im Projektordner ohne Nachfrage“ wirkt (Schalter an, Lauf nicht über MCP).
+    pub auto_edit: bool,
+}
+
+impl Default for AgentTurn {
+    fn default() -> Self {
+        AgentTurn { role: super::agent_mode::AgentRole::Main, template: super::agent_mode::DEFAULT_PROMPT.to_string(), max_steps: super::agent_mode::DEFAULT_MAX_STEPS, claude_md: false, block: None, slot: None, auto_edit: false }
+    }
 }
 
 impl Default for TurnContext {
@@ -126,6 +156,7 @@ impl Default for TurnContext {
             images: Default::default(),
             plan: None,
             project_cap: crate::mcp::McpLevel::Control,
+            agent_mode: None,
         }
     }
 }
@@ -229,7 +260,7 @@ impl ChatBackend for EchoBackend {
     /// Für Tests: 8192 Tokens Kontext, Verlauf = Summe der gesendeten Nachrichten.
     fn estimate(&self, _meta: &ChatMeta, history: &[ChatMsg], _cx: &TurnContext) -> Option<super::context::ContextParts> {
         let history = history.iter().filter(|m| super::logic::sendable(m) && !m.compacted).map(super::logic::msg_tokens).sum();
-        Some(super::context::ContextParts { system: 100, tools: 0, history, max: 8192, reserve: 2048, dropped: false, scale: 1.0 })
+        Some(super::context::ContextParts { system: 100, tools: 0, history, max: 8192, reserve: 2048, dropped: false, scale: 1.0, notes: 0 })
     }
 
     /// „Summary of N messages.“ (N = Nachrichten im Stoff); `/error` im Stoff → Fehler.

@@ -3,10 +3,13 @@
 //! als Aufrufer, nächste Anfrage über das Backend des Hubs).
 
 use super::agent;
+use super::agent_mode::{AgentRole, SubType, RUN_SUBAGENT};
+use super::agent_run::SubPhase;
 use super::session::{ChatState, ToolStep};
-use super::store::ToolCall;
+use super::store::{ChatFile, ToolCall};
 use super::tools::{ToolPolicy, ToolResult};
-use std::sync::mpsc::Receiver;
+use crate::state::ChatMeta;
+use std::sync::mpsc::{Receiver, sync_channel};
 
 /// Was die Werkzeug-Schleife vom Hub braucht.
 pub trait ChatToolHost {
@@ -24,6 +27,173 @@ pub trait ChatToolHost {
     fn lang(&self) -> crate::state::Lang {
         crate::state::Lang::En
     }
+    /// Agentenmodus (#328): Anfrage von Subagent `n` des Chats `id` starten (erste Nachricht bzw. nächste Anfrage).
+    fn request_sub(&mut self, _id: u64, _n: u32) {}
+    /// Modell für einen neuen Subagenten dieser Art (und ein Hinweis, wenn das gewünschte nicht geht).
+    fn sub_meta(&self, _id: u64, _kind: SubType) -> (ChatMeta, Option<String>) {
+        (ChatMeta::default(), None)
+    }
+    /// Wie viele Subagenten gleichzeitig laufen (1 = nacheinander) und ob sie an llama.cpp-Plätze gebunden werden.
+    fn sub_parallel(&self, _id: u64) -> (usize, bool) {
+        (1, false)
+    }
+    /// Verlauf von Subagent `n` speichern (`chats/<id>.sub-<n>.json`).
+    fn save_sub(&mut self, _id: u64, _n: u32, _file: &ChatFile) {}
+}
+
+/// Aufruf ausführen: die Wissensdatenbank (#458) im Hintergrund, alles andere über den Hub (Aufrufer: der Chat).
+fn execute(host: &mut dyn ChatToolHost, id: u64, role: Option<AgentRole>, call: &ToolCall) -> Receiver<ToolResult> {
+    if call.name == super::knowledge::TOOL {
+        let (tx, rx) = sync_channel(1);
+        let (args, role) = (call.arguments.clone(), role.unwrap_or(AgentRole::Main));
+        std::thread::spawn(move || {
+            let _ = tx.send(super::knowledge::search(role, &args));
+        });
+        return rx;
+    }
+    host.execute(id, call)
+}
+
+/// `run_subagent` (#328): Subagent(en) anlegen. Direkt folgende `run_subagent`-Aufrufe derselben Antwort starten mit,
+/// damit sie zusammen laufen; jeder wartende Aufruf bekommt den Bericht seines Subagenten.
+fn start_subagents(host: &mut dyn ChatToolHost, id: u64, call: &ToolCall, policy: &ToolPolicy) {
+    let mut calls = vec![call.clone()];
+    if let Some(c) = host.chat(id) {
+        calls.extend(c.take_following_subagent_calls(policy));
+    }
+    for (k, call) in calls.iter().enumerate() {
+        let (tx, rx) = sync_channel(1);
+        let kind = super::agent_mode::parse_args(&call.arguments).map(|a| a.0).unwrap_or_default();
+        let (meta, note) = host.sub_meta(id, kind);
+        let Some(c) = host.chat(id) else { return };
+        if k == 0 {
+            c.tool_started(rx);
+        } else {
+            c.attach_call(&call.id, rx);
+        }
+        if let Err(e) = c.spawn_sub(call, tx.clone(), meta, note, id) {
+            let _ = tx.try_send(Err(("bad_args".into(), e)));
+        }
+    }
+}
+
+/// Was die Freigabe-Zeile des wartenden Aufrufs noch braucht: (Aufruf, Ziel fehlt, Vorschau aus der Prüfung).
+type PendingLabel = (ToolCall, bool, Option<(String, super::agent::files::Preview)>);
+
+fn pending_label(c: &ChatState) -> Option<PendingLabel> {
+    let call = c.pending_approval()?.clone();
+    let need_label = c.approval_target.is_none();
+    let need_preview = c.approval_preview.as_ref().is_none_or(|(cid, _)| *cid != call.id);
+    let stored = if need_preview { c.pending_file_preview() } else { None };
+    (need_label || need_preview).then_some((call, need_label, stored))
+}
+
+/// Subagenten des Chats `id` ein Stück weiterführen (#328): wartende starten, soweit Plätze frei sind; laufende wie
+/// einen Chat führen (mit den Werkzeugen ihrer Art, Aufrufer = der Chat des Hauptagenten); fertige berichten.
+pub fn drive_subs(host: &mut dyn ChatToolHost, id: u64) -> Driven {
+    let mut out = Driven::default();
+    if host.chat(id).is_none_or(|c| c.agent.subs.iter().all(|s| s.phase == SubPhase::Finished)) {
+        return out;
+    }
+    // Grenze der Aufgabe erreicht (Subagenten zählen mit): laufende und wartende Subagenten enden mit `limit`.
+    if let Some(c) = host.chat(id) {
+        if c.file.agent_run.as_ref().is_some_and(|r| r.limit_reached().is_some()) {
+            for i in 0..c.agent.subs.len() {
+                if c.agent.subs[i].phase != SubPhase::Finished {
+                    c.finish_sub(i, Some(super::agent_mode::SubStatus::Limit));
+                }
+            }
+            out.changed = true;
+            return out;
+        }
+    }
+    let (limit, bind) = host.sub_parallel(id);
+    loop {
+        let Some(c) = host.chat(id) else { return out };
+        let running: Vec<Option<i32>> = c.agent.subs.iter().filter(|s| s.phase == SubPhase::Running).map(|s| s.slot).collect();
+        if running.len() >= limit.max(1) {
+            break;
+        }
+        let Some(i) = c.agent.subs.iter().position(|s| s.phase == SubPhase::Queued) else { break };
+        // Platz 0 bleibt beim Hauptagenten.
+        let slot = bind.then(|| (1..=limit as i32).find(|s| !running.contains(&Some(*s)))).flatten();
+        let s = &mut c.agent.subs[i];
+        s.phase = SubPhase::Running;
+        s.slot = slot;
+        let n = s.n;
+        host.request_sub(id, n);
+        out.changed = true;
+    }
+    let base = host.policy(id);
+    let count = host.chat(id).map_or(0, |c| c.agent.subs.len());
+    for i in 0..count {
+        let Some(c) = host.chat(id) else { return out };
+        if c.agent.subs[i].phase != SubPhase::Running {
+            continue;
+        }
+        let (n, kind) = (c.agent.subs[i].n, c.agent.subs[i].kind);
+        // Die dauerhaften Freigaben des Hauptagenten gelten auch für seine Subagenten.
+        let rules = c.file.always_allow.clone();
+        let sc = &mut c.agent.subs[i].chat;
+        sc.file.always_allow = rules;
+        out.changed |= sc.poll().changed;
+        sc.agent_tick();
+        let role = AgentRole::Sub(kind);
+        let policy = base.clone().with_agent_role(Some(role), base.auto_edit);
+        for _ in 0..STEPS_PER_FRAME {
+            let Some(c) = host.chat(id) else { return out };
+            let sc = &mut c.agent.subs[i].chat;
+            out.changed |= sc.poll_tools();
+            let before = sc.rev();
+            let step = sc.tool_step(&policy);
+            out.changed |= sc.rev() != before;
+            match step {
+                ToolStep::Idle => {
+                    // Freigabe-Zeile im Chat des Hauptagenten: Ziel und Vorschau wie bei ihm.
+                    if let Some((call, need_label, stored)) = host.chat(id).and_then(|c| pending_label(&c.agent.subs[i].chat)) {
+                        let lang = host.lang();
+                        let label = need_label.then(|| if agent::is_local(&call) { agent::target(&call, lang) } else { target_label(&call, |s| host.session_name(s), lang) }).flatten();
+                        if let Some(c) = host.chat(id) {
+                            let sc = &mut c.agent.subs[i].chat;
+                            if need_label {
+                                sc.approval_target = label;
+                            }
+                            if let Some(p) = stored.filter(|(cid, _)| *cid == call.id) {
+                                sc.approval_preview = Some(p);
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                ToolStep::Execute(call) => {
+                    let rx = execute(host, id, Some(role), &call);
+                    if let Some(c) = host.chat(id) {
+                        c.agent.subs[i].chat.tool_started(rx);
+                    }
+                    out.changed = true;
+                }
+                ToolStep::Request => {
+                    host.request_sub(id, n);
+                    out.changed = true;
+                    break;
+                }
+            }
+        }
+        let Some(c) = host.chat(id) else { return out };
+        c.count_sub_tokens();
+        if c.sub_done(i) {
+            c.finish_sub(i, None);
+            out.changed = true;
+        }
+        let s = &c.agent.subs[i];
+        if s.chat.dirty() {
+            let f = s.chat.file_for_save().into_owned();
+            s.chat.mark_saved();
+            host.save_sub(id, n, &f);
+        }
+    }
+    out
 }
 
 /// Höchstens so viele Schritte je Bild (sofort fertige Werkzeuge laufen nacheinander, ohne das Bild lange aufzuhalten).
@@ -53,6 +223,14 @@ pub fn target_label(call: &ToolCall, name: impl Fn(u64) -> Option<String>, lang:
 /// nächsten Aufruf prüfen und ausführen, nach dem letzten Ergebnis die nächste Anfrage starten.
 pub fn drive(host: &mut dyn ChatToolHost, id: u64) -> Driven {
     let mut out = Driven::default();
+    // Agentenmodus (#328): Zeit des Laufs, dann die Subagenten (der Hauptagent wartet auf ihre Berichte).
+    if let Some(c) = host.chat(id) {
+        if c.agent_on() {
+            c.agent_tick();
+        }
+    }
+    let subs = drive_subs(host, id);
+    out.changed |= subs.changed;
     // Wartende Nachrichten von Paneldeck (#355) brauchen den nächsten Schritt, auch wenn die Antwort schon fertig ist.
     if host.chat(id).is_none_or(|c| c.calls.is_empty() && !c.busy() && !c.events_pending()) {
         return out;
@@ -90,13 +268,22 @@ pub fn drive(host: &mut dyn ChatToolHost, id: u64) -> Driven {
                 }
                 return out;
             }
+            // Subagenten (#328): der Aufruf wartet, bis der Bericht kommt.
+            ToolStep::Execute(call) if call.name == RUN_SUBAGENT => {
+                start_subagents(host, id, &call, &policy);
+                out.changed = true;
+                out.more = true;
+                return out;
+            }
             ToolStep::Execute(call) => {
-                let rx = host.execute(id, &call);
+                let role = policy.agent_role;
+                let rx = execute(host, id, role, &call);
                 if let Some(c) = host.chat(id) {
                     c.tool_started(rx);
                 }
                 out.changed = true;
             }
+
             ToolStep::Request => {
                 host.request(id);
                 out.changed = true;

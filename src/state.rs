@@ -330,6 +330,11 @@ pub struct Settings {
     /// je Wert den Standard, Zahlen werden auf ihre Grenzen gesetzt.
     #[serde(skip_serializing_if = "crate::chat::compact::CompactSettings::is_default")]
     pub chat_compact: crate::chat::compact::CompactSettings,
+    /// Agentenmodus der Chats (seit 3.8.0, #328): `claude_md` (CLAUDE.md zusätzlich lesen, Standard aus), `parallel`
+    /// (Subagenten gleichzeitig, 1–4, Standard 2) und `models` (anderes Modell je Art `explore`/`plan`/`general`). Fehlt
+    /// das Feld, gelten die Standards; Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::agent_mode::AgentSettings::is_default")]
+    pub chat_agent: crate::chat::agent_mode::AgentSettings,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -502,7 +507,9 @@ impl Default for Settings {
             theme_checks_off: Vec::new(),
             chat_prompt_parts: Default::default(),
             chat_compact: Default::default(),
+            chat_agent: Default::default(),
             editor: Default::default(),
+
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,
             time: Default::default(),

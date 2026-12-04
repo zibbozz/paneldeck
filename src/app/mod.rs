@@ -38,6 +38,8 @@ mod chat_plan_ui;
 mod chat_images;
 mod chat_images_ui;
 mod chat_ask_ui;
+mod chat_agent_mode;
+mod chat_agent_ui;
 mod chat_ui;
 mod cleanup_ui;
 mod claude_status;
@@ -613,6 +615,8 @@ enum Action {
     ChatImage(u64, chat_images_ui::ImageReq),
     /// Knopf im Hinweis zu llama.cpp (#404).
     ChatLlama(u64, chat_ui::LlamaAct),
+    /// Agentenmodus (#328): „Kontext auf 64K“ (llama.cpp, `-c` dauerhaft, Neustart sobald nichts mehr antwortet).
+    ChatAgent64k(u64),
     /// Tutorial (#143): Tour starten, fortsetzen, „Was ist neu“, Hinweis ausblenden.
     Tutorial(tutorial::Cmd),
     /// Umgebungsvariablen (#384): kopieren, einfügen, als .env kopieren, gesperrte entsperren und starten, bearbeiten.
@@ -1615,7 +1619,9 @@ impl App {
                 let (file, warning) = chatmod::store::load(&chatmod::store::path(&app.dir, id));
                 // Keine Id neu vergeben, auf die eine dauerhafte Freigabe zeigt (sonst gälte sie für ein neues Terminal).
                 app.next_id = app.next_id.max(chatmod::store::max_rule_session(&file).saturating_add(1));
-                let chat = ChatState::new(file, warning);
+                let mut chat = ChatState::new(file, warning);
+                // Agentenmodus (#328): Verläufe der Subagenten zum Aufklappen.
+                Self::load_chat_subs(&app.dir, id, &mut chat);
                 let mut entry = Entry::new_chat(meta, chat);
                 entry.restored = Some(Restored::now(RestoreHow::Chat));
                 app.entries.insert(id, entry);
@@ -3708,6 +3714,8 @@ impl App {
         let ids: Vec<u64> = self.entries.iter().filter(|(_, e)| e.chat.is_some()).map(|(id, _)| *id).collect();
         let mut tools_running = false;
         for id in ids {
+            // Agentenmodus (#328): Sperre unter 64K (Schalter ausgegraut, vor jeder Anfrage geprüft).
+            self.chat_agent_refresh_gate(id);
             let (finished, was_waiting) = {
                 let Some(e) = self.entries.get_mut(&id) else { continue };
                 let waiting = e.status == ClaudeStatus::Permission;
@@ -3800,6 +3808,8 @@ impl App {
         .with_agent(self.agent_env(id))
         .with_project_cap(self.chat_project_cap(id))
         .with_general_cap(self.chat_general_cap(id))
+        // Agentenmodus (#328): Rolle Hauptagent (run_subagent, Wissensdatenbank) und „Im Projektordner ohne Nachfrage“.
+        .with_agent_role(self.chat_agent_role(id).0, self.chat_agent_role(id).1)
     }
 
     /// Neue Kennung für ein Seitenleisten-Projekt (#386): steigt immer, auch über gelöschte Projekte hinweg.
@@ -3875,6 +3885,8 @@ impl App {
             images: self.chat_turn_images(id),
             // Stufe des Projekts (#386, Review 3.2.0): Werkzeuge, Prompt und Kontext der Anfrage folgen ihr.
             project_cap: self.chat_project_cap(id),
+            // Agentenmodus (#328): Hauptagent (Subagenten setzen ihre Angaben in `chat_request_sub`).
+            agent_mode: self.chat_agent_turn(id, None),
         }
     }
 
@@ -4934,6 +4946,7 @@ impl App {
             Action::ChatPlan(id, act) => self.chat_plan_action(ctx, id, &act),
             Action::ChatImage(id, req) => self.chat_image(ctx, id, req),
             Action::ChatLlama(id, act) => self.llama_chat_act(ctx, id, act),
+            Action::ChatAgent64k(id) => self.chat_agent_set_64k(id),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
         }
     }
@@ -5637,6 +5650,9 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         }
         if let Some(act) = o.llama {
             cx.actions.push(Action::ChatLlama(id, act));
+        }
+        if o.agent_64k {
+            cx.actions.push(Action::ChatAgent64k(id));
         }
         // llama.cpp (#404): sichtbare Chats laden ihr Modell vor.
         llama_ui::mark_shown(ui.ctx(), id);
@@ -6773,6 +6789,18 @@ impl chatmod::driver::ChatToolHost for ChatHost<'_> {
     }
     fn lang(&self) -> crate::state::Lang {
         self.app.settings.language
+    }
+    fn request_sub(&mut self, id: u64, n: u32) {
+        self.app.chat_request_sub(self.ctx, id, n);
+    }
+    fn sub_meta(&self, id: u64, kind: chatmod::agent_mode::SubType) -> (crate::state::ChatMeta, Option<String>) {
+        self.app.chat_sub_meta(id, kind)
+    }
+    fn sub_parallel(&self, id: u64) -> (usize, bool) {
+        self.app.chat_sub_parallel(id)
+    }
+    fn save_sub(&mut self, id: u64, n: u32, file: &chatmod::ChatFile) {
+        self.app.chat_save_sub(id, n, file);
     }
 }
 

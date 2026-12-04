@@ -127,6 +127,10 @@ pub struct LlmModel {
     pub ask_write: bool,
     /// Höchstens so viele Werkzeugaufrufe je Antwort (1–100, Standard 10).
     pub max_steps: u32,
+    /// Höchstens so viele Werkzeugaufrufe je Aufgabe im Agentenmodus (seit 3.8.0, #328; 1–500, fehlt = 50). „Weiter“
+    /// gibt noch einmal so viele frei.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_max_steps: Option<u32>,
     /// Eigene Angabe, ob das Modell Werkzeuge aufrufen kann (fehlt = vom Server erkannt).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
@@ -162,6 +166,7 @@ impl Default for LlmModel {
             enabled_tools: Vec::new(),
             ask_write: true,
             max_steps: DEFAULT_MAX_STEPS,
+            agent_max_steps: None,
             tools: None,
             context_length: None,
             temperature: None,
@@ -194,6 +199,7 @@ impl<'de> Deserialize<'de> for LlmModel {
             enabled_tools: get(o, "enabled_tools", def.enabled_tools.clone()),
             ask_write: get(o, "ask_write", def.ask_write),
             max_steps: get(o, "max_steps", def.max_steps),
+            agent_max_steps: get::<Option<u32>>(o, "agent_max_steps", None).map(|n| n.clamp(crate::chat::agent_mode::MIN_MAX_STEPS, crate::chat::agent_mode::MAX_MAX_STEPS)),
             tools: get(o, "tools", None),
             context_length: get(o, "context_length", None),
             temperature: get(o, "temperature", None),
@@ -211,9 +217,16 @@ impl LlmModel {
         LlmModel { name: name.to_string(), ..LlmModel::default() }
     }
 
+    /// Höchstzahl der Werkzeugaufrufe je Aufgabe im Agentenmodus (#328): eigene Angabe, sonst 50.
+    pub fn agent_steps(&self) -> u32 {
+        self.agent_max_steps.unwrap_or(crate::chat::agent_mode::DEFAULT_MAX_STEPS).clamp(crate::chat::agent_mode::MIN_MAX_STEPS, crate::chat::agent_mode::MAX_MAX_STEPS)
+    }
+
     fn sanitize(&mut self) {
         self.name = self.name.trim().to_string();
         self.max_steps = self.max_steps.clamp(1, MAX_STEPS);
+        self.agent_max_steps = self.agent_max_steps.map(|n| n.clamp(crate::chat::agent_mode::MIN_MAX_STEPS, crate::chat::agent_mode::MAX_MAX_STEPS));
+
         self.context_length = self.context_length.filter(|c| *c > 0).map(|c| c.clamp(MIN_CONTEXT, MAX_CONTEXT));
         self.temperature = self.temperature.filter(|t| t.is_finite()).map(|t| t.clamp(0.0, 2.0));
         self.prompt_family = self.prompt_family.take().map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
@@ -430,6 +443,34 @@ impl LlmServer {
         }
     }
 
+    /// Kontext je Anfrage im Agentenmodus (#328) für die Sperre unter 64K, ohne laufenden Server: llama.cpp `-c / -np`;
+    /// Ollama das `num_ctx` des Agentenmodus (eigene Angabe, sonst die Länge des Modells bis 131072); OpenAI-kompatibel
+    /// eigene, sonst erkannte Länge. `None` = unbekannt (dann gesperrt mit „Kontextlänge eintragen“).
+    pub fn agent_context(&self, name: &str) -> Option<u32> {
+        let detected = self.info(name).and_then(|i| i.context_length).filter(|c| *c > 0);
+        match self.kind {
+            ServerKind::LlamaCpp => {
+                let par = self.model_cfg(name).llamacpp.and_then(|o| o.parallel).unwrap_or(1).max(1);
+                Some(self.llama_ctx_now(name) / par)
+            }
+            ServerKind::Ollama => self.user_context(name).or(detected.map(|d| d.min(crate::chat::agent_mode::AUTO_CONTEXT_MAX))),
+            ServerKind::OpenAi => self.user_context(name).or(detected),
+        }
+    }
+
+    /// llama.cpp: `-c`, mit dem der Server startet – ohne auf die Platte zu warten (der GGUF-Kopf wird im Hintergrund
+    /// gelesen; bis dahin gilt der Standard wie beim Start ohne bekannte Länge). Für Oberfläche und Prüfungen je Bild.
+    pub fn llama_ctx_now(&self, name: &str) -> u32 {
+        let max = self.info(name).and_then(|i| i.context_length).map(u64::from).or_else(|| super::llamacpp::file_info_now(self, name).and_then(|i| i.context_length));
+        super::llamacpp::opts::start_ctx(self.user_context(name), max)
+    }
+
+    /// Kontext (`num_ctx`), den Ollama im Agentenmodus bekommt (#328): eigene Angabe, sonst die Länge des Modells bis
+    /// 131072 (statt der 32768/65536 des Chat-Modus). `None` = nicht Ollama oder Länge unbekannt.
+    pub fn agent_num_ctx(&self, name: &str) -> Option<u32> {
+        (self.kind == ServerKind::Ollama).then(|| self.agent_context(name)).flatten()
+    }
+
     /// Eigene Kontextlänge des Nutzers (Einstellungen → Modelle → Server & Modelle), wenn gesetzt.
     pub fn user_context(&self, name: &str) -> Option<u32> {
         self.model_cfg(name).context_length.filter(|c| *c > 0)
@@ -545,6 +586,19 @@ mod tests {
         assert_eq!(context_short(16 << 20).as_deref(), Some("16M"));
         assert_eq!(context_short(6000), None);
         assert_eq!(context_short(256), None);
+    }
+
+    #[test]
+    fn agent_max_steps_is_optional_lenient_and_clamped() {
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x"}"#).unwrap();
+        assert_eq!((m.agent_max_steps, m.agent_steps()), (None, 50));
+        assert!(serde_json::to_value(&m).unwrap().get("agent_max_steps").is_none());
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x","agent_max_steps":9000}"#).unwrap();
+        assert_eq!(m.agent_steps(), 500);
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x","agent_max_steps":"many","max_steps":7}"#).unwrap();
+        assert_eq!((m.agent_max_steps, m.max_steps), (None, 7), "Chat-Modus behält max_steps");
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x","agent_max_steps":0}"#).unwrap();
+        assert_eq!(m.agent_steps(), 1);
     }
 
     #[test]
