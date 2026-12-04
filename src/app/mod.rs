@@ -70,6 +70,7 @@ mod osc52;
 mod link_ask;
 mod data_issues;
 mod list_edit;
+mod llama_fit_ui;
 mod llama_settings_ui;
 mod llama_ui;
 mod opts_tabs;
@@ -1366,6 +1367,8 @@ impl App {
         state::set_lang(settings.language);
         // llama.cpp (#404): eigener, leerer Arbeitsordner der Server, bevor irgendetwas (auch ein Agent) laden kann.
         crate::llm::llamacpp::manager::manager().set_work_dir(llama_ui::work_dir(&dir));
+        // Exakte Speicher-Vorschau (#409): die gemerkten Abstürze von `llama-fit-params` liegen im Datenordner.
+        crate::llm::llamacpp::fit_service::service().set_data_dir(dir.clone());
         // Vor dem Wiederherstellen der Sitzungen: welche ConPTY neue Sitzungen bekommen (#183).
         crate::platform::conpty::USE_BUNDLED.store(settings.bundled_conpty, std::sync::atomic::Ordering::Relaxed);
         let (mut saved, startup_note) = state::load_saved(&dir.join("state.json"));

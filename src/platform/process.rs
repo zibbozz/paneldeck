@@ -42,6 +42,31 @@ pub fn hide_window(cmd: &mut Command) -> &mut Command {
     }
 }
 
+/// Runs `f` (which spawns a child) with the Windows error dialogs of the system switched off, so that a crashing child
+/// (`llama-fit-params`, #409) does not open the "program has stopped working" window; the child inherits the error mode
+/// of the spawning process. The previous mode is restored right after `f`. No effect elsewhere.
+pub fn without_crash_dialogs<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        const SEM_FAILCRITICALERRORS: u32 = 0x1;
+        const SEM_NOGPFAULTERRORBOX: u32 = 0x2;
+        // SAFETY: SetErrorMode only sets flags of the calling process and returns the previous ones.
+        let old = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+        let r = f();
+        // SAFETY: as above.
+        unsafe { SetErrorMode(old) };
+        r
+    }
+    #[cfg(not(windows))]
+    {
+        f()
+    }
+}
+
 /// The child ends when Paneldeck ends, even after a crash of Paneldeck (llama.cpp servers, #404). Windows: not needed
 /// here (the caller puts the child into a job object with kill-on-close). Linux: `PR_SET_PDEATHSIG` = `SIGKILL`. It
 /// fires when the *thread* that spawned the child ends, so the caller must keep that thread alive as long as the child

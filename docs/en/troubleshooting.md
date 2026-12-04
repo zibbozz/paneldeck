@@ -40,6 +40,7 @@ Each release is checked with Microsoft Defender before it is published (`tools/d
 
 ## Chats with local models
 - Server not reachable, model not found, context too small, a model that does not use tools: see [Chats – Troubleshooting](chat.md#troubleshooting).
+- The memory preview says “Exact calculation not possible (…)” and shows only the estimate (≈): the reason is in the brackets – `llama-fit-params` missing or too old (it must sit next to `llama-server`; use *Install llama.cpp* or your own build of a recent llama.cpp), timeout (15 s), unreadable model file, or a crash of `llama-fit-params` with your graphics driver. After a crash Paneldeck remembers it per program, device and driver version and does not try again until you click **Try again**; models still start as usual, only the exact preview is missing. *Exact calculation* at the server switches it off.
 
 ## Updates
 - "Checksum mismatch – the download was discarded": the file did not match `SHA256SUMS.txt`; try again later or download by hand.
