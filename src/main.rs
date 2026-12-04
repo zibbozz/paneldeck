@@ -9,13 +9,16 @@ mod calc;
 mod calendar;
 mod chat;
 mod cleanup;
+mod claude_input;
 mod claude_opts;
+mod datafile;
 mod db;
 mod due;
 mod editor;
 mod clip;
 mod conhost_wrap;
 mod emoji;
+mod full_backup;
 mod pathfmt;
 mod targetpath;
 mod quote;
@@ -32,6 +35,7 @@ mod launch;
 mod keys;
 mod osc;
 mod palette;
+mod panelsize;
 mod paths;
 mod planning;
 mod platform;
@@ -55,6 +59,7 @@ mod shells;
 mod state;
 mod style;
 mod sysfonts;
+mod takeover;
 mod tasks;
 mod templates;
 mod terminal;
@@ -284,7 +289,8 @@ fn main() -> eframe::Result<()> {
             return Ok(());
         }
     }
-    if matches!(acquire_instance_lock(), InstanceLock::Busy) {
+    let lock = acquire_instance_lock();
+    if matches!(lock, InstanceLock::Busy) {
         // Die andere Instanz startet gerade noch: ihren IPC-Server abwarten und an sie übergeben, statt Daten doppelt zu öffnen.
         for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -294,20 +300,39 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // Vorgemerkte Komplett-Wiederherstellung (#471) vor allem anderen, was Daten liest (Fensterlage, Einstellungen,
+    // Aufräumen, Datenbank) – nur mit gehaltener Instanzsperre, damit keine andere Instanz dieses Datenordners läuft.
+    if matches!(lock, InstanceLock::Acquired) {
+        if let Some(r) = full_backup::apply_pending_restore(&dir) {
+            let _ = full_backup::RESTORED.set(r);
+        }
+        // #472: frischer Datenordner (noch nichts geladen oder geschrieben) ohne Profil → einmal nach Daten an anderen Orten
+        // fragen; danach diesen Ordner in der Brotkrume vermerken (übersteht eine Deinstallation).
+        let _ = takeover::ASK.set(paths::get().profile.is_none() && takeover::is_fresh(&dir));
+        takeover::note_start(&dir);
+    }
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).
     let quiet_start = cli.tray || started_minimized();
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_active(!quiet_start)
-            .with_title("Paneldeck")
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([640.0, 400.0])
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_icon(app_icon()),
-        ..Default::default()
-    };
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_active(!quiet_start)
+        .with_title("Paneldeck")
+        .with_inner_size([1320.0, 820.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_transparent(true)
+        .with_decorations(false)
+        .with_icon(app_icon());
+    // Lage und Größe des Hauptfensters vom letzten Lauf (#452), an die angeschlossenen Monitore angepasst.
+    if let Some((pos, size, maximized)) = app::startup_window(&dir) {
+        viewport = viewport.with_inner_size(size);
+        if let Some(p) = pos {
+            viewport = viewport.with_position(p);
+        }
+        if maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Linux (#149): Hub als Subreaper – losgelöste Nachfahren der Sitzungen bleiben im Baum des Hubs
     // (Aufrufer-Zuordnung, `platform::unix_proc`). Nur im Hub, nicht in Brücke/Weiterleitungen (die enden oben).
     #[cfg(target_os = "linux")]

@@ -1135,12 +1135,33 @@ impl EditorUi {
     /// Änderungen eines Servers (Positionen in `enc`) auf ein Dokument anwenden: ein Rückgängig-Schritt, die Cursor
     /// einer Ansicht, die es zeigt, folgen dem Text.
     fn apply_lsp_edits(&mut self, doc: u64, edits: &[TextEdit], enc: Encoding) -> Result<bool, Refusal> {
+        self.apply_lsp_edits_joined(doc, edits, enc, false)
+    }
+
+    /// Wie [`EditorUi::apply_lsp_edits`]; `join` = ein Rückgängig-Schritt mit der Änderung davor (Formatieren beim
+    /// Tippen: das getippte Zeichen und was der Server danach ändert, #436).
+    pub(super) fn apply_lsp_edits_joined(&mut self, doc: u64, edits: &[TextEdit], enc: Encoding, join: bool) -> Result<bool, Refusal> {
+        self.with_doc_sels(doc, |d, sels| {
+            let r = edit::apply_to_document(d, sels, edits, enc, EditOrigin::User);
+            let changed = matches!(r, Ok(true));
+            if changed && join {
+                d.join_undo_last(2);
+            }
+            (r, changed)
+        })
+        .unwrap_or(Err(Refusal::NoScope))
+    }
+
+    /// Das Dokument und die Auswahlen der Ansicht, die es zeigt (die fokussierte Gruppe zuerst, sonst die Auswahlen
+    /// des Dokuments), für eine Änderung durch den Smart-Modus. `f` liefert sein Ergebnis und ob der Text geändert wurde
+    /// (dann gilt es als Eingabe des Nutzers).
+    pub(super) fn with_doc_sels<R>(&mut self, doc: u64, f: impl FnOnce(&mut crate::editor::Document, &mut Selections) -> (R, bool)) -> Option<R> {
         let at = self.panes.groups.get(&self.panes.focused).and_then(|g| g.find(doc)).map(|i| (self.panes.focused, i)).or_else(|| self.panes.tabs_of(doc).first().copied());
         let EditorUi { panes, docs, .. } = self;
         let view = at.and_then(|(g, i)| panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(i))).map(|t| &mut t.view);
-        let e = docs.get_mut(&doc).ok_or(Refusal::NoScope)?;
+        let e = docs.get_mut(&doc)?;
         let super::doc::DocEntry { doc: d, scratch, .. } = e;
-        let d = d.as_mut().ok_or(Refusal::NoScope)?;
+        let d = d.as_mut()?;
         let sels: &mut Selections = match view.and_then(|v| {
             v.reveal = true;
             v.sels.as_mut()
@@ -1149,11 +1170,11 @@ impl EditorUi {
             None => scratch,
         };
         d.sync(sels);
-        let r = edit::apply_to_document(d, sels, edits, enc, EditOrigin::User)?;
-        if r {
+        let (r, changed) = f(d, sels);
+        if changed {
             e.on_user_edit();
         }
-        Ok(r)
+        Some(r)
     }
 
     /// „In allen Dateien rückgängig“: die letzte Änderung über mehrere Dateien zurücknehmen – nur, wenn jede Datei noch

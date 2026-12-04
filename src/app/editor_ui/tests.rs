@@ -1143,3 +1143,21 @@ fn agent_formatting_is_marked_undoable_and_never_takes_the_keyboard() {
     assert_eq!(ed.docs[&ida].text().unwrap(), "[1,\n  2]\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #451: ein unbenannter Tab mit Anfangstext meldet bytes/lines/encoding/eol erst, wenn er geladen ist – die Antwort
+/// von `editor_open` lädt ihn deshalb vorher (`App::editor_ensure_loaded`).
+#[test]
+fn untitled_tab_with_text_reports_its_size_once_loaded() {
+    let mut ed = EditorUi::default();
+    let id = ed.new_untitled(Some("a
+b
+c"));
+    let prefs = EditorPrefs::default();
+    let before = ed.docs[&id].info(id, false, &prefs);
+    assert_eq!((before.bytes, before.lines, before.encoding.as_str(), before.eol.as_str()), (0, 0, "", ""), "ungeladen: leer");
+    ed.docs.get_mut(&id).unwrap().ensure_loaded_now(&prefs);
+    let after = ed.docs[&id].info(id, false, &prefs);
+    assert_eq!((after.bytes, after.lines, after.eol.as_str()), (5, 3, "lf"));
+    assert_eq!(after.encoding, "utf-8");
+}
+

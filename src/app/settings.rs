@@ -450,7 +450,7 @@ impl App {
         // Strg+Alt+S auch im Einstellungsfenster selbst (#413): nur das Fenster nach vorn holen.
         self.settings_hotkey(ctx);
         // Kürzel-Aufnahme und Rückfragen haben die Tastatur.
-        if self.capture_key.is_some() || self.settings_nav.ask.is_some() || self.remember_off_ask.is_some() || (self.settings_owns_dialogs() && self.confirm_restore.is_some()) {
+        if self.capture_key.is_some() || self.settings_nav.ask.is_some() || self.remember_off_ask.is_some() || (self.settings_owns_dialogs() && (self.confirm_restore.is_some() || self.fullbk.confirm.is_some())) {
             return;
         }
         let n = &mut self.settings_nav;

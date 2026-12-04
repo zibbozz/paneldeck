@@ -20,7 +20,7 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | Datei/Ordner | Inhalt |
 |---|---|
 | `settings.json` | Einstellungen (von Hand editierbar); `settings.json.bak-<Zeit>` = Kopie von `--reset-settings` |
-| `state.json` | Sitzungen, Projekte, Layout, weitere Fenster (`state.defekt.json` = Sicherung, falls die Datei beschädigt war; `state.json.bak-<Datum>` = Sicherung beim Ausschalten von *Sitzungen merken*) |
+| `state.json` | Sitzungen, Projekte, Layout, weitere Fenster (`state.defekt-<Sekunden>.json` = Kopie, wenn einzelne Sitzungen oder Teile der Datei ungültig waren und übersprungen wurden; `state.json.bak-<Datum>` = Sicherung beim Ausschalten von *Sitzungen merken*) |
 | `paneldeck.db` | die lokale Datenbank (SQLite, seit 3.2.0 Schema-Version 13) mit Todo-Liste, Projekten und Tickets (`paneldeck.db-wal` / `-shm` gibt es nur, solange die App läuft) |
 | `backups/` | automatische und manuelle Kopien der Datenbank (der Ordner ist änderbar) |
 | `scrollback/` | gespeicherter Terminalverlauf |
@@ -41,9 +41,19 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `profiles/<name>/` | Datenordner der [Profile](command-line.md#profile-und-mehrere-instanzen), jeweils mit demselben Aufbau |
 | `editor-state.json` | offener Ordner, Tabs, Teilungen und zuletzt geöffnete Dateien des [Editor-Reiters](editor.md) (intern, seit 3.0.0) |
 | `ipc.json` | Port und Token der laufenden Instanz (intern) |
+| `full-restore.pending` | Komplett-Sicherung, die beim nächsten Start eingespielt wird (intern, siehe [Komplett-Sicherung](#komplett-sicherung-des-datenordners); wird beim Einspielen gelöscht) |
 | `cleanup-pending.json` | Aufräum-Schritte, die für den nächsten Start vorgemerkt sind (intern, siehe [Aufräumen](#aufräumen); wird nach dem Ausführen gelöscht) |
 
 `settings.json`, `state.json`, `prompts.json`, `themes/*.json`, `system-prompt.md`, `chats/*.json`, `processes.json`, `save-actions.json` und `mcp-log.jsonl` sind stabile Formate: Neuere Versionen lesen ältere Dateien weiter, neue Felder sind optional.
+
+### Unlesbare Dateien beim Start
+Paneldeck ersetzt deine Daten nie still durch Standardwerte (ab 3.5.2):
+- Lässt sich `settings.json`, `state.json`, `prompts.json`, `templates.json`, `processes.json`, `save-actions.json` oder `paneldeck.db` nicht lesen (gesperrt, z. B. durch einen Virenscanner, keine Berechtigung, kein UTF-8) oder nicht auswerten (kein gültiges JSON, keine SQLite-Datenbank), wird die Datei **umbenannt** zu `<name>.unlesbar-<JJJJMMTT-HHMMSS>.<endung>` (z. B. `settings.unlesbar-20261203-101500.json`; nie überschrieben, `-2`, `-3` … bei belegtem Namen; bei der Datenbank ziehen `-wal`/`-shm` mit um). Paneldeck startet dann für diese Datei mit Standardwerten.
+- Lässt sich die Datei nicht einmal umbenennen, bleibt sie unverändert an ihrem Platz und wird **in diesem Lauf nicht gespeichert** (Paneldeck beenden, Datei prüfen, neu starten).
+- Fehlt `paneldeck.db` oder ist sie leer (0 Byte), obwohl `state.json` oder `settings.json` existieren, meldet Paneldeck einen möglichen Datenverlust; danach wird eine neue, leere Datenbank angelegt. Nicht nach einem Aufräumen, das die Datenbank absichtlich gelöscht hat.
+- Ein **Dialog beim Start** zeigt jede Datei mit Grund und Ablageort des Originals und den Knöpfen *Letzte Sicherung wiederherstellen …* (öffnet *Einstellungen → Daten & Sicherung → Wiederherstellen*), *Ordner öffnen* (den Datenordner) und *Mit Standard weiter*.
+- Um eine beiseitegelegte Datei wieder zu nutzen: reparieren, Paneldeck beenden und zurückbenennen. *Aufräumen* löscht `*.unlesbar-*`-Dateien nie; lösche sie selbst, wenn du sie nicht mehr brauchst.
+- Einzelne ungültige Einträge in einer sonst lesbaren Datei (eine Sitzung in `state.json`, ein Eintrag in `processes.json` oder `save-actions.json`) werden wie bisher übersprungen; der Rest bleibt, und eine Kopie `<name>.defekt-<Sekunden>.json` bewahrt das Original (die neuesten 5 bleiben). Ältere Versionen schrieben `state.defekt.json`; solche Dateien bleiben unangetastet.
 
 ## Chatverläufe
 Jeder [Chat](chat.md) speichert seinen Verlauf in `chats/<id>.json` (`<id>` = Kennung der Sitzung; Formatversion 1, seit 2.2.0):
@@ -101,7 +111,7 @@ Die Einträge der [Prozessliste](processes.md) (seit 2.6.0, Formatversion 1):
 
 - Pflicht je Eintrag: `id` (eindeutige Zahl > 0), `name`, `command`. Alles andere ist optional; ein fehlendes Feld bedeutet den Standard und wird nicht geschrieben: `cwd` (leer = Standardordner der Shell), `shell` (Kennung einer erkannten Shell wie `powershell`, `pwsh`, `cmd`, `gitbash`, `wsl:<Distribution>`; leer = PowerShell), `env`, `project` (`0` = keins), `group` (leer = keine), `order` (`0`; kleiner startet zuerst), `autostart` (`"never"` Standard, `"paneldeck"`, `"project"`; unbekannte Werte zählen als `"never"`), `log_file` (`false`).
 - `env`: Liste von `{ "name", "value_protected" }`. Der Wert steht **nur** als `value_protected` = Base64 eines Windows-DPAPI-Blobs (aktueller Benutzer) in der Datei – nie im Klartext; ein Wert, der sich nicht entschlüsseln lässt (anderer Benutzer oder Rechner), fehlt beim Start mit einem Hinweis. Namen dürfen kein `=` und keine Leerzeichen enthalten, Namen mit `PANELDECK_` am Anfang werden abgelehnt.
-- Lesen ist tolerant: BOM erlaubt, ein ungültiger Eintrag wird übersprungen (die Datei wird vorher als `processes.defekt-<zeit>.json` gesichert), doppelte oder fehlende Kennungen werden neu vergeben. **Unbekannte Felder bleiben** beim Speichern erhalten (in den Einträgen und auf oberster Ebene), neuere Versionen können also Felder ergänzen. Geschrieben wird atomar. Paneldeck überschreibt die Datei nicht, wenn sie sich nicht lesen ließ (z. B. gesperrt) oder eine beschädigte Datei sich nicht sichern ließ, oder wenn ihre `version` neuer ist als die, die dieses Paneldeck kennt – Änderungen an der Liste werden dann mit einem Hinweis nicht gespeichert.
+- Lesen ist tolerant: BOM erlaubt, ein ungültiger Eintrag wird übersprungen (die Datei wird vorher als `processes.defekt-<zeit>.json` gesichert), doppelte oder fehlende Kennungen werden neu vergeben. **Unbekannte Felder bleiben** beim Speichern erhalten (in den Einträgen und auf oberster Ebene), neuere Versionen können also Felder ergänzen. Geschrieben wird atomar. Eine ganz unlesbare Datei wird beiseitegelegt und gemeldet (siehe [Unlesbare Dateien beim Start](#unlesbare-dateien-beim-start)). Paneldeck überschreibt die Datei nicht, wenn sie sich weder lesen noch beiseitelegen ließ (z. B. gesperrt) oder eine beschädigte Datei sich nicht sichern ließ, oder wenn ihre `version` neuer ist als die, die dieses Paneldeck kennt – Änderungen an der Liste werden dann mit einem Hinweis nicht gespeichert.
 - Laufzustand, Ausgabe und erkannte Adressen werden nicht gespeichert: Nach einem Neustart ist jeder Eintrag gestoppt.
 
 ## Aktionen beim Speichern (save-actions.json)
@@ -306,6 +316,21 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - Kürzel-Kennung `ed_ai_complete` (standardmäßig keins): KI-Vorschlag anfragen, nur im Editor-Reiter.
 - `settings.json` → `time` → `clock_abbreviations` (Standard `true`): *Optionen → Zeitzonen-Kürzel in Weltuhren* im [Reiter „Zeit“](time.md#weltuhren); nur ein ausdrückliches `false` schaltet die Anzeige ab.
 
+## Neue Felder in 3.5.1
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards.
+- `settings.json` → `editor.smart` ([Hover-Popup](editor.md#smart-modus)): `hover_width` (560, 200–2000) und `hover_height` (320, 80–1500) – Breite und Höhe des Hover-Popups in Punkten, wie mit der Maus gezogen. Zur Laufzeit zusätzlich auf den Bildschirm begrenzt; ein Wert außerhalb der Grenzen wird begrenzt, ein unlesbarer Wert ist der Standard. Mit dem Standardwert 560 × 320 schrumpft das Popup auf den Inhalt, jeder andere Wert gilt fest.
+- `settings.json` → `editor.smart` → `go_to_usages` (Standard `true`): Strg+Klick und F12 auf der Deklaration eines Symbols zeigen dessen [Verwendungen](editor.md#smart-modus) statt auf sich selbst zu springen; nur ein ausdrückliches `false` schaltet es ab (dann geht es immer zur Definition).
+- `settings.json` → `editor.smart.emmet` (Standard `false`; nur ein ausdrückliches `true` schaltet ein): *Einstellungen → Editor → Smart-Modus → Emmet mit Tab* – [Tab expandiert eine Emmet-Abkürzung](editor.md#smart-modus) im Smart-Modus (braucht das Sprachpaket).
+- `settings.json` → `editor.smart` ([Smart-Modus](editor.md#smart-modus)): `document_highlight` (`true`; nur ein ausdrückliches `false` schaltet aus) – Verwendungen des Symbols am Cursor hervorheben; `linked_editing` (`true`) – Start- und End-Tag gemeinsam umbenennen; `on_type_formatting` (`false`; nur ein ausdrückliches `true` schaltet ein) – den Server beim Tippen formatieren lassen; `color_preview` (`true`) – Farbkästchen und Farbwähler.
+- `state.json` → je Sitzung `agent_creator` (nur bei Sitzungen, die ein Agent per `create_session` angelegt hat; fehlt = von dir angelegt): `"external"` (ein Agent außerhalb von Paneldeck), die Kennung der anlegenden Paneldeck-Sitzung (eine Zahl) oder `"closed"` (die anlegende Sitzung ist geschlossen – die Sitzung gehört keinem Agenten). Daraus stellt Paneldeck nach einem Neustart `created_by_agent`/`parent` wieder her ([Agenten-Schnittstelle](agent-interface.md#werkzeuge)); eine Sitzungskennung, die es nach dem Laden nicht mehr gibt, zählt als `"closed"`, jeder andere Wert lädt als fehlend (das Engste: kein Agent darf die Sitzung schließen). Ältere Versionen ignorieren das Feld und lassen es beim Speichern weg.
+- `mcp-log.jsonl` → optionales Feld `request_id` je Eintrag: die Kennung des Aufrufs, dieselbe wie in der Antwort der [Agenten-Schnittstelle](agent-interface.md#kennung-und-dauer-eines-aufrufs) (fehlt bei Aufrufen von Chats und in Einträgen älterer Versionen).
+- `settings.json` → `panel_sizes` (#452): gemerkte Größen ziehbarer Bereiche in Punkten, z. B. `files_w` (Dateibaum rechts, 180–520), `ticket_side_w` (Ticket-Seitenfenster), `time_detail_w` (Detailbereich des Reiters *Zeit*, 300–700), `ed_problems_h` und `ed_references_h` (Problem- und Verweisliste im Editor, 60–600). Fehlende Schlüssel bedeuten die Standardgröße; Unlesbares oder Unsinniges wird beim Laden verworfen. Zur Laufzeit wird jeder Wert auf seinen Bereich und einen Anteil des Fensters begrenzt – ein kleinerer Bildschirm oder eine andere Skalierung verdeckt so nie den Inhalt. Die Breite der Sitzungsliste steht wie bisher in `sidebar_width`, die Breite des Editor-Dateibaums in `editor-state.json`.
+- `settings.json` → `main_window` (#452): `x`, `y`, `w`, `h` (Position und Innengröße des Hauptfensters in logischen Punkten), `maximized` und `ppp` (Pixel je Punkt beim Speichern). Fehlt oder ist unlesbar: Standardgröße; beim Start wird das Fenster auf einen angeschlossenen Monitor gesetzt und auf dessen Arbeitsfläche verkleinert. Wird auch mit „Sitzungen merken“ aus gemerkt (reine Darstellung).
+
+## Neue Felder in 3.5.2
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standards.
+- `settings.json` → `data_backup` ([Komplett-Sicherung](#komplett-sicherung-des-datenordners)): `enabled` (`true`; nur ein ausdrückliches `false` schaltet die automatische Sicherung aus), `dir` (Wurzelordner der Komplett-Sicherungen; leer = der Standard `Paneldeck-Backups`), `interval_hours` (24, 1–720) und `keep` (7, 1–60; Zahl der behaltenen täglichen Sicherungen). Ein Wert außerhalb der Grenzen wird begrenzt, ein unlesbarer Wert ist der Standard. Die Felder der Datenbank-Sicherung (`backup_interval_hours`, `backup_keep`, `backup_dir`) bleiben unverändert.
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 
@@ -313,6 +338,38 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
 - Vor einem Update auf eine **neue Hauptversion** legt das Selbst-Update zuerst eine Datenbank-Sicherung an (siehe [Updates](updates.md)).
 - Die **Datenbankpflege** (prüfen, Statistik, verdichten, reparieren, in eine neue Datei retten) liegt auf der [Wartungsseite](todo-and-tickets.md#wartung) eines Experten-Projekts; *Einstellungen → Daten & Sicherung → Pflege & Aufräumen → Wartungsseite öffnen* führt dorthin.
 - Der **Rückgängig-Verlauf** der Todo-Liste (3 bis 100 Schritte, Standard 25) wird im selben Tab eingestellt.
+
+## Komplett-Sicherung des Datenordners
+Neben den Datenbank-Sicherungen kopiert Paneldeck einmal am Tag den **ganzen Datenordner** in einen eigenen Ordner, den Installer, Update und Deinstallation nie löschen (*Einstellungen → Daten & Sicherung → Sicherung*, Block *Komplett-Sicherung*; standardmäßig an):
+
+| | |
+|---|---|
+| Wo | `%LOCALAPPDATA%\Paneldeck-Backups\<name>-<kurzhash>\<datum>_<uhrzeit>` – Linux `$XDG_DATA_HOME/Paneldeck-Backups/…` (Standard `~/.local/share`), macOS `~/Library/Application Support/Paneldeck-Backups/…`. *Ordner wählen …* legt einen anderen Wurzelordner fest. |
+| Je Datenordner ein Unterordner | `<name>-<kurzhash>` (z. B. `paneldeck-data-1a2b3c4d`, `work-5e6f7a8b` für das Profil `work`) mit einer `source.txt`, die den Datenordner nennt. Jede Instanz (jedes Profil) sichert nur ihren eigenen Datenordner; Grenzen und Aufräumen fassen nie einen anderen Unterordner an. |
+| Was | alles im Datenordner außer `instance.lock`, `ipc.json`, vorgemerkten Markern (`restore.pending`, `full-restore.pending`, `cleanup-pending.json`), `clipboard/`, `backups/`, `llamacpp-work/`, `profiles/` und halb geschriebenen `*.tmp`-Dateien. Verknüpfungen (Symlinks, Junctions) werden nicht verfolgt. API-Schlüssel bleiben verschlüsselt wie im Datenordner. |
+| Wie | ein einfacher Ordner (kein ZIP, keine Größengrenze). Die Datenbank wird mit `VACUUM INTO` kopiert, die Kopie ist also auch bei laufendem Paneldeck stimmig; alle anderen Dateien werden einzeln kopiert (Paneldeck schreibt sie atomar). Eine Sicherung entsteht erst als `.<name>.partial` und wird umbenannt, wenn sie fertig ist. `paneldeck-backup.json` in jeder Sicherung hält Art, Zeit, Paneldeck-Version, Quelle und einen Fingerabdruck fest (intern). Linux/macOS: Ordner 0700, Dateien 0600. |
+| Wann | beim Start nachgeholt und in einem Hintergrund-Faden jede Minute geprüft: fällig ist eine Sicherung, wenn die neueste tägliche älter als der Abstand ist (24 Stunden). Hat sich seit der letzten Sicherung nichts geändert (gleicher Inhalt), entsteht keine. *Jetzt sichern* legt sofort eine an. |
+| Behalten | die neuesten 7 täglichen Sicherungen (1–60). Sicherungen **vor einem Update** (`<datum>_<uhrzeit>-pre-<version>`, auch die, die der Installer 3.5.1 für `paneldeck-data` neben der installierten `paneldeck.exe` direkt nach `Paneldeck-Backups` schreibt) haben ein eigenes Limit von 5, Sicherungen **vor einer Wiederherstellung** (`-pre-restore`) ebenso. Keine Größengrenze; die Liste zeigt die Größe. |
+
+### Komplett-Sicherung wiederherstellen
+*Einstellungen → Daten & Sicherung → Wiederherstellen* listet die Komplett-Sicherungen dieses Datenordners (Datum, Art *Täglich* / *Vor Update auf …* / *Vor Wiederherstellung*, Paneldeck-Version, Größe) über den Datenbank-Sicherungen.
+1. Neben der Sicherung **Wiederherstellen …** klicken, dann **Wiederherstellen und neu starten**.
+2. Paneldeck sichert zuerst den aktuellen Stand (Art *Vor Wiederherstellung*) – neuere Chats und Einstellungen liegen danach in dieser Sicherung.
+3. Paneldeck startet neu. Beim Start wird, **bevor etwas geladen wird**, der Inhalt des Datenordners durch die Sicherung ersetzt. `backups/`, `profiles/`, `instance.lock` und `ipc.json` bleiben, ebenso die Arbeitsordner `clipboard/` und `llamacpp-work/`. Die Sicherung wird erst neben den Datenordner kopiert und dann eingesetzt; scheitert etwas, bleibt der Datenordner, wie er war.
+4. Ein Hinweis nach dem Start nennt die eingespielte Sicherung (oder den Fehler).
+
+Wiederherstellen lässt sich nur „alles“; einzelne Dateien holst du über **Ordner öffnen** und kopierst sie von Hand, während Paneldeck nicht läuft. Andere laufende Instanzen (Profile) werden nie angefasst. Die Wiederherstellung nur der Datenbank (Liste darunter) bleibt, wie sie ist.
+
+### Liste der Datenordner (`data-folders.txt`)
+Bei jedem Start trägt Paneldeck seinen Datenordner in `data-folders.txt` im Standardordner `Paneldeck-Backups` ein (`%LOCALAPPDATA%\Paneldeck-Backups`, Linux/macOS wie oben; immer dort, auch wenn ein anderer Wurzelordner gewählt oder die automatische Sicherung aus ist). Eine Zeile je Datenordner: Pfad, Paneldeck-Version und Zeit des letzten Starts, durch Tabs getrennt – der aktuelle zuerst, höchstens 20, nicht mehr vorhandene Ordner fallen weg. Mehrere Instanzen und Profile tragen je ihre eigene Zeile ein. Die Datei ist UTF-16-Text mit einem kurzen Kommentarkopf; jeder Editor kann sie öffnen, Löschen schadet nicht. Der Installer und der erste Start mit einem neuen Datenordner finden darüber deine Daten wieder (siehe unten).
+
+### Daten von einem anderen Ort übernehmen
+Startet Paneldeck mit einem **neuen, leeren Datenordner** (z. B. nach einer Installation in einen anderen Ordner), sucht es Paneldeck-Daten in den Ordnern aus `data-folders.txt` und an den Standardorten (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck\paneldeck-data`; Linux/macOS der Benutzer-Datenordner `Paneldeck`) – nie auf ganzen Laufwerken. Findet es welche, fragt es **einmal**: *Paneldeck-Daten an einem anderen Ort gefunden* zeigt jeden Ort mit letzter Änderung, Größe und Version.
+- **Übernehmen (kopieren) und neu starten** kopiert den gewählten Datenordner in den neuen und startet neu; das Original bleibt unberührt. Das läuft wie eine Wiederherstellung: Die Kopie wird vorbereitet und beim nächsten Start eingesetzt, bevor etwas geladen wird. Enthält das Ziel schon Daten, werden sie vorher gesichert (Art *Vor Wiederherstellung*).
+- **Nicht übernehmen** behält den leeren Datenordner; die Frage kommt nicht wieder (der Ordner hat ab jetzt Daten).
+- Profile (`profiles\…`) werden nie angeboten, und eine mit `--profile` gestartete Instanz fragt nicht.
+
+Der Installer bietet dasselbe auf einer eigenen Seite an (siehe [Updates](updates.md#sicherungen-und-die-übersichtsseite)).
 
 ## Aufräumen
 *Einstellungen → Daten & Sicherung → Pflege & Aufräumen → **Aufräumen …*** (auch *Aufräumen …* in der Befehls-Palette, `Strg+Umschalt+P`) öffnet ein Fenster, in dem du ankreuzt, was gelöscht werden soll. Jeder Eintrag zeigt Größe bzw. Anzahl (im Hintergrund ermittelt; *Neu ermitteln* rechnet neu) und eine kurze Erklärung, unten steht die Summe (*Wird gelöscht:*). Vorausgewählt ist nur Harmloses: Bilder aus der Zwischenablage, alte Sicherungsdateien (`*.bak-*`, `*.defekt-*`), `crash.log` sowie verwaiste Scrollback-/Chat-Dateien, zu denen es keine Sitzung mehr gibt. Das Fenster öffnet sich nur im Hauptfenster.

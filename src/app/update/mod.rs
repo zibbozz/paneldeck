@@ -332,10 +332,10 @@ impl Updater {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
-    /// Installation starten (nach der Bestätigung). `backup` = (Datenbank, Sicherungsordner) für eine Hauptversion. Wird das
-    /// Sprachpaket mit ersetzt, hat der Aufrufer die Sprachserver beendet: `stops` = die Fäden, die sie beenden (auf sie wird
-    /// vor dem Tausch gewartet), `guard` = Startsperre bis zum Ende der Installation (W1).
-    pub(super) fn start_install(&mut self, exe: PathBuf, backup: Option<(PathBuf, PathBuf)>, lang: Lang, ctx: &eframe::egui::Context, stops: Vec<std::thread::JoinHandle<()>>, guard: Option<crate::lsp::langpack::SwapGuard>) {
+    /// Installation starten (nach der Bestätigung). `backup` = Sicherungen vorher ([`PreBackup`]). Wird das Sprachpaket mit
+    /// ersetzt, hat der Aufrufer die Sprachserver beendet: `stops` = die Fäden, die sie beenden (auf sie wird vor dem Tausch
+    /// gewartet), `guard` = Startsperre bis zum Ende der Installation (W1).
+    pub(super) fn start_install(&mut self, exe: PathBuf, backup: PreBackup, lang: Lang, ctx: &eframe::egui::Context, stops: Vec<std::thread::JoinHandle<()>>, guard: Option<crate::lsp::langpack::SwapGuard>) {
         let (Some((file, want)), Some(offer)) = (self.prepared.clone(), self.offer.clone()) else { return };
         if self.phase != Phase::Ready {
             return;
@@ -981,6 +981,38 @@ fn llama_job_busy(lang: Lang) -> &'static str {
     lang.t("llama.cpp wird gerade installiert – das Update bitte danach installieren.", "llama.cpp is being installed – please install the update afterwards.")
 }
 
+/// Sicherungen vor dem Installieren.
+#[derive(Default)]
+pub(super) struct PreBackup {
+    /// (Datenbank, Sicherungsordner): Datenbank-Sicherung vor einer Hauptversion (wie bisher).
+    pub db: Option<(PathBuf, PathBuf)>,
+    /// #472: Komplett-Sicherung vor JEDEM Selbst-Update (Ablage des Datenordners, behaltene tägliche fürs Aufräumen).
+    pub full: Option<(crate::full_backup::Store, usize)>,
+}
+
+/// Meldung zu einem Fehlercode des Setups. Code 2 = der Installer konnte die Daten vor dem Update nicht sichern und hat
+/// nichts geändert (`installer/backup-data.nsh`); `root` = wo die Sicherungen liegen.
+pub(super) fn setup_exit_text(code: i32, lang: Lang, root: Option<&Path>) -> String {
+    if code == 2 {
+        let place = root.map(|r| r.display().to_string()).unwrap_or_else(|| "%LOCALAPPDATA%\\Paneldeck-Backups".into());
+        return match lang {
+            Lang::De => format!(
+                "Das Setup konnte deine Daten (paneldeck-data) vor dem Update nicht sichern (Datenträger voll oder kein Zugriff?) und hat nichts geändert – Paneldeck bleibt auf der bisherigen Version. Platz schaffen und erneut aktualisieren. Sicherungen liegen in {place}."
+            ),
+            Lang::En => format!(
+                "The setup could not back up your data (paneldeck-data) before the update (disk full or no access?) and changed nothing – Paneldeck stays on the current version. Free some space and update again. Backups are kept in {place}."
+            ),
+        };
+    }
+    format!("{} ({} {code})", lang.t("Installation fehlgeschlagen", "Installation failed"), lang.t("Setup endete mit Code", "setup exit code"))
+}
+
+/// `/BACKUPDONE` (#472) nur beim Installer und nur für `paneldeck-data` neben der .exe – den Ordner, den der Installer sonst
+/// selbst sichern würde. Für jeden anderen Datenordner (z. B. `--data-dir`) sichert der Installer wie bisher.
+pub(super) fn backup_done_for(flavor: Option<Flavor>, data_dir: &Path, exe: &Path, backup: &Path) -> Option<PathBuf> {
+    (flavor == Some(Flavor::Installed) && crate::full_backup::installer_backs_up(data_dir, exe.parent())).then(|| backup.to_path_buf())
+}
+
 /// Fehlschlag der Installation – und was danach gilt.
 #[derive(Debug, PartialEq)]
 pub(super) enum InstallFail {
@@ -997,7 +1029,7 @@ pub(super) enum InstallFail {
 /// ausführen (die Sperre hält, bis es endet) bzw. die Programmdatei tauschen. Liefert beim portablen Full-ZIP den geprüften,
 /// weiter gesperrten Handle (H23: Sprachpaket und llama.cpp packen daraus aus, ohne die Datei erneut zu hashen).
 #[allow(clippy::too_many_arguments)]
-fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], offer: &Offer, backup: Option<(PathBuf, PathBuf)>, lang: Lang, setup_with: &[&str]) -> Result<Option<std::fs::File>, InstallFail> {
+fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], offer: &Offer, backup: PreBackup, lang: Lang, setup_with: &[&str]) -> Result<Option<std::fs::File>, InstallFail> {
     use InstallFail::*;
     let missing = |e: &dyn std::fmt::Display| Discard(format!("{} ({}: {e})", lang.t("Die heruntergeladene Datei fehlt – bitte erneut aktualisieren", "The downloaded file is missing – please update again"), file.display()));
     let changed = || Discard(lang.t("Die heruntergeladene Datei wurde verändert – bitte erneut aktualisieren.", "The downloaded file was changed – please update again.").into());
@@ -1021,8 +1053,19 @@ fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], off
         }
         (data, lock)
     };
+    // #472: vor jedem Selbst-Update (alle Arten) eine Komplett-Sicherung `-pre-<neue Version>`; scheitert sie, wird nicht
+    // aktualisiert. Beim Installer: `/BACKUPDONE` nur für den Datenordner, den er selbst sichern würde (neben der .exe).
+    let backup_done = match (&backup.full, flavor) {
+        (Some((store, keep)), Some(_)) => {
+            let b = store
+                .create_and_rotate(crate::full_backup::Kind::PreUpdate(offer.version.to_string()), *keep)
+                .map_err(|e| Retry(format!("{} ({e})", lang.t("Komplett-Sicherung fehlgeschlagen – Update abgebrochen, nichts geändert", "Full backup failed – update cancelled, nothing changed"))))?;
+            backup_done_for(flavor, &store.data_dir, exe, &b.path)
+        }
+        _ => None,
+    };
     if offer.major {
-        if let Some((db, dir)) = backup {
+        if let Some((db, dir)) = backup.db {
             crate::backup::create(&db, &dir, crate::backup::Kind::Manual).map_err(|e| Retry(format!("{} ({e})", lang.t("Sicherung fehlgeschlagen – Update abgebrochen", "Backup failed – update cancelled"))))?;
         }
     }
@@ -1035,13 +1078,13 @@ fn install(exe: &Path, flavor: Option<Flavor>, file: &Path, want: &[u8; 32], off
             // mehr wartet); ebenso lange bleibt der Knopf „llama.cpp installieren“ gesperrt.
             let keep: Box<dyn std::any::Any + Send> = Box::new((llama::Hold::stop_bundled(), llama::UpdateBusy::new()));
             let wait = if big { SETUP_WAIT_FULL } else { SETUP_WAIT };
-            match install::run_setup(file, dir, wait, setup_with, keep) {
+            match install::run_setup(file, dir, wait, setup_with, backup_done.as_deref(), keep) {
                 Ok(()) => Ok(None),
                 Err(install::SetupError::StillRunning) => Err(StillRunning(match lang {
                     Lang::De => format!("Das Setup läuft nach {} Minuten noch. Paneldeck wartet nicht länger – bitte später unter Einstellungen → Info → Updates prüfen, ob die neue Version installiert ist, und Paneldeck dann selbst neu starten.", wait.as_secs() / 60),
                     Lang::En => format!("The setup is still running after {} minutes. Paneldeck stops waiting – please check later under Settings → About → Updates whether the new version is installed, then restart Paneldeck yourself.", wait.as_secs() / 60),
                 })),
-                Err(install::SetupError::Exit(c)) => Err(Retry(format!("{fail} ({} {c})", lang.t("Setup endete mit Code", "setup exit code")))),
+                Err(install::SetupError::Exit(c)) => Err(Retry(setup_exit_text(c, lang, crate::full_backup::default_root().as_deref()))),
                 Err(install::SetupError::Start(e) | install::SetupError::Wait(e)) => Err(Retry(format!("{fail} ({e})"))),
             }
         }
@@ -1177,7 +1220,7 @@ mod tests {
         let exe = d.join("paneldeck.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
         let offer = Offer { version: v.clone(), plan: Plan::Install { asset, sums }, major: false, pack: None, full: None, extras: release::Extras::default() };
-        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap();
+        install(&exe, Some(Flavor::Portable), &p, &want, &offer, PreBackup::default(), Lang::En, &[]).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
         assert_eq!(std::fs::read(d.join("paneldeck.exe.old")).unwrap(), b"MZ old");
         // Dieses ZIP enthält keine ConPTY: nichts angelegt.
@@ -1242,12 +1285,12 @@ mod tests {
         let exe = d.join("paneldeck.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
         let offer = Offer { version: v, plan: Plan::Install { asset, sums }, major: false, pack: None, full: None, extras: release::Extras::default() };
-        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap_err();
+        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, PreBackup::default(), Lang::En, &[]).unwrap_err();
         assert!(matches!(&e, InstallFail::Discard(t) if t.contains("was changed")), "{e:?}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         assert!(!p.exists());
         // Datei fehlt ganz: ebenfalls verwerfen (neuer Download nötig)
-        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap_err();
+        let e = install(&exe, Some(Flavor::Portable), &p, &want, &offer, PreBackup::default(), Lang::En, &[]).unwrap_err();
         assert!(matches!(&e, InstallFail::Discard(t) if t.contains("missing")), "{e:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1325,15 +1368,77 @@ mod tests {
         std::fs::write(&file, b"not a zip").unwrap();
         let want = sha256::digest(b"not a zip");
         // Datenbank fehlt → Sicherung scheitert → nichts wird angefasst
-        let e = install(&exe, Some(Flavor::Portable), &file, &want, &offer, Some((d.join("missing.db"), d.join("backups"))), Lang::En, &[]).unwrap_err();
+        let e = install(&exe, Some(Flavor::Portable), &file, &want, &offer, PreBackup { db: Some((d.join("missing.db"), d.join("backups"))), full: None }, Lang::En, &[]).unwrap_err();
         assert!(matches!(&e, InstallFail::Retry(t) if t.contains("Backup failed")), "{e:?}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         // Mit echter Datenbank wird gesichert
         let db = d.join("paneldeck.db");
         rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);").unwrap();
-        let _ = install(&exe, Some(Flavor::Portable), &file, &want, &offer, Some((db, d.join("backups"))), Lang::En, &[]);
+        let _ = install(&exe, Some(Flavor::Portable), &file, &want, &offer, PreBackup { db: Some((db, d.join("backups"))), full: None }, Lang::En, &[]);
         assert_eq!(crate::backup::list(&d.join("backups")).len(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #472: vor jedem Selbst-Update eine Komplett-Sicherung `-pre-<neue Version>`; scheitert sie, bleibt alles unverändert.
+    #[test]
+    fn full_backup_before_every_update() {
+        let d = tmp("fullpre");
+        let exe = d.join("paneldeck.exe");
+        std::fs::write(&exe, b"MZ old").unwrap();
+        let v = Version::new(9, 2, 0);
+        let a = release::Asset { name: "x".into(), url: String::new(), size: 0 };
+        let offer = Offer { version: v, plan: Plan::Install { asset: a.clone(), sums: a }, major: false, pack: None, full: None, extras: release::Extras::default() };
+        let file = d.join("none.zip");
+        std::fs::write(&file, b"not a zip").unwrap();
+        let want = sha256::digest(b"not a zip");
+        let root = d.join("Paneldeck-Backups");
+        // Datenordner fehlt → Sicherung scheitert → nichts wird angefasst
+        let missing = crate::full_backup::Store::new(root.clone(), d.join("missing-data"));
+        let e = install(&exe, Some(Flavor::Portable), &file, &want, &offer, PreBackup { db: None, full: Some((missing, 7)) }, Lang::En, &[]).unwrap_err();
+        assert!(matches!(&e, InstallFail::Retry(t) if t.contains("Full backup failed")), "{e:?}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
+        // Mit Datenordner: Sicherung `-pre-9.2.0` entsteht vor dem (hier scheiternden) Tausch
+        let data = d.join("paneldeck-data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("settings.json"), "{}").unwrap();
+        let store = crate::full_backup::Store::new(root.clone(), data.clone());
+        let e = install(&exe, Some(Flavor::Portable), &file, &want, &offer, PreBackup { db: None, full: Some((store.clone(), 7)) }, Lang::En, &[]).unwrap_err();
+        assert!(matches!(e, InstallFail::Discard(_)), "das ZIP ist kaputt: {e:?}");
+        let list = store.list(false);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, crate::full_backup::Kind::PreUpdate("9.2.0".into()));
+        assert!(list[0].path.join("settings.json").is_file());
+        // Ohne Installationsart (kein Selbst-Update möglich): keine Sicherung
+        let _ = install(&exe, None, &file, &want, &offer, PreBackup { db: None, full: Some((store.clone(), 7)) }, Lang::En, &[]);
+        assert_eq!(store.list(false).len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn backup_done_only_for_the_installers_data_folder() {
+        let exe = Path::new(r"C:\P\Paneldeck\paneldeck.exe");
+        let b = Path::new(r"C:\B\x-pre-9.9.9");
+        let own = Path::new(r"C:\P\Paneldeck\paneldeck-data");
+        let installed = backup_done_for(Some(Flavor::Installed), own, exe, b);
+        if cfg!(windows) {
+            assert_eq!(installed.as_deref(), Some(b));
+        } else {
+            assert_eq!(installed, None);
+        }
+        assert_eq!(backup_done_for(Some(Flavor::Portable), own, exe, b), None, "kein Installer");
+        assert_eq!(backup_done_for(Some(Flavor::Installed), Path::new(r"D:\pd"), exe, b), None, "anderer Datenordner: der Installer sichert selbst");
+    }
+
+    #[test]
+    fn setup_exit_code_two_names_the_backup_problem() {
+        let root = Path::new(r"C:\U\AppData\Local\Paneldeck-Backups");
+        let en = setup_exit_text(2, Lang::En, Some(root));
+        assert!(en.contains("could not back up") && en.contains(r"C:\U\AppData\Local\Paneldeck-Backups") && en.contains("changed nothing"), "{en}");
+        let de = setup_exit_text(2, Lang::De, None);
+        assert!(de.contains("nicht sichern") && de.contains("Paneldeck-Backups"), "{de}");
+        assert!(!en.contains("exit code"));
+        assert_eq!(setup_exit_text(5, Lang::En, Some(root)), "Installation failed (setup exit code 5)");
+        assert_eq!(setup_exit_text(5, Lang::De, None), "Installation fehlgeschlagen (Setup endete mit Code 5)");
     }
 
     /// Lokaler Schein-Release-Feed von `tools/update-feed.sh` (nur von Hand, kein Netz):
@@ -1353,7 +1458,7 @@ mod tests {
             if flavor == Flavor::Portable {
                 let exe = d.join("paneldeck.exe");
                 std::fs::write(&exe, b"MZ old").unwrap();
-                install(&exe, Some(flavor), &p, &want, &offer, None, Lang::En, &[]).unwrap();
+                install(&exe, Some(flavor), &p, &want, &offer, PreBackup::default(), Lang::En, &[]).unwrap();
                 assert_eq!(&std::fs::read(&exe).unwrap()[..2], b"MZ");
                 assert!(d.join("paneldeck.exe.old").is_file());
             }
@@ -1437,7 +1542,7 @@ mod tests {
         assert!(pf.starts_with(&dir) && pf.is_file() && last == packz.len() as u64);
         // Installieren: erst das Programm, dann das Paket
         let offer = Offer { version: v.clone(), plan: Plan::Install { asset: main_asset.clone(), sums: sums_asset.clone() }, major: false, pack: Some(pa.clone()), full: None, extras: release::Extras::default() };
-        install(&exe, Some(Flavor::Portable), &p, &want, &offer, None, Lang::En, &[]).unwrap();
+        install(&exe, Some(Flavor::Portable), &p, &want, &offer, PreBackup::default(), Lang::En, &[]).unwrap();
         assert_eq!(install_pack(&exe, &pf, &pw, &v, Lang::En, None), None);
         assert_eq!(std::fs::read(&exe).unwrap(), fake_exe());
         assert_eq!(std::fs::read(d.join("app").join("langpack").join("tools").join("x").join("tool.json")).unwrap(), br#"{"n": 1}"#);
@@ -1640,7 +1745,7 @@ mod tests {
         let PackDl::Ready(pf, pw) = pack_in_zip(&text, &fname, &path, Lang::En).unwrap() else { panic!() };
         let PackDl::Ready(lf, lw) = llama_in_zip(&exe, &fname, &text, &path, Lang::En, true).unwrap() else { panic!() };
         assert_eq!(llama_in_zip(&exe, &fname, &text, &path, Lang::En, false).unwrap(), PackDl::Skipped, "nicht angehakt: nie ungefragt");
-        let lock = install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]).unwrap();
+        let lock = install(&exe, Some(Flavor::Portable), &path, &want, &offer, PreBackup::default(), Lang::En, &[]).unwrap();
         assert!(lock.is_some(), "H23: der geprüfte Handle des Full-ZIPs bleibt für Paket und llama.cpp");
         if cfg!(windows) {
             assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err(), "solange gegen Schreiben gesperrt");
@@ -1666,7 +1771,7 @@ mod tests {
         let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         std::io::Write::write_all(&mut f, b"XX").unwrap();
         drop(f);
-        assert!(matches!(install(&exe, Some(Flavor::Portable), &path, &want, &offer, None, Lang::En, &[]), Err(InstallFail::Discard(_))));
+        assert!(matches!(install(&exe, Some(Flavor::Portable), &path, &want, &offer, PreBackup::default(), Lang::En, &[]), Err(InstallFail::Discard(_))));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

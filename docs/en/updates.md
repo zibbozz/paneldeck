@@ -38,6 +38,18 @@ A jump to a **new major version** (e.g. 2.x → 3.0) shows a clear warning, and 
 
 A copy counts as *installed* when the installer's uninstall entry points to exactly its folder; every other copy (also a portable copy next to an installation) is *portable*.
 
+## Backups and the overview page
+*(since 3.5.2)* Your data is backed up before every update – also when something goes wrong:
+- **Self-update:** before the setup or the new files are started, Paneldeck makes a [full backup](data-and-backups.md#full-backup-of-the-data-folder) of the data folder (`<date>_<time>-pre-<new version>` in `%LOCALAPPDATA%\Paneldeck-Backups`) – for installed and portable copies, the AppImage and macOS. If that backup fails, the update is cancelled and nothing changes. The installer gets the switch `/BACKUPDONE="<backup>"` and then skips its own copy – but only if that backup really exists and belongs to its data folder; otherwise it copies itself.
+- **Installer:** before it changes anything, it copies an existing `paneldeck-data` next to `paneldeck.exe` to `Paneldeck-Backups\<date>_<time>-pre-<version>`. If that fails, it stops with exit code 2 and changes nothing; the self-update then says so (*The setup could not back up your data …*) and names the backup folder.
+- **Uninstaller:** data is kept by default. The component *Delete data* is unticked; if you tick it, the data folder is first copied to `Paneldeck-Backups\<date>_<time>-pre-uninstall` (Paneldeck never deletes these) and only deleted if that worked.
+
+Pages of the installer (not in silent mode):
+- **Paneldeck data found:** the installer looks for Paneldeck data in other places – the registry (install folder, autostart, context menu, `PANELDECK_DATA`), the standard places (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck`) and the list [`data-folders.txt`](data-and-backups.md#list-of-data-folders-data-folderstxt) that Paneldeck writes at every start; never whole drives. Each find shows path, version, last change and size. The chosen one is **copied** into the data folder of this installation (the original stays). If the target data folder is still empty, the newest find is preselected; if it already has data, *Do not take over* is preselected, and taking over needs the tick *Replace target (backed up first)*. The page only appears when something was found. A silent setup (self-update) never takes over.
+- **Overview** right before installing: *Update from X (Full) to Y (Full)*, *New installation*, *Reinstall* or *Downgrade* (with a warning), the program folder, the data folder with its size, the copy that is taken over, where the backup goes and every component with *new*, *updated* or *kept as it is*. To change anything, click *Back*.
+
+You can also take over data later inside Paneldeck: see [Take over data from another place](data-and-backups.md#take-over-data-from-another-place).
+
 ## Integrity
 - Every release from 2.1.0 on has an additional asset **`SHA256SUMS.txt`** with the SHA-256 checksums of the installer and the ZIP (format of `sha256sum`). The download is checked against it and **discarded on a mismatch** ("Checksum mismatch – the download was discarded."), and checked again right before installing.
 - Releases **without** `SHA256SUMS.txt` (2.0.0 and older) are only announced, never installed automatically.
