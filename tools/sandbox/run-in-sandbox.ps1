@@ -58,7 +58,10 @@ try {
   $utArgs += @('-Exe', (Join-Path $in 'paneldeck.exe'))
   if (Test-Path (Join-Path $in 'paneldeck-ls.exe')) { $utArgs += @('-Ls', (Join-Path $in 'paneldeck-ls.exe')) }
   New-Item -ItemType Directory -Force 'C:\pdtmp' | Out-Null
-  $ut = & powershell.exe @utArgs 2>&1 | Out-String
+  # stderr des Kindes (z. B. eine nicht abbrechende Fehlermeldung) darf hier nicht zum Abbruch führen – sonst geht
+  # die ganze Ausgabe des Update-Tests verloren.
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { $ut = & powershell.exe @utArgs 2>&1 | ForEach-Object { "$_" } | Out-String } finally { $ErrorActionPreference = $eap }
   Add-Content -Path (Join-Path $outDir 'update-test.txt') -Value $ut -Encoding UTF8
   $sum = ($ut -split "`r?`n" | Where-Object { $_ -match '^Ergebnis:' } | Select-Object -Last 1)
   Check "A: update-test.ps1 ohne Fehler ($sum)" ($sum -match ', 0 fehlgeschlagen') 'siehe out\update-test.txt'
