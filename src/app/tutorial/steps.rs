@@ -1258,6 +1258,20 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        // Genaue Speicher-Vorschau mit llama-fit-params (#409, 3.6.0).
+        id: "chat.llamacpp_fit",
+        since: "3.6.0",
+        spot: Some(Spot::ModelsServers),
+        title: tx("Passt das Modell in den Speicher?", "Does the model fit into memory?"),
+        body: tx(
+            "Neu: Klappe ein llama.cpp-Modell auf – bei „llama-server“ rechnet Paneldeck im Hintergrund mit llama-fit-params genau aus, wie viel Arbeits- und Grafikspeicher das Modell mit seinen Einstellungen braucht (passt, knapp oder passt nicht), ohne es zu laden. Eine Tabelle zeigt den Speicher je Gerät; „Empfehlung übernehmen“ setzt die Werte, die llama.cpp berechnet hat, und „Kontext auf 64K“ bzw. „N Plätze einrichten“ ändern nur Kontext und Plätze – sie gelten nach dem nächsten Neustart des Modells. Geht die genaue Rechnung nicht, steht die Schätzung (≈) mit dem Grund da. Abschalten und den Sicherheitsabstand stellst du beim Server ein.",
+            "New: open a llama.cpp model – under “llama-server” Paneldeck calculates in the background with llama-fit-params exactly how much RAM and graphics memory the model needs with its settings (fits, tight or does not fit), without loading it. A table shows the memory per device; “Apply recommendation” sets the values llama.cpp calculated, and “Set context to 64K” or “Set up N slots” change only the context and slots – they apply after the model is restarted. If the exact calculation is not possible, the estimate (≈) is shown with the reason. You can switch it off and set the safety margin at the server.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.levels",
         since: "2.2.0",
         spot: Some(Spot::ModelsServers),
@@ -1715,7 +1729,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.5.2";
+pub(super) const TUTORIAL_VERSION: &str = "3.6.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

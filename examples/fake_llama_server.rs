@@ -26,7 +26,7 @@ const FIT_HELP: &str = include_str!("../src/llm/llamacpp/testdata/fit-params-hel
 /// `fitload` = Ladefehler (Exit 1), `fitcrash` = Absturz (Windows 0xC0000005, sonst SIGSEGV), `fitslow` = hängt (Zeitlimit),
 /// `fitsmall` = ohne `-c` höchstens 70000 Kontext, `moe` = Experten-Muster (`-ot`) für 3 Schichten bei `-ngl auto`,
 /// `gpu` = eine (Ersatz-)Grafikkarte, wenn nicht `-dev none` (Zahlen frei erfunden: der Entwicklungsrechner konnte das
-/// echte Format der Zeilen für Grafikkarten nicht messen). Die Zahl der Aufrufe zählt `PANELDECK_FAKE_FIT_LOG` (Datei, wenn gesetzt).
+/// echte Format der Zeilen für Grafikkarten nicht messen). Die Aufrufe zählt die Datei `fit-calls.log` neben dem Programm.
 fn fit_params(args: &[String]) {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{FIT_HELP}");
@@ -36,9 +36,10 @@ fn fit_params(args: &[String]) {
         println!("version: 1.1.0-dev (build 12835, commit fake)");
         return;
     }
-    if let Ok(f) = std::env::var("PANELDECK_FAKE_FIT_LOG") {
+    // Aufrufe zählen: Datei `fit-calls.log` neben dem Programm (die Umgebung wird von Paneldeck bereinigt).
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         use std::io::Write as _;
-        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("fit-calls.log")) {
             let _ = writeln!(o, "{}", args.join(" "));
         }
     }

@@ -1652,6 +1652,7 @@ c.close()
   if ($FakeLlama) {
     $llDir = New-Item -ItemType Directory -Force "$work\llama"; $llModels = New-Item -ItemType Directory -Force "$work\llama\models"
     Copy-Item $FakeLlama "$llDir\llama-server.exe"
+    Copy-Item $FakeLlama "$llDir\llama-fit-params.exe"   # #409: der Ersatz antwortet unter diesem Namen wie llama-fit-params
     [IO.File]::WriteAllBytes("$llModels\Smoke-Llama-8B-Q4_K_M.gguf", [byte[]](0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0))
     $pl = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $pl.Start(); $llPort = $pl.LocalEndpoint.Port; $pl.Stop()
     $jp = { param($x) ([string]$x) -replace '\\', '\\' }
@@ -1725,6 +1726,12 @@ c.close()
     $ls = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-llama' }
     $lmod = @($ls.models)[0]
     Check 'llamacpp_list_models: kind llamacpp, host leer, Modell mit state off, jinja aus, keine Werkzeuge' ($ls.kind -eq 'llamacpp' -and $ls.host -eq '' -and $lmod.name -eq 'smoke-llama' -and $lmod.state -eq 'off' -and $lmod.jinja -eq $false -and $lmod.tools -eq $false -and $lmod.context_current -eq 32768 -and $lmod.quantization -eq 'Q4_K_M' -and $lmod.parameters -eq '8B') $lm.text
+    # Genaue Speicher-Vorschau (#409): list_models.fit stoesst die Berechnung an (pending), kurz danach exact.
+    $fit = $lmod.fit
+    Check 'llamacpp_fit: list_models hat fit mit quality/verdict/need_mb/recommended' ($null -ne $fit -and @('pending', 'exact', 'approx') -contains $fit.quality -and $null -ne $fit.PSObject.Properties['recommended']) ($fit | ConvertTo-Json -Compress)
+    for ($i = 0; $i -lt 40 -and $fit.quality -ne 'exact'; $i++) { Start-Sleep -Milliseconds 500; $fit = (@((Tool 'list_models').data.servers | Where-Object { $_.id -eq 'srv-llama' }).models)[0].fit }
+    Check 'llamacpp_fit: exact mit verdict ok und need_mb.ram > 0, ohne Pfade' ($fit.quality -eq 'exact' -and $fit.verdict -eq 'ok' -and $fit.need_mb.ram -gt 0 -and ($fit | ConvertTo-Json -Compress) -notmatch [regex]::Escape("$work")) ($fit | ConvertTo-Json -Compress)
+    Check 'llamacpp_fit: recommended nennt nur berechnete Felder (CPU: keine GPU-Schichten, kein Kontext)' ($null -eq $fit.recommended.gpu_layers -and $null -eq $fit.recommended.context) ($fit | ConvertTo-Json -Compress)
     Check 'llamacpp_list_models: keine Pfade, kein Port' ($lm.text -notmatch [regex]::Escape("$work") -and $lm.text -notmatch "\b$llPort\b" -and $lm.text -notmatch 'llama-server\.exe') $lm.text
     Check 'llamacpp_tools_list: load_model (Steuern)' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'load_model')
     Check 'llamacpp_load_model: unbekanntes Modell -> not_found' ((Code (Tool 'load_model' @{ model = 'gibts-nicht' })) -eq 'not_found')

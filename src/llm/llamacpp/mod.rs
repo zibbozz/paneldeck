@@ -25,6 +25,7 @@ pub mod scan;
 use super::config::LlmServer;
 use crate::state::Lang;
 use manager::{Key, LaunchSpec};
+use opts::LlamaOpts;
 use std::time::Duration;
 
 /// Startangaben eines eingerichteten Modells aus den Einstellungen (Schlüssel wird entschlüsselt).
@@ -96,15 +97,20 @@ pub fn file_info_now(server: &LlmServer, model: &str) -> Option<gguf::GgufInfo> 
 /// Anfrage für die genaue Speicher-Vorschau eines Modells (`None` ohne Datei).
 pub fn fit_request(server: &LlmServer, model: &str) -> Option<fit_service::Request> {
     let o = server.model_cfg(model).llamacpp.filter(|o| !o.file.is_empty())?;
+    Some(fit_request_for(server, model, &o, start_ctx(server, model)))
+}
+
+/// Wie [`fit_request`] mit Feldern, die noch nicht gespeichert sind (Einstellungsseite) und gegebenem Kontext.
+pub fn fit_request_for(server: &LlmServer, model: &str, o: &LlamaOpts, ctx: u32) -> fit_service::Request {
     let sc = &server.llamacpp;
-    Some(fit_service::Request {
+    fit_service::Request {
         key: Key::new(&server.id, model),
         program: sc.program.clone(),
         backend: o.backend,
         force_cpu: false,
-        input: fit::FitInput::from_opts(&o, start_ctx(server, model), sc.fit_margin(), false),
+        input: fit::FitInput::from_opts(o, ctx, sc.fit_margin(), false),
         gpu_suggestion: true,
-    })
+    }
 }
 
 /// Grobe Schätzung (≈) für ein Modell mit seinen Startfeldern: Bedarf, freier Speicher und Urteil mit denselben
@@ -120,13 +126,45 @@ pub struct Approx {
 pub fn approx_for(server: &LlmServer, model: &str, ctx: Option<u32>) -> Option<Approx> {
     let o = server.model_cfg(model).llamacpp.filter(|o| !o.file.is_empty())?;
     let info = file_info_now(server, model)?;
-    let ctx = ctx.unwrap_or_else(|| start_ctx(server, model));
-    let size = manager::model_bytes(&o);
-    let (off, kv_gpu) = manager::offload_of(&o, &info, o.backend == opts::Backend::Cpu);
-    let need = memory::estimate(size, memory::kv_bytes(&info, ctx, o.cache_type_k.as_deref(), o.cache_type_v.as_deref()), off, kv_gpu);
+    Some(approx_with(server, &o, &info, ctx.unwrap_or_else(|| start_ctx(server, model))))
+}
+
+/// Grobe Schätzung für gegebene Felder und Kontext.
+pub fn approx_with(server: &LlmServer, o: &LlamaOpts, info: &gguf::GgufInfo, ctx: u32) -> Approx {
+    let size = manager::model_bytes(o);
+    let (off, kv_gpu) = manager::offload_of(o, info, o.backend == opts::Backend::Cpu);
+    let need = memory::estimate(size, memory::kv_bytes(info, ctx, o.cache_type_k.as_deref(), o.cache_type_v.as_deref()), off, kv_gpu);
     let free = memory::Free { ram: memory::free_ram(), vram: None };
     let verdict = fit::verdict_approx(&memory::Need { ram: need.ram, vram: 0 }, &free, memory::total_ram(), u64::from(server.llamacpp.fit_margin()));
-    Some(Approx { need, free, verdict, ctx })
+    Approx { need, free, verdict, ctx }
+}
+
+/// Was die Vorschau zeigt (ohne etwas anzustoßen).
+#[derive(Clone, Debug)]
+pub enum FitState {
+    /// Genaue Berechnung ausgeschaltet oder nicht möglich: grobe Schätzung (≈); `why` nennt den Grund.
+    Approx { approx: Approx, why: Option<fit::Unavailable> },
+    Pending,
+    Exact { res: Box<fit::FitResult>, verdict: Option<fit::Verdict>, rec: fit::Recommendation, age: Duration, stale: bool },
+}
+
+/// Stand der Vorschau für die Felder `o` und den Kontext `ctx` (liest nur den Zwischenspeicher).
+pub fn fit_state(server: &LlmServer, o: &LlamaOpts, req: &fit_service::Request, info: &gguf::GgufInfo, ctx: u32, own: Option<memory::Need>) -> FitState {
+    let approx = |why: Option<fit::Unavailable>| FitState::Approx { approx: approx_with(server, o, info, ctx), why };
+    if !server.llamacpp.fit_preview {
+        return approx(None);
+    }
+    match fit_service::service().peek(req) {
+        fit_service::Peek::None | fit_service::Peek::Pending => FitState::Pending,
+        fit_service::Peek::Ready { res, age, stale } => match res.unavailable().cloned() {
+            Some(u) => approx(Some(u)),
+            None => {
+                let v = fit::verdict(&res, &fit_service::free_now(own), u64::from(server.llamacpp.fit_margin()));
+                let rec = fit::recommend(&req.input, &res, Some(info));
+                FitState::Exact { res: Box::new(res), verdict: v, rec, age, stale }
+            }
+        },
+    }
 }
 
 /// Der eigene Anteil eines geladenen Modells am belegten Speicher (aus seiner genauen Berechnung beim Start).
@@ -145,14 +183,21 @@ pub fn others_loaded(server: &LlmServer, model: &str) -> (usize, u64) {
 /// Stößt die Berechnung im Hintergrund an, wenn noch keine da ist.
 pub fn fit_summary(server: &LlmServer, model: &str) -> fit::Summary {
     let Some(req) = fit_request(server, model) else { return fit::Summary::unavailable() };
-    let Some(info) = file_info_now(server, model) else {
-        // Datei fehlt: nichts zu rechnen; Kopf wird noch gelesen: gleich fertig.
-        return if std::path::Path::new(&req.input.file).is_file() { fit::Summary::pending() } else { fit::Summary::unavailable() };
-    };
+    let path = std::path::Path::new(&req.input.file);
+    // Datei fehlt: nichts zu rechnen; Kopf wird noch gelesen: gleich fertig. Ist der Kopf unlesbar, rechnet
+    // llama-fit-params trotzdem (und meldet den Fehler selbst); nur die grobe Schätzung und die Empfehlung brauchen ihn.
+    let head = scan::header_now(path);
+    if head.is_none() {
+        return if path.is_file() { fit::Summary::pending() } else { fit::Summary::unavailable() };
+    }
+    let info = head.and_then(Result::ok);
     let margin = u64::from(server.llamacpp.fit_margin());
-    let approx = |reason: Option<&'static str>| match approx_for(server, model, None) {
-        Some(a) => fit::Summary::approx(Some(a.verdict), &a.need, reason),
-        None => fit::Summary::unavailable(),
+    let approx = |reason: Option<&'static str>| match (&info, server.model_cfg(model).llamacpp) {
+        (Some(i), Some(o)) => {
+            let a = approx_with(server, &o, i, start_ctx(server, model));
+            fit::Summary::approx(Some(a.verdict), &a.need, reason)
+        }
+        _ => fit::Summary { reason, ..fit::Summary::unavailable() },
     };
     if !server.llamacpp.fit_preview {
         return approx(Some("disabled"));
@@ -167,7 +212,7 @@ pub fn fit_summary(server: &LlmServer, model: &str) -> fit::Summary {
                 Some(u) => approx(Some(u.code())),
                 None => {
                     let v = fit::verdict(&res, &fit_service::free_now(own_share(server, model)), margin);
-                    fit::Summary::exact(&res, v, fit::recommend(&req.input, &res, Some(&info)))
+                    fit::Summary::exact(&res, v, fit::recommend(&req.input, &res, info.as_ref()))
                 }
             }
         }

@@ -627,4 +627,178 @@ mod tests {
         assert!(Service::stale(&Stored { res, at: Instant::now(), epoch }), "Server gestartet oder beendet");
         assert!(!Service::stale(&Stored { res: cpu, at: Instant::now(), epoch }));
     }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Dienst mit dem Ersatz-Programm (`examples/fake_llama_server.rs` als `llama-fit-params`)
+
+    use crate::llm::llamacpp::opts::{Backend, LlamaOpts};
+    use crate::llm::llamacpp::program::Origin;
+
+    struct Rig {
+        svc: &'static Service,
+        dir: PathBuf,
+        req: Request,
+    }
+
+    /// Ordner mit Kopien des Ersatz-Programms als `llama-server` und (außer bei `with_fit == false`) `llama-fit-params`;
+    /// `vulkan` = Ordner heißt `vulkan` (der Ersatz-Server meldet dann ein Gerät). Modelldatei `<model>.gguf`.
+    fn rig(tag: &str, model: &str, vulkan: bool, with_fit: bool) -> Option<Rig> {
+        let fake = crate::llm::llamacpp::tests::fake_exe()?;
+        let root = std::env::temp_dir().join(format!("paneldeck-test-fitsvc-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = if vulkan { root.join("vulkan") } else { root.clone() };
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = dir.join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" });
+        std::fs::copy(&fake, &server).unwrap();
+        if with_fit {
+            std::fs::copy(&fake, dir.join(fit::exe_name())).unwrap();
+        }
+        let file = root.join(format!("{model}.gguf"));
+        std::fs::write(&file, b"GGUF").unwrap();
+        let svc: &'static Service = Box::leak(Box::new(Service::new()));
+        let cpu_only = !vulkan;
+        let srv = server.clone();
+        svc.set_resolver(Arc::new(move |_| Ok(Program { path: srv.clone(), origin: Origin::Bundled, variant: if cpu_only { "cpu".into() } else { "vulkan".into() }, cpu_only })));
+        svc.set_data_dir(root.clone());
+        let o = LlamaOpts::with_file(&file.display().to_string());
+        let req = Request { key: Key::new(&format!("srv-{tag}"), model), program: String::new(), backend: if cpu_only { Backend::Cpu } else { Backend::Auto }, force_cpu: cpu_only, input: FitInput::from_opts(&o, 8192, 1024, cpu_only), gpu_suggestion: false };
+        Some(Rig { svc, dir, req })
+    }
+
+    fn calls(r: &Rig) -> usize {
+        std::fs::read_to_string(r.dir.join("fit-calls.log")).map(|t| t.lines().count()).unwrap_or(0)
+    }
+
+    fn wait_ready(r: &Rig, req: &Request) -> FitResult {
+        let t = Instant::now();
+        loop {
+            if let Peek::Ready { res, .. } = r.svc.peek(req) {
+                return res;
+            }
+            assert!(t.elapsed() < Duration::from_secs(30), "keine Antwort: {:?}", r.svc.peek(req));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    #[test]
+    fn an_exact_result_is_cached_and_recalculated_only_on_request() {
+        let Some(r) = rig("ok", "model", false, true) else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        assert_eq!(r.svc.peek(&r.req), Peek::None);
+        r.svc.submit(r.req.clone(), false);
+        let res = wait_ready(&r, &r.req);
+        assert_eq!(res.outcome, Outcome::Fit, "{res:?}");
+        assert!(res.exact() && !res.uses_gpu);
+        let (gpu, ram) = res.need_mib(false);
+        assert_eq!((gpu, ram > 1000), (0, true), "Bedarf aus der Host-Zeile");
+        assert_eq!(calls(&r), 1);
+        // Ohne Änderung nicht noch einmal rechnen; das Ergebnis eines CPU-Laufs veraltet nicht.
+        r.svc.submit(r.req.clone(), false);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(calls(&r), 1, "aus dem Zwischenspeicher");
+        assert!(matches!(r.svc.peek(&r.req), Peek::Ready { stale: false, .. }));
+        // „Neu berechnen“
+        r.svc.submit(r.req.clone(), true);
+        let t = Instant::now();
+        while calls(&r) < 2 {
+            assert!(t.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        // Andere Startfelder = anderer Schlüssel
+        let other = Request { input: r.req.input.clone().with_ctx(16384), ..r.req.clone() };
+        assert_eq!(r.svc.peek(&other), Peek::None);
+        let log = std::fs::read_to_string(r.dir.join("fit-calls.log")).unwrap();
+        for l in log.lines() {
+            assert!(l.contains("--log-jsonl") && l.contains("-fitt 1024") && !l.contains("--jinja") && !l.contains("--host"), "{l}");
+        }
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
+    #[test]
+    fn exit_codes_and_texts_become_the_right_outcome() {
+        let Some(no) = rig("no", "fitno", false, true) else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        no.svc.submit(no.req.clone(), false);
+        let res = wait_ready(&no, &no.req);
+        assert_eq!(res.outcome, Outcome::DoesNotFit, "passt nicht ist eine genaue Antwort: {res:?}");
+        assert!(res.exact());
+        let load = rig("load", "fitload", false, true).unwrap();
+        load.svc.submit(load.req.clone(), false);
+        assert_eq!(wait_ready(&load, &load.req).unavailable(), Some(&Unavailable::ModelUnreadable));
+        let crash = rig("crash", "fitcrash", false, true).unwrap();
+        crash.svc.submit(crash.req.clone(), false);
+        let res = wait_ready(&crash, &crash.req);
+        assert!(matches!(res.unavailable(), Some(Unavailable::Crashed { remembered: false, .. })), "{res:?}");
+        assert!(crash.svc.crash_known(&crash.req).is_none(), "ohne Grafikkarte wird kein Absturz gemerkt");
+        let none = rig("nofit", "model", false, false).unwrap();
+        none.svc.submit(none.req.clone(), false);
+        assert_eq!(wait_ready(&none, &none.req).unavailable(), Some(&Unavailable::Missing));
+        for r in [no, load, crash, none] {
+            let _ = std::fs::remove_dir_all(r.dir);
+        }
+    }
+
+    #[test]
+    fn a_newer_request_for_the_same_model_replaces_a_slow_one() {
+        let Some(slow) = rig("slow", "fitslow", false, true) else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        slow.svc.submit(slow.req.clone(), false);
+        let t = Instant::now();
+        while calls(&slow) < 1 {
+            assert!(t.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        // Neue Startfelder desselben Modells: der hängende Prozess wird beendet, das neue Ergebnis kommt schnell.
+        let quick_file = slow.dir.join("quick.gguf");
+        std::fs::write(&quick_file, b"GGUF").unwrap();
+        let mut quick = slow.req.clone();
+        quick.input.file = quick_file.display().to_string();
+        slow.svc.submit(quick.clone(), false);
+        assert_eq!(wait_ready(&slow, &quick).outcome, Outcome::Fit);
+        assert_eq!(slow.svc.peek(&slow.req), Peek::None, "ein abgebrochener Lauf hinterlässt kein Ergebnis");
+        let _ = std::fs::remove_dir_all(slow.dir);
+    }
+
+    #[test]
+    fn a_gpu_crash_is_remembered_and_try_again_forgets_it() {
+        let Some(r) = rig("gpucrash", "fitcrashgpu", true, true) else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        let mut req = r.req.clone();
+        req.input.gpu_layers = GpuLayers::Auto;
+        req.input.cpu_only = false;
+        r.svc.submit(req.clone(), false);
+        let res = wait_ready(&r, &req);
+        assert!(matches!(res.unavailable(), Some(Unavailable::Crashed { remembered: false, .. })), "{res:?}");
+        assert!(r.svc.crash_known(&req).is_some(), "Absturz gemerkt");
+        // Zweiter Versuch mit gleichem Programm und Gerät: nicht noch einmal gestartet.
+        let before = calls(&r);
+        r.svc.submit(req.clone(), true);
+        let res = wait_ready(&r, &req);
+        assert!(matches!(res.unavailable(), Some(Unavailable::Crashed { remembered: true, .. })), "{res:?}");
+        assert_eq!(calls(&r), before, "nicht erneut versucht");
+        // „Erneut versuchen“
+        r.svc.forget_crash(&req);
+        assert!(r.svc.crash_known(&req).is_none());
+        r.svc.submit(req.clone(), true);
+        let t = Instant::now();
+        while calls(&r) <= before {
+            assert!(t.elapsed() < Duration::from_secs(30), "kein neuer Versuch");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
+    #[test]
+    fn a_gpu_result_goes_stale_and_the_gpu_suggestion_comes_from_a_second_call() {
+        let Some(r) = rig("gpu", "gpumodel", true, true) else { return eprintln!("fake_llama_server fehlt – übersprungen") };
+        let mut req = r.req.clone();
+        req.input.gpu_layers = GpuLayers::N(0);
+        req.input.cpu_only = false;
+        req.gpu_suggestion = true;
+        r.svc.submit(req.clone(), false);
+        let res = wait_ready(&r, &req);
+        assert_eq!(res.outcome, Outcome::Fit, "{res:?}");
+        assert_eq!(calls(&r), 2, "Aufruf mit 0 Schichten und der Vorschlag mit -ngl auto");
+        assert_eq!(res.gpu.as_ref().and_then(|g| g.layers), Some(33), "{res:?}");
+        assert!(r.svc.peek(&req) != Peek::None);
+        bump_gpu_epoch();
+        assert!(matches!(r.svc.peek(&req), Peek::Ready { stale: true, .. }) || !res.uses_gpu, "mit Grafikkarte veraltet es, wenn ein Server startet oder endet");
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
 }

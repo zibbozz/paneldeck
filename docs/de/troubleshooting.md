@@ -40,6 +40,7 @@ Jedes Release wird vor der Veröffentlichung mit Microsoft Defender geprüft (`t
 
 ## Chats mit lokalen Modellen
 - Server nicht erreichbar, Modell nicht gefunden, Kontext zu klein, ein Modell nutzt keine Werkzeuge: siehe [Chats – Fehlersuche](chat.md#fehlersuche).
+- Die Speicher-Vorschau sagt „Genaue Berechnung nicht möglich (…)“ und zeigt nur die Schätzung (≈): Der Grund steht in der Klammer – `llama-fit-params` fehlt oder ist zu alt (es muss neben `llama-server` liegen; nimm *llama.cpp installieren* oder einen eigenen Build eines aktuellen llama.cpp), Zeitlimit (15 s), Modelldatei nicht lesbar oder ein Absturz von `llama-fit-params` mit deinem Grafiktreiber. Nach einem Absturz merkt Paneldeck es sich je Programm, Gerät und Treiberversion und versucht es erst nach Klick auf **Erneut versuchen** wieder; Modelle starten weiter wie gewohnt, nur die genaue Vorschau fehlt. *Genaue Berechnung* beim Server schaltet sie ab.
 
 ## Updates
 - „Prüfsumme stimmt nicht – der Download wurde verworfen.“: Die Datei passte nicht zu `SHA256SUMS.txt`; später erneut versuchen oder von Hand herunterladen.

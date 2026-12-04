@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.6.0] - WIP
+
+### Added
+
+- llama.cpp: **exact memory preview** (#409) – next to *Settings → Models → Servers & models → llama-server* of every model, Paneldeck asks `llama-fit-params` (it ships next to `llama-server`) in the background how much memory the model needs with exactly its settings, instead of estimating. The line shows *fits*, *tight* or *does not fit* with GPU and RAM need against what is free right now, a table lists memory per device (model, context, compute, total, free), and a line says how many other models Paneldeck has loaded and how much they use. It is calculated when the model is opened or its settings change (700 ms after the last change) and on *Recalculate*; it never loads the model. Results with a graphics card expire after 60 seconds and when a server starts or ends. If the exact calculation is not possible (program missing or too old, timeout, crash, unreadable file) the rough estimate (≈) is shown with the reason; after a crash with a graphics driver Paneldeck does not try again until you click *Try again*. The start check of a model uses the exact result when there is one for exactly these settings (and says *exact* or *≈* in its warning); it still only warns and never blocks.
+- llama.cpp: **recommendation** – *Apply recommendation* writes the values llama.cpp calculated (GPU layers for `auto`, `-ncmoe` for MoE models) into the model's settings; a suggestion *With GPU* shows what a graphics card would change for a model that runs with 0 layers. Tensor splits and override patterns that cannot be expressed in the settings are only shown as a hint.
+- llama.cpp: buttons **Set context to 64K** and **Set up N slots** (up to N slots of 64K fit) set only `-c` and `-np`, show the exact need and say that they apply after the model is restarted – nothing is restarted automatically.
+- llama.cpp: new model field **Experts on CPU (`-ncmoe` / `-cmoe`)** for MoE models (*off*, a number or *all*); new server fields **Exact calculation** (on/off) and **Safety margin** (default 1024 MiB, 256 to 16384; goes into the calculation as `-fitt` and into the verdict).
+- Agent interface: `list_models` gives llama.cpp models the field **`fit`** (additive): `quality` (`exact`, `approx`, `pending`, `unavailable`), `verdict` (`ok`, `tight`, `no`, `null`), `need_mb` (`gpu`, `ram`), `recommended` (`gpu_layers`, `n_cpu_moe`, `context`) and `reason` for estimates. While the calculation runs `quality` is `pending` and the other fields are `null`. Never paths or device names.
+- Data format: `settings.json` → server `llamacpp.fit_margin_mib` and `llamacpp.fit_preview` (only written when different from the default), model `llamacpp.n_cpu_moe` (number or `"all"`); all optional.
+- The bundled llama.cpp component now contains `llama-fit-params`.
+- Tutorial: the “What's new” tour has a step for the exact memory preview.
+
+### Changed
+
+- llama.cpp: the memory line in the model settings is now the preview described above; the rough estimate stays as the fallback (≈). The warning when a model starts says whether it is exact or an estimate.
+
 ## [3.5.2] - 2026-12-04
 
 ### Added
@@ -823,6 +840,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/zibbozz/paneldeck/compare/v3.4.1...v3.5.0

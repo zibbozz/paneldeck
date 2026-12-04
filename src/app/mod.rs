@@ -70,6 +70,7 @@ mod osc52;
 mod link_ask;
 mod data_issues;
 mod list_edit;
+mod llama_fit_ui;
 mod llama_settings_ui;
 mod llama_ui;
 mod opts_tabs;
