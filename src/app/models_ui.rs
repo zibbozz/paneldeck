@@ -418,6 +418,59 @@ pub(super) fn compact_section(ui: &mut Ui, lang: Lang, s: &mut crate::chat::comp
     *s != before
 }
 
+/// Abschnitt „Agentenmodus“ (#328): Subagenten gleichzeitig, Modell je Art, `CLAUDE.md` zusätzlich lesen.
+/// `names` = bekannte Modellnamen aller Server. `true` = geändert (speichern).
+pub(super) fn agent_section(ui: &mut Ui, lang: Lang, s: &mut crate::chat::agent_mode::AgentSettings, names: &[String]) -> bool {
+    use crate::chat::agent_mode::{AgentSettings, SubType};
+    let before = s.clone();
+    ui.add_space(S2);
+    ui.label(RichText::new(lang.t("Agentenmodus der Chats", "Agent mode in chats")).strong());
+    ui.label(RichText::new(lang.t(
+        "Im Agentenmodus (Schalter „Chat | Agent“ neben „Senden“) arbeitet das Modell selbstständig, bis die Aufgabe erledigt ist, und kann Subagenten starten. Die Höchstzahl der Schritte steht je Modell unter „Server & Modelle“.",
+        "In agent mode (toggle “Chat | Agent” next to “Send”) the model works on its own until the task is done and can start subagents. The maximum number of steps is set per model under “Servers & models”.",
+    )).small().color(style::dim(ui)));
+    ui.add_space(S1);
+    row(ui, lang.t("Gleichzeitig", "At the same time"), |ui| {
+        ui.add(egui::DragValue::new(&mut s.parallel).range(1..=4));
+        ui.label(RichText::new(lang.t("Subagenten (llama.cpp: höchstens Plätze − 1, sonst nacheinander)", "subagents (llama.cpp: at most slots − 1, otherwise one after another)")).small().color(style::dim(ui)));
+    });
+    for kind in [SubType::Explore, SubType::Plan, SubType::General] {
+        let label = format!("{} {}", lang.t("Modell", "Model"), kind.label());
+        row(ui, &label, |ui| {
+            let same = lang.t("wie der Chat", "same as the chat");
+            let cur = s.model_for(kind).map(str::to_string);
+            let mut pick = cur.clone();
+            egui::ComboBox::from_id_salt(("chat_agent_model", kind.as_str())).selected_text(cur.clone().unwrap_or_else(|| same.to_string())).show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, same);
+                for n in names {
+                    ui.selectable_value(&mut pick, Some(n.clone()), n.as_str());
+                }
+            });
+            if pick != cur {
+                match pick {
+                    Some(m) => {
+                        s.models.insert(kind.as_str().to_string(), m);
+                    }
+                    None => {
+                        s.models.remove(kind.as_str());
+                    }
+                }
+            }
+        });
+    }
+    ui.label(RichText::new(lang.t(
+        "Ein anderes Modell nur, wenn es auf dem Server des Chats liegt, Werkzeuge und mindestens 64K Kontext hat und (llama.cpp) zwei Modelle gleichzeitig geladen sein dürfen – sonst nimmt der Subagent das Modell des Chats.",
+        "Another model only when it is on the chat's server, has tools and at least 64K context and (llama.cpp) two models may be loaded at once – otherwise the subagent uses the chat's model.",
+    )).small().color(style::dim(ui)));
+    row(ui, "CLAUDE.md", |ui| {
+        ui.checkbox(&mut s.claude_md, lang.t("zusätzlich zur AGENTS.md des Projekts lesen", "also read it next to the project's AGENTS.md"));
+    });
+    if *s != AgentSettings::default() && ui.small_button(lang.t("Standard", "Default")).clicked() {
+        *s = AgentSettings::default();
+    }
+    *s != before
+}
+
 /// Jetzt speichern? Sofort, wenn nicht gezogen wird; beim Ziehen spätestens nach 500 ms.
 pub(super) fn save_due(elapsed: std::time::Duration, dragging: bool) -> bool {
     !dragging || elapsed >= std::time::Duration::from_millis(500)
@@ -787,6 +840,15 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
             ui.add(egui::DragValue::new(&mut cfg.max_steps).range(1..=config::MAX_STEPS));
             ui.label(RichText::new(lang.t("Werkzeugaufrufe je Antwort", "tool calls per answer")).small().color(style::dim(ui)));
         });
+        // Agentenmodus (#328): eigene Höchstzahl je Aufgabe; der Standard (50) wird nicht gespeichert.
+        row(ui, lang.t("Agent: max. Schritte", "Agent: max steps"), |ui| {
+            use crate::chat::agent_mode::{DEFAULT_MAX_STEPS, MAX_MAX_STEPS, MIN_MAX_STEPS};
+            let mut n = cfg.agent_steps();
+            if ui.add(egui::DragValue::new(&mut n).range(MIN_MAX_STEPS..=MAX_MAX_STEPS)).changed() {
+                cfg.agent_max_steps = (n != DEFAULT_MAX_STEPS).then_some(n);
+            }
+            ui.label(RichText::new(lang.t("Werkzeugaufrufe je Aufgabe im Agentenmodus", "tool calls per task in agent mode")).small().color(style::dim(ui)));
+        });
         if is_llama && s.llama_without_jinja(name) && cfg.level != McpLevel::Off {
             ui.label(RichText::new(lang.t("Werkzeuge sind aus, weil Jinja aus ist (unten bei llama-server einschalten).", "Tools are off because Jinja is off (turn it on below under llama-server).")).small().color(warn_col()));
         }
@@ -1153,6 +1215,23 @@ impl super::App {
         let mut changed = false;
         super::settings_items::block(ui, cx, "chat_compact", false, |ui| {
             changed = compact_section(ui, lang, &mut self.settings.chat_compact);
+        });
+        self.models_page_done(&ctx, changed);
+    }
+
+    /// Einstellungen → Modelle → Agentenmodus (#328).
+    pub(super) fn models_agent_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        let lang = cx.lang;
+        let ctx = ui.ctx().clone();
+        let mut names: Vec<String> = self.settings.llm_servers.list.iter().flat_map(|s| s.models.iter().map(|m| m.name.clone()).chain(s.last_models.iter().map(|m| m.name.clone()))).collect();
+        names.sort();
+        names.dedup();
+        let mut changed = false;
+        let dir = self.dir.clone();
+        super::settings_items::block(ui, cx, "chat_agent", false, |ui| {
+            changed = agent_section(ui, lang, &mut self.settings.chat_agent, &names);
+            // Vorlage `agent-prompt.md` (#328: „bearbeitbar wie system-prompt.md“).
+            super::agent_prompt_ui::agent_prompt_section(ui, lang, &dir);
         });
         self.models_page_done(&ctx, changed);
     }

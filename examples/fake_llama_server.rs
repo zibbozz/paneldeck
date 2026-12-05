@@ -6,6 +6,12 @@
 //! `/infill` antwortet wie llama-server bei einem Modell ohne FIM-Tokens (501). Unter dem Dateinamen
 //! `llama-fit-params(.exe)` antwortet er wie dieses Programm (#409, siehe [`fit_params`]). Mit `LLAMA_API_KEY` in der Umgebung braucht alles außer
 //! `/health` den Schlüssel. Kein Teil der veröffentlichten Programme; `cargo test` baut ihn als Beispiel.
+//!
+//! Agentenmodus (#328): `-np N` teilt den Kontext auf N Plätze (`/props` meldet `n_ctx` je Platz und `total_slots`),
+//! jede Antwort trägt `timings` wie llama-server (Datenstrom: im Abschnitt mit `usage`), und jede Anfrage an
+//! `/v1/chat/completions` landet als Zeile in `fake-llama-requests.log` neben dem Programm (`id_slot`, Zahl der
+//! Werkzeuge, letzte Rolle). Liegt `fake-llama-script.json` neben dem Programm, antwortet er nach dessen Regeln mit Text
+//! und/oder Werkzeugaufrufen (siehe [`scripted`]), sonst mit einem Echo.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -148,6 +154,7 @@ fn main() {
     let ctx: u64 = arg(&args, &["-c", "--ctx-size"]).and_then(|c| c.parse().ok()).unwrap_or(4096);
     let vision = arg(&args, &["--mmproj", "-mm"]).is_some();
     let alias = arg(&args, &["-a", "--alias"]).unwrap_or_else(|| model.clone());
+    let slots: u64 = arg(&args, &["-np", "--parallel"]).and_then(|c| c.parse().ok()).filter(|n: &u64| *n > 0).unwrap_or(1);
     // Nur der Dateiname zählt (Testordner heißen z. B. „…-crash2-…“).
     let lower = std::path::Path::new(&model).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     eprintln!("llama_model_loader: loaded meta data from {model}");
@@ -176,7 +183,7 @@ fn main() {
     for s in listener.incoming().flatten() {
         let key = key.clone();
         let alias = alias.clone();
-        std::thread::spawn(move || handle(s, started.elapsed() >= load, key.as_deref(), ctx, vision, &alias, fim));
+        std::thread::spawn(move || handle(s, started.elapsed() >= load, key.as_deref(), (ctx, slots), vision, &alias, fim));
     }
 }
 
@@ -192,7 +199,43 @@ fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &str) {
     let _ = s.flush();
 }
 
-fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bool, alias: &str, fim: bool) {
+/// Ordner des Programms (Protokoll der Anfragen, Skript).
+fn exe_dir() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()))
+}
+
+/// Antwort nach `fake-llama-script.json`: `{"rules": [{…}]}`, die erste passende Regel gilt. Bedingungen (alle
+/// optional): `last_role` (Rolle der letzten Nachricht), `last_contains` (Text darin), `system_contains` /
+/// `system_lacks` (Text im Systemprompt), `has_tool` (Werkzeug in der Anfrage). Antwort: `content` und/oder
+/// `tool_calls` (`[{"name": …, "arguments": {…}}]`). `None` = keine Regel passt (dann Echo).
+fn scripted(v: &serde_json::Value) -> Option<(String, Vec<serde_json::Value>)> {
+    let script: serde_json::Value = serde_json::from_slice(&std::fs::read(exe_dir()?.join("fake-llama-script.json")).ok()?).ok()?;
+    let msgs = v["messages"].as_array()?;
+    let text = |m: &serde_json::Value| m["content"].as_str().map(str::to_string).unwrap_or_else(|| m["content"].to_string());
+    let last = msgs.last()?;
+    let system = msgs.iter().filter(|m| m["role"] == "system").map(text).collect::<Vec<_>>().join("\n");
+    let tools: Vec<&str> = v["tools"].as_array().map(|t| t.iter().filter_map(|t| t["function"]["name"].as_str()).collect()).unwrap_or_default();
+    for r in script["rules"].as_array()? {
+        let s = |k: &str| r[k].as_str();
+        let ok = s("last_role").is_none_or(|x| last["role"] == x)
+            && s("last_contains").is_none_or(|x| text(last).contains(x))
+            && s("system_contains").is_none_or(|x| system.contains(x))
+            && s("system_lacks").is_none_or(|x| !system.contains(x))
+            && s("has_tool").is_none_or(|x| tools.contains(&x));
+        if ok {
+            let calls = r["tool_calls"].as_array().cloned().unwrap_or_default();
+            return Some((r["content"].as_str().unwrap_or("").to_string(), calls));
+        }
+    }
+    None
+}
+
+/// `timings` wie llama-server (Feldnamen aus `server-task.cpp`, b12835).
+fn timings(prompt_n: u64, predicted_n: u64) -> serde_json::Value {
+    serde_json::json!({"cache_n": 4, "prompt_n": prompt_n, "prompt_ms": 30.0, "prompt_per_token_ms": 2.5, "prompt_per_second": 400.0, "predicted_n": predicted_n, "predicted_ms": 100.0, "predicted_per_token_ms": 20.0, "predicted_per_second": 50.0})
+}
+
+fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, (ctx, slots): (u64, u64), vision: bool, alias: &str, fim: bool) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let mut r = BufReader::new(s.try_clone().unwrap());
     let mut line = String::new();
@@ -240,7 +283,8 @@ fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bo
     }
     match (method.as_str(), path.as_str()) {
         ("GET", "/props") => {
-            let b = format!(r#"{{"default_generation_settings":{{"n_ctx":{ctx},"params":{{"temperature":0.8,"top_k":40,"top_p":0.95,"min_p":0.05,"repeat_penalty":1.0}}}},"total_slots":1,"model_path":"fake.gguf","chat_template":"{{{{ messages }}}}","modalities":{{"vision":{vision}}},"build_info":"b12835-fake","is_sleeping":false}}"#);
+            let slot_ctx = ctx / slots.max(1);
+            let b = format!(r#"{{"default_generation_settings":{{"n_ctx":{slot_ctx},"params":{{"temperature":0.8,"top_k":40,"top_p":0.95,"min_p":0.05,"repeat_penalty":1.0}}}},"total_slots":{slots},"model_path":"fake.gguf","chat_template":"{{{{ messages }}}}","modalities":{{"vision":{vision}}},"build_info":"b12835-fake","is_sleeping":false}}"#);
             respond(&mut s, 200, "application/json", &b);
         }
         ("GET", "/v1/models") | ("GET", "/models") => {
@@ -255,6 +299,41 @@ fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bo
         }
         ("POST", "/v1/chat/completions") => {
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            // Protokoll der Anfrage (Platz, Werkzeuge, letzte Rolle) für Tests.
+            if let Some(dir) = exe_dir() {
+                if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("fake-llama-requests.log")) {
+                    let n_tools = v["tools"].as_array().map_or(0, |t| t.len());
+                    let last_role = v["messages"].as_array().and_then(|m| m.last()).map(|m| m["role"].to_string()).unwrap_or_default();
+                    let _ = writeln!(o, "{}", serde_json::json!({"id_slot": v["id_slot"], "tools": n_tools, "last_role": last_role}));
+                }
+            }
+            if let Some((text, calls)) = scripted(&v) {
+                let finish = if calls.is_empty() { "stop" } else { "tool_calls" };
+                let tc: Vec<serde_json::Value> = calls
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| serde_json::json!({"index": i, "id": format!("call_{}_{i}", std::process::id()), "type": "function", "function": {"name": c["name"], "arguments": c["arguments"].to_string()}}))
+                    .collect();
+                let usage = serde_json::json!({"prompt_tokens": 120, "completion_tokens": 20});
+                if v["stream"].as_bool().unwrap_or(false) {
+                    let mut out = String::new();
+                    if !text.is_empty() {
+                        out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [{"index": 0, "delta": {"content": text}}]})));
+                    }
+                    if !tc.is_empty() {
+                        out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": tc}}]})));
+                    }
+                    out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]})));
+                    out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [], "usage": usage, "timings": timings(120, 20)})));
+                    out.push_str("data: [DONE]\n\n");
+                    respond(&mut s, 200, "text/event-stream", &out);
+                } else {
+                    let msg = serde_json::json!({"role": "assistant", "content": text, "tool_calls": tc});
+                    let b = serde_json::json!({"choices": [{"index": 0, "message": msg, "finish_reason": finish}], "usage": usage, "timings": timings(120, 20)});
+                    respond(&mut s, 200, "application/json", &b.to_string());
+                }
+                return;
+            }
             let last = v["messages"].as_array().and_then(|m| m.iter().rev().find(|m| m["role"] == "user")).and_then(|m| m["content"].as_str().map(str::to_string).or_else(|| m["content"].as_array().map(|a| a.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(" ")))).unwrap_or_default();
             let text = format!("fake-llama: {}", last.chars().take(200).collect::<String>());
             if v["stream"].as_bool().unwrap_or(false) {
@@ -262,11 +341,11 @@ fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, ctx: u64, vision: bo
                 for w in text.split_inclusive(' ') {
                     out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [{"index": 0, "delta": {"content": w}}]})));
                 }
-                out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 12, "completion_tokens": 5}})));
+                out.push_str(&format!("data: {}\n\n", serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 12, "completion_tokens": 5}, "timings": timings(12, 5)})));
                 out.push_str("data: [DONE]\n\n");
                 respond(&mut s, 200, "text/event-stream", &out);
             } else {
-                let b = serde_json::json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 12, "completion_tokens": 5}});
+                let b = serde_json::json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 12, "completion_tokens": 5}, "timings": timings(12, 5)});
                 respond(&mut s, 200, "application/json", &b.to_string());
             }
         }

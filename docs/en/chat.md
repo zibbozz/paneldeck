@@ -151,7 +151,7 @@ When the model calls a Paneldeck tool, the chat shows **one collapsed line per c
 - **Context full:** tool results are shortened so that the round fits into the model's context. If that is no longer enough, older results of the round that the model has already seen are replaced by a short placeholder (elided); if even that does not help, the chat pauses with "The tool results no longer fit into the model's context – raise the context length in Settings → Models → Servers & models." *Continue* then skips the calls that are still waiting (the model is told they were not run) and asks the model again. No call runs without room for its result, so the system prompt is never cut off.
 - **Results:** a tool result is capped at 16 KB (less when the context is tight). For terminal output (`read_terminal`, `run_command`, `read_chat`) the **end** is kept and the start is cut, with a note that the content is untrusted. Screenshots reach the model only if it can read images (see [Images and screenshots](#images-and-screenshots)); otherwise the model only learns that the image was left out.
 - **Stop** also cancels tool calls that are still waiting or running.
-- The tools run inside Paneldeck with **the chat as the caller**, under the same rules as for external agents: a chat cannot write into its own session, never uses administrator profiles or its own programs, only closes sessions it created itself, does nothing in a session with an open approval prompt, and terminal content is marked as untrusted data. Sessions the chat creates are its child sessions. Every call is listed in the call log (`mcp-log.jsonl`, marked with `how: "chat"` and the `model`).
+- The tools run inside Paneldeck with **the chat as the caller**, under the same rules as for external agents: a chat cannot write into its own session, never uses administrator profiles or its own programs, only closes sessions it created itself, does nothing in a session with an open approval prompt, and terminal content is marked as untrusted data. Sessions the chat creates are its child sessions. Every call is listed in the call log (`mcp-log.jsonl`, marked with `how: "chat"` and the `model`; since 3.8.0 calls of an [agent run](#agent-mode) with `how: "agent"`).
 - Calls that are not allowed (level, unchecked tool) or have broken arguments are not executed; the model gets an error back instead. Since 3.4.0 the model knows every checked tool, also one it cannot use right now: a call above the model's (or the project's) level, with its switch off (e.g. *Settings → Agents → Editor*, *Settings → Agents → Access*), without an open editor document, without a project folder or without a background command is refused **before any approval prompt** and does nothing; the result names the reason and what is needed (`forbidden` or `project_locked` for levels and switches – only you can change them –, `not_available` for the state, e.g. "No document is open in the editor – open one with editor_open first."). Only unchecked tools are missing from the model's list; at level *Off* or with *Tool calling* off the model gets no tools at all. If Paneldeck quits while a tool runs, the call is marked as interrupted at the next start.
 
 ### Repaired tool calls
@@ -331,6 +331,47 @@ The buttons only work while no answer is running; meanwhile the header shows **P
 
 **Small contexts:** since 3.2.0 the compact chat instructions list only the core tools (see [Tools in small contexts](#tools-in-small-contexts)), so a plan round of every level fits into an 8K context at every tool level and mode, with all tools switched on.
 <!-- End of section "Plan mode". -->
+
+## Agent mode
+*Since 3.8.0.* In agent mode the model **works on a task on its own until it is done**: it plans with its to-do list, reads, changes and checks with its tools, can hand side tasks to subagents and ends the run with an answer without tool calls (a short summary of what it did and what is left open).
+
+**Switching it on.** Next to **Send** there is the toggle **Chat | Agent**. It is stored per chat; new chats start as *Chat*. The toggle is greyed out (with the reason in its tooltip) when the model cannot run tools or when it has **less than 64K context per request**:
+
+- **llama.cpp** counts the context per slot (`-c` divided by `-np`); while the server runs, the value the server reports counts. The toggle then offers **Set context to 64K** with the extra memory: it sets `-c` for good in the model's settings and restarts a running server as soon as it answers nothing.
+- **Ollama** gets the model's own context up to 131072 tokens in agent mode.
+- **OpenAI-compatible** servers need a reported or custom context of at least 65536.
+
+The conditions are checked again before every request. If they no longer hold (e.g. the server restarted with a smaller context), the run pauses with the reason.
+
+**The run.** While a run is going, the chat header shows *Step 12/50 · 3 files changed · 4:12* and **■ Stop**. If the model ends its answer while to-dos are still open, Paneldeck reminds it once (*open to-dos: … – continue or explain why you stop*); the reminder shows as a small line in the chat. Approvals work as usual. The switch **no asking** in the header (per chat, off by default) lets edit, write and move inside the project folder run without approval in agent mode – after the path check and never for sensitive files. Runs started by an external agent (`send_chat_message` with `mode: "agent"`) always ask.
+
+**Limits.** A run pauses with **Continue** when it reaches one of these:
+
+- **Maximum tool calls per task** – per model (*Settings → Models → Servers & models*, field *Agent: max steps*, 1–500, default 50). *Continue* grants the same number again.
+- **Loop detection** – the same call with the same arguments 3 times within 10 steps.
+- **Limits per task** (optional, menu next to *Stop*) – tokens including the subagents, and minutes; the time waiting for your approvals does not count.
+
+**Subagents.** With the tool `run_subagent` the model starts a subagent with a fresh context and a task:
+
+| Type | May |
+|---|---|
+| **Explore** | read and search (files, git, web, knowledge base) |
+| **Plan** | read only (files, git, knowledge base), writes a plan |
+| **General** | the same as the main agent, without the knowledge base |
+
+The main agent waits for the report: at most 8 KB, marked as untrusted, with status (`done`, `stopped`, `error`, `limit`), steps, changed files and tokens. On llama.cpp with at least 64K per slot several subagents run at the same time on their own slots – at most *slots − 1* (slot 0 stays with the main agent) and at most the setting *At the same time* in *Settings → Models → Agent mode* (`chat_agent.parallel`, 1–4, default 2); otherwise they run one after another. A subagent can use another model per type (same page, `chat_agent.models`) when that model meets the conditions above. Every subagent appears in the chat as a collapsible block; its approvals show in the main chat as *Subagent 2 (Explore)*. **Stop** stops the main agent and all subagents. The history of a subagent is stored next to the chat as `chats/<id>.sub-<n>.json`.
+
+**AGENTS.md.** The file `AGENTS.md` in the project folder goes into the system prompt (at most 32 KB, 8 KB for Explore and Plan subagents). It is marked as untrusted and read again when it changes. `CLAUDE.md` is read as well only when you switch it on (*Settings → Models → Agent mode*, `chat_agent.claude_md`). Its share shows separately in the tooltip of the context bar.
+
+**The agent prompt.** The agent part of the system prompt is the template `agent-prompt.md` in the data folder. Edit it in *Settings → Models → Agent mode*, section *Agent prompt*: *Save* writes the file (at most 32 KB), *Discard changes* reloads it, *Reset to default* renames your file to `agent-prompt.md.bak` (replacing an older backup). If the file is missing or empty – or you save an empty text or exactly the default – the built-in default applies. Changes apply from the next request; a file changed outside Paneldeck is picked up as well. Placeholders: `{max_steps}`, `{project}`, `{folder}`, `{date}`.
+
+**After a restart** an open run shows **Agent run interrupted – Resume / End**. It never continues by itself.
+
+**Knowledge base.** When the [knowledge base](knowledge-base.md) is switched on and the chat may see at least one base, the main agent and the Explore and Plan subagents get `list_knowledge_bases`, `search_knowledge` and `read_knowledge` – read-only and without approval, also when the tools are not ticked for the model. General subagents never get them. What the agent sees follows the same rules as the chat: bases of projects the chat may read, a private base only when you chose it in this chat. A base chosen in the chat header also applies to Explore and Plan subagents (excerpts in automatic mode, the search hint in tool mode), not to General ones.
+
+### Statistics per answer
+Under every answer of the model there is a short line such as *412 tok · 38 tok/s · 0.4 s* (tokens generated, speed, time). The tooltip has the details: input tokens, tokens from the cache, prompt speed, time to the first token and loading time. llama.cpp (`timings`) and Ollama report exact values; for other servers Paneldeck measures them itself and marks them with ≈. The totals of an agent run (steps, tokens, time) are in the tooltip of the context bar. The statistics are stored with the message (`stats`).
+<!-- End of section "Agent mode". -->
 
 ## Allowed addresses and security
 Paneldeck only connects to **this computer and private networks**:

@@ -409,7 +409,7 @@ const OWN_TOOLS: &[&str] = &[
 ];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
-const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "request_ownership", "release_ownership"];
+const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "stop_chat", "request_ownership", "release_ownership"];
 
 /// Einteilung der Werkzeuge (für die Prüfung vor der Ausführung, siehe `App::mcp_access_gate`). Alles, was weder eine
 /// Ziel-Sitzung hat noch in [`OWN_TOOLS`], bei den Todo-/Ticket- oder den Kalender-Werkzeugen steht, gehört zu
@@ -421,7 +421,7 @@ pub fn tool_scope(tool: &str, args: &Value) -> ToolScope {
         t if SESSION_TOOLS.contains(&t) => ToolScope::Session,
         "get_usage" if has_session => ToolScope::Session,
         "wait_for_output" if has_session => ToolScope::Session,
-        t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) => ToolScope::Own,
+        t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) || crate::knowledge::agent::TOOLS.contains(&t) => ToolScope::Own,
         _ => ToolScope::General,
     }
 }
@@ -645,6 +645,7 @@ mod tests {
                 || OWN_TOOLS.contains(&n)
                 || crate::planning::agent::TOOLS.contains(&n)
                 || crate::calendar::agent::TOOLS.contains(&n)
+                || crate::knowledge::agent::TOOLS.contains(&n)
                 || general.contains(&n)
                 || crate::editor_svc::tools::TOOLS.contains(&n)
                 || crate::time::agent::TOOLS.contains(&n);

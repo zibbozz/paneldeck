@@ -5,6 +5,7 @@
 //! Einstellungen) baut darauf auf.
 
 pub mod config;
+pub mod embed;
 pub mod error;
 pub mod fim;
 pub mod http;
@@ -213,6 +214,8 @@ pub struct ChatRequest {
     /// Höchstzahl Tokens der Antwort bei OpenAI-kompatiblen Servern (`max_tokens`); nur die Zusammenfassung beim
     /// Kompaktieren setzt sie (#359), normale Anfragen lassen sie weg.
     pub max_tokens: Option<u32>,
+    /// llama.cpp (#328): Anfrage an diesen Platz (`id_slot`) binden – Subagenten laufen so parallel auf eigenen Plätzen.
+    pub id_slot: Option<i32>,
 }
 
 /// Ereignisse eines Chat-Aufrufs. Am Ende kommt genau eines von `Done` oder `Error`; `ToolCalls` (falls vorhanden) direkt
@@ -227,6 +230,42 @@ pub enum StreamEvent {
     ToolCalls(Vec<ToolCall>),
     Done { prompt_tokens: Option<u32>, completion_tokens: Option<u32>, finish_reason: Option<String> },
     Error(LlmError),
+    /// Zeiten des Servers zur Antwort (#328; llama.cpp `timings`, Ollama Dauern) – nur, wenn er welche meldet; kommt
+    /// direkt vor `Done`.
+    Timings(ServerTimings),
+}
+
+/// Zeiten eines Servers zu einer Antwort (llama.cpp `timings`, Ollama Dauern in ns), schon in ms.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ServerTimings {
+    pub prompt_n: Option<u32>,
+    pub prompt_ms: Option<f64>,
+    pub predicted_n: Option<u32>,
+    pub predicted_ms: Option<f64>,
+    pub cache_n: Option<u32>,
+    pub load_ms: Option<f64>,
+    pub total_ms: Option<f64>,
+}
+
+impl ServerTimings {
+    /// llama.cpp: `timings` der letzten Nachricht des Stroms (`prompt_n`, `prompt_ms`, `predicted_n`, `predicted_ms`,
+    /// `cache_n`). `None` ohne brauchbare Zahlen.
+    pub fn from_llama(v: &serde_json::Value) -> Option<ServerTimings> {
+        let o = v.as_object()?;
+        let n = |k: &str| o.get(k).and_then(|x| x.as_u64()).map(|x| x.min(u32::MAX as u64) as u32);
+        let f = |k: &str| o.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
+        let t = ServerTimings { prompt_n: n("prompt_n"), prompt_ms: f("prompt_ms"), predicted_n: n("predicted_n"), predicted_ms: f("predicted_ms"), cache_n: n("cache_n"), load_ms: None, total_ms: None };
+        (t.prompt_ms.is_some() || t.predicted_ms.is_some()).then_some(t)
+    }
+
+    /// Ollama: Dauern der letzten Zeile (`total_duration`, `load_duration`, `prompt_eval_duration`, `eval_duration`,
+    /// Nanosekunden) samt Zählern. `None` ohne Dauern.
+    pub fn from_ollama(v: &serde_json::Value) -> Option<ServerTimings> {
+        let ms = |k: &str| v.get(k).and_then(|x| x.as_u64()).map(|ns| ns as f64 / 1_000_000.0);
+        let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).map(|x| x.min(u32::MAX as u64) as u32);
+        let t = ServerTimings { prompt_n: n("prompt_eval_count"), prompt_ms: ms("prompt_eval_duration"), predicted_n: n("eval_count"), predicted_ms: ms("eval_duration"), cache_n: None, load_ms: ms("load_duration"), total_ms: ms("total_duration") };
+        (t.prompt_ms.is_some() || t.predicted_ms.is_some() || t.total_ms.is_some()).then_some(t)
+    }
 }
 
 /// Liest die Modelle des Servers (Ollama: mit Werkzeug-Fähigkeit und Kontextlänge aus `/api/show`).
@@ -255,7 +294,10 @@ pub(crate) struct Acc {
     pub error: Option<LlmError>,
     pub prompt_tokens: Option<u32>,
     pub completion_tokens: Option<u32>,
+    /// Zeiten des Servers (#328), falls er welche meldet.
+    pub timings: Option<ServerTimings>,
     pub tool_calls: Vec<ToolCall>,
+
     pub finish_reason: Option<String>,
     pub content_bytes: usize,
     /// Bytes der Denk-Ausgabe (gleiche Obergrenze wie der Text).
@@ -314,6 +356,9 @@ impl Acc {
         }
         if !self.tool_calls.is_empty() {
             on(StreamEvent::ToolCalls(std::mem::take(&mut self.tool_calls)));
+        }
+        if let Some(t) = self.timings.take() {
+            on(StreamEvent::Timings(t));
         }
         on(StreamEvent::Done { prompt_tokens: self.prompt_tokens, completion_tokens: self.completion_tokens, finish_reason: self.finish_reason });
     }

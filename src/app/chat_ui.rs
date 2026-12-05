@@ -39,6 +39,12 @@ pub(super) struct ChatOut {
     pub ask: Option<crate::chat::ask::AskReply>,
     /// Knopf im Hinweis zu llama.cpp (#404).
     pub llama: Option<LlamaAct>,
+    /// Agentenmodus (#328): „Kontext auf 64K“.
+    pub agent_64k: bool,
+    /// Wissensdatenbank der Unterhaltung gewählt (#458; `Some(None)` = keine).
+    pub knowledge: Option<Option<crate::knowledge::api::ChatKnowledge>>,
+    /// Textstelle aus der Quellenliste öffnen (Datenbank, Abschnitt).
+    pub passage: Option<(String, i64)>,
 }
 
 /// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
@@ -159,6 +165,9 @@ pub(super) fn chat_body(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatSt
                 sys_prompt_menu(ui, session, p, lang);
             }
             super::chat_plan_ui::plan_chip(ui, chat, lang);
+            // Agentenmodus (#328): Fortschritt, „ohne Nachfrage“, Grenzen.
+            super::chat_agent_ui::head(ui, session, chat, lang, &mut out);
+            knowledge_chip(ui, session, chat, lang, &mut out);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 context_gauge(ui, session, chat, lang);
                 if !chat.messages().is_empty() {
@@ -320,6 +329,9 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
     let show_id = Id::new(("chat_show_original", session));
     let show_original = ui.data(|d| d.get_temp::<bool>(show_id)).unwrap_or(false);
     let jinja_off = chat.llama_jinja_off;
+    // Agentenmodus (#328): Hinweis nach einem Neustart, Freigaben und Blöcke der Subagenten unter dem Verlauf.
+    let agent_view = super::chat_agent_ui::view(chat);
+    let mut agent_out = super::chat_agent_ui::PanelOut::default();
     let ChatState { file, ui: cache, warning, follow, notice, usage, compact, ask, llama_banner: llama, .. } = chat;
     let msgs = &file.messages;
     let n = msgs.len();
@@ -446,6 +458,12 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
             paused_bar(&mut bar, steps, note.as_deref(), loop_stop, lang, out);
             y += bar.min_rect().height() + S1;
         }
+        if let Some(v) = &agent_view {
+            let rect = Rect::from_min_size(Pos2::new(origin.x, origin.y + y), Vec2::new(width, 1.0e6));
+            let mut bar = ui.new_child(UiBuilder::new().id_salt(("chat_agent", session)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+            agent_out = super::chat_agent_ui::panel(&mut bar, session, v, lang, out);
+            y += bar.min_rect().height() + S1;
+        }
         // Kompaktieren (#359): läuft gerade bzw. schlug fehl.
         if let Some(d) = compacting {
             let rect = Rect::from_min_size(Pos2::new(origin.x, origin.y + y), Vec2::new(width, 1.0e6));
@@ -487,6 +505,15 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
             ui.ctx().request_repaint(); // Höhen haben sich geändert: Positionen im nächsten Bild stimmen
         }
     });
+    if agent_out.resume {
+        chat.resume_interrupted();
+    }
+    if agent_out.end {
+        chat.end_interrupted();
+    }
+    if let Some(n) = agent_out.stop_sub {
+        chat.stop_sub(n);
+    }
 }
 
 /// Eine Nachricht samt Abstand darunter (und ggf. der Kürzungs-Markierung darüber).
@@ -509,6 +536,9 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
             if let Some(n) = &m.note {
                 ui.label(RichText::new(format!("⚠ {n}")).small().color(crate::style::ui().warning));
             }
+            if !m.knowledge_sources.is_empty() {
+                knowledge_sources(ui, i, &m.knowledge_sources, lang, out);
+            }
             if let (true, Some(e)) = (is_last && rc.has_error, &m.error) {
                 error_box(ui, e, rc.jinja_off && crate::llm::llamacpp::error_needs_jinja(e), lang, out);
             } else if let Some(e) = &m.error {
@@ -518,10 +548,15 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
                     if ui.small_button("↻").on_hover_text(lang.t("Antwort neu erzeugen", "Regenerate answer")).clicked() {
                         out.regenerate = true;
                     }
-                    if let Some(u) = usage_text(rc.usage, lang) {
+                    // Statistik der Antwort (#328); ältere Antworten ohne Statistik: Tokens wie bisher.
+                    if let Some(s) = &m.stats {
+                        super::chat_agent_ui::stats_label(ui, s, lang);
+                    } else if let Some(u) = usage_text(rc.usage, lang) {
                         ui.label(RichText::new(u).small().color(style::dim(ui)));
                     }
                 });
+            } else if let Some(s) = m.stats.as_ref().filter(|_| !(is_last && rc.streaming)) {
+                super::chat_agent_ui::stats_label(ui, s, lang);
             }
         }
         // Ergebnisse mit passendem Aufruf stehen in dessen Zeile.
@@ -533,7 +568,11 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
         Role::System if m.summary.is_some() => summary_card(ui, i, m, cache, rc),
         Role::System if m.event.is_some() => {
             if let Some(ev) = &m.event {
-                event_line(ui, ev, lang);
+                if ev.kind == crate::chat::agent_mode::REMINDER_EVENT {
+                    super::chat_agent_ui::reminder_line(ui, ev, lang);
+                } else {
+                    event_line(ui, ev, lang);
+                }
             }
         }
         Role::System => {
@@ -696,6 +735,65 @@ fn compact_failed_bar(ui: &mut Ui, text: &str, lang: Lang) -> bool {
 
 /// Kopfzeile: „Kompaktieren“ (#359) – aktiv, wenn es vor den letzten zwei Runden etwas zusammenzufassen gibt und keine
 /// Runde läuft. Im Layout von rechts nach links aufrufen.
+/// Wissensdatenbank der Unterhaltung (#458, Entscheidung 17): Datenbank und Modus (automatisch beigelegt oder Suche über
+/// das Werkzeug). Nur, wenn die Wissensdatenbank an ist (sonst ist die Liste leer).
+fn knowledge_chip(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
+    use crate::knowledge::api::{ChatKnowledge, ChatMode};
+    let bases = crate::knowledge::registry::snapshot();
+    let cur = chat.file.knowledge.clone();
+    if bases.is_empty() && cur.is_none() {
+        return;
+    }
+    let name = cur.as_ref().map(|k| bases.iter().find(|b| b.id == k.base).map(|b| b.name.clone()).unwrap_or_else(|| k.base.clone()));
+    let text = match &name {
+        Some(n) => format!("📚 {n}"),
+        None => format!("📚 {}", lang.t("Wissen", "Knowledge")),
+    };
+    let r = ui.menu_button(RichText::new(text).small(), |ui| {
+        ui.set_min_width(220.0);
+        if ui.selectable_label(cur.is_none(), lang.t("Keine Wissensdatenbank", "No knowledge base")).clicked() {
+            out.knowledge = Some(None);
+            ui.close();
+        }
+        let mode = cur.as_ref().map(|k| k.mode).unwrap_or_default();
+        for b in &bases {
+            let label = if b.private { format!("{} 🔒", b.name) } else { b.name.clone() };
+            if ui.selectable_label(cur.as_ref().is_some_and(|k| k.base == b.id), label).clicked() {
+                out.knowledge = Some(Some(ChatKnowledge { base: b.id.clone(), mode }));
+                ui.close();
+            }
+        }
+        if let Some(k) = &cur {
+            ui.separator();
+            for (m, label, tip) in [
+                (ChatMode::Auto, lang.t("Automatisch beilegen", "Add automatically"), lang.t("Die besten Abschnitte kommen zu jeder Frage dazu (Anzahl in Einstellungen → Modelle → Wissensdatenbank).", "The best chunks are added to every question (number in Settings → Models → Knowledge base).")),
+                (ChatMode::Tool, lang.t("Modell sucht selbst", "Model searches itself"), lang.t("Das Modell bekommt die Werkzeuge search_knowledge und read_knowledge.", "The model gets the tools search_knowledge and read_knowledge.")),
+            ] {
+                if ui.selectable_label(k.mode == m, label).on_hover_text(tip).clicked() {
+                    out.knowledge = Some(Some(ChatKnowledge { base: k.base.clone(), mode: m }));
+                    ui.close();
+                }
+            }
+        }
+    });
+    r.response.on_hover_text(lang.t("Wissensdatenbank dieser Unterhaltung", "Knowledge base of this conversation"));
+    let _ = session;
+}
+
+/// Quellenliste unter einer Antwort (#458, Entscheidung 18): aufklappbar, jeder Eintrag öffnet die Textstelle.
+fn knowledge_sources(ui: &mut Ui, i: usize, sources: &[crate::knowledge::api::SourceRef], lang: Lang, out: &mut ChatOut) {
+    egui::CollapsingHeader::new(RichText::new(format!("{} ({})", lang.t("Quellen", "Sources"), sources.len())).small())
+        .id_salt(("kb_sources", i))
+        .default_open(false)
+        .show(ui, |ui| {
+            for s in sources {
+                if ui.link(RichText::new(&s.citation).small()).on_hover_text(lang.t("Textstelle öffnen", "Open the passage")).clicked() {
+                    out.passage = Some((s.base.clone(), s.chunk));
+                }
+            }
+        });
+}
+
 fn compact_button(ui: &mut Ui, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
     let can = chat.can_compact();
     let tip = if chat.compact.running() {
@@ -905,7 +1003,7 @@ fn diff_preview(ui: &mut Ui, id: Id, p: &Preview, lang: Lang) {
 /// Freigabe-Zeile eines schreibenden Aufrufs. Enter gilt nur, wenn ein Knopf hier den Fokus hat (Tab), nie aus der
 /// Eingabe heraus – so gibt niemand versehentlich frei, während er tippt.
 #[allow(clippy::too_many_arguments)]
-fn approval(ui: &mut Ui, id: Id, call_id: &str, name: &str, args: &serde_json::Value, target: Option<&str>, preview: Option<&Preview>, lang: Lang, out: &mut ChatOut) {
+pub(super) fn approval(ui: &mut Ui, id: Id, call_id: &str, name: &str, args: &serde_json::Value, target: Option<&str>, preview: Option<&Preview>, lang: Lang, out: &mut ChatOut) {
     let warn = crate::style::ui().warning;
     let call = crate::chat::store::ToolCall { id: call_id.to_string(), name: name.to_string(), arguments: args.clone() };
     let local = crate::chat::agent::is_local(&call);
@@ -1156,7 +1254,11 @@ fn context_gauge(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang) {
         FillLevel::Full => error_col(),
     };
     let bar_col = if fill.level() == FillLevel::Normal { crate::style::ui().accent } else { col };
-    let tip = fill.tooltip(lang);
+    let mut tip = fill.tooltip(lang);
+    // Agentenmodus (#328): Summen des Laufs (Tokens, Zeit, Schritte, Subagenten).
+    if let Some(run) = chat.file.agent_run.as_ref().filter(|r| r.tokens > 0 || r.steps > 0) {
+        tip.push_str(&format!("\n\n{}: {}", lang.t("Agent-Lauf", "Agent run"), run.usage_text()));
+    }
     ui.push_id(("chat_ctx", session), |ui| {
         // Von rechts nach links: Balken, Zahl, Hinweis.
         let (rect, mut r) = ui.allocate_exact_size(Vec2::new(GAUGE_W, 6.0), Sense::hover());
@@ -1284,13 +1386,15 @@ fn input_bar(ui: &mut Ui, session: u64, chat: &mut ChatState, lang: Lang, input_
         chat.cancel_edit();
     }
     let avail = ui.available_rect_before_wrap();
-    // Rechts: Schalter *Plan* mit Stufe (#358), Büroklammer (#357), dann *Senden*.
+    // Rechts: Schalter *Chat | Agent* (#328), *Plan* mit Stufe (#358), Büroklammer (#357), dann *Senden*.
     let plan_w = super::chat_plan_ui::PLAN_W;
     let clip_w = super::chat_images_ui::CLIP_W;
-    let field = Rect::from_min_max(avail.min, Pos2::new((avail.max.x - BTN_W - S2 - clip_w - S1 - plan_w - S2).max(avail.min.x + 40.0), avail.min.y + input_h));
+    let mode_w = super::chat_agent_ui::MODE_W;
+    let field = Rect::from_min_max(avail.min, Pos2::new((avail.max.x - BTN_W - S2 - clip_w - S1 - plan_w - S2 - mode_w - S2).max(avail.min.x + 40.0), avail.min.y + input_h));
     let btn = Rect::from_min_max(Pos2::new(avail.max.x - BTN_W, field.max.y - 30.0), Pos2::new(avail.max.x, field.max.y));
     let clip = Rect::from_min_max(Pos2::new(btn.min.x - S1 - clip_w, btn.min.y), Pos2::new(btn.min.x - S1, btn.max.y));
     let plan_rect = Rect::from_min_max(Pos2::new(clip.min.x - S2 - plan_w, btn.min.y), Pos2::new(clip.min.x - S2, btn.max.y));
+    let mode_rect = Rect::from_min_max(Pos2::new(plan_rect.min.x - S2 - mode_w, btn.min.y), Pos2::new(plan_rect.min.x - S2, btn.max.y));
     let hint = if chat.planning.on { super::chat_plan_ui::input_hint(lang) } else { lang.t("Nachricht … (Enter sendet, Umschalt+Enter: neue Zeile)", "Message … (Enter sends, Shift+Enter: new line)") };
     let has_tokens = !crate::chat::images::tokens(&chat.draft).is_empty();
     let before = has_tokens.then(|| chat.draft.clone());
@@ -1346,6 +1450,7 @@ fn input_bar(ui: &mut Ui, session: u64, chat: &mut ChatState, lang: Lang, input_
         }
     }
     super::chat_plan_ui::plan_toggle(ui, plan_rect, session, chat, lang);
+    super::chat_agent_ui::mode_toggle(ui, mode_rect, chat, lang, out);
 }
 
 #[cfg(test)]
@@ -2171,7 +2276,7 @@ mod tests {
     #[test]
     fn context_fill_level_is_always_shown_in_the_header() {
         use crate::chat::context::ContextParts;
-        let parts = |history: usize| ContextParts { system: 3000, tools: 1000, history, max: 8192, reserve: 2048, dropped: false, scale: 1.0 };
+        let parts = |history: usize| ContextParts { system: 3000, tools: 1000, history, max: 8192, reserve: 2048, dropped: false, scale: 1.0, notes: 0 };
         // Ohne Aufteilung (Server fehlt): Platzhalter.
         let mut c = ChatState::new(ChatFile::default(), None);
         let mut h = H::new();
