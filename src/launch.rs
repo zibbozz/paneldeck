@@ -383,9 +383,9 @@ mod tests {
         assert_eq!(context_command(&exe, &a, true, "%V").unwrap(), "\"C:\\pd\\paneldeck.exe\" --profile work --claude --open \"%V\"");
         assert_eq!(mcp_args(&a), s(&["mcp", "--profile", "work"]));
         assert_eq!(claude_add_command(&exe, &a).unwrap(), "claude mcp add --scope user paneldeck-work -- \"C:\\pd\\paneldeck.exe\" mcp --profile work");
-        // Werkzeug-Profil (#460): hinten angehängt, Servername bleibt
+        // Werkzeug-Profil (#460): hinten angehängt, Servername bleibt; das Komma steht (wie bei jedem Argument, `quote_arg`) in Anführungszeichen
         let t = with_tools(&a, "core,editor_read");
-        assert_eq!(claude_add_command(&exe, &t).unwrap(), "claude mcp add --scope user paneldeck-work -- \"C:\\pd\\paneldeck.exe\" mcp --profile work --tools core,editor_read");
+        assert_eq!(claude_add_command(&exe, &t).unwrap(), "claude mcp add --scope user paneldeck-work -- \"C:\\pd\\paneldeck.exe\" mcp --profile work --tools \"core,editor_read\"");
         assert_eq!(with_tools(&a, "full"), a);
         assert_eq!(with_tools(&a, " "), a);
         let d = s(&["--data-dir", "D:\\My Data\\"]);

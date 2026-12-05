@@ -1160,8 +1160,8 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 24, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404)");
-        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model"].iter()) {
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 27, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + 3 aus #460 (request_ownership, release_ownership, cancel_queued)");
+        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "request_ownership", "release_ownership", "cancel_queued"].iter()) {
             assert!(default_off(t), "{t}");
         }
         let mut seen = std::collections::HashSet::new();
@@ -1487,7 +1487,9 @@ mod tests {
             assert_eq!(c.check(&call(t, json!({"session": 1, "status": ["ready"]}))), Ok(false), "{t}: ohne Freigabe");
             assert_eq!(mcp::tool_level(t), Some(McpLevel::Control), "{t} ist ein Steuern-Werkzeug");
             // Pflichtfelder fehlen: bad_args schon vor einer Freigabe-Frage (#340)
-            assert!(c.check(&call(t, json!({}))).unwrap_err().1.contains("missing required field \\\"session\\\""), "{t}");
+            // (wait_for_status kennt seit #460 auch `sessions`; Pflicht ist dort nur `status`)
+            let required = if *t == "wait_for_status" { "status" } else { "session" };
+            assert!(c.check(&call(t, json!({}))).unwrap_err().1.contains(&format!("missing required field \\\"{required}\\\"")), "{t}");
         }
         // focus_session mit placement (#162): normale Freigaberegeln; null zählt wie „ohne“
         assert_eq!(c.check(&call("focus_session", json!({"session": 1, "placement": "solo"}))), Ok(true));

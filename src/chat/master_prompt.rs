@@ -2401,7 +2401,11 @@ mod tests {
                 // Definitionen mit Pflichtfeldern) – im einfachen Modus passt sie weiter in 32768. Lesen im Expertenmodus mit
                 // allen Agenten-Werkzeugen (Projektordner, Suchdienst) braucht dafür jetzt 65536 (wie Steuern im
                 // Expertenmodus; Lesen hat keine Grenze, `llm_backend::auto_context_cap`) – ohne Projektordner weiter 32768.
-                let big = level == McpLevel::Control || (expert && agent);
+                // #460: die neuen lesenden Werkzeuge (get_session, wait_for_output, overview, list_templates, get_server_info,
+                // get_capabilities, get_instructions, help, find_tool, request_/release_ownership, cancel_queued) und ihre Beschreibungen
+                // machen die volle Fassung von Lesen um rund 3450 Tokens länger (13248 -> 16696 ohne, 16267 -> 19714 mit Agenten-
+                // Werkzeugen; Grenze für 32768 sind 18432): Lesen passt nur noch im einfachen Modus ohne Agenten-Werkzeuge voll in 32768.
+                let big = level == McpLevel::Control || expert || agent;
 
                 assert_eq!(choose(32768, full), if big { Variant::Compact } else { Variant::Full }, "{level:?} {expert} agent={agent}: {full}");
                 assert_eq!(choose(65536, full), Variant::Full);
