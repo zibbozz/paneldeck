@@ -180,6 +180,11 @@ pub struct AgentEnv {
     /// Für diese Unterhaltung ist eine Wissensdatenbank im Werkzeug-Modus gewählt (#458): dann bekommt das Modell
     /// `list_knowledge_bases`/`search_knowledge`/`read_knowledge`, auch wenn sie für das Modell nicht angehakt sind.
     pub knowledge: bool,
+    /// Agentenmodus (#328) mit eingeschalteter Wissensdatenbank, von der der Chat mindestens eine Datenbank sehen darf
+    /// (#458, Entscheidung 2026-12-04): Hauptagent, Explore und Plan bekommen `list_knowledge_bases`/`search_knowledge`/
+    /// `read_knowledge` nur lesend, auch ohne Haken am Modell; General nicht (`AgentRole::permits`). Privat und Zugriff
+    /// je Projekt prüft die Ausführung wie bei jedem anderen Aufruf des Chats.
+    pub knowledge_agent: bool,
 }
 
 impl AgentEnv {

@@ -401,8 +401,12 @@ impl SubType {
             SubType::General => None,
         }
     }
-    /// Darf dieser Subagent das Werkzeug `name` nutzen? (Tiefe 1: nie `run_subagent`.)
+    /// Darf dieser Subagent das Werkzeug `name` nutzen? (Tiefe 1: nie `run_subagent`.) Die Werkzeuge der
+    /// Wissensdatenbank (#458) nur, wenn er sie lesen darf ([`SubType::may_search_knowledge`]).
     pub fn permits(&self, name: &str) -> bool {
+        if crate::knowledge::agent::TOOLS.contains(&name) {
+            return self.may_search_knowledge();
+        }
         name != RUN_SUBAGENT && self.allowed().is_none_or(|a| a.contains(&name))
     }
     /// Höchstens so viel von `AGENTS.md`.
@@ -876,6 +880,49 @@ pub fn prompt_cached(data_dir: &Path) -> String {
         }
     }
     load_prompt(data_dir)
+}
+
+/// Höchstgröße der Vorlage, die der Editor in den Einstellungen speichert (wie `AGENTS.md`).
+pub const PROMPT_MAX_BYTES: usize = 32 * 1024;
+/// Sicherung, die „Auf Standard zurücksetzen“ von der eigenen Vorlage anlegt (ersetzt eine vorige Sicherung).
+pub const PROMPT_BACKUP: &str = "agent-prompt.md.bak";
+/// Platzhalter der Vorlage (für den Editor).
+pub const PROMPT_PLACEHOLDERS: &[&str] = &["{max_steps}", "{project}", "{folder}", "{date}"];
+
+/// Eigene Vorlage für den Editor: `Ok(Some(text))` = Datei mit Inhalt, `Ok(None)` = keine oder leer (dann gilt der Standard),
+/// `Err` = nicht lesbar (z. B. kein UTF-8; dann gilt ebenfalls der Standard).
+pub fn read_custom_prompt(data_dir: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(data_dir.join(PROMPT_FILE)) {
+        Ok(s) => Ok(Some(crate::state::strip_bom(&s).to_string()).filter(|s| !s.trim().is_empty())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Vorlage speichern (Editor in den Einstellungen). Leerer Text oder genau der Standard entfernt die eigene Datei wie
+/// [`reset_prompt`], damit der eingebaute Standard gilt. Gilt ab der nächsten Anfrage. `Ok(true)` = eigene Vorlage
+/// gespeichert, `Ok(false)` = Standard.
+pub fn save_prompt(data_dir: &Path, text: &str) -> std::io::Result<bool> {
+    if text.len() > PROMPT_MAX_BYTES {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{} KB > {} KB", text.len().div_ceil(1024), PROMPT_MAX_BYTES / 1024)));
+    }
+    let custom = !text.trim().is_empty() && text.trim() != DEFAULT_PROMPT.trim();
+    let r = if custom { crate::state::write_atomic(&data_dir.join(PROMPT_FILE), text.as_bytes()).map(|_| true) } else { reset_prompt(data_dir).map(|_| false) };
+    load_prompt(data_dir);
+    r
+}
+
+/// Auf den eingebauten Standard zurücksetzen: die eigene Datei wird zu [`PROMPT_BACKUP`] umbenannt (ersetzt eine vorige
+/// Sicherung). `Ok(true)` = es gab eine Datei, sie liegt jetzt in der Sicherung.
+pub fn reset_prompt(data_dir: &Path) -> std::io::Result<bool> {
+    // `rename` ersetzt unter Windows eine vorhandene Zieldatei (MoveFileEx mit REPLACE_EXISTING).
+    let r = match std::fs::rename(data_dir.join(PROMPT_FILE), data_dir.join(PROMPT_BACKUP)) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    load_prompt(data_dir);
+    r
 }
 // ---------- Erinnerung ----------
 

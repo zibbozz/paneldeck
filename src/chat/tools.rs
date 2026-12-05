@@ -321,9 +321,11 @@ impl ToolPolicy {
     /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
     /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
     /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
-    /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17).
+    /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17), oder im Agentenmodus (#328) für eine
+    /// Rolle, die die Wissensdatenbank lesen darf (Hauptagent, Explore, Plan; `AgentEnv::knowledge_agent`).
     fn checked(&self, name: &str) -> bool {
-        tool_checked(&self.cfg, name) || (self.agent.knowledge && crate::knowledge::agent::TOOLS.contains(&name))
+        tool_checked(&self.cfg, name)
+            || (crate::knowledge::agent::TOOLS.contains(&name) && (self.agent.knowledge || (self.agent.knowledge_agent && self.agent_role.is_some_and(|r| r.may_search()))))
     }
 
     pub fn ready(&self, name: &str) -> bool {
@@ -424,15 +426,12 @@ impl ToolPolicy {
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
         v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
-        // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`; Hauptagent,
-        // Explore und Plan die Wissensdatenbank (#458), sobald es eine gibt.
+        // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`. Die
+        // Werkzeuge der Wissensdatenbank (#458) kommen über [`ToolPolicy::checked`] (nur Hauptagent, Explore und Plan).
         if let Some(role) = self.agent_role {
             v.retain(|s| role.permits(&s.name));
             if role == super::agent_mode::AgentRole::Main {
                 v.push(super::agent_mode::spec());
-            }
-            if let Some(k) = super::knowledge::spec_for(role) {
-                v.push(k);
             }
         }
         v
@@ -459,31 +458,28 @@ impl ToolPolicy {
     /// Plan-Modus und Freigabe-Frage, ohne Nebenwirkung – mit `forbidden` (Stufe, Schalter, Projekt) bzw. `not_available`
     /// (Zustand) und einer Meldung, die Grund und Weg nennt. Umschalten kann immer nur der Nutzer; das sagt jede Meldung.
     pub fn check_with(&self, call: &ToolCall, sensitive: Option<bool>) -> Result<bool, (ToolStatus, String)> {
-        // Agentenmodus (#328): `run_subagent` nur für den Hauptagenten; Subagenten nur die Werkzeuge ihrer Art; die
-        // Wissensdatenbank (#458) nur lesend für Hauptagent, Explore und Plan. Keins davon braucht eine Freigabe.
-        if call.name == super::agent_mode::RUN_SUBAGENT || call.name == super::knowledge::TOOL {
+        // Agentenmodus (#328): `run_subagent` nur für den Hauptagenten, ohne Freigabe; Subagenten nur die Werkzeuge ihrer
+        // Art. Die Wissensdatenbank (#458) läuft wie jedes Paneldeck-Werkzeug weiter unten (Stufe Lesen, ohne Freigabe;
+        // privat und Projekte prüft die Ausführung) – für General-Subagenten ist sie hier gesperrt.
+        if call.name == super::agent_mode::RUN_SUBAGENT {
             if !self.enabled() {
                 return Err((ToolStatus::Denied, error_json("forbidden", NO_TOOLS_MESSAGE)));
             }
-            let ok = match self.agent_role {
-                Some(r) if call.name == super::knowledge::TOOL => r.may_search(),
-                Some(r) => r == super::agent_mode::AgentRole::Main,
-                None => false,
-            };
-            if !ok {
-                let msg = if call.name == super::knowledge::TOOL { "Searching the knowledge base is not available to this agent." } else { "run_subagent is only available to the main agent in agent mode." };
-                return Err((ToolStatus::Denied, error_json("forbidden", msg)));
+            if self.agent_role != Some(super::agent_mode::AgentRole::Main) {
+                return Err((ToolStatus::Denied, error_json("forbidden", "run_subagent is only available to the main agent in agent mode.")));
             }
-            if call.name == super::agent_mode::RUN_SUBAGENT {
-                if let Err(msg) = super::agent_mode::parse_args(&call.arguments) {
-                    return Err((ToolStatus::Error, error_json("bad_args", &msg)));
-                }
+            if let Err(msg) = super::agent_mode::parse_args(&call.arguments) {
+                return Err((ToolStatus::Error, error_json("bad_args", &msg)));
             }
             return Ok(false);
         }
         if let Some(super::agent_mode::AgentRole::Sub(k)) = self.agent_role {
             if !k.permits(&call.name) {
-                let msg = format!("This {} subagent can only use these tools: {}.", k.as_str(), k.allowed().map(|a| a.join(", ")).unwrap_or_default());
+                let msg = if crate::knowledge::agent::TOOLS.contains(&call.name.as_str()) {
+                    format!("Searching the knowledge base is not available to a {} subagent.", k.as_str())
+                } else {
+                    format!("This {} subagent can only use these tools: {}.", k.as_str(), k.allowed().map(|a| a.join(", ")).unwrap_or_default())
+                };
                 return Err((ToolStatus::Denied, error_json("forbidden", &msg)));
             }
         }
@@ -2072,5 +2068,39 @@ mod tests {
         // im eigenen Modus abgewählt: weiter UNCHECKED_MESSAGE
         let (_, code, msg) = refusal(&policy(McpLevel::Control, &["create_ticket"], true), "create_ticket", json!({"project": "PAN", "summary": "x"}));
         assert!(code == "forbidden" && msg == UNCHECKED_MESSAGE, "{msg}");
+    }
+
+    /// Agentenmodus (#328) + Wissensdatenbank (#458, Entscheidung 2026-12-04): Hauptagent, Explore und Plan bekommen die drei
+    /// lesenden Werkzeuge ohne Haken am Modell und ohne Freigabe, sobald die Wissensdatenbank für den Chat da ist
+    /// (`AgentEnv::knowledge_agent`); General nie, auch nicht im Werkzeug-Modus des Chats oder mit Haken am Modell.
+    #[test]
+    fn agent_mode_offers_the_knowledge_base_read_only_to_main_explore_and_plan() {
+        use crate::chat::agent_mode::{AgentRole, SubType};
+        let names = |p: &ToolPolicy| p.specs().into_iter().map(|s| s.name).collect::<Vec<_>>();
+        let kb = crate::knowledge::agent::TOOLS;
+        let base = policy(McpLevel::Read, &[], false).with_agent(AgentEnv { knowledge_agent: true, ..AgentEnv::default() });
+        // Ohne Agentenmodus bleibt es beim Standard „aus“ (Chat: Haken am Modell oder Werkzeug-Modus der Unterhaltung).
+        assert!(kb.iter().all(|t| !names(&base).contains(&t.to_string())));
+        for role in [AgentRole::Main, AgentRole::Sub(SubType::Explore), AgentRole::Sub(SubType::Plan)] {
+            let p = base.clone().with_agent_role(Some(role), false);
+            let n = names(&p);
+            assert!(kb.iter().all(|t| n.contains(&t.to_string())), "{role:?}: {n:?}");
+            assert_eq!(p.check(&call("search_knowledge", json!({"query": "compost"}))), Ok(false), "{role:?}: ohne Freigabe");
+            assert_eq!(p.check(&call("read_knowledge", json!({"base": "garden", "chunk": 1}))), Ok(false), "{role:?}");
+        }
+        // General: weder angeboten noch erlaubt – auch nicht, wenn die Unterhaltung den Werkzeug-Modus hat oder das Modell sie angehakt hat.
+        let mut general = base.clone().with_agent(AgentEnv { knowledge_agent: true, knowledge: true, ..AgentEnv::default() }).with_agent_role(Some(AgentRole::Sub(SubType::General)), false);
+        general.cfg.enabled_tools = kb.iter().map(|t| t.to_string()).collect();
+        assert!(kb.iter().all(|t| !names(&general).contains(&t.to_string())));
+        let (st, code, msg) = refusal(&general, "search_knowledge", json!({"query": "compost"}));
+        assert_eq!((st, code.as_str()), (ToolStatus::Denied, "forbidden"));
+        assert!(msg.contains("knowledge base") && msg.contains("general"), "{msg}");
+        // Wissensdatenbank aus oder keine sichtbare Datenbank: im Agentenmodus nichts.
+        let off = policy(McpLevel::Read, &[], false).with_agent_role(Some(AgentRole::Main), false);
+        assert!(kb.iter().all(|t| !names(&off).contains(&t.to_string())));
+        assert_eq!(refusal(&off, "search_knowledge", json!({"query": "x"})).1, "forbidden");
+        // Stufe „Aus“: auch im Agentenmodus keine Werkzeuge.
+        let none = policy(McpLevel::Off, &[], false).with_agent(AgentEnv { knowledge_agent: true, ..AgentEnv::default() }).with_agent_role(Some(AgentRole::Main), false);
+        assert!(names(&none).is_empty());
     }
 }

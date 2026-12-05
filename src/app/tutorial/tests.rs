@@ -202,6 +202,7 @@ fn home(s: Spot) -> Home {
         AboutTutorial => Home::Settings(Page::AboutTutorial),
         TabModels | ModelsServers => Home::Settings(Page::ModelsServers),
         ModelsCommands => Home::Settings(Page::ModelsTools),
+        ModelsAgentPrompt => Home::Settings(Page::ModelsAgent),
         TodoInput | TodoList | ExpertToggle => Home::Tasks,
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
@@ -401,6 +402,9 @@ fn whats_new_lists_the_steps_since_a_version() {
     let agent = ids("3.6.0", "3.8.0");
     assert!(agent.contains(&"chat.agent") && !agent.contains(&"chat.llamacpp_fit"), "{agent:?}");
     assert_eq!(steps::tour("chat").and_then(|t| t.steps.iter().find(|s| s.id == "chat.agent")).map(|s| s.spot), Some(None));
+    // 3.8.0: Editor der Vorlage agent-prompt.md (#328), Ziel ist der Abschnitt unter Einstellungen → Modelle → Agentenmodus.
+    assert!(agent.contains(&"chat.agent_prompt"), "{agent:?}");
+    assert_eq!(steps::tour("chat").and_then(|t| t.steps.iter().find(|s| s.id == "chat.agent_prompt")).map(|s| s.spot), Some(Some(Spot::ModelsAgentPrompt)));
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.

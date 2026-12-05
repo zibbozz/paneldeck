@@ -1227,8 +1227,11 @@ impl super::App {
         names.sort();
         names.dedup();
         let mut changed = false;
+        let dir = self.dir.clone();
         super::settings_items::block(ui, cx, "chat_agent", false, |ui| {
             changed = agent_section(ui, lang, &mut self.settings.chat_agent, &names);
+            // Vorlage `agent-prompt.md` (#328: „bearbeitbar wie system-prompt.md“).
+            super::agent_prompt_ui::agent_prompt_section(ui, lang, &dir);
         });
         self.models_page_done(&ctx, changed);
     }

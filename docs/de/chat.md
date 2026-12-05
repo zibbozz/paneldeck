@@ -355,18 +355,18 @@ Die Bedingungen werden vor jeder Anfrage neu geprüft. Gelten sie nicht mehr (z.
 | Art | Darf |
 |---|---|
 | **Explore** | lesen und suchen (Dateien, Git, Web, Wissensdatenbank) |
-| **Plan** | nur lesen, schreibt einen Plan |
-| **General** | dasselbe wie der Hauptagent |
+| **Plan** | nur lesen (Dateien, Git, Wissensdatenbank), schreibt einen Plan |
+| **General** | dasselbe wie der Hauptagent, ohne Wissensdatenbank |
 
 Der Hauptagent wartet auf den Bericht: höchstens 8 KB, als nicht vertrauenswürdig markiert, mit Status (`done`, `stopped`, `error`, `limit`), Schritten, geänderten Dateien und Tokens. Bei llama.cpp mit mindestens 64K je Platz laufen mehrere Subagenten gleichzeitig auf eigenen Plätzen – höchstens *Plätze − 1* (Platz 0 bleibt beim Hauptagenten) und höchstens die Einstellung *Gleichzeitig* unter *Einstellungen → Modelle → Agentenmodus* (`chat_agent.parallel`, 1–4, Standard 2); sonst laufen sie nacheinander. Je Art kann ein Subagent ein anderes Modell nutzen (gleiche Seite, `chat_agent.models`), wenn dieses Modell die Bedingungen oben erfüllt. Jeder Subagent erscheint im Chat als aufklappbarer Block; seine Freigaben stehen im Hauptchat als *Subagent 2 (Explore)*. **Stopp** hält den Hauptagenten und alle Subagenten an. Der Verlauf eines Subagenten liegt neben dem Chat als `chats/<id>.sub-<n>.json`.
 
 **AGENTS.md.** Die Datei `AGENTS.md` im Projektordner kommt in den Systemprompt (höchstens 32 KB, 8 KB für die Subagenten Explore und Plan). Sie ist als nicht vertrauenswürdig markiert und wird bei Änderung neu gelesen. `CLAUDE.md` wird nur zusätzlich gelesen, wenn du es einschaltest (*Einstellungen → Modelle → Agentenmodus*, `chat_agent.claude_md`). Ihr Anteil steht getrennt im Tooltip der Kontextanzeige.
 
-**Der Agenten-Prompt.** Der Agenten-Teil des Systemprompts ist die Vorlage `agent-prompt.md` im Datenordner. Fehlt die Datei oder ist sie leer, gilt der eingebaute Standard; lege die Datei an, um den Text zu ändern. Änderungen gelten ab der nächsten Anfrage. Platzhalter: `{max_steps}`, `{project}`, `{folder}`, `{date}`.
+**Der Agenten-Prompt.** Der Agenten-Teil des Systemprompts ist die Vorlage `agent-prompt.md` im Datenordner. Bearbeitet wird sie unter *Einstellungen → Modelle → Agentenmodus*, Abschnitt *Agenten-Prompt*: *Speichern* schreibt die Datei (höchstens 32 KB), *Änderungen verwerfen* lädt sie neu, *Auf Standard zurücksetzen* benennt deine Datei in `agent-prompt.md.bak` um (ersetzt eine ältere Sicherung). Fehlt die Datei oder ist sie leer – oder speicherst du einen leeren Text oder genau den Standard –, gilt der eingebaute Standard. Änderungen gelten ab der nächsten Anfrage; auch eine außerhalb von Paneldeck geänderte Datei wird übernommen. Platzhalter: `{max_steps}`, `{project}`, `{folder}`, `{date}`.
 
 **Nach einem Neustart** zeigt ein offener Lauf **Agent-Lauf unterbrochen – Fortsetzen / Beenden**. Er läuft nie von selbst weiter.
 
-**Wissensdatenbank.** Das Werkzeug `search_knowledge` ist für den Hauptagenten und die Subagenten Explore und Plan vorbereitet (nur lesend, #458); solange es keine Wissensdatenbank gibt, antwortet es mit `unavailable`.
+**Wissensdatenbank.** Ist die [Wissensdatenbank](knowledge-base.md) eingeschaltet und darf der Chat mindestens eine Datenbank sehen, bekommen der Hauptagent und die Subagenten Explore und Plan `list_knowledge_bases`, `search_knowledge` und `read_knowledge` – nur lesend und ohne Freigabe, auch wenn die Werkzeuge für das Modell nicht angehakt sind. General-Subagenten bekommen sie nie. Was der Agent sieht, folgt denselben Regeln wie im Chat: Datenbanken von Projekten, die der Chat lesen darf, eine private nur, wenn du sie in diesem Chat gewählt hast. Eine im Kopf des Chats gewählte Datenbank gilt auch für Explore- und Plan-Subagenten (Auszüge im automatischen Modus, der Such-Hinweis im Werkzeug-Modus), nicht für General.
 
 ### Statistik je Antwort
 Unter jeder Antwort des Modells steht eine kurze Zeile wie *412 tok · 38 tok/s · 0.4 s* (erzeugte Tokens, Tempo, Zeit). Der Tooltip hat die Einzelheiten: Eingabe-Tokens, Tokens aus dem Cache, Tempo der Eingabe, Zeit bis zum ersten Token und Ladezeit. llama.cpp (`timings`) und Ollama melden genaue Werte; bei anderen Servern misst Paneldeck selbst und markiert die Werte mit ≈. Die Summen eines Agenten-Laufs (Schritte, Tokens, Zeit) stehen im Tooltip der Kontextanzeige. Die Statistik wird mit der Nachricht gespeichert (`stats`).

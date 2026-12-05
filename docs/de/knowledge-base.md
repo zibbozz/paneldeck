@@ -59,9 +59,13 @@ Antworten zitieren wie `[Buch, Kapitel, S. 12]`. Eine aufklappbare Liste **Quell
 
 Private Dokumente der gewählten Datenbank werden nur in eigenen Unterhaltungen genutzt – nicht, wenn ein Agent die Runde ausgelöst hat.
 
+## Im Agentenmodus
+
+In einem Chat im [Agentenmodus](chat.md#agentenmodus) dürfen der Hauptagent und seine Subagenten Explore und Plan die Wissensdatenbank selbst durchsuchen: Sobald die Wissensdatenbank eingeschaltet ist und der Chat mindestens eine Datenbank sehen darf, bekommen sie `list_knowledge_bases`, `search_knowledge` und `read_knowledge` – nur lesend, ohne Freigabe und ohne Haken am Modell. General-Subagenten bekommen sie nie. Sie sehen, was der Chat sieht: Datenbanken von Projekten, die der Chat lesen darf, und – wenn du im Kopf des Chats eine private Datenbank gewählt hast – auch diese (ihre privaten Dokumente nur, wenn kein externer Agent den Lauf gestartet hat).
+
 ## Für Entwickler: Such-API (#328)
 
-Der lokale Agenten-Modus (#328) und andere Aufrufer in der App nutzen `crate::knowledge::api`:
+Der lokale Agentenmodus (#328) ruft die drei Werkzeuge über den normalen Werkzeug-Weg des Chats auf (Aufrufer = der Chat; `AgentEnv::knowledge_agent`, `AgentRole::permits`). Andere Aufrufer in der App nutzen `crate::knowledge::api`:
 
 - `App::knowledge_ctx(caller, how, chosen) -> Ctx` baut die Sicht eines Aufrufers: nur Datenbanken, für deren Projekt der Aufrufer mindestens die Stufe Lesen hat; Privates nur für die gewählte Datenbank des eigenen Chats.
 - `api::list(&ctx)`, `api::search(&ctx, query, mode, limit, base, document) -> Found`, `api::read(&ctx, base, chunk, neighbours)` und `api::run_tool(&ctx, tool, args)` (die drei MCP-Werkzeuge als JSON). Alle blockieren: in einem Hilfsthread aufrufen; `ctx.cancel` bricht eine laufende Einbettung ab.

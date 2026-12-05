@@ -1289,7 +1289,10 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("not_claude", "The session is neither a Claude session nor a chat (queue_prompt and wait_for_status need one)."),
     ("not_a_terminal", "The session is a chat, not a terminal. Terminal tools do not work on chats; use read_chat or send_chat_message."),
     ("not_a_chat", "The session is a terminal, not a chat. Use the terminal tools."),
-    ("unavailable", "search_knowledge: there is no knowledge base to search. Work without it."),
+    // Wissensdatenbank (#458): nur lesend, für Chats und den Agentenmodus (#328).
+    ("knowledge_off", "Knowledge base tools: the user has switched the knowledge base off. Work without it, or tell the user it can be switched on in Settings -> Models -> Knowledge base."),
+    ("vector_unavailable", "search_knowledge with mode vector: the base has no vectors for the current embedding model. Use mode hybrid or fulltext."),
+    ("embedding_failed", "search_knowledge with mode vector: the local embedding server could not embed the query (the message says why). Use mode fulltext, or tell the user."),
     ("agent_unavailable", "send_chat_message with mode agent: that chat's model cannot run in agent mode (no tools or less than 64K context per request); the message says why. Send without mode or tell the user."),
     ("claude_session", "Claude sessions have no command line for run_command; use queue_prompt or send_text."),
     ("claude_mode_off", "Paneldeck's Claude mode is switched off in the settings."),
@@ -1366,7 +1369,8 @@ fn error_scope(code: &str) -> &'static [&'static str] {
         "no_model" => &["create_session", "send_chat_message"],
         "not_a_chat" => &["read_chat", "send_chat_message", "stop_chat"],
         "agent_unavailable" => &["send_chat_message"],
-        "unavailable" => &["search_knowledge"],
+        "knowledge_off" => &["list_knowledge_bases", "search_knowledge", "read_knowledge"],
+        "vector_unavailable" | "embedding_failed" => &["search_knowledge"],
         "window_hidden" | "not_visible" | "screenshot_timeout" | "empty_image" => &["screenshot"],
         "invalid_value" | "required_missing" | "transition_needs_fields" | "transition_not_allowed" | "conditions_not_met" | "hierarchy_violation" | "link_not_allowed" | "already_exists" | "invalid_query" | "feature_disabled" | "no_workflow" | "status_not_in_workflow" => &["@expert"],
         // Agenten-Werkzeuge (#338): nur, wenn das Modell sie hat.
@@ -2252,11 +2256,13 @@ mod tests {
             (include_str!("../app/mcp/bg.rs"), calls),
             // Besitz von Sitzungen (#460)
             (include_str!("../app/mcp/owner.rs"), calls),
-            // Agentenmodus (#328): Subagenten, Wissensdatenbank (#458)
+            // Agentenmodus (#328): Subagenten
             (include_str!("agent_mode.rs"), calls),
             (include_str!("agent_run.rs"), calls),
             (include_str!("driver.rs"), calls),
-            (include_str!("knowledge.rs"), errs),
+            // Wissensdatenbank (#458), auch für den Agentenmodus
+            (include_str!("../knowledge/api.rs"), calls),
+            (include_str!("../knowledge/api.rs"), errs),
         ];
         let documented: Vec<&str> = ERRORS.iter().map(|(c, _)| *c).collect();
         let mut found = Vec::new();

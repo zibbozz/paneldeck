@@ -250,6 +250,28 @@ impl App {
         self.settings.knowledge.enabled && self.chat_knowledge(chat).is_some_and(|k| k.mode == ChatMode::Tool)
     }
 
+    /// Agentenmodus (#328; Entscheidung zu #458 vom 2026-12-04): Hauptagent, Explore und Plan dürfen die Wissensdatenbank
+    /// nur lesend durchsuchen (`AgentEnv::knowledge_agent`). Angeboten wird das nur, wenn der Chat im Agentenmodus ist,
+    /// die Wissensdatenbank eingeschaltet ist und der Chat mindestens eine Datenbank sehen darf – dieselbe Sicht wie bei der
+    /// Ausführung ([`App::knowledge_ctx_for`]): eine private Datenbank nur, wenn sie im eigenen Chat gewählt ist (ihre
+    /// privaten Dokumente nur ohne auslösenden Agenten), sonst je nach Zugriff auf das Projekt.
+    pub(in crate::app) fn knowledge_for_agent(&self, chat: u64) -> bool {
+        if !self.settings.knowledge.enabled || !self.entries.get(&chat).and_then(|e| e.chat.as_ref()).is_some_and(|c| c.agent_on()) {
+            return false;
+        }
+        let Some(reg) = self.kb.reg.as_ref() else { return false };
+        if reg.bases.is_empty() {
+            return false;
+        }
+        let chosen = self.chat_knowledge(chat).map(|k| (k.base, super::taint::ancestors(&self.entries, Some(chat)).is_empty()));
+        let (m, who) = self.access_for(Some(chat), "chat");
+        let level_of = |p: Option<u64>| match p {
+            Some(p) => m.sidebar(who, p),
+            None => m.general(who),
+        };
+        !api::visible(&reg.bases, &level_of, &|_| None, chosen.as_ref().map(|(b, p)| (b.as_str(), *p))).is_empty()
+    }
+
     /// Wissensdatenbank für die nächste Antwort des Chats.
     pub(super) fn knowledge_turn(&self, chat: u64) -> Option<api::TurnKnowledge> {
         if !self.settings.knowledge.enabled {

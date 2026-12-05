@@ -356,18 +356,18 @@ The conditions are checked again before every request. If they no longer hold (e
 | Type | May |
 |---|---|
 | **Explore** | read and search (files, git, web, knowledge base) |
-| **Plan** | read only, writes a plan |
-| **General** | the same as the main agent |
+| **Plan** | read only (files, git, knowledge base), writes a plan |
+| **General** | the same as the main agent, without the knowledge base |
 
 The main agent waits for the report: at most 8 KB, marked as untrusted, with status (`done`, `stopped`, `error`, `limit`), steps, changed files and tokens. On llama.cpp with at least 64K per slot several subagents run at the same time on their own slots – at most *slots − 1* (slot 0 stays with the main agent) and at most the setting *At the same time* in *Settings → Models → Agent mode* (`chat_agent.parallel`, 1–4, default 2); otherwise they run one after another. A subagent can use another model per type (same page, `chat_agent.models`) when that model meets the conditions above. Every subagent appears in the chat as a collapsible block; its approvals show in the main chat as *Subagent 2 (Explore)*. **Stop** stops the main agent and all subagents. The history of a subagent is stored next to the chat as `chats/<id>.sub-<n>.json`.
 
 **AGENTS.md.** The file `AGENTS.md` in the project folder goes into the system prompt (at most 32 KB, 8 KB for Explore and Plan subagents). It is marked as untrusted and read again when it changes. `CLAUDE.md` is read as well only when you switch it on (*Settings → Models → Agent mode*, `chat_agent.claude_md`). Its share shows separately in the tooltip of the context bar.
 
-**The agent prompt.** The agent part of the system prompt is the template `agent-prompt.md` in the data folder. If the file is missing or empty, the built-in default applies; create the file to change the text. Changes apply from the next request. Placeholders: `{max_steps}`, `{project}`, `{folder}`, `{date}`.
+**The agent prompt.** The agent part of the system prompt is the template `agent-prompt.md` in the data folder. Edit it in *Settings → Models → Agent mode*, section *Agent prompt*: *Save* writes the file (at most 32 KB), *Discard changes* reloads it, *Reset to default* renames your file to `agent-prompt.md.bak` (replacing an older backup). If the file is missing or empty – or you save an empty text or exactly the default – the built-in default applies. Changes apply from the next request; a file changed outside Paneldeck is picked up as well. Placeholders: `{max_steps}`, `{project}`, `{folder}`, `{date}`.
 
 **After a restart** an open run shows **Agent run interrupted – Resume / End**. It never continues by itself.
 
-**Knowledge base.** The tool `search_knowledge` is prepared for the main agent and the Explore and Plan subagents (read-only, #458); until a knowledge base exists it answers `unavailable`.
+**Knowledge base.** When the [knowledge base](knowledge-base.md) is switched on and the chat may see at least one base, the main agent and the Explore and Plan subagents get `list_knowledge_bases`, `search_knowledge` and `read_knowledge` – read-only and without approval, also when the tools are not ticked for the model. General subagents never get them. What the agent sees follows the same rules as the chat: bases of projects the chat may read, a private base only when you chose it in this chat. A base chosen in the chat header also applies to Explore and Plan subagents (excerpts in automatic mode, the search hint in tool mode), not to General ones.
 
 ### Statistics per answer
 Under every answer of the model there is a short line such as *412 tok · 38 tok/s · 0.4 s* (tokens generated, speed, time). The tooltip has the details: input tokens, tokens from the cache, prompt speed, time to the first token and loading time. llama.cpp (`timings`) and Ollama report exact values; for other servers Paneldeck measures them itself and marks them with ≈. The totals of an agent run (steps, tokens, time) are in the tooltip of the context bar. The statistics are stored with the message (`stats`).

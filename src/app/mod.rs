@@ -39,6 +39,7 @@ mod chat_plan_ui;
 mod chat_images;
 mod chat_images_ui;
 mod chat_ask_ui;
+mod agent_prompt_ui;
 mod chat_agent_mode;
 mod chat_agent_ui;
 mod chat_ui;

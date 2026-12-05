@@ -740,8 +740,8 @@ fn build() -> Vec<Item> {
             ModelsAgent,
             "chat_agent",
             ("Agentenmodus der Chats", "Agent mode in chats"),
-            ("Subagenten gleichzeitig, Modell je Art, CLAUDE.md zusätzlich lesen", "Subagents at the same time, model per type, also read CLAUDE.md"),
-            &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig"],
+            ("Subagenten gleichzeitig, Modell je Art, CLAUDE.md zusätzlich lesen, Vorlage des Agenten-Prompts (agent-prompt.md)", "Subagents at the same time, model per type, also read CLAUDE.md, template of the agent prompt (agent-prompt.md)"),
+            &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig", "agent-prompt.md", "prompt", "vorlage", "template", "platzhalter", "placeholder"],
             f!(chat_agent),
         ),
         it(

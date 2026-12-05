@@ -19,7 +19,6 @@
 //! * [`ask`]: `ask_user` (#356) – Fragen mit Auswahl an den Nutzer (Prüfung der Argumente, Zustand des Formulars).
 //! * [`more_tools`]: Werkzeuge nachladen (#393) – die Kurzfassung des Prompts nennt nur den Kern, `more_tools` den Rest.
 //! * [`agent_mode`]: Agentenmodus (#328) – Schalter *Chat | Agent*, Schleifen-Schutz, Grenzen, Subagenten, Statistik.
-//! * [`knowledge`]: Anschluss für die Wissensdatenbank (#458) – nur lesend, für Hauptagent, Explore und Plan.
 
 pub mod agent;
 pub mod agent_mode;
@@ -34,7 +33,6 @@ pub mod bg_commands;
 pub mod context;
 pub mod driver;
 pub mod images;
-pub mod knowledge;
 
 pub mod llm_backend;
 pub mod logic;

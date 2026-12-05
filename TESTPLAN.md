@@ -1998,6 +1998,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **AGENTS.md:** die Antwort folgt der Datei; Tooltip der Kontextanzeige zeigt den Anteil „AGENTS.md“ getrennt; Datei ändern → ab der nächsten Anfrage gilt der neue Inhalt.
 - [ ] **CLAUDE.md:** *Einstellungen → Modelle → Agentenmodus* → *CLAUDE.md* an → `CLAUDE.md` des Projekts kommt dazu; aus → nicht.
 - [ ] **agent-prompt.md:** Datei im Datenordner anlegen mit `{max_steps}` und `{folder}` → Werte erscheinen im Systemprompt (Kontext-Tooltip / Anfrage im Fake-Log).
+- [ ] **Editor des Agenten-Prompts:** *Einstellungen → Modelle → Agentenmodus*, Abschnitt *Agenten-Prompt* (auch über die Suche „agent-prompt.md“): ohne Datei „Eingebaute Vorlage“ mit dem Standardtext. Text ändern → „ungespeicherte Änderungen“; *Speichern* legt `agent-prompt.md` an, Meldung „gilt ab der nächsten Anfrage“; die nächste Anfrage im Fake-Log enthält den neuen Text. *Änderungen verwerfen* lädt die Datei; Datei im Explorer ändern, während der Editor ungespeicherte Änderungen hat → gelbe Warnung „außerhalb von Paneldeck geändert“. *Auf Standard zurücksetzen* → `agent-prompt.md.bak`, wieder „Eingebaute Vorlage“. Leeren Text speichern → Standard. Über 32 KB einfügen → rote Meldung, *Speichern* gesperrt. Deutsch/Englisch umschalten → alle Texte übersetzt.
 
 **Subagenten**
 - [ ] **Explore:** „starte einen Explore-Subagenten, der die Dateien zählt“ → aufklappbarer Block *Subagent 1 (Explore)* mit Schritten; Bericht im Hauptchat als Werkzeug-Ergebnis (Status, Schritte, Tokens); Explore darf nicht schreiben (`forbidden`).
@@ -2006,6 +2007,12 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Stopp:** Stopp während Subagenten laufen → alle halten an, Status *stopped* in den Berichten.
 - [ ] **Modell je Art:** *Gleiches Modell* vs. anderes Modell für Explore; ein unpassendes Modell (ohne Werkzeuge) → Hinweis „… nicht möglich – das Modell des Chats“.
 - [ ] **Dateien:** `chats/<id>.sub-1.json` entsteht neben dem Chat; Chat löschen → die Subagenten-Dateien gehen mit.
+
+**Wissensdatenbank im Agentenmodus (#458)**
+- [ ] **Angeboten:** Wissensdatenbank an, eine Datenbank in *Allgemein* mit einem Dokument; Chat im Agentenmodus, die drei Werkzeuge für das Modell **nicht** angehakt → „suche in der Wissensdatenbank nach …“ → das Modell ruft `search_knowledge` ohne Freigabe-Frage auf, das Ergebnis hat Zitate. Explore- und Plan-Subagent dürfen ebenso suchen (Fake-Log: Werkzeugliste des Subagenten enthält `search_knowledge`).
+- [ ] **General:** ein General-Subagent bekommt die Werkzeuge nicht (Werkzeugliste im Fake-Log); ruft er `search_knowledge` trotzdem auf → `forbidden` „not available to a general subagent“. Eine im Chat-Kopf gewählte Datenbank (automatisch) legt dem General-Subagenten keine Auszüge bei, Explore/Plan bekommen sie.
+- [ ] **Nicht angeboten:** Wissensdatenbank aus, oder keine Datenbank, oder die einzige Datenbank ist privat bzw. liegt in einem für den Chat gesperrten Projekt → im Agentenmodus keine Wissensdatenbank-Werkzeuge; im Chat-Modus wie bisher nur mit Haken oder Werkzeug-Modus.
+- [ ] **Privat:** private Datenbank im Kopf des Chats gewählt → der Agent findet ihre Abschnitte; private Dokumente darin nur, wenn der Nutzer den Lauf gestartet hat (nicht bei `send_chat_message` mit `mode: "agent"` über MCP).
 
 **Statistik**
 - [ ] **Zeile:** unter jeder Antwort „… tok · … tok/s · … s“; Tooltip mit Eingabe, Cache, Tempo, Zeit bis zum ersten Token; llama.cpp/Ollama genau, OpenAI-kompatible Server mit ≈.
@@ -2019,6 +2026,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 
 **Tutorial**
 - [ ] *Was ist neu* zeigt den Schritt „Der Agentenmodus“; die Tour „Chats mit lokalen Modellen“ enthält ihn.
+- [ ] Schritt „Der Agenten-Prompt“ öffnet *Einstellungen → Modelle → Agentenmodus* und hebt den Abschnitt *Agenten-Prompt* hervor (auch unter *Was ist neu*).
 
 ## 136 · Wissensdatenbank (#458, 3.8.0)
 

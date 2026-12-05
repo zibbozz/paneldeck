@@ -59,9 +59,13 @@ Answers cite like `[book, chapter, p. 12]`. A collapsible **Sources** list under
 
 Private documents of the chosen base are only used in your own conversations – not when an agent started the turn.
 
+## In agent mode
+
+In a chat in [agent mode](chat.md#agent-mode) the main agent and its Explore and Plan subagents may search the knowledge base on their own: as soon as the knowledge base is on and the chat may see at least one base, they get `list_knowledge_bases`, `search_knowledge` and `read_knowledge` – read-only, without approval and without ticking the tools for the model. General subagents never get them. They see what the chat sees: bases of projects the chat may read and, if you chose a private base in the chat header, that one too (its private documents only when no external agent started the run).
+
 ## For developers: search API (#328)
 
-The local agent mode (#328) and other in-app callers use `crate::knowledge::api`:
+The local agent mode (#328) runs the three tools through the chat's normal tool path (caller = the chat; `AgentEnv::knowledge_agent`, `AgentRole::permits`). Other in-app callers use `crate::knowledge::api`:
 
 - `App::knowledge_ctx(caller, how, chosen) -> Ctx` builds the view of a caller: only bases at least at the Read level for the caller's project access, private items only for the chosen base of the own chat.
 - `api::list(&ctx)`, `api::search(&ctx, query, mode, limit, base, document) -> Found`, `api::read(&ctx, base, chunk, neighbours)` and `api::run_tool(&ctx, tool, args)` (the three MCP tools as JSON). All are blocking: run them in a worker thread; `ctx.cancel` stops a running embedding.

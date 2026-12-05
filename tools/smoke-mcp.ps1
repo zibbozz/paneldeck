@@ -3377,7 +3377,7 @@ c.close()
   [IO.File]::WriteAllText($kbSecret, "Das Zauberwort Quarzlampe steht nur in der privaten Datenbank.`n", (New-Object Text.UTF8Encoding $false))
   $p1 = Start-Process "$dir\paneldeck.exe" -ArgumentList '--knowledge-import-test', '"Smoke Garten"', "`"$kbMd`"" -PassThru -Wait -WindowStyle Hidden
   $p2 = Start-Process "$dir\paneldeck.exe" -ArgumentList '--knowledge-import-test', '"Smoke Privat"', "`"$kbSecret`"" -PassThru -Wait -WindowStyle Hidden
-  $kbReg = "$data\knowledgeases.json"
+  $kbReg = "$data\knowledge\bases.json"
   Check 'Wissensdatenbank: Import fuer den Test (Exit 0, bases.json)' ($p1.ExitCode -eq 0 -and $p2.ExitCode -eq 0 -and (Test-Path $kbReg)) "exit=$($p1.ExitCode)/$($p2.ExitCode)"
   if (Test-Path $kbReg) {
     $reg = [IO.File]::ReadAllText($kbReg).TrimStart([char]0xFEFF) | ConvertFrom-Json

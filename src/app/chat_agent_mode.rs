@@ -210,6 +210,11 @@ impl App {
         let mut tcx = self.turn_context(id);
         tcx.agent_mode = self.chat_agent_turn(id, Some((kind, &meta, slot)));
         tcx.plan = None;
+        // Wissensdatenbank (#458): nur Explore und Plan dürfen sie lesen – General bekommt weder beigelegte Auszüge noch
+        // den Hinweis auf die Such-Werkzeuge.
+        if !kind.may_search_knowledge() {
+            tcx.knowledge = None;
+        }
         let backend = self.chat_backend.clone();
         let rctx = ctx.clone();
         let repaint: chatmod::Repaint = std::sync::Arc::new(move || rctx.request_repaint());

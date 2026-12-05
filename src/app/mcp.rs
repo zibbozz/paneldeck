@@ -1556,7 +1556,7 @@ impl App {
                         let _ = tx.send(crate::knowledge::api::run_tool(&kctx, &tool2, &args2));
                         ctx2.request_repaint();
                     });
-                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(180), req: self.mcp.cur_req.clone(), kind: Pend::Job { rx } });
+                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(180), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx } });
                     ctx.request_repaint_after(Duration::from_millis(50));
                     Out::Later
                 }

@@ -1364,6 +1364,20 @@ const CHAT: &[Step] = &[
         done: None,
         need: None,
     },
+    Step {
+        // Vorlage des Agenten-Prompts (#328, 3.8.0): Editor unter Einstellungen → Modelle → Agentenmodus.
+        id: "chat.agent_prompt",
+        since: "3.8.0",
+        spot: Some(Spot::ModelsAgentPrompt),
+        title: tx("Der Agenten-Prompt", "The agent prompt"),
+        body: tx(
+            "Neu: Hier passt du an, was der Hauptagent im Agentenmodus als Anleitung bekommt. Paneldeck speichert deinen Text als agent-prompt.md im Datenordner; Platzhalter wie {max_steps} oder {folder} werden beim Senden ersetzt. „Auf Standard zurücksetzen“ legt deine Fassung als .bak beiseite.",
+            "New: here you adapt the instructions the main agent gets in agent mode. Paneldeck saves your text as agent-prompt.md in the data folder; placeholders such as {max_steps} or {folder} are replaced when sending. “Reset to default” keeps your version as a .bak file.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsAgent)],
+        done: None,
+        need: None,
+    },
 ];
 
 use super::super::time_ui::Sub as TimeSub;

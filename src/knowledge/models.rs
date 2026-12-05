@@ -87,6 +87,7 @@ pub fn complete(target: &ModelTarget, system: &str, user: &str, image: Option<(&
         num_ctx: (ep.kind == ServerKind::Ollama).then_some(8192),
         num_predict: Some(max_tokens),
         max_tokens: Some(max_tokens),
+        id_slot: None,
     };
     let t = crate::llm::system_transport();
     let mut text = String::new();

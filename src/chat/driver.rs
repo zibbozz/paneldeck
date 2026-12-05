@@ -41,16 +41,9 @@ pub trait ChatToolHost {
     fn save_sub(&mut self, _id: u64, _n: u32, _file: &ChatFile) {}
 }
 
-/// Aufruf ausführen: die Wissensdatenbank (#458) im Hintergrund, alles andere über den Hub (Aufrufer: der Chat).
-fn execute(host: &mut dyn ChatToolHost, id: u64, role: Option<AgentRole>, call: &ToolCall) -> Receiver<ToolResult> {
-    if call.name == super::knowledge::TOOL {
-        let (tx, rx) = sync_channel(1);
-        let (args, role) = (call.arguments.clone(), role.unwrap_or(AgentRole::Main));
-        std::thread::spawn(move || {
-            let _ = tx.send(super::knowledge::search(role, &args));
-        });
-        return rx;
-    }
+/// Aufruf ausführen: über den Hub, Aufrufer ist der Chat (auch für Subagenten). Die Wissensdatenbank (#458) läuft dort
+/// wie im Chat – nur lesend, privat und Projekte nach der Sicht des Chats.
+fn execute(host: &mut dyn ChatToolHost, id: u64, call: &ToolCall) -> Receiver<ToolResult> {
     host.execute(id, call)
 }
 
@@ -167,7 +160,7 @@ pub fn drive_subs(host: &mut dyn ChatToolHost, id: u64) -> Driven {
                 }
 
                 ToolStep::Execute(call) => {
-                    let rx = execute(host, id, Some(role), &call);
+                    let rx = execute(host, id, &call);
                     if let Some(c) = host.chat(id) {
                         c.agent.subs[i].chat.tool_started(rx);
                     }
@@ -276,8 +269,7 @@ pub fn drive(host: &mut dyn ChatToolHost, id: u64) -> Driven {
                 return out;
             }
             ToolStep::Execute(call) => {
-                let role = policy.agent_role;
-                let rx = execute(host, id, role, &call);
+                let rx = execute(host, id, &call);
                 if let Some(c) = host.chat(id) {
                     c.tool_started(rx);
                 }
