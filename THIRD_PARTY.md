@@ -127,7 +127,7 @@ Eigene Release-Datei `paneldeck-<version>-cuda-pack.zip`, die Paneldeck nur auf 
 Kein weiterer Teil des CUDA-Toolkits und nicht der NVIDIA-Treiber. Der Hinweis zur Weitergabe liegt in `tools/license-extra/cuda/`, im Paket als `cuda\LICENSES.txt`; `tools/cudapack.py licenses --check` (in `release.sh`) bricht ab, wenn er fehlt.
 
 ## Optionale Komponente stable-diffusion.cpp (ab 3.10.0, #483)
-Für die lokale Bildgenerierung: der Ordner `sdcpp\` mit `cpu\` und `vulkan\` – `sd-server.exe`, `sd-cli.exe` und ihre Bibliotheken, unverändert aus den offiziellen Release-Archiven `win-cpu-x64` und `win-vulkan-x64` des gepinnten Builds `master-1195-f036d77` (Adressen und SHA-256 in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`; die Archive für das CUDA-Paket, Linux und macOS stehen dort ebenfalls gepinnt). stable-diffusion.cpp ist ein eigenes Programm, das Paneldeck als Prozess startet; es ist nicht in Paneldeck eingebunden. Modelle liefert Paneldeck nie mit und lädt sie nie herunter.
+Für die lokale Bildgenerierung, nur im Full-Installer (Komponente „stable-diffusion.cpp“, standardmäßig angehakt) und im Full-ZIP: der Ordner `sdcpp\` mit `cpu\` und `vulkan\` – `sd-server.exe`, `sd-cli.exe` und ihre Bibliotheken, unverändert aus den offiziellen Release-Archiven `win-cpu-x64` und `win-vulkan-x64` des gepinnten Builds `master-1195-f036d77` (Adressen und SHA-256 in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`; die Archive für CUDA, Linux und macOS stehen dort ebenfalls gepinnt, sind aber noch nicht ausgeliefert – auch nicht im CUDA-Paket). stable-diffusion.cpp ist ein eigenes Programm, das Paneldeck als Prozess startet; es ist nicht in Paneldeck eingebunden. Modelle liefert Paneldeck nie mit und lädt sie nie herunter.
 
 | Bestandteil | Lizenz |
 |---|---|
