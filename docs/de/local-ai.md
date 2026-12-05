@@ -14,13 +14,13 @@ Eine Zeile Pillen oben wechselt die Ansicht:
 | **Modelle** | alle Modelle deiner Server, Speicher, Startwerte |
 | **Prompts** | die Bibliothek der Systemprompts |
 | **Wissen** | die [Wissensdatenbank](knowledge-base.md) |
+| **Bilder** | Bilder erzeugen mit stable-diffusion.cpp (seit 3.10.0) |
+| **Galerie** | die erzeugten Bilder (seit 3.10.0) |
 
-*Bilder* und *Galerie* folgen mit 3.10.0.
-
-- **Alt+1 … Alt+4** (macOS **Cmd+1 … 4**) und **Strg+Bild↓ / Strg+Bild↑** wechseln die Ansicht – nur im Reiter.
-- Die Pille *Chats* zählt Chats, die **auf deine Freigabe warten**; solange einer wartet, bekommt das Reitersymbol in der Fensterleiste einen gelben Punkt – auch aus dem Terminal Hub sichtbar. Die Pille *Wissen* zeigt den **Fortschritt beim Indexieren**.
+- **Alt+1 … Alt+6** (macOS **Cmd+1 … 6**) und **Strg+Bild↓ / Strg+Bild↑** wechseln die Ansicht – nur im Reiter.
+- Die Pille *Chats* zählt Chats, die **auf deine Freigabe warten**; solange einer wartet, bekommt das Reitersymbol in der Fensterleiste einen gelben Punkt – auch aus dem Terminal Hub sichtbar. Die Pille *Wissen* zeigt den **Fortschritt beim Indexieren**, die Pille *Bilder* die Zahl laufender und wartender Bildaufträge. Ein fertiges, noch nicht gesehenes Bild setzt einen Punkt in Akzentfarbe an das Reitersymbol und an *Galerie*.
 - Die **Speicheranzeige** oben rechts zeigt, wie voll Grafikspeicher (GPU) und Arbeitsspeicher sind, in jeder Ansicht. Sie misst etwa alle 2 Sekunden, solange der Reiter offen ist; der GPU-Teil braucht einen llama.cpp-Server mit GPU-Build (Vulkan oder CUDA). Ein Klick öffnet *Modelle*. Schmale Fenster lassen die Zahlen weg (sie stehen im Tooltip), sehr schmale die ganze Anzeige.
-- **Optionen …** führt zu den Einstellungsseiten der Modelle: Server und Build, Werkzeuge, Kompaktieren, Systemprompts, Agentenmodus, Wissensdatenbank.
+- **Optionen …** führt zu den Einstellungsseiten der Modelle: Server und Build, Werkzeuge, Kompaktieren, Systemprompts, Agentenmodus, Wissensdatenbank, Bilderzeugung.
 - **Strg+Klick** auf den Reiter öffnet ein neues Fenster in derselben Ansicht; danach hat jedes Fenster seine eigene Ansicht und Auswahl.
 - Die Befehls-Palette kennt *Local AI: Chats*, *Local AI: Modelle* usw.
 
@@ -36,7 +36,8 @@ Eine Zeile Pillen oben wechselt die Ansicht:
 ## Modelle
 
 - Oben ein **Speicherband** je Gerät (jede Grafikkarte und der Arbeitsspeicher): wie viel frei ist.
-- Links alle Modelle, **nach Server gruppiert**, mit Suchfeld und den Filtern **Alle · Geladen · Sprache · Einbettung**. Jedes llama.cpp-Modell zeigt seinen Zustand oder eine grobe Schätzung: *passt*, *knapp* oder *passt nicht*.
+- Links alle Modelle, **nach Server gruppiert**, mit Suchfeld und den Filtern **Alle · Geladen · Sprache · Einbettung · Bild**. Jedes llama.cpp-Modell zeigt seinen Zustand oder eine grobe Schätzung: *passt*, *knapp* oder *passt nicht*.
+- Unter den Servern die Gruppe **Bildmodelle**: Checkpoints, LoRAs, VAE, Hochskalierer und Embeddings aus den Modellordnern (siehe [Bilder](#bilder)). Pickle-Dateien (`.ckpt`, `.pt`, `.pth`, `.bin`) stehen als abgelehnt mit Grund darin. Die Details zeigen Familie, Art, Format, Datentyp und Größe, **In Bilder verwenden**, **Jetzt entladen** (solange ein `sd-server` das Modell geladen hat) und **In GGUF umwandeln** (q8_0, q5_K, q4_K; vorher wird der Platzbedarf gezeigt, das Original bleibt).
 - Rechts das gewählte Modell: bei llama.cpp **Laden / Entladen / Neu starten**, die [Speicher-Vorschau](chat.md) mit Empfehlung, die Startwerte **Kontextlänge, GPU-Schichten, parallele Plätze** und **Experten auf der CPU** (nur MoE-Modelle), der **Standard-Systemprompt** und die Prozesszeile (Kennung, Port, Build, Kontext). Ollama und OpenAI-kompatible Server laden und entladen selbst – diese Knöpfe sind ausgegraut.
 - Geändert werden dieselben Einstellungen wie unter *Einstellungen → Modelle → Server & Modelle*. **Alle Optionen …** öffnet diese Seite mit dem Modell aufgeklappt.
 
@@ -45,15 +46,38 @@ Eine Zeile Pillen oben wechselt die Ansicht:
 - Die Bibliothek deiner **Systemprompts**: *Neuer Prompt*, *Importieren …* (Paneldeck-JSON oder `.txt`/`.md`), *Alle exportieren …*, Suche.
 - Die Liste zeigt, für wie viele Modelle ein Prompt der Standard ist. Der Editor speichert **ausdrücklich**: die Marke *ungespeicherte Änderungen* zeigt offene Änderungen, **Speichern** (oder **Strg+S**) speichert sie, **Änderungen verwerfen** nimmt sie zurück. *Duplizieren*, *Exportieren …* und *Löschen …* (mit Rückfrage) stehen daneben; die Chips unter *Standard für* öffnen das Modell in *Modelle*.
 - Wer mit ungespeicherten Änderungen zu einem anderen Prompt wechselt, wird erst gefragt: *Speichern*, *Verwerfen* oder *Abbrechen*.
-- Der Umschalter *Systemprompts | Bildstile* ist schon da; Bildstile kommen mit der Bilderzeugung in 3.10.0.
+- Der Umschalter **Systemprompts | Bildstile** zeigt die [Bildstile](#bildstile).
 
 ## Wissen
 
 Die [Wissensdatenbank](knowledge-base.md) als Ansicht: links die Projekt-Pillen (*Allgemein* zuerst), ein Feld zum **Anlegen** einer Datenbank im gewählten Bereich, die Datenbanken mit Zustand (*bereit*, *indexiert 38 %*, *angehalten*, *Fehler*) und die Hintergrund-Warteschlange; rechts die gewählte Datenbank. Dateien, die du auf die Ansicht ziehst, kommen in die gewählte Datenbank.
 
+## Bilder
+
+Seit 3.10.0 erzeugt Paneldeck Bilder mit [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) auf deinem Rechner – offline und ohne Downloads. **Die Verantwortung für erzeugte Bilder liegt bei dir; Paneldeck filtert keine Inhalte.**
+
+- **Modelle:** `.safetensors`- oder `.gguf`-Dateien legst du selbst in den Modellordner – standardmäßig `paneldeck-data\models` mit den Unterordnern `checkpoints`, `loras`, `vae`, `upscale` und `embeddings`. Weitere Ordner (etwa die von ComfyUI oder A1111) fügst du unter *Einstellungen → Modelle → Bilderzeugung* hinzu; Paneldeck liest sie, durchsucht aber nie von selbst andere Programme.
+- **Eingaben (links):** die Art – *Text → Bild*, *Bild → Bild*, *Inpainting*, *Hochskalieren* –, das Bildmodell (bei der Wahl kommen die zuletzt damit benutzten Werte zurück), Prompt und Negativ-Prompt, **Stil ▾** (setzt einen Bildstil ein), **✨ Verbessern** (formuliert den Prompt mit einem geladenen Sprachmodell aus; *Verbessern rückgängig* holt den alten zurück), Größen-Vorgaben der Modellfamilie, Schritte, CFG, Seed (🎲 = zufällig, *Fixieren* übernimmt den Seed des letzten Bildes), Anzahl (Bilder je Durchgang) und Varianten (Durchgänge mit fortlaufendem Seed). **Erweitert** hat Sampler, Scheduler, Clip-Skip, VAE, LoRAs mit Stärke, VAE in Kacheln und bei Flux die Führung. *Bild → Bild* und *Inpainting* brauchen ein Eingabebild; fürs Inpainting öffnet **Maske malen …** einen Pinsel (weiß = neu erzeugen).
+- **Erzeugen** (**Strg+Eingabe**) stellt den Auftrag vor deine eigenen wartenden, **In Warteschlange** (**Strg+Umschalt+Eingabe**) ans Ende. Aufträge von Agenten warten immer hinter deinen.
+- **Vorschau (Mitte):** Stufe, Schritt, Bildnummer und Restzeit, beim Erzeugen mit Live-Vorschau; danach das Ergebnis (ein Klick öffnet es in der Galerie). Passen Bildmodell und ein geladenes Sprachmodell nicht zusammen in den Speicher, fragt ein **Band** über der Vorschau: *Sprachmodell vorübergehend entladen* (es wird wieder geladen, sobald die Warteschlange leer ist), *Trotzdem erzeugen* oder *Abbrechen*.
+- **Warteschlange (rechts; unter etwa 1100 pt ein Knopf):** der laufende Auftrag, die wartenden (↑ ↓ umsortieren, abbrechen), die fertigen (ein Klick zeigt das Ergebnis), **Anhalten** und das geladene Bildmodell mit **Jetzt entladen**. Der `sd-server` wird nach 10 Minuten Leerlauf entladen (Einstellung) und steht in der Prozessliste als `sdcpp-<n>`.
+- **Ein Bild hineinziehen** (auf *Bilder* oder *Galerie*): seine Parameter werden übernommen (PNGs von Paneldeck und A1111; Modell und LoRAs werden nach Namen gesucht, fehlende genannt); ein Bild ohne Parameter wird Eingabebild für *Bild → Bild*.
+
+## Galerie
+
+- Ein Raster aller erzeugten Bilder mit Suche (Prompt, Modell, Schlagwort), **★ Favoriten**, Schlagwort-Filter und **Papierkorb**. ☆ auf einer Kachel schaltet den Favoriten um.
+- Klick wählt, **Strg+Klick** nimmt hinzu oder heraus, **Umschalt+Klick** wählt einen Bereich. Ab zwei gewählten Bildern erscheint eine **Aktionsleiste**: *Vergleichen* (genau zwei – nebeneinander oder mit Schieberegler), *★ Favorit*, *In den Papierkorb*, *Auswahl aufheben*.
+- Rechts das gewählte Bild: Prompt, Negativ-Prompt, Modell, Seed, Größe, Werte, Herkunft, **Schlagwörter**, **Parameter übernehmen**, **An img2img**, **An Inpainting**, **Hochskalieren**, *Datei öffnen*, *Im Ordner zeigen*, *In den Papierkorb*. Im Papierkorb: *Wiederherstellen* und *Endgültig löschen*.
+- **Aufräumen …** verschiebt Nicht-Favoriten älter als N Tage in den Papierkorb (nach Rückfrage); **Papierkorb leeren …** löscht die Dateien endgültig (nach Rückfrage).
+- Die Dateien sind PNGs in `paneldeck-data\gallery\JJJJ-MM\` mit allen Parametern darin (A1111-Textblock `parameters` und JSON). Die Vollsicherung enthält immer `gallery.db`, die Bilder nur mit *Bilder der Galerie in die Vollsicherung aufnehmen*.
+
+## Bildstile
+
+*Prompts* → **Bildstile**: Stile ergänzen Prompt und Negativ-Prompt. `{prompt}` in einem Stil markiert, wo dein Prompt eingesetzt wird; ohne wird der Stil angehängt. Der Editor speichert ausdrücklich (**Speichern**, **Strg+S**, **Verwerfen**, *ungespeicherte Änderungen*); **Importieren …** liest Paneldeck-JSON und A1111-`styles.csv` (gleiche Stile werden übersprungen, andere mit gleichem Namen bekommen „(2)“), **Alle exportieren …** schreibt JSON. Gespeichert werden die Stile in `image-styles.json`.
+
 ## Schmale Fenster
 
-Unter etwa 820 pt zeigen die Ansichten eine Spalte: erst die Liste, dann Chat, Modell, Prompt oder Datenbank mit **← Zurück** (auch **Esc** oder **Alt+←**). Die Pillen werden zu Symbolen, wenn ihre Beschriftungen nicht passen.
+Unter etwa 820 pt zeigen die Ansichten eine Spalte: erst die Liste, dann Chat, Modell, Prompt oder Datenbank mit **← Zurück** (auch **Esc** oder **Alt+←**); *Bilder* zeigt Eingaben, Warteschlangen-Knopf und Vorschau untereinander. Die Pillen werden zu Symbolen, wenn ihre Beschriftungen nicht passen.
 
 ## Helle Themes
 

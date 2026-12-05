@@ -463,8 +463,8 @@ impl App {
         self.img_poll(&ctx);
         self.img_drop(&ctx);
         // Tasten vor den Textfeldern abfangen (sonst fügt das Prompt-Feld eine Zeile ein).
-        let (gen, queue) = ctx.input_mut(|i| (consume_key_exact(i, Modifiers::CTRL, Key::Enter, false), consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::Enter, false)));
-        if gen {
+        let (generate, queue) = ctx.input_mut(|i| (consume_key_exact(i, Modifiers::CTRL, Key::Enter, false), consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::Enter, false)));
+        if generate {
             self.img_submit(Placement::Front);
         }
         if queue {
@@ -1235,7 +1235,9 @@ impl App {
             let (rect, resp) = ui.allocate_exact_size(shown, Sense::drag());
             let p = ui.painter_at(rect);
             match &tex {
-                Some(t) => p.image(t.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE),
+                Some(t) => {
+                    p.image(t.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                }
                 None => {
                     p.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
                 }
@@ -1258,11 +1260,11 @@ impl App {
                 if sp.len() == 1 {
                     p.circle_filled(sp[0], r * scale, col);
                 } else {
-                    p.add(egui::Shape::line(sp, egui::Stroke::new(2.0 * r * scale, col)));
+                    p.add(egui::Shape::line(sp, egui::Stroke::new(2.0_f32 * r * scale, col)));
                 }
             }
             if let Some(h) = resp.hover_pos() {
-                p.circle_stroke(h, m.radius * scale, egui::Stroke::new(1.0, Color32::WHITE));
+                p.circle_stroke(h, m.radius * scale, egui::Stroke::new(1.0_f32, Color32::WHITE));
             }
             ui.add_space(S2);
             ui.horizontal(|ui| {

@@ -365,9 +365,9 @@ impl App {
                         }
                     }
                     if sel {
-                        p.rect_stroke(rect, 6.0, egui::Stroke::new(3.0, style::accent()), egui::StrokeKind::Inside);
+                        p.rect_stroke(rect, 6.0, egui::Stroke::new(3.0_f32, style::accent()), egui::StrokeKind::Inside);
                     } else if resp.hovered() {
-                        p.rect_stroke(rect, 6.0, egui::Stroke::new(1.0, ui.visuals().widgets.hovered.bg_stroke.color), egui::StrokeKind::Inside);
+                        p.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, ui.visuals().widgets.hovered.bg_stroke.color), egui::StrokeKind::Inside);
                     }
                     // Stern oben rechts (Favorit umschalten)
                     let star = Rect::from_min_size(Pos2::new(rect.max.x - 26.0, rect.min.y + 4.0), Vec2::splat(22.0));
@@ -593,7 +593,7 @@ impl App {
                     let x = rect.min.x + rect.width() * c.pos;
                     let right = Rect::from_min_max(Pos2::new(x, rect.min.y), rect.max);
                     p.with_clip_rect(right).image(b.id(), rect, uv, Color32::WHITE);
-                    p.line_segment([Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)], egui::Stroke::new(2.0, Color32::WHITE));
+                    p.line_segment([Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)], egui::Stroke::new(2.0_f32, Color32::WHITE));
                     if resp.hovered() {
                         ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     }

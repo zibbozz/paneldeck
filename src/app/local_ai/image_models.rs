@@ -9,7 +9,7 @@ use crate::imagegen::layout::Category;
 use crate::imagegen::scan::ModelFile;
 use crate::imagegen::settings::{Build, IDLE_DEFAULT, IDLE_MAX, MAX_EXTRA_DIRS};
 use crate::imagegen::{program, server};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -454,7 +454,7 @@ mod tests {
     use super::*;
 
     fn file(cat: Category, name: &str) -> ModelFile {
-        ModelFile { path: PathBuf::from(format!("C:/m/{name}")), category: cat, root: 0, rel: name.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(Path::new(name)), refused: None }
+        ModelFile { path: std::path::PathBuf::from(format!("C:/m/{name}")), category: cat, root: 0, rel: name.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(Path::new(name)), refused: None }
     }
 
     #[test]
