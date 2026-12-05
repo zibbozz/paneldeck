@@ -8,6 +8,9 @@ Paneldeck works **offline**: it only contacts GitHub when you check for updates 
 
 > Independent open-source project – not affiliated with, endorsed by or reviewed by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic, PBC. See [Legal](#legal).
 
+> [!IMPORTANT]
+> **Reporting a bug or an idea?** [Open an issue](https://github.com/zibbozz/paneldeck/issues/new) and add the **`report`** label. Issues from other users without the `report` label are deleted unread.
+
 <p align="center"><img src="docs/images/app.png" alt="Paneldeck with split terminals, an approval prompt and the sidebar" width="100%"><br><sub>Several sessions in projects and folders, split panes, a "Waiting for you" inbox – all in one window.</sub></p>
 
 ## Features
@@ -90,7 +93,7 @@ This program will not transfer any information to other networked systems unless
 - Links in terminals and tickets are only opened in your browser when you click them.
 
 ## Issues and contributions
-Paneldeck is still a young project. Issues and contributions will be opened to everyone once the project has reached a state I am happy with and feel comfortable letting the public work on it. Until then, please be patient – thank you for your understanding.
+Everyone can open issues. **Please always use the `report` label** for bug reports and ideas – issues from other users with any other label (or none) are deleted without being read. A report is not a commitment: I decide what gets worked on. Pull requests from others are not accepted yet; the project will be opened further once it has reached a state I am happy with.
 
 ## Legal
 - **License:** MIT (`LICENSE`). The software is provided without any warranty; use is at your own risk – this applies in particular to the agent interface, which lets AI agents write into your terminals.
