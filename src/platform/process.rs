@@ -376,7 +376,13 @@ fn process_created(h: windows_sys::Win32::Foundation::HANDLE) -> Option<u64> {
 /// Erzeugungszeit eines laufenden Prozesses (FILETIME-Ticks), `None`, wenn er nicht zu öffnen ist.
 #[cfg(windows)]
 pub fn process_born(pid: u32) -> Option<u64> {
-    Proc::open(pid)?.created()
+    // Ein beendeter Prozess bleibt unter Windows als Objekt bestehen, solange jemand ein Handle hält (z. B. der Client,
+    // der eine Brücke gestartet hat); seine Startzeit ließe sich dann weiter lesen. Nur laufende zählen.
+    let p = Proc::open(pid)?;
+    if !p.alive() {
+        return None;
+    }
+    p.created()
 }
 
 #[cfg(unix)]
@@ -1120,6 +1126,15 @@ fn orphaned(last_born: u64, hub_born: u64) -> bool {
 #[cfg(all(test, windows))]
 mod peer_tests {
     use super::*;
+
+    #[test]
+    fn an_ended_process_has_no_birth_time_even_while_its_handle_is_held() {
+        // `Child` hält das Handle auch nach `wait` – wie ein MCP-Client, der die beendete Brücke noch nicht freigegeben hat (#460).
+        let mut c = std::process::Command::new("cmd").args(["/c", "exit", "0"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        c.wait().unwrap();
+        assert_eq!(process_born(c.id()), None);
+        assert!(process_born(std::process::id()).is_some(), "der eigene Prozess läuft");
+    }
 
     #[test]
     fn tcp_peer_pid_finds_the_client_and_nothing_for_unknown_ports() {
