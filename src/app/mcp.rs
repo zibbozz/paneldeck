@@ -13,6 +13,8 @@ mod agent_tools;
 mod bg_tools;
 #[path = "mcp/access.rs"]
 pub(super) mod access_gate;
+#[path = "mcp/selfinfo.rs"]
+mod selfinfo;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -82,6 +84,11 @@ fn er(code: &str, msg: impl Into<String>) -> (String, String) {
     (code.to_string(), msg.into())
 }
 
+/// Vom Aufrufer abgebrochen (#460, Detail 16) – steht nur im Aufrufprotokoll, die Antwort liest niemand mehr.
+fn cancelled_error() -> (String, String) {
+    mcp::errors::er("cancelled", "cancelled", tr("Vom Client abgebrochen", "Cancelled by the client"))
+}
+
 /// Optionales `placement` von `focus_session`/`create_session` (#162): fehlt/null → `None`, sonst einer der Werte aus
 /// `Placement::NAMES`, alles andere ist `bad_args`.
 fn parse_placement(args: &Value) -> Result<Option<crate::layout::Placement>, (String, String)> {
@@ -132,6 +139,8 @@ pub(super) struct PendingMcp {
     kind: Pend,
     /// Kennung des Aufrufs (#456) fürs Aufrufprotokoll.
     req: Option<String>,
+    /// Abbruch durch den Aufrufer (#460, Detail 16; `hooks::McpJob::cancel`): gesetzt → der Aufruf wird verworfen.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 #[derive(Default)]
@@ -148,6 +157,8 @@ pub(super) struct McpState {
     next_token: u64,
     /// Kennung des Aufrufs, der gerade in `poll_mcp` bearbeitet wird (#456); sonst `None`.
     cur_req: Option<String>,
+    /// Abbruch-Merker dieses Aufrufs (#460, Detail 16); wartende Aufrufe übernehmen ihn (`PendingMcp::cancel`).
+    cur_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Der gerade ausgeführte Aufruf kommt von einem nicht zuzuordnenden (losgelösten) Prozess (#152).
     unattributable: bool,
     /// Terminal je Chat und Shell für `run_command` ohne `session` (#338): (Chat, Shell-Wahl, `""` = Profil des
@@ -974,6 +985,15 @@ impl App {
         // Wartende zuerst (neue Anfragen können weitere anhängen).
         let pend = std::mem::take(&mut self.mcp.pending);
         for p in pend {
+            // Vom Aufrufer abgebrochen (#460, Detail 16: die Brücke hat die Verbindung geschlossen): nicht weiter warten,
+            // nichts mehr ausführen (ein Formatierlauf wird abgebrochen); nur ins Aufrufprotokoll.
+            if p.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+                if let Pend::Format { job, .. } = &p.kind {
+                    job.cancel();
+                }
+                self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), Err(cancelled_error()));
+                continue;
+            }
             if let Pend::AgentRun = &p.kind {
                 self.agent_ready(p);
                 continue;
@@ -1076,8 +1096,15 @@ impl App {
             ctx.request_repaint();
         }
         for job in jobs {
-            let McpJob { tool, args, caller: env_caller, peer, caller_key, request_id, reply } = job;
+            let McpJob { tool, args, caller: env_caller, peer, caller_key, request_id, reply, cancel } = job;
+            // Schon abgebrochen, bevor die UI-Schleife ihn sah (#460): nie mehr ausführen.
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                let (caller, how) = self.mcp_resolve_caller(&peer, env_caller.zip(caller_key.as_deref()));
+                self.mcp_finish(&reply, &tool, &args, caller, how, request_id.clone(), Err(cancelled_error()));
+                continue;
+            }
             self.mcp.cur_req = request_id.clone();
+            self.mcp.cur_cancel = Some(cancel);
             let (caller, how) = self.mcp_resolve_caller(&peer, env_caller.zip(caller_key.as_deref()));
             self.mcp.last = Some(Instant::now());
             // Stufe und Modus hier noch einmal prüfen: sie können sich zwischen Verbindung und UI geändert haben.
@@ -1095,6 +1122,7 @@ impl App {
                 self.mcp_finish(&reply, &tool, &args, caller, how, request_id.clone(), r);
             }
             self.mcp.cur_req = None;
+            self.mcp.cur_cancel = None;
         }
         if !self.mcp.pending.is_empty() {
             // Hintergrund-Befehle der Chats (#355, Frist in Tagen) laufen oft lange: dort reicht ein langsamerer Takt.
@@ -1188,7 +1216,7 @@ impl App {
     fn mcp_finish(&mut self, reply: &SyncSender<R>, tool: &str, args: &Value, caller: Option<u64>, how: &str, req: Option<String>, r: R) {
         let session = args.get("session").and_then(|s| s.as_u64());
         let info = match (&r, tool) {
-            (Err((code, msg)), _) => format!("{code}: {}", mcp::short(msg, 80)),
+            (Err((code, msg)), _) => format!("{code}: {}", mcp::short(mcp::errors::strip(msg), 80)),
             (_, "send_text") => mcp::short(args["text"].as_str().unwrap_or(""), 120),
             (_, "run_command") => mcp::short(args["command"].as_str().unwrap_or(""), 120),
             (_, "send_keys") => mcp::short(&args["keys"].to_string(), 120),
@@ -1260,7 +1288,7 @@ impl App {
             return Err(er("not_found", if de() { format!("Keine Sitzung mit id {id} (siehe list_sessions)") } else { format!("No session with id {id} (see list_sessions)") }));
         }
         if write && caller == Some(id) {
-            return Err(er("forbidden", tr("Ein Agent darf nicht in seine eigene Sitzung schreiben oder sie schließen.", "An agent must not write to or close its own session.")));
+            return Err(mcp::errors::er("forbidden", "own_session", tr("Ein Agent darf nicht in seine eigene Sitzung schreiben oder sie schließen.", "An agent must not write to or close its own session.")));
         }
         // Auch nicht über einen Umweg: in keine Sitzung seiner Agenten-Kette – für jeden Aufrufer (#152).
         if write {
@@ -1306,6 +1334,16 @@ impl App {
         }
         match tool {
             "whoami" => Out::Now(Ok(self.mcp_whoami(caller, pid_hint))),
+            // Selbstbeschreibung (#460)
+            "get_server_info" => Out::Now(Ok(self.mcp_server_info())),
+            "get_capabilities" => Out::Now(Ok(self.mcp_capabilities(caller, how))),
+            "get_instructions" => Out::Now(match args.get("topic") {
+                None | Some(Value::Null) => self.mcp_instructions(None),
+                Some(Value::String(t)) => self.mcp_instructions(Some(t)),
+                Some(_) => Err(er("bad_args", tr("topic muss ein Text sein", "topic must be a string"))),
+            }),
+            "help" => Out::Now(self.mcp_help(args, caller, how)),
+            "find_tool" => Out::Now(self.mcp_find_tool(args, caller, how)),
             "list_sessions" => {
                 let mut list = self.mcp_list(args, caller, how);
                 // #446: Git-Werte, die älter als `MAX_AGE_MS` sind (der Hintergrund-Thread läuft nur alle 4 s), werden jetzt
@@ -1333,7 +1371,7 @@ impl App {
                     how,
                     session: 0,
                     deadline: Instant::now() + crate::gitinfo::FRESH_TIMEOUT + Duration::from_secs(5),
-                    req: self.mcp.cur_req.clone(), kind: Pend::Job { rx },
+                    req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx },
                 });
                 ctx.request_repaint_after(Duration::from_millis(50));
                 Out::Later
@@ -1398,7 +1436,7 @@ impl App {
             "editor_diff" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_editor_diff(ctx, args, hidden)) {
                 Err(e) => Out::Now(Err(e)),
                 Ok(rx) => {
-                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(30), req: self.mcp.cur_req.clone(), kind: Pend::Job { rx } });
+                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(30), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx } });
                     ctx.request_repaint_after(Duration::from_millis(50));
                     Out::Later
                 }
@@ -1420,7 +1458,7 @@ impl App {
                         how,
                         session: 0,
                         deadline: Instant::now() + crate::editor_svc::format_job::AGENT_TIMEOUT,
-                        req: self.mcp.cur_req.clone(), kind: Pend::Format { job, doc, op },
+                        req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Format { job, doc, op },
                     });
                     ctx.request_repaint_after(Duration::from_millis(50));
                     Out::Later
@@ -1456,7 +1494,7 @@ impl App {
     /// Lauf über den Sprachserver (#397) warten lassen: Frist `smart_agent::AGENT_TIMEOUT` (die Brücke wartet 30 s).
     #[allow(clippy::too_many_arguments)]
     fn mcp_smart_pending(&mut self, ctx: &egui::Context, reply: &SyncSender<R>, tool: &str, args: &Value, caller: Option<u64>, how: &'static str, job: u64, doc: u64) {
-        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + super::editor_ui::smart_agent::AGENT_TIMEOUT, req: self.mcp.cur_req.clone(), kind: Pend::Smart { job, doc } });
+        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + super::editor_ui::smart_agent::AGENT_TIMEOUT, req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Smart { job, doc } });
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 
@@ -1630,7 +1668,7 @@ impl App {
         let token = self.mcp.next_token;
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(token)));
         ctx.request_repaint();
-        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session, deadline: Instant::now() + Duration::from_secs(6), req: self.mcp.cur_req.clone(), kind: Pend::Shot { token, crop } });
+        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session, deadline: Instant::now() + Duration::from_secs(6), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Shot { token, crop } });
         Out::Later
     }
 
@@ -1859,7 +1897,7 @@ impl App {
                     how,
                     session: 0,
                     deadline: Instant::now() + wait,
-                    req: self.mcp.cur_req.clone(), kind: Pend::Create { rx, distro, path },
+                    req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Create { rx, distro, path },
                 });
                 Out::Later
             }
@@ -2434,7 +2472,7 @@ impl App {
                 how,
                 session: id,
                 deadline: Instant::now() + Duration::from_secs(timeout),
-                req: self.mcp.cur_req.clone(), kind: Pend::Run { cmd, prompt0, cwd0, start_abs, max_lines, cmd_shell, started: Instant::now(), mark0, nested, zsh },
+                req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Run { cmd, prompt0, cwd0, start_abs, max_lines, cmd_shell, started: Instant::now(), mark0, nested, zsh },
             })
         })();
         match r {
@@ -2486,7 +2524,7 @@ impl App {
                     how,
                     session: id,
                     deadline: Instant::now() + Duration::from_secs(timeout),
-                    req: self.mcp.cur_req.clone(), kind: Pend::Wait { statuses, started: Instant::now() },
+                    req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Wait { statuses, started: Instant::now() },
                 };
                 // Schon erfüllt? Dann sofort antworten.
                 match self.mcp_check(&p) {
@@ -2670,7 +2708,7 @@ impl App {
         let id = self.mcp_target(args, caller, true)?;
         let mine = self.mcp.created.get(&id).is_some_and(|creator| creator.is(caller));
         if !mine && !self.settings.mcp_close_any {
-            return Err(er("forbidden", tr("Ein Agent darf nur Sitzungen schließen, die er selbst angelegt hat (Einstellungen → Agenten → Zugriff → „Fremde Sitzungen schließen“ erlaubt mehr).", "An agent may only close sessions it created itself (Settings → Agents → Access → “Close other sessions” allows more).")));
+            return Err(mcp::errors::er("forbidden", "switch_off", tr("Ein Agent darf nur Sitzungen schließen, die er selbst angelegt hat (Einstellungen → Agenten → Zugriff → „Fremde Sitzungen schließen“ erlaubt mehr).", "An agent may only close sessions it created itself (Settings → Agents → Access → “Close other sessions” allows more).")));
         }
         if self.entries.get(&id).is_some_and(|e| e.meta.worktree.is_some()) {
             return Err(er("forbidden", tr("Sitzungen mit Git-Worktree müssen im Fenster geschlossen werden (dort fragt Paneldeck, was mit dem Worktree geschehen soll).", "Sessions with a Git worktree must be closed in the window (Paneldeck asks there what to do with the worktree).")));

@@ -238,7 +238,7 @@ impl App {
         match self.mcp_create_for_chat(ctx, &args, chat, pick.profile) {
             Ok(v) => v["id"].as_u64().ok_or_else(|| er("terminal_failed", "The chat's terminal could not be started.")),
             Err((code, msg)) if code == "terminal_failed" => Err((code, msg)),
-            Err((code, msg)) => Err(er(&code, format!("The chat's terminal could not be started: {msg}"))),
+            Err((code, msg)) => Err(er(&code, format!("The chat's terminal could not be started: {}", mcp::errors::strip(&msg)))),
         }
     }
 
@@ -267,7 +267,7 @@ impl App {
         // Ohne Projektordner kein Terminal (wie bisher). Geprüft im Hintergrund (Review 3.2.0); bis dahin wartet der Aufruf.
         match self.chat_root_checked(ctx, chat) {
             None => {
-                self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args: args.clone(), caller: Some(chat), how: "chat", session: 0, deadline: Instant::now() + ROOT_WAIT, req: None, kind: Pend::AgentRoot });
+                self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args: args.clone(), caller: Some(chat), how: "chat", session: 0, deadline: Instant::now() + ROOT_WAIT, req: None, cancel: None, kind: Pend::AgentRoot });
                 ctx.request_repaint_after(Duration::from_millis(50));
                 return;
             }
@@ -307,7 +307,7 @@ impl App {
         };
         let id = args["session"].as_u64().unwrap_or(0);
         // Frisch gestartet: auf die Shell-Integration warten (`poll_mcp` → `agent_ready`).
-        self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args, caller: Some(chat), how: "chat", session: id, deadline: Instant::now() + READY_WAIT, req: None, kind: Pend::AgentRun });
+        self.mcp.pending.push(PendingMcp { reply: tx.clone(), tool: "run_command".into(), args, caller: Some(chat), how: "chat", session: id, deadline: Instant::now() + READY_WAIT, req: None, cancel: None, kind: Pend::AgentRun });
         ctx.request_repaint();
     }
 

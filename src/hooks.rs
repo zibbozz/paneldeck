@@ -827,10 +827,61 @@ pub struct McpJob {
     /// Kennung des Aufrufs von der Brücke (#456; nur wenn sie `mcp::valid_request_id` besteht), fürs Aufrufprotokoll.
     pub request_id: Option<String>,
     pub reply: std::sync::mpsc::SyncSender<Result<Value, (String, String)>>,
+    /// Der Aufrufer hat aufgegeben (#460, Detail 16: die Brücke schließt die Verbindung bei `notifications/cancelled`):
+    /// vom Verbindungs-Thread gesetzt; die UI-Schleife verwirft dann den wartenden Aufruf (`McpState::pending`).
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Abbruch eines laufenden Werkzeugaufrufs der Brücke (#460, Detail 16): `notifications/cancelled` des Clients schließt die
+/// Verbindung zum Hub; der Hub merkt es an seinem nächsten Lebenszeichen (siehe [`handle_mcp`]), gibt den Platz frei und
+/// verwirft den wartenden Aufruf.
+#[derive(Default)]
+pub struct CallCtl {
+    cancelled: std::sync::atomic::AtomicBool,
+    stream: std::sync::Mutex<Option<TcpStream>>,
+}
+
+impl CallCtl {
+    /// Abbrechen: Verbindung zum Hub sofort schließen (ein wartendes Lesen kehrt zurück).
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(s) = self.stream.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Verbindung merken (zum Schließen bei [`CallCtl::cancel`]); `false`, wenn schon abgebrochen.
+    fn attach(&self, s: &TcpStream) -> bool {
+        if let Ok(c) = s.try_clone() {
+            *self.stream.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+        }
+        if self.is_cancelled() {
+            self.detach();
+            return false;
+        }
+        true
+    }
+
+    fn detach(&self) {
+        self.stream.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
+/// Antwort des Hubs mit seiner Start-Kennung (#460, Detail 8): `None`, wenn kein Hub geantwortet hat.
+pub struct HubReply {
+    pub result: Result<Value, (String, String)>,
+    /// (`boot_id`, `boot_time`) des antwortenden Hubs.
+    pub boot: Option<(String, String)>,
 }
 
 impl HookServer {
     pub fn start(ctx: &egui::Context) -> Option<HookServer> {
+        // Start-Kennung des Hubs (#460, `boot_id`/`boot_time`) jetzt festlegen, nicht erst beim ersten Aufruf.
+        let _ = crate::mcp::hub_boot();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
         let port = listener.local_addr().ok()?.port();
         let token = random_hex();
@@ -997,7 +1048,26 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
 }
 
 fn mcp_err(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": {"code": code, "message": message}})
+    // Grund (#460) als eigenes Feld, die Meldung ohne Markierung (ältere Brücken zeigen sie so unverändert an).
+    let (reason, message) = crate::mcp::errors::split(message);
+    let mut e = json!({"code": code, "message": message});
+    if let Some(r) = reason {
+        e["reason"] = json!(r);
+    }
+    json!({"ok": false, "error": e})
+}
+
+/// Fehler mit Grund (#460, `mcp::errors`).
+fn mcp_err_r(code: &str, reason: &str, message: &str) -> Value {
+    let (code, message) = crate::mcp::errors::er(code, reason, message);
+    mcp_err(&code, &message)
+}
+
+/// Antwort mit der Start-Kennung dieses Hubs (#460, Detail 8: `boot_id`, `boot_time`).
+fn with_boot(mut v: Value) -> Value {
+    let b = crate::mcp::hub_boot();
+    v["boot"] = json!({"id": b.id, "time": b.time});
+    v
 }
 
 /// Eine MCP-Anfrage entgegennehmen: Token und Stufe prüfen, an die UI weiterreichen, Antwort zurückschreiben.
@@ -1006,34 +1076,41 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     use crate::mcp;
     // Absender sofort auf diesem Thread bestimmen (vor jeder Wartezeit), solange seine Verbindung besteht (#152).
     let peer = peer_chain(s);
-    let mut reply = |r: Value| {
-        let _ = s.write_all(r.to_string().as_bytes());
-    };
     if v.get("token").and_then(|t| t.as_str()) != Some(ipc_token) {
-        return reply(mcp_err("unauthorized", crate::state::t("Ungültiger Token", "Invalid token")));
+        // Ohne gültigen Token keine Start-Kennung (verrät nichts über den Hub).
+        let _ = s.write_all(mcp_err("unauthorized", crate::state::t("Ungültiger Token", "Invalid token")).to_string().as_bytes());
+        return;
     }
+    let reply = |s: &mut TcpStream, r: Value| {
+        let _ = s.write_all(with_boot(r).to_string().as_bytes());
+    };
     let Some(tool) = v.get("tool").and_then(|t| t.as_str()) else {
-        return reply(mcp_err("bad_args", crate::state::t("tool fehlt", "tool is missing")));
+        return reply(s, mcp_err_r("bad_args", "missing_tool", crate::state::t("tool fehlt", "tool is missing")));
     };
     let level = mcp::current_level();
     let expert = mcp::expert_mode();
     if tool == "_level" {
         // Ohne Aufrufer: die höchste erreichbare Stufe (#386); geprüft wird je Aufruf in der UI-Schleife.
-        return reply(json!({"ok": true, "result": {"level": mcp::reach_level().as_u8(), "expert": expert}}));
+        return reply(s, json!({"ok": true, "result": {"level": mcp::reach_level().as_u8(), "expert": expert}}));
     }
     // Stufe und Modus (einfache Todo-Liste / Tickets) prüft der Hub selbst; die UI-Schleife prüft nach dem Warten noch einmal.
     if let Err((code, message)) = mcp::check_access(tool, level, expert) {
-        return reply(mcp_err(&code, &message));
+        return reply(s, mcp_err(&code, &message));
+    }
+    let args = v.get("args").cloned().unwrap_or_else(|| json!({}));
+    // `arguments` kein Objekt (#460, Detail 15): Werkzeugfehler statt JSON-RPC-Fehler – nach Stufe und Werkzeugname, damit
+    // bei „Aus“ weiter `mcp_disabled` kommt.
+    if !args.is_object() {
+        return reply(s, mcp_err_r("bad_args", "arguments_not_object", crate::state::t("arguments muss ein JSON-Objekt sein", "arguments must be a JSON object")));
     }
     if mcp::ACTIVE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= mcp::MAX_ACTIVE {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(mcp_err("busy", crate::state::t("Zu viele gleichzeitige Anfragen", "Too many concurrent requests")));
+        return reply(s, mcp_err_r("busy", "too_many_requests", crate::state::t("Zu viele gleichzeitige Anfragen", "Too many concurrent requests")));
     }
-    let args = v.get("args").cloned().unwrap_or_else(|| json!({}));
     // Werkzeuge mit lesender und schreibender Form (`format_file`, #381): Stufe nach den Argumenten.
     if let Err((code, message)) = mcp::check_call_level(tool, &args, level) {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(mcp_err(&code, &message));
+        return reply(s, mcp_err(&code, &message));
     }
     // Wartezeit: bei Werkzeugen mit eigener Frist deren Wert (+ Reserve), sonst kurz.
     let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
@@ -1043,8 +1120,9 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     // Nie die Angabe des Clients: der Prozessbaum am anderen Ende der Verbindung (#152). Nicht zu ermitteln → abweisen.
     let Some(peer) = peer else {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(mcp_err(
+        return reply(s, mcp_err_r(
             "forbidden",
+            "unidentified_caller",
             crate::state::t(
                 "Paneldeck kann den aufrufenden Prozess nicht bestimmen (schon beendet oder Verbindung weg) – die Anfrage wird abgewiesen.",
                 "Paneldeck cannot identify the calling process (it has exited or its connection is gone) – the request is refused.",
@@ -1052,19 +1130,42 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
         ));
     };
     let (rtx, rrx) = std::sync::mpsc::sync_channel(1);
-    let out = if mcp_tx.send(McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, reply: rtx }).is_err() {
-        mcp_err("internal", crate::state::t("Hub nicht bereit", "Hub not ready"))
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, reply: rtx, cancel: cancel.clone() };
+    let out = if mcp_tx.send(job).is_err() {
+        mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready"))
     } else {
         ctx.request_repaint();
-        match rrx.recv_timeout(Duration::from_secs(wait)) {
-            Ok(Ok(result)) => json!({"ok": true, "result": result}),
-            Ok(Err((code, message))) => mcp_err(&code, &message),
-            Err(_) => mcp_err("timeout", crate::state::t("Der Hub hat nicht rechtzeitig geantwortet (läuft die Oberfläche noch?)", "The hub did not answer in time (is the UI still running?)")),
+        // In Scheiben warten und je Scheibe ein Leerzeichen als Lebenszeichen schreiben (#460, Detail 16): Hat die Brücke
+        // die Verbindung geschlossen (`notifications/cancelled`), scheitert das Schreiben – dann den Aufruf verwerfen und
+        // den Platz sofort freigeben. Leerzeichen vor dem JSON stören keinen Leser (`serde_json` überspringt sie).
+        let deadline = std::time::Instant::now() + Duration::from_secs(wait);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rrx.recv_timeout(left.min(HEARTBEAT)) {
+                Ok(Ok(result)) => break json!({"ok": true, "result": result}),
+                Ok(Err((code, message))) => break mcp_err(&code, &message),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left <= HEARTBEAT => {
+                    break mcp_err_r("timeout", "hub_timeout", crate::state::t("Der Hub hat nicht rechtzeitig geantwortet (läuft die Oberfläche noch?)", "The hub did not answer in time (is the UI still running?)"));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if s.write_all(b" ").and_then(|_| s.flush()).is_err() {
+                        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                        ctx.request_repaint();
+                        mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
         }
     };
     mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    reply(out);
+    reply(s, out);
 }
+
+/// Abstand der Lebenszeichen, während der Hub auf die UI-Schleife wartet (#460, Detail 16).
+const HEARTBEAT: Duration = Duration::from_secs(1);
 
 /// Werkzeugaufruf an die laufende Instanz (Brücke → Hub). Fehler als `(Code, Text)`.
 #[cfg(test)]
@@ -1073,7 +1174,20 @@ pub fn call_mcp(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: 
 }
 
 /// Wie [`call_mcp`], mit der Kennung des Aufrufs (`request_id`, #456), die der Hub ins Aufrufprotokoll schreibt.
+#[cfg(test)]
 pub fn call_mcp_with(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>) -> Result<Value, (String, String)> {
+    call_mcp_hub(dir, tool, args, caller, key, request_id, None).result
+}
+
+/// Werkzeugaufruf an den Hub mit dessen Start-Kennung (#460) und optionalem Abbruch (`ctl`, Detail 16).
+pub fn call_mcp_hub(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>, ctl: Option<&CallCtl>) -> HubReply {
+    let mut boot = None;
+    let result = call_mcp_inner(dir, tool, args, caller, key, request_id, ctl, &mut boot);
+    HubReply { result, boot }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn call_mcp_inner(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>, ctl: Option<&CallCtl>, boot: &mut Option<(String, String)>) -> Result<Value, (String, String)> {
     let down = || {
         let msg = format!(
             "{} {} {}",
@@ -1091,18 +1205,40 @@ pub fn call_mcp_with(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, 
     let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str()) else { return Err(down()) };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port as u16));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|_| down())?;
+    let cancelled = || crate::mcp::errors::er("cancelled", "cancelled", crate::state::t("Vom Client abgebrochen", "Cancelled by the client"));
+    if let Some(c) = ctl {
+        if !c.attach(&stream) {
+            return Err(cancelled());
+        }
+    }
     // `caller_pid` wertet der Hub seit 2.3.0 nicht mehr aus (er ermittelt den Absender selbst); `caller_key` belegt `caller`.
     let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id});
     stream.write_all(body.to_string().as_bytes()).map_err(|_| down())?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(crate::mcp::MAX_WAIT_SECS + 30)));
     let mut reply = String::new();
-    stream.read_to_string(&mut reply).map_err(|e| ("io".to_string(), format!("{}: {e}", crate::state::t("Verbindung zum Hub abgebrochen", "Connection to the hub was interrupted"))))?;
+    let read = stream.read_to_string(&mut reply);
+    if let Some(c) = ctl {
+        c.detach();
+        if c.is_cancelled() {
+            return Err(cancelled());
+        }
+    }
+    read.map_err(|e| ("io".to_string(), format!("{}: {e}", crate::state::t("Verbindung zum Hub abgebrochen", "Connection to the hub was interrupted"))))?;
     let r: Value = serde_json::from_str(&reply).map_err(|_| ("io".to_string(), crate::state::t("Ungültige Antwort des Hubs", "Invalid reply from the hub").to_string()))?;
+    if let (Some(id), Some(time)) = (r["boot"]["id"].as_str(), r["boot"]["time"].as_str()) {
+        *boot = Some((id.to_string(), time.to_string()));
+    }
     if r["ok"].as_bool() == Some(true) {
         Ok(r["result"].clone())
     } else {
-        Err((r["error"]["code"].as_str().unwrap_or("error").to_string(), r["error"]["message"].as_str().unwrap_or("error").to_string()))
+        let message = r["error"]["message"].as_str().unwrap_or("error");
+        // Grund (#460) wieder als Markierung an die Meldung (`mcp::errors::tag`), wie bei Fehlern aus der Brücke selbst.
+        let message = match r["error"]["reason"].as_str() {
+            Some(reason) => crate::mcp::errors::tag(reason, message),
+            None => message.to_string(),
+        };
+        Err((r["error"]["code"].as_str().unwrap_or("error").to_string(), message))
     }
 }
 
@@ -2369,12 +2505,27 @@ mod tests {
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "mcp_disabled");
         assert_eq!(code(call_mcp(&dir, "send_text", &json!({"session": 1, "text": "x"}), None, None)), "mcp_disabled");
         english(msg(call_mcp(&dir, "send_text", &json!({"session": 1, "text": "x"}), None, None)));
+        // #460: Grund reist als eigenes Feld und kommt als Markierung an; die Antwort trägt die Start-Kennung des Hubs.
+        let reason = |r: Result<Value, (String, String)>| r.err().and_then(|e| crate::mcp::errors::split(&e.1).0.map(str::to_string));
+        assert_eq!(reason(call_mcp(&dir, "list_sessions", &json!({}), None, None)).as_deref(), Some("interface_off"));
+        let hr = call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, None);
+        let (bid, btime) = hr.boot.clone().expect("boot vom Hub");
+        assert!(bid.len() == 8 && bid.bytes().all(|b| b.is_ascii_hexdigit()) && btime.contains('T'), "{bid} {btime}");
+        assert_eq!(bid, crate::mcp::hub_boot().id);
+        // arguments kein Objekt: bei Aus weiter mcp_disabled (#460, Detail 15)
+        assert_eq!(code(call_mcp(&dir, "list_sessions", &json!(5), None, None)), "mcp_disabled");
         // „Nur lesen“: Steuer-Werkzeuge sind verboten, unbekannte gibt es nicht.
         LEVEL.store(McpLevel::Read.as_u8(), Ordering::Relaxed);
         assert_eq!(call_mcp(&dir, "_level", &json!({}), None, None).unwrap()["level"], 1);
         assert_eq!(code(call_mcp(&dir, "run_command", &json!({"session": 1, "command": "dir"}), None, None)), "forbidden");
         assert_eq!(code(call_mcp(&dir, "close_session", &json!({"session": 1}), None, None)), "forbidden");
         assert_eq!(code(call_mcp(&dir, "gibt_es_nicht", &json!({}), None, None)), "not_found");
+        assert_eq!(reason(call_mcp(&dir, "gibt_es_nicht", &json!({}), None, None)).as_deref(), Some("unknown_tool"));
+        assert_eq!(reason(call_mcp(&dir, "run_command", &json!({"session": 1, "command": "dir"}), None, None)).as_deref(), Some("level"));
+        // #460, Detail 15: arguments kein Objekt → bad_args/arguments_not_object, ohne die UI-Schleife zu erreichen
+        let e = call_mcp(&dir, "list_sessions", &json!([1]), None, None).unwrap_err();
+        assert_eq!((e.0.as_str(), crate::mcp::errors::split(&e.1).0), ("bad_args", Some("arguments_not_object")));
+        assert!(srv.mcp_rx.try_recv().is_err());
         english(msg(call_mcp(&dir, "gibt_es_nicht", &json!({}), None, None)));
         english(msg(call_mcp(&dir, "run_command", &json!({"session": 1, "command": "dir"}), None, None)));
         // Modus: Ticket-Werkzeuge gibt es nur im Expertenmodus, das Schreiben der Todo-Liste nur im einfachen Modus.
@@ -2431,13 +2582,37 @@ mod tests {
             drop(c);
             assert!(srv.mcp_rx.recv_timeout(Duration::from_millis(1500)).is_err(), "unattributable MCP caller must be refused");
         }
+        // #460, Detail 16: Schließt die Brücke die Verbindung (`notifications/cancelled`), merkt der Hub es am nächsten
+        // Lebenszeichen, setzt `McpJob::cancel` und gibt den Platz frei; die Brücke liefert `cancelled`.
+        let ctl = std::sync::Arc::new(CallCtl::default());
+        let call = std::thread::spawn({
+            let (dir, ctl) = (dir.clone(), ctl.clone());
+            move || call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, Some("c-1"), Some(&ctl))
+        });
+        let job = srv.mcp_rx.recv_timeout(Duration::from_secs(3)).expect("Aufruf kommt an");
+        assert!(!job.cancel.load(Ordering::SeqCst));
+        ctl.cancel();
+        assert_eq!(call.join().unwrap().result.unwrap_err().0, "cancelled");
+        let t0 = std::time::Instant::now();
+        while !job.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(job.cancel.load(Ordering::SeqCst), "Hub hat den Abbruch nicht bemerkt");
+        drop(job);
+        // ein schon abgebrochener Aufruf erreicht den Hub gar nicht erst
+        let ctl2 = CallCtl::default();
+        ctl2.cancel();
+        assert_eq!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, Some(&ctl2)).result.unwrap_err().0, "cancelled");
+        assert!(srv.mcp_rx.recv_timeout(Duration::from_millis(300)).is_err());
         // Falscher Token (der Hook-Token aus den Terminal-Umgebungen) wird abgewiesen.
         write_ipc_file(&dir, srv.port, &srv.token);
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "unauthorized");
+        assert!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, None).boot.is_none(), "ohne Token keine Start-Kennung");
         english(msg(call_mcp(&dir, "list_sessions", &json!({}), None, None)));
         // Hub nicht erreichbar → verständlicher Fehler
         write_ipc_file(&dir, 1, "x");
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "hub_not_running");
+        assert!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, None).boot.is_none());
         english(msg(call_mcp(&dir, "list_sessions", &json!({}), None, None)));
         LEVEL.store(McpLevel::Off.as_u8(), Ordering::Relaxed);
         EXPERT.store(false, Ordering::Relaxed);

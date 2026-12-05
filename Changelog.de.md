@@ -7,6 +7,20 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.7.0] - WIP
+
+### Added
+
+- Agenten-Schnittstelle: **Fehler erklären sich selbst** (#460) – neben `code` und `message` (unverändert) trägt jeder fehlgeschlagene Werkzeugaufruf `reason` (ein stabiler Untercode aus einer dokumentierten Tabelle, z. B. `forbidden`/`level`, `forbidden`/`own_session`, `busy`/`too_many_requests`; ohne besonderen Grund gleich `code`), `hint` (was zu tun ist, in der Prompt-Sprache aus *Einstellungen → Agenten → Systemprompt*) und `retryable` (`true`, wenn derselbe Aufruf später gelingen kann) – in `structuredContent.error` und als Textzeilen nach der Meldung. Die Tabelle steht in der Dokumentation und in `get_instructions` (Thema `errors`).
+- Agenten-Schnittstelle: jede Antwort trägt neben `request_id` **`boot_id`** (8 Hex-Zeichen, neu bei jedem Start von Paneldeck) und **`boot_time`** – in `_meta`, der JSON-Antwort und dem Fehlertext; beide `null`, wenn Paneldeck nicht läuft (`hub_not_running`). Eine neue `boot_id` zeigt dem Agenten, dass Paneldeck neu gestartet wurde (#460).
+- Agenten-Schnittstelle: fünf **Werkzeuge zur Selbstbeschreibung** bei Stufe Lesen, in jedem Todo-Modus und auch für lokale Chats (#460): `get_server_info` (Version, Protokollversionen, `boot_id`, Prompt-Sprache), `get_capabilities` (globale Stufe, Stufe je erreichbarem Bereich, Modus, jeder Schalter des Nutzers als true/false, Grenzen, Funktionen wie Claude-Modus, WSL, llama.cpp und Chats – nie Pfade, Ports oder Werte), `get_instructions` (der im Programm eingebaute Leitfaden für Agenten, Englisch oder Deutsch: Regeln, Zugriff, Sitzungen, Claude-Optionen, Chats, Tickets, Zeit, Editor, Prozesse, Fehler), `help` (volle Beschreibung und Schema eines Werkzeugs mit `available_now` und Grund, oder ein Thema) und `find_tool` (Offline-Suche in Namen und Beschreibungen der Werkzeuge). Eine Sperre von *Allgemein* hält sie nicht auf.
+- Agenten-Schnittstelle: **Abbrechen und Fortschritt** (#460) – die Brücke beachtet `notifications/cancelled`: Paneldeck verwirft den wartenden Aufruf (für ihn passiert nichts mehr, im Aufrufprotokoll steht `cancelled`) und gibt seinen Platz unter den 8 gleichzeitigen Aufrufen sofort frei. Ein Aufruf mit `progressToken` bekommt etwa alle 10 Sekunden `notifications/progress`, solange er wartet.
+
+### Changed
+
+- Agenten-Schnittstelle: ein **unbekannter Werkzeugname** und **`arguments`, die kein JSON-Objekt sind**, liefern jetzt einen Werkzeugfehler (`not_found` mit Grund `unknown_tool`, `bad_args` mit Grund `arguments_not_object`, mit `request_id`) statt des JSON-RPC-Fehlers `-32602`, damit das Modell den Hinweis sieht; bei Stufe Aus bleibt es `mcp_disabled`. Nur ein fehlender Werkzeugname ist weiter `-32602` (#460).
+- Agenten-Schnittstelle: die kurzen Anweisungen bei `initialize` verweisen auf `get_instructions` und `find_tool` (weiter unter 2 KB) (#460).
+
 ## [3.6.0] - WIP
 
 ### Added
@@ -857,6 +871,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
