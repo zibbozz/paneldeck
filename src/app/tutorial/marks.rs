@@ -44,7 +44,6 @@ spots! {
     SidebarNew = "sidebar.new",
     SidebarClaude = "sidebar.claude",
     SidebarChat = "sidebar.chat",
-    SidebarKnowledge = "sidebar.knowledge",
     SidebarComposer = "sidebar.composer",
     SidebarPalette = "sidebar.palette",
     SidebarPrompts = "sidebar.prompts",
