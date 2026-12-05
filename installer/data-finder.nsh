@@ -263,6 +263,14 @@ Function PdOverviewPage
   ${EndIf}
   !insertmacro PD_OV_COMP ${SecLlama}
 !endif
+!ifdef SDCPP
+  StrCpy $9 ""
+  ${If} ${FileExists} "$INSTDIR\sdcpp\cpu\sd-server.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\sdcpp\vulkan\sd-server.exe"
+    StrCpy $9 "1"
+  ${EndIf}
+  !insertmacro PD_OV_COMP ${SecSd}
+!endif
   StrCpy $9 ""
   ${If} ${FileExists} "$DESKTOP\Paneldeck.lnk"
     StrCpy $9 "1"

@@ -4,13 +4,16 @@
 # -Full: zusätzlich der Full-Installer (Sprachpaket + llama.cpp): stilles Update ohne Komponenten bleibt ohne, mit installierten
 #   Komponenten werden sie ersetzt (CUDA-Ordner des Nutzers bleibt, kein langpack.new/.old übrig, Marker .content-sha256 da), der
 #   Lite-Installer lässt langpack\ danach unberührt, und ein Sprachpaket in Benutzung (gesperrte Datei) bleibt unverändert und heil.
+# -Sd (mit -Full, ab 3.10.0): der Full-Installer enthält stable-diffusion.cpp (#483): still ohne Komponente bleibt sdcpp\ weg, mit
+#   installierter Komponente wird sie ersetzt (CUDA-Ordner des Nutzers bleibt), der Lite-Installer fasst sdcpp\ nicht an, die
+#   Deinstallation entfernt die Builds und lässt die CUDA-Datei des Nutzers.
 # Ohne -Old: der neueste andere Installer in dist\; gibt es keinen, wird ein "Vorgänger" aus der aktuellen .exe gebaut (mit angehängten Füllbytes).
 # Ohne -New wird aus der gebauten paneldeck.exe ein Probe-Installer gebaut (im Temp-Ordner, nicht nach dist\).
 # -Exe: die gebaute .exe (Standard: $env:CARGO_TARGET_DIR\release\paneldeck.exe, sonst target\release\paneldeck.exe).
 # -TempRoot: wo der Temp-Ordner entsteht (Standard: %TEMP%), z. B. ein vom Virenscanner ausgenommener Ordner.
 # Alles läuft in einem Temp-Ordner mit Schein-Profil (USERPROFILE); die Registry-Einträge des Installers werden am Ende entfernt.
 # Bricht ab, wenn auf dem Rechner schon eine echte Installation (Registry-Einträge von Paneldeck) existiert.
-param([string]$Old = '', [string]$New = '', [string]$Exe = '', [string]$TempRoot = '', [string]$Ls = '', [string]$Full = '')
+param([string]$Old = '', [string]$New = '', [string]$Exe = '', [string]$TempRoot = '', [string]$Ls = '', [string]$Full = '', [switch]$Sd)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $makensis = @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -155,11 +158,12 @@ try {
     if (-not (Test-Path $Full)) { throw "Full-Installer fehlt: $Full" }
     Stop-Process -Id $hub2.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800
     Write-Host "== Full-Installer still über eine Installation ohne Komponenten ($(Split-Path -Leaf $Full))"
-    Remove-Item "$inst\langpack", "$inst\llamacpp" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item "$inst\langpack", "$inst\llamacpp", "$inst\sdcpp" -Recurse -Force -ErrorAction SilentlyContinue
     $rc = Install $Full 'full'
     Check 'Full (still, ohne Komponenten) Exit 0' ($rc -eq 0) "rc=$rc"
     Check 'Full still: kein Sprachpaket nachinstalliert (war nicht da)' (-not (Test-Path "$inst\langpack"))
     Check 'Full still: kein llama.cpp nachinstalliert (war nicht da)' (-not (Test-Path "$inst\llamacpp\cpu"))
+    if ($Sd) { Check 'Full still: kein stable-diffusion.cpp nachinstalliert (war nicht da)' (-not (Test-Path "$inst\sdcpp\cpu")) }
 
     Write-Host '== Full-Installer still mit installierten Komponenten: ersetzt sie, CUDA-Ordner bleibt'
     New-Item -ItemType Directory -Force "$inst\langpack\tools\alt-werkzeug", "$inst\llamacpp\cpu", "$inst\llamacpp\cuda12" | Out-Null
@@ -167,6 +171,12 @@ try {
     [IO.File]::WriteAllText("$inst\llamacpp\cpu\llama-server.exe", 'kein echtes Programm', $u8)
     [IO.File]::WriteAllText("$inst\llamacpp\cuda12\nutzer-cuda.dll", 'vom Nutzer ausgepackt', $u8)
     $fakeLlama = (Get-FileHash "$inst\llamacpp\cpu\llama-server.exe").Hash
+    if ($Sd) {
+      New-Item -ItemType Directory -Force "$inst\sdcpp\cpu", "$inst\sdcpp\cuda12" | Out-Null
+      [IO.File]::WriteAllText("$inst\sdcpp\cpu\sd-server.exe", 'kein echtes Programm', $u8)
+      [IO.File]::WriteAllText("$inst\sdcpp\cuda12\nutzer-cuda.dll", 'vom Nutzer ausgepackt', $u8)
+      $fakeSd = (Get-FileHash "$inst\sdcpp\cpu\sd-server.exe").Hash
+    }
     $rc = Install $Full 'full'
     Check 'Full (still, mit Komponenten) Exit 0' ($rc -eq 0) "rc=$rc"
     Check 'Sprachpaket ersetzt (pack.json da, altes Werkzeug weg)' ((Test-Path "$inst\langpack\pack.json") -and (Test-Path "$inst\langpack\tools") -and -not (Test-Path "$inst\langpack\tools\alt-werkzeug"))
@@ -176,6 +186,11 @@ try {
     Check 'kein langpack.new / langpack.old übrig' (-not (Test-Path "$inst\langpack.new") -and -not (Test-Path "$inst\langpack.old"))
     Check 'llama.cpp ersetzt (llama-server.exe echt)' ((Test-Path "$inst\llamacpp\cpu\llama-server.exe") -and ((Get-FileHash "$inst\llamacpp\cpu\llama-server.exe").Hash -ne $fakeLlama) -and (Test-Path "$inst\llamacpp\llamacpp.json"))
     Check 'CUDA-Ordner des Nutzers bleibt (cuda12\nutzer-cuda.dll)' (Test-Path "$inst\llamacpp\cuda12\nutzer-cuda.dll")
+    if ($Sd) {
+      Check 'stable-diffusion.cpp ersetzt (sd-server.exe echt, sd-cli und sdcpp.json da)' ((Test-Path "$inst\sdcpp\cpu\sd-server.exe") -and ((Get-FileHash "$inst\sdcpp\cpu\sd-server.exe").Hash -ne $fakeSd) -and (Test-Path "$inst\sdcpp\cpu\sd-cli.exe") -and (Test-Path "$inst\sdcpp\vulkan\sd-server.exe") -and (Test-Path "$inst\sdcpp\sdcpp.json"))
+      Check 'stable-diffusion.cpp: CUDA-Ordner des Nutzers bleibt, kein cpu.new/.old übrig' ((Test-Path "$inst\sdcpp\cuda12\nutzer-cuda.dll") -and -not (Test-Path "$inst\sdcpp\cpu.new") -and -not (Test-Path "$inst\sdcpp\cpu.old"))
+      $sdHash = (Get-FileHash "$inst\sdcpp\cpu\sd-server.exe").Hash
+    }
     if ($Ls) { Check 'paneldeck-ls.exe (Full) neben paneldeck.exe' ((Get-FileHash "$inst\paneldeck-ls.exe").Hash -eq (Get-FileHash $Ls).Hash) }
 
     Write-Host '== Lite-Installer still danach: langpack\ bleibt unberührt, llama.cpp bleibt'
@@ -186,6 +201,7 @@ try {
     Check 'Lite fasst langpack\ nicht an (Marker und pack.json unverändert)' ((Test-Path "$inst\langpack\marker-lite.txt") -and ((Get-FileHash "$inst\langpack\pack.json").Hash -eq $packHash))
     Check 'llama.cpp bleibt installiert' (Test-Path "$inst\llamacpp\cpu\llama-server.exe")
     Check 'CUDA-Ordner bleibt (Lite)' (Test-Path "$inst\llamacpp\cuda12\nutzer-cuda.dll")
+    if ($Sd) { Check 'Lite fasst sdcpp\ nicht an (sd-server.exe unverändert)' ((Test-Path "$inst\sdcpp\cpu\sd-server.exe") -and ((Get-FileHash "$inst\sdcpp\cpu\sd-server.exe").Hash -eq $sdHash)) }
 
     Write-Host '== Full-Installer still, Sprachpaket in Benutzung (gesperrte Datei): altes Paket bleibt heil'
     [IO.File]::WriteAllText("$inst\langpack\marker-busy.txt", 'altes Paket', $u8)
@@ -227,6 +243,7 @@ try {
   if ($Full) {
     Check 'Sprachpaket entfernt' (-not (Test-Path "$inst\langpack"))
     Check 'llama.cpp-Builds entfernt, CUDA-Datei des Nutzers bleibt' (-not (Test-Path "$inst\llamacpp\cpu") -and -not (Test-Path "$inst\llamacpp\vulkan") -and (Test-Path "$inst\llamacpp\cuda12\nutzer-cuda.dll"))
+    if ($Sd) { Check 'stable-diffusion.cpp-Builds entfernt, CUDA-Datei des Nutzers bleibt' (-not (Test-Path "$inst\sdcpp\cpu") -and -not (Test-Path "$inst\sdcpp\vulkan") -and -not (Test-Path "$inst\sdcpp\sdcpp.json") -and (Test-Path "$inst\sdcpp\cuda12\nutzer-cuda.dll")) }
   }
   $cjAfter = (Get-Content -Raw $claudeJson) | ConvertFrom-Json
   $names = @($cjAfter.mcpServers.PSObject.Properties.Name)

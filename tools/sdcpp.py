@@ -13,10 +13,18 @@ Aufbau wie tools/llamacpp.py (#404). Verwendung (immer mit PYTHONUTF8=1):
   python tools/sdcpp.py licenses <sdcpp> [--check]
                                            LICENSES.txt erzeugen bzw. prüfen
   python tools/sdcpp.py content-hash <sdcpp>
-                                           Inhalts-Hash der Komponente (wie tools/llamacpp.py content-hash)
+                                           Inhalts-Hash der Komponente (wie tools/llamacpp.py content-hash: ohne die
+                                           CUDA-Ordner und ohne die Markerdatei .content-sha256)
+  python tools/sdcpp.py zip-content-hash <zip> <präfix>
+                                           derselbe Hash über die Dateien unter <präfix> eines ZIPs (ohne Auspacken),
+                                           Gegenprobe von tools/release.sh am Full-ZIP (paneldeck-<v>/sdcpp/)
+  python tools/sdcpp.py selftest           Prüfungen ohne Netz (Pins, Quellen, Lizenztexte, Inhalts-Hash Ordner = ZIP)
 
-Die weiteren gepinnten Archive (other_assets: CUDA-Paket #482, Linux, macOS) lädt dieses Skript noch nicht; sie stehen
-mit Prüfsumme in tools/sdcpp.json für die nächsten Schritte.
+tools/release.sh baut die Komponente in der Stufe `sdcpp` (Komponenten-Cache sd-<schlüssel>) und legt sie in den
+Full-Installer (Komponente „stable-diffusion.cpp“, angehakt) und das Full-ZIP (paneldeck-<v>/sdcpp/); Lite-Installer und
+kleines ZIP bleiben ohne. Die weiteren gepinnten Archive (other_assets: CUDA-Build und -Laufzeit, Linux, macOS) lädt dieses
+Skript nicht; sie stehen mit Prüfsumme in tools/sdcpp.json für spätere Schritte (das CUDA-Paket enthält sd.cpp in 3.10.0
+noch nicht, siehe sdcpp_note in tools/cudapack.json).
 
 Exit-Code von scan: 0 sauber · 1 Defender-Treffer · 3 Prüfung nicht möglich · 4 Fehler im Skript (G15 wie bei llama.cpp).
 
@@ -185,6 +193,70 @@ def licenses_text():
     return "\n".join(out) + "\n"
 
 
+def check_conf(conf):
+    """Konfiguration prüfen (ohne Netz): Pins vollständig, nur die Releases von stable-diffusion.cpp, Lizenztexte vorhanden."""
+    errs = []
+    for k in ("build", "release", "commit", "source_url", "variants", "keep", "cuda_dirs", "licenses"):
+        if not conf.get(k):
+            errs.append(f"{k} fehlt")
+    names = [v.get("name") for v in conf.get("variants", [])]
+    if sorted(names) != ["cpu", "vulkan"]:
+        errs.append(f"variants müssen genau cpu und vulkan sein (sind {names})")
+    for v in conf.get("variants", []) + conf.get("other_assets", []):
+        for k in ("name", "asset", "url", "size", "sha256", "upstream_sha256"):
+            if not v.get(k):
+                errs.append(f"{v.get('name', '?')}: {k} fehlt")
+        if v.get("url") and not v["url"].startswith(ALLOWED[0]):
+            errs.append(f"{v.get('name')}: Quelle nicht erlaubt: {v['url']}")
+        if v.get("url") and v.get("asset") and not v["url"].endswith("/" + v["asset"]):
+            errs.append(f"{v.get('name')}: URL passt nicht zum Asset")
+        if v.get("sha256") and (len(v["sha256"]) != 64 or v["sha256"] != v.get("upstream_sha256")):
+            errs.append(f"{v.get('name')}: sha256 ungültig oder ungleich dem GitHub-Digest")
+        if v.get("url") and conf.get("build") and f"/download/{conf['build']}/" not in v["url"]:
+            errs.append(f"{v.get('name')}: Archiv gehört nicht zum gepinnten Build {conf['build']}")
+    for need in ("sd-server.exe", "sd-cli.exe"):
+        if need not in conf.get("keep", []):
+            errs.append(f"keep muss {need} enthalten")
+    for c in conf.get("cuda_dirs", []):
+        if not common.is_cuda(c):
+            errs.append(f"cuda_dirs: {c} beginnt nicht mit cuda (gehörte sonst zum Inhalts-Hash)")
+    for x in conf.get("licenses", []):
+        for f in x.get("files", []):
+            if not (LIC / f).is_file():
+                errs.append(f"Lizenztext fehlt: tools/license-extra/sdcpp/{f}")
+    return errs
+
+
+def selftest():
+    import tempfile
+    conf = load()
+    errs = check_conf(conf)
+    assert not errs, errs
+    assert licenses_text().startswith(f"stable-diffusion.cpp {conf['build']}")
+    # Inhalts-Hash: Ordner und daraus gebautes ZIP ergeben denselben Wert; CUDA-Ordner und Marker zählen nicht
+    with tempfile.TemporaryDirectory() as t:
+        r = pathlib.Path(t) / "sdcpp"
+        for d in ("cpu", "vulkan", *conf["cuda_dirs"]):
+            (r / d).mkdir(parents=True)
+        (r / "cpu" / "sd-server.exe").write_bytes(b"MZ cpu")
+        (r / "vulkan" / "sd-server.exe").write_bytes(b"MZ vulkan")
+        (r / "sdcpp.json").write_text("{}", encoding="utf-8")
+        h = common.content_hash(r)
+        assert len(h) == 64
+        (r / ".content-sha256").write_text(h, encoding="utf-8")
+        (r / conf["cuda_dirs"][0] / "own.dll").write_bytes(b"user")
+        assert common.content_hash(r) == h, "Marker und CUDA-Ordner zählen nicht"
+        zp = pathlib.Path(t) / "full.zip"
+        with zipfile.ZipFile(zp, "w") as z:
+            for p in sorted(r.rglob("*")):
+                if p.is_file():
+                    z.write(p, "paneldeck-9.9.9/sdcpp/" + p.relative_to(r).as_posix())
+        assert common.zip_content_hash(zp, "paneldeck-9.9.9/sdcpp/") == h
+        (r / "LICENSES.txt").write_text("x", encoding="utf-8")
+        assert common.content_hash(r) != h
+    print("sdcpp selftest ok")
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -199,6 +271,10 @@ def main():
         build(rest[0])
     elif cmd == "content-hash":
         print(common.content_hash(rest[0]))
+    elif cmd == "zip-content-hash":
+        print(common.zip_content_hash(rest[0], rest[1]))
+    elif cmd == "selftest":
+        selftest()
     elif cmd == "licenses":
         d = pathlib.Path(rest[0])
         text = licenses_text()

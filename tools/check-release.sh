@@ -5,6 +5,8 @@
 # und nach jeder Veröffentlichung von Hand:
 #   Titel = Zeile aus tools/titles.txt („Paneldeck <version> – <Untertitel>“), kein Entwurf, Pre-release nur bei „-“ in der
 #   Version, alle Dateien für Windows, Linux und macOS da (ab 3.6.0 ohne Ausnahme; ab 3.9.0 mit dem CUDA-Paket), SHA256SUMS.txt nennt jede Datei,
+#   ab 3.10.0 enthält das Full-Paket stable-diffusion.cpp (#483; Nachweis: Zeile „# paneldeck-sdcpp-content-sha256 <hex>“ in
+#   SHA256SUMS.txt, die release.sh nur nach der Gegenprobe des Inhalts-Hashes am Full-ZIP schreibt),
 #   der Text beginnt mit dem englischen Changelog-Abschnitt (### Added/Changed/Fixed …) und enthält den deutschen.
 # Exit 0 = alles in Ordnung, sonst 1 mit einer Zeile je Fehler.
 set -uo pipefail
@@ -45,6 +47,10 @@ if grep -qxF SHA256SUMS.txt <<<"$assets"; then
     [ "$f" = SHA256SUMS.txt ] && continue
     grep -q "  $f\$" <<<"$sums" || bad "SHA256SUMS.txt nennt $f nicht"
   done
+  # ab 3.10.0: stable-diffusion.cpp im Full-Installer und Full-ZIP (#483)
+  if [ "$(printf '%s\n' 3.10.0 "${V%%-*}" | sort -V | head -1)" = 3.10.0 ]; then
+    grep -qE '^# paneldeck-sdcpp-content-sha256 [0-9a-f]{64}$' <<<"$sums" || bad "SHA256SUMS.txt ohne Zeile paneldeck-sdcpp-content-sha256 – Full-Paket ohne stable-diffusion.cpp?"
+  fi
 fi
 
 body="$(field "d['body']")"
@@ -52,5 +58,5 @@ first="$(grep -m1 '^### ' <<<"$body")"
 case "$first" in "### Added"|"### Changed"|"### Deprecated"|"### Removed"|"### Fixed"|"### Security") ;; *) bad "Text beginnt nicht mit einem englischen Changelog-Abschnitt (erste Überschrift: ${first:-keine})" ;; esac
 grep -q '^## Deutsch' <<<"$body" || bad "deutscher Teil fehlt im Release-Text"
 
-[ "$fail" = 0 ] && echo "Release v$V in Ordnung: Titel, Dateien (Windows, Linux, macOS), Prüfsummen, Text EN/DE"
+[ "$fail" = 0 ] && echo "Release v$V in Ordnung: Titel, Dateien (Windows, Linux, macOS), Prüfsummen, Komponenten, Text EN/DE"
 exit "$fail"
