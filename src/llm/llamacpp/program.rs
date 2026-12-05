@@ -213,7 +213,8 @@ pub fn resolve(own: &str, backend: Backend, force_cpu: bool, lk: &Lookup) -> Res
     }
     match lk.path_hit.clone() {
         Some(p) if is_wrapper(&p) => Err(ResolveError::Wrapper(p.display().to_string())),
-        Some(p) => Ok(with_note(mk(p, Origin::Path, "", cpu))),
+        // Rückfall von CUDA (Build fehlt oder Treiber passt nicht): das Programm im PATH nur auf der CPU (`-dev none`).
+        Some(p) => Ok(with_note(mk(p, Origin::Path, "", cpu || note.is_some()))),
         None => Err(ResolveError::NotFound),
     }
 }

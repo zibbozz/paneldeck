@@ -4,7 +4,7 @@
 
 The **knowledge base** (since 3.8.0) makes books and documents searchable – for local models in the built-in [chat](chat.md) and, read-only, for agents over the [agent interface](agent-interface.md#knowledge-base). Everything stays on this computer and works offline. The originals are only referenced, never copied.
 
-It is **off by default**. Switch it on under *Settings → Models → Knowledge base* or with the **book button** in the sidebar (next to *New chat*). The first time, Paneldeck shows a short copyright note: only import what you are allowed to use.
+It is **off by default**. Switch it on under *Settings → Models → Knowledge base* and manage it in the [Local AI tab](local-ai.md) → **Knowledge** (since 3.9.0; before that a window behind the book button of the sidebar). The first time, Paneldeck shows a short copyright note: only import what you are allowed to use.
 
 ## Bases and projects
 

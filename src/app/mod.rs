@@ -77,6 +77,7 @@ mod list_edit;
 mod llama_fit_ui;
 mod llama_settings_ui;
 mod llama_ui;
+pub(crate) mod local_ai;
 // Wissensdatenbank (#458): Ansicht, Hintergrund-Faden, MCP- und Chat-Anbindung.
 mod knowledge_ui;
 mod opts_tabs;
@@ -644,10 +645,14 @@ enum Action {
     ChatLlama(u64, chat_ui::LlamaAct),
     /// Agentenmodus (#328): „Kontext auf 64K“ (llama.cpp, `-c` dauerhaft, Neustart sobald nichts mehr antwortet).
     ChatAgent64k(u64),
-    /// Wissensdatenbank (#458): Ansicht öffnen (Seitenleiste), Wahl im Kopf eines Chats, Textstelle aus der Quellenliste.
-    KnowledgeOpen,
+    /// Wissensdatenbank (#458): Wahl im Kopf eines Chats, Textstelle aus der Quellenliste (die Ansicht steht seit 3.9.0 in
+    /// Local AI → Wissen, #482).
     ChatKnowledge(u64, Option<crate::knowledge::api::ChatKnowledge>),
     KnowledgePassage(String, i64),
+    /// Local AI (#482): Chat in diesem Fenster zeigen; Chat in einem neuen Fenster öffnen; Ansicht zeigen.
+    LocalAiSelect(u64),
+    LocalAiWindow(u64),
+    LocalAiGoto(local_ai::View),
     /// Tutorial (#143): Tour starten, fortsetzen, „Was ist neu“, Hinweis ausblenden.
     Tutorial(tutorial::Cmd),
     /// Umgebungsvariablen (#384): kopieren, einfügen, als .env kopieren, gesperrte entsperren und starten, bearbeiten.
@@ -1073,6 +1078,10 @@ pub struct App {
     db: Option<crate::db::Db>,
     db_error: Option<String>,
     tasks: tasks_ui::TasksUi,
+    /// Reiter „Local AI“ (#482): Ansicht und Auswahl dieses Fensters (je Fenster getauscht, `view_fields!`).
+    local_ai: local_ai::LocalAiUi,
+    /// Speicheranzeige des Reiters (GPU/RAM, im Hintergrund gemessen; für alle Fenster gemeinsam).
+    ai_meter: local_ai::meter::Meter,
     plan: planning_ui::PlanUi,
     /// Kalender (#164, `calendar_ui`).
     cal: calendar_ui::CalUi,
@@ -1521,6 +1530,8 @@ impl App {
             db,
             db_error,
             tasks: tasks_ui::TasksUi::default(),
+            local_ai: local_ai::LocalAiUi::default(),
+            ai_meter: Default::default(),
             plan: planning_ui::PlanUi::default(),
             cal: calendar_ui::CalUi::default(),
             backup_rx: None,
@@ -2030,7 +2041,7 @@ impl App {
         // Layout mit nur einem ungültigen Blatt ganz verworfen).
         let layout = layout.and_then(|l| {
             let (entries, detached, win) = (&self.entries, &self.detached, self.wins.cur);
-            l.normalize(|id| entries.get(&id).is_some_and(|e| e.meta.project == pid && e.meta.window == win) && !detached.contains(&id))
+            l.normalize(|id| entries.get(&id).is_some_and(|e| e.meta.project == pid && e.meta.window == win && !e.is_chat()) && !detached.contains(&id))
         });
         self.layout = layout;
         if self.layout.is_none() {
@@ -2952,6 +2963,11 @@ impl App {
     ///
     /// Werden dabei Bereiche minimiert, erscheint kurz der Hinweis „N Bereiche minimiert“ (#162).
     fn activate(&mut self, id: u64) {
+        // Chats stehen seit 3.9.0 im Reiter „Local AI“ (#482), nicht im Layout des Terminal Hubs.
+        if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
+            self.local_ai_select(id);
+            return;
+        }
         let Some(e) = self.entries.get_mut(&id) else { return };
         e.attention = false;
         // Eine Sitzung darf nie gleichzeitig abgedockt und im Hauptlayout sein (zwei Größen kämpften um die PTY).
@@ -2973,6 +2989,10 @@ impl App {
     /// (dann die neue Sitzung). Gehört die Sitzung zu einem anderen als dem gezeigten Projekt, wird dessen gespeichertes
     /// Layout geändert, ohne das Projekt zu wechseln.
     fn place(&mut self, id: u64, placement: crate::layout::Placement, caller: Option<u64>, protected: &[u64]) {
+        // Chats (#482): kein Layout des Terminal Hubs; sie erscheinen in Local AI, der Fokus des Nutzers bleibt.
+        if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
+            return;
+        }
         let Some(e) = self.entries.get_mut(&id) else { return };
         e.attention = false;
         let pid = e.meta.project;
@@ -3286,6 +3306,8 @@ impl App {
             ("mode_editor_alt", titlebar::Mode::Editor),
             ("mode_time", titlebar::Mode::Time),
             ("mode_time_alt", titlebar::Mode::Time),
+            ("mode_local_ai", titlebar::Mode::LocalAi),
+            ("mode_local_ai_alt", titlebar::Mode::LocalAi),
         ] {
             if let Some((m, k)) = self.binding(id) {
                 if ctx.input_mut(|i| consume_key_exact(i, m, k, true)) {
@@ -3602,7 +3624,12 @@ impl App {
         let projects: Vec<(u64, String, [u8; 3], usize, bool)> = self
             .projects
             .iter()
-            .map(|p| (p.id, p.name.clone(), p.color, self.entries.values().filter(|e| e.meta.project == p.id && self.in_win(e)).count(), p.agent_access.level == crate::access::AreaLevel::Off))
+            // Local AI (#482): dieselben Pillen, aber die Chats des Projekts (aus allen Fenstern) gezählt.
+            .map(|p| {
+                let ai = self.mode == titlebar::Mode::LocalAi;
+                let n = self.entries.values().filter(|e| e.meta.project == p.id && if ai { e.is_chat() } else { self.in_win(e) }).count();
+                (p.id, p.name.clone(), p.color, n, p.agent_access.level == crate::access::AreaLevel::Off)
+            })
             .collect();
         let bar = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -4712,9 +4739,18 @@ impl App {
             Action::Place(id, ..) if self.detached.contains(&id) => {}
             Action::Place(id, placement, caller, protected) => self.place(id, placement, caller, &protected),
             Action::JumpTo(id) => {
-                if self.entries.contains_key(&id) {
+                if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
+                    self.local_ai_select(id);
+                } else if self.entries.contains_key(&id) {
                     self.set_mode(titlebar::Mode::Terminals);
                     self.apply(ctx, Action::Activate(id));
+                }
+            }
+            // Chats (#482): Umbenennen in der Seitenleiste von Local AI, in jedem Fenster.
+            Action::StartRename(id) if self.entries.get(&id).is_some_and(|e| e.is_chat()) => {
+                self.local_ai_select(id);
+                if let Some(e) = self.entries.get(&id) {
+                    self.rename = Some((id, e.display_name()));
                 }
             }
             Action::StartRename(id) => {
@@ -5083,11 +5119,50 @@ impl App {
             Action::ChatImage(id, req) => self.chat_image(ctx, id, req),
             Action::ChatLlama(id, act) => self.llama_chat_act(ctx, id, act),
             Action::ChatAgent64k(id) => self.chat_agent_set_64k(id),
-            Action::KnowledgeOpen => self.kb.open = !self.kb.open,
+            Action::LocalAiSelect(id) => self.local_ai_select(id),
+            Action::LocalAiWindow(id) => self.local_ai_window(ctx, id),
+            Action::LocalAiGoto(v) => self.local_ai_goto(v),
             Action::ChatKnowledge(id, sel) => self.knowledge_chat_select(id, sel),
             Action::KnowledgePassage(base, chunk) => self.knowledge_open_passage(ctx, &base, chunk),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
         }
+    }
+}
+
+/// Was der Nutzer im Chat `id` ausgelöst hat, als Aktionen (Bereich im Hub und Reiter „Local AI“). `focus` wertet der
+/// Aufrufer aus.
+fn chat_out_actions(id: u64, o: chat_ui::ChatOut, actions: &mut Vec<Action>) {
+    for (hit, a) in [(o.send, Action::ChatSend(id)), (o.stop, Action::ChatStop(id)), (o.regenerate, Action::ChatRegenerate(id)), (o.edit, Action::ChatEdit(id)), (o.cont, Action::ChatContinue(id)), (o.compact, Action::ChatCompact(id))] {
+        if hit {
+            actions.push(a);
+        }
+    }
+    if let Some((call, d)) = o.decide {
+        actions.push(Action::ChatDecide(id, call, d));
+    }
+    if let Some(rule) = o.revoke {
+        actions.push(Action::ChatRevoke(id, rule));
+    }
+    if let Some(level) = o.level {
+        actions.push(Action::ChatLevel(id, level));
+    }
+    if let Some(act) = o.plan {
+        actions.push(Action::ChatPlan(id, act));
+    }
+    if let Some(req) = o.image {
+        actions.push(Action::ChatImage(id, req));
+    }
+    if let Some(act) = o.llama {
+        actions.push(Action::ChatLlama(id, act));
+    }
+    if o.agent_64k {
+        actions.push(Action::ChatAgent64k(id));
+    }
+    if let Some(sel) = o.knowledge {
+        actions.push(Action::ChatKnowledge(id, sel));
+    }
+    if let Some((base, chunk)) = o.passage {
+        actions.push(Action::KnowledgePassage(base, chunk));
     }
 }
 
@@ -5158,9 +5233,9 @@ impl eframe::App for App {
         self.editor_tick(ctx);
         self.poll_procs(ctx);
         self.poll_llama(ctx);
-        // Wissensdatenbank (#458): Hintergrund-Faden und Fenster der Ansicht.
+        // Wissensdatenbank (#458): Hintergrund-Faden; die Ansicht steht seit 3.9.0 im Reiter „Local AI“ (#482).
         self.knowledge_poll(ctx);
-        self.knowledge_window(ctx);
+        self.knowledge_goto();
         self.poll_save_actions(ctx);
         // Ordnerfelder ohne eigene Shell (Arbeitsordner der Planung) folgen der Standard-Shell (#392).
         folder_picker::set_default_target(folder_picker::Target::for_shell(self.shell_by_id(&self.effective_shell_id(None, self.active_project)).as_ref(), false));
@@ -5233,6 +5308,8 @@ impl eframe::App for App {
             self.editor_view(ctx);
         } else if self.mode == titlebar::Mode::Time {
             self.time_view(ctx);
+        } else if self.mode == titlebar::Mode::LocalAi {
+            self.local_ai_view(ctx, &mut actions);
         } else {
             self.tasks_view(ctx);
         }
@@ -5773,38 +5850,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         if o.focus && cx.focused != id {
             cx.actions.push(Action::Focus(id));
         }
-        for (hit, a) in [(o.send, Action::ChatSend(id)), (o.stop, Action::ChatStop(id)), (o.regenerate, Action::ChatRegenerate(id)), (o.edit, Action::ChatEdit(id)), (o.cont, Action::ChatContinue(id)), (o.compact, Action::ChatCompact(id))] {
-            if hit {
-                cx.actions.push(a);
-            }
-        }
-        if let Some((call, d)) = o.decide {
-            cx.actions.push(Action::ChatDecide(id, call, d));
-        }
-        if let Some(rule) = o.revoke {
-            cx.actions.push(Action::ChatRevoke(id, rule));
-        }
-        if let Some(level) = o.level {
-            cx.actions.push(Action::ChatLevel(id, level));
-        }
-        if let Some(act) = o.plan {
-            cx.actions.push(Action::ChatPlan(id, act));
-        }
-        if let Some(req) = o.image {
-            cx.actions.push(Action::ChatImage(id, req));
-        }
-        if let Some(act) = o.llama {
-            cx.actions.push(Action::ChatLlama(id, act));
-        }
-        if o.agent_64k {
-            cx.actions.push(Action::ChatAgent64k(id));
-        }
-        if let Some(sel) = o.knowledge {
-            cx.actions.push(Action::ChatKnowledge(id, sel));
-        }
-        if let Some((base, chunk)) = o.passage {
-            cx.actions.push(Action::KnowledgePassage(base, chunk));
-        }
+        chat_out_actions(id, o, cx.actions);
         // llama.cpp (#404): sichtbare Chats laden ihr Modell vor.
         llama_ui::mark_shown(ui.ctx(), id);
         if !cx.detached {

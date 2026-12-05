@@ -35,6 +35,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // Reiter „Zeit“ (#164): Alt+Shift+4; zweite Belegung leer (Strg+4 gehört dem Terminal, #183).
     ("mode_time", "Alt+Shift+4"),
     ("mode_time_alt", ""),
+    // Reiter „Local AI“ (#482): Alt+Shift+5 (Alt+Shift+2–4 bleiben, keine Umgewöhnung); zweite Belegung leer.
+    ("mode_local_ai", "Alt+Shift+5"),
+    ("mode_local_ai_alt", ""),
     // Alle Sitzungen schließen (#156): standardmäßig ohne Kürzel (leer = keins)
     ("close_all", ""),
     // Sitzung neu laden (#169): standardmäßig ohne Kürzel
@@ -239,6 +242,8 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "mode_editor_alt" => ("Reiter „Editor“ (zweite Belegung)", "“Editor” tab (alternative)"),
         "mode_time" => ("Reiter „Zeit“", "“Time” tab"),
         "mode_time_alt" => ("Reiter „Zeit“ (zweite Belegung)", "“Time” tab (alternative)"),
+        "mode_local_ai" => ("Reiter „Local AI“", "“Local AI” tab"),
+        "mode_local_ai_alt" => ("Reiter „Local AI“ (zweite Belegung)", "“Local AI” tab (alternative)"),
         "close_all" => ("Alle Sitzungen schließen", "Close all sessions"),
         "reload" => ("Sitzung neu laden", "Reload session"),
         "ed_format" => ("Editor: JSON/XML formatieren", "Editor: format JSON/XML"),

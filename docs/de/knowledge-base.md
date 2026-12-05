@@ -4,7 +4,7 @@
 
 Die **Wissensdatenbank** (seit 3.8.0) macht Bücher und Dokumente durchsuchbar – für lokale Modelle im eingebauten [Chat](chat.md) und, nur lesend, für Agenten über die [Agenten-Schnittstelle](agent-interface.md#wissensdatenbank). Alles bleibt auf diesem Rechner und geht offline. Die Originale werden nur verknüpft, nie kopiert.
 
-Sie ist **standardmäßig aus**. Einschalten unter *Einstellungen → Modelle → Wissensdatenbank* oder über den **Bücher-Knopf** in der Seitenleiste (neben *Neuer Chat*). Beim ersten Mal zeigt Paneldeck einen kurzen Hinweis zum Urheberrecht: Importiere nur, was du nutzen darfst.
+Sie ist **standardmäßig aus**. Einschalten unter *Einstellungen → Modelle → Wissensdatenbank* und verwalten im [Reiter Local AI](local-ai.md) → **Wissen** (seit 3.9.0; davor ein Fenster hinter dem Bücher-Knopf der Seitenleiste). Beim ersten Mal zeigt Paneldeck einen kurzen Hinweis zum Urheberrecht: Importiere nur, was du nutzen darfst.
 
 ## Datenbanken und Projekte
 

@@ -801,6 +801,10 @@ impl App {
             v.push((lang.t("Neue Claude-Sitzung …", "New Claude session …").into(), String::new(), Action::NewDialog(true)));
         }
         v.push((lang.t("Neuer Chat", "New chat").into(), String::new(), Action::NewChat));
+        // Reiter „Local AI“ (#482): jede Ansicht dieser Version (Alt+1 … gilt nur im Reiter, darum ohne Kürzel).
+        for view in super::local_ai::View::shown() {
+            v.push((format!("Local AI: {}", view.label(lang)), String::new(), Action::LocalAiGoto(view)));
+        }
         v.push((lang.t("Vorlagen …", "Templates …").into(), String::new(), Action::OpenTemplates));
         for (i, t) in self.templates.iter().enumerate() {
             v.push((format!("{} {}", lang.t("Vorlage starten:", "Start template:"), t.name), String::new(), Action::TemplateStart(i)));

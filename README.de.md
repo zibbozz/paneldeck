@@ -20,7 +20,7 @@ Paneldeck arbeitet **offline**: Es meldet sich nur bei GitHub, wenn du selbst na
 - **Aufräumen:** sehen, was Paneldeck speichert, und löschen, was du nicht mehr brauchst – Sicherungen, Verläufe, Protokolle, Inhalte, Einstellungen – bis zum kompletten Zurücksetzen ([Aufräumen](docs/de/data-and-backups.md#aufräumen)).
 - **Editor:** ein Reiter mit einfachem Texteditor – Ordnerbaum, Tabs, freie Teilungen, mehrere Cursor, Minimap, Suchen/Ersetzen (auch regulär) und Suche in Dateien (beachtet `.gitignore`); behält Kodierung und Zeilenenden, speichert atomar, rettet ungespeicherte Änderungen über einen Neustart und bleibt auch bei Dateien mit mehreren hundert MB flüssig. Agenten können ihn lesen und – nur mit deinen Schaltern – Dateien öffnen, bearbeiten und speichern.
 - **Zeit:** Wecker (Wochentage oder einmalig, Schlummern, eigene Klänge), mehrere Timer mit Vorlagen, ein Kalender (Monat/Woche/Tag, wiederkehrende Termine per Cron, Fälligkeiten und Sprints deiner Projekte, iCal-Import/-Export), Stoppuhren mit Runden, Weltuhren und Geburtstage mit Alter und Countdown in einem eigenen Reiter – Timer und Stoppuhren überstehen einen Neustart, verpasste Wecker werden gemeldet, und Zeit lässt sich an Tickets buchen ([Zeit](docs/de/time.md)).
-- **Chats mit lokalen Modellen:** mit Ollama, LM Studio, llama.cpp oder vLLM auf diesem Rechner oder im eigenen Netz sprechen, direkt neben deinen Terminals – das Modell kann Paneldecks Werkzeuge nutzen, in Grenzen, die du je Modell festlegst.
+- **Local AI:** ein eigener Reiter für lokale Modelle – Chats mit Ollama, LM Studio, llama.cpp oder vLLM auf diesem Rechner oder im eigenen Netz, Modelle mit Speicheranzeige und Startwerten, eine Bibliothek für Systemprompts und die Wissensdatenbank. Das Modell kann Paneldecks Werkzeuge nutzen, in Grenzen, die du je Modell festlegst ([Local AI](docs/de/local-ai.md)).
 - **Agenten-Schnittstelle (MCP):** KI-Agenten können Sitzungen sehen, Terminals lesen, Befehle ausführen und mit deiner Todo-Liste und deinen Tickets arbeiten – standardmäßig aus, mit einstellbarem Systemprompt.
 - **Kommandozeile und Profile:** getrennte Datenordner und Profile, die nebeneinander laufen, jedes mit eigenem Autostart- und MCP-Eintrag.
 - **Selbst-Update** aus den GitHub-Releases auf Wunsch, geprüft gegen `SHA256SUMS.txt`.
@@ -65,6 +65,7 @@ Die Anleitungen liegen in [`docs/de/`](docs/de/) (Englisch: [`docs/en/`](docs/en
 - [Prozessliste](docs/de/processes.md) – Entwicklungsserver und Watcher mit ihrer Ausgabe in einem eigenen Bereich
 - [Editor](docs/de/editor.md) – der Editor-Reiter: Dateien und Ordner, Teilungen, Suchen/Ersetzen, Suche in Dateien, Kodierungen, Hot Exit, große Dateien, Agenten
 - [Zeit](docs/de/time.md) – der Reiter „Zeit“: Wecker, Timer, Kalender (Wiederholungen, iCal), Stoppuhren, Weltuhren, Geburtstage, Benachrichtigungen und Klänge, Zeiterfassung
+- [Der Reiter Local AI](docs/de/local-ai.md) – Chats, Modelle, Prompts und Wissen in einem Reiter, Speicheranzeige, Tasten, Fenster
 - [Chats mit lokalen Modellen](docs/de/chat.md) – Ollama und OpenAI-kompatible Server, Modelle, Werkzeuge und Freigaben, Sicherheit
 - [Wissensdatenbank](docs/de/knowledge-base.md) – Bücher und Dokumente für Chats und Agenten: Import, Suche, Chat, MCP
 - [Themes und der Theme-Editor](docs/de/themes.md) – Themes bearbeiten und erzeugen, Design-Prüfung, Dateiformat und Farbnamen

@@ -44,7 +44,6 @@ spots! {
     SidebarNew = "sidebar.new",
     SidebarClaude = "sidebar.claude",
     SidebarChat = "sidebar.chat",
-    SidebarKnowledge = "sidebar.knowledge",
     SidebarComposer = "sidebar.composer",
     SidebarPalette = "sidebar.palette",
     SidebarPrompts = "sidebar.prompts",
@@ -132,6 +131,15 @@ spots! {
     EditorEmmet = "settings.editor.emmet",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
+    // Reiter „Local AI“ (#482, 3.9.0)
+    TitlebarLocalAi = "titlebar.local_ai",
+    LocalAiViews = "local_ai.views",
+    LocalAiMeter = "local_ai.meter",
+    LocalAiNewChat = "local_ai.new_chat",
+    LocalAiLoaded = "local_ai.loaded",
+    LocalAiModels = "local_ai.models",
+    LocalAiPrompts = "local_ai.prompts",
+    LocalAiKnowledge = "local_ai.knowledge",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

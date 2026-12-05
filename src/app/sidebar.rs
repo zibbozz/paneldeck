@@ -76,10 +76,7 @@ impl App {
                 if style::icon_btn(ui, SIcon::Chat, lang.t("Neuer Chat (lokales Modell)", "New chat (local model)"), false).spot(Spot::SidebarChat).clicked() {
                     actions.push(Action::NewChat);
                 }
-                // Wissensdatenbank (#458, Entscheidung 21): neben „Neuer Chat“; ab 3.9.0 im Reiter „Lokale KI“.
-                if style::icon_btn(ui, SIcon::Book, lang.t("Wissensdatenbank (Bücher und Dokumente für Chats und Agenten)", "Knowledge base (books and documents for chats and agents)"), self.kb.open).spot(Spot::SidebarKnowledge).clicked() {
-                    actions.push(Action::KnowledgeOpen);
-                }
+                // Die Wissensdatenbank (#458) steht seit 3.9.0 im Reiter „Local AI“ → Wissen (#482 Entscheidung 15).
                 if style::icon_btn(ui, SIcon::Queue, &format!("{} ({})", lang.t("Prompt-Composer", "Prompt composer"), self.binding_text("composer")), self.composer_open).spot(Spot::SidebarComposer).clicked() {
                     actions.push(Action::ToggleComposer);
                 }
@@ -464,14 +461,18 @@ impl App {
 
     pub(super) fn session_row(&mut self, ui: &mut Ui, id: u64, actions: &mut Vec<Action>) {
         let lang = self.settings.language;
-        let visible = self.layout.as_ref().is_some_and(|l| l.contains(id)) || self.detached.contains(&id);
+        // Local AI (#482): Chats haben kein Layout – gewählt ist der Chat dieses Fensters, keiner wird abgeblendet.
+        let ai = self.mode == titlebar::Mode::LocalAi;
+        let visible = ai || self.layout.as_ref().is_some_and(|l| l.contains(id)) || self.detached.contains(&id);
         let Some(e) = self.entries.get(&id) else { return };
         let name = e.display_name();
         let color = e.color();
         let exited = e.exited();
         let is_chat = e.is_chat();
+        // Agenten-Chats tragen die Marke „Agent“ (#482, wie im Entwurf: 18 hoch, Akzent 18 %).
+        let agent_tag = ai && e.chat.as_ref().is_some_and(|c| c.agent_on());
         let claude = e.is_claude() && self.settings.claude_mode;
-        let focused = self.focused == id;
+        let focused = if ai { self.local_ai.chat == Some(id) } else { self.focused == id };
         let attention = e.attention || e.needs_you();
         // Nicht im Layout (minimiert oder weggewechselt): abgeblendet; minimiert zusätzlich mit Strich-Marke.
         let minimized = e.meta.minimized && !visible;
@@ -479,10 +480,12 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click_and_drag());
         self.tree_geo.sess.insert(id, rect);
         if focused {
-            tutorial::spot_rect(ui, Spot::SessionRow, rect);
+            if !ai {
+                tutorial::spot_rect(ui, Spot::SessionRow, rect);
+            }
         }
         // Nur mit der linken Taste ziehen: ein Mittelklick (schließt) mit etwas Bewegung startet kein Ziehen.
-        if resp.drag_started_by(egui::PointerButton::Primary) {
+        if !ai && resp.drag_started_by(egui::PointerButton::Primary) {
             self.dragging = Some(id);
         }
         if resp.hovered() {
@@ -672,6 +675,13 @@ impl App {
             p.line_segment([Pos2::new(mark_x - 8.5, name_y + 3.0), Pos2::new(mark_x + 0.5, name_y + 3.0)], Stroke::new(1.6_f32, weak_c));
             mark_x -= 18.0;
         }
+        if agent_tag {
+            let g = p.layout_no_wrap("Agent".to_string(), FontId::proportional(11.5), style::accent());
+            let r = Rect::from_min_max(Pos2::new(mark_x - g.size().x - 12.0, name_y - 9.0), Pos2::new(mark_x, name_y + 9.0));
+            p.rect_filled(r, 9.0, style::accent().gamma_multiply(0.18));
+            p.galley(Pos2::new(r.min.x + 6.0, name_y - g.size().y / 2.0), g, style::accent());
+            mark_x = r.min.x - 6.0;
+        }
         // Chip der verknüpften Tickets (links neben den Markierungen)
         if !self.rename.as_ref().is_some_and(|(rid, _)| *rid == id) {
             let chip_w = terminal_links::chip_row(ui, resp.id.with("tlchip"), id, self.tlinks.chips_of(id), Pos2::new(mark_x, name_y), (mark_x - text_x - 70.0).max(0.0), lang, actions);
@@ -754,7 +764,13 @@ impl App {
                 clipped_full.push(segs.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" · "));
             }
             if let Some(a) = closing::session_row_click(&resp, id) {
-                actions.push(a);
+                // Local AI (#482): Klick wählt den Chat in diesem Fenster (nicht im Fenster, in dem er angelegt wurde);
+                // Strg+Klick öffnet ihn in einem eigenen Fenster (Entscheidung 5).
+                actions.push(match a {
+                    Action::Activate(id) if ai && resp.ctx.input(|i| super::multiwin::opens_window(i.modifiers)) => Action::LocalAiWindow(id),
+                    Action::Activate(id) if ai => Action::LocalAiSelect(id),
+                    a => a,
+                });
             }
         }
 
@@ -810,18 +826,26 @@ impl App {
                     ui.close();
                 }
             });
-            if visible {
-                if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
-                    actions.push(Action::MinimizePane(id));
+            if ai {
+                // Local AI (#482): ein neues Fenster mit diesem Chat (Entscheidung 5).
+                if ui.button(lang.t("In eigenem Fenster öffnen", "Open in own window")).clicked() {
+                    actions.push(Action::LocalAiWindow(id));
                     ui.close();
                 }
-            } else if ui.button(lang.t("Im Layout zeigen", "Show in layout")).clicked() {
-                actions.push(Action::Activate(id));
-                ui.close();
-            }
-            if ui.button(lang.t("In eigenem Fenster öffnen", "Open in own window")).clicked() {
-                actions.push(Action::Detach(id));
-                ui.close();
+            } else {
+                if visible {
+                    if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
+                        actions.push(Action::MinimizePane(id));
+                        ui.close();
+                    }
+                } else if ui.button(lang.t("Im Layout zeigen", "Show in layout")).clicked() {
+                    actions.push(Action::Activate(id));
+                    ui.close();
+                }
+                if ui.button(lang.t("In eigenem Fenster öffnen", "Open in own window")).clicked() {
+                    actions.push(Action::Detach(id));
+                    ui.close();
+                }
             }
             if ui.button(lang.t("Tags …", "Tags …")).clicked() {
                 actions.push(Action::TagsPrompt(id));
@@ -916,7 +940,7 @@ impl App {
 }
 
 /// Breitenbereich der Seitenleiste (Punkte).
-const SIDEBAR_WIDTHS: std::ops::RangeInclusive<f32> = 210.0..=460.0;
+pub(super) const SIDEBAR_WIDTHS: std::ops::RangeInclusive<f32> = 210.0..=460.0;
 
 /// Seitenleiste als `SidePanel` zeigen, ohne dass ihr Inhalt sie verbreitern kann (#160).
 ///

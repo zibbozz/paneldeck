@@ -29,7 +29,7 @@ macro_rules! view_fields {
             queue_open, queue_draft, files_open, diff_open, diff_sel, composer_open, composer_focus, composer_text, history_open,
             history_filter, history_hits, history_hits_rx, templates_open, tpl_name, tpl, cost_open, gsearch, prompts_open, prompt_sel,
             broadcast, wt_close, editor, confirm_restore, restore_error, dragging, dragging_folder, folder_rects, tree_geo,
-            tree_root, plan, tasks
+            tree_root, plan, tasks, local_ai
         )
     };
 }
@@ -103,6 +103,8 @@ pub(super) struct WinView {
     tree_root: String,
     plan: planning_ui::PlanUi,
     tasks: tasks_ui::TasksUi,
+    /// Reiter „Local AI“ (#482): Ansicht und Auswahl dieses Fensters.
+    local_ai: super::local_ai::LocalAiUi,
     /// Layouts der Projekte, die in diesem Fenster gerade nicht aktiv sind: (Projekt, Layout, Fokus).
     /// Die App hält diese in `Project::layout`/`focused`; `swap_project_views` tauscht sie mit.
     proj_views: Vec<(u64, Option<Node>, u64)>,
@@ -167,6 +169,7 @@ impl WinView {
             tree_root: String::new(),
             plan: planning_ui::PlanUi::default(),
             tasks: tasks_ui::TasksUi::default(),
+            local_ai: super::local_ai::LocalAiUi::default(),
             proj_views: Vec::new(),
         }
     }
@@ -242,6 +245,7 @@ pub(super) fn mode_key(m: titlebar::Mode) -> &'static str {
         titlebar::Mode::Tasks => "tasks",
         titlebar::Mode::Editor => "editor",
         titlebar::Mode::Time => "time",
+        titlebar::Mode::LocalAi => "localai",
     }
 }
 
@@ -250,6 +254,7 @@ pub(super) fn mode_from_key(s: &str) -> titlebar::Mode {
         "tasks" => titlebar::Mode::Tasks,
         "editor" => titlebar::Mode::Editor,
         "time" => titlebar::Mode::Time,
+        "localai" => titlebar::Mode::LocalAi,
         _ => titlebar::Mode::Terminals,
     }
 }
@@ -362,6 +367,8 @@ struct OpenReq {
     /// Äußeres Rechteck des Fensters, aus dem geöffnet wurde (neues Fenster leicht versetzt daneben).
     from: Option<Rect>,
     size: Option<Vec2>,
+    /// Local AI (#482 Entscheidung 24): das neue Fenster startet in derselben Ansicht (danach unabhängig).
+    local_ai: super::local_ai::LocalAiUi,
 }
 
 /// Ein weiteres Fenster.
@@ -464,8 +471,9 @@ pub(super) fn data_changed(last: &mut u64, total: u64) -> bool {
 
 impl App {
     /// Gehört die Sitzung zum gerade gezeichneten Fenster?
+    /// Chats zählen nicht dazu: der Terminal Hub zeigt seit 3.9.0 nur Terminals (#482); Chats stehen in Local AI.
     pub(super) fn in_win(&self, e: &Entry) -> bool {
-        e.meta.window == self.wins.cur
+        e.meta.window == self.wins.cur && !e.is_chat()
     }
 
     /// Fenster der Sitzung (falls es sie gibt).
@@ -475,7 +483,9 @@ impl App {
 
     /// Aktion an das Fenster der Zielsitzung weiterreichen, wenn es ein anderes ist. `true` = weitergereicht.
     pub(super) fn route(&mut self, ctx: &egui::Context, a: &Action) -> bool {
-        let Some(w) = route_target(a, |id| self.window_of(id), |id| self.detached.contains(&id), self.wins.cur) else { return false };
+        // Chats (#482) gehören keinem Fenster mehr: jedes Fenster zeigt sie in Local AI selbst.
+        let win = |id: u64| self.entries.get(&id).filter(|e| !e.is_chat()).map(|e| e.meta.window);
+        let Some(w) = route_target(a, win, |id| self.detached.contains(&id), self.wins.cur) else { return false };
         self.route_to(ctx, w, a.clone());
         true
     }
@@ -520,7 +530,7 @@ impl App {
     /// Strg+Klick auf einen Reiter: neues Fenster mit diesem Reiter vormerken (wird nach dem Bild angelegt).
     pub(super) fn request_window(&mut self, ctx: &egui::Context, mode: titlebar::Mode) {
         let (from, size) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect.map(|r| r.size())));
-        self.wins.open_req = Some(OpenReq { mode, project: self.active_project, from, size });
+        self.wins.open_req = Some(OpenReq { mode, project: self.active_project, from, size, local_ai: self.local_ai.for_new_window() });
         ctx.request_repaint();
     }
 
@@ -652,7 +662,8 @@ impl App {
         if let Some(l) = self.layout.take() {
             let entries = &self.entries;
             let detached = &self.detached;
-            self.layout = prune_layout(l, |id| entries.get(&id).is_some_and(|e| e.meta.project == pid && e.meta.window == win) && !detached.contains(&id));
+            // Chats stehen seit 3.9.0 in Local AI (#482): ein Chat-Blatt eines alten Layouts fällt weg.
+            self.layout = prune_layout(l, |id| entries.get(&id).is_some_and(|e| e.meta.project == pid && e.meta.window == win && !e.is_chat()) && !detached.contains(&id));
         }
         super::unminimize_shown(self.layout.as_ref(), &mut self.entries);
         let ok = self.layout.as_ref().is_some_and(|l| l.contains(self.focused));
@@ -796,7 +807,9 @@ impl App {
         let project = if self.projects.iter().any(|p| p.id == req.project) { req.project } else { self.projects.first().map(|p| p.id).unwrap_or(0) };
         let pos = req.from.map(|r| r.min + Vec2::splat(32.0));
         let size = req.size.unwrap_or(Vec2::new(1100.0, 720.0)).max(Vec2::new(640.0, 400.0));
-        let mut w = HubWindow::new(id, WinView::new(req.mode, project), pos, size, false);
+        let mut view = WinView::new(req.mode, project);
+        view.local_ai = req.local_ai;
+        let mut w = HubWindow::new(id, view, pos, size, false);
         w.needs_load = false; // leer, nichts zu prüfen
         w.data_gen = self.wins.data_gen;
         self.wins.list.push(w);
@@ -857,6 +870,8 @@ impl App {
             titlebar::Mode::Tasks => self.tasks_view(ctx),
             // Reiter „Zeit“ (#164): ein Zustand für alle Fenster; der Takt läuft nur im Hauptfenster.
             titlebar::Mode::Time => self.time_view(ctx),
+            // Local AI (#482): eigene Ansicht und Auswahl je Fenster; ein Chat darf in mehreren Fenstern offen sein.
+            titlebar::Mode::LocalAi => self.local_ai_view(ctx, &mut actions),
         }
         if self.overlay_window() == w.id {
             self.notice_ui(ctx);
@@ -1311,7 +1326,7 @@ mod tests {
 
     #[test]
     fn mode_keys_round_trip_and_unknown_is_terminals() {
-        for m in [titlebar::Mode::Terminals, titlebar::Mode::Tasks, titlebar::Mode::Editor, titlebar::Mode::Time] {
+        for m in [titlebar::Mode::Terminals, titlebar::Mode::Tasks, titlebar::Mode::Editor, titlebar::Mode::Time, titlebar::Mode::LocalAi] {
             assert_eq!(mode_from_key(mode_key(m)), m);
         }
         assert_eq!(mode_from_key(""), titlebar::Mode::Terminals);

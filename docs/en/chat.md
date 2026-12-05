@@ -2,7 +2,7 @@
 
 # Chats with local models
 
-A **chat** is a session type next to terminals: you talk to a language model that runs **on this computer or in your private network** – with [Ollama](https://ollama.com), LM Studio, the llama.cpp server or vLLM. Chats live in projects and splits like terminals, and a model with tool support can use Paneldeck's [agent tools](agent-interface.md) – list sessions, read terminals, run commands – within limits you set per model.
+A **chat** is a session type next to terminals: you talk to a language model that runs **on this computer or in your private network** – with [Ollama](https://ollama.com), LM Studio, the llama.cpp server or vLLM. Chats live in projects like terminals and are shown in the [Local AI tab](local-ai.md) (since 3.9.0; before that in the splits of the Terminal Hub), and a model with tool support can use Paneldeck's [agent tools](agent-interface.md) – list sessions, read terminals, run commands – within limits you set per model.
 
 Nothing goes to a cloud service: Paneldeck only connects to servers you set up, and only to addresses on this computer or in private networks (see [Allowed addresses and security](#allowed-addresses-and-security)).
 
@@ -121,7 +121,7 @@ As for external agents, the tools also depend on the to-do mode: with expert mod
 A model you have never set a level for counts as **Off** everywhere – when sending, regenerating, retrying, continuing and for messages from external agents. The first time you send a message in a chat with such a model, the message stays in the input and the chat asks once: "May this model use Paneldeck?" with **Off**, **Read** and **Control**. Your answer is saved for the model (`level_chosen: true` in `settings.json`), and the waiting message is sent. Choosing a level under *Settings → Models → Servers & models* answers the question as well. While the question is open, the chat is marked as *needs you* in the sidebar.
 
 ## Starting a chat
-- The speech-bubble button in the sidebar (*New chat (local model)*), *New chat* in the command palette, *New chat* in the empty Terminal Hub, or *New chat here* in the context menu of a folder.
+- **New chat** in the Local AI tab (or **Ctrl+Shift+T** there), the speech-bubble button in the sidebar of the Terminal Hub (*New chat (local model)*), *New chat* in the command palette, *New chat* in the empty Terminal Hub, or *New chat here* in the context menu of a folder. The new chat opens in the Local AI tab.
 - A dialog asks for **server** and **model** (it remembers your last choice; *Connect* refreshes the model list). **Enter** or *Start chat* opens the chat. Without a server the dialog explains what to do and offers *Open settings*.
 - A chat is bound to that one model for its whole life. *Duplicate* in the chat's context menu starts an empty chat with the same model.
 

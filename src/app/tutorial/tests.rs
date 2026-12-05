@@ -165,6 +165,8 @@ enum Home {
     Time(super::super::time_ui::Sub),
     /// Dialog „Neue Sitzung“ ohne Claude (#422).
     NewDialog,
+    /// Reiter „Local AI“ mit dieser Ansicht (#482).
+    LocalAi(super::super::local_ai::View),
 }
 
 fn home(s: Spot) -> Home {
@@ -179,7 +181,11 @@ fn home(s: Spot) -> Home {
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
         EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
-        TitlebarEditor | TitlebarTime => Home::Hub,
+        TitlebarEditor | TitlebarTime | TitlebarLocalAi => Home::Hub,
+        LocalAiViews | LocalAiMeter | LocalAiNewChat | LocalAiLoaded => Home::LocalAi(super::super::local_ai::View::Chats),
+        LocalAiModels => Home::LocalAi(super::super::local_ai::View::Models),
+        LocalAiPrompts => Home::LocalAi(super::super::local_ai::View::Prompts),
+        LocalAiKnowledge => Home::LocalAi(super::super::local_ai::View::Knowledge),
         TimeSubTabs | TimeNewAlarm | TimeOptions => Home::Time(super::super::time_ui::Sub::Alarms),
         TimePresets => Home::Time(super::super::time_ui::Sub::Timers),
         CalendarViews => Home::Time(super::super::time_ui::Sub::Calendar),
@@ -207,7 +213,7 @@ fn home(s: Spot) -> Home {
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
         NewSessionStartup => Home::NewDialog,
-        TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarKnowledge | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
+        TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
     }
 }
@@ -234,6 +240,7 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(!file || has(Prep::EditorFile), "{}: Beispieldatei der Tour offen", s.id);
             }
             Home::Time(sub) => assert!(has(Prep::Time(sub)) && has(Prep::NoSettings), "{}: Reiter Zeit, Unterreiter {sub:?}", s.id),
+            Home::LocalAi(v) => assert!(has(Prep::LocalAi(v)) && has(Prep::NoSettings) && has(Prep::TutProject), "{}: Reiter Local AI, Ansicht {v:?}", s.id),
             Home::NewDialog => {
                 assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
                 assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);

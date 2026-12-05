@@ -43,6 +43,8 @@ pub(super) struct LlamaSettingsUi {
     /// Speicher-Vorschau (#409): Entprellen je (Server, Modell) und „Neu berechnen“-Wünsche.
     pub fit_tracks: HashMap<(String, String), super::llama_fit_ui::Track>,
     pub fit_force: HashSet<(String, String)>,
+    /// „Alle Optionen …“ aus Local AI → Modelle (#482): dieses Modell (Server, Name) aufklappen und hinscrollen.
+    pub focus: Option<(String, String)>,
 }
 
 impl LlamaSettingsUi {
@@ -604,50 +606,7 @@ pub(super) fn model_options(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, 
             }
         }
     });
-    // GPU-Schichten
-    row(ui, st, &id("ngl"), lang.t("GPU-Schichten (-ngl)", "GPU layers (-ngl)"), lang.t(
-        "Wie viele Schichten des Modells in den Grafikspeicher kommen. 0 (Standard) = alles rechnet die CPU. Mehr Schichten = schneller, braucht Grafikspeicher. „alle“ legt alles auf die GPU, „auto“ lässt llama.cpp entscheiden.",
-        "How many layers of the model go into graphics memory. 0 (default) = the CPU computes everything. More layers = faster, needs graphics memory. “all” puts everything on the GPU, “auto” lets llama.cpp decide.",
-    ), |ui| {
-        let mut n = match o.gpu_layers {
-            GpuLayers::N(n) => n,
-            _ => info.as_ref().and_then(|i| i.block_count).unwrap_or(99) as u32,
-        };
-        let is_n = matches!(o.gpu_layers, GpuLayers::N(_));
-        if ui.add_enabled(is_n, egui::DragValue::new(&mut n).range(0..=9999)).changed() {
-            o.gpu_layers = GpuLayers::N(n);
-        }
-        if crate::afford::choice(ui, is_n, lang.t("Zahl", "number"), 0.0).clicked() && !is_n {
-            o.gpu_layers = GpuLayers::N(0);
-        }
-        crate::afford::choice_value(ui, &mut o.gpu_layers, GpuLayers::Auto, "auto", 0.0);
-        crate::afford::choice_value(ui, &mut o.gpu_layers, GpuLayers::All, lang.t("alle", "all"), 0.0);
-        if let Some(b) = info.as_ref().and_then(|i| i.block_count) {
-            ui.label(RichText::new(format!("{} {b}", lang.t("von", "of"))).small().color(style::dim(ui)));
-        }
-    });
-    // MoE-Experten auf der CPU (#409): nur bei Modellen mit Experten
-    if info.as_ref().is_some_and(|i| i.is_moe()) {
-        row(ui, st, &id("ncmoe"), lang.t("Experten auf CPU (-ncmoe)", "Experts on CPU (-ncmoe)"), lang.t(
-            "Nur für MoE-Modelle: Die Experten-Gewichte der ersten N Schichten bleiben im Arbeitsspeicher (CPU), der Rest kommt auf die GPU. „alle“ = alle Experten auf der CPU (-cmoe). Aus (Standard): nichts wird übergeben. Die Speicher-Vorschau kann einen Wert empfehlen.",
-            "MoE models only: the expert weights of the first N layers stay in RAM (CPU), the rest goes to the GPU. “all” = all experts on the CPU (-cmoe). Off (default): nothing is passed. The memory preview can recommend a value.",
-        ), |ui| {
-            let blocks = info.as_ref().and_then(|i| i.block_count).unwrap_or(32) as u32;
-            let is_n = matches!(o.n_cpu_moe, Some(opts::MoeCpu::N(_)));
-            let mut n = match o.n_cpu_moe {
-                Some(opts::MoeCpu::N(n)) => n,
-                _ => blocks / 2,
-            };
-            crate::afford::choice_value(ui, &mut o.n_cpu_moe, None, lang.t("aus", "off"), 0.0);
-            if crate::afford::choice(ui, is_n, lang.t("Zahl", "number"), 0.0).clicked() && !is_n {
-                o.n_cpu_moe = Some(opts::MoeCpu::N(n.max(1)));
-            }
-            if ui.add_enabled(is_n, egui::DragValue::new(&mut n).range(0..=9999)).changed() {
-                o.n_cpu_moe = Some(opts::MoeCpu::N(n));
-            }
-            crate::afford::choice_value(ui, &mut o.n_cpu_moe, Some(opts::MoeCpu::All), lang.t("alle", "all"), 0.0);
-        });
-    }
+    gpu_rows(ui, lang, s, name, o, info.as_ref(), st);
     row(ui, st, &id("fa"), lang.t("Flash Attention (-fa)", "Flash attention (-fa)"), lang.t(
         "Schnellere, sparsamere Berechnung der Aufmerksamkeit; nicht jedes Backend und Modell kann sie. Standard: aus. „auto“ lässt llama.cpp entscheiden.",
         "Faster, more economical attention computation; not every backend and model supports it. Default: off. “auto” lets llama.cpp decide.",
@@ -666,15 +625,7 @@ pub(super) fn model_options(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, 
     ), |ui| {
         ui.checkbox(&mut o.fit, lang.t("an", "on"));
     });
-    row(ui, st, &id("np"), lang.t("Parallele Plätze (-np)", "Parallel slots (-np)"), lang.t(
-        "So viele Anfragen kann der Server gleichzeitig bearbeiten (Standard 1). Die Plätze teilen sich den Kontext: bei 2 Plätzen hat jeder die Hälfte.",
-        "This many requests the server can handle at the same time (default 1). The slots share the context: with 2 slots each gets half.",
-    ), |ui| {
-        let mut n = o.parallel.unwrap_or(1);
-        if ui.add(egui::DragValue::new(&mut n).range(1..=16)).changed() {
-            o.parallel = (n != 1).then_some(n);
-        }
-    });
+    parallel_row(ui, lang, s, name, o, st);
     for (k, label, which) in [("ctk", "KV-Cache K (-ctk)", 0), ("ctv", "KV-Cache V (-ctv)", 1)] {
         row(ui, st, &id(k), label, lang.t(
             "Datentyp des Kontext-Speichers. Standard f16 (nicht übergeben). q8_0 halbiert den Speicher für den Kontext bei kaum messbarem Qualitätsverlust, q4_0 viertelt ihn. Ein quantisierter V-Cache braucht meist Flash Attention.",
@@ -950,6 +901,78 @@ fn network(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut LlamaOpts
         ui.label(RichText::new(lang.t("Empfohlen: einen API-Schlüssel setzen, solange der Server im Netz erreichbar ist.", "Recommended: set an API key while the server is reachable on the network.")).small().color(warn_col()));
     }
     let _ = S2;
+}
+
+/// GPU-Schichten und (bei MoE-Modellen) Experten auf der CPU – in „Alle Optionen“ und in Local AI → Modelle (#482).
+fn gpu_rows(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut LlamaOpts, info: Option<&gguf::GgufInfo>, st: &mut LlamaSettingsUi) {
+    let id = |k: &str| format!("{}:{name}:{k}", s.id);
+    // GPU-Schichten
+    row(ui, st, &id("ngl"), lang.t("GPU-Schichten (-ngl)", "GPU layers (-ngl)"), lang.t(
+        "Wie viele Schichten des Modells in den Grafikspeicher kommen. 0 (Standard) = alles rechnet die CPU. Mehr Schichten = schneller, braucht Grafikspeicher. „alle“ legt alles auf die GPU, „auto“ lässt llama.cpp entscheiden.",
+        "How many layers of the model go into graphics memory. 0 (default) = the CPU computes everything. More layers = faster, needs graphics memory. “all” puts everything on the GPU, “auto” lets llama.cpp decide.",
+    ), |ui| {
+        let mut n = match o.gpu_layers {
+            GpuLayers::N(n) => n,
+            _ => info.and_then(|i| i.block_count).unwrap_or(99) as u32,
+        };
+        let is_n = matches!(o.gpu_layers, GpuLayers::N(_));
+        if ui.add_enabled(is_n, egui::DragValue::new(&mut n).range(0..=9999)).changed() {
+            o.gpu_layers = GpuLayers::N(n);
+        }
+        if crate::afford::choice(ui, is_n, lang.t("Zahl", "number"), 0.0).clicked() && !is_n {
+            o.gpu_layers = GpuLayers::N(0);
+        }
+        crate::afford::choice_value(ui, &mut o.gpu_layers, GpuLayers::Auto, "auto", 0.0);
+        crate::afford::choice_value(ui, &mut o.gpu_layers, GpuLayers::All, lang.t("alle", "all"), 0.0);
+        if let Some(b) = info.and_then(|i| i.block_count) {
+            ui.label(RichText::new(format!("{} {b}", lang.t("von", "of"))).small().color(style::dim(ui)));
+        }
+    });
+    // MoE-Experten auf der CPU (#409): nur bei Modellen mit Experten
+    if info.is_some_and(|i| i.is_moe()) {
+        row(ui, st, &id("ncmoe"), lang.t("Experten auf CPU (-ncmoe)", "Experts on CPU (-ncmoe)"), lang.t(
+            "Nur für MoE-Modelle: Die Experten-Gewichte der ersten N Schichten bleiben im Arbeitsspeicher (CPU), der Rest kommt auf die GPU. „alle“ = alle Experten auf der CPU (-cmoe). Aus (Standard): nichts wird übergeben. Die Speicher-Vorschau kann einen Wert empfehlen.",
+            "MoE models only: the expert weights of the first N layers stay in RAM (CPU), the rest goes to the GPU. “all” = all experts on the CPU (-cmoe). Off (default): nothing is passed. The memory preview can recommend a value.",
+        ), |ui| {
+            let blocks = info.and_then(|i| i.block_count).unwrap_or(32) as u32;
+            let is_n = matches!(o.n_cpu_moe, Some(opts::MoeCpu::N(_)));
+            let mut n = match o.n_cpu_moe {
+                Some(opts::MoeCpu::N(n)) => n,
+                _ => blocks / 2,
+            };
+            crate::afford::choice_value(ui, &mut o.n_cpu_moe, None, lang.t("aus", "off"), 0.0);
+            if crate::afford::choice(ui, is_n, lang.t("Zahl", "number"), 0.0).clicked() && !is_n {
+                o.n_cpu_moe = Some(opts::MoeCpu::N(n.max(1)));
+            }
+            if ui.add_enabled(is_n, egui::DragValue::new(&mut n).range(0..=9999)).changed() {
+                o.n_cpu_moe = Some(opts::MoeCpu::N(n));
+            }
+            crate::afford::choice_value(ui, &mut o.n_cpu_moe, Some(opts::MoeCpu::All), lang.t("alle", "all"), 0.0);
+        });
+    }
+}
+
+/// Parallele Plätze (-np).
+fn parallel_row(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut LlamaOpts, st: &mut LlamaSettingsUi) {
+    let id = |k: &str| format!("{}:{name}:{k}", s.id);
+    row(ui, st, &id("np"), lang.t("Parallele Plätze (-np)", "Parallel slots (-np)"), lang.t(
+        "So viele Anfragen kann der Server gleichzeitig bearbeiten (Standard 1). Die Plätze teilen sich den Kontext: bei 2 Plätzen hat jeder die Hälfte.",
+        "This many requests the server can handle at the same time (default 1). The slots share the context: with 2 slots each gets half.",
+    ), |ui| {
+        let mut n = o.parallel.unwrap_or(1);
+        if ui.add(egui::DragValue::new(&mut n).range(1..=16)).changed() {
+            o.parallel = (n != 1).then_some(n);
+        }
+    });
+}
+
+/// Die vier meistgenutzten Startfelder (#482 Entscheidung 10) für Local AI → Modelle: GPU-Schichten, Experten auf der
+/// CPU (nur MoE) und parallele Plätze; die Kontextlänge zeichnet der Aufrufer davor. `cfg` speichert der Aufrufer.
+pub(super) fn start_fields(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, cfg: &mut LlmModel, st: &mut LlamaSettingsUi) {
+    let Some(o) = cfg.llamacpp.as_mut() else { return };
+    let info = scan::header(std::path::Path::new(&o.file)).ok();
+    gpu_rows(ui, lang, s, name, o, info.as_ref(), st);
+    parallel_row(ui, lang, s, name, o, st);
 }
 
 /// Kontext-Anzeige neben dem gesperrten Regler: „Standard 32K · Modell max. 128K“.

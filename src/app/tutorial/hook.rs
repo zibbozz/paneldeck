@@ -163,6 +163,7 @@ impl App {
                 titlebar::Mode::Tasks => "tasks",
                 titlebar::Mode::Editor => "editor",
                 titlebar::Mode::Time => "time",
+                titlebar::Mode::LocalAi => "localai",
                 titlebar::Mode::Terminals => "terminals",
             },
             "expert": self.plan.expert,

@@ -135,15 +135,35 @@ pub(super) fn input_id(session: u64) -> Id {
     Id::new(("chat_input", session))
 }
 
+/// Darstellung von [`chat_body_with`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct BodyOpts {
+    /// Reiter „Local AI“ (#482): Modell, Systemprompt, Wissen und Füllstand zeichnet die Ansicht im eigenen Kopf; im
+    /// Agentenmodus steht oben die To-do-Leiste mit „Im Projektordner ohne Nachfrage“ und über der Eingabe die Statuszeile
+    /// mit Stopp (Entscheidung 7).
+    pub local_ai: bool,
+}
+
+/// Höhe der Statuszeile über der Eingabe (Agentenmodus in Local AI, #482).
+const STATUS_H: f32 = 30.0;
+
 /// Zeichnet den Chat in `body`. `grab_focus`: Eingabefeld fokussieren (neuer Chat, Sitzung aktiviert).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn chat_body(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatState, model: &str, lang: Lang, grab_focus: bool) -> ChatOut {
+    chat_body_with(ui, body, session, chat, model, lang, grab_focus, BodyOpts::default())
+}
+
+/// Wie [`chat_body`], mit Darstellung `opts`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn chat_body_with(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatState, model: &str, lang: Lang, grab_focus: bool, opts: BodyOpts) -> ChatOut {
     let mut out = ChatOut::default();
     let row_h = ui.text_style_height(&TextStyle::Body);
     let lines = (chat.draft.split('\n').count()).clamp(1, MAX_INPUT_ROWS);
     let input_h = lines as f32 * row_h + 12.0;
     let edit_h = if chat.editing { 22.0 } else { 0.0 };
     let img_h = if image_note(chat, lang).is_some() { super::chat_images_ui::NOTE_H } else { 0.0 };
-    let bottom_h = input_h + 2.0 * PAD + edit_h + img_h;
+    let status_h = if opts.local_ai && super::chat_agent_ui::has_status(chat) { STATUS_H } else { 0.0 };
+    let bottom_h = input_h + 2.0 * PAD + edit_h + img_h + status_h;
     // Kopfzeile: immer da (Füllstand des Kontexts, #339), links ggf. die To-dos des Modells (#338) und die dauerhaften
     // Freigaben. Die Zeile hat ihren eigenen Platz: so hoch wie ein Knopf (der To-do-Chip ist ein Menüknopf), der
     // Verlauf beginnt darunter und nichts aus der Kopfzeile ragt in ihn hinein (sonst lag der Chip beim Scrollen über
@@ -155,6 +175,23 @@ pub(super) fn chat_body(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatSt
     ui.scope_builder(UiBuilder::new().max_rect(head_rect.shrink2(Vec2::new(PAD, 2.0))), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(head_rect));
         ui.horizontal_centered(|ui| {
+            if opts.local_ai {
+                // Local AI (#482): To-dos, Freigaben, Plan; im Agentenmodus rechts „ohne Nachfrage“ und Grenzen.
+                if !chat.file.todos.is_empty() {
+                    todos_menu(ui, session, &chat.file.todos, lang);
+                }
+                if !chat.file.always_allow.is_empty() {
+                    approvals_menu(ui, session, &chat.file.always_allow, lang, &mut out);
+                }
+                super::chat_plan_ui::plan_chip(ui, chat, lang);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    super::chat_agent_ui::strip_right(ui, session, chat, lang);
+                    if !chat.messages().is_empty() {
+                        compact_button(ui, chat, lang, &mut out);
+                    }
+                });
+                return;
+            }
             if !chat.file.todos.is_empty() {
                 todos_menu(ui, session, &chat.file.todos, lang);
             }
@@ -197,6 +234,13 @@ pub(super) fn chat_body(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatSt
     if out.decide.is_some() || out.level.is_some() {
         chat.focus_input = true;
     }
+    let bar_rect = if status_h > 0.0 {
+        let line = Rect::from_min_max(bar_rect.min, Pos2::new(bar_rect.max.x, bar_rect.min.y + status_h));
+        super::chat_agent_ui::status_line(ui, line, chat, lang, &mut out);
+        Rect::from_min_max(Pos2::new(bar_rect.min.x, line.max.y), bar_rect.max)
+    } else {
+        bar_rect
+    };
     ui.scope_builder(UiBuilder::new().max_rect(bar_rect.shrink(PAD)), |ui| {
         input_bar(ui, session, chat, lang, input_h, grab_focus, &mut out);
     });
@@ -737,7 +781,7 @@ fn compact_failed_bar(ui: &mut Ui, text: &str, lang: Lang) -> bool {
 /// Runde läuft. Im Layout von rechts nach links aufrufen.
 /// Wissensdatenbank der Unterhaltung (#458, Entscheidung 17): Datenbank und Modus (automatisch beigelegt oder Suche über
 /// das Werkzeug). Nur, wenn die Wissensdatenbank an ist (sonst ist die Liste leer).
-fn knowledge_chip(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
+pub(super) fn knowledge_chip(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
     use crate::knowledge::api::{ChatKnowledge, ChatMode};
     let bases = crate::knowledge::registry::snapshot();
     let cur = chat.file.knowledge.clone();
@@ -1239,7 +1283,7 @@ fn approvals_menu(ui: &mut Ui, session: u64, rules: &[AllowRule], lang: Lang, ou
 /// Füllstand des Kontexts rechts in der Kopfzeile (#339, #341): `4342/8192 (53%)` (geschätzt mit `~`), ein kleiner
 /// Balken, nahe der Grenze in Warn- bzw. Fehlerfarbe mit Hinweis; Tooltip mit Aufteilung und Herkunft der Zahl.
 /// Im Layout von rechts nach links aufrufen.
-fn context_gauge(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang) {
+pub(super) fn context_gauge(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang) {
     use crate::chat::context::{self, FillLevel};
     let Some(fill) = context::fill(chat.context.as_ref(), chat.usage, chat.file.context_start.is_some()) else {
         ui.label(RichText::new("–").small().color(style::dim(ui))).on_hover_text(lang.t(

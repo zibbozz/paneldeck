@@ -2,7 +2,7 @@
 
 # Chats mit lokalen Modellen
 
-Ein **Chat** ist eine Sitzungsart neben Terminals: Du unterhältst dich mit einem Sprachmodell, das **auf diesem Rechner oder in deinem privaten Netz** läuft – mit [Ollama](https://ollama.com), LM Studio, dem llama.cpp-Server oder vLLM. Chats liegen wie Terminals in Projekten und Teilungen, und ein Modell mit Werkzeug-Fähigkeit kann Paneldecks [Agenten-Werkzeuge](agent-interface.md) nutzen – Sitzungen auflisten, Terminals lesen, Befehle ausführen – in den Grenzen, die du je Modell festlegst.
+Ein **Chat** ist eine Sitzungsart neben Terminals: Du unterhältst dich mit einem Sprachmodell, das **auf diesem Rechner oder in deinem privaten Netz** läuft – mit [Ollama](https://ollama.com), LM Studio, dem llama.cpp-Server oder vLLM. Chats liegen wie Terminals in Projekten und stehen im [Reiter Local AI](local-ai.md) (seit 3.9.0; davor in den Teilungen des Terminal Hubs), und ein Modell mit Werkzeug-Fähigkeit kann Paneldecks [Agenten-Werkzeuge](agent-interface.md) nutzen – Sitzungen auflisten, Terminals lesen, Befehle ausführen – in den Grenzen, die du je Modell festlegst.
 
 Nichts geht an einen Cloud-Dienst: Paneldeck verbindet sich nur mit Servern, die du einrichtest, und nur mit Adressen auf diesem Rechner oder in privaten Netzen (siehe [Erlaubte Adressen und Sicherheit](#erlaubte-adressen-und-sicherheit)).
 
@@ -121,7 +121,7 @@ Wie bei externen Agenten hängen die Werkzeuge auch vom Todo-Modus ab: Bei ausge
 Ein Modell, für das du nie eine Stufe gewählt hast, gilt überall als **Aus** – beim Senden, Neu erzeugen, Wiederholen, Weiter und bei Nachrichten externer Agenten. Sendest du in einem Chat mit einem solchen Modell die erste Nachricht, bleibt sie im Eingabefeld, und der Chat fragt einmalig: „Darf dieses Modell Paneldeck nutzen?“ mit **Aus**, **Lesen** und **Steuern**. Die Antwort wird für das Modell gespeichert (`level_chosen: true` in `settings.json`), und die wartende Nachricht wird gesendet. Eine Stufe unter *Einstellungen → Modelle → Server & Modelle* zu wählen, beantwortet die Frage ebenfalls. Solange die Frage offen ist, ist der Chat in der Seitenleiste als *braucht dich* markiert.
 
 ## Einen Chat beginnen
-- Der Sprechblasen-Knopf in der Seitenleiste (*Neuer Chat (lokales Modell)*), *Neuer Chat* in der Befehls-Palette, *Neuer Chat* im leeren Terminal Hub oder *Neuer Chat hier* im Kontextmenü eines Ordners.
+- **Neuer Chat** im Reiter Local AI (oder dort **Strg+Umschalt+T**), der Sprechblasen-Knopf in der Seitenleiste des Terminal Hubs (*Neuer Chat (lokales Modell)*), *Neuer Chat* in der Befehls-Palette, *Neuer Chat* im leeren Terminal Hub oder *Neuer Chat hier* im Kontextmenü eines Ordners. Der neue Chat öffnet sich im Reiter Local AI.
 - Ein Dialog fragt nach **Server** und **Modell** (er merkt sich die letzte Wahl; *Verbinden* aktualisiert die Modellliste). **Enter** oder *Chat beginnen* öffnet den Chat. Ohne Server erklärt der Dialog, was zu tun ist, und bietet *Einstellungen öffnen* an.
 - Ein Chat bleibt sein ganzes Leben an dieses eine Modell gebunden. *Duplizieren* im Kontextmenü des Chats beginnt einen leeren Chat mit demselben Modell.
 

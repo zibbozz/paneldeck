@@ -70,6 +70,8 @@ pub(super) struct Probe {
     pub editor_cursors: usize,
     /// Reiter „Zeit“ aktiv (#164).
     pub time: bool,
+    /// Reiter „Local AI“ aktiv (#482).
+    pub local_ai: bool,
     /// Zahl der Wecker.
     pub alarms: usize,
 }
@@ -121,6 +123,8 @@ pub(super) enum Prep {
     /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
     /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
     NewDialog,
+    /// Reiter „Local AI“ mit dieser Ansicht zeigen (#482).
+    LocalAi(super::super::local_ai::View),
 }
 
 /// Voraussetzung eines Schritts.
@@ -249,6 +253,9 @@ fn editor_cursor_added(a: &Probe, b: &Probe) -> bool {
 fn time_shown(a: &Probe, b: &Probe) -> bool {
     b.time && !a.time
 }
+fn local_ai_shown(a: &Probe, b: &Probe) -> bool {
+    b.local_ai && !a.local_ai
+}
 fn alarms_grew(a: &Probe, b: &Probe) -> bool {
     b.alarms > a.alarms
 }
@@ -262,6 +269,13 @@ const EDITOR_FILE: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoT
 const HUB_SESSION: &[Prep] = &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::Session];
 const TODO_SIMPLE: &[Prep] = &[Prep::NoSettings, Prep::Tasks, Prep::Expert(false)];
 const PLAN: &[Prep] = &[Prep::NoSettings, Prep::Tasks, Prep::Expert(true), Prep::PlanProject];
+/// Reiter „Local AI“ (#482) im Tutorial-Projekt, Ansicht Chats, Modelle, Prompts bzw. Wissen.
+const LOCAL_AI_CHATS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Chats)];
+const LOCAL_AI_MODELS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Models)];
+const LOCAL_AI_PROMPTS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Prompts)];
+const LOCAL_AI_KNOWLEDGE: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Knowledge)];
+
+use super::super::local_ai::View as AiView;
 
 /// Die kurze Tour: zeigt alles grob.
 const BASICS: &[Step] = &[
@@ -454,23 +468,36 @@ const BASICS: &[Step] = &[
         spot: Some(Spot::SidebarChat),
         title: tx("Chats mit lokalen Modellen", "Chats with local models"),
         body: tx(
-            "Dieser Knopf öffnet einen Chat mit einem lokalen Modell (Ollama oder ein OpenAI-kompatibler Server). Wie man das einrichtet, zeigt das Kapitel „Chats mit lokalen Modellen“.",
-            "This button opens a chat with a local model (Ollama or an OpenAI-compatible server). The chapter “Chats with local models” shows how to set it up.",
+            "Dieser Knopf öffnet einen Chat mit einem lokalen Modell (llama.cpp, Ollama oder ein OpenAI-kompatibler Server); der Chat erscheint im Reiter „Local AI“. Wie man das einrichtet, zeigt das Kapitel „Chats mit lokalen Modellen“.",
+            "This button opens a chat with a local model (llama.cpp, Ollama or an OpenAI-compatible server); the chat appears in the “Local AI” tab. The chapter “Chats with local models” shows how to set it up.",
         ),
         prep: HUB,
         done: None,
         need: Some(Need::Ollama),
     },
     Step {
-        id: "basics.knowledge",
-        since: "3.8.0",
-        spot: Some(Spot::SidebarKnowledge),
-        title: tx("Wissensdatenbank", "Knowledge base"),
+        id: "basics.local_ai",
+        since: "3.9.0",
+        spot: Some(Spot::TitlebarLocalAi),
+        title: tx("Der Reiter Local AI", "The Local AI tab"),
         body: tx(
-            "Hier machst du Bücher und Dokumente (PDF, EPUB, TXT, Markdown, Bilder) für deine Chats und – auf Wunsch – für Agenten durchsuchbar, komplett offline. Standardmäßig aus; einschalten, Datenbank anlegen, Dateien hineinziehen. Im Kopf eines Chats wählst du dann die Datenbank: die besten Abschnitte kommen automatisch dazu, die Antwort nennt die Quelle.",
-            "Here you make books and documents (PDF, EPUB, TXT, Markdown, images) searchable for your chats and – if you want – for agents, fully offline. Off by default; switch it on, create a base, drop files in. In the header of a chat you then choose the base: the best chunks are added automatically, and the answer names the source.",
+            "Neu: Alles rund um lokale Modelle steht jetzt in einem eigenen Reiter – Chats, Modelle, Prompts und Wissen; der Terminal Hub zeigt nur noch Terminals. Öffne den Reiter mit einem Klick oder {key:mode_local_ai}, um weiterzumachen.",
+            "New: everything around local models now lives in its own tab – chats, models, prompts and knowledge; the Terminal Hub only shows terminals. Open the tab with a click or {key:mode_local_ai} to continue.",
         ),
         prep: HUB,
+        done: Some(local_ai_shown),
+        need: None,
+    },
+    Step {
+        id: "basics.knowledge",
+        since: "3.8.0",
+        spot: Some(Spot::LocalAiKnowledge),
+        title: tx("Wissensdatenbank", "Knowledge base"),
+        body: tx(
+            "Seit 3.9.0 im Reiter „Local AI“ → Wissen: Hier machst du Bücher und Dokumente (PDF, EPUB, TXT, Markdown, Bilder) für deine Chats und – auf Wunsch – für Agenten durchsuchbar, komplett offline. Standardmäßig aus; einschalten, Datenbank anlegen, Dateien hineinziehen. Im Kopf eines Chats wählst du dann die Datenbank: die besten Abschnitte kommen automatisch dazu, die Antwort nennt die Quelle.",
+            "Since 3.9.0 in the “Local AI” tab → Knowledge: here you make books and documents (PDF, EPUB, TXT, Markdown, images) searchable for your chats and – if you want – for agents, fully offline. Off by default; switch it on, create a base, drop files in. In the header of a chat you then choose the base: the best chunks are added automatically, and the answer names the source.",
+        ),
+        prep: LOCAL_AI_KNOWLEDGE,
         done: None,
         need: None,
     },
@@ -1329,11 +1356,102 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::SidebarChat),
         title: tx("Einen Chat starten", "Start a chat"),
         body: tx(
-            "„Neuer Chat“ fragt nach Server und Modell; der Chat läuft dann als Sitzung im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
-            "“New chat” asks for the server and the model; the chat then runs as a session in the tutorial project. Open the dialog to continue.",
+            "„Neuer Chat“ fragt nach Server und Modell; der Chat öffnet sich dann im Reiter „Local AI“, im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
+            "“New chat” asks for the server and the model; the chat then opens in the “Local AI” tab, in the tutorial project. Open the dialog to continue.",
         ),
         prep: HUB,
         done: Some(chat_started),
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai",
+        since: "3.9.0",
+        spot: Some(Spot::TitlebarLocalAi),
+        title: tx("Der Reiter Local AI", "The Local AI tab"),
+        body: tx(
+            "Neu: Deine Chats stehen im Reiter „Local AI“ – links Projekte und Chats wie in der Seitenleiste, rechts ein Chat in einer ruhigen Spalte. Ein Punkt am Symbol meldet eine wartende Freigabe. Öffne den Reiter mit einem Klick oder {key:mode_local_ai}.",
+            "New: your chats live in the “Local AI” tab – projects and chats on the left like in the sidebar, one chat in a calm column on the right. A dot on the icon reports a pending approval. Open the tab with a click or {key:mode_local_ai}.",
+        ),
+        prep: HUB,
+        done: Some(local_ai_shown),
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_views",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiViews),
+        title: tx("Ansichten", "Views"),
+        body: tx(
+            "Chats, Modelle, Prompts und Wissen: Die Pillen wechseln die Ansicht, ebenso Alt+1 … Alt+4 (macOS Cmd+1 … 4) und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
+            "Chats, models, prompts and knowledge: the pills switch the view, and so do Alt+1 … Alt+4 (macOS Cmd+1 … 4) and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress. Ctrl+click on the tab opens a new window in the same view.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_new",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiNewChat),
+        title: tx("Neuer Chat", "New chat"),
+        body: tx(
+            "„Neuer Chat“ fragt nach Server und Modell; in diesem Reiter öffnet auch {key:new} den Dialog. Ein Strg+Klick auf einen Chat in der Liste öffnet ihn in einem eigenen Fenster.",
+            "“New chat” asks for the server and the model; in this tab {key:new} opens the dialog too. Ctrl+click on a chat in the list opens it in its own window.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_meter",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiMeter),
+        title: tx("Speicher im Blick", "Memory at a glance"),
+        body: tx(
+            "Oben rechts zeigt Paneldeck, wie voll Grafik- und Arbeitsspeicher sind – in jeder Ansicht. Ein Klick öffnet „Modelle“.",
+            "At the top right Paneldeck shows how full graphics memory and RAM are – in every view. A click opens “Models”.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_loaded",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiLoaded),
+        title: tx("Geladene Modelle", "Loaded models"),
+        body: tx(
+            "Unten in der Liste stehen die geladenen Modelle; ⏻ entlädt eines und gibt den Speicher frei. Ein Modell, das gerade antwortet, bleibt geladen.",
+            "At the bottom of the list you see the loaded models; ⏻ unloads one and frees its memory. A model that is answering right now stays loaded.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_models",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiModels),
+        title: tx("Modelle", "Models"),
+        body: tx(
+            "Alle Modelle nach Server, mit Filter und Suche. Rechts: Laden und Entladen, die Speicher-Vorschau mit Empfehlung, die wichtigsten Startwerte (Kontext, GPU-Schichten, parallele Plätze, Experten auf der CPU) und der Standard-Systemprompt. „Alle Optionen …“ öffnet die Einstellungen bei diesem Modell.",
+            "All models by server, with filter and search. On the right: load and unload, the memory preview with its recommendation, the main start values (context, GPU layers, parallel slots, experts on the CPU) and the default system prompt. “All options …” opens the settings at this model.",
+        ),
+        prep: LOCAL_AI_MODELS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_prompts",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiPrompts),
+        title: tx("Prompt-Bibliothek", "Prompt library"),
+        body: tx(
+            "Deine Systemprompts an einem Ort: anlegen, importieren, exportieren, duplizieren. Der Editor speichert ausdrücklich – mit „Speichern“ oder Strg+S; „ungespeicherte Änderungen“ zeigt, was noch fehlt, „Änderungen verwerfen“ nimmt sie zurück.",
+            "Your system prompts in one place: create, import, export, duplicate. The editor saves explicitly – with “Save” or Ctrl+S; “unsaved changes” shows what is pending, “Discard changes” reverts it.",
+        ),
+        prep: LOCAL_AI_PROMPTS,
+        done: None,
         need: None,
     },
     Step {
@@ -1370,8 +1488,8 @@ const CHAT: &[Step] = &[
         spot: None,
         title: tx("Der Agentenmodus", "Agent mode"),
         body: tx(
-            "Neu: Neben „Senden“ schaltest du einen Chat mit „Chat | Agent“ in den Agentenmodus. Dann arbeitet das Modell selbstständig an der Aufgabe – mit To-do-Liste und Subagenten (Explore, Plan, General) –, bis sie fertig ist; oben siehst du Schritt, geänderte Dateien und Zeit, mit „■ Stopp“ hältst du alles an. Der Modus braucht mindestens 64K Kontext je Anfrage (bei llama.cpp hilft „Kontext auf 64K“). „ohne Nachfrage“ erlaubt Bearbeiten im Projektordner ohne Freigabe, „Grenzen“ setzt Tokens und Minuten je Aufgabe. Unter jeder Antwort steht die Statistik (Tokens, Tempo, Zeit).",
-            "New: next to “Send” you switch a chat to agent mode with “Chat | Agent”. The model then works on the task on its own – with a to-do list and subagents (Explore, Plan, General) – until it is done; at the top you see the step, changed files and time, and “■ Stop” stops everything. The mode needs at least 64K context per request (for llama.cpp “Set context to 64K” helps). “no asking” allows edits inside the project folder without approval, “Limits” sets tokens and minutes per task. Each answer shows its statistics (tokens, speed, time).",
+            "Neu: Neben „Senden“ schaltest du einen Chat mit „Chat | Agent“ in den Agentenmodus. Dann arbeitet das Modell selbstständig an der Aufgabe – mit To-do-Liste und Subagenten (Explore, Plan, General) –, bis sie fertig ist; die Statuszeile über der Eingabe zeigt Schritt, geänderte Dateien, Zeit und Tokens, mit „■ Stopp“ hältst du alles an. Der Modus braucht mindestens 64K Kontext je Anfrage (bei llama.cpp hilft „Kontext auf 64K“). „Im Projektordner ohne Nachfrage“ erlaubt Bearbeiten im Projektordner ohne Freigabe, „Grenzen“ setzt Tokens und Minuten je Aufgabe. Unter jeder Antwort steht die Statistik (Tokens, Tempo, Zeit).",
+            "New: next to “Send” you switch a chat to agent mode with “Chat | Agent”. The model then works on the task on its own – with a to-do list and subagents (Explore, Plan, General) – until it is done; the status line above the input shows the step, changed files, time and tokens, and “■ Stop” stops everything. The mode needs at least 64K context per request (for llama.cpp “Set context to 64K” helps). “Inside the project folder without asking” allows edits inside the project folder without approval, “Limits” sets tokens and minutes per task. Each answer shows its statistics (tokens, speed, time).",
         ),
         prep: HUB,
         done: None,
