@@ -1655,8 +1655,11 @@ c.close()
     Copy-Item $FakeLlama "$llDir\llama-fit-params.exe"   # #409: der Ersatz antwortet unter diesem Namen wie llama-fit-params
     [IO.File]::WriteAllBytes("$llModels\Smoke-Llama-8B-Q4_K_M.gguf", [byte[]](0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0))
     $pl = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $pl.Start(); $llPort = $pl.LocalEndpoint.Port; $pl.Stop()
+    # Agentenmodus (#328): zweites Modell mit Jinja (Werkzeuge), 3 Plaetzen und 393216 Kontext (= 131072 je Platz).
+    [IO.File]::WriteAllBytes("$llModels\Smoke-Agent-8B-Q4_K_M.gguf", [byte[]](0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0))
+    $pl = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $pl.Start(); $llPortA = $pl.LocalEndpoint.Port; $pl.Stop()
     $jp = { param($x) ([string]$x) -replace '\\', '\\' }
-    $llamaPart = ',{"id":"srv-llama","name":"FakeLlama","kind":"llamacpp","url":"","llamacpp":{"program":"' + (& $jp "$llDir\llama-server.exe") + '","model_dirs":["' + (& $jp "$llModels") + '"]},"models":[{"name":"smoke-llama","level":"Read","level_chosen":true,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Llama-8B-Q4_K_M.gguf") + '","port":' + $llPort + '}}]}'
+    $llamaPart = ',{"id":"srv-llama","name":"FakeLlama","kind":"llamacpp","url":"","llamacpp":{"program":"' + (& $jp "$llDir\llama-server.exe") + '","model_dirs":["' + (& $jp "$llModels") + '"]},"models":[{"name":"smoke-llama","level":"Read","level_chosen":true,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Llama-8B-Q4_K_M.gguf") + '","port":' + $llPort + '}},{"name":"smoke-agent","level":"Control","level_chosen":true,"ask_write":false,"tools":true,"context_length":393216,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Agent-8B-Q4_K_M.gguf") + '","port":' + $llPortA + ',"jinja":true,"parallel":3}}]}'
   }
   # Server in settings.json eintragen (vor jedem Start; als Text, damit ConvertTo-Json von PowerShell 5.1 nichts verbiegt).
   $srvJson = '{"id":"srv-smoke","name":"Fake","kind":"ollama","url":"http://127.0.0.1:' + $fakePort + '","models":[{"name":"fake-model","level":"Control","level_chosen":true,"ask_write":false,"tools":true},{"name":"fake-raw","context_length":6000}],"last_models":[{"name":"fake-model","tools":true,"context_length":131072},{"name":"fake-raw","tools":true,"context_length":131072}]}'
@@ -1715,6 +1718,32 @@ c.close()
   Check 'send_chat_message an einen Chat ohne eingerichteten Server -> no_model' ((Code (Tool 'send_chat_message' @{ session = 950; text = 'x' })) -eq 'no_model')
   Check 'read_chat liest den wiederhergestellten Chat' ((Tool 'read_chat' @{ session = 950 }).data.messages[1].content -eq 'smoke-answer')
   Check 'send_chat_message mit leerem Text -> bad_args' ((Code (Tool 'send_chat_message' @{ session = $C; text = '  ' })) -eq 'bad_args')
+  # Agentenmodus (#328): Parameter mode, stop_chat und die neuen Felder von read_chat (Fake-Ollama: Werkzeuge, 131072 Kontext).
+  Check 'Agentenmodus: tools/list (Steuern) enthaelt stop_chat' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'stop_chat')
+  Check 'Agentenmodus: send_chat_message mit mode "robot" -> bad_args' ((Code (Tool 'send_chat_message' @{ session = $C; text = 'x'; mode = 'robot' })) -eq 'bad_args')
+  Check 'Agentenmodus: stop_chat an ein Terminal -> not_a_chat' ((Code (Tool 'stop_chat' @{ session = $term })) -eq 'not_a_chat')
+  $sc0 = Tool 'stop_chat' @{ session = $C }
+  Check 'Agentenmodus: stop_chat ohne laufende Antwort -> ok, stopped false' (-not $sc0.err -and $sc0.data.ok -eq $true -and $sc0.data.stopped -eq $false) $sc0.text
+  $rc = Tool 'read_chat' @{ session = $C; last = 2 }
+  Check 'Agentenmodus: read_chat im Chat-Modus -> mode chat, agent null, subagents leer, todos da' (-not $rc.err -and $rc.data.mode -eq 'chat' -and $null -eq $rc.data.agent -and @($rc.data.subagents).Count -eq 0 -and $null -ne $rc.data.PSObject.Properties['todos']) $rc.text
+  $am = Tool 'send_chat_message' @{ session = $C; text = 'ping'; mode = 'agent' }
+  $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 30 } 40000
+  $rc = Tool 'read_chat' @{ session = $C; last = 4 }
+  $lastA = @($rc.data.messages | Where-Object { $_.role -eq 'assistant' })[-1]
+  Check 'Agentenmodus: send_chat_message mode agent -> Lauf endet mit Text (mode agent, agent.state done, step 0, max_steps 50)' (-not $am.err -and $w.data.matched -eq $true -and $rc.data.mode -eq 'agent' -and $rc.data.agent.state -eq 'done' -and $rc.data.agent.step -eq 0 -and $rc.data.agent.max_steps -eq 50 -and $lastA.content -eq 'pong') $rc.text
+  Check 'Agentenmodus: Antwort hat stats (completion_tokens, total_ms)' ($null -ne $lastA.stats -and $null -ne $lastA.stats.PSObject.Properties['total_ms'] -and $null -ne $lastA.stats.PSObject.Properties['exact']) ($lastA | ConvertTo-Json -Compress -Depth 6)
+  $agentReq = @($script:fakeLog | Where-Object { $_ -like '/api/chat *' }) | Select-Object -Last 1
+  Check 'Agentenmodus: Anfrage mit Agenten-Prompt und num_ctx 131072 (Ollama)' ($agentReq -match 'Agent mode' -and $agentReq -match 'tool calls for this task' -and $agentReq -match '"num_ctx"\s*:\s*131072') ($agentReq -replace '(.{300}).*', '$1')
+  [void](Tool 'send_chat_message' @{ session = $C; text = 'slow ping' })
+  Start-Sleep -Milliseconds 400
+  $sc = Tool 'stop_chat' @{ session = $C }
+  $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 20 } 30000
+  $rc = Tool 'read_chat' @{ session = $C; last = 2 }
+  Check 'Agentenmodus: stop_chat haelt den laufenden Lauf an (stopped true, agent.state stopped)' (-not $sc.err -and $sc.data.stopped -eq $true -and $w.data.matched -eq $true -and $rc.data.agent.state -eq 'stopped') "$($sc.text) / $($rc.text)"
+  # Zurueck in den Chat-Modus fuer die folgenden Pruefungen.
+  [void](Tool 'send_chat_message' @{ session = $C; text = 'ping'; mode = 'chat' })
+  $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 30 } 40000
+  Check 'Agentenmodus: mode chat stellt zurueck (agent null)' ((Tool 'read_chat' @{ session = $C; last = 1 }).data.mode -eq 'chat')
   $hadTools = @($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"tools"\s*:\s*\[\s*\{' }).Count -gt 0
   Check 'Modell bekommt Werkzeuge (Stufe Steuern, level_chosen)' $hadTools
   # ---- llama.cpp (#404): Ersatz-llama-server, list_models, load_model, Prozess-Werkzeuge, Chat
@@ -1769,7 +1798,39 @@ c.close()
     Check 'llamacpp_start_process: entfernter Server -> not_found (#431)' ((Code (Tool 'start_process' @{ process = $pe.id })) -eq 'not_found')
     $rl = Tool 'load_model' @{ server = 'FakeLlama'; model = 'smoke-llama' }
     Check 'llamacpp_load_model: laedt nach dem Stopp wieder' (-not $rl.err -and @('loading', 'loaded') -contains $rl.data.state) $rl.text
+    # Agentenmodus (#328): ohne Jinja keine Werkzeuge -> agent_unavailable; der Modus bleibt chat.
+    $au = Tool 'send_chat_message' @{ session = $LC; text = 'x'; mode = 'agent' }
+    Check 'llamacpp_agent: mode agent ohne Werkzeuge -> agent_unavailable' ((Code $au) -eq 'agent_unavailable' -and (Tool 'read_chat' @{ session = $LC; last = 1 }).data.mode -eq 'chat') $au.text
     [void](Tool 'close_session' @{ session = $LC })
+    # Agenten-Lauf mit zwei Explore-Subagenten auf eigenen Plaetzen; Antworten nach fake-llama-script.json (neben dem Ersatz).
+    # Hauptagent: startet die Subagenten, nach ihren Berichten "agent finished". Subagent A ruft list_sessions auf (mcp-log how agent).
+    $rules = '{"rules":[' +
+      '{"last_role":"user","last_contains":"agent sub please","has_tool":"run_subagent","tool_calls":[{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task A: list the sessions"}},{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task B: say hello"}}]},' +
+      '{"last_role":"user","last_contains":"sub-task A","tool_calls":[{"name":"list_sessions","arguments":{}}]},' +
+      '{"last_role":"user","last_contains":"sub-task B","content":"sub report B"},' +
+      '{"last_role":"tool","has_tool":"run_subagent","content":"agent finished"},' +
+      '{"last_role":"tool","content":"sub report A"}]}'
+    [IO.File]::WriteAllText("$llDir\fake-llama-script.json", $rules, (New-Object Text.UTF8Encoding $false))
+    Remove-Item "$llDir\fake-llama-requests.log" -ErrorAction SilentlyContinue
+    $AC = (Tool 'create_session' @{ kind = 'chat'; server = 'FakeLlama'; model = 'smoke-agent'; name = 'Smoke-Agent'; cwd = "$proj" }).data.id
+    $as = Tool 'send_chat_message' @{ session = $AC; text = 'agent sub please'; mode = 'agent' }
+    Check 'llamacpp_agent: send_chat_message mode agent -> ok' (-not $as.err -and $as.data.ok -eq $true) $as.text
+    $w = Tool 'wait_for_status' @{ session = $AC; status = @('ready', 'approval'); timeout_secs = 90 } 100000
+    $rc = Tool 'read_chat' @{ session = $AC; last = 20 }
+    $lastA = @($rc.data.messages | Where-Object { $_.role -eq 'assistant' })[-1]
+    $subs = @($rc.data.subagents)
+    Check 'llamacpp_agent: Lauf endet nach den Subagenten mit "agent finished" (state done)' ($w.data.status -eq 'ready' -and $lastA.content -eq 'agent finished' -and $rc.data.agent.state -eq 'done' -and $rc.data.agent.step -ge 2) $rc.text
+    Check 'llamacpp_agent: zwei Berichte (explore, done, "sub report A/B", Aufgabe und Modell)' ($subs.Count -eq 2 -and -not ($subs | Where-Object { $_.type -ne 'explore' -or $_.status -ne 'done' }) -and ($subs.report -join ' ') -match 'sub report A' -and ($subs.report -join ' ') -match 'sub report B' -and $subs[0].model -eq 'smoke-agent' -and $subs[0].task -match 'sub-task') ($subs | ConvertTo-Json -Compress -Depth 5)
+    $rr = @($rc.data.messages | Where-Object { $_.role -eq 'tool' -and $_.tool_name -eq 'run_subagent' })
+    Check 'llamacpp_agent: Bericht als Werkzeug-Ergebnis von run_subagent im Hauptchat' ($rr.Count -eq 2 -and ($rr.content -join ' ') -match 'sub report') ($rr | ConvertTo-Json -Compress -Depth 4)
+    $reqs = @(Get-Content "$llDir\fake-llama-requests.log" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json })
+    $slots = @($reqs | Where-Object { $null -ne $_.id_slot } | ForEach-Object { [int]$_.id_slot } | Sort-Object -Unique)
+    Check 'llamacpp_agent: Subagenten an eigene Plaetze gebunden (id_slot 1 und 2, nie 0)' ($slots.Count -eq 2 -and $slots[0] -eq 1 -and $slots[1] -eq 2) (($reqs | ConvertTo-Json -Compress) -replace '(.{400}).*', '$1')
+    $subFile = "$data\chats\$AC.sub-1.json"
+    Check 'llamacpp_agent: Verlauf des Subagenten in chats/<id>.sub-1.json mit parent' ((Test-Path $subFile) -and ((Get-Content $subFile -Raw | ConvertFrom-Json).parent -eq $AC)) $subFile
+    Check 'llamacpp_agent: list_sessions des Subagenten im mcp-log mit how agent' (@(Get-Content "$data\mcp-log.jsonl" -ErrorAction SilentlyContinue | Where-Object { $_ -match '"tool":"list_sessions"' -and $_ -match '"how":"agent"' }).Count -ge 1)
+    Remove-Item "$llDir\fake-llama-script.json" -ErrorAction SilentlyContinue
+    [void](Tool 'close_session' @{ session = $AC })
   }
   Check 'Stufe Steuern ohne eigene Kontextlaenge: num_ctx nach Bedarf (32768/65536, #340), kein Kontext-Hinweis' (@($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"num_ctx"\s*:\s*(32768|65536)' }).Count -ge 1 -and -not ((Tool 'read_chat' @{ session = $C; last = 50 }).text -match 'larger than the model|too small for its tool level'))
   [void](Tool 'send_chat_message' @{ session = $C; text = 'tools please' })

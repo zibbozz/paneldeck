@@ -151,7 +151,7 @@ Ruft das Modell ein Paneldeck-Werkzeug auf, zeigt der Chat **eine eingeklappte Z
 - **Kontext voll:** Werkzeug-Ergebnisse werden so gekürzt, dass die Runde in den Kontext des Modells passt. Reicht das nicht mehr, werden ältere Ergebnisse der Runde, die das Modell schon gesehen hat, durch einen kurzen Platzhalter ersetzt (ausgelassen); hilft auch das nicht, hält der Chat mit „Die Werkzeug-Ergebnisse passen nicht mehr in den Kontext des Modells – Kontextlänge in Einstellungen → Modelle → Server & Modelle erhöhen.“ an. *Weiter* überspringt dann die noch wartenden Aufrufe (das Modell erfährt, dass sie nicht ausgeführt wurden) und fragt das Modell erneut. Kein Aufruf läuft ohne Platz für sein Ergebnis, damit der Systemprompt nie abgeschnitten wird.
 - **Ergebnisse:** Ein Werkzeug-Ergebnis ist höchstens 16 KB groß (weniger, wenn der Kontext knapp ist). Bei Terminalausgabe (`read_terminal`, `run_command`, `read_chat`) bleibt das **Ende** erhalten und der Anfang fällt weg, mit dem Hinweis, dass der Inhalt nicht vertrauenswürdig ist. Screenshots erreichen das Modell nur, wenn es Bilder lesen kann (siehe [Bilder und Bildschirmfotos](#bilder-und-bildschirmfotos)); sonst erfährt das Modell nur, dass das Bild weggelassen wurde.
 - **Stopp** bricht auch Werkzeugaufrufe ab, die noch warten oder laufen.
-- Die Werkzeuge laufen in Paneldeck mit **dem Chat als Aufrufer**, nach denselben Regeln wie für externe Agenten: Ein Chat kann nicht in seine eigene Sitzung schreiben, nutzt nie Administrator-Profile oder eigene Programme, schließt nur Sitzungen, die er selbst angelegt hat, tut nichts in einer Sitzung mit offener Freigabe-Frage, und Terminalinhalt ist als nicht vertrauenswürdig gekennzeichnet. Sitzungen, die der Chat anlegt, sind seine Kinder-Sitzungen. Jeder Aufruf steht im Aufrufprotokoll (`mcp-log.jsonl`, gekennzeichnet mit `how: "chat"` und dem `model`).
+- Die Werkzeuge laufen in Paneldeck mit **dem Chat als Aufrufer**, nach denselben Regeln wie für externe Agenten: Ein Chat kann nicht in seine eigene Sitzung schreiben, nutzt nie Administrator-Profile oder eigene Programme, schließt nur Sitzungen, die er selbst angelegt hat, tut nichts in einer Sitzung mit offener Freigabe-Frage, und Terminalinhalt ist als nicht vertrauenswürdig gekennzeichnet. Sitzungen, die der Chat anlegt, sind seine Kinder-Sitzungen. Jeder Aufruf steht im Aufrufprotokoll (`mcp-log.jsonl`, gekennzeichnet mit `how: "chat"` und dem `model`; seit 3.8.0 Aufrufe eines [Agenten-Laufs](#agentenmodus) mit `how: "agent"`).
 - Nicht erlaubte Aufrufe (Stufe, abgewähltes Werkzeug) oder solche mit kaputten Argumenten werden nicht ausgeführt; das Modell bekommt stattdessen einen Fehler zurück. Seit 3.4.0 kennt das Modell jedes angehakte Werkzeug, auch eines, das es gerade nicht nutzen kann: Ein Aufruf über der Stufe des Modells (oder des Projekts), mit ausgeschaltetem Schalter (z. B. *Einstellungen → Agenten → Editor*, *Einstellungen → Agenten → Zugriff*), ohne offenes Editor-Dokument, ohne Projektordner oder ohne Hintergrund-Befehl wird **vor jeder Freigabe-Frage** abgelehnt und tut nichts; das Ergebnis nennt Grund und Weg (`forbidden` oder `project_locked` für Stufen und Schalter – die änderst nur du –, `not_available` für den Zustand, z. B. „No document is open in the editor – open one with editor_open first.“). Nur abgewählte Werkzeuge fehlen in der Liste des Modells; bei Stufe *Aus* oder ausgeschalteten *Werkzeug-Aufrufen* bekommt das Modell gar keine Werkzeuge. Beendet sich Paneldeck, während ein Werkzeug läuft, wird der Aufruf beim nächsten Start als unterbrochen markiert.
 
 ### Reparierte Werkzeugaufrufe
@@ -321,6 +321,47 @@ Die Knöpfe gehen nur, solange keine Antwort läuft; wartet ein Plan auf deine E
 
 **Kleine Kontexte:** Seit 3.2.0 listet die Kurzfassung der Chat-Anweisungen nur die Kern-Werkzeuge (siehe [Werkzeuge in kleinen Kontexten](#werkzeuge-in-kleinen-kontexten)); eine Plan-Runde jeder Stufe passt deshalb bei jeder Werkzeug-Stufe und in jedem Modus mit allen eingeschalteten Werkzeugen in einen 8K-Kontext.
 <!-- Ende des Abschnitts „Plan-Modus“. -->
+
+## Agentenmodus
+*Seit 3.8.0.* Im Agentenmodus **arbeitet das Modell selbstständig an einer Aufgabe, bis sie erledigt ist**: Es plant mit seiner To-do-Liste, liest, ändert und prüft mit seinen Werkzeugen, kann Nebenaufgaben an Subagenten geben und beendet den Lauf mit einer Antwort ohne Werkzeugaufrufe (einer kurzen Zusammenfassung, was es getan hat und was offen ist).
+
+**Einschalten.** Neben **Senden** steht der Schalter **Chat | Agent**. Er wird je Chat gespeichert; neue Chats beginnen mit *Chat*. Ausgegraut ist er (mit Grund im Tooltip), wenn das Modell keine Werkzeuge nutzen kann oder **weniger als 64K Kontext je Anfrage** hat:
+
+- **llama.cpp** zählt den Kontext je Platz (`-c` geteilt durch `-np`); läuft der Server, gilt der Wert, den er meldet. Der Schalter bietet dann **Kontext auf 64K** mit dem Mehrbedarf an Speicher an: Er setzt `-c` dauerhaft in den Einstellungen des Modells und startet einen laufenden Server neu, sobald er nichts mehr beantwortet.
+- **Ollama** bekommt im Agentenmodus den eigenen Kontext des Modells bis 131072 Tokens.
+- **OpenAI-kompatible** Server brauchen einen gemeldeten oder eigenen Kontext von mindestens 65536.
+
+Die Bedingungen werden vor jeder Anfrage neu geprüft. Gelten sie nicht mehr (z. B. weil der Server mit kleinerem Kontext neu gestartet ist), hält der Lauf mit dem Grund an.
+
+**Der Lauf.** Während ein Lauf arbeitet, zeigt die Kopfzeile des Chats *Schritt 12/50 · 3 Dateien geändert · 4:12* und **■ Stopp**. Beendet das Modell seine Antwort, während noch To-dos offen sind, erinnert Paneldeck es einmal („offene To-dos: … – weitermachen oder begründen“); die Erinnerung steht als kleine Zeile im Chat. Freigaben laufen wie gewohnt. Der Schalter **ohne Nachfrage** in der Kopfzeile (je Chat, Standard aus) lässt im Agentenmodus Bearbeiten, Schreiben und Verschieben im Projektordner ohne Freigabe laufen – nach der Pfad-Prüfung und nie bei sensiblen Dateien. Läufe, die ein externer Agent startet (`send_chat_message` mit `mode: "agent"`), fragen immer.
+
+**Grenzen.** Ein Lauf hält mit **Weiter** an, wenn er eine dieser Grenzen erreicht:
+
+- **Höchstzahl der Werkzeugaufrufe je Aufgabe** – je Modell (*Einstellungen → Modelle → Server & Modelle*, Feld *Agent: max. Schritte*, 1–500, Standard 50). *Weiter* gibt noch einmal so viele frei.
+- **Schleifen-Erkennung** – derselbe Aufruf mit denselben Argumenten 3-mal in 10 Schritten.
+- **Grenzen je Aufgabe** (wahlweise, Menü neben *Stopp*) – Tokens samt Subagenten und Minuten; die Wartezeit auf deine Freigaben zählt nicht.
+
+**Subagenten.** Mit dem Werkzeug `run_subagent` startet das Modell einen Subagenten mit frischem Kontext und einer Aufgabe:
+
+| Art | Darf |
+|---|---|
+| **Explore** | lesen und suchen (Dateien, Git, Web, Wissensdatenbank) |
+| **Plan** | nur lesen, schreibt einen Plan |
+| **General** | dasselbe wie der Hauptagent |
+
+Der Hauptagent wartet auf den Bericht: höchstens 8 KB, als nicht vertrauenswürdig markiert, mit Status (`done`, `stopped`, `error`, `limit`), Schritten, geänderten Dateien und Tokens. Bei llama.cpp mit mindestens 64K je Platz laufen mehrere Subagenten gleichzeitig auf eigenen Plätzen – höchstens *Plätze − 1* (Platz 0 bleibt beim Hauptagenten) und höchstens die Einstellung *Gleichzeitig* unter *Einstellungen → Modelle → Agentenmodus* (`chat_agent.parallel`, 1–4, Standard 2); sonst laufen sie nacheinander. Je Art kann ein Subagent ein anderes Modell nutzen (gleiche Seite, `chat_agent.models`), wenn dieses Modell die Bedingungen oben erfüllt. Jeder Subagent erscheint im Chat als aufklappbarer Block; seine Freigaben stehen im Hauptchat als *Subagent 2 (Explore)*. **Stopp** hält den Hauptagenten und alle Subagenten an. Der Verlauf eines Subagenten liegt neben dem Chat als `chats/<id>.sub-<n>.json`.
+
+**AGENTS.md.** Die Datei `AGENTS.md` im Projektordner kommt in den Systemprompt (höchstens 32 KB, 8 KB für die Subagenten Explore und Plan). Sie ist als nicht vertrauenswürdig markiert und wird bei Änderung neu gelesen. `CLAUDE.md` wird nur zusätzlich gelesen, wenn du es einschaltest (*Einstellungen → Modelle → Agentenmodus*, `chat_agent.claude_md`). Ihr Anteil steht getrennt im Tooltip der Kontextanzeige.
+
+**Der Agenten-Prompt.** Der Agenten-Teil des Systemprompts ist die Vorlage `agent-prompt.md` im Datenordner. Fehlt die Datei oder ist sie leer, gilt der eingebaute Standard; lege die Datei an, um den Text zu ändern. Änderungen gelten ab der nächsten Anfrage. Platzhalter: `{max_steps}`, `{project}`, `{folder}`, `{date}`.
+
+**Nach einem Neustart** zeigt ein offener Lauf **Agent-Lauf unterbrochen – Fortsetzen / Beenden**. Er läuft nie von selbst weiter.
+
+**Wissensdatenbank.** Das Werkzeug `search_knowledge` ist für den Hauptagenten und die Subagenten Explore und Plan vorbereitet (nur lesend, #458); solange es keine Wissensdatenbank gibt, antwortet es mit `unavailable`.
+
+### Statistik je Antwort
+Unter jeder Antwort des Modells steht eine kurze Zeile wie *412 tok · 38 tok/s · 0.4 s* (erzeugte Tokens, Tempo, Zeit). Der Tooltip hat die Einzelheiten: Eingabe-Tokens, Tokens aus dem Cache, Tempo der Eingabe, Zeit bis zum ersten Token und Ladezeit. llama.cpp (`timings`) und Ollama melden genaue Werte; bei anderen Servern misst Paneldeck selbst und markiert die Werte mit ≈. Die Summen eines Agenten-Laufs (Schritte, Tokens, Zeit) stehen im Tooltip der Kontextanzeige. Die Statistik wird mit der Nachricht gespeichert (`stats`).
+<!-- Ende des Abschnitts "Agentenmodus". -->
 
 ## Erlaubte Adressen und Sicherheit
 Paneldeck verbindet sich nur mit **diesem Rechner und privaten Netzen**:
