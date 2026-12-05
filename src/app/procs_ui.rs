@@ -617,8 +617,10 @@ impl App {
             let pid = self.active_project;
             let known: Vec<u64> = self.projects.iter().map(|p| p.id).collect();
             let shown: Vec<u64> = self.procs.defs.iter().filter(|d| procs::listed_in(d, pid, &known) || self.procs.status(d.id).active()).map(|d| d.id).collect();
-            let running = shown.iter().filter(|id| self.procs.status(**id).active()).count() + servers.iter().filter(|s| s.phase.active()).count();
-            let total = shown.len() + servers.len();
+            // … und die sd-server der Bilderzeugung (#483).
+            let sd = crate::imagegen::server::manager().snapshot();
+            let running = shown.iter().filter(|id| self.procs.status(**id).active()).count() + servers.iter().filter(|s| s.phase.active()).count() + sd.iter().filter(|s| s.phase.active()).count();
+            let total = shown.len() + servers.len() + sd.len();
             ui.horizontal(|ui| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new((ui.available_width() - 34.0).max(40.0), 22.0), Sense::click());
                 let p = ui.painter();
@@ -650,9 +652,10 @@ impl App {
                 return;
             }
             // llama.cpp-Server, die Paneldeck selbst gestartet hat (#404), stehen mit in der Liste.
-            let llama = !servers.is_empty();
+            let llama = !servers.is_empty() || !sd.is_empty();
             if shown.is_empty() && llama {
                 self.llama_proc_rows(ui);
+                self.sdcpp_proc_rows(ui);
                 return;
             }
             if shown.is_empty() {
@@ -701,6 +704,7 @@ impl App {
                 }
                 if llama {
                     self.llama_proc_rows(ui);
+                    self.sdcpp_proc_rows(ui);
                 }
             });
         });

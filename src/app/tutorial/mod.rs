@@ -621,6 +621,7 @@ impl App {
                     self.set_mode(titlebar::Mode::LocalAi);
                     self.local_ai.view = v;
                     self.local_ai.detail = false;
+                    self.local_ai.styles = false;
                 }
                 Prep::EditorTree => self.editor_show_tree(),
                 Prep::EditorOutline => self.editor_show_outline(),

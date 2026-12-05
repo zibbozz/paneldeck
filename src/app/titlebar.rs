@@ -70,6 +70,7 @@ impl App {
                 let ctrl_hint = lang.t("Strg+Klick: in neuem Fenster öffnen", "Ctrl+click: open in a new window");
                 // Punkt am Symbol (#482 Entscheidung 25): ein lokaler Chat wartet auf eine Freigabe (Warnfarbe).
                 let approvals = self.local_ai_waiting();
+                let image_done = self.image_job_unseen();
                 let mut x = rect.left() + 42.0;
                 for (mode, icon, tip) in tabs {
                     let r = Rect::from_min_size(Pos2::new(x, rect.top() + 4.0), Vec2::new(40.0, BAR_HEIGHT - 8.0));
@@ -109,6 +110,9 @@ impl App {
                     }
                     if mode == Mode::LocalAi && !active && approvals > 0 {
                         painter.circle_filled(Pos2::new(r.center().x + 8.0, r.center().y - 7.0), 3.5, style::ui().warning);
+                    } else if mode == Mode::LocalAi && !active && image_done {
+                        // Fertiges Bild, noch nicht angesehen (Entscheidung 25): Punkt in Akzentfarbe.
+                        painter.circle_filled(Pos2::new(r.center().x + 8.0, r.center().y - 7.0), 3.5, style::accent());
                     }
                     if resp.clicked() {
                         // Strg+Klick: Reiter in einem neuen Fenster öffnen (#110), sonst nur umschalten.

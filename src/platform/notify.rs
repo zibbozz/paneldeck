@@ -171,6 +171,17 @@ pub fn pick_images(_start: &str) -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
+/// Bildstile importieren (#483): JSON von Paneldeck oder `styles.csv` aus A1111; mehrere auf einmal.
+#[cfg(any(windows, unix))]
+pub fn pick_styles() -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter("JSON, CSV", &["json", "csv"]).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_styles() -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
 /// „Speichern unter“ für beliebige Dateien (Editor, #54): Startordner `dir` (wenn lokal vorhanden), Vorschlag `name`.
 #[cfg(any(windows, unix))]
 pub fn save_any(dir: Option<&std::path::Path>, name: &str) -> Option<std::path::PathBuf> {

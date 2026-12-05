@@ -1082,6 +1082,8 @@ pub struct App {
     local_ai: local_ai::LocalAiUi,
     /// Speicheranzeige des Reiters (GPU/RAM, im Hintergrund gemessen; für alle Fenster gemeinsam).
     ai_meter: local_ai::meter::Meter,
+    /// Bilderzeugung (#483): Eingaben, Modellsuche, Galerie, Bildstile – für alle Fenster gemeinsam.
+    img: local_ai::images::ImgUi,
     plan: planning_ui::PlanUi,
     /// Kalender (#164, `calendar_ui`).
     cal: calendar_ui::CalUi,
@@ -1535,6 +1537,7 @@ impl App {
             tasks: tasks_ui::TasksUi::default(),
             local_ai: local_ai::LocalAiUi::default(),
             ai_meter: Default::default(),
+            img: Default::default(),
             plan: planning_ui::PlanUi::default(),
             cal: calendar_ui::CalUi::default(),
             backup_rx: None,
@@ -5299,6 +5302,8 @@ impl eframe::App for App {
         self.titlebar(ctx);
         self.backup_tick(ctx);
         self.full_backup_tick(ctx);
+        // Bilderzeugung (#483): Runner starten/einstellen, Leerlauf der sd-server, Sprachmodelle wieder laden.
+        self.imagegen_tick(ctx);
         self.window_edges(ctx);
         self.mode_shortcuts(ctx);
         if self.mode == titlebar::Mode::Terminals {

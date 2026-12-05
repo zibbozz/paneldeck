@@ -140,6 +140,12 @@ spots! {
     LocalAiModels = "local_ai.models",
     LocalAiPrompts = "local_ai.prompts",
     LocalAiKnowledge = "local_ai.knowledge",
+    // Bilderzeugung (#483, 3.10.0)
+    LocalAiImages = "local_ai.images",
+    LocalAiGenerate = "local_ai.images.generate",
+    LocalAiImageQueue = "local_ai.images.queue",
+    LocalAiGallery = "local_ai.gallery",
+    LocalAiImageStyles = "local_ai.prompts.image_styles",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

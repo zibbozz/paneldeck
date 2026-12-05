@@ -1,5 +1,6 @@
 //! Local AI → Modelle (#482 Entscheidungen 9–12): oben das Speicherband je Gerät, links die Modelle nach Server
-//! gruppiert mit Filter (Alle · Geladen · Sprache · Einbettung; „Bild“ kommt mit 3.10.0), rechts das gewählte Modell:
+//! gruppiert mit Filter (Alle · Geladen · Sprache · Einbettung · Bild; Bildmodelle seit 3.10.0 in `image_models`), rechts
+//! das gewählte Modell:
 //! Laden/Entladen, die Speicher-Vorschau (#409) mit Empfehlung, die vier meistgenutzten Startfelder, der
 //! Standard-Systemprompt und „Alle Optionen …“ (Einstellungen → Modelle, bei diesem Modell aufgeklappt).
 //!
@@ -36,6 +37,8 @@ pub(crate) fn model_shown(filter: ModelFilter, query: &str, name: &str, kind: Ki
         ModelFilter::Loaded => loaded,
         ModelFilter::Language => kind == Kind::Language,
         ModelFilter::Embedding => kind == Kind::Embedding,
+        // Bildmodelle stehen in einer eigenen Gruppe (`image_models`).
+        ModelFilter::Image => false,
     }
 }
 
@@ -77,7 +80,10 @@ impl App {
     pub(super) fn local_ai_models(&mut self, ui: &mut Ui) {
         let lang = self.settings.language;
         tutorial::spot_rect(ui, Spot::LocalAiModels, ui.max_rect());
-        if self.settings.llm_servers.is_empty() {
+        // Bildmodelle (#483) werden im Hintergrund gesucht.
+        let ctx = ui.ctx().clone();
+        self.img_poll(&ctx);
+        if self.settings.llm_servers.is_empty() && self.img.found.files.is_empty() {
             let mut add = false;
             let mut settings = false;
             egui::ScrollArea::vertical().id_salt("ai_models_empty").show(ui, |ui| {
@@ -103,9 +109,17 @@ impl App {
         let kb = self.settings.knowledge.embedding.clone();
         let loaded: Vec<lm::Key> = lm::manager().snapshot().into_iter().filter(|s| s.phase.active()).map(|s| s.key).collect();
         // Auswahl prüfen: gibt es das Modell noch? Sonst das erste.
-        let exists = |sel: &(String, String)| self.settings.llm_servers.iter().any(|s| s.id == sel.0 && s.model_names().contains(&sel.1));
+        let found = self.img.found.clone();
+        let exists = |sel: &(String, String)| {
+            if sel.0 == super::image_models::IMAGE_SERVER {
+                return found.find(std::path::Path::new(&sel.1)).is_some();
+            }
+            self.settings.llm_servers.iter().any(|s| s.id == sel.0 && s.model_names().contains(&sel.1))
+        };
         if !self.local_ai.model.as_ref().is_some_and(exists) {
-            self.local_ai.model = self.settings.llm_servers.iter().find_map(|s| s.model_names().into_iter().next().map(|m| (s.id.clone(), m)));
+            self.local_ai.model = self.settings.llm_servers.iter().find_map(|s| s.model_names().into_iter().next().map(|m| (s.id.clone(), m))).or_else(|| {
+                found.checkpoints().first().map(|f| (super::image_models::IMAGE_SERVER.to_string(), f.path.to_string_lossy().to_string()))
+            });
         }
         let show_list = !narrow || !self.local_ai.detail;
         let show_detail = !narrow || self.local_ai.detail;
@@ -128,6 +142,7 @@ impl App {
                     self.local_ai.detail = false;
                 }
                 egui::ScrollArea::vertical().id_salt("ai_model_detail").auto_shrink([false, false]).show(ui, |ui| match self.local_ai.model.clone() {
+                    Some((sid, path)) if sid == super::image_models::IMAGE_SERVER => self.image_model_detail(ui, &path),
                     Some((sid, name)) => self.model_detail(ui, &sid, &name),
                     None => empty_state(ui, "box", lang.t("Kein Modell gewählt", "No model selected"), lang.t(
                         "Die Server haben noch keine Modelle. llama.cpp: Modellordner in den Einstellungen wählen; Ollama: „ollama pull“.",
@@ -183,7 +198,7 @@ impl App {
         ui.add_space(S1);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-            for (f, de, en) in [(ModelFilter::All, "Alle", "All"), (ModelFilter::Loaded, "Geladen", "Loaded"), (ModelFilter::Language, "Sprache", "Language"), (ModelFilter::Embedding, "Einbettung", "Embedding")] {
+            for (f, de, en) in [(ModelFilter::All, "Alle", "All"), (ModelFilter::Loaded, "Geladen", "Loaded"), (ModelFilter::Language, "Sprache", "Language"), (ModelFilter::Embedding, "Einbettung", "Embedding"), (ModelFilter::Image, "Bild", "Image")] {
                 if style::tab(ui, lang.t(de, en), self.local_ai.model_filter == f).clicked() {
                     self.local_ai.model_filter = f;
                 }
@@ -234,6 +249,10 @@ impl App {
                         pick = Some((s.id.clone(), n.clone()));
                     }
                 }
+            }
+            // Bildmodelle als eigene Gruppe (Entscheidung 12).
+            if self.image_model_rows(ui, &mut pick) {
+                any = true;
             }
             if !any {
                 ui.add_space(S3);
@@ -334,6 +353,7 @@ mod tests {
         assert!(!model_shown(ModelFilter::Embedding, "", "qwen3", Kind::Language, true));
         assert!(model_shown(ModelFilter::Embedding, "BGE", "bge-m3", Kind::Embedding, false), "Suche ohne Groß/Klein");
         assert!(!model_shown(ModelFilter::All, "llama", "qwen3", Kind::Language, false));
+        assert!(!model_shown(ModelFilter::Image, "", "qwen3", Kind::Language, true), "Bild zeigt nur Bildmodelle");
     }
 
     #[test]

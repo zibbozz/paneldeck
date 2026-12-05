@@ -269,11 +269,13 @@ const EDITOR_FILE: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoT
 const HUB_SESSION: &[Prep] = &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::Session];
 const TODO_SIMPLE: &[Prep] = &[Prep::NoSettings, Prep::Tasks, Prep::Expert(false)];
 const PLAN: &[Prep] = &[Prep::NoSettings, Prep::Tasks, Prep::Expert(true), Prep::PlanProject];
-/// Reiter „Local AI“ (#482) im Tutorial-Projekt, Ansicht Chats, Modelle, Prompts bzw. Wissen.
+/// Reiter „Local AI“ (#482) im Tutorial-Projekt, Ansicht Chats, Modelle, Prompts, Wissen, Bilder bzw. Galerie.
 const LOCAL_AI_CHATS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Chats)];
 const LOCAL_AI_MODELS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Models)];
 const LOCAL_AI_PROMPTS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Prompts)];
 const LOCAL_AI_KNOWLEDGE: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Knowledge)];
+const LOCAL_AI_IMAGES: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Images)];
+const LOCAL_AI_GALLERY: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Gallery)];
 
 use super::super::local_ai::View as AiView;
 
@@ -1382,8 +1384,8 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::LocalAiViews),
         title: tx("Ansichten", "Views"),
         body: tx(
-            "Chats, Modelle, Prompts und Wissen: Die Pillen wechseln die Ansicht, ebenso Alt+1 … Alt+4 (macOS Cmd+1 … 4) und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
-            "Chats, models, prompts and knowledge: the pills switch the view, and so do Alt+1 … Alt+4 (macOS Cmd+1 … 4) and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress. Ctrl+click on the tab opens a new window in the same view.",
+            "Chats, Modelle, Prompts, Wissen, Bilder und Galerie: Die Pillen wechseln die Ansicht, ebenso Alt+1 … Alt+6 (macOS Cmd+1 … 6) und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren, die an „Bilder“ die Bildaufträge. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
+            "Chats, models, prompts, knowledge, images and gallery: the pills switch the view, and so do Alt+1 … Alt+6 (macOS Cmd+1 … 6) and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress, the one on “Images” the image jobs. Ctrl+click on the tab opens a new window in the same view.",
         ),
         prep: LOCAL_AI_CHATS,
         done: None,
@@ -1449,6 +1451,71 @@ const CHAT: &[Step] = &[
         body: tx(
             "Deine Systemprompts an einem Ort: anlegen, importieren, exportieren, duplizieren. Der Editor speichert ausdrücklich – mit „Speichern“ oder Strg+S; „ungespeicherte Änderungen“ zeigt, was noch fehlt, „Änderungen verwerfen“ nimmt sie zurück.",
             "Your system prompts in one place: create, import, export, duplicate. The editor saves explicitly – with “Save” or Ctrl+S; “unsaved changes” shows what is pending, “Discard changes” reverts it.",
+        ),
+        prep: LOCAL_AI_PROMPTS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_images",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiImages),
+        title: tx("Bilder erzeugen", "Generate images"),
+        body: tx(
+            "Neu: Bilder entstehen mit stable-diffusion.cpp auf deinem Rechner – offline, ohne Downloads. Links wählst du Bildmodell, Art (Text → Bild, Bild → Bild, Inpainting, Hochskalieren), Prompt und Werte; „Erweitert“ hat Sampler, VAE und LoRAs. Bildmodelle legst du selbst in den Modellordner (Einstellungen → Modelle → Bilderzeugung). Die Verantwortung für die Bilder liegt bei dir; Paneldeck filtert keine Inhalte.",
+            "New: images are made with stable-diffusion.cpp on your computer – offline, without downloads. On the left you choose the image model, the kind (text → image, image → image, inpainting, upscaling), the prompt and the values; “Advanced” has sampler, VAE and LoRAs. You put image models into the model folder yourself (Settings → Models → Image generation). You are responsible for the images; Paneldeck does not filter content.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_generate",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiGenerate),
+        title: tx("Erzeugen oder einreihen", "Generate or queue"),
+        body: tx(
+            "„Erzeugen“ (Strg+Eingabe) stellt den Auftrag vor deine wartenden, „In Warteschlange“ (Strg+Umschalt+Eingabe) ans Ende. Die Mitte zeigt den Fortschritt mit Vorschau; reicht der Speicher neben einem geladenen Sprachmodell nicht, fragt ein Band darüber, ob es vorübergehend entladen werden soll.",
+            "“Generate” (Ctrl+Enter) puts the job in front of your waiting ones, “Queue” (Ctrl+Shift+Enter) at the end. The middle shows the progress with a preview; if memory is not enough next to a loaded language model, a band above it asks whether to unload it temporarily.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_queue",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiImageQueue),
+        title: tx("Warteschlange", "Queue"),
+        body: tx(
+            "Rechts stehen der laufende Auftrag, die wartenden (mit ↑ ↓ umsortieren, abbrechen) und die fertigen. „Anhalten“ startet keine neuen Aufträge; „Jetzt entladen“ gibt den Speicher des Bildmodells frei. In schmalen Fenstern ist die Warteschlange ein Knopf.",
+            "On the right you see the running job, the waiting ones (reorder with ↑ ↓, cancel) and the finished ones. “Pause” starts no new jobs; “Unload now” frees the memory of the image model. In narrow windows the queue is a button.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_gallery",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiGallery),
+        title: tx("Galerie", "Gallery"),
+        body: tx(
+            "Alle erzeugten Bilder mit Suche, Favoriten, Schlagwörtern und Papierkorb. Rechts das gewählte Bild mit allen Parametern: „Parameter übernehmen“ oder an Bild → Bild, Inpainting und Hochskalieren schicken. Strg- und Umschalt-Klick wählen mehrere; zwei Bilder lassen sich vergleichen. Ein Bild hierher ziehen übernimmt seine Parameter – auch aus A1111. Ein Punkt am Reiter meldet ein fertiges Bild.",
+            "All generated images with search, favourites, tags and a recycle bin. On the right the selected image with all parameters: “Take parameters” or send it to image → image, inpainting and upscaling. Ctrl- and Shift-click select several; two images can be compared. Dropping an image here takes over its parameters – also from A1111. A dot on the tab reports a finished image.",
+        ),
+        prep: LOCAL_AI_GALLERY,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_image_styles",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiImageStyles),
+        title: tx("Bildstile", "Image styles"),
+        body: tx(
+            "Der Umschalter „Bildstile“ zeigt deine Stile für die Bilderzeugung: Sie ergänzen Prompt und Negativ-Prompt, {prompt} markiert die Stelle deines Prompts. Import aus A1111 (styles.csv) und als JSON; in „Bilder“ setzt „Stil ▾“ einen Stil ein.",
+            "The “Image styles” switch shows your styles for image generation: they add to the prompt and negative prompt, {prompt} marks where your prompt goes. Import from A1111 (styles.csv) and as JSON; in “Images”, “Style ▾” applies a style.",
         ),
         prep: LOCAL_AI_PROMPTS,
         done: None,
@@ -1940,7 +2007,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.9.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.10.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";
