@@ -383,7 +383,9 @@ try {
   Check 'Antwort: request_id (je Aufruf neu), server_time, duration_ms in _meta und im Ergebnis (#456)' ($ls.raw._meta.request_id -and $ls2.raw._meta.request_id -and $ls.raw._meta.request_id -ne $ls2.raw._meta.request_id -and $ls.data.request_id -eq $ls.raw._meta.request_id -and $ls.data.server_time -and $null -ne $ls.data.duration_ms)
   Check 'mcp-log.jsonl: Eintrag mit derselben request_id (#456)' ((Get-Content -LiteralPath (Join-Path $data 'mcp-log.jsonl') -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('"request_id":"' + $ls.raw._meta.request_id + '"')) "request_id=$($ls.raw._meta.request_id)"
   # #460: Selbstbeschreibung, strukturierte Fehler, Start-Kennung
-  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -eq $script:boot0 -and $ls2.data.boot_id -eq $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
+  # Set-Level startet den Hub neu: gegenüber Stufe Aus eine neue boot_id, innerhalb dieses Laufs dieselbe.
+  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -match '^[0-9a-f]{8}$' -and $ls2.raw._meta.boot_id -eq $ls.raw._meta.boot_id -and $ls2.data.boot_id -eq $ls.raw._meta.boot_id) "$($ls.raw._meta.boot_id) / $($ls2.raw._meta.boot_id)"
+  Check 'boot_id nach Neustart des Hubs neu (#460)' ($ls.raw._meta.boot_id -ne $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
   $si = Tool 'get_server_info'
   Check 'get_server_info: Version, Protokolle, boot_id wie in _meta (#460)' (-not $si.err -and $si.data.name -eq 'paneldeck' -and $si.data.version -match '^\d+\.\d+\.\d+' -and @($si.data.protocol_versions).Count -ge 1 -and $si.data.boot_id -eq $si.raw._meta.boot_id -and $si.data.level -eq 'read') $si.text
   $cap = Tool 'get_capabilities'
@@ -538,6 +540,11 @@ try {
         Check 'notifications/cancelled: Hub verwirft den Aufruf (mcp-log: cancelled) (#460)' ($clog -match '"tool":"run_command"[^\n]*"info":"cancelled: ') ''
         [void](Tool 'send_keys' @{ session = $id; keys = @('ctrl+c') }); Start-Sleep -Milliseconds 800
         Check 'nach dem Abbruch: Bruecke antwortet weiter (#460)' ((Rpc 'ping').result -ne $null)
+        # Strg+C muss `Start-Sleep -Seconds 45` beenden, sonst tippen die folgenden run_command voraus und lesen falsche
+        # Ausgaben. Startet die Testumgebung den Hub aus einem Prozess, der Strg+C ignoriert (vererbt), schaltet der Hub es
+        # fuer seine Shells wieder ein (`allow_ctrl_c_in_children`). Wartet hoechstens bis zum Ende des Start-Sleep.
+        $r = Tool 'run_command' @{ session = $id; command = '"nach-abbruch-460"'; timeout_secs = 40 } 60000
+        Check 'nach dem Abbruch: Strg+C beendet den laufenden Befehl, Shell wieder bereit (#460)' ($r.data.finished -and $r.data.output -eq 'nach-abbruch-460' -and $r.data.duration_ms -lt 10000) "out='$($r.data.output)' q=$($r.data.quality) ms=$($r.data.duration_ms)"
       }
       Test-WrapWidth $id $sh
       Test-FullHistory $id $sh

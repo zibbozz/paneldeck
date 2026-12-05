@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
-## [3.7.0] - WIP
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -42,12 +42,13 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - Agent interface: `wait_for_status` and `run_command` **without `timeout_secs`** ended after about 30 seconds with `hub_timeout`, although they wait 120 and 60 seconds by default; Paneldeck now waits as long as the tool does (#460).
+- Windows: **Ctrl+C stopped no running command** in the terminals when Paneldeck had been started by a program that ignores Ctrl+C (Windows passes that on to every child process, e.g. from some launchers or agent tools). Paneldeck now switches Ctrl+C back on for its shells.
 
 ### Security
 
 - Agent interface: **one agent outside Paneldeck can no longer close or link the sessions another agent outside Paneldeck created** (#460). Until now every external agent counted as the creator of every session any external agent had created. A session an external agent creates now belongs to exactly its bridge process (key = hash of process ID and start time, determined by Paneldeck, never taken from the client; replies only show `ext-xxxx`). When that bridge ends, the session falls back to "all agents outside Paneldeck" as before. Sessions created before 3.7.0 keep the old rule until someone takes over ownership.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
@@ -897,7 +898,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
+[3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1
