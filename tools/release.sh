@@ -693,8 +693,26 @@ do_build() {
     local FULL_ARGS=()
     [ -f "dist/Paneldeck-Setup-$V-full.exe" ] && FULL_ARGS=(-Full "$(abspath "dist/Paneldeck-Setup-$V-full.exe")")
     [ -f "dist/paneldeck-ls-$V.exe" ] && FULL_ARGS+=(-Ls "$(abspath "dist/paneldeck-ls-$V.exe")")
+    # Exit 2 = update-test.ps1 hat VOR jeder Installation abgebrochen, weil Paneldeck auf diesem Rechner wirklich installiert ist
+    # (Registry). Installer laufen dann hier nie: Stufe als übersprungen festhalten (deutliche Warnung, --publish nennt es),
+    # statt den Build abzubrechen. Jeder andere Fehler bricht ab.
+    local urc
+    set +e
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/update-test.ps1 -New "$(abspath "dist/Paneldeck-Setup-$V.exe")" -Exe "$(abspath "dist/paneldeck-$V.exe")" ${FULL_ARGS[@]+"${FULL_ARGS[@]}"} ${ROOT_ARGS_UPD[@]+"${ROOT_ARGS_UPD[@]}"}
-    checked updatetest passed
+    urc=$?
+    set -e
+    if [ "$urc" = 2 ]; then
+      echo "##############################################################################################"
+      echo "WARNUNG: Update-Test übersprungen – Paneldeck ist auf diesem Rechner wirklich installiert (siehe oben)."
+      echo "  Installer laufen hier nie. Den Update-Test auf einem Rechner ohne Installation nachholen"
+      echo "  (tools/update-test.ps1 bzw. tools/sandbox-test.ps1); --publish nennt die Lücke."
+      echo "##############################################################################################"
+      checked updatetest skipped-install
+    elif [ "$urc" != 0 ]; then
+      echo "Update-Test fehlgeschlagen (Exit $urc)"; exit 1
+    else
+      checked updatetest passed
+    fi
   fi
 
   # Prüfsummen der Release-Dateien für das Selbst-Update (Paneldeck lädt SHA256SUMS.txt und verwirft Downloads, die nicht passen).
@@ -780,7 +798,11 @@ verify_build() {
   local skipped=()
   [ "$(st recorded "$STATE" tests)" = passed ] || skipped+=("Unit-Tests (--skip-tests)")
   [ "$(st recorded "$STATE" smoke)" = passed ] || skipped+=("Smoke-Test (--skip-smoke)")
-  [ "$(st recorded "$STATE" updatetest)" = passed ] || skipped+=("Update-Test (--skip-smoke)")
+  case "$(st recorded "$STATE" updatetest)" in
+    passed) ;;
+    skipped-install) skipped+=("Update-Test (Paneldeck ist auf dem Build-Rechner wirklich installiert)") ;;
+    *) skipped+=("Update-Test (--skip-smoke)") ;;
+  esac
   if [ ${#skipped[@]} -gt 0 ]; then
     echo "##############################################################################################"
     echo "WARNUNG: Dieser Build wurde OHNE folgende Prüfungen gebaut: ${skipped[*]}"
