@@ -19,7 +19,7 @@ pub const MAX_SYMBOLS: usize = 20_000;
 const MAX_SYMBOL_DEPTH: usize = 64;
 pub const MAX_CODE_ACTIONS: usize = 500;
 /// Höchstlänge von Namen, Titeln, Signaturen.
-const MAX_NAME: usize = 4000;
+pub(crate) const MAX_NAME: usize = 4000;
 /// Größte Code-Aktion, die für `codeAction/resolve` aufbewahrt wird (Bytes als JSON).
 const MAX_RAW_ACTION: usize = 1024 * 1024;
 
@@ -50,10 +50,27 @@ pub enum FeatureKind {
     OnTypeFormatting,
     DocumentColor,
     ColorPresentation,
+    // Ab 3.12.0 (#443): Faltbereiche.
+    FoldingRange,
+    // #438: Code-Lens (nur Anzeige und eigene Befehle).
+    CodeLens,
+    CodeLensResolve,
+    // #439: Aufruf- und Typhierarchie.
+    CallHierarchyPrepare,
+    CallIncoming,
+    CallOutgoing,
+    TypeHierarchyPrepare,
+    TypeSupertypes,
+    TypeSubtypes,
+    // #441, #442: Inlay-Hinweise, semantische Tokens.
+    InlayHint,
+    SemanticFull,
+    SemanticDelta,
+    SemanticRange,
 }
 
 impl FeatureKind {
-    pub const ALL: [FeatureKind; 21] = [
+    pub const ALL: [FeatureKind; 34] = [
         FeatureKind::Hover,
         FeatureKind::SignatureHelp,
         FeatureKind::Definition,
@@ -75,6 +92,19 @@ impl FeatureKind {
         FeatureKind::OnTypeFormatting,
         FeatureKind::DocumentColor,
         FeatureKind::ColorPresentation,
+        FeatureKind::FoldingRange,
+        FeatureKind::CodeLens,
+        FeatureKind::CodeLensResolve,
+        FeatureKind::CallHierarchyPrepare,
+        FeatureKind::CallIncoming,
+        FeatureKind::CallOutgoing,
+        FeatureKind::TypeHierarchyPrepare,
+        FeatureKind::TypeSupertypes,
+        FeatureKind::TypeSubtypes,
+        FeatureKind::InlayHint,
+        FeatureKind::SemanticFull,
+        FeatureKind::SemanticDelta,
+        FeatureKind::SemanticRange,
     ];
 
     pub fn method(self) -> &'static str {
@@ -100,6 +130,19 @@ impl FeatureKind {
             FeatureKind::OnTypeFormatting => "textDocument/onTypeFormatting",
             FeatureKind::DocumentColor => "textDocument/documentColor",
             FeatureKind::ColorPresentation => "textDocument/colorPresentation",
+            FeatureKind::FoldingRange => "textDocument/foldingRange",
+            FeatureKind::CodeLens => "textDocument/codeLens",
+            FeatureKind::CodeLensResolve => "codeLens/resolve",
+            FeatureKind::CallHierarchyPrepare => "textDocument/prepareCallHierarchy",
+            FeatureKind::CallIncoming => "callHierarchy/incomingCalls",
+            FeatureKind::CallOutgoing => "callHierarchy/outgoingCalls",
+            FeatureKind::TypeHierarchyPrepare => "textDocument/prepareTypeHierarchy",
+            FeatureKind::TypeSupertypes => "typeHierarchy/supertypes",
+            FeatureKind::TypeSubtypes => "typeHierarchy/subtypes",
+            FeatureKind::InlayHint => "textDocument/inlayHint",
+            FeatureKind::SemanticFull => "textDocument/semanticTokens/full",
+            FeatureKind::SemanticDelta => "textDocument/semanticTokens/full/delta",
+            FeatureKind::SemanticRange => "textDocument/semanticTokens/range",
         }
     }
 

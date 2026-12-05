@@ -165,6 +165,8 @@ pub(crate) struct DocEntry {
     pub(super) width: super::hscroll::DocWidth,
     /// Speichern bzw. Neu laden einer WSL-Datei im Hilfsthread (#392; langsames Dateisystem, nie im UI-Thread).
     disk_job: Option<DiskJob>,
+    /// Faltung (#443): Bereiche und eingeklappte Stellen, gemeinsam für alle Ansichten des Dokuments.
+    pub folds: crate::editor::fold::FoldState,
 }
 
 /// Lesen bzw. Schreiben einer WSL-Datei im Hilfsthread (#392).
@@ -344,7 +346,7 @@ pub(super) const BACKGROUND_BYTES: u64 = 4 * 1024 * 1024;
 
 impl DocEntry {
     fn blank(path: Option<PathBuf>, untitled: u32) -> Self {
-        DocEntry { path, untitled, doc: None, load_error: None, pending_hot: None, initial_text: None, hot: Default::default(), opened_by_agent: false, agent_edited: false, agent_note_dismissed: false, large_dismissed: false, disk_conflict: false, disk_deleted: false, edited_at: None, touched: false, loading: None, restoring: None, scratch: Selections::default(), syntax: SyntaxDoc::default(), marks: Default::default(), width: Default::default(), disk_job: None }
+        DocEntry { path, untitled, doc: None, load_error: None, pending_hot: None, initial_text: None, hot: Default::default(), opened_by_agent: false, agent_edited: false, agent_note_dismissed: false, large_dismissed: false, disk_conflict: false, disk_deleted: false, edited_at: None, touched: false, loading: None, restoring: None, scratch: Selections::default(), syntax: SyntaxDoc::default(), marks: Default::default(), width: Default::default(), disk_job: None, folds: Default::default() }
     }
 
     /// Noch nicht gelesenes Dokument (Datei und/oder Hot-Exit-Inhalt).
@@ -963,6 +965,14 @@ impl DocEntry {
     /// Änderung eines Agenten (eine rückgängig machbare Änderung, Herkunft Agent).
     pub fn apply_agent_edit(&mut self, edits: Vec<(std::ops::Range<usize>, String)>, lang: Lang) -> Result<(), String> {
         let Some(d) = self.doc.as_mut() else { return Err(lang.t("Datei konnte nicht gelesen werden.", "The file could not be read.").to_string()) };
+        // Faltung (#443): Änderungen in eingeklappten Stellen klappen sie vorher auf (der Nutzer sieht, was sich ändert).
+        if !self.folds.hidden.is_empty() {
+            let len = d.len_chars();
+            for (r, _) in &edits {
+                let (lo, hi) = (d.char_to_line(r.start.min(len)), d.char_to_line(r.end.min(len)));
+                self.folds.unfold_lines(d, lo, hi);
+            }
+        }
         let edits = edits.into_iter().map(|(r, t)| core::TextEdit::new(r, t)).collect();
         match d.apply_edits(&mut self.scratch, edits, EditOrigin::Agent) {
             Ok(changed) => {

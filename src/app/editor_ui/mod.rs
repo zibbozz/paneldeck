@@ -24,6 +24,9 @@ mod diff_tab;
 mod doc;
 pub(crate) use doc::DiskJobDone;
 mod find;
+mod breadcrumbs;
+mod fold_store;
+pub(crate) mod fold_ui;
 pub(crate) mod format;
 mod hscroll;
 #[cfg(test)]
@@ -56,6 +59,9 @@ mod smart_select;
 mod smart_symbols;
 mod smart_nav;
 mod smart_ui;
+mod smart_view;
+mod smart_hier;
+mod smart_marks;
 mod text;
 mod tree;
 mod view;
@@ -116,6 +122,20 @@ pub(crate) struct EditorPrefs {
     pub smart_format: SmartFormatPrefs,
     /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
     pub smart_emmet: bool,
+    /// Faltung (#443, Standard an) und ihre Pfeile im Rand.
+    pub folding: bool,
+    pub fold_arrows: crate::editor_svc::settings::FoldArrows,
+    /// Brotkrümel (#440, Standard an) und haftende Zeilen (Standard aus, höchstens `sticky_max`).
+    pub breadcrumbs: bool,
+    pub sticky_lines: bool,
+    pub sticky_max: usize,
+    /// Code-Lens (#438, Standard aus; `smart.code_lens`).
+    pub smart_code_lens: bool,
+    /// Inlay-Hinweise (#441, Standard aus; Typen, Parameternamen) und Farben des Servers (#442, Standard an).
+    pub smart_inlay: bool,
+    pub smart_inlay_types: bool,
+    pub smart_inlay_params: bool,
+    pub smart_semantic: bool,
 }
 
 /// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
@@ -142,7 +162,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 25] = [
+pub(crate) const MENU_KEYS: [&str; 35] = [
     "split_r",
     "split_d",
     "palette",
@@ -168,6 +188,16 @@ pub(crate) const MENU_KEYS: [&str; 25] = [
     "ed_symbol_search",
     "ed_extend_selection",
     "ed_shrink_selection",
+    "ed_fold",
+    "ed_unfold",
+    "ed_fold_all",
+    "ed_unfold_all",
+    "ed_fold_recursive",
+    "ed_fold_comments",
+    "ed_fold_imports",
+    "ed_breadcrumbs",
+    "ed_call_hierarchy",
+    "ed_type_hierarchy",
 ];
 
 impl Default for EditorPrefs {
@@ -194,6 +224,16 @@ impl Default for EditorPrefs {
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
             smart_emmet: false,
+            folding: true,
+            fold_arrows: Default::default(),
+            breadcrumbs: true,
+            sticky_lines: false,
+            sticky_max: crate::editor_svc::settings::DEFAULT_STICKY_MAX as usize,
+            smart_code_lens: false,
+            smart_inlay: false,
+            smart_inlay_types: true,
+            smart_inlay_params: true,
+            smart_semantic: true,
         }
     }
 }
@@ -329,6 +369,11 @@ pub(crate) struct EditorUi {
     /// Formatieren beim Speichern über den Sprachserver, dessen Antwort noch aussteht (Review 3.5.0: ohne Warten im
     /// UI-Thread; je Dokument).
     pub(super) save_formats: HashMap<u64, smart_edit::SaveFormat>,
+    /// Gemerkte Faltung je Datei (#443, `editor-folds.json`).
+    pub(super) fold_store: std::cell::RefCell<fold_store::Store>,
+    /// Brotkrümel (#440): Leiste je Teilung im letzten Bild und offene Ordnerliste.
+    pub(super) crumb_rects: HashMap<u64, eframe::egui::Rect>,
+    pub(super) crumb_popup: Option<breadcrumbs::DirPopup>,
 }
 
 impl EditorUi {
@@ -336,7 +381,7 @@ impl EditorUi {
     /// Dateien werden erst gelesen, wenn ihr Reiter zum ersten Mal sichtbar ist.
     pub(crate) fn restore(dir: &Path) -> Self {
         let s = persist::load(dir);
-        let mut ed = EditorUi { loaded: true, ..Default::default() };
+        let mut ed = EditorUi { loaded: true, fold_store: std::cell::RefCell::new(fold_store::Store::load(dir)), ..Default::default() };
         ed.apply_saved(s, dir);
         ed
     }
@@ -449,7 +494,38 @@ impl EditorUi {
             diffs: self.diffs.iter().filter_map(|(id, d)| d.to_saved(*id)).collect(),
         };
         persist::save(dir, &s);
+        {
+            // Faltung (#443): Stand der offenen Dateien übernehmen und schreiben.
+            let mut st = self.fold_store.borrow_mut();
+            for d in self.docs.values() {
+                if let (Some(p), Some(doc)) = (d.path.as_ref(), d.doc.as_ref())
+                    && d.folds.seeded
+                    && !d.folds.restore_pending()
+                {
+                    st.set(p, d.folds.saved(doc));
+                }
+            }
+            st.save(dir);
+        }
         doc::prune_hot(dir, &self.docs.values().filter_map(|d| d.hot_key()).collect::<Vec<_>>());
+    }
+
+    /// Faltung (#443): gemerkten Stand einmal je geladenem Dokument übernehmen und Änderungen in den Speicher
+    /// nachtragen (damit ein geschlossener Reiter seinen Stand behält).
+    pub(super) fn fold_seed(&mut self, doc: u64, enabled: bool) {
+        let Some(d) = self.docs.get_mut(&doc) else { return };
+        let (Some(p), Some(text)) = (d.path.as_ref(), d.doc.as_ref()) else { return };
+        // Ohne Faltung nichts übernehmen (haftende Zeilen nutzen die Bereiche, eingeklappt wird nichts).
+        if !enabled {
+            return;
+        }
+        if !d.folds.seeded {
+            d.folds.seed(self.fold_store.borrow().get(p));
+            return;
+        }
+        if !d.folds.restore_pending() {
+            self.fold_store.borrow_mut().set(p, d.folds.saved(text));
+        }
     }
 
     /// Dokument zu einem Pfad (schon offen?).

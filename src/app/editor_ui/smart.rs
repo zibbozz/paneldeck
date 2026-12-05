@@ -170,6 +170,10 @@ pub(crate) struct SmartUi {
     pub select: super::smart_select::SelectState,
     /// Vorkommen hervorheben, Tags koppeln, Formatieren beim Tippen, Farbvorschau (#434, #436, #437).
     pub ext: super::smart_extra::Extra,
+    /// Editor-Ansicht (3.12.0): Faltbereiche je gezeigtem Dokument.
+    pub view: super::smart_view::ViewReqs,
+    /// Aufruf- und Typhierarchie (#439).
+    pub hier: super::smart_hier::Hier,
     /// Läufe für MCP (#397): Formatieren über den Server, `fix_all`.
     pub agent: super::smart_agent::Agent,
     /// Unterkante des Cursors je Gruppe im letzten Bild (Hover über das Kürzel).
@@ -718,7 +722,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) || self.extra_reply(&r) {
+            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) || self.extra_reply(&r) || self.view_reply(&r) || self.hier_reply(&r) {
                 continue;
             }
             match r {
@@ -754,6 +758,8 @@ impl EditorUi {
         busy |= self.agent_tick();
         busy |= self.edit_tick(prefs, now);
         busy |= self.extra_tick(settings, now);
+        busy |= self.view_tick(prefs, settings, now);
+        busy |= self.hier_tick();
         self.signature_tick();
         busy |= self.smart.info.hover.as_ref().is_some_and(|h| h.waiting) || self.smart.info.sig.is_some();
         // Von selbst fragen, wenn die Pause um ist

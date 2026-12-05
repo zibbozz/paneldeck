@@ -26,6 +26,7 @@ pub mod project;
 pub mod proto;
 pub mod servers;
 pub mod trust;
+pub mod view_features;
 #[cfg(test)]
 mod probe;
 
@@ -103,6 +104,15 @@ pub struct SmartSettings {
     pub formatter: BTreeMap<String, formatting::Formatter>,
     /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
     pub langpack: langpack::PackSettings,
+    /// Code-Lens über Symbolen (#438, 3.12.0), Standard aus; nur Verweise/Implementierungen, nie Befehle des Servers.
+    pub code_lens: bool,
+    /// Inlay-Hinweise (#441, 3.12.0), Standard aus; Unterschalter Typen und Parameternamen (Standard an).
+    pub inlay_hints: bool,
+    pub inlay_types: bool,
+    pub inlay_params: bool,
+    /// Farben des Sprachservers (semantische Tokens, #442, 3.12.0), Standard an; Sprachen ohne Serverfarben.
+    pub semantic_colors: bool,
+    pub semantic_off: Vec<String>,
     /// Emmet (#444, 3.5.1): Tab expandiert eine Abkürzung vor dem Cursor (nur Smart-Modus, nur mit dem Server aus dem
     /// Sprachpaket); Standard aus.
     pub emmet: bool,
@@ -158,6 +168,12 @@ impl Default for SmartSettings {
             linked_editing: true,
             on_type_formatting: false,
             color_preview: true,
+            code_lens: false,
+            inlay_hints: false,
+            inlay_types: true,
+            inlay_params: true,
+            semantic_colors: true,
+            semantic_off: Vec::new(),
             formatter: BTreeMap::new(),
             langpack: langpack::PackSettings::default(),
             emmet: false,
@@ -219,6 +235,19 @@ impl SmartSettings {
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
                 .unwrap_or_default(),
             langpack: langpack::PackSettings::from_value(o.get("langpack")),
+            // 3.12.0: Code-Lens und Inlay-Hinweise nur mit ausdrücklichem `true`; Unterschalter und Serverfarben an,
+            // außer ausdrücklich `false`.
+            code_lens: o.get("code_lens").and_then(Value::as_bool) == Some(true),
+            inlay_hints: o.get("inlay_hints").and_then(Value::as_bool) == Some(true),
+            inlay_types: o.get("inlay_types").and_then(Value::as_bool) != Some(false),
+            inlay_params: o.get("inlay_params").and_then(Value::as_bool) != Some(false),
+            semantic_colors: o.get("semantic_colors").and_then(Value::as_bool) != Some(false),
+            semantic_off: o.get("semantic_off").and_then(Value::as_array).map(|a| {
+                let mut v: Vec<String> = a.iter().filter_map(Value::as_str).map(|l| l.trim().chars().take(100).collect::<String>()).filter(|l| !l.is_empty()).take(200).collect();
+                v.sort();
+                v.dedup();
+                v
+            }).unwrap_or_default(),
             // nur ein ausdrückliches `true` schaltet Emmet ein
             emmet: o.get("emmet").and_then(Value::as_bool) == Some(true),
         }
@@ -257,6 +286,12 @@ impl SmartSettings {
             "color_preview": self.color_preview,
             "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
             "langpack": self.langpack.to_value(),
+            "code_lens": self.code_lens,
+            "inlay_hints": self.inlay_hints,
+            "inlay_types": self.inlay_types,
+            "inlay_params": self.inlay_params,
+            "semantic_colors": self.semantic_colors,
+            "semantic_off": self.semantic_off,
             "emmet": self.emmet,
         })
     }
@@ -307,6 +342,40 @@ impl<'de> serde::Deserialize<'de> for SmartSettings {
     }
 }
 
+
+/// Voreinstellungen für Inlay-Hinweise (#441) als `initializationOptions` – nur bei eingeschalteten Hinweisen und nur
+/// für Server, die sie sonst nicht liefern.
+pub fn inlay_preset(server: &str, s: &SmartSettings) -> Option<Value> {
+    if !s.inlay_hints {
+        return None;
+    }
+    let (t, p) = (s.inlay_types, s.inlay_params);
+    Some(match server {
+        "typescript-language-server" => json!({"preferences": {
+            "includeInlayParameterNameHints": if p { "literals" } else { "none" },
+            "includeInlayFunctionParameterTypeHints": t,
+            "includeInlayVariableTypeHints": t,
+            "includeInlayPropertyDeclarationTypeHints": t,
+            "includeInlayFunctionLikeReturnTypeHints": t,
+            "includeInlayEnumMemberValueHints": t
+        }}),
+        "gopls" => json!({"hints": {"assignVariableTypes": t, "compositeLiteralFields": p, "compositeLiteralTypes": t, "constantValues": t, "functionTypeParameters": t, "parameterNames": p, "rangeVariableTypes": t}}),
+        "lua-language-server" => json!({"Lua": {"hint": {"enable": true, "paramName": if p { "Literal" } else { "Disable" }, "paramType": t, "setType": t}}}),
+        _ => return None,
+    })
+}
+
+/// `o` tief in `b` übernehmen (`o` gewinnt).
+fn merge_json(b: &mut serde_json::Map<String, Value>, o: serde_json::Map<String, Value>) {
+    for (k, v) in o {
+        match (b.get_mut(&k), v) {
+            (Some(Value::Object(bo)), Value::Object(vo)) => merge_json(bo, vo),
+            (_, v) => {
+                b.insert(k, v);
+            }
+        }
+    }
+}
 
 /// Schlüssel eines Servers: Sprache des Servers (Kennung) und Projektwurzel.
 pub type Key = (String, PathBuf);
@@ -424,6 +493,14 @@ impl Servers {
             }
             (_, _, own) => own,
         };
+        // Inlay-Hinweise (#441): Voreinstellungen für Server, die sie sonst nicht liefern – nur wenn eingeschaltet; eigene
+        // init_options gewinnen.
+        let init = inlay_preset(&e.server, settings).map(|mut base| {
+            if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), init.clone()) {
+                merge_json(b, o);
+            }
+            base
+        }).or(init);
         match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), init) {
             Ok(mut c) => {
                 // Grenze für Bearbeitungen des Servers (#397): seine Projektwurzel, unter WSL als Linux-Pfad.
@@ -596,6 +673,15 @@ mod tests {
         assert_eq!(SmartSettings::from_value(Some(&s.to_value())), s);
         // Grenzen aus dem Issue, alle einstellbar
         assert_eq!((d.idle_minutes, d.typing_pause_ms, d.crash_max, d.crash_window_minutes), (10, 500, 3, 5));
+        // Inlay-Voreinstellungen (#441): nur eingeschaltet, eigene Werte gewinnen
+        let mut on = SmartSettings { inlay_hints: true, inlay_params: false, ..SmartSettings::default() };
+        assert!(inlay_preset("gopls", &SmartSettings::default()).is_none());
+        assert!(inlay_preset("rust-analyzer", &on).is_none());
+        assert_eq!(inlay_preset("gopls", &on).unwrap()["hints"]["parameterNames"], false);
+        on.inlay_params = true;
+        let mut b = inlay_preset("typescript-language-server", &on).unwrap().as_object().cloned().unwrap();
+        merge_json(&mut b, json!({"preferences": {"includeInlayVariableTypeHints": false}}).as_object().cloned().unwrap());
+        assert_eq!((b["preferences"]["includeInlayVariableTypeHints"].clone(), b["preferences"]["includeInlayParameterNameHints"].clone()), (json!(false), json!("literals")));
         let t = SmartSettings::from_value(Some(&json!({"idle_minutes": 0, "typing_pause_ms": 99999, "crash_max": 2, "crash_window_minutes": 7, "own_args": {"c": ["--log=error"]}, "init_options": {"rust": {"check": {"command": "clippy"}}}})));
         assert_eq!((t.idle_minutes, t.typing_pause_ms, t.crash_max, t.crash_window_minutes), (1, TYPING_PAUSE_RANGE.1, 2, 7));
         assert_eq!(t.own_args["c"], vec!["--log=error".to_string()]);
@@ -630,6 +716,13 @@ mod tests {
         assert_eq!(f.formatter.len(), 2, "auto und unbekannte Werte fallen weg: {:?}", f.formatter);
         assert_eq!((f.formatter_for("json"), f.formatter_for("rust"), f.formatter_for("go")), (formatting::Formatter::Server, formatting::Formatter::Builtin, formatting::Formatter::Auto));
         assert_eq!(SmartSettings::from_value(Some(&f.to_value())), f);
+        // 3.12.0: Code-Lens und Inlay-Hinweise aus, Unterschalter und Serverfarben an; Rundreise, Liste bereinigt
+        assert!(!d.code_lens && !d.inlay_hints && d.inlay_types && d.inlay_params && d.semantic_colors && d.semantic_off.is_empty());
+        let v = SmartSettings::from_value(Some(&json!({"code_lens": true, "inlay_hints": true, "inlay_types": false, "inlay_params": "x", "semantic_colors": false, "semantic_off": ["rust", " rust ", "", 3, "go"]})));
+        assert!(v.code_lens && v.inlay_hints && !v.inlay_types && v.inlay_params && !v.semantic_colors);
+        assert_eq!(v.semantic_off, vec!["go".to_string(), "rust".to_string()]);
+        assert_eq!(SmartSettings::from_value(Some(&v.to_value())), v);
+        assert!(!SmartSettings::from_value(Some(&json!({"code_lens": 1}))).code_lens);
         // #444: Emmet standardmäßig aus; nur ein ausdrückliches `true` schaltet es ein
         assert!(!d.emmet);
         for off in [json!({}), json!({"emmet": false}), json!({"emmet": 1}), json!({"emmet": "true"}), json!({"emmet": null})] {

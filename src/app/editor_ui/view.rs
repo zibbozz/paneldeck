@@ -76,6 +76,20 @@ pub(super) enum Cmd {
     SaveAll,
     ToggleWrap,
     ToggleMinimap,
+    /// Faltung (#443): Befehl auf die Teilung bzw. Schalter in den Einstellungen.
+    Fold(u64, super::fold_ui::FoldCmd),
+    SetFolding(bool),
+    /// Brotkrümel und haftende Zeilen (#440): Schalter, Symbol-Krümel geklickt (Sprungliste der Geschwister), fokussieren.
+    SetBreadcrumbs(bool),
+    SetStickyLines(bool),
+    CrumbSymbol(u64, usize),
+    CrumbFocus(u64),
+    /// Code-Lens (#438) geklickt: Cursor an die Stelle, dann Verweise bzw. Implementierungen (eigene Befehle).
+    LensRun(u64, usize, crate::lsp::view_features::LensKind),
+    /// Strg+Klick auf einen Inlay-Hinweis (#441): zum Ziel des Teils springen (Verlauf: Alt+← zurück).
+    InlayJump(crate::lsp::features::Location, crate::lsp::proto::Encoding),
+    /// Aufruf- (`false`) bzw. Typhierarchie (`true`) am Cursor der Gruppe (#439).
+    Hierarchy(u64, bool),
     ToggleTree,
     /// Befehls-Palette öffnen.
     OpenPalette,
@@ -288,13 +302,21 @@ impl super::super::App {
         let snippet = self.ed.smart.snippet.as_ref().is_some_and(|s| s.group == g);
         let mut smart_ids: Vec<&str> = vec!["ed_back", "ed_back_alt", "ed_forward", "ed_forward_alt"];
         if text_tab {
-            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt", "ed_rename", "ed_rename_alt", "ed_quick_fix", "ed_quick_fix_alt", "ed_outline", "ed_outline_alt", "ed_symbol_search", "ed_symbol_search_alt"]);
+            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt", "ed_rename", "ed_rename_alt", "ed_quick_fix", "ed_quick_fix_alt", "ed_outline", "ed_outline_alt", "ed_symbol_search", "ed_symbol_search_alt", "ed_call_hierarchy", "ed_type_hierarchy"]);
             // Alt+Umschalt+←/→ gehören ohne Smart-Modus weiter dem Text (Auswahl um ein Zeichen): nur dort verbrauchen (#435).
             if doc.is_some_and(|d| matches!(self.ed.smart.state_of(d), super::smart::State::Running(_))) {
                 smart_ids.extend(["ed_extend_selection", "ed_extend_selection_alt", "ed_shrink_selection", "ed_shrink_selection_alt"]);
             }
         }
         let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
+        // Brotkrümel fokussieren (#440, ohne Standardkürzel)
+        let crumb_key = if text_tab { self.binding("ed_breadcrumbs") } else { None };
+        // Faltung (#443): nur in Text-Reitern.
+        let fold_binds: Vec<(super::fold_ui::FoldCmd, Option<(Modifiers, Key)>)> = if text_tab {
+            super::fold_ui::FoldCmd::ALL.iter().map(|c| (*c, self.binding(c.key_id()))).chain([(super::fold_ui::FoldCmd::Unfold, self.binding("ed_unfold_alt"))]).collect()
+        } else {
+            Vec::new()
+        };
         let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
         let refs_kbd = text_tab && self.ed.refs_keyboard();
         let renaming = self.ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g);
@@ -410,6 +432,8 @@ impl super::super::App {
                         "ed_symbol_search" | "ed_symbol_search_alt" => cmds.push(Cmd::SymbolSearch(g)),
                         "ed_extend_selection" | "ed_extend_selection_alt" => cmds.push(Cmd::ExtendSelection(g)),
                         "ed_shrink_selection" | "ed_shrink_selection_alt" => cmds.push(Cmd::ShrinkSelection(g)),
+                        "ed_call_hierarchy" => cmds.push(Cmd::Hierarchy(g, false)),
+                        "ed_type_hierarchy" => cmds.push(Cmd::Hierarchy(g, true)),
                         _ => cmds.push(Cmd::NavStep(false)),
                     }
                 }
@@ -418,6 +442,18 @@ impl super::super::App {
                 && super::super::consume_key_exact(i, m, k, false)
             {
                 cmds.push(Cmd::ToggleProblems);
+            }
+            if let Some((m, k)) = crumb_key
+                && super::super::consume_key_exact(i, m, k, false)
+            {
+                cmds.push(Cmd::CrumbFocus(g));
+            }
+            for (c, b) in &fold_binds {
+                if let Some((m, k)) = b
+                    && super::super::consume_key_exact(i, *m, *k, false)
+                {
+                    cmds.push(Cmd::Fold(g, *c));
+                }
             }
             for (op, b) in &multi_binds {
                 if let Some((m, k)) = b
@@ -846,6 +882,30 @@ impl super::super::App {
                     self.ed.set_hint(h);
                 }
             }
+            Cmd::InlayJump(loc, enc) => {
+                self.ed.jump_to(&loc, enc);
+            }
+            Cmd::Hierarchy(g, types) => {
+                if let Some(h) = self.ed.hier_open(g, types, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::LensRun(g, at, kind) => {
+                if let Some(idx) = self.ed.panes.groups.get(&g).map(|grp| grp.active)
+                    && let (Some(view), Some(d)) = self.ed.view_doc_mut(g, idx)
+                    && let Some(doc) = d.doc.as_ref()
+                {
+                    view.sels = Some(doc.new_selections(at.min(doc.len_chars())));
+                }
+                use crate::lsp::view_features::LensKind;
+                let h = match kind {
+                    LensKind::References => self.ed.smart_references(g, lang),
+                    LensKind::Implementations => self.ed.smart_goto(g, crate::lsp::features::FeatureKind::Implementation, false, false, lang),
+                };
+                if let Some(h) = h {
+                    self.ed.set_hint(h);
+                }
+            }
             Cmd::NavStep(back) => {
                 if !self.ed.nav_step(back) {
                     self.ed.set_hint(if back { lang.t("Kein Ort zurück.", "Nothing to go back to.") } else { lang.t("Kein Ort vor.", "Nothing to go forward to.") }.to_string());
@@ -997,6 +1057,29 @@ impl super::super::App {
             Cmd::SaveAll => self.editor_save_all(),
             Cmd::ToggleWrap => self.ed.wrap = !self.ed.wrap,
             Cmd::ToggleMinimap => self.ed.minimap = !self.ed.minimap,
+            Cmd::Fold(g, c) => {
+                if let Some(h) = self.ed.fold_cmd(g, c, prefs.folding, lang) {
+                    self.ed.hint = Some((h, std::time::Instant::now()));
+                }
+            }
+            Cmd::SetFolding(on) => self.settings.editor.folding = on,
+            Cmd::SetBreadcrumbs(on) => {
+                self.settings.editor.breadcrumbs = on;
+                self.ed.crumb_popup = None;
+            }
+            Cmd::SetStickyLines(on) => self.settings.editor.sticky_lines = on,
+            Cmd::CrumbSymbol(g, row) => {
+                if let Some(h) = self.ed.outline_jump_siblings(g, row, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::CrumbFocus(g) => {
+                if !prefs.breadcrumbs {
+                    self.ed.set_hint(lang.t("Brotkrümel sind aus (Menü Ansicht).", "Breadcrumbs are off (View menu).").to_string());
+                } else if let Some(h) = self.ed.crumbs_focus(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
             Cmd::ToggleTree => self.ed.tree_open = !self.ed.tree_open,
             Cmd::OpenPalette => self.palette = Some(super::super::Palette { query: String::new(), sel: 0 }),
             Cmd::Format(g, op) => {
@@ -1465,6 +1548,7 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     // Sprungliste der Gliederung (#397, Strg+R).
     if ed.smart.outline.jump.is_some() {
         super::smart_outline::jump_popup(ctx, ed, lang, cmds);
+        super::breadcrumbs::dir_popup(ctx, ed, lang, cmds);
     }
     // Suchfeld „Symbol im Projekt“ (#433, Strg+T).
     if ed.smart.symbols.search.is_some() {
@@ -1633,6 +1717,14 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     if let Some(d) = ed.docs.get_mut(&doc_id) {
         d.ensure_loaded(cx.prefs);
     }
+    // Brotkrümel (#440): Ordner › Datei › Symbole; nicht in großen Dateien.
+    if cx.prefs.breadcrumbs && !ed.docs.get(&doc_id).is_some_and(|d| d.is_large(cx.prefs)) {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), super::breadcrumbs::BAR_H));
+        super::breadcrumbs::bar(ui, r, g, doc_id, ed, focused, cx.lang, cmds);
+        body.min.y += super::breadcrumbs::BAR_H;
+    } else {
+        ed.crumb_rects.remove(&g);
+    }
     // Hinweisleisten
     for bar_kind in info_bars(ed.docs.get(&doc_id), cx.prefs) {
         let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
@@ -1720,6 +1812,15 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let rev_now = ed.docs.get(&doc_id).and_then(|e| e.doc.as_ref()).map(|d| d.revision());
     let occurrences = rev_now.and_then(|r| ed.extra_occurrences(doc_id, r));
     let swatches = rev_now.and_then(|r| ed.extra_swatches(doc_id, r));
+    // Faltung (#443): gespeicherten Zustand einmal je Dokument übernehmen; mit Server warten gespeicherte Falten auf
+    // seine Bereiche.
+    let fold_server = ed.fold_server_expected(doc_id);
+    // Code-Lens (#438, Standard aus): nur mit Daten des Servers.
+    let lens = if cx.prefs.smart_code_lens { ed.view_lens(doc_id) } else { None };
+    // Inlay-Hinweise (#441, Standard aus) und Farben des Servers (#442, Standard an).
+    let inlays = if cx.prefs.smart_inlay { ed.view_inlays(doc_id, cx.prefs.smart_inlay_types, cx.prefs.smart_inlay_params) } else { None };
+    let sem = if cx.prefs.smart_semantic { ed.view_sem(doc_id) } else { None };
+    ed.fold_seed(doc_id, cx.prefs.folding);
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -1728,7 +1829,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let marks = d.marks.result.clone().filter(|_| cx.prefs.markers);
     let base_git = d.marks.base.as_ref().is_some_and(|b| b.is_git());
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
-    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link, occurrences: occurrences.as_deref().map(Vec::as_slice), swatches: swatches.as_deref().map(Vec::as_slice) };
+    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link, occurrences: occurrences.as_deref().map(Vec::as_slice), swatches: swatches.as_deref().map(Vec::as_slice), extras: text::Extras { fold_server, lens, inlays, sem, ..Default::default() } };
     let tcx_link_shown = tcx.link.is_some();
     let out = text::show(ui, body, d, view, &tcx);
     // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
@@ -1747,6 +1848,16 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     }
     if let Some((i, at)) = out.swatch_click {
         cmds.push(Cmd::ColorOpen(g, i, at));
+    }
+    if let Some((at, kind)) = out.lens_click {
+        cmds.push(Cmd::FocusGroup(g));
+        cmds.push(Cmd::LensRun(g, at, kind));
+    }
+    if let Some((loc, enc)) = out.inlay_jump.clone() {
+        cmds.push(Cmd::InlayJump(loc, enc));
+    }
+    if let Some(v) = out.visible_lines {
+        ed.smart.view.visible.insert(doc_id, v);
     }
     if let Some(at) = out.caret
         && ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g && b.doc == doc_id)
@@ -2389,6 +2500,10 @@ fn tree_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
     super::smart_outline::tabs(ui, ed, lang);
     if ed.smart.outline.tab == super::smart_outline::LeftTab::Outline {
         super::smart_outline::panel(ui, ed, lang, cmds);
+        return;
+    }
+    if ed.smart.outline.tab == super::smart_outline::LeftTab::Hierarchy {
+        super::smart_hier::panel(ui, ed, lang, cmds);
         return;
     }
     ui.horizontal(|ui| {

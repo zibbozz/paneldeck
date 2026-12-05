@@ -484,6 +484,32 @@ impl Document {
         Some(first.unwrap_or(0))
     }
 
+    /// Map char positions taken at revision `rev` to the current text (#443 folds, #442 semantic colours follow the
+    /// text). `false` when the change log no longer reaches back that far (or the text was replaced): positions unusable.
+    pub fn map_positions(&self, rev: u64, pos: &mut [usize], assoc: Assoc) -> bool {
+        if rev > self.revision {
+            return false;
+        }
+        if rev == self.revision {
+            return true;
+        }
+        if !self.log.front().is_some_and(|(first, _)| *first <= rev + 1) {
+            return false;
+        }
+        for (r, cs) in self.log.iter() {
+            if *r > rev {
+                for p in pos.iter_mut() {
+                    *p = cs.map_pos(*p, assoc);
+                }
+            }
+        }
+        let len = self.len_chars();
+        for p in pos.iter_mut() {
+            *p = (*p).min(len);
+        }
+        true
+    }
+
     // ---- syncing views ----
 
     /// Selections for a new view: a cursor at `pos`, synced to the current revision.

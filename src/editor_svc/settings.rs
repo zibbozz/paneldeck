@@ -14,6 +14,8 @@
 //! Ab 3.3.0 (#367, Smart-Modus): `smart` (Grenzen, Schalter, eigene Server, abgewählte Server; siehe
 //! [`crate::lsp::SmartSettings`]); der Modus `smart` in `default_mode`/`language_modes`.
 //! Ab 3.5.0 (#397): `ai` (KI-Inline-Vervollständigung, standardmäßig aus; siehe [`super::ai::AiSettings`]).
+//! Ab 3.12.0 (Editor-Ansicht): `folding` (#443, Standard an), `fold_arrows` (`hover`/`always`/`never`), `breadcrumbs`
+//! (#440, Standard an), `sticky_lines` (#440, Standard aus) und `sticky_max` (1–10, Standard 5).
 
 use crate::editor::syntax::{Mode, UserMap};
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,32 @@ impl MarkerBase {
         match s.trim().to_ascii_lowercase().as_str() {
             "git" => Some(MarkerBase::Git),
             "disk" => Some(MarkerBase::Disk),
+            _ => None,
+        }
+    }
+}
+
+/// Haftende Zeilen (#440): Standard und Grenzen der Höchstzahl.
+pub const DEFAULT_STICKY_MAX: u32 = 5;
+pub const STICKY_MAX_RANGE: (u32, u32) = (1, 10);
+
+/// Pfeile der Faltung im Rand (#443): `hover` = offene Pfeile nur mit der Maus über dem Rand (eingeklappte immer),
+/// `always`, `never`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FoldArrows {
+    #[default]
+    Hover,
+    Always,
+    Never,
+}
+
+impl FoldArrows {
+    pub fn from_id(s: &str) -> Option<FoldArrows> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hover" => Some(FoldArrows::Hover),
+            "always" => Some(FoldArrows::Always),
+            "never" => Some(FoldArrows::Never),
             _ => None,
         }
     }
@@ -132,6 +160,15 @@ pub struct EditorSettings {
     pub multi_cursor_middle: bool,
     /// `editor_read` liefert zusätzlich die Auswahlen des Nutzers (#394, Feld `selections`). Standard aus.
     pub agent_selections: bool,
+    /// Faltung (#443): Bereiche aus dem Sprachserver bzw. dem Text, Standard an (eingeklappt wird nur auf Wunsch).
+    pub folding: bool,
+    /// Pfeile der Faltung im Rand, Standard `hover`.
+    pub fold_arrows: FoldArrows,
+    /// Brotkrümel über dem Text (#440, Standard an): Ordner › Datei › Symbole (Symbole nur im Smart-Modus).
+    pub breadcrumbs: bool,
+    /// Haftende Zeilen (#440, Standard aus): Kopfzeilen der umgebenden Blöcke oben am Text, höchstens `sticky_max`.
+    pub sticky_lines: bool,
+    pub sticky_max: u32,
     /// Smart-Modus (#367): Grenzen, Schalter, Server je Sprache.
     pub smart: crate::lsp::SmartSettings,
     /// KI-Inline-Vervollständigung (#397, 3.5.0; standardmäßig aus).
@@ -164,6 +201,11 @@ impl Default for EditorSettings {
             multi_cursor_alt_click: false,
             multi_cursor_middle: false,
             agent_selections: false,
+            folding: true,
+            fold_arrows: FoldArrows::Hover,
+            breadcrumbs: true,
+            sticky_lines: false,
+            sticky_max: DEFAULT_STICKY_MAX,
             smart: crate::lsp::SmartSettings::default(),
             ai: super::ai::AiSettings::default(),
         }
@@ -247,6 +289,12 @@ impl EditorSettings {
             multi_cursor_alt_click: flag("multi_cursor_alt_click"),
             multi_cursor_middle: flag("multi_cursor_middle"),
             agent_selections: flag("agent_selections"),
+            // Standard an: aus nur bei ausdrücklichem `false`.
+            folding: o.get("folding").and_then(Value::as_bool) != Some(false),
+            fold_arrows: o.get("fold_arrows").and_then(Value::as_str).and_then(FoldArrows::from_id).unwrap_or_default(),
+            breadcrumbs: o.get("breadcrumbs").and_then(Value::as_bool) != Some(false),
+            sticky_lines: flag("sticky_lines"),
+            sticky_max: num("sticky_max", DEFAULT_STICKY_MAX, STICKY_MAX_RANGE),
             smart: crate::lsp::SmartSettings::from_value(o.get("smart")),
             ai: super::ai::AiSettings::from_value(o.get("ai")),
         }
@@ -349,11 +397,14 @@ mod tests {
                 "ai",
                 "autosave",
                 "autosave_delay_ms",
+                "breadcrumbs",
                 "change_markers",
                 "default_mode",
                 "diff_context",
                 "diff_ignore_whitespace",
                 "diff_layout",
+                "fold_arrows",
+                "folding",
                 "font",
                 "language_map",
                 "language_modes",
@@ -365,7 +416,9 @@ mod tests {
                 "multi_cursor_middle",
                 "search_exclude",
                 "search_include_ignored",
-                "smart"
+                "smart",
+                "sticky_lines",
+                "sticky_max"
             ]
         );
         assert!(!d.multi_cursor && !d.multi_cursor_alt_click && !d.multi_cursor_middle && !d.agent_selections, "mehrere Cursor standardmäßig aus (#394)");
@@ -436,6 +489,12 @@ mod tests {
         let s = EditorSettings::from_value(&json!({"change_markers": true, "marker_base": "DISK", "diff_context": 999, "diff_ignore_whitespace": true, "diff_layout": "unified"}));
         assert!(s.change_markers && s.diff_ignore_whitespace);
         assert_eq!((s.marker_base, s.diff_layout, s.diff_context), (MarkerBase::Disk, DiffLayout::Unified, DIFF_CONTEXT_RANGE.1));
+        // 3.12.0: Faltung und Brotkrümel an, haftende Zeilen aus; falsche Werte → Standard, Höchstzahl begrenzt.
+        let d312 = EditorSettings::from_value(&json!({}));
+        assert!(d312.folding && d312.breadcrumbs && !d312.sticky_lines && d312.fold_arrows == FoldArrows::Hover && d312.sticky_max == DEFAULT_STICKY_MAX);
+        let o312 = EditorSettings::from_value(&json!({"folding": false, "fold_arrows": "ALWAYS", "breadcrumbs": "x", "sticky_lines": true, "sticky_max": 99}));
+        assert!(!o312.folding && o312.breadcrumbs && o312.sticky_lines && o312.fold_arrows == FoldArrows::Always && o312.sticky_max == STICKY_MAX_RANGE.1);
+        assert_eq!(EditorSettings::from_value(&json!({"fold_arrows": "x"})).fold_arrows, FoldArrows::Hover);
         let bad = EditorSettings::from_value(&json!({"change_markers": "yes", "marker_base": "head", "diff_context": "x", "diff_layout": 3}));
         assert_eq!(bad, EditorSettings::default());
         assert_eq!(EditorSettings::from_value(&serde_json::to_value(&s).unwrap()), s);

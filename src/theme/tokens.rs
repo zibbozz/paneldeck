@@ -135,6 +135,14 @@ ui_tokens! {
     code_heading: Code, "Code: Überschrift, Abschnitt", "Code: heading, section";
     code_variable: Code, "Code: Variable, Parameter", "Code: variable, parameter";
     code_invalid: Code, "Code: ungültig", "Code: invalid";
+    code_parameter: Code, "Code: Parameter (Sprachserver)", "Code: parameter (language server)";
+    code_field: Code, "Code: Feld, Eigenschaft (Sprachserver)", "Code: field, property (language server)";
+    code_namespace: Code, "Code: Namensraum, Modul (Sprachserver)", "Code: namespace, module (language server)";
+    code_enum_member: Code, "Code: Enum-Wert (Sprachserver)", "Code: enum member (language server)";
+    code_macro: Code, "Code: Makro (Sprachserver)", "Code: macro (language server)";
+    code_type_parameter: Code, "Code: Typparameter (Sprachserver)", "Code: type parameter (language server)";
+    code_mutable: Code, "Code: veränderliche Variable (Sprachserver)", "Code: mutable variable (language server)";
+    code_static: Code, "Code: statisches Element (Sprachserver)", "Code: static item (language server)";
     diag_error: Code, "Smart-Modus: Fehler (Wellenlinie)", "Smart mode: error (squiggle)";
     diag_warning: Code, "Smart-Modus: Warnung (Wellenlinie)", "Smart mode: warning (squiggle)";
     diag_info: Code, "Smart-Modus: Information (Wellenlinie)", "Smart mode: information (squiggle)";
@@ -338,6 +346,15 @@ pub fn default_expr(name: &str, dark: bool) -> Expr {
         "code_heading" => R("code_function"),
         "code_variable" => R("code_tag"),
         "code_invalid" => R("error"),
+        // 3.12.0 (#442): Farben des Sprachservers, aus den Syntaxfarben abgeleitet.
+        "code_parameter" => R("code_variable"),
+        "code_field" => R("code_attribute"),
+        "code_namespace" => R("code_type"),
+        "code_enum_member" => R("code_constant"),
+        "code_macro" => R("code_preprocessor"),
+        "code_type_parameter" => R("code_type"),
+        "code_mutable" => R("code_variable"),
+        "code_static" => R("code_constant"),
         // Smart-Modus (#367): Diagnosen in den Statusfarben, Hinweise gedämpft.
         "diag_error" => R("error"),
         "diag_warning" => R("warning"),

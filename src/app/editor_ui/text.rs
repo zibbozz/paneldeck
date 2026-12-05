@@ -17,6 +17,7 @@
 
 use super::doc::{DocEntry, Op};
 use crate::editor::syntax::{DocHighlight, Span, Tok};
+use crate::editor::fold;
 use crate::editor::text as et;
 use crate::editor::{Document, Selection, Selections};
 use crate::state::Lang;
@@ -252,13 +253,56 @@ impl View {
 
 /// Visuelle Spalte von `col` in `line` (sehr lange Zeilen: = `col`).
 pub(super) fn vcol(doc: &Document, line: usize, col: usize, tab: usize) -> usize {
-    if doc.line_len(line) >= LONG_LINE { col } else { et::visual_col(doc.rope(), line, col, tab) }
+    let len = doc.line_len(line);
+    if len >= LONG_LINE { col } else { et::visual_col(doc.rope(), line, col, tab) + INLAYS.with(|i| i.borrow().as_ref().map_or(0, |m| m.shift(line, col, len))) }
 }
 
-/// Zeichenspalte zu einer visuellen Spalte in `line` (sehr lange Zeilen: = `v`, begrenzt).
+/// Zeichenspalte zu einer visuellen Spalte in `line` (sehr lange Zeilen: = `v`, begrenzt). Ein Klick in einen
+/// Inlay-Hinweis (#441) liefert seine Stelle.
 pub(super) fn col_at(doc: &Document, line: usize, v: usize, tab: usize) -> usize {
     let len = doc.line_len(line);
-    if len >= LONG_LINE { v.min(len) } else { et::col_for_visual(doc.rope(), line, v, tab) }
+    if len >= LONG_LINE {
+        return v.min(len);
+    }
+    INLAYS.with(|i| {
+        let b = i.borrow();
+        let mut acc = 0usize;
+        if let Some(hs) = b.as_ref().and_then(|m| m.lines.get(&line)) {
+            for h in hs {
+                let hv = et::visual_col(doc.rope(), line, h.col, tab) + acc;
+                if v < hv {
+                    break;
+                }
+                if v < hv + h.width {
+                    return h.col;
+                }
+                acc += h.width;
+            }
+        }
+        et::col_for_visual(doc.rope(), line, v - acc, tab)
+    })
+}
+
+thread_local! {
+    /// Inlay-Hinweise (#441) des gerade gezeichneten Dokuments: verschieben die visuellen Spalten (nur während
+    /// [`show`]; Text, Auswahl und Kopieren sehen sie nie).
+    static INLAYS: std::cell::RefCell<Option<std::sync::Arc<super::smart_marks::Inlays>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Setzt die Hinweise für die Dauer von [`show`] und nimmt sie danach wieder weg.
+struct InlayGuard;
+
+impl InlayGuard {
+    fn set(m: Option<std::sync::Arc<super::smart_marks::Inlays>>) -> InlayGuard {
+        INLAYS.with(|i| *i.borrow_mut() = m);
+        InlayGuard
+    }
+}
+
+impl Drop for InlayGuard {
+    fn drop(&mut self) {
+        INLAYS.with(|i| *i.borrow_mut() = None);
+    }
 }
 
 /// Anfänge (Zeichenspalten) der Bildschirmzeilen einer Textzeile bei Umbruch nach `cols` Spalten: bevorzugt nach einem
@@ -326,6 +370,22 @@ pub(super) struct TextCx<'a> {
     pub occurrences: Option<&'a [(std::ops::Range<usize>, crate::lsp::features::HighlightKind)]>,
     /// Farbwerte im Text (#437): je ein Farbkästchen davor.
     pub swatches: Option<&'a [super::smart_extra::Swatch]>,
+    /// Editor-Ansicht 3.12.0 (#443, #440, #438, #441, #442).
+    pub extras: Extras<'a>,
+}
+
+/// Zusätze der Editor-Ansicht (3.12.0); Standard = nichts davon.
+#[derive(Clone, Default)]
+pub(super) struct Extras<'a> {
+    /// Der Sprachserver liefert Faltbereiche (#443): gespeicherte Falten warten auf seine Bereiche.
+    pub fold_server: bool,
+    /// Code-Lens je Zeile (#438).
+    pub lens: Option<std::sync::Arc<super::smart_view::LensMap>>,
+    /// Inlay-Hinweise (#441) und Farben des Servers (#442).
+    pub inlays: Option<std::sync::Arc<super::smart_marks::Inlays>>,
+    pub sem: Option<std::sync::Arc<super::smart_marks::SemMap>>,
+    #[allow(dead_code)]
+    pub _p: std::marker::PhantomData<&'a ()>,
 }
 
 /// Einträge des Smart-Modus im Kontextmenü (#397): Umbenennen, Quick-Fix, die Code-Aktionen der Cursorzeile.
@@ -384,6 +444,12 @@ pub(super) struct TextOut {
     pub context_opened: bool,
     /// Klick auf ein Farbkästchen (#437): Index in [`TextCx::swatches`] und Unterkante des Kästchens (Anker des Farbwählers).
     pub swatch_click: Option<(usize, Pos2)>,
+    /// Code-Lens (#438) geklickt: Stelle und Art (Paneldeck führt den eigenen Befehl aus).
+    pub lens_click: Option<(usize, crate::lsp::view_features::LensKind)>,
+    /// Sichtbare Zeilen (erste, letzte) – Code-Lens werden nur dort aufgelöst.
+    pub visible_lines: Option<(usize, usize)>,
+    /// Strg+Klick auf einen Inlay-Hinweis (#441): Ziel und Kodierung.
+    pub inlay_jump: Option<(crate::lsp::features::Location, crate::lsp::proto::Encoding)>,
     /// Länge des Texts (Zeichen) vor den Eingaben dieses Bildes und ob Enter den Text geändert hat (#436).
     pub len_before: usize,
     pub newline: bool,
@@ -391,31 +457,64 @@ pub(super) struct TextOut {
 
 /// Eine sichtbare Bildschirmzeile.
 #[derive(Clone, Copy, Debug)]
-struct Row {
-    line: usize,
+pub(super) struct Row {
+    pub line: usize,
     /// Zeichenspalten `start..end` der Zeile.
-    start: usize,
-    end: usize,
+    pub start: usize,
+    pub end: usize,
     /// Visuelle Spalte am Anfang.
-    vstart: usize,
-    y: f32,
-    first: bool,
+    pub vstart: usize,
+    pub y: f32,
+    pub first: bool,
 }
 
 /// Maße des Textfelds.
 pub(super) struct Geo {
-    text: Rect,
-    gutter: Rect,
-    scrollbar: Rect,
-    row_h: f32,
-    cw: f32,
-    wrap_cols: Option<usize>,
-    tab: usize,
+    pub text: Rect,
+    pub gutter: Rect,
+    pub scrollbar: Rect,
+    pub row_h: f32,
+    pub cw: f32,
+    pub wrap_cols: Option<usize>,
+    pub tab: usize,
+    /// Verborgene Zeilen eingeklappter Stellen (#443): sortierte, zusammengefasste Bereiche (einschließlich).
+    pub hidden: std::sync::Arc<Vec<(usize, usize)>>,
+    /// Spalte der Faltpfeile im Rand (#443; leer = keine).
+    pub arrows: Rect,
+    /// Code-Lens (#438): Zeilen mit einer eigenen Lens-Zeile darüber.
+    pub lens: Option<std::sync::Arc<super::smart_view::LensMap>>,
+    /// Inlay-Hinweise (#441) und Farben des Servers (#442).
+    pub inlays: Option<std::sync::Arc<super::smart_marks::Inlays>>,
+    pub sem: Option<std::sync::Arc<super::smart_marks::SemMap>>,
 }
 
 impl Geo {
-    fn x_of(&self, r: &Row, v: usize, scroll_x: f32) -> f32 {
+    pub(super) fn x_of(&self, r: &Row, v: usize, scroll_x: f32) -> f32 {
         self.text.left() + (v as f32 - r.vstart as f32) * self.cw - if self.wrap_cols.is_some() { 0.0 } else { scroll_x }
+    }
+
+    /// Nächste sichtbare Zeile nach `l` (eingeklappte übersprungen; kann `>= n` sein).
+    pub(super) fn next_line(&self, l: usize) -> usize {
+        fold::next_visible(&self.hidden, l)
+    }
+
+    /// Vorige sichtbare Zeile vor `l`.
+    pub(super) fn prev_line(&self, l: usize) -> Option<usize> {
+        fold::prev_visible(&self.hidden, l)
+    }
+
+    pub(super) fn is_hidden(&self, l: usize) -> bool {
+        fold::is_hidden(&self.hidden, l)
+    }
+
+    /// Zusätzliche Bildschirmzeilen über Zeile `l` (Code-Lens, #438).
+    pub(super) fn above(&self, l: usize) -> usize {
+        self.lens.as_ref().is_some_and(|m| m.contains_key(&l)) as usize
+    }
+
+    /// Höhe der Zeile `l` samt Lens-Zeile.
+    pub(super) fn line_h(&self, doc: &Document, l: usize) -> f32 {
+        (rows_of(doc, l, self.wrap_cols, self.tab).len() + self.above(l)) as f32 * self.row_h
     }
 }
 
@@ -455,9 +554,24 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     let tab = doc.tab_width().max(1);
     let (row_h, cw) = ui.fonts_mut(|f| (f.row_height(&cx.font), f.glyph_width(&cx.font, 'M')));
     let cw = cw.max(1.0);
+    // Faltung (#443): Bereiche nachziehen, Berührung verborgenen Texts klappt vor den Eingaben auf. Haftende Zeilen
+    // (#440) brauchen die Bereiche auch ohne Faltung.
+    let fold_on = cx.prefs.folding && !large;
+    d.folds.update(doc, (cx.prefs.folding || cx.prefs.sticky_lines) && !large, cx.extras.fold_server);
+    if !cx.prefs.folding && d.folds.has_collapsed() {
+        d.folds.unfold_all(doc);
+    }
+    if fold_on {
+        let page = ((rect.height() / row_h).floor() as usize).saturating_sub(1).max(1);
+        if super::fold_ui::touch_unfold(ui, doc, view.sels.as_ref(), &mut d.folds, focused, page) {
+            ui.ctx().request_repaint();
+        }
+    }
+    let fold_frame = super::fold_ui::Frame::new(&d.folds, doc);
+    let arrow_w = super::fold_ui::arrow_width(cx.prefs.fold_arrows, fold_on && !fold_frame.ranges.is_empty(), cw);
     let n_lines = doc.len_lines().max(1);
     let digits = n_lines.to_string().len().max(3) as f32;
-    let gutter_w = (digits + 1.5) * cw + 8.0;
+    let gutter_w = (digits + 1.5) * cw + 8.0 + arrow_w;
     let show_minimap = cx.minimap && !large && rect.width() > 420.0;
     let scrollbar = Rect::from_min_max(Pos2::new(rect.right() - SCROLLBAR_W, rect.top()), rect.max);
     let minimap = show_minimap.then(|| Rect::from_min_max(Pos2::new(scrollbar.left() - MINIMAP_W, rect.top()), Pos2::new(scrollbar.left(), rect.bottom())));
@@ -466,7 +580,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     let mut text = Rect::from_min_max(Pos2::new(gutter.right() + 6.0, rect.top() + 2.0), Pos2::new(text_right.max(gutter.right() + 20.0), rect.bottom()));
     let wrap_cols = (cx.wrap && !large).then(|| ((text.width() / cw).floor() as usize).max(8));
     let mut hbar = hbar_prepare(ui, doc, &mut d.width, view, wrap_cols.is_none(), tab, cw, &mut text, gutter.right(), minimap.map(|m| m.left()).unwrap_or(scrollbar.left()), rect.bottom());
-    let geo = Geo { text, gutter, scrollbar, row_h, cw, wrap_cols, tab };
+    let arrows = if arrow_w > 0.0 { Rect::from_min_max(Pos2::new(gutter.right() - arrow_w, gutter.top()), gutter.max) } else { Rect::NOTHING };
+    let geo = Geo { text, gutter, scrollbar, row_h, cw, wrap_cols, tab, hidden: d.folds.hidden.clone(), arrows, lens: cx.extras.lens.clone().filter(|_| !large), inlays: cx.extras.inlays.clone().filter(|_| !large), sem: cx.extras.sem.clone().filter(|_| !large) };
+    let _inlay_guard = InlayGuard::set(geo.inlays.clone());
 
     // ---- Eingaben ----
     let mut edited = false;
@@ -529,7 +645,73 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             out.swatch_click = Some((*i, r.left_bottom()));
         }
     }
-    if out.strip_click.is_none() && out.bulb_click.is_none() && out.swatch_click.is_none() {
+    // Faltung (#443): Klick auf einen Pfeil oder einen Platzhalter klappt um, statt den Cursor zu setzen.
+    let placeholders = super::fold_ui::placeholders(ui, doc, &geo, &rows, &fold_frame, x_scroll, &cx.font, cx.lang);
+    let mut fold_click = None;
+    {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed
+            && resp.hovered()
+            && let Some(p) = pos
+        {
+            fold_click = super::fold_ui::arrow_hit(&geo, &rows, &fold_frame, p).or_else(|| placeholders.iter().find(|(_, r, _)| r.expand(1.0).contains(p)).map(|(l, _, _)| *l));
+        }
+    }
+    // Haftende Zeilen (#440): ein Klick springt zur Kopfzeile, statt den Cursor darunter zu setzen.
+    let sticky_on = cx.prefs.sticky_lines && !large;
+    let sticky = if sticky_on { super::fold_ui::sticky_lines(&fold_frame.ranges, &rows, cx.prefs.sticky_max) } else { Vec::new() };
+    let mut sticky_click = None;
+    {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed
+            && resp.hovered()
+            && let Some(p) = pos
+            && p.x >= geo.gutter.left()
+            && p.x <= geo.text.right()
+        {
+            let i = ((p.y - geo.text.top()) / geo.row_h).floor();
+            if i >= 0.0 && (i as usize) < sticky.len() {
+                sticky_click = Some(sticky[i as usize]);
+            }
+        }
+    }
+    // Code-Lens (#438): Klick auf einen Eintrag führt Paneldecks eigenen Befehl aus.
+    let lens_hits = lens_rects(ui, doc, &geo, &rows, x_scroll, cx);
+    {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed
+            && resp.hovered()
+            && let Some(p) = pos
+            && let Some((_, e)) = lens_hits.iter().find(|(r, _)| r.contains(p))
+        {
+            out.lens_click = Some((e.at, e.kind));
+        }
+    }
+    out.visible_lines = rows.first().zip(rows.last()).map(|(a, b)| (a.line, b.line));
+    // Inlay-Hinweise (#441): Tooltip beim Überfahren, Strg+Klick springt zum Ziel.
+    let mut inlay_hit = false;
+    if let Some(m) = geo.inlays.clone() {
+        let hits = inlay_rects(doc, &geo, &rows, x_scroll, &m);
+        let (pressed, mods, pos, hover) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.interact_pos(), i.pointer.hover_pos()));
+        if let Some(h) = hover
+            && resp.hovered()
+            && let Some((_, e)) = hits.iter().find(|(r, _)| r.contains(h))
+            && let Some(t) = &e.tooltip
+        {
+            resp.clone().on_hover_text_at_pointer(t.as_str());
+        }
+        if pressed
+            && mods.command
+            && resp.hovered()
+            && let Some(p) = pos
+            && let Some((_, e)) = hits.iter().find(|(r, _)| r.contains(p))
+            && let Some(t) = &e.target
+        {
+            out.inlay_jump = Some((t.clone(), m.enc));
+            inlay_hit = true;
+        }
+    }
+    if !inlay_hit && out.strip_click.is_none() && out.bulb_click.is_none() && out.swatch_click.is_none() && fold_click.is_none() && sticky_click.is_none() && out.lens_click.is_none() {
         let full;
         (edited, full) = {
             let (e, f) = mouse(ui, &resp, doc, view, &geo, &rows, cx);
@@ -553,6 +735,25 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     }
     hbar_clamp(doc, view, tab, hbar.as_mut()); // nach dem Rollen beim Ziehen
     paint(ui, rect, doc, view, &geo, &rows, cx, focused, hl.as_deref());
+    {
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        let gutter_hover = hover.is_some_and(|h| geo.gutter.contains(h));
+        super::fold_ui::paint_arrows(ui.painter(), &geo, &rows, &fold_frame, cx.prefs.fold_arrows, gutter_hover);
+        if !edited {
+            super::fold_ui::paint_placeholders(&ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0))), &placeholders, &cx.font, hover);
+        }
+        if hover.is_some_and(|h| placeholders.iter().any(|(_, r, _)| r.contains(h))) && resp.hovered() {
+            resp.clone().on_hover_text(cx.lang.t("Klicken zum Aufklappen", "Click to unfold"));
+        }
+    }
+    if let Some(l) = fold_click
+        && d.folds.toggle(doc, l)
+    {
+        if let Some(s) = view.sels.as_mut() {
+            super::fold_ui::lift_cursors(doc, s, &d.folds.hidden);
+        }
+        ui.ctx().request_repaint();
+    }
     if let Some((b, full)) = bulb {
         super::smart_edit_ui::paint_bulb(ui.painter(), b, full);
         if ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| b.contains(p)) {
@@ -605,6 +806,22 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         {
             resp.clone().on_hover_text(m);
         }
+    }
+    // Code-Lens (#438) in ihren eigenen Zeilen
+    paint_lens(ui, doc, &geo, &rows, scroll, cx, &lens_rects(ui, doc, &geo, &rows, scroll, cx));
+    // Haftende Zeilen (#440) über dem Text
+    if sticky_on {
+        let list = super::fold_ui::sticky_lines(&fold_frame.ranges, &rows, cx.prefs.sticky_max);
+        paint_sticky(ui, doc, &geo, &list, scroll, cx, hl.as_deref());
+    }
+    if let Some(line) = sticky_click {
+        let at = doc.line_to_char(line);
+        let ind = doc.line_string(line).chars().take_while(|c| *c == ' ' || *c == '	').count();
+        view.sels = Some(doc.new_selections(at + ind));
+        view.top_line = line;
+        view.top_off = 0.0;
+        view.reveal = true;
+        ui.ctx().request_repaint();
     }
     if let Some(s) = view.sels.as_ref()
         && let Some(cp) = caret_pos(doc, &geo, &rows, s.primary().head, scroll)
@@ -728,29 +945,32 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
 /// Versatz in der obersten Zeile auf ihre Bildschirmzeilen begrenzen (über Zeilengrenzen weiterwandern).
 fn normalize_scroll(doc: &Document, view: &mut View, g: &Geo) {
     let n = doc.len_lines().max(1);
-    view.top_line = view.top_line.min(n - 1);
+    // Oberste Zeile in einer eingeklappten Stelle (#443): ihre Kopfzeile.
+    view.top_line = fold::visible_at_or_above(&g.hidden, view.top_line.min(n - 1));
     let mut guard = 0;
-    while view.top_off < 0.0 && view.top_line > 0 && guard < 10_000 {
-        view.top_line -= 1;
-        view.top_off += rows_of(doc, view.top_line, g.wrap_cols, g.tab).len() as f32 * g.row_h;
+    while view.top_off < 0.0 && guard < 10_000 {
+        let Some(p) = g.prev_line(view.top_line) else { break };
+        view.top_line = p;
+        view.top_off += g.line_h(doc, view.top_line);
         guard += 1;
     }
     if view.top_off < 0.0 {
         view.top_off = 0.0;
     }
     loop {
-        let h = rows_of(doc, view.top_line, g.wrap_cols, g.tab).len() as f32 * g.row_h;
-        if view.top_off >= h && view.top_line + 1 < n && guard < 10_000 {
+        let h = g.line_h(doc, view.top_line);
+        let next = g.next_line(view.top_line);
+        if view.top_off >= h && next < n && guard < 10_000 {
             view.top_off -= h;
-            view.top_line += 1;
+            view.top_line = next;
             guard += 1;
         } else {
             break;
         }
     }
     // Nicht weiter als bis zur letzten Zeile oben.
-    if view.top_line + 1 >= n {
-        let h = rows_of(doc, view.top_line, g.wrap_cols, g.tab).len() as f32 * g.row_h;
+    if g.next_line(view.top_line) >= n {
+        let h = g.line_h(doc, view.top_line);
         view.top_off = view.top_off.min((h - g.row_h).max(0.0));
     }
 }
@@ -763,6 +983,7 @@ fn visible_rows(doc: &Document, view: &View, g: &Geo, gap: Option<(usize, usize)
     let mut y = g.text.top() - view.top_off;
     let mut line = view.top_line;
     while y < g.text.bottom() && line < n {
+        y += g.above(line) as f32 * g.row_h;
         let starts = rows_of(doc, line, g.wrap_cols, g.tab);
         let len = doc.line_len(line);
         for (i, s) in starts.iter().enumerate() {
@@ -778,7 +999,7 @@ fn visible_rows(doc: &Document, view: &View, g: &Geo, gap: Option<(usize, usize)
         {
             y += n as f32 * g.row_h;
         }
-        line += 1;
+        line = g.next_line(line);
     }
     rows
 }
@@ -865,11 +1086,11 @@ fn reveal_cursor(doc: &Document, view: &mut View, g: &Geo) {
         let mut found = None;
         while l <= lc.line && y < height * 2.0 {
             if l == lc.line {
-                found = Some(y + row as f32 * g.row_h);
+                found = Some(y + (row + g.above(l)) as f32 * g.row_h);
                 break;
             }
-            y += rows_of(doc, l, g.wrap_cols, g.tab).len() as f32 * g.row_h;
-            l += 1;
+            y += g.line_h(doc, l);
+            l = g.next_line(l);
         }
         match found {
             Some(cy) if cy + g.row_h + margin <= height => {}
@@ -878,9 +1099,10 @@ fn reveal_cursor(doc: &Document, view: &mut View, g: &Geo) {
                 // Weit unten: von der Cursorzeile rückwärts eine Höhe auffüllen.
                 let mut rest = height - margin - (row as f32 + 1.0) * g.row_h;
                 let mut l = lc.line;
-                while l > 0 && rest > 0.0 {
-                    l -= 1;
-                    rest -= rows_of(doc, l, g.wrap_cols, g.tab).len() as f32 * g.row_h;
+                while rest > 0.0 {
+                    let Some(p) = g.prev_line(l) else { break };
+                    l = p;
+                    rest -= g.line_h(doc, l);
                 }
                 view.top_line = l;
                 view.top_off = (-rest).max(0.0);
@@ -905,7 +1127,7 @@ fn pos_at(doc: &Document, view: &View, g: &Geo, rows: &[Row], p: Pos2) -> (usize
     let Some(first) = rows.first() else { return (0, 0, 0) };
     let r = if p.y < first.y {
         // Über dem Feld: Zeile davor
-        let line = first.line.saturating_sub(if first.first && first.y >= g.text.top() - 0.5 { 1 } else { 0 });
+        let line = if first.first && first.y >= g.text.top() - 0.5 { g.prev_line(first.line).unwrap_or(first.line) } else { first.line };
         if line != first.line {
             let len = doc.line_len(line);
             let starts = rows_of(doc, line, g.wrap_cols, g.tab);
@@ -917,9 +1139,9 @@ fn pos_at(doc: &Document, view: &View, g: &Geo, rows: &[Row], p: Pos2) -> (usize
     } else {
         rows.iter().rev().find(|r| p.y >= r.y).copied().unwrap_or(*first)
     };
-    let r = if p.y > rows.last().map(|l| l.y + g.row_h).unwrap_or(0.0) && r.line + 1 < doc.len_lines() && rows.last().is_some_and(|l| l.line == r.line && l.end == doc.line_len(r.line)) {
+    let r = if p.y > rows.last().map(|l| l.y + g.row_h).unwrap_or(0.0) && g.next_line(r.line) < doc.len_lines() && rows.last().is_some_and(|l| l.line == r.line && l.end == doc.line_len(r.line)) {
         // Unter der letzten sichtbaren Zeile: nächste Zeile (Ziehen nach unten)
-        let line = r.line + 1;
+        let line = g.next_line(r.line);
         let starts = rows_of(doc, line, g.wrap_cols, g.tab);
         Row { line, start: 0, end: starts.get(1).copied().unwrap_or(doc.line_len(line)), vstart: 0, y: r.y + g.row_h, first: true }
     } else {
@@ -1146,6 +1368,10 @@ pub(super) fn column_rows(doc: &Document, sels: &mut Selections, a: (usize, usiz
     let mut list: Vec<Selection> = Vec::new();
     let mut full = false;
     'outer: for line in lo.0..=hi.0 {
+        // Eingeklappte Zeilen (#443) bekommen keinen Cursor.
+        if g.is_hidden(line) {
+            continue;
+        }
         let starts = rows_of(doc, line, g.wrap_cols, g.tab);
         let len = doc.line_len(line);
         let r0 = if line == lo.0 { lo.1.min(starts.len() - 1) } else { 0 };
@@ -1334,11 +1560,24 @@ fn move_cursors(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, g
             }
         }
         let mut goal = None;
+        // Waagerecht über eine eingeklappte Stelle (#443): vorwärts an den Anfang der Zeile danach, rückwärts ans Ende
+        // der Kopfzeile – nie in verborgenen Text.
+        let skip = |p: usize, forward: bool| -> usize {
+            if g.hidden.is_empty() {
+                return p;
+            }
+            let line = doc.char_to_line(p.min(len));
+            match fold::span_of(&g.hidden, line) {
+                Some((a, b)) if forward => if b + 1 < doc.len_lines() { doc.line_to_char(b + 1) } else { len },
+                Some((a, _)) => et::line_end(rope, a.saturating_sub(1)),
+                None => p,
+            }
+        };
         let head = match mv {
-            Move::Left => et::prev_grapheme(rope, s.head),
-            Move::Right => et::next_grapheme(rope, s.head),
-            Move::WordLeft => word_left(doc, s.head),
-            Move::WordRight => word_right(doc, s.head),
+            Move::Left => skip(et::prev_grapheme(rope, s.head), false),
+            Move::Right => skip(et::next_grapheme(rope, s.head), true),
+            Move::WordLeft => skip(word_left(doc, s.head), false),
+            Move::WordRight => skip(word_right(doc, s.head), true),
             Move::Home => {
                 let lc = et::pos_to_linecol(rope, s.head);
                 let starts = rows_of(doc, lc.line, g.wrap_cols, g.tab);
@@ -1382,12 +1621,12 @@ fn move_cursors(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, g
 /// Maße ohne Textfeld (Tests der Spaltenauswahl, #394).
 #[cfg(test)]
 pub(super) fn test_geo(wrap_cols: Option<usize>, tab: usize) -> Geo {
-    Geo { text: Rect::NOTHING, gutter: Rect::NOTHING, scrollbar: Rect::NOTHING, row_h: 1.0, cw: 1.0, wrap_cols, tab }
+    Geo { text: Rect::NOTHING, gutter: Rect::NOTHING, scrollbar: Rect::NOTHING, row_h: 1.0, cw: 1.0, wrap_cols, tab, hidden: Default::default(), arrows: Rect::NOTHING, lens: None, inlays: None, sem: None }
 }
 
 /// Cursor ohne Textfeld bewegen (Vergleichs-Reiter, #391): senkrecht in Textzeilen (ohne Umbruch).
 pub(super) fn move_in_doc(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, tab: usize) {
-    let g = Geo { text: Rect::NOTHING, gutter: Rect::NOTHING, scrollbar: Rect::NOTHING, row_h: 1.0, cw: 1.0, wrap_cols: None, tab: tab.max(1) };
+    let g = Geo { text: Rect::NOTHING, gutter: Rect::NOTHING, scrollbar: Rect::NOTHING, row_h: 1.0, cw: 1.0, wrap_cols: None, tab: tab.max(1), hidden: Default::default(), arrows: Rect::NOTHING, lens: None, inlays: None, sem: None };
     move_cursors(doc, sels, mv, extend, &g);
 }
 
@@ -1405,17 +1644,20 @@ fn vertical(doc: &Document, pos: usize, goal: Option<usize>, n: usize, down: boo
         if down {
             if row + 1 < starts.len() {
                 row += 1;
-            } else if line < last {
-                line += 1;
+            } else if g.next_line(line) <= last {
+                // ↓ überspringt eingeklappte Stellen (#443).
+                line = g.next_line(line);
                 starts = rows_of(doc, line, g.wrap_cols, g.tab);
                 row = 0;
+            } else if line < last {
+                return (et::line_end(rope, line), gv);
             } else {
                 return (doc.len_chars(), gv);
             }
         } else if row > 0 {
             row -= 1;
-        } else if line > 0 {
-            line -= 1;
+        } else if let Some(p) = g.prev_line(line) {
+            line = p;
             starts = rows_of(doc, line, g.wrap_cols, g.tab);
             row = starts.len() - 1;
         } else {
@@ -1551,7 +1793,8 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
         if r.first {
             let cur = primary_line == Some(r.line);
             let num = (r.line + 1).to_string();
-            painter.text(Pos2::new(g.gutter.right() - 6.0, r.y), Align2::RIGHT_TOP, num, cx.font.clone(), if cur { fg } else { dim.gamma_multiply(0.8) });
+            let nx = if g.arrows.width() > 0.0 { g.arrows.left() - 2.0 } else { g.gutter.right() - 6.0 };
+            painter.text(Pos2::new(nx, r.y), Align2::RIGHT_TOP, num, cx.font.clone(), if cur { fg } else { dim.gamma_multiply(0.8) });
         }
     }
     // Treffer der Suche und Agenten-Markierungen im sichtbaren Bereich
@@ -1593,9 +1836,19 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
     }
     // Text (im Syntax-Modus mit den Farben des Themes)
     let pal = hl.map(|_| code_palette(&u));
+    let sem_pal = g.sem.as_ref().map(|_| super::smart_marks::sem_palette(&u));
     for r in rows {
         let spans = hl.and_then(|h| h.spans(r.line));
-        paint_row(&text_p, doc, g, r, scroll, fg, dim, &cx.font, spans.zip(pal.as_ref()));
+        let sem = g.sem.as_ref().and_then(|m| m.get(&r.line)).map(|v| v.as_slice()).zip(sem_pal.as_ref());
+        paint_row(&text_p, doc, g, r, scroll, fg, dim, &cx.font, spans.zip(pal.as_ref()), sem);
+    }
+    // Inlay-Hinweise (#441): gedämpft auf leichter Fläche, nicht Teil des Texts.
+    if let Some(m) = g.inlays.as_ref() {
+        let bg = u.hover_bg.gamma_multiply(0.7);
+        for (r, e) in inlay_rects(doc, g, rows, scroll, m) {
+            text_p.rect_filled(r.shrink2(Vec2::new(0.0, 1.0)), 3.0, bg);
+            text_p.text(r.left_top(), Align2::LEFT_TOP, &e.text, cx.font.clone(), dim);
+        }
     }
     // Cursor
     let blink_on = !focused || {
@@ -1625,6 +1878,104 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
         painter.rect_filled(r, 0.0, cx.theme.bg.to_opaque());
         painter.galley(p, gal, fg);
         painter.line_segment([Pos2::new(r.left(), r.bottom() - 1.0), Pos2::new(r.right(), r.bottom() - 1.0)], Stroke::new(1.0_f32, fg));
+    }
+}
+
+/// Flächen der Inlay-Hinweise (#441) in den gezeigten Zeilen.
+fn inlay_rects<'m>(doc: &Document, g: &Geo, rows: &[Row], scroll: f32, m: &'m super::smart_marks::Inlays) -> Vec<(Rect, &'m super::smart_marks::InlayEntry)> {
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(hs) = m.lines.get(&r.line) else { continue };
+        let len = doc.line_len(r.line);
+        let last = r.end >= len;
+        let mut acc = 0usize;
+        for h in hs {
+            let hv = et::visual_col(doc.rope(), r.line, h.col, g.tab) + acc;
+            acc += h.width;
+            let inside = (h.col >= r.start && h.col < r.end) || (h.col == len && last) || (h.col == r.start && r.start == r.end);
+            if !inside {
+                continue;
+            }
+            let x = g.x_of(r, hv, scroll);
+            out.push((Rect::from_min_size(Pos2::new(x, r.y), Vec2::new(h.width as f32 * g.cw, g.row_h)), h));
+        }
+    }
+    out
+}
+
+/// Flächen der Code-Lens-Einträge (#438): in der Zeile über der ersten Bildschirmzeile des Symbols, eingerückt wie
+/// dessen Text, Einträge mit „ | “ getrennt.
+fn lens_rects(ui: &Ui, doc: &Document, g: &Geo, rows: &[Row], scroll: f32, cx: &TextCx) -> Vec<(Rect, super::smart_view::LensEntry)> {
+    let Some(m) = g.lens.as_ref() else { return Vec::new() };
+    let small = FontId::new(cx.font.size * 0.82, cx.font.family.clone());
+    let sep = ui.fonts_mut(|f| f.layout_no_wrap(" | ".into(), small.clone(), Color32::WHITE).size().x);
+    let mut out = Vec::new();
+    for r in rows.iter().filter(|r| r.first) {
+        let Some(list) = m.get(&r.line) else { continue };
+        let ind = doc.line_string(r.line).chars().take_while(|c| *c == ' ' || *c == '\t').count();
+        let mut x = g.x_of(r, vcol(doc, r.line, ind, g.tab), scroll);
+        let y = r.y - g.row_h;
+        for e in list {
+            let w = ui.fonts_mut(|f| f.layout_no_wrap(e.title.clone(), small.clone(), Color32::WHITE).size().x);
+            out.push((Rect::from_min_size(Pos2::new(x, y + 1.0), Vec2::new(w, g.row_h - 2.0)), e.clone()));
+            x += w + sep;
+        }
+    }
+    out
+}
+
+fn paint_lens(ui: &Ui, doc: &Document, g: &Geo, rows: &[Row], _scroll: f32, cx: &TextCx, hits: &[(Rect, super::smart_view::LensEntry)]) {
+    if hits.is_empty() {
+        return;
+    }
+    let _ = (doc, rows);
+    let p = ui.painter_at(g.text);
+    let small = FontId::new(cx.font.size * 0.82, cx.font.family.clone());
+    let dim = style::dim(ui).gamma_multiply(0.85);
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    for (k, (r, e)) in hits.iter().enumerate() {
+        let hot = hover.is_some_and(|h| r.contains(h));
+        let col = if hot { style::accent() } else { dim };
+        p.text(Pos2::new(r.left(), r.center().y), Align2::LEFT_CENTER, &e.title, small.clone(), col);
+        if hot {
+            p.line_segment([Pos2::new(r.left(), r.bottom()), r.right_bottom()], Stroke::new(1.0_f32, col));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if hits.get(k + 1).is_some_and(|(n, _)| (n.top() - r.top()).abs() < 0.5) {
+            p.text(Pos2::new(r.right(), r.center().y), Align2::LEFT_CENTER, " | ", small.clone(), dim.gamma_multiply(0.7));
+        }
+    }
+}
+
+/// Haftende Zeilen (#440): Kopfzeilen der umgebenden Blöcke oben im Textfeld (deckend, mit Zeilennummer), unten eine
+/// feine Linie. Lange Zeilen enden am Rand des Textfelds.
+fn paint_sticky(ui: &Ui, doc: &Document, g: &Geo, lines: &[usize], scroll: f32, cx: &TextCx, hl: Option<&DocHighlight>) {
+    if lines.is_empty() {
+        return;
+    }
+    let u = style::ui();
+    let area = Rect::from_min_size(Pos2::new(g.gutter.left(), g.text.top()), Vec2::new(g.text.right() - g.gutter.left(), lines.len() as f32 * g.row_h));
+    let p = ui.painter_at(area);
+    p.rect_filled(area, 0.0, cx.theme.bg.to_opaque());
+    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|h| area.contains(*h));
+    let pal = hl.map(|_| code_palette(&u));
+    let text_p = p.with_clip_rect(g.text.intersect(area));
+    for (i, &line) in lines.iter().enumerate() {
+        let y = g.text.top() + i as f32 * g.row_h;
+        let row_rect = Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), g.row_h));
+        if hover.is_some_and(|h| row_rect.contains(h)) {
+            p.rect_filled(row_rect, 0.0, u.hover_bg);
+        }
+        let nx = if g.arrows.width() > 0.0 { g.arrows.left() - 2.0 } else { g.gutter.right() - 6.0 };
+        p.text(Pos2::new(nx, y), Align2::RIGHT_TOP, (line + 1).to_string(), cx.font.clone(), style::dim(ui).gamma_multiply(0.8));
+        let end = doc.line_len(line).min(LONG_LINE);
+        let r = Row { line, start: 0, end, vstart: 0, y, first: true };
+        let spans = hl.and_then(|h| h.spans(line));
+        paint_row(&text_p, doc, g, &r, if g.wrap_cols.is_some() { 0.0 } else { scroll }, cx.theme.fg, style::dim(ui), &cx.font, spans.zip(pal.as_ref()), None);
+    }
+    p.line_segment([area.left_bottom(), area.right_bottom()], Stroke::new(1.0_f32, u.border));
+    if hover.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }
 
@@ -1802,8 +2153,29 @@ fn paint_range(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: 
 /// Zeichen einzeln im Raster, Steuerzeichen als gedämpfter Punkt. Nur der sichtbare Teil (waagerechter Bildlauf).
 /// `syntax`: Farbbereiche der Zeile (Zeichenspalten) und die Farben der Klassen.
 #[allow(clippy::too_many_arguments)]
-fn paint_row(p: &egui::Painter, doc: &Document, g: &Geo, r: &Row, scroll: f32, fg: Color32, dim: Color32, font: &FontId, syntax: Option<(&[Span], &[Color32; 17])>) {
+fn paint_row(p: &egui::Painter, doc: &Document, g: &Geo, r: &Row, scroll: f32, fg: Color32, dim: Color32, font: &FontId, syntax: Option<(&[Span], &[Color32; 17])>, sem: Option<(&[super::smart_marks::SemSpan], &[Color32; super::smart_marks::SEM_N])>) {
     let line = doc.line(r.line);
+    // Inlay-Hinweise (#441) dieser Zeile: schieben die folgenden Zeichen nach rechts.
+    let hints: Vec<(usize, usize)> = g.inlays.as_ref().and_then(|m| m.lines.get(&r.line)).map(|v| v.iter().map(|h| (h.col, h.width)).collect()).unwrap_or_default();
+    let line_len = doc.line_len(r.line);
+    let mut hi = hints.iter().take_while(|(c, _)| *c < r.start || (*c == r.start && r.start < line_len)).count();
+    let mut extra = 0usize;
+    // Farben des Servers (#442) über der Syntaxfärbung; veraltete Bereiche durchgestrichen.
+    let mut sj = 0usize;
+    let mut sem_at = |ci: usize| -> Option<Color32> {
+        let (spans, pal) = sem?;
+        while sj < spans.len() && spans[sj].end <= ci {
+            sj += 1;
+        }
+        spans.get(sj).filter(|s| s.start <= ci).and_then(|s| s.style).map(|st| pal[st as usize])
+    };
+    if let Some((spans, _)) = sem {
+        for s in spans.iter().filter(|s| s.deprecated && s.end > r.start && s.start < r.end) {
+            let (a, b) = (vcol(doc, r.line, s.start.max(r.start), g.tab), vcol(doc, r.line, s.end.min(r.end), g.tab));
+            let y = r.y + g.row_h * 0.55;
+            p.line_segment([Pos2::new(g.x_of(r, a, scroll), y), Pos2::new(g.x_of(r, b, scroll), y)], Stroke::new(1.0_f32, dim));
+        }
+    }
     let long = doc.line_len(r.line) >= LONG_LINE;
     let first_v = if g.wrap_cols.is_some() { r.vstart } else { (scroll / g.cw).floor() as usize };
     let max_v = first_v + (g.text.width() / g.cw).ceil() as usize + 2;
@@ -1819,6 +2191,9 @@ fn paint_row(p: &egui::Painter, doc: &Document, g: &Geo, r: &Row, scroll: f32, f
     // Farbe der Zeichenspalte `ci` (die Bereiche sind sortiert; `si` wandert mit).
     let mut si = 0usize;
     let mut color_at = |ci: usize| -> Color32 {
+        if let Some(c) = sem_at(ci) {
+            return c;
+        }
         let Some((spans, pal)) = syntax else { return fg };
         while si < spans.len() && (spans[si].end as usize) <= ci {
             si += 1;
@@ -1836,10 +2211,16 @@ fn paint_row(p: &egui::Painter, doc: &Document, g: &Geo, r: &Row, scroll: f32, f
         return;
     }
     for (k, c) in line.slice(skip..end).chars().enumerate() {
+        while hi < hints.len() && hints[hi].0 <= skip + k {
+            flush(&mut run, run_v, run_col);
+            v += hints[hi].1;
+            extra += hints[hi].1;
+            hi += 1;
+        }
         if v > max_v {
             break;
         }
-        let w = if long { 1 } else { et::char_width(c, v, g.tab) };
+        let w = if long { 1 } else { et::char_width(c, v - extra, g.tab) };
         if v + w < first_v {
             v += w;
             continue;
@@ -1884,15 +2265,23 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
         painter.rect_filled(m, 0.0, cx.theme.bg);
     }
     painter.line_segment([m.left_top(), m.left_bottom()], Stroke::new(1.0_f32, u.border.gamma_multiply(0.5)));
-    let n = doc.len_lines();
+    // Eingeklappte Zeilen (#443) zeigt die Minimap nicht: sie rechnet in sichtbaren Zeilen (Index).
+    let hidden_total: usize = g.hidden.iter().map(|(a, b)| b + 1 - a).sum();
+    let n = doc.len_lines().saturating_sub(hidden_total).max(1);
+    let idx_of = |line: usize| line - fold::hidden_before(&g.hidden, line);
     let fit = (m.height() / MINIMAP_ROW).floor() as usize;
     let vis_lines = ((g.text.height() / g.row_h).ceil() as usize).max(1);
+    let top_idx = idx_of(view.top_line);
     // Erste Zeile der Minimap: so, dass der sichtbare Ausschnitt mitwandert.
-    let first = if n <= fit { 0 } else { ((view.top_line as f64 / (n - vis_lines.min(n)).max(1) as f64) * (n - fit) as f64) as usize };
+    let first = if n <= fit { 0 } else { ((top_idx as f64 / (n - vis_lines.min(n)).max(1) as f64) * (n - fit) as f64) as usize };
     let first = first.min(n.saturating_sub(fit));
     let scale = (m.width() - 8.0) / MINIMAP_COLS as f32;
     let col = cx.theme.fg.gamma_multiply(0.45);
-    for (i, line) in (first..n.min(first + fit)).enumerate() {
+    let mut line = fold::line_of_index(&g.hidden, first);
+    for i in 0..n.min(first + fit).saturating_sub(first) {
+        if line >= doc.len_lines() {
+            break;
+        }
         let y = m.top() + i as f32 * MINIMAP_ROW;
         let mut v = 0usize;
         let mut run_start: Option<usize> = None;
@@ -1915,11 +2304,12 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
         if let Some(s) = run_start {
             painter.rect_filled(Rect::from_min_max(Pos2::new(m.left() + 4.0 + s as f32 * scale, y), Pos2::new(m.left() + 4.0 + v.min(MINIMAP_COLS) as f32 * scale, y + MINIMAP_ROW - 0.6)), 0.0, col);
         }
+        line = g.next_line(line);
     }
     // Änderungsmarken (#385) am linken Rand der Minimap
     if let Some(mk) = cx.marks {
-        for hk in mk.hunks.iter().filter(|h| h.lines.end.max(h.lines.start + 1) > first && h.lines.start < first + fit) {
-            let y0 = m.top() + hk.lines.start.saturating_sub(first) as f32 * MINIMAP_ROW;
+        for hk in mk.hunks.iter().filter(|h| idx_of(h.lines.end).max(idx_of(h.lines.start) + 1) > first && idx_of(h.lines.start) < first + fit) {
+            let y0 = m.top() + idx_of(hk.lines.start).saturating_sub(first) as f32 * MINIMAP_ROW;
             let hh = (hk.lines.len().max(1) as f32 * MINIMAP_ROW).max(2.0);
             painter.rect_filled(Rect::from_min_size(Pos2::new(m.left() + 1.0, y0), Vec2::new(2.5, hh)), 0.0, super::marks::color(hk, &u));
         }
@@ -1928,6 +2318,10 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
     if let Some(occ) = cx.occurrences {
         for (r, k) in occ.iter().take(2000) {
             let line = doc.char_to_line(r.start.min(doc.len_chars()));
+            if g.is_hidden(line) {
+                continue;
+            }
+            let line = idx_of(line);
             if line >= first && line < first + fit {
                 let y = m.top() + (line - first) as f32 * MINIMAP_ROW;
                 painter.rect_filled(Rect::from_min_size(Pos2::new(m.right() - 4.0, y), Vec2::new(3.0, MINIMAP_ROW)), 0.0, occurrence_colors(*k, &u).1);
@@ -1935,7 +2329,7 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
         }
     }
     // Sichtbarer Ausschnitt
-    let vy = m.top() + (view.top_line.saturating_sub(first)) as f32 * MINIMAP_ROW;
+    let vy = m.top() + (top_idx.saturating_sub(first)) as f32 * MINIMAP_ROW;
     let vr = Rect::from_min_size(Pos2::new(m.left() + 1.0, vy), Vec2::new(m.width() - 1.0, vis_lines as f32 * MINIMAP_ROW));
     painter.rect_filled(vr, 0.0, u.hover_bg.gamma_multiply(0.6));
     // Bedienung
@@ -1947,7 +2341,7 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
         if resp.dragged() || resp.clicked() {
             let grab = view.minimap_drag.unwrap_or(vis_lines as f32 * MINIMAP_ROW / 2.0).clamp(0.0, vis_lines as f32 * MINIMAP_ROW);
             let line = first as f32 + ((p.y - grab - m.top()) / MINIMAP_ROW);
-            view.top_line = (line.max(0.0) as usize).min(n.saturating_sub(1));
+            view.top_line = fold::line_of_index(&g.hidden, (line.max(0.0) as usize).min(n.saturating_sub(1)));
             view.top_off = 0.0;
         }
     }
@@ -1962,7 +2356,10 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
 /// Senkrechte Bildlaufleiste (nach Zeilen); Ziehen des Griffs oder Klick daneben.
 fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[Row], cx: &TextCx) {
     let u = style::ui();
-    let n = doc.len_lines().max(1) as f32;
+    // In sichtbaren Zeilen (#443: eingeklappte zählen nicht).
+    let hidden_total: usize = g.hidden.iter().map(|(a, b)| b + 1 - a).sum();
+    let idx_of = |line: usize| (line - fold::hidden_before(&g.hidden, line)) as f32;
+    let n = doc.len_lines().saturating_sub(hidden_total).max(1) as f32;
     let vis = rows.iter().map(|r| r.line).collect::<std::collections::BTreeSet<_>>().len().max(1) as f32;
     if vis >= n && view.top_line == 0 && cx.marks.is_none_or(|m| m.hunks.is_empty()) && cx.occurrences.is_none() {
         return;
@@ -1970,7 +2367,7 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
     let track = g.scrollbar.shrink2(Vec2::new(2.0, 2.0));
     if let Some(m) = cx.marks {
         for hk in &m.hunks {
-            let y = track.top() + hk.lines.start as f32 / n * track.height();
+            let y = track.top() + idx_of(hk.lines.start) / n * track.height();
             let hh = (hk.lines.len() as f32 / n * track.height()).max(2.0);
             ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.scrollbar.left() + 1.0, y), Vec2::new(3.0, hh)), 0.0, super::marks::color(hk, &u));
         }
@@ -1979,12 +2376,12 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
     if let Some(occ) = cx.occurrences {
         for (r, k) in occ.iter().take(2000) {
             let line = doc.char_to_line(r.start.min(doc.len_chars()));
-            let y = track.top() + line as f32 / n * track.height();
+            let y = track.top() + idx_of(line) / n * track.height();
             ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.scrollbar.left() + 5.0, y), Vec2::new(3.0, 2.0)), 0.0, occurrence_colors(*k, &u).1);
         }
     }
     let h = (track.height() * (vis / n)).clamp(24.0, track.height());
-    let frac = view.top_line as f32 / (n - 1.0).max(1.0);
+    let frac = idx_of(view.top_line) / (n - 1.0).max(1.0);
     let y = track.top() + (track.height() - h) * frac.clamp(0.0, 1.0);
     let thumb = Rect::from_min_size(Pos2::new(track.left(), y), Vec2::new(track.width(), h));
     let resp = ui.interact(g.scrollbar, cx.id.with("vscroll"), Sense::click_and_drag());
@@ -1997,7 +2394,7 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
         if resp.dragged() || resp.clicked() {
             let grab = view.scroll_drag.unwrap_or(h / 2.0);
             let f = ((p.y - grab - track.top()) / (track.height() - h).max(1.0)).clamp(0.0, 1.0);
-            view.top_line = (f * (n - 1.0)).round() as usize;
+            view.top_line = fold::line_of_index(&g.hidden, (f * (n - 1.0)).round() as usize);
             view.top_off = 0.0;
         }
     }

@@ -36,6 +36,8 @@ pub(crate) enum LeftTab {
     #[default]
     Files,
     Outline,
+    /// Aufruf- und Typhierarchie (#439).
+    Hierarchy,
 }
 
 /// Eine Zeile der (abgeflachten) Gliederung.
@@ -103,6 +105,8 @@ pub(crate) struct Jump {
     focus: bool,
     /// Auswahl hat sich geändert: in den Blick rollen.
     scroll: bool,
+    /// Brotkrümel (#440): nur die Geschwister dieses Symbols (gleiche umgebende Zeile), vorgewählt.
+    pub siblings_of: Option<usize>,
 }
 
 pub(crate) struct Outline {
@@ -219,6 +223,12 @@ pub(crate) fn visible(rows: &[Row], filter: &str) -> Vec<usize> {
         }
     }
     keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect()
+}
+
+/// Sprungliste der Brotkrümel (#440): nur Symbole mit derselben umgebenden Zeile wie `row`, sonst wie [`jump_items`].
+pub(crate) fn sibling_items(rows: &[Row], row: usize, query: &str) -> Vec<usize> {
+    let Some(parent) = rows.get(row).map(|r| r.parent) else { return jump_items(rows, query) };
+    jump_items(rows, query).into_iter().filter(|i| rows[*i].parent == parent).collect()
 }
 
 /// Treffer der Sprungliste: ohne Suchtext in der Reihenfolge des Dokuments, sonst nach Punkten.
@@ -490,9 +500,20 @@ impl EditorUi {
             return Some(why_not(&st, lang));
         }
         self.symbols_close();
-        self.smart.outline.jump = Some(Jump { group: g, doc, query: String::new(), selected: 0, focus: true, scroll: true });
+        self.smart.outline.jump = Some(Jump { group: g, doc, query: String::new(), selected: 0, focus: true, scroll: true, siblings_of: None });
         self.smart.outline.seen = true;
         None
+    }
+
+    /// Sprungliste mit den Geschwistern von Symbol `row` öffnen (Brotkrümel, #440); das Symbol ist vorgewählt.
+    pub(crate) fn outline_jump_siblings(&mut self, g: u64, row: usize, lang: Lang) -> Option<String> {
+        let hint = self.outline_jump_open(g, lang);
+        if let Some(j) = self.smart.outline.jump.as_mut() {
+            j.siblings_of = Some(row);
+            let rows = self.smart.outline.docs.get(&j.doc).map(|d| d.rows.as_slice()).unwrap_or(&[]);
+            j.selected = sibling_items(rows, row, "").iter().position(|i| *i == row).unwrap_or(0);
+        }
+        hint
     }
 }
 
@@ -501,7 +522,7 @@ impl EditorUi {
 /// Umschalter *Dateien*/*Gliederung* über dem linken Bereich.
 pub(super) fn tabs(ui: &mut Ui, ed: &mut EditorUi, lang: Lang) {
     ui.horizontal(|ui| {
-        for (tab, de, en) in [(LeftTab::Files, "Dateien", "Files"), (LeftTab::Outline, "Gliederung", "Outline")] {
+        for (tab, de, en) in [(LeftTab::Files, "Dateien", "Files"), (LeftTab::Outline, "Gliederung", "Outline"), (LeftTab::Hierarchy, "Hierarchie", "Hierarchy")] {
             let on = ed.smart.outline.tab == tab;
             if ui.selectable_label(on, lang.t(de, en)).clicked() {
                 ed.smart.outline.tab = tab;
@@ -638,7 +659,11 @@ pub(super) fn jump_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmd
     let waiting = ed.smart.outline.pending.is_some() || ed.smart.outline.docs.get(&doc).is_none();
     let status = ed.smart.outline.docs.get(&doc).map(|d| d.status).unwrap_or_default();
     let query_before = ed.smart.outline.jump.as_ref().map(|j| j.query.clone()).unwrap_or_default();
-    let items = jump_items(&rows, &query_before);
+    let siblings = ed.smart.outline.jump.as_ref().and_then(|j| j.siblings_of);
+    let items = match siblings {
+        Some(r) => sibling_items(&rows, r, &query_before),
+        None => jump_items(&rows, &query_before),
+    };
     // Tasten vor dem Eingabefeld verbrauchen, damit das Feld sie nicht als Cursorbewegung nimmt.
     let (down, up, page_down, page_up, enter) = ctx.input_mut(|i| {
         (

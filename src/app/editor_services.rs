@@ -302,6 +302,38 @@ impl App {
         srow(ui, cx, "menu_bar", |ui| {
             style::toggle(ui, &mut self.settings.editor.menu_bar);
         });
+        // Faltung (#443): Standard an, Pfeile beim Darüberfahren.
+        srow(ui, cx, "folding", |ui| {
+            style::toggle(ui, &mut self.settings.editor.folding);
+        });
+        srow(ui, cx, "fold_arrows", |ui| {
+            use crate::editor_svc::settings::FoldArrows;
+            let label = |a: FoldArrows| match a {
+                FoldArrows::Hover => lang.t("Beim Darüberfahren", "On hover"),
+                FoldArrows::Always => lang.t("Immer", "Always"),
+                FoldArrows::Never => lang.t("Nie", "Never"),
+            };
+            let ed = &mut self.settings.editor;
+            ui.add_enabled_ui(ed.folding, |ui| {
+                egui::ComboBox::from_id_salt("editor_fold_arrows").selected_text(label(ed.fold_arrows)).show_ui(ui, |ui| {
+                    for a in [FoldArrows::Hover, FoldArrows::Always, FoldArrows::Never] {
+                        ui.selectable_value(&mut ed.fold_arrows, a, label(a));
+                    }
+                });
+            });
+        });
+        // Brotkrümel (Standard an) und haftende Zeilen (Standard aus, #440).
+        srow(ui, cx, "breadcrumbs", |ui| {
+            style::toggle(ui, &mut self.settings.editor.breadcrumbs);
+        });
+        srow(ui, cx, "sticky_lines", |ui| {
+            style::toggle(ui, &mut self.settings.editor.sticky_lines);
+        });
+        srow(ui, cx, "sticky_max", |ui| {
+            use crate::editor_svc::settings::STICKY_MAX_RANGE;
+            let on = self.settings.editor.sticky_lines;
+            ui.add_enabled(on, egui::DragValue::new(&mut self.settings.editor.sticky_max).range(STICKY_MAX_RANGE.0..=STICKY_MAX_RANGE.1).speed(0.1));
+        });
         // Mehrere Cursor (#394): alles standardmäßig aus, Mausgesten mit eigenen Schaltern.
         let (next, all, soft) = (self.binding_text("ed_next_occurrence"), self.binding_text("ed_all_occurrences"), self.binding_text("ed_soft_undo"));
         let k = |s: &str| if s.is_empty() { lang.t("(kein Kürzel)", "(no shortcut)").to_string() } else { crate::keys::pretty(s, lang == crate::state::Lang::De) };
@@ -392,6 +424,28 @@ impl App {
         });
         srow(ui, cx, "smart_color_preview", |ui| {
             style::toggle(ui, &mut s.color_preview);
+        });
+        // Editor-Ansicht 3.12.0: Code-Lens (#438) und Inlay-Hinweise (#441) aus, Farben des Servers (#442) an.
+        srow(ui, cx, "smart_code_lens", |ui| {
+            style::toggle(ui, &mut s.code_lens);
+        });
+        srow(ui, cx, "smart_inlay_hints", |ui| {
+            style::toggle(ui, &mut s.inlay_hints);
+            ui.add_enabled_ui(s.inlay_hints, |ui| {
+                ui.checkbox(&mut s.inlay_types, cx.lang.t("Typen", "Types"));
+                ui.checkbox(&mut s.inlay_params, cx.lang.t("Parameternamen", "Parameter names"));
+            });
+        });
+        srow(ui, cx, "smart_semantic_colors", |ui| {
+            style::toggle(ui, &mut s.semantic_colors);
+            let mut text = s.semantic_off.join(", ");
+            let r = ui.add_enabled(s.semantic_colors, egui::TextEdit::singleline(&mut text).hint_text(cx.lang.t("Sprachen ohne Serverfarben, z. B. rust, go", "Languages without server colours, e.g. rust, go")).desired_width(220.0));
+            if r.changed() {
+                let mut v: Vec<String> = text.split([',', ' ', ';']).map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).take(200).collect();
+                v.sort();
+                v.dedup();
+                s.semantic_off = v;
+            }
         });
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
@@ -866,6 +920,16 @@ impl App {
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
             smart_emmet: e.smart.emmet,
+            folding: e.folding,
+            fold_arrows: e.fold_arrows,
+            breadcrumbs: e.breadcrumbs,
+            sticky_lines: e.sticky_lines,
+            sticky_max: e.sticky_max as usize,
+            smart_code_lens: e.smart.code_lens,
+            smart_inlay: e.smart.inlay_hints,
+            smart_inlay_types: e.smart.inlay_types,
+            smart_inlay_params: e.smart.inlay_params,
+            smart_semantic: e.smart.semantic_colors,
         }
     }
 

@@ -213,6 +213,9 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         Entry::Item(item("outline_jump", lang.t("Gehe zu Symbol …", "Go to symbol …"), key(prefs, lang, "ed_outline"), f(Cmd::OutlineJump(g))).off(need_text().or_else(|| need_smart.clone()))),
         // Symbol im ganzen Projekt (#433) und Auswahl erweitern/verkleinern (#435): grau, wenn der Server es nicht kann.
         Entry::Item(item("symbol_search", lang.t("Symbol im Projekt suchen …", "Go to symbol in project …"), key(prefs, lang, "ed_symbol_search"), f(Cmd::SymbolSearch(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.symbols_why_not(g, lang)))),
+        // Aufruf- und Typhierarchie (#439): Reiter *Hierarchie* im linken Bereich.
+        Entry::Item(item("call_hierarchy", lang.t("Aufrufhierarchie", "Call hierarchy"), key(prefs, lang, "ed_call_hierarchy"), f(Cmd::Hierarchy(g, false))).off(need_text().or_else(|| need_smart.clone()).or_else(|| doc_id.and_then(|d| ed.hier_unsupported(d, false, lang))))),
+        Entry::Item(item("type_hierarchy", lang.t("Typhierarchie", "Type hierarchy"), key(prefs, lang, "ed_type_hierarchy"), f(Cmd::Hierarchy(g, true))).off(need_text().or_else(|| need_smart.clone()).or_else(|| doc_id.and_then(|d| ed.hier_unsupported(d, true, lang))))),
         Entry::Item(item("extend_selection", lang.t("Auswahl erweitern", "Extend selection"), key(prefs, lang, "ed_extend_selection"), f(Cmd::ExtendSelection(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.select_why_not(g, lang)))),
         Entry::Item(item("shrink_selection", lang.t("Auswahl verkleinern", "Shrink selection"), key(prefs, lang, "ed_shrink_selection"), f(Cmd::ShrinkSelection(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.select_why_not(g, lang)))),
     ];
@@ -233,12 +236,25 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     let mut view = vec![
         Entry::Item(item("wrap", lang.t("Zeilenumbruch", "Word wrap"), fixed("Alt+Z", lang), f(Cmd::ToggleWrap)).check(ed.wrap)),
         Entry::Item(item("minimap", lang.t("Minimap", "Minimap"), String::new(), f(Cmd::ToggleMinimap)).check(ed.minimap)),
+        Entry::Item(item("folding", lang.t("Faltung", "Folding"), String::new(), f(Cmd::SetFolding(!prefs.folding))).check(prefs.folding)),
+        Entry::Item(item("breadcrumbs", lang.t("Brotkrümel", "Breadcrumbs"), String::new(), f(Cmd::SetBreadcrumbs(!prefs.breadcrumbs))).check(prefs.breadcrumbs)),
+        Entry::Item(item("sticky_lines", lang.t("Haftende Zeilen", "Sticky lines"), String::new(), f(Cmd::SetStickyLines(!prefs.sticky_lines))).check(prefs.sticky_lines)),
+        Entry::Item(item("focus_breadcrumbs", lang.t("Brotkrümel fokussieren", "Focus breadcrumbs"), key(prefs, lang, "ed_breadcrumbs"), f(Cmd::CrumbFocus(g))).off(need_text().or_else(|| (!prefs.breadcrumbs).then(|| lang.t("Brotkrümel sind aus.", "Breadcrumbs are off.").to_string())))),
         Entry::Item(item("tree", lang.t("Ordnerbaum", "Folder tree"), fixed("Ctrl+B", lang), f(Cmd::ToggleTree)).check(ed.tree_open)),
         Entry::Sep,
         Entry::Item(item("split_right", lang.t("Rechts teilen", "Split right"), key(prefs, lang, "split_r"), f(Cmd::Split(g, Dir::Horizontal)))),
         Entry::Item(item("split_down", lang.t("Unten teilen", "Split down"), key(prefs, lang, "split_d"), f(Cmd::Split(g, Dir::Vertical)))),
         Entry::Sep,
     ];
+    // Faltung (#443)
+    {
+        use super::fold_ui::FoldCmd;
+        let off = || need_text().or_else(|| (!prefs.folding).then(|| lang.t("Faltung ist aus.", "Folding is off.").to_string()));
+        for (id, c) in [("fold", FoldCmd::Fold), ("unfold", FoldCmd::Unfold), ("fold_all", FoldCmd::FoldAll), ("unfold_all", FoldCmd::UnfoldAll), ("fold_recursive", FoldCmd::FoldRecursive), ("fold_comments", FoldCmd::FoldComments), ("fold_imports", FoldCmd::FoldImports)] {
+            view.push(Entry::Item(item(id, c.label(lang), key(prefs, lang, c.key_id()), f(Cmd::Fold(g, c))).off(off())));
+        }
+        view.push(Entry::Sep);
+    }
     match (doc_id, &syn) {
         (Some(id), Some(s)) => {
             view.push(Entry::Item(item("mode_text", lang.t("Modus: Text", "Mode: Text"), String::new(), f(Cmd::SetDocMode(id, Some(Mode::Text)))).check(s.mode == Mode::Text)));
@@ -319,6 +335,25 @@ pub(super) fn palette_entries(ed: &EditorUi, prefs: &super::EditorPrefs, lang: L
         v.push(e(lang.t("Auswahl: Cursor/Auswahl zurücknehmen", "Selection: undo cursor/selection change"), key(prefs, lang, "ed_soft_undo"), EdOp::SoftUndo));
     }
     v.push(e(lang.t("Auswahl: nur ein Cursor", "Selection: single cursor"), fixed("Escape", lang), EdOp::SingleCursor));
+    // Brotkrümel (#440)
+    if prefs.breadcrumbs {
+        v.push((lang.t("Brotkrümel fokussieren", "Focus breadcrumbs").to_string(), key(prefs, lang, "ed_breadcrumbs"), Cmd::CrumbFocus(g)));
+    }
+    // Faltung (#443)
+    if prefs.folding {
+        for c in super::fold_ui::FoldCmd::ALL {
+            v.push((format!("{}: {}", lang.t("Faltung", "Folding"), c.label(lang)), key(prefs, lang, c.key_id()), Cmd::Fold(g, c)));
+        }
+    }
+    // Aufruf- und Typhierarchie (#439), nur im Smart-Modus und wenn der Server sie kann
+    if matches!(ed.smart.state_of(t.doc), super::smart::State::Running(_)) {
+        if ed.hier_unsupported(t.doc, false, lang).is_none() {
+            v.push((lang.t("Aufrufhierarchie", "Call hierarchy").to_string(), key(prefs, lang, "ed_call_hierarchy"), Cmd::Hierarchy(g, false)));
+        }
+        if ed.hier_unsupported(t.doc, true, lang).is_none() {
+            v.push((lang.t("Typhierarchie", "Type hierarchy").to_string(), key(prefs, lang, "ed_type_hierarchy"), Cmd::Hierarchy(g, true)));
+        }
+    }
     v.push(e(lang.t("Auswahl: Zeile markieren", "Selection: select line"), fixed("Ctrl+L", lang), EdOp::SelectLine));
     if let Some(p) = ed.docs.get(&t.doc).and_then(|d| d.line_comment_cached()) {
         v.push(e(lang.t("Kommentar umschalten", "Toggle comment"), key(prefs, lang, "ed_toggle_comment"), EdOp::ToggleComment(p)));

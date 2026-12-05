@@ -171,6 +171,10 @@ impl Span {
         Some(Span { start: Pos::parse(v.get("start")?)?, end: Pos::parse(v.get("end")?)? })
     }
 
+    pub fn json(self) -> Value {
+        serde_json::json!({"start": self.start.json(), "end": self.end.json()})
+    }
+
 }
 
 /// Kodierung der Spalten (`positionEncoding`).
@@ -626,6 +630,22 @@ pub struct Caps {
     pub on_type_triggers: Vec<String>,
     /// `textDocument/documentColor` und `colorPresentation`.
     pub color: bool,
+    /// Ab 3.12.0 (#443): `textDocument/foldingRange`.
+    pub folding_range: bool,
+    /// Ab 3.12.0 (#438): `textDocument/codeLens` und `codeLens/resolve`.
+    pub code_lens: bool,
+    pub code_lens_resolve: bool,
+    /// Ab 3.12.0 (#439): Aufruf- und Typhierarchie.
+    pub call_hierarchy: bool,
+    pub type_hierarchy: bool,
+    /// Ab 3.12.0 (#441): Inlay-Hinweise.
+    pub inlay_hint: bool,
+    /// Ab 3.12.0 (#442): semantische Tokens – Legende (Arten, Modifikatoren) und Anfragearten.
+    pub sem_types: Vec<String>,
+    pub sem_mods: Vec<String>,
+    pub sem_full: bool,
+    pub sem_delta: bool,
+    pub sem_range: bool,
 }
 
 impl Caps {
@@ -653,11 +673,30 @@ impl Caps {
             K::LinkedEditingRange => self.linked_editing,
             K::OnTypeFormatting => self.on_type_formatting,
             K::DocumentColor | K::ColorPresentation => self.color,
+            K::FoldingRange => self.folding_range,
+            K::CodeLens => self.code_lens,
+            K::CodeLensResolve => self.code_lens_resolve,
+            K::CallHierarchyPrepare | K::CallIncoming | K::CallOutgoing => self.call_hierarchy,
+            K::TypeHierarchyPrepare | K::TypeSupertypes | K::TypeSubtypes => self.type_hierarchy,
+            K::InlayHint => self.inlay_hint,
+            K::SemanticFull => self.sem_full,
+            K::SemanticDelta => self.sem_delta,
+            K::SemanticRange => self.sem_range,
         }
     }
 }
 
 /// Fähigkeit angeboten: `true` oder ein Objekt mit Optionen (`false`, `null`, fehlt = nein).
+/// Legende der semantischen Tokens (Namen, höchstens 64 je Liste, je 64 Zeichen).
+fn sem_legend(c: &Value, key: &str) -> Vec<String> {
+    c.get("semanticTokensProvider")
+        .and_then(|p| p.get("legend"))
+        .and_then(|l| l.get(key))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().take(64).map(|x| x.as_str().unwrap_or("").chars().take(64).collect()).collect())
+        .unwrap_or_default()
+}
+
 fn provided(c: &Value, key: &str) -> bool {
     match c.get(key) {
         Some(Value::Bool(b)) => *b,
@@ -674,6 +713,8 @@ fn char_list(v: Option<&Value>) -> Vec<String> {
 pub fn parse_caps(init_result: &Value) -> Caps {
     let c = init_result.get("capabilities").cloned().unwrap_or(Value::Null);
     let sync = c.get("textDocumentSync");
+    let sem_v = c.get("semanticTokensProvider").cloned().unwrap_or(Value::Null);
+    let sem = &sem_v;
     let sync_kind = match sync {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(1),
         Some(o @ Value::Object(_)) => o.get("change").and_then(Value::as_i64).unwrap_or(1),
@@ -726,6 +767,17 @@ pub fn parse_caps(init_result: &Value) -> Caps {
         on_type_formatting: ot.is_some() && !on_type_triggers.is_empty(),
         on_type_triggers,
         color: provided(&c, "colorProvider"),
+        folding_range: provided(&c, "foldingRangeProvider"),
+        code_lens: provided(&c, "codeLensProvider"),
+        code_lens_resolve: c.get("codeLensProvider").and_then(|o| o.get("resolveProvider")).and_then(Value::as_bool) == Some(true),
+        call_hierarchy: provided(&c, "callHierarchyProvider"),
+        type_hierarchy: provided(&c, "typeHierarchyProvider"),
+        inlay_hint: provided(&c, "inlayHintProvider"),
+        sem_types: sem_legend(&c, "tokenTypes"),
+        sem_mods: sem_legend(&c, "tokenModifiers"),
+        sem_full: provided(sem, "full") && !sem_legend(&c, "tokenTypes").is_empty(),
+        sem_delta: sem.get("full").and_then(|f| f.get("delta")).and_then(Value::as_bool) == Some(true) && !sem_legend(&c, "tokenTypes").is_empty(),
+        sem_range: provided(sem, "range") && !sem_legend(&c, "tokenTypes").is_empty(),
     }
 }
 
@@ -797,6 +849,26 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 "linkedEditingRange": {"dynamicRegistration": false},
                 "onTypeFormatting": {"dynamicRegistration": false},
                 "colorProvider": {"dynamicRegistration": false},
+                // #443: Faltbereiche nur zeilenweise (die schließende Zeile bleibt sichtbar), mit Art und Platzhaltertext.
+                // #438: Code-Lens nur zum Anzeigen; Befehle des Servers führt Paneldeck nie aus.
+                "codeLens": {"dynamicRegistration": false},
+                // #439: Aufruf- und Typhierarchie.
+                "callHierarchy": {"dynamicRegistration": false},
+                "typeHierarchy": {"dynamicRegistration": false},
+                // #441: Inlay-Hinweise (ohne Auflösen; textEdits übernimmt Paneldeck nie).
+                "inlayHint": {"dynamicRegistration": false},
+                // #442: semantische Tokens (Farben des Servers über der Syntaxfärbung).
+                "semanticTokens": {
+                    "dynamicRegistration": false,
+                    "requests": {"range": true, "full": {"delta": true}},
+                    "tokenTypes": ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "label"],
+                    "tokenModifiers": ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary", "mutable"],
+                    "formats": ["relative"],
+                    "overlappingTokenSupport": false,
+                    "multilineTokenSupport": false,
+                    "augmentsSyntaxTokens": true
+                },
+                "foldingRange": {"dynamicRegistration": false, "lineFoldingOnly": true, "rangeLimit": 5000, "foldingRangeKind": {"valueSet": ["comment", "imports", "region"]}, "foldingRange": {"collapsedText": true}},
                 "rename": {"dynamicRegistration": false, "prepareSupport": true, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false}
             }
         },
@@ -1051,7 +1123,11 @@ mod tests {
             "definitionProvider": {"workDoneProgress": false}, "declarationProvider": false, "typeDefinitionProvider": null, "implementationProvider": {"id": "x"},
             "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor"], "resolveProvider": true},
             "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"},
-            "workspaceSymbolProvider": {"resolveProvider": true}, "selectionRangeProvider": true, "documentHighlightProvider": true, "linkedEditingRangeProvider": {}, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";", "\n", "ab", "}"]}, "colorProvider": {}
+            "workspaceSymbolProvider": {"resolveProvider": true}, "selectionRangeProvider": true, "documentHighlightProvider": true, "linkedEditingRangeProvider": {}, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";", "\n", "ab", "}"]}, "colorProvider": {},
+            "foldingRangeProvider": true, "codeLensProvider": {"resolveProvider": true},
+            "callHierarchyProvider": true, "typeHierarchyProvider": {},
+            "inlayHintProvider": {"resolveProvider": false},
+            "semanticTokensProvider": {"legend": {"tokenTypes": ["variable", "parameter"], "tokenModifiers": ["mutable"]}, "full": {"delta": true}}
         }}));
         assert!(c.hover && c.signature_help && c.definition && !c.declaration && !c.type_definition && c.implementation && c.references);
         assert_eq!((c.signature_triggers.clone(), c.signature_retriggers.clone()), (vec!["(".to_string(), ",".to_string()], vec![")".to_string()]));
@@ -1073,7 +1149,7 @@ mod tests {
         let w = &p["capabilities"]["workspace"];
         assert_eq!((w["applyEdit"].clone(), w["workspaceEdit"]["documentChanges"].clone(), w["workspaceEdit"]["resourceOperations"].clone(), w["workspaceEdit"]["failureHandling"].clone()), (json!(false), json!(true), json!([]), json!("abort")));
         let t = &p["capabilities"]["textDocument"];
-        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "selectionRange", "documentHighlight", "linkedEditingRange", "onTypeFormatting", "colorProvider"] {
+        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "selectionRange", "documentHighlight", "linkedEditingRange", "onTypeFormatting", "colorProvider", "foldingRange", "codeLens", "callHierarchy", "typeHierarchy", "inlayHint", "semanticTokens"] {
             assert!(t[k].is_object(), "{k}");
         }
         assert!(w["symbol"]["symbolKind"]["valueSet"].is_array(), "workspace/symbol angeboten (#433)");
