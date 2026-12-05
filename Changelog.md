@@ -71,6 +71,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - Agent interface: `wait_for_status` and `run_command` **without `timeout_secs`** ended after about 30 seconds with `hub_timeout`, although they wait 120 and 60 seconds by default; Paneldeck now waits as long as the tool does (#460).
+- Windows: **Ctrl+C stopped no running command** in the terminals when Paneldeck had been started by a program that ignores Ctrl+C (Windows passes that on to every child process, e.g. from some launchers or agent tools). Paneldeck now switches Ctrl+C back on for its shells.
 
 ### Security
 

@@ -717,7 +717,11 @@ impl App {
                             continue;
                         }
                         if let Some(part) = r.partial.filter(|x| w.partial0.as_ref() != Some(x) && w.matcher.is_match(x)) {
-                            return Some(Ok(w.reply(true, "match", Some(OutHit { hits: vec![part], partial: true, alt: false }), Some(session_cursor(pins, s, kind, target, r.next)))));
+                            // Cursor hinter die Trefferzeile, auch wenn sie noch unfertig ist: mit ihm zählt derselbe
+                            // Treffer nicht noch einmal (sonst käme die Zeile, sobald sie fertig ist, erneut).
+                            let after = r.partial_next.unwrap_or(r.next);
+                            pin.set(after);
+                            return Some(Ok(w.reply(true, "match", Some(OutHit { hits: vec![part], partial: true, alt: false }), Some(session_cursor(pins, s, kind, target, after)))));
                         }
                         break;
                     }
