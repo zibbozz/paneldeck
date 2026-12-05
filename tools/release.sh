@@ -153,6 +153,9 @@ on_exit() {
   rm -rf "$LOCK"
 }
 trap on_exit EXIT
+# Abbruch per kill/Strg+C: mit Exit-Code enden, damit on_exit „failed“ statt „ok“ schreibt.
+trap 'exit 143' TERM
+trap 'exit 130' INT
 # Robust gegen das Ende der aufrufenden Shell: SIGHUP ignorieren (erben auch alle Kindprozesse), alles zusätzlich ins Protokoll.
 # tee -p (GNU): bricht die Pipe zur aufrufenden Sitzung ab, schreibt tee weiter ins Protokoll – der Lauf stirbt nicht an SIGPIPE.
 trap '' HUP
@@ -556,9 +559,20 @@ WIN_FILES=("Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-
 # Alle build-test-Läufe der CI für HEAD abgeschlossen und erfolgreich (mindestens einer)?
 ci_tests_green() {
   [ -n "$GH" ] || return 1
-  local sha out
+  local sha
   sha="$(git rev-parse HEAD)"
-  out="$("$GH" api "repos/zibbozz/paneldeck/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | select(.name|startswith("build-test")) | (.status + ":" + (.conclusion // ""))] | join(" ")' 2>/dev/null)" || return 1
+  ci_green_at "$sha" && return 0
+  # Merge-Commit eines PRs (z. B. release-prep → release/x.y): hat er genau den Dateistand des PR-Kopfes (Basis unverändert),
+  # gelten dessen grüne CI-Tests – sonst liefen dieselben Tests lokal noch einmal.
+  local p2
+  p2="$(git rev-parse -q --verify "HEAD^2" 2>/dev/null)" || return 1
+  [ "$(git rev-parse "HEAD^{tree}")" = "$(git rev-parse "$p2^{tree}")" ] || return 1
+  ci_green_at "$p2" && echo "   (Dateistand identisch mit PR-Kopf ${p2:0:7}, dessen CI-Tests grün sind)"
+}
+# ci_green_at <sha>: alle build-test-Läufe der CI für genau diesen Commit fertig und grün (mindestens einer erfolgreich).
+ci_green_at() {
+  local out
+  out="$("$GH" api "repos/zibbozz/paneldeck/commits/$1/check-runs?per_page=100" --jq '[.check_runs[] | select(.name|startswith("build-test")) | (.status + ":" + (.conclusion // ""))] | join(" ")' 2>/dev/null)" || return 1
   [ -n "$out" ] || return 1
   for x in $out; do [ "$x" = completed:success ] || [ "$x" = completed:skipped ] || return 1; done
   [[ " $out " == *" completed:success "* ]]
