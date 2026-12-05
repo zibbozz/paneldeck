@@ -36,6 +36,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Data format: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; only written when set); chat files → `knowledge` (base and mode) and on answers `knowledge_sources`; all optional. The bases live in `knowledge/` in the data folder (`bases.json` plus one SQLite file per base; their inner format is internal).
 - Tutorial: a step for the knowledge base in the basics tour.
 
+### Fixed
+
+- Agent interface: when an agent's bridge (`paneldeck.exe mcp`) ends, the sessions it owned fall back to `owner: external` again even if the MCP client still holds the ended process's handle (#460). Until now Paneldeck still counted such a bridge as running, so no other external agent could close or link those sessions. Known issue of 3.7.0.
+
 ## [3.7.0] - 2026-12-05
 
 ### Added
