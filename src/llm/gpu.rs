@@ -7,7 +7,8 @@
 //! cuda\                     shared CUDA runtime (cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll) + cuda-pack.json
 //! llamacpp\cuda\            CUDA build of llama-server from the CUDA pack (finds the runtime via PATH = cuda\)
 //! llamacpp\cuda12\, cuda13\ CUDA builds the user unpacked himself (as before 3.9.0; they take precedence)
-//! sdcpp\cuda\               TODO(#483): CUDA build of stable-diffusion.cpp – shares cuda\ while its CUDA major matches
+//! sdcpp\cuda\               not filled by the pack yet (3.10.0, see [`Component`]); a CUDA build of stable-diffusion.cpp
+//!                           unpacked there by the user needs its runtime DLLs next to it
 //! ```
 //!
 //! One shared `cuda\` folder serves all components while their CUDA major version matches that of the pack; a component
@@ -95,8 +96,12 @@ pub const PACK_BUILD_DIR: &str = "cuda";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Component {
     LlamaCpp,
-    // TODO(#483): SdCpp – stable-diffusion.cpp (folder `sdcpp`, runtime archive `cudart-sd-bin-win-cu12-x64.zip`). Add it
-    // here, in `Component::ALL`, in `dir` and in `tools/cudapack.json`; `plan`/`runtime_dir` already handle a second component.
+    // stable-diffusion.cpp (#483) is not part of the CUDA pack in 3.10.0 (decision of the release tooling, see `sdcpp_note`
+    // in `tools/cudapack.json`): its CUDA runtime archive (`cudart-sd-bin-win-cu12-x64.zip`) is not checked against the
+    // shared CUDA 12.4 runtime yet, the pack would grow from about 750 MB towards the 2 GiB limit, and `crate::imagegen`
+    // does not yet put the shared `cuda\` folder on the PATH of sd-server nor check the driver. When it comes: `SdCpp`
+    // here, in `Component::ALL` and `dir`, a component in `tools/cudapack.json`, and the PATH/driver part in
+    // `imagegen::program`/`imagegen::server`; `plan`/`runtime_dir` already handle a second component.
 }
 
 impl Component {
@@ -418,7 +423,7 @@ mod tests {
         assert_eq!(runtime_dir(app, Component::LlamaCpp, 12, None), app.join("llamacpp").join("cuda"));
         // one component: shared
         assert_eq!(plan(&[(Component::LlamaCpp, 12)]), (Some(12), vec![(Component::LlamaCpp, true)]));
-        // two with the same major share, another major does not (TODO(#483): a real second component)
+        // two with the same major share, another major does not (stands in for a second component such as sd.cpp)
         let (shared, v) = plan(&[(Component::LlamaCpp, 12), (Component::LlamaCpp, 12), (Component::LlamaCpp, 13)]);
         assert_eq!(shared, Some(12));
         assert_eq!(v.iter().map(|(_, s)| *s).collect::<Vec<_>>(), vec![true, true, false]);

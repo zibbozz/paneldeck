@@ -8,7 +8,8 @@
 //! ZIP layout (`tools/cudapack.py build`): `paneldeck-<v>-cuda-pack/cuda/` (shared runtime + `cuda-pack.json`) and
 //! `paneldeck-<v>-cuda-pack/llamacpp/cuda/` (CUDA build of llama-server). Each part is unpacked to `<part>.new\`, checked,
 //! then swapped (`<part>` → `<part>.old\`, new → `<part>`; back on an error); [`recover`] cleans up after an abort.
-//! TODO(#483): stable-diffusion.cpp adds the part `sdcpp/cuda/` through `gpu::Component::ALL` – nothing else changes here.
+//! stable-diffusion.cpp (#483) is not in the pack in 3.10.0 (see `gpu::Component`); once it is, it adds the part `sdcpp/cuda/`
+//! through `gpu::Component::ALL` – nothing else changes here.
 
 use super::http;
 use super::pack;

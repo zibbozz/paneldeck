@@ -1,13 +1,15 @@
 //! Wo kommen `sd-server` und `sd-cli` her (#483)? Reihenfolge wie bei llama.cpp (#404): eigener Pfad (sd-server; sd-cli
 //! daneben) > mitgelieferte Komponente neben `paneldeck.exe` (`sdcpp\cpu`, `sdcpp\vulkan`; CUDA: selbst ausgepackte
-//! Builds in `sdcpp\cuda12`/`cuda13`, danach der des CUDA-Pakets in `sdcpp\cuda`, #482; macOS: `sdcpp/metal`) > PATH.
+//! Builds samt Laufzeit-DLLs in `sdcpp\cuda13`/`cuda12`/`cuda`; macOS: `sdcpp/metal`) > PATH. Die Komponente liegt im
+//! Full-Installer und im Full-ZIP (`tools/sdcpp.py`, Stufe `sdcpp` von `tools/release.sh`); das CUDA-Paket (#482) enthält
+//! stable-diffusion.cpp in 3.10.0 noch nicht (`llm::gpu::Component`).
 //! Build-Wahl wie bei llama.cpp (#482): CPU ist der Standard; fehlt der gewählte Vulkan- bzw. CUDA-Build, startet der
 //! CPU-Build mit Hinweis ([`Note`]). Gibt es nur einen GPU-Build, rechnet er mit `--backend cpu`.
 //!
 //! Was das Programm kann, steht in `--help`; es wird je Programmdatei (Pfad, Größe, Änderungszeit) zwischengespeichert.
 //!
-//! Nach dem Zusammenführen mit #482 (`llm::gpu`): Prüfung des NVIDIA-Treibers und `PATH` auf den gemeinsamen Ordner
-//! `cuda\` des CUDA-Pakets wie in `llm::llamacpp::program` ergänzen.
+//! Kommt stable-diffusion.cpp ins CUDA-Paket: Prüfung des NVIDIA-Treibers und `PATH` auf den gemeinsamen Ordner `cuda\`
+//! des Pakets wie in `llm::llamacpp::program` ergänzen.
 
 use super::settings::Build;
 use std::path::{Path, PathBuf};
@@ -68,8 +70,8 @@ impl Note {
             Note::NoCuda => format!(
                 "{} {cpu}",
                 lang.t(
-                    "Kein CUDA-Build von stable-diffusion.cpp gefunden: das CUDA-Paket installieren (nur Windows) oder einen CUDA-Build samt Laufzeit-DLLs in den Ordner sdcpp\\cuda12 neben Paneldeck auspacken.",
-                    "No CUDA build of stable-diffusion.cpp found: install the CUDA pack (Windows only) or unpack a CUDA build including its runtime DLLs into the folder sdcpp\\cuda12 next to Paneldeck.",
+                    "Kein CUDA-Build von stable-diffusion.cpp gefunden: einen CUDA-Build samt Laufzeit-DLLs in den Ordner sdcpp\\cuda12 neben Paneldeck auspacken (das CUDA-Paket enthält stable-diffusion.cpp noch nicht).",
+                    "No CUDA build of stable-diffusion.cpp found: unpack a CUDA build including its runtime DLLs into the folder sdcpp\\cuda12 next to Paneldeck (the CUDA pack does not contain stable-diffusion.cpp yet).",
                 )
             ),
         }
