@@ -173,6 +173,16 @@ pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// Wie lange der Hub höchstens auf ein Werkzeug wartet (inkl. Reserve), damit nie eine Verbindung hängen bleibt.
 pub const MAX_WAIT_SECS: u64 = 600;
 
+/// Standard-Frist (Sekunden) wartender Werkzeuge, wenn `timeout_secs` fehlt (wie in ihrer Ausführung). Der Hub wartet
+/// so lange plus Reserve auf die Antwort (#460: sonst endete ein Aufruf ohne `timeout_secs` nach 30 s mit `hub_timeout`).
+pub fn default_wait_secs(tool: &str) -> Option<u64> {
+    match tool {
+        "wait_for_status" => Some(120),
+        "wait_for_output" | "run_command" => Some(60),
+        _ => None,
+    }
+}
+
 /// Zu welchem Modus ein Werkzeug gehört. Der Agent hat immer nur die Möglichkeiten des gerade eingestellten Modus
 /// (Expertenmodus im Reiter „Todo-Liste“): aus = einfache Todo-Liste, an = Projekte und Tickets.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

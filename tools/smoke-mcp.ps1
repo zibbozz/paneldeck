@@ -412,6 +412,27 @@ try {
   Check 'list_sessions: Feld window (0 = Hauptfenster)' ($ls.data.sessions[0].PSObject.Properties.Name -contains 'window' -and $ls.data.sessions[0].window -eq 0)
   Check 'list_sessions: Terminal hat kind = terminal' ($ls.data.sessions[0].kind -eq 'terminal') ($ls.data.sessions[0] | ConvertTo-Json -Compress)
   $rt = Tool 'read_terminal' @{ session = $sid; lines = 5 }; Check 'read_terminal' (-not $rt.err -and $null -ne $rt.data.text)
+  # #460 Teil 3: Sitzungsdetails, Cursor, wait_for_output
+  $s0 = $ls.data.sessions[0]
+  Check 'list_sessions: started_at, status_source, status_since, needs_you (#460)' ($s0.started_at -match '^\d{4}-\d\d-\d\dT' -and $s0.status_source -in @('hooks', 'screen', 'fallback', 'chat', 'process', 'none') -and $s0.PSObject.Properties.Name -contains 'status_since' -and $s0.needs_you -is [bool]) ($s0 | ConvertTo-Json -Compress)
+  $gs = Tool 'get_session' @{ session = $sid }
+  Check 'get_session: shell, cwd_source, owner/queue vorbehalten, keine Befehlszeile (#460)' (-not $gs.err -and $gs.data.id -eq $sid -and $gs.data.shell.pid -gt 0 -and $gs.data.cwd_source -in @('shell_integration', 'claude_hooks', 'start') -and $gs.data.PSObject.Properties.Name -contains 'owner' -and $null -eq $gs.data.owner -and $null -eq $gs.data.queue -and $null -eq $gs.data.approval -and $gs.text -notmatch '(?i)command_line|cmdline') $gs.text
+  Check 'get_session: unbekannte Sitzung -> not_found (#460)' ((Code (Tool 'get_session' @{ session = 999999 })) -eq 'not_found')
+  Check 'read_terminal: next_cursor (#460)' ($rt.data.next_cursor -match '^pd1\.[0-9a-f]{8}\.t\.') $rt.text
+  $rc = Tool 'read_terminal' @{ session = $sid; cursor = $rt.data.next_cursor }
+  Check 'read_terminal mit cursor: nur Neues, neuer next_cursor, keine Luecke (#460)' (-not $rc.err -and $rc.data.next_cursor -and $rc.data.gap -eq $false -and $rc.data.restarted -eq $false) $rc.text
+  $bc = Tool 'read_terminal' @{ session = $sid; cursor = 'pd1.zz' }
+  Check 'read_terminal: kaputter Cursor -> bad_args/bad_cursor (#460)' ((Code $bc) -eq 'bad_args' -and $bc.data.error.reason -eq 'bad_cursor') $bc.text
+  $parts = "$($rt.data.next_cursor)".Split('.'); $parts[1] = if ($parts[1] -eq '00000000') { '11111111' } else { '00000000' }
+  $sc = Tool 'read_terminal' @{ session = $sid; cursor = ($parts -join '.') }
+  Check 'read_terminal: Cursor eines frueheren Starts -> bad_args/stale_cursor (#460)' ((Code $sc) -eq 'bad_args' -and $sc.data.error.reason -eq 'stale_cursor') $sc.text
+  $ac = Tool 'read_terminal' @{ session = $sid; strip_ansi = $false; lines = 5 }
+  Check 'read_terminal strip_ansi=false: keine Cursorbewegungen (#460)' (-not $ac.err -and "$($ac.data.text)" -notmatch "\x1b\[[0-9;]*[ABCDHJK]") $ac.text
+  $bp = Tool 'wait_for_output' @{ session = $sid; pattern = '('; regex = $true; timeout_secs = 2 }
+  Check 'wait_for_output: ungueltige Regex -> bad_args/bad_pattern (#460)' ((Code $bp) -eq 'bad_args' -and $bp.data.error.reason -eq 'bad_pattern') $bp.text
+  $wq = Tool 'wait_for_output' @{ session = $sid; pattern = 'smoke-gibt-es-nie-460'; quiet_ms = 300; timeout_secs = 10 } 20000
+  Check 'wait_for_output bei Lesen: ruhiges Terminal -> quiet, Cursor (#460)' (-not $wq.err -and $wq.data.matched -eq $false -and $wq.data.reason -in @('quiet', 'timeout') -and $wq.data.cursor -match '^pd1\.') $wq.text
+  Check 'wait_for_output: session und process zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_output' @{ session = $sid; process = 1; pattern = 'x' })) -eq 'bad_args')
   Check 'get_usage' (-not (Tool 'get_usage').err)
   Check 'search_history' (-not (Tool 'search_history' @{ query = 'smoke-test-gibt-es-nicht-xyz' }).err)
   Check 'send_text verboten' ((Code (Tool 'send_text' @{ session = $sid; text = 'x' })) -eq 'forbidden')
@@ -460,6 +481,25 @@ try {
     } else {
       $r = Tool 'run_command' @{ session = $id; command = 'echo hallo-ps'; timeout_secs = 25 }
       Check "run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'hallo-ps') $r.text
+      # #460 Teil 3: Lese-Cursor liefert nur Neues, nichts doppelt; wait_for_output findet neue Ausgabe.
+      $c0 = (Tool 'read_terminal' @{ session = $id; lines = 1 }).data.next_cursor
+      $r = Tool 'run_command' @{ session = $id; command = '"cur-a"; "cur-b"'; timeout_secs = 25 }
+      $c1 = Tool 'read_terminal' @{ session = $id; cursor = $c0 }
+      $got = @("$($c1.data.text)" -split "`r?`n" | Where-Object { $_ -match '^cur-[ab]$' })
+      Check 'read_terminal mit cursor: genau die neuen Zeilen (#460)' ($got.Count -eq 2 -and $got[0] -eq 'cur-a' -and $got[1] -eq 'cur-b') $c1.text
+      $c2 = Tool 'read_terminal' @{ session = $id; cursor = $c1.data.next_cursor }
+      Check 'read_terminal mit cursor: nichts doppelt (#460)' (-not $c2.err -and "$($c2.data.text)" -notmatch '(?m)^cur-[ab]$') $c2.text
+      $c3 = (Tool 'read_terminal' @{ session = $id; lines = 1 }).data.next_cursor
+      [void](Tool 'send_text' @{ session = $id; text = "Start-Sleep -Milliseconds 300; 'WO-' + 'READY-460'"; submit = $true })
+      $wo = Tool 'wait_for_output' @{ session = $id; pattern = 'WO-READY-\d+'; regex = $true; cursor = $c3; timeout_secs = 20 } 40000
+      Check 'wait_for_output: Treffer in neuer Ausgabe, Zeile und Cursor (#460)' (-not $wo.err -and $wo.data.matched -and $wo.data.reason -eq 'match' -and $wo.data.line -eq 'WO-READY-460' -and $wo.data.cursor -match '^pd1\.') $wo.text
+      $wn = Tool 'wait_for_output' @{ session = $id; pattern = 'WO-READY-460'; cursor = $wo.data.cursor; quiet_ms = 500; timeout_secs = 10 } 20000
+      Check 'wait_for_output ab Cursor: alter Treffer zaehlt nicht noch einmal (#460)' (-not $wn.err -and $wn.data.matched -eq $false) $wn.text
+      $gf = Tool 'get_session' @{ session = $id }
+      Check 'get_session: Shell laeuft, Startzeiten (#460)' (-not $gf.err -and $gf.data.shell.exited -eq $false -and $gf.data.shell.started_at -match '^\d{4}-' -and $gf.data.started_at -match '^\d{4}-') $gf.text
+      $wm = Tool 'wait_for_status' @{ sessions = @($id); status = @('ready'); timeout_secs = 2 }
+      Check 'wait_for_status mit sessions: Terminal ohne Claude -> not_claude (#460)' ((Code $wm) -eq 'not_claude') $wm.text
+      Check 'wait_for_status: session und sessions zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_status' @{ session = $id; sessions = @($id); status = @('ready') })) -eq 'bad_args')
       $r = Tool 'run_command' @{ session = $id; command = 'cmd /c exit 3'; timeout_secs = 25 }
       Check "run_command $sh (Exit-Code 3)" ($r.data.exit_code -eq 3) $r.text
       # Exit-Code-Genauigkeit: Cmdlet-Fehler nach einem nativen Programm darf nicht dessen alten Wert melden
