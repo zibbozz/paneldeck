@@ -7,6 +7,19 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.9.0] - WIP
+
+### Added
+
+- Lokale Modelle (llama.cpp): **Build-Wahl CPU, Vulkan oder CUDA** je llama.cpp-Server (*Einstellungen → Modelle → Server & Modelle → Build*). **CPU bleibt der Standard**; CUDA gibt es nur unter Windows. Modelle mit der Variante *Wie der Server* starten mit dem gewählten Build. Gespeichert in `settings.json` als optionales Feld `build` des Servers (`"vulkan"`/`"cuda"`, nur geschrieben, wenn nicht CPU; unbekannte Werte gelten als CPU) (#482).
+- Lokale Modelle: **CUDA-Paket** für NVIDIA-Grafikkarten (Windows) als eigene Release-Datei `paneldeck-<version>-cuda-pack.zip` (etwa 750 MB): der CUDA-Build von llama-server (derselbe gepinnte llama.cpp-Build, CUDA 12.4) und nur die CUDA-Laufzeit-DLLs `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` – kein CUDA-Toolkit, keine Admin-Rechte. Für Full-Installer und Full-ZIP ist es zu groß (NSIS-Grenze von 2 GiB). **CUDA-Paket installieren** in den Einstellungen oder die neue, nicht angehakte Komponente **CUDA-Paket (Download)** des Full-Installers lädt es aus dem Release der installierten Version und prüft es gegen `SHA256SUMS.txt`. Die Laufzeit kommt in den gemeinsamen Ordner `cuda\` neben `paneldeck.exe` (geteilt von allen Komponenten mit derselben CUDA-Hauptversion), der Build nach `llamacpp\cuda\`. Eigene Builds in `llamacpp\cuda12`/`cuda13` gehen weiter und haben Vorrang (#482).
+- Lokale Modelle: **Prüfung des NVIDIA-Treibers** (Windows, ohne Admin-Rechte): Paneldeck liest die Version von `nvcuda.dll` und sagt klar, wenn der Treiber fehlt, für CUDA 12 zu alt ist (unter 527.41) oder älter als für CUDA 12.4 empfohlen (unter 551.61) (#482).
+
+### Changed
+
+- Lokale Modelle: Die Modell-Variante **Automatisch** heißt jetzt **Wie der Server** – sie folgt der Build-Wahl des Servers (Standard CPU), statt selbst Vulkan zu wählen, wenn `--list-devices` ein Vulkan-Gerät meldet. Wer die Grafikkarte weiter nutzen will, wählt *Vulkan* unter *Build* (oder je Modell). Gespeicherte Werte bleiben gleich (`"auto"`) (#482).
+- Lokale Modelle: Fehlt der gewählte Build (Vulkan oder CUDA) oder passt der NVIDIA-Treiber nicht, **startet das Modell mit dem CPU-Build und einem Hinweis** (Chat, Ausgabe des Servers, Einstellungen), statt mit einem Fehler abzubrechen (#482).
+
 ## [3.8.0] - WIP
 
 ### Added
@@ -926,6 +939,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD

@@ -115,10 +115,15 @@ impl App {
             install::remove_old_exe(&self.exe);
             // Abgebrochener Tausch von Sprachpaket bzw. llama.cpp (G4): alten Stand zurückholen, Reste weg (im Hintergrund).
             if cfg!(windows) {
+                // #482: der Full-Installer hat das CUDA-Paket angefordert (Komponente „CUDA-Paket (Download)“): einmal laden
+                if super::cuda_pack::take_request(&self.exe) {
+                    super::cuda_pack::job().start(crate::state::lang(), ctx);
+                }
                 let exe = self.exe.clone();
                 std::thread::spawn(move || {
                     super::pack::recover(&exe);
                     super::llama::recover(&exe);
+                    super::cuda_pack::recover(&exe);
                 });
             }
         }

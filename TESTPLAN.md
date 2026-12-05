@@ -2072,3 +2072,22 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 **Sicherung und Löschen**
 - [ ] Komplett-Sicherung ohne Häkchen *Sicherung* → `knowledge/<id>.db` fehlt im ZIP; mit Häkchen → enthalten; die Originale nie.
 - [ ] Datenbank löschen → Rückfrage, danach ist die `.db` weg, die Originaldateien bleiben.
+
+## 137 · Build-Wahl CPU/Vulkan/CUDA, CUDA-Paket, NVIDIA-Treiber (#482, 3.9.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner (`E:\paneldeck-test\...`), llama.cpp-Komponente daneben, ein kleines GGUF-Modell. CUDA-Teile nur unter Windows, am besten einmal mit und einmal ohne NVIDIA-Karte (Sandbox: kein NVIDIA-Treiber). Das CUDA-Paket kommt aus dem Probelauf (`dist\paneldeck-<v>-cuda-pack.zip`) über den Test-Feed (Abschnitt 52) oder aus dem echten Release.
+
+- [ ] **Build-Wahl:** *Einstellungen → Modelle → Server & Modelle*, llama.cpp-Server → Zeile **Build** mit *CPU* (gewählt), *Vulkan*, *CUDA*; unter Linux/macOS ohne *CUDA*. `settings.json` hat ohne Änderung kein Feld `build`; *Vulkan* gewählt → `"build": "vulkan"`, zurück auf *CPU* → Feld weg. Tooltip in beiden Sprachen.
+- [ ] **Variante je Modell:** erste Wahl heißt *Wie der Server (CPU)* bzw. *As server (CPU)* und folgt der Build-Wahl (Text ändert sich mit); ein Modell mit eigener Variante *Vulkan* startet Vulkan, auch wenn der Server *CPU* hat. Alte `settings.json` mit `"backend": "auto"` lädt unverändert als *Wie der Server*.
+- [ ] **Fallback Vulkan:** `llamacpp\vulkan` umbenennen, Build *Vulkan* → Hinweis unter der Build-Wahl; Modell laden → startet trotzdem (CPU), Prozess-Ausgabe zeigt „… startet Paneldeck stattdessen den CPU-Build“; Speicher-Schätzung rechnet ohne Grafikkarte.
+- [ ] **Fallback CUDA ohne Paket:** Build *CUDA*, kein Paket, kein `cuda12/13` → Hinweis „Kein CUDA-Build gefunden …“ und Knopf **CUDA-Paket installieren (Download etwa 750 MB)**; Modell laden → CPU-Build mit Hinweis in der Ausgabe.
+- [ ] **NVIDIA-Treiber:** mit NVIDIA-Karte → Zeile „NVIDIA-Treiber <Version> (passt zu CUDA 12)“ (grau). Ohne Treiber (Sandbox) → rote Zeile „Kein NVIDIA-Treiber gefunden (nvcuda.dll fehlt) …“, Start fällt auf CPU zurück. Treiber unter 551.61 (falls vorhanden) → gelbe Empfehlung, CUDA startet trotzdem.
+- [ ] **CUDA-Paket installieren:** Klick → Spinner „CUDA-Paket wird geladen … x MB / y MB“, *Abbrechen* bricht sauber ab (kein `cuda.new`, kein Download-Rest unter `%LOCALAPPDATA%\Paneldeck\updates`). Erneut → „Das CUDA-Paket ist installiert (n Dateien)“; danach `cuda\` mit genau `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`, `cuda-pack.json`, `LICENSES.txt` und `llamacpp\cuda\llama-server.exe` samt `ggml-cuda.dll`; CUDA-Zeile nennt „CUDA-Paket (CUDA 12.4, b…)“. Modell mit Build *CUDA* laden → Ausgabe nennt den CUDA-Build, Task-Manager zeigt GPU-Last.
+- [ ] **Falsche Prüfsumme:** Test-Feed mit verändertem ZIP → „CUDA-Paket nicht installiert: … passt nicht …“, nichts ausgepackt, *Erneut versuchen*.
+- [ ] **Eigener Build hat Vorrang:** zusätzlich einen CUDA-Build samt DLLs in `llamacpp\cuda12` → Start nimmt `cuda12`; Paket neu installieren → `cuda12` unverändert.
+- [ ] **Laufender CUDA-Server:** Modell mit CUDA geladen, *CUDA-Paket installieren* → Server endet kurz, Tausch gelingt, Modell lädt danach wieder.
+- [ ] **Abbruch mitten im Tausch:** Paneldeck beenden, `cuda` in `cuda.old` umbenennen, leeren `cuda.new` anlegen → Start → `cuda\` wieder da, keine Reste.
+- [ ] **llama.cpp-Update/-Installieren:** *llama.cpp installieren* bzw. Update des portablen ZIPs → `cuda\` und `llamacpp\cuda\` bleiben unverändert, Inhalts-Hash von llama.cpp unverändert.
+- [ ] **Full-Installer:** (Sandbox) Komponente **CUDA-Paket für NVIDIA-Grafikkarten (Download, etwa 750 MB)** nicht angehakt, Beschreibung in beiden Sprachen; angehakt → nach der Installation `cuda-pack.request` im Programmordner, erster Start lädt das Paket (Spinner in den Einstellungen) und löscht die Datei; ist das Paket schon da, entsteht keine Anforderung.
+- [ ] **Deinstallation:** (Sandbox) `cuda\`, `llamacpp\cuda\`, `cuda.old\` und `cuda-pack.request` sind danach weg; ein gefüllter `llamacpp\cuda12\` bleibt.
+- [ ] **Release-Probelauf:** `bash tools/release.sh <v> --no-git` lädt die CUDA-Archive einmal in den Cache, prüft sie mit Defender, gibt „decision: pack“ mit dem Grund (NSIS) aus, `dist\paneldeck-<v>-cuda-pack.zip` steht in `SHA256SUMS.txt`; `--no-cuda` lässt alles weg.

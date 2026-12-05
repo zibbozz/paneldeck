@@ -31,7 +31,7 @@ use std::time::Duration;
 /// Startangaben eines eingerichteten Modells aus den Einstellungen (Schlüssel wird entschlüsselt).
 pub fn spec_for(server: &LlmServer, model: &str, lang: Lang) -> Result<LaunchSpec, String> {
     let cfg = server.model_cfg(model);
-    let Some(o) = cfg.llamacpp.clone().filter(|o| !o.file.is_empty()) else {
+    let Some(mut o) = cfg.llamacpp.clone().filter(|o| !o.file.is_empty()) else {
         return Err(match lang {
             Lang::De => format!("Für das Modell „{model}“ ist keine GGUF-Datei eingetragen (Einstellungen → Modelle → Server & Modelle)."),
             Lang::En => format!("No GGUF file is set for the model “{model}” (Settings → Models → Servers & models)."),
@@ -43,6 +43,8 @@ pub fn spec_for(server: &LlmServer, model: &str, lang: Lang) -> Result<LaunchSpe
         Some(super::secret::unprotect(&o.api_key).map_err(|e| format!("{} ({})", lang.t("Der API-Schlüssel des llama.cpp-Servers ließ sich nicht entschlüsseln – bitte neu eingeben.", "The API key of the llama.cpp server could not be decrypted – please enter it again."), e.text(lang)))?)
     };
     let sc = &server.llamacpp;
+    // #482: Variante „wie der Server“ = Build-Wahl des Servers (Standard CPU); der Start bekommt die wirksame Variante.
+    o.backend = o.backend.effective(sc.build);
     Ok(LaunchSpec {
         key: Key::new(&server.id, model),
         program: sc.program.clone(),
@@ -103,6 +105,10 @@ pub fn fit_request(server: &LlmServer, model: &str) -> Option<fit_service::Reque
 /// Wie [`fit_request`] mit Feldern, die noch nicht gespeichert sind (Einstellungsseite) und gegebenem Kontext.
 pub fn fit_request_for(server: &LlmServer, model: &str, o: &LlamaOpts, ctx: u32) -> fit_service::Request {
     let sc = &server.llamacpp;
+    // #482: wie beim Start (`spec_for`) mit der wirksamen Variante – „wie der Server“ folgt der Build-Wahl.
+    let mut o = o.clone();
+    o.backend = o.backend.effective(sc.build);
+    let o = &o;
     fit_service::Request {
         key: Key::new(&server.id, model),
         program: sc.program.clone(),

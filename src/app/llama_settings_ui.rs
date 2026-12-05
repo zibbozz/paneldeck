@@ -48,9 +48,10 @@ pub(super) struct LlamaSettingsUi {
 impl LlamaSettingsUi {
     /// Programm im PATH und die Komponente neben Paneldeck (höchstens alle 10 s neu gesucht).
     pub fn found(&mut self) -> (Option<std::path::PathBuf>, program::Installed) {
-        let fin = crate::app::update::llama::job().finished();
+        // ebenso „CUDA-Paket installieren“ (#482): beide Zähler zählen nur hoch, die Summe ändert sich mit jedem Lauf
+        let fin = crate::app::update::llama::job().finished().wrapping_add(crate::app::update::cuda_pack::job().finished());
         if fin != self.install_seen {
-            // „llama.cpp installieren“ ist fertig: gleich neu nachsehen
+            // „llama.cpp installieren“ bzw. „CUDA-Paket installieren“ ist fertig: gleich neu nachsehen
             self.install_seen = fin;
             self.found = None;
         }
@@ -152,6 +153,73 @@ fn start_scan(ctx: &egui::Context, st: &mut LlamaSettingsUi, s: &LlmServer) {
     st.scans.entry(s.id.clone()).or_default().start(s.llamacpp.model_dirs.clone(), std::sync::Arc::new(move || c.request_repaint()));
 }
 
+/// Zeilen „Build“ und „CUDA“ eines llama.cpp-Servers (#482): Build-Wahl, ob der gewählte Build da ist (sonst startet der
+/// CPU-Build mit Hinweis), NVIDIA-Treiber, CUDA-Paket (Knopf „CUDA-Paket installieren“) und die selbst gefüllten CUDA-Ordner.
+fn build_rows(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mut LlamaSettingsUi, inst: &program::Installed) {
+    use crate::llm::gpu::{self, Build};
+    let sid = s.id.clone();
+    let tip_build = lang.t(
+        "Welcher Build von llama-server für Modelle mit der Variante „Wie der Server“ startet. CPU (Standard) läuft überall. Vulkan nutzt die Grafikkarte über den Grafiktreiber (AMD, Intel, NVIDIA). CUDA (nur Windows) nutzt NVIDIA-Grafikkarten am schnellsten; es braucht einen aktuellen NVIDIA-Treiber und das CUDA-Paket (Download aus dem Release dieser Version, etwa 750 MB). Fehlt der gewählte Build oder passt der Treiber nicht, startet der CPU-Build mit Hinweis. Wie viel auf die Grafikkarte kommt, stellt je Modell „GPU-Schichten“ ein.",
+        "Which build of llama-server starts for models with the backend “As server”. CPU (default) runs everywhere. Vulkan uses the graphics card through the graphics driver (AMD, Intel, NVIDIA). CUDA (Windows only) is the fastest on NVIDIA graphics cards; it needs a current NVIDIA driver and the CUDA pack (download from the release of this version, about 750 MB). If the chosen build is missing or the driver does not fit, the CPU build starts with a hint. How much goes onto the graphics card is set per model with “GPU layers”.",
+    );
+    row(ui, st, &format!("{sid}:build"), lang.t("Build", "Build"), tip_build, |ui| {
+        for b in Build::ALL {
+            if b.offered() || s.llamacpp.build == b {
+                crate::afford::choice_value(ui, &mut s.llamacpp.build, b, b.label(), 0.0);
+            }
+        }
+    });
+    let chosen = s.llamacpp.build.effective();
+    let own = !s.llamacpp.program.trim().is_empty();
+    let cuda_here = !inst.cuda.is_empty();
+    let status = match chosen {
+        _ if own => None,
+        Build::Cpu => None,
+        Build::Vulkan if !inst.vulkan && cfg!(windows) => Some((program::Note::NoVulkan.text(lang), true)),
+        Build::Cuda if !cuda_here => Some((program::Note::NoCuda.text(lang), true)),
+        _ => None,
+    };
+    if let Some((t, warn)) = status {
+        ui.label(RichText::new(t).small().color(if warn { warn_col() } else { style::dim(ui) }));
+    }
+    if !cfg!(windows) {
+        return;
+    }
+    // CUDA: Paket, eigene Ordner, Treiber
+    let tip_cuda = lang.t(
+        "Das CUDA-Paket enthält den CUDA-Build von llama-server (Ordner llamacpp\\cuda) und nur die nötigen CUDA-Laufzeit-DLLs (cudart, cublas, cublasLt) im gemeinsamen Ordner cuda\\ neben Paneldeck – kein CUDA-Toolkit, keine Admin-Rechte. Paneldeck lädt es nur auf Klick aus dem Release dieser Version und prüft es gegen SHA256SUMS.txt. Der NVIDIA-Treiber muss installiert sein; Paneldeck prüft seine Version. Einen eigenen CUDA-Build kannst du weiterhin nach llamacpp\\cuda13 bzw. llamacpp\\cuda12 auspacken; er hat Vorrang vor dem Paket. Alle CUDA-Ordner bleiben bei Updates erhalten.",
+        "The CUDA pack contains the CUDA build of llama-server (folder llamacpp\\cuda) and only the needed CUDA runtime DLLs (cudart, cublas, cublasLt) in the shared folder cuda\\ next to Paneldeck – no CUDA toolkit, no admin rights. Paneldeck downloads it only when you click, from the release of this version, and checks it against SHA256SUMS.txt. The NVIDIA driver must be installed; Paneldeck checks its version. You can still unpack an own CUDA build into llamacpp\\cuda13 or llamacpp\\cuda12; it takes precedence over the pack. All CUDA folders are kept on updates.",
+    );
+    row(ui, st, &format!("{sid}:cuda"), "CUDA", tip_cuda, |ui| {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(p) = &inst.pack {
+            let b = p.component(gpu::Component::LlamaCpp).map(|c| c.build.clone()).unwrap_or_default();
+            parts.push(format!("{} (CUDA {}{})", lang.t("CUDA-Paket", "CUDA pack"), p.cuda_version, if b.is_empty() { String::new() } else { format!(", {b}") }));
+        }
+        parts.extend(inst.cuda.iter().filter(|c| c.as_str() != gpu::PACK_BUILD_DIR).map(|c| format!("llamacpp\\{c}")));
+        let t = if parts.is_empty() { lang.t("kein CUDA-Build", "no CUDA build").to_string() } else { parts.join(", ") };
+        ui.label(RichText::new(t).small().color(style::dim(ui)));
+        if ui.small_button(lang.t("CUDA-Ordner öffnen", "Open CUDA folder")).clicked() {
+            if let Some(d) = program::exe_dir().map(|d| d.join(program::BUNDLE_DIR)) {
+                for c in program::CUDA_DIRS {
+                    let _ = std::fs::create_dir_all(d.join(c));
+                }
+                crate::platform::open::folder(&d);
+            }
+        }
+    });
+    // NVIDIA-Treiber: nur zeigen, wenn CUDA gewählt ist oder ein CUDA-Build da ist (sonst interessiert es nicht)
+    let uses_cuda = chosen == Build::Cuda || s.models.iter().any(|m| m.llamacpp.as_ref().is_some_and(|o| o.backend == opts::Backend::Cuda));
+    if uses_cuda || cuda_here {
+        let (major, version) = inst.pack.as_ref().map(|p| (p.cuda_major, p.cuda_version.clone())).unwrap_or((12, String::new()));
+        let d = gpu::system_driver(major, &version);
+        let col = if d.usable() { if matches!(d, gpu::DriverStatus::Ok { .. }) { style::dim(ui) } else { warn_col() } } else { err_col() };
+        ui.label(RichText::new(d.text(lang, major)).small().color(col));
+    }
+    // Knopf „CUDA-Paket installieren“ (fehlt das Paket und ist CUDA gewählt bzw. genutzt; sonst nur ein laufender Vorgang)
+    crate::app::update::cuda_pack::install_ui(ui, lang, inst.pack.is_none() && uses_cuda);
+}
+
 /// Kopfteil eines llama.cpp-Servers: Programm, Modellordner, Grenzen, CUDA-Ordner, Funde.
 pub(super) fn server_section(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mut LlamaSettingsUi) -> ServerOut {
     let mut out = ServerOut::default();
@@ -196,23 +264,8 @@ pub(super) fn server_section(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mu
     ui.label(RichText::new(format!("{} {}", lang.t("Gefunden:", "Found:"), origin.0)).small().color(if origin.1 { warn_col() } else { style::dim(ui) }));
     // Komponente fehlt (#404): aus dem Release der installierten Version nachinstallieren (nur Windows)
     crate::app::update::llama::install_ui(ui, lang, !(inst.cpu || inst.vulkan));
-    // CUDA
-    let tip_cuda = lang.t(
-        "CUDA-Builds liefert Paneldeck nicht mit (groß, nicht offiziell unterstützt). Einen CUDA-Build von llama.cpp samt CUDA-Laufzeit-DLLs (cudart) in den Ordner llamacpp\\cuda13 bzw. llamacpp\\cuda12 neben Paneldeck auspacken; Paneldeck erkennt ihn, wenn ein Modell „CUDA“ nutzt. Die Ordner bleiben bei Updates erhalten.",
-        "Paneldeck does not ship CUDA builds (large, not officially supported). Unpack a CUDA build of llama.cpp including the CUDA runtime DLLs (cudart) into the folder llamacpp\\cuda13 or llamacpp\\cuda12 next to Paneldeck; Paneldeck finds it when a model uses “CUDA”. The folders are kept on updates.",
-    );
-    row(ui, st, &format!("{sid}:cuda"), "CUDA", tip_cuda, |ui| {
-        let t = if inst.cuda.is_empty() { lang.t("kein CUDA-Build", "no CUDA build").to_string() } else { inst.cuda.join(", ") };
-        ui.label(RichText::new(t).small().color(style::dim(ui)));
-        if cfg!(windows) && ui.small_button(lang.t("CUDA-Ordner öffnen", "Open CUDA folder")).clicked() {
-            if let Some(d) = program::exe_dir().map(|d| d.join(program::BUNDLE_DIR)) {
-                for c in program::CUDA_DIRS {
-                    let _ = std::fs::create_dir_all(d.join(c));
-                }
-                crate::platform::open::folder(&d);
-            }
-        }
-    });
+    // Build-Wahl (#482): CPU (Standard), Vulkan, CUDA (nur Windows); CUDA-Paket und NVIDIA-Treiber
+    build_rows(ui, lang, s, st, &inst);
     // Modellordner
     let tip_dirs = lang.t(
         "Nur diese Ordner (samt Unterordnern) werden nach GGUF-Modellen durchsucht – wenn diese Seite geöffnet wird oder mit „Erneut suchen“. Funde sind Vorschläge; übernommen wird nichts ohne Klick. Projektoren (mmproj) und weitere Teile geteilter Modelle erscheinen nicht als eigenes Modell.",
@@ -538,12 +591,17 @@ pub(super) fn model_options(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, 
     ui.label(RichText::new(lang.t("llama-server", "llama-server")).small().strong());
     super::llama_fit_ui::panel(ui, lang, s, name, o, &mut cfg.context_length, st);
     // Variante
+    let server_build = s.llamacpp.build.effective();
     row(ui, st, &id("backend"), lang.t("Variante", "Backend"), lang.t(
-        "Automatisch: Vulkan, wenn llama.cpp ein Vulkan-Gerät meldet (--list-devices), sonst CPU. CPU läuft überall, aber langsamer. Vulkan braucht einen aktuellen Grafiktreiber; scheitert es, bietet der Chat „Mit CPU starten“. CUDA nur mit einem selbst ausgepackten CUDA-Build (siehe CUDA oben).",
-        "Auto: Vulkan when llama.cpp reports a Vulkan device (--list-devices), otherwise CPU. CPU runs everywhere but slower. Vulkan needs a current graphics driver; if it fails, the chat offers “Start with CPU”. CUDA only with a CUDA build you unpacked yourself (see CUDA above).",
+        "„Wie der Server“ (Standard): der Build, der oben unter „Build“ gewählt ist (Standard CPU). Eine eigene Variante gilt nur für dieses Modell. CPU läuft überall, aber langsamer. Vulkan braucht einen aktuellen Grafiktreiber; scheitert es, bietet der Chat „Mit CPU starten“. CUDA (nur Windows) braucht eine NVIDIA-Grafikkarte und das CUDA-Paket oder einen selbst ausgepackten CUDA-Build. Fehlt der gewählte Build, startet der CPU-Build mit Hinweis.",
+        "“As server” (default): the build chosen above under “Build” (CPU by default). An own backend applies to this model only. CPU runs everywhere but slower. Vulkan needs a current graphics driver; if it fails, the chat offers “Start with CPU”. CUDA (Windows only) needs an NVIDIA graphics card and the CUDA pack or a CUDA build you unpacked yourself. If the chosen build is missing, the CPU build starts with a hint.",
     ), |ui| {
-        for (b, de, en) in [(Backend::Auto, "Automatisch", "Auto"), (Backend::Cpu, "CPU", "CPU"), (Backend::Vulkan, "Vulkan", "Vulkan"), (Backend::Cuda, "CUDA", "CUDA")] {
-            crate::afford::choice_value(ui, &mut o.backend, b, lang.t(de, en), 0.0);
+        let auto = format!("{} ({})", lang.t("Wie der Server", "As server"), server_build.label());
+        crate::afford::choice_value(ui, &mut o.backend, Backend::Auto, &auto, 0.0);
+        for (b, de, en) in [(Backend::Cpu, "CPU", "CPU"), (Backend::Vulkan, "Vulkan", "Vulkan"), (Backend::Cuda, "CUDA", "CUDA")] {
+            if b != Backend::Cuda || cfg!(windows) || o.backend == Backend::Cuda {
+                crate::afford::choice_value(ui, &mut o.backend, b, lang.t(de, en), 0.0);
+            }
         }
     });
     // GPU-Schichten

@@ -658,7 +658,7 @@ mod tests {
         let svc: &'static Service = Box::leak(Box::new(Service::new()));
         let cpu_only = !vulkan;
         let srv = server.clone();
-        svc.set_resolver(Arc::new(move |_| Ok(Program { path: srv.clone(), origin: Origin::Bundled, variant: if cpu_only { "cpu".into() } else { "vulkan".into() }, cpu_only })));
+        svc.set_resolver(Arc::new(move |_| Ok(Program { path: srv.clone(), origin: Origin::Bundled, variant: if cpu_only { "cpu".into() } else { "vulkan".into() }, cpu_only, note: None })));
         svc.set_data_dir(root.clone());
         let o = LlamaOpts::with_file(&file.display().to_string());
         let req = Request { key: Key::new(&format!("srv-{tag}"), model), program: String::new(), backend: if cpu_only { Backend::Cpu } else { Backend::Auto }, force_cpu: cpu_only, input: FitInput::from_opts(&o, 8192, 1024, cpu_only), gpu_suggestion: false };
