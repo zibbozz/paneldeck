@@ -191,7 +191,19 @@ pub const DOCS: &[ToolDoc] = &[
             "Returns at once with the index of the new message: wait with wait_for_status ([\"ready\", \"approval\"]) and read the answer with read_chat.",
             "You cannot send to this chat itself (`forbidden`). `busy`: an answer is running there or the user edits the last message; `permission_pending`: a tool call of that chat waits for the user's approval.",
         ],
-        examples: &[(r#"{"session": 6, "text": "Please list the open tickets of project PAN."}"#, "ask chat 6 something")],
+        examples: &[
+            (r#"{"session": 6, "text": "Please list the open tickets of project PAN."}"#, "ask chat 6 something"),
+            (r#"{"session": 6, "text": "Fix the failing test in src/lib.rs.", "mode": "agent"}"#, "start an agent run in chat 6"),
+        ],
+    },
+    ToolDoc {
+        name: "stop_chat",
+        purpose: "Stops the running answer or agent run of another chat session, with all its subagents.",
+        usage: &[
+            "It only stops: it never approves tool calls, answers questions or sends text.",
+            "`stopped` = false means nothing was running. Not for this chat itself (`forbidden`).",
+        ],
+        examples: &[(r#"{"session": 6}"#, "stop chat 6")],
     },
     ToolDoc {
         name: "list_models",
@@ -1169,6 +1181,8 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("not_claude", "The session is neither a Claude session nor a chat (queue_prompt and wait_for_status need one)."),
     ("not_a_terminal", "The session is a chat, not a terminal. Terminal tools do not work on chats; use read_chat or send_chat_message."),
     ("not_a_chat", "The session is a terminal, not a chat. Use the terminal tools."),
+    ("unavailable", "search_knowledge: there is no knowledge base to search. Work without it."),
+    ("agent_unavailable", "send_chat_message with mode agent: that chat's model cannot run in agent mode (no tools or less than 64K context per request); the message says why. Send without mode or tell the user."),
     ("claude_session", "Claude sessions have no command line for run_command; use queue_prompt or send_text."),
     ("claude_mode_off", "Paneldeck's Claude mode is switched off in the settings."),
     ("status_unavailable", "No status is available (Claude mode or its hooks are off)."),
@@ -1241,7 +1255,9 @@ fn error_scope(code: &str) -> &'static [&'static str] {
         "not_claude" | "claude_mode_off" | "status_unavailable" => &["queue_prompt", "wait_for_status"],
         "claude_session" | "no_shell_integration" | "fullscreen_program" => &["run_command"],
         "no_model" => &["create_session", "send_chat_message"],
-        "not_a_chat" => &["read_chat", "send_chat_message"],
+        "not_a_chat" => &["read_chat", "send_chat_message", "stop_chat"],
+        "agent_unavailable" => &["send_chat_message"],
+        "unavailable" => &["search_knowledge"],
         "window_hidden" | "not_visible" | "screenshot_timeout" | "empty_image" => &["screenshot"],
         "invalid_value" | "required_missing" | "transition_needs_fields" | "transition_not_allowed" | "conditions_not_met" | "hierarchy_violation" | "link_not_allowed" | "already_exists" | "invalid_query" | "feature_disabled" | "no_workflow" | "status_not_in_workflow" => &["@expert"],
         // Agenten-Werkzeuge (#338): nur, wenn das Modell sie hat.
@@ -2102,6 +2118,7 @@ mod tests {
         // Aufrufe, die Fehlercodes erzeugen; `=> "…"` nur in den Dateien, die Fehlerarten auf Codes abbilden.
         let calls: &[&str] = &["er(\"", "err(\"", "mk(\"", "error_json(\"", "code: \""];
         let mapped: &[&str] = &["er(\"", "err(\"", "mk(\"", "error_json(\"", "code: \"", "=> \""];
+        let errs: &[&str] = &["Err((\""];
         let sources = [
             (include_str!("../app/mcp.rs"), calls),
             (include_str!("tools.rs"), calls),
@@ -2124,6 +2141,11 @@ mod tests {
             (include_str!("bg_commands.rs"), calls),
             (include_str!("ask.rs"), calls),
             (include_str!("../app/mcp/bg.rs"), calls),
+            // Agentenmodus (#328): Subagenten, Wissensdatenbank (#458)
+            (include_str!("agent_mode.rs"), calls),
+            (include_str!("agent_run.rs"), calls),
+            (include_str!("driver.rs"), calls),
+            (include_str!("knowledge.rs"), errs),
         ];
         let documented: Vec<&str> = ERRORS.iter().map(|(c, _)| *c).collect();
         let mut found = Vec::new();

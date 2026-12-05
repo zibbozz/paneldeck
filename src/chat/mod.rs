@@ -24,6 +24,8 @@
 pub mod agent;
 pub mod agent_mode;
 pub mod agent_run;
+#[cfg(test)]
+mod agent_tests;
 
 pub mod ask;
 pub mod backend;

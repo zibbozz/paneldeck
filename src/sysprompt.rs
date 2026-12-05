@@ -104,6 +104,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "close_session" => ("Selbst angelegte Sitzung schließen.", "Close a session you created."),
         "read_chat" => ("Nachrichten eines Chats lesen (die letzten, mit Status).", "Read the messages of a chat (the latest ones, with its status)."),
         "send_chat_message" => ("Nachricht an einen Chat senden; das Modell des Chats antwortet.", "Send a message to a chat; the chat's model answers."),
+        "stop_chat" => ("Antwort bzw. Agenten-Lauf eines Chats anhalten (samt Subagenten).", "Stop the answer or agent run of a chat (subagents too)."),
         "list_models" => ("Eingerichtete LLM-Server und Modelle für Chats (ohne Schlüssel).", "Configured LLM servers and models for chats (without keys)."),
         "load_model" => ("Eingerichtetes llama.cpp-Modell laden (gleiche Grenzen wie für den Nutzer, Argumente nie änderbar).", "Load an added llama.cpp model (same limits as for the user, arguments never changeable)."),
         "cleanup_sizes" => ("Größen und Anzahlen der Paneldeck-Daten je Bereich (nur lesend, löschen kann nur der Nutzer).", "Sizes and counts of Paneldeck's data per area (read-only; only the user can delete)."),
@@ -631,7 +632,8 @@ mod tests {
             ("read_terminal", &["Keep calls small", "limit", "not_a_terminal"]),
             ("run_command", &["quality: approx", "exit code is always null", "stale", "full-screen", "Claude sessions"]),
             ("read_chat", &["not_a_chat", "no_model", "plan_pending", "paused = true", "send_chat_message", "wait_for_status", "approve tool calls", "busy", "permission_pending"]),
-            ("send_chat_message", &["approve tool calls", "plan_pending"]),
+            ("send_chat_message", &["approve tool calls", "plan_pending", "agent_unavailable", "stop_chat"]),
+            ("stop_chat", &["never approves", "not_a_chat"]),
             ("wait_for_status", &["paused = true", "tell the user"]),
             ("list_models", &["level_chosen"]),
             ("focus_session", &["only when the task needs it", "replace"]),
@@ -687,7 +689,7 @@ mod tests {
             "admin_profile", "spawn_failed", "session_not_running", "session_exited", "session_closed", "not_claude", "not_a_terminal", "claude_session", "claude_mode_off",
             "status_unavailable", "no_shell_integration", "fullscreen_program", "not_a_chat", "no_model", "plan_pending", "window_hidden", "not_visible", "screenshot_timeout",
             "empty_image", "invalid_value", "required_missing", "transition_needs_fields", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed",
-            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable",
+            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable",
         ];
         for c in codes {
             assert!(all.contains(c), "Fehlercode {c} steht in keiner Werkzeugbeschreibung");

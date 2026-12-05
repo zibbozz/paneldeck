@@ -81,11 +81,6 @@ impl ChatState {
         self.file.mode == ChatMode::Agent
     }
 
-    /// Ist das der Chat eines Subagenten (Verlauf `<id>.sub-<n>.json`)?
-    pub fn is_sub(&self) -> bool {
-        self.file.parent.is_some()
-    }
-
     /// Modus umschalten (Schalter *Chat | Agent*). Nicht während einer Runde. `true`, wenn er sich geändert hat.
     pub fn set_mode(&mut self, mode: ChatMode) -> bool {
         if self.file.mode == mode || self.busy() {
@@ -116,11 +111,6 @@ impl ChatState {
     /// Grenzen je Aufgabe (des letzten bzw. laufenden Laufs).
     pub fn limits(&self) -> AgentLimits {
         self.file.agent_run.as_ref().map(|r| r.limits).unwrap_or_default()
-    }
-
-    /// Läuft ein Agenten-Lauf (oder wartet er angehalten bzw. unterbrochen)?
-    pub fn run_open(&self) -> bool {
-        self.agent_on() && self.file.agent_run.as_ref().is_some_and(|r| r.state.open())
     }
 
     /// Neue Aufgabe im Agentenmodus (beim Senden): Lauf beginnen, Grenzen bleiben.
@@ -322,6 +312,19 @@ impl ChatState {
         self.agent.tick = None;
         self.touch();
         true
+    }
+
+    /// Anhalten von außen (`stop_chat`, #328): laufende bzw. angehaltene Runde samt Subagenten beenden, einen nach einem
+    /// Neustart unterbrochenen Lauf beenden. `true`, wenn etwas lief.
+    pub fn stop_run(&mut self) -> bool {
+        if self.busy() || self.paused {
+            self.stop();
+            self.paused = false;
+            self.pause_note = None;
+            self.touch();
+            return true;
+        }
+        self.end_interrupted()
     }
 
     /// „Beenden“ nach einem Neustart.

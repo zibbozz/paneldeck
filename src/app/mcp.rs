@@ -617,6 +617,10 @@ fn chat_msg_json_max(index: usize, m: &chatmod::ChatMsg, max: usize) -> Value {
             o["tool_calls_total"] = json!(m.tool_calls.len());
         }
     }
+    // Statistik der Antwort (#328): Tokens, Geschwindigkeit, Zeiten; `exact` = vom Server, sonst gemessen.
+    if let Some(s) = &m.stats {
+        o["stats"] = json!(s);
+    }
     if let Some(v) = &m.tool_call_id {
         o["tool_call_id"] = json!(v);
     }
@@ -664,10 +668,45 @@ fn chat_tail_json(msgs: &[chatmod::ChatMsg], last: usize) -> (Vec<Value>, bool) 
     (out, first > 0)
 }
 
+/// Agentenmodus in `read_chat` (#328): Stand des Laufs (`null` ohne Lauf) und die Berichte der Subagenten (nicht
+/// vertrauenswürdig).
+fn agent_json(c: &ChatState) -> (Value, Value) {
+    let run = c.file.agent_run.as_ref().filter(|_| c.agent_on()).map(|r| {
+        let limits = json!({"tokens": r.limits.tokens, "minutes": r.limits.minutes});
+        json!({
+            "state": r.state.as_str(),
+            "step": if r.state == crate::chat::agent_mode::RunState::Running { c.steps.max(r.steps) } else { r.steps },
+            "max_steps": c.agent.max_steps.max(1) * r.grants.max(1),
+            "elapsed_s": r.active_ms / 1000,
+            "tokens": r.tokens,
+            "limits": limits,
+            "pause_reason": r.pause_reason,
+        })
+    });
+    let subs: Vec<Value> = c
+        .file
+        .subagents
+        .iter()
+        .map(|s| {
+            let mut v = crate::chat::agent_mode::report_json(s);
+            v["task"] = json!(mcp::short(&s.task, 2000));
+            v["model"] = json!(s.model);
+            v
+        })
+        .collect();
+    (run.unwrap_or(Value::Null), json!(subs))
+}
+
 /// Inhalt von `read_chat` ohne die Angaben zur Sitzung (die ergänzt `mcp_read_chat`).
 fn read_chat_json(c: &ChatState, last: usize, status: &str) -> Value {
     let (messages, more_above) = chat_tail_json(c.messages(), last);
+    let (agent, subagents) = agent_json(c);
     json!({
+        // Agentenmodus (#328): Modus, To-dos des Modells, Stand des Laufs und Berichte der Subagenten.
+        "mode": c.file.mode.as_str(),
+        "todos": c.file.todos,
+        "agent": agent,
+        "subagents": subagents,
         "status": status,
         "messages": messages,
         "total": c.messages().len(),
@@ -1170,7 +1209,7 @@ impl App {
             (_, "run_command") => mcp::short(args["command"].as_str().unwrap_or(""), 120),
             (_, "send_keys") => mcp::short(&args["keys"].to_string(), 120),
             (_, "queue_prompt") => mcp::short(args["prompt"].as_str().unwrap_or(""), 120),
-            (_, "send_chat_message") => mcp::short(args["text"].as_str().unwrap_or(""), 120),
+            (_, "send_chat_message") => mcp::short(&format!("{}{}", args["mode"].as_str().map(|m| format!("[{m}] ")).unwrap_or_default(), args["text"].as_str().unwrap_or("")), 120),
             (_, "search_history") => mcp::short(args["query"].as_str().unwrap_or(""), 120),
             (_, "rename_session") => mcp::short(args["name"].as_str().unwrap_or(""), 120),
             // Umgebungsvariablen (#384): nur Namen ins Protokoll, nie Werte.
@@ -1201,7 +1240,11 @@ impl App {
 
     /// Herkunft für das Protokoll: bei `how == "chat"` `("chat", Modell des Chats)`, sonst nichts (Format wie vor 2.2.0).
     fn log_origin(&self, how: &str, caller: Option<u64>) -> (Option<String>, Option<String>) {
-        log_origin(how, caller.and_then(|c| self.entries.get(&c)).filter(|e| e.is_chat()).map(|e| e.chat_model().to_string()))
+        let chat = caller.and_then(|c| self.entries.get(&c)).filter(|e| e.is_chat());
+        let (how_log, model) = log_origin(how, chat.map(|e| e.chat_model().to_string()));
+        // Agentenmodus (#328): Aufrufe eines Agenten-Laufs (auch seiner Subagenten) als `how: "agent"`.
+        let agent = chat.and_then(|e| e.chat.as_ref()).is_some_and(|c| c.agent_on());
+        (if agent && how_log.is_some() { Some("agent".into()) } else { how_log }, model)
     }
 
     /// Werkzeug für einen Chat mit lokalem Modell ausführen (#63): derselbe Ausführer wie für externe Agenten, mit dem
@@ -1354,6 +1397,7 @@ impl App {
             "create_session" => self.mcp_create_start(ctx, args, caller, how, reply),
             "read_chat" => Out::Now(self.mcp_read_chat(args)),
             "send_chat_message" => Out::Now(self.mcp_send_chat(ctx, args, caller)),
+            "stop_chat" => Out::Now(self.mcp_stop_chat(ctx, args, caller)),
             "list_models" => Out::Now(Ok(models_json(&self.settings.llm_servers, self.settings.last_chat_model.as_ref()))),
             // llama.cpp (#404): ein eingerichtetes Modell laden (Stufe Steuern in „Allgemein“, prüft `mcp_access_gate`).
             "load_model" => {
@@ -2223,6 +2267,16 @@ impl App {
             return Err(level_question());
         }
         let plan_blocked = c.plan_blocks_agents();
+        // Agentenmodus (#328): `mode` setzt den Modus des Chats vor dem Senden (nur im Chat-Modus ohne laufende Runde).
+        let mode = match args.get("mode").filter(|v| !v.is_null()) {
+            None => None,
+            Some(v) => Some(v.as_str().and_then(crate::chat::agent_mode::ChatMode::parse).ok_or_else(|| er("bad_args", tr("mode ist „chat“ oder „agent“", "mode is \"chat\" or \"agent\"")))?),
+        };
+        if mode == Some(crate::chat::agent_mode::ChatMode::Agent) && !c.agent_on() {
+            if let Err(why) = self.chat_agent_gate(id) {
+                return Err(er("agent_unavailable", why.text(self.settings.language)));
+            }
+        }
         // `/compact` (#359): kompaktiert statt zu senden – eigenes Ergebnis, kein Hinweis „Von Agent gesendet“.
         if chatmod::compact::is_command(text) {
             return match self.chat_send(ctx, id, Some(text), super::ChatSendOrigin::Agent { caller, note: None }) {
@@ -2251,9 +2305,20 @@ impl App {
                 ),
             ));
         }
+        if let Some(m) = mode {
+            if let Some(c) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut()) {
+                if !c.busy() {
+                    c.set_mode(m);
+                }
+            }
+        }
         match self.chat_send(ctx, id, Some(text), super::ChatSendOrigin::Agent { caller, note: Some(note.clone()) }) {
             super::ChatSendResult::Sent => {
                 self.mcp_taint_write(caller, id);
+                // Über MCP gestartete Agenten-Läufe fragen bei jedem Schreiben (auch mit „ohne Nachfrage“).
+                if let Some(c) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut()) {
+                    c.mark_run_mcp();
+                }
                 let index = self.entries.get(&id).and_then(|e| e.chat.as_ref()).and_then(|c| chatmod::logic::last_user(&c.file.messages));
                 self.push_toast(mcp::short(&format!("{chat_name}: {note}"), 140), super::toasts::ToastKind::Info, None);
                 ctx.request_repaint();
@@ -2275,6 +2340,27 @@ impl App {
             super::ChatSendResult::Empty => Err(er("bad_args", tr("text ist leer", "text is empty"))),
             super::ChatSendResult::NotAChat => Err(not_a_chat()),
         }
+    }
+
+    /// `stop_chat` (#328): Antwort bzw. Agenten-Lauf eines Chats anhalten (samt Subagenten). Nur anhalten – Freigaben gibt
+    /// es über MCP nie.
+    fn mcp_stop_chat(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>) -> R {
+        let id = self.mcp_target(args, caller, true)?;
+        let e = &self.entries[&id];
+        if !e.is_chat() || e.chat.is_none() {
+            return Err(not_a_chat());
+        }
+        let chat_name = e.display_name();
+        let who = caller.and_then(|id| self.entries.get(&id)).map(|c| c.display_name().trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| tr("externer Agent", "external agent").to_string());
+        let Some(c) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut()) else { return Err(not_a_chat()) };
+        let stopped = c.stop_run();
+        if stopped {
+            self.save_chat(id);
+            let note = if de() { format!("{chat_name}: von Agent {who} angehalten") } else { format!("{chat_name}: stopped by agent {who}") };
+            self.push_toast(mcp::short(&note, 140), super::toasts::ToastKind::Info, None);
+            ctx.request_repaint();
+        }
+        Ok(json!({"ok": true, "session": id, "stopped": stopped, "note": if stopped { tr("Angehalten (auch alle Subagenten).", "Stopped (all subagents too).") } else { tr("Im Chat lief nichts.", "Nothing was running in the chat.") }}))
     }
 
     fn mcp_check_writable(&self, id: u64) -> Result<(), (String, String)> {
