@@ -419,21 +419,21 @@ impl App {
         self.mcp.own.ensure_handles(names.into_iter());
     }
 
-    /// `session` als Kurzname (Text) → Kennung (#460, nur exakt). Unbekannt → `not_found`. Zahlen bleiben, wie sie sind.
+    /// `session` und die Einträge von `sessions` als Kurzname (Text) → Kennung (#460, nur exakt). Unbekannt → `not_found`
+    /// (`unknown_handle`). Zahlen bleiben, wie sie sind.
     pub(super) fn mcp_resolve_handle(&mut self, args: &mut Value) -> Result<(), (String, String)> {
-        let Some(h) = args.get("session").and_then(|s| s.as_str()).map(str::to_string) else { return Ok(()) };
+        let has_text = args.get("session").is_some_and(|s| s.is_string()) || args.get("sessions").and_then(|s| s.as_array()).is_some_and(|a| a.iter().any(|s| s.is_string()));
+        if !has_text {
+            return Ok(());
+        }
         self.mcp_ensure_handles();
-        match self.mcp.own.resolve(&h) {
-            Some(id) => {
-                args["session"] = json!(id);
-                Ok(())
-            }
-            None => Err(mcp::errors::er(
+        resolve_handle_args(&self.mcp.own, args).map_err(|h| {
+            mcp::errors::er(
                 "not_found",
                 "unknown_handle",
                 &if de() { format!("Keine Sitzung mit dem Kurznamen „{}“ (genau wie in list_sessions angeben)", mcp::short(&h, 40)) } else { format!("No session with the handle “{}” (give it exactly as in list_sessions)", mcp::short(&h, 40)) },
-            )),
-        }
+            )
+        })
     }
 
     /// Nach `create_session`: Ein externer Agent mit erkannter Brücke wird Besitzer genau dieser Brücke (statt „alle
@@ -748,6 +748,22 @@ impl App {
     }
 }
 
+/// Kurznamen in `session` und `sessions` durch Kennungen ersetzen (rein). `Err` = der erste unbekannte Kurzname.
+pub(in crate::app) fn resolve_handle_args(own: &Owners, args: &mut Value) -> Result<(), String> {
+    if let Some(h) = args.get("session").and_then(|s| s.as_str()).map(str::to_string) {
+        let id = own.resolve(&h).ok_or(h)?;
+        args["session"] = json!(id);
+    }
+    if let Some(list) = args.get_mut("sessions").and_then(|s| s.as_array_mut()) {
+        for e in list.iter_mut() {
+            if let Some(h) = e.as_str().map(str::to_string) {
+                *e = json!(own.resolve(&h).ok_or(h)?);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,6 +816,26 @@ mod tests {
         assert_eq!(derived(Some(&Creator::External)), AgentOwner::External);
         assert_eq!(derived(Some(&Creator::Session(3))), AgentOwner::Session(3));
         assert_eq!(derived(Some(&Creator::Closed)), AgentOwner::Nobody);
+    }
+
+    #[test]
+    fn handles_in_session_and_sessions_list() {
+        let mut o = Owners::default();
+        o.ensure_handles([(1, "api".to_string()), (7, "web".to_string())].into_iter());
+        let mut a = json!({"session": "web"});
+        assert!(resolve_handle_args(&o, &mut a).is_ok());
+        assert_eq!(a["session"], 7);
+        let mut a = json!({"sessions": ["web", 1, "api"], "mode": "all"});
+        assert!(resolve_handle_args(&o, &mut a).is_ok());
+        assert_eq!(a["sessions"], json!([7, 1, 1]));
+        assert_eq!(a["mode"], "all");
+        let mut a = json!({"sessions": [1, "nope", "web"]});
+        assert_eq!(resolve_handle_args(&o, &mut a), Err("nope".to_string()));
+        let mut a = json!({"sessions": "web"});
+        assert!(resolve_handle_args(&o, &mut a).is_ok());
+        assert_eq!(a["sessions"], "web");
+        let mut a = json!({"status": ["ready"]});
+        assert!(resolve_handle_args(&o, &mut a).is_ok());
     }
 
     #[test]

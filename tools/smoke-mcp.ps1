@@ -599,6 +599,10 @@ try {
   }
   $nf = Tool 'send_text' @{ session = 'gibts-nicht-460'; text = 'x' }
   Check 'unbekannter Kurzname: details.reason unknown_handle (#460)' ((Code $nf) -eq 'not_found' -and $nf.text -match 'unknown_handle') $nf.text
+  $wh = Tool 'wait_for_status' @{ sessions = @($own.data.handle, $OW); status = @('ready'); timeout_secs = 2 }
+  Check 'wait_for_status sessions: Kurzname + Kennung werden aufgeloest -> not_claude (#460)' ((Code $wh) -eq 'not_claude') $wh.text
+  $wn = Tool 'wait_for_status' @{ sessions = @($OW, 'gibts-nicht-460'); status = @('ready'); timeout_secs = 2 }
+  Check 'wait_for_status sessions: unbekannter Kurzname -> not_found/unknown_handle (#460)' ((Code $wn) -eq 'not_found' -and $wn.text -match 'unknown_handle') $wn.text
   # Fremde Sitzung (vom Nutzer): forbidden mit not_owner; Frage nach Besitz -> timeout, Frage bleibt offen.
   $cf = Tool 'close_session' @{ session = $sid }
   Check 'close_session auf Sitzung des Nutzers: forbidden, details.reason not_owner (#460)' ((Code $cf) -eq 'forbidden' -and $cf.text -match 'not_owner') $cf.text

@@ -408,7 +408,7 @@ pub fn tools() -> Vec<ToolDef> {
             name: "wait_for_status",
             level: Control,
             group: Group::Always,
-            description: "Wait until a Claude session or a chat reaches one of the given statuses (ready, working, approval, input). Claude sessions need the Hub hooks (Claude mode). A chat whose tool call waits for the user's approval has status approval. Returns the status, whether it matched, whether the wait timed out, status_source and status_since, and needs_you = true while an approval decision of the user is pending (only the user can give it). For a chat it also returns paused: ready + paused = true means the chat's round stopped (step limit or full context) and only the user can continue it. You cannot wait for your own session. If a chat is ready with paused = true, tell the user instead of sending again. Several sessions: give `sessions` (a list, up to 32) instead of `session`, and `mode` any (default: done when one matches or all ended) or all (done when all match, or when one ends without matching); the answer has `results` (per session: session, status, matched, needs_you, status_source, status_since, closed) and `matched` (the ids that matched).",
+            description: "Wait until a Claude session or a chat reaches one of the given statuses (ready, working, approval, input). Claude sessions need the Hub hooks (Claude mode). A chat whose tool call waits for the user's approval has status approval. Returns the status, whether it matched, whether the wait timed out, status_source and status_since, and needs_you = true while an approval decision of the user is pending (only the user can give it). For a chat it also returns paused: ready + paused = true means the chat's round stopped (step limit or full context) and only the user can continue it. You cannot wait for your own session. If a chat is ready with paused = true, tell the user instead of sending again. Several sessions: give `sessions` (a list, up to 32; agents outside Paneldeck may give handles as entries) instead of `session`, and `mode` any (default: done when one matches or all ended) or all (done when all match, or when one ends without matching); the answer has `results` (per session: session, status, matched, needs_you, status_source, status_since, closed) and `matched` (the ids that matched).",
             schema: schema(
                 json!({"session": session, "sessions": {"type": "array", "items": {"type": "integer"}, "description": "Several session ids instead of session (up to 32)"}, "mode": {"type": "string", "enum": ["any", "all"], "description": "With sessions: any (default) or all"}, "status": {"type": "array", "items": {"type": "string", "enum": ["ready", "working", "approval", "input"]}}, "timeout_secs": {"type": "integer", "description": "1-600, default 120"}, "after_seconds": {"type": "integer", "description": "Ignore a status that already holds if it was reached within the last N seconds before this call (default 0)"}}),
                 &["status"],
@@ -949,6 +949,13 @@ pub fn handle_schema(mut schema: Value) -> Value {
             s["type"] = json!(["integer", "string"]);
             let d = s.get("description").and_then(|d| d.as_str()).unwrap_or("Session id").to_string();
             s["description"] = json!(format!("{d}, or its handle (exact)"));
+        }
+    }
+    // `wait_for_status.sessions`: jeder Eintrag Kennung oder Kurzname.
+    if let Some(l) = schema.get_mut("properties").and_then(|p| p.get_mut("sessions")) {
+        if l.get("items").and_then(|i| i.get("type")) == Some(&json!("integer")) {
+            l["items"]["type"] = json!(["integer", "string"]);
+            l["description"] = json!("Several sessions instead of session (up to 32); each entry a session id or its handle (exact; an unknown handle returns not_found, reason unknown_handle)");
         }
     }
     schema
@@ -2243,5 +2250,15 @@ request_id: abc123-7"), "{text}");
         assert_eq!(tool_level("close_session"), Some(McpLevel::Control));
         assert_eq!(tool_level("list_sessions"), Some(McpLevel::Read));
         assert_eq!(tool_level("nix"), None);
+    }
+
+    #[test]
+    fn handle_schema_accepts_handles_in_sessions() {
+        let w = tools().into_iter().find(|t| t.name == "wait_for_status").unwrap();
+        assert_eq!(w.schema["properties"]["sessions"]["items"]["type"], json!("integer"), "Chats: nur Zahlen");
+        let h = handle_schema(w.schema);
+        assert_eq!(h["properties"]["sessions"]["items"]["type"], json!(["integer", "string"]));
+        assert_eq!(h["properties"]["session"]["type"], json!(["integer", "string"]));
+        assert!(h["properties"]["sessions"]["description"].as_str().unwrap().contains("handle"));
     }
 }
