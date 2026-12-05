@@ -35,6 +35,8 @@ pub struct ContextParts {
     pub dropped: bool,
     /// Faktor des Abgleichs mit dem Server (1,0 = noch keiner).
     pub scale: f32,
+    /// Davon `AGENTS.md` des Projekts im Systemprompt (#328, Agentenmodus; 0 = keine) – im Füllstand eigens ausgewiesen.
+    pub notes: usize,
 }
 
 impl ContextParts {
@@ -146,7 +148,12 @@ impl ContextFill {
             Source::Server { .. } => self.used.saturating_sub(fixed),
             Source::Estimate => p.history,
         };
+        // Agentenmodus (#328): Anteil von AGENTS.md (steckt im Systemprompt) eigens.
+        if p.notes > 0 {
+            lines.push(if de { format!("davon Projekt-Anweisungen (AGENTS.md): ~{}", p.notes) } else { format!("of which project instructions (AGENTS.md): ~{}", p.notes) });
+        }
         lines.push(if de { format!("Verlauf: ~{history}") } else { format!("History: ~{history}") });
+
         let reserve_pct = (p.reserve as usize * 100 + p.max.max(1) as usize / 2) / p.max.max(1) as usize;
         lines.push(if de {
             format!("Reserve für die Antwort: {} ({reserve_pct} %)", p.reserve)
@@ -193,7 +200,7 @@ mod tests {
     use super::*;
 
     fn parts(system: usize, tools: usize, history: usize, max: u32) -> ContextParts {
-        ContextParts { system, tools, history, max, reserve: max / 4, dropped: false, scale: 1.0 }
+        ContextParts { system, tools, history, max, reserve: max / 4, dropped: false, scale: 1.0, notes: 0 }
     }
 
     #[test]

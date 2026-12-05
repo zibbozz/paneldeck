@@ -63,6 +63,12 @@ pub struct Prepared {
     pub learn_vision: bool,
     /// llama.cpp (#404): Paneldeck startet den Server selbst; Adresse und Schlüssel kommen erst, wenn er bereit ist.
     pub managed: Option<crate::llm::llamacpp::manager::LaunchSpec>,
+    /// Agentenmodus (#328): Ordner, Schalter `CLAUDE.md`, Höchstgröße und der Text von `AGENTS.md`, der im Systemprompt
+    /// steht – `run` liest vor dem Senden neu und tauscht ihn bei einer Änderung aus.
+    pub notes: Option<(std::path::PathBuf, bool, usize, Option<String>)>,
+    /// Agentenmodus (#328): Datenordner mit `agent-prompt.md` – `run` liest die Vorlage im Hintergrund neu (gilt ab der
+    /// nächsten Anfrage).
+    pub prompt_dir: Option<std::path::PathBuf>,
 }
 
 /// Endpunkt eines Servers: llama.cpp bekommt einen Platzhalter (die Adresse vergibt Paneldeck beim Laden, #404).
@@ -136,6 +142,17 @@ pub fn system_prompt_variant(policy: &ToolPolicy, model: &str, cx: &TurnContext,
         let part = if v == super::master_prompt::Variant::Compact { super::plan::instructions_compact(phase, &names) } else { super::plan::instructions(phase, &names) };
         text = format!("{}\n\n{}", text.trim_end(), part);
     }
+    // Agentenmodus (#328): Vorlage des Hauptagenten bzw. Aufgabe des Subagenten, dazu `AGENTS.md` des Projekts.
+    if let Some(a) = &cx.agent_mode {
+        let part = match a.role {
+            super::agent_mode::AgentRole::Main => super::agent_mode::fill_prompt(&a.template, a.max_steps, &clean_field(&cx.project), &clean_field(&cx.folder)),
+            super::agent_mode::AgentRole::Sub(k) => k.prompt().to_string(),
+        };
+        text = format!("{}\n\n{}", text.trim_end(), part.trim());
+        if let Some(n) = agent_notes(cx) {
+            text = format!("{}\n\n{}", text.trim_end(), n.text);
+        }
+    }
     let line = context_line(cx);
     let text = if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) };
     // Eigener Systemprompt (#479): vor dem Master-Prompt; die Durchsetzung der Regeln im Code bleibt davon unberührt.
@@ -145,6 +162,38 @@ pub fn system_prompt_variant(policy: &ToolPolicy, model: &str, cx: &TurnContext,
             crate::user_prompts::compose(Some(p), &vars, &text)
         }
         None => text,
+    }
+}
+
+/// `AGENTS.md` (und mit Schalter `CLAUDE.md`) für diese Anfrage aus dem Zwischenspeicher (#328; liest nur beim ersten
+/// Mal von der Platte, danach prüft die Anfrage im Hintergrund auf Änderungen, [`refresh_notes`]).
+pub fn agent_notes(cx: &TurnContext) -> Option<super::agent_mode::ProjectNotes> {
+    let a = cx.agent_mode.as_ref()?;
+    let max = match a.role {
+        super::agent_mode::AgentRole::Main => super::agent_mode::AGENTS_MD_MAX,
+        super::agent_mode::AgentRole::Sub(k) => k.agents_md_max(),
+    };
+    super::agent_mode::project_notes_cached(&notes_folder(cx)?, a.claude_md, max)
+}
+
+/// Ordner, in dem `AGENTS.md` gesucht wird: der Projektordner des Chats (nur dort, nicht darüber).
+fn notes_folder(cx: &TurnContext) -> Option<std::path::PathBuf> {
+    cx.agent.root.clone().or_else(|| (!cx.folder.trim().is_empty()).then(|| std::path::PathBuf::from(cx.folder.trim())))
+}
+
+/// Im Hintergrund vor dem Senden (#328): hat sich `AGENTS.md` geändert, kommt die neue Fassung in den Systemprompt.
+fn refresh_notes(p: &mut Prepared) {
+    let Some((folder, claude, max, used)) = p.notes.take() else { return };
+    let fresh = super::agent_mode::project_notes(&folder, claude, max).map(|n| n.text);
+    if fresh == used {
+        return;
+    }
+    let Some(sys) = p.request.messages.first_mut().filter(|m| m.role == Role::System) else { return };
+    match (&used, &fresh) {
+        (Some(old), Some(new)) => sys.content = sys.content.replacen(old.as_str(), new, 1),
+        (Some(old), None) => sys.content = sys.content.replacen(old.as_str(), "", 1),
+        (None, Some(new)) => sys.content = format!("{}\n\n{new}", sys.content.trim_end()),
+        (None, None) => {}
     }
 }
 
@@ -347,7 +396,10 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
     let mut ctx_len = server.request_context(model, policy.enabled().then_some(real(sys_tokens + tool_tokens)));
     // Obergrenze des automatischen Kontexts je Stufe/Modus (nur ohne eigene Angabe und nur, wo Paneldeck den Kontext
     // selbst bemisst – Ollama): passt die volle Fassung darunter nicht, gilt die Kurzfassung mit `more_tools`.
-    if let Some(cap) = auto_context_cap(policy).filter(|_| server.kind == llm::ServerKind::Ollama && server.user_context(model).is_none()) {
+    // Agentenmodus (#328): Ollama bekommt bis zur Länge des Modells, höchstens 131072 (eigene Angabe gilt vor).
+    if let Some(c) = server.agent_num_ctx(model).filter(|_| policy.agent_role.is_some()) {
+        ctx_len = c;
+    } else if let Some(cap) = auto_context_cap(policy).filter(|_| server.kind == llm::ServerKind::Ollama && server.user_context(model).is_none()) {
         ctx_len = ctx_len.min(cap);
     }
     // Passt der volle Prompt nicht gut in diesen Kontext (eigene kleine Angabe, OpenAI-kompatibler Server ohne
@@ -390,7 +442,22 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     // Über `more_tools` nachgeladene Werkzeuge (#393) listet die Kurzfassung mit – nur, soweit die Regeln sie erlauben.
     // Stufe des Projekts (#386, Review 3.2.0): ein gesperrtes oder nur lesbares Projekt bekommt weder Schemas noch Doku
     // verbotener Werkzeuge, und der Prompt nennt die wirksame Stufe.
-    let policy = ToolPolicy::new(cfg.clone(), server.tools_supported(model), cx.expert).with_agent(cx.agent.clone()).with_loaded(super::more_tools::loaded(history)).with_project_cap(cx.project_cap);
+    let policy = ToolPolicy::new(cfg.clone(), server.tools_supported(model), cx.expert)
+        .with_agent(cx.agent.clone())
+        .with_loaded(super::more_tools::loaded(history))
+        .with_project_cap(cx.project_cap)
+        .with_agent_role(cx.agent_mode.as_ref().map(|a| a.role), cx.agent_mode.as_ref().is_some_and(|a| a.auto_edit));
+    // Agentenmodus (#328): `AGENTS.md` für den Systemprompt (aus dem Zwischenspeicher; vor dem Senden prüft `run`, ob sie
+    // sich geändert hat) – im Füllstand eigens ausgewiesen.
+    let notes = agent_notes(cx);
+    let notes_tokens = notes.as_ref().map_or(0, |n| n.tokens);
+    let notes_key = cx.agent_mode.as_ref().and_then(|a| {
+        let max = match a.role {
+            super::agent_mode::AgentRole::Main => super::agent_mode::AGENTS_MD_MAX,
+            super::agent_mode::AgentRole::Sub(k) => k.agents_md_max(),
+        };
+        notes_folder(cx).map(|f| (f, a.claude_md, max, notes.as_ref().map(|n| n.text.clone())))
+    });
     // Bilder (#357): an alle Modelle außer denen, die sicher keine lesen (unbekannt = versuchen; lehnt der Server ab,
     // merkt sich die App „keine Bilder“). Ohne Bildverständnis ein Hinweis, wenn die laufende Runde Bilder hat.
     let vision = server.vision_supported(model);
@@ -463,7 +530,8 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let num_ctx = ollama.then_some(ctx_len);
     // Ollama: die Antwort darf nur die Reserve nutzen, sonst schöbe sie den Anfang der Anfrage aus dem Kontext.
     let num_predict = ollama.then_some(ctx_len.saturating_sub(budget_real as u32).max(1));
-    let request = ChatRequest { model: model.to_string(), messages, tools, temperature: cfg.temperature, num_ctx, num_predict, max_tokens: None };
+    let id_slot = cx.agent_mode.as_ref().and_then(|a| a.slot).filter(|_| server.kind == llm::ServerKind::LlamaCpp);
+    let request = ChatRequest { model: model.to_string(), messages, tools, temperature: cfg.temperature, num_ctx, num_predict, max_tokens: None, id_slot };
     // Für die Anzeige in echten Tokens (mit dem Abgleich hochgerechnet).
     let parts = ContextParts {
         system: real(sys_tokens),
@@ -473,8 +541,9 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         reserve: ctx_len.saturating_sub(budget_real as u32),
         dropped: context_start.is_some(),
         scale,
+        notes: real(notes_tokens),
     };
-    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed })
+    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed, notes: notes_key, prompt_dir: cx.agent_mode.as_ref().and(cx.agent.data_dir.clone()) })
 }
 
 /// Zusammenfassungs-Anfrage beim Kompaktieren (#359): dasselbe Modell und dieselbe Kontextlänge wie der Chat (Ollama lädt
@@ -501,8 +570,9 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         num_ctx: ollama.then_some(req.ctx),
         num_predict: ollama.then_some(req.max_answer),
         max_tokens: (!ollama).then_some(req.max_answer),
+        id_slot: None,
     };
-    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed })
+    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed, notes: None, prompt_dir: None })
 }
 
 /// llama.cpp (#404): Server laden bzw. auf ihn warten, dann Adresse und Schlüssel in den Endpunkt. `Err` = Text für
@@ -609,6 +679,8 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
     if let Some(n) = &p.context_notice {
         send(TurnEvent::ContextNotice(n.clone()));
     }
+    // Statistik (#328): Laden, erstes Token, Dauer – gemessen, falls der Server keine eigenen Zeiten meldet.
+    let load_start = std::time::Instant::now();
     // llama.cpp (#404): Server laden bzw. auf ihn warten („Modell wird geladen …“); er bleibt während der Antwort belegt.
     let _in_use = match p.managed.take() {
         Some(spec) => match ensure_managed(spec, &mut p.endpoint, &cancel, lang, |l| send(TurnEvent::Loading(l))) {
@@ -618,6 +690,16 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
         },
         None => None,
     };
+    let loaded_ms = load_start.elapsed().as_millis() as u64;
+    // Agentenmodus (#328): hat sich `AGENTS.md` geändert, geht die neue Fassung mit (hier im Hintergrund gelesen).
+    refresh_notes(&mut p);
+    if let Some(d) = p.prompt_dir.take() {
+        super::agent_mode::load_prompt(&d);
+    }
+
+    let start = std::time::Instant::now();
+    let mut ttft: Option<u64> = None;
+    let mut server_times: Option<llm::ServerTimings> = None;
     let mut ended = false;
     let with_tools = !p.request.tools.is_empty();
     // Was kam an? Eine Antwort ohne Text und ohne Werkzeugaufruf wäre im Chat unsichtbar (#299).
@@ -626,10 +708,17 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
         llm::chat(t.as_ref(), &p.endpoint, &p.request, &cancel, &mut |ev| match ev {
             StreamEvent::Delta(d) => {
                 answered |= !d.trim().is_empty();
+                if ttft.is_none() {
+                    ttft = Some(start.elapsed().as_millis() as u64);
+                }
                 send(TurnEvent::Delta(d))
             }
+            StreamEvent::Timings(st) => server_times = Some(st),
             // Nur einmal melden: die Oberfläche braucht bloß „denkt nach“.
             StreamEvent::Thinking => {
+                if ttft.is_none() {
+                    ttft = Some(start.elapsed().as_millis() as u64);
+                }
                 if !thought {
                     thought = true;
                     send(TurnEvent::Thinking);
@@ -639,13 +728,19 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
             // „unknown_tool“/„forbidden“ von der Werkzeug-Schleife).
             StreamEvent::ToolCalls(calls) => {
                 answered |= !calls.is_empty();
+                if ttft.is_none() {
+                    ttft = Some(start.elapsed().as_millis() as u64);
+                }
                 for c in calls {
                     send(TurnEvent::ToolCall(store::ToolCall { id: c.id, name: c.name, arguments: c.arguments }));
                 }
             }
             StreamEvent::Done { prompt_tokens, completion_tokens, finish_reason } => {
                 ended = true;
+                let measured = super::agent_mode::Measured { ttft_ms: ttft, total_ms: start.elapsed().as_millis() as u64, load_ms: (loaded_ms >= 100).then_some(loaded_ms), prompt_tokens, completion_tokens };
+                send(TurnEvent::Stats(super::agent_mode::stats_of(&measured, server_times.as_ref())));
                 send(TurnEvent::Usage { prompt_tokens, completion_tokens });
+
                 let cut = finish_reason.as_deref() == Some("length");
                 if !answered {
                     // Leere Antwort: als Fehler mit „Wiederholen“, nie stilles Nichts.

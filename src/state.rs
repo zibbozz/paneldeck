@@ -337,6 +337,11 @@ pub struct Settings {
     /// Dein Name für den Platzhalter `{{user}}` in den Systemprompts der Chats (seit 3.6.0, #479). Leer = „user“.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub chat_user_name: String,
+    /// Agentenmodus der Chats (seit 3.8.0, #328): `claude_md` (CLAUDE.md zusätzlich lesen, Standard aus), `parallel`
+    /// (Subagenten gleichzeitig, 1–4, Standard 2) und `models` (anderes Modell je Art `explore`/`plan`/`general`). Fehlt
+    /// das Feld, gelten die Standards; Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::agent_mode::AgentSettings::is_default")]
+    pub chat_agent: crate::chat::agent_mode::AgentSettings,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -511,7 +516,9 @@ impl Default for Settings {
             chat_prompt_parts: Default::default(),
             chat_compact: Default::default(),
             chat_user_name: String::new(),
+            chat_agent: Default::default(),
             editor: Default::default(),
+
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,
             time: Default::default(),

@@ -74,7 +74,16 @@ pub struct ToolPolicy {
     /// Über `more_tools` nachgeladene Werkzeuge (#393, `more_tools::loaded` aus dem Verlauf): Die Kurzfassung listet sie
     /// zusätzlich zum Kern – sofern [`ToolPolicy::specs`] sie erlaubt. Ändert nie, was erlaubt ist.
     pub loaded: Vec<String>,
+    /// Agentenmodus (#328): `None` = Chat; sonst Hauptagent oder Subagent einer Art (bestimmt `run_subagent`, die
+    /// Werkzeuge der Subagenten und die Wissensdatenbank).
+    pub agent_role: Option<super::agent_mode::AgentRole>,
+    /// Schalter „Im Projektordner ohne Nachfrage“ (#328): `edit_file`, `write_file`, `move_file` fragen nach der Prüfung
+    /// des Pfads nicht mehr (nur im Agentenmodus, nie bei sensiblen Dateien und nie in über MCP gestarteten Läufen).
+    pub auto_edit: bool,
 }
+
+/// Werkzeuge, die „Im Projektordner ohne Nachfrage“ (#328) nicht mehr fragen.
+pub const AUTO_EDIT_TOOLS: &[&str] = &["edit_file", "write_file", "move_file"];
 
 /// Werkzeuge, die Chats nie bekommen – weder in der Werkzeug-Liste noch über `more_tools` noch beim Aufruf (#393: die eine
 /// Stelle dafür; `ToolPolicy::allowed` und `ToolPolicy::check`).
@@ -167,7 +176,15 @@ impl ToolPolicy {
             cfg.level = McpLevel::Off;
         }
         let editor_switches = crate::editor_svc::settings::AGENT_SWITCHES.load(std::sync::atomic::Ordering::Relaxed);
-        ToolPolicy { cfg, tools_supported, expert, origin_sessions: Vec::new(), agent: AgentEnv::default(), editor_switches, project_cap: McpLevel::Control, general_cap: McpLevel::Control, access_switches: crate::access::AGENT_SWITCHES.load(std::sync::atomic::Ordering::Relaxed), loaded: Vec::new() }
+        ToolPolicy { cfg, tools_supported, expert, origin_sessions: Vec::new(), agent: AgentEnv::default(), editor_switches, project_cap: McpLevel::Control, general_cap: McpLevel::Control, access_switches: crate::access::AGENT_SWITCHES.load(std::sync::atomic::Ordering::Relaxed), loaded: Vec::new(), agent_role: None, auto_edit: false }
+    }
+
+    /// Dieselbe Momentaufnahme im Agentenmodus (#328) mit dieser Rolle; `auto_edit` = Schalter „Im Projektordner ohne
+    /// Nachfrage“ (der Aufrufer setzt ihn nur, wenn der Lauf nicht über MCP kam).
+    pub fn with_agent_role(mut self, role: Option<super::agent_mode::AgentRole>, auto_edit: bool) -> Self {
+        self.agent_role = role;
+        self.auto_edit = auto_edit && role.is_some();
+        self
     }
 
     /// Dieselbe Momentaufnahme mit den über `more_tools` nachgeladenen Werkzeugen (#393).
@@ -397,6 +414,17 @@ impl ToolPolicy {
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
         v.extend(agent::defs().into_iter().filter(|d| tool_checked(&self.cfg, d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`; Hauptagent,
+        // Explore und Plan die Wissensdatenbank (#458), sobald es eine gibt.
+        if let Some(role) = self.agent_role {
+            v.retain(|s| role.permits(&s.name));
+            if role == super::agent_mode::AgentRole::Main {
+                v.push(super::agent_mode::spec());
+            }
+            if let Some(k) = super::knowledge::spec_for(role) {
+                v.push(k);
+            }
+        }
         v
     }
 
@@ -421,6 +449,34 @@ impl ToolPolicy {
     /// Plan-Modus und Freigabe-Frage, ohne Nebenwirkung – mit `forbidden` (Stufe, Schalter, Projekt) bzw. `not_available`
     /// (Zustand) und einer Meldung, die Grund und Weg nennt. Umschalten kann immer nur der Nutzer; das sagt jede Meldung.
     pub fn check_with(&self, call: &ToolCall, sensitive: Option<bool>) -> Result<bool, (ToolStatus, String)> {
+        // Agentenmodus (#328): `run_subagent` nur für den Hauptagenten; Subagenten nur die Werkzeuge ihrer Art; die
+        // Wissensdatenbank (#458) nur lesend für Hauptagent, Explore und Plan. Keins davon braucht eine Freigabe.
+        if call.name == super::agent_mode::RUN_SUBAGENT || call.name == super::knowledge::TOOL {
+            if !self.enabled() {
+                return Err((ToolStatus::Denied, error_json("forbidden", NO_TOOLS_MESSAGE)));
+            }
+            let ok = match self.agent_role {
+                Some(r) if call.name == super::knowledge::TOOL => r.may_search(),
+                Some(r) => r == super::agent_mode::AgentRole::Main,
+                None => false,
+            };
+            if !ok {
+                let msg = if call.name == super::knowledge::TOOL { "Searching the knowledge base is not available to this agent." } else { "run_subagent is only available to the main agent in agent mode." };
+                return Err((ToolStatus::Denied, error_json("forbidden", msg)));
+            }
+            if call.name == super::agent_mode::RUN_SUBAGENT {
+                if let Err(msg) = super::agent_mode::parse_args(&call.arguments) {
+                    return Err((ToolStatus::Error, error_json("bad_args", &msg)));
+                }
+            }
+            return Ok(false);
+        }
+        if let Some(super::agent_mode::AgentRole::Sub(k)) = self.agent_role {
+            if !k.permits(&call.name) {
+                let msg = format!("This {} subagent can only use these tools: {}.", k.as_str(), k.allowed().map(|a| a.join(", ")).unwrap_or_default());
+                return Err((ToolStatus::Denied, error_json("forbidden", &msg)));
+            }
+        }
         // `more_tools` (#393): liest nur – ab Stufe Lesen, ohne Freigabe; was es nennt, folgt `specs`.
         if call.name == super::more_tools::NAME {
             if !self.enabled() {
@@ -543,6 +599,11 @@ impl ToolPolicy {
         };
         if ask && must {
             return true;
+        }
+        // „Im Projektordner ohne Nachfrage“ (#328): nach der Prüfung des Pfads (keine sensible Datei; außerhalb des
+        // Projektordners lehnt das Werkzeug selbst ab).
+        if ask && self.auto_edit && self.agent_role.is_some() && AUTO_EDIT_TOOLS.contains(&call.name.as_str()) && sensitive == Some(false) {
+            return false;
         }
         ask && self.cfg.ask_write && !always.iter().any(|r| r.matches(call))
     }

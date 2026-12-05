@@ -1337,6 +1337,20 @@ const CHAT: &[Step] = &[
         done: None,
         need: None,
     },
+    Step {
+        // Agentenmodus (#328, 3.8.0). Der Schalter steht nur in einem offenen Chat (das Tutorial legt keinen an): ohne Ziel.
+        id: "chat.agent",
+        since: "3.8.0",
+        spot: None,
+        title: tx("Der Agentenmodus", "Agent mode"),
+        body: tx(
+            "Neu: Neben „Senden“ schaltest du einen Chat mit „Chat | Agent“ in den Agentenmodus. Dann arbeitet das Modell selbstständig an der Aufgabe – mit To-do-Liste und Subagenten (Explore, Plan, General) –, bis sie fertig ist; oben siehst du Schritt, geänderte Dateien und Zeit, mit „■ Stopp“ hältst du alles an. Der Modus braucht mindestens 64K Kontext je Anfrage (bei llama.cpp hilft „Kontext auf 64K“). „ohne Nachfrage“ erlaubt Bearbeiten im Projektordner ohne Freigabe, „Grenzen“ setzt Tokens und Minuten je Aufgabe. Unter jeder Antwort steht die Statistik (Tokens, Tempo, Zeit).",
+            "New: next to “Send” you switch a chat to agent mode with “Chat | Agent”. The model then works on the task on its own – with a to-do list and subagents (Explore, Plan, General) – until it is done; at the top you see the step, changed files and time, and “■ Stop” stops everything. The mode needs at least 64K context per request (for llama.cpp “Set context to 64K” helps). “no asking” allows edits inside the project folder without approval, “Limits” sets tokens and minutes per task. Each answer shows its statistics (tokens, speed, time).",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
 ];
 
 use super::super::time_ui::Sub as TimeSub;
@@ -1760,7 +1774,7 @@ pub(super) static TOURS: &[Tour] = &[
     Tour { id: "time", title: tx("Zeit", "Time"), summary: tx("Wecker, Timer und Vorlagen, Kalender, Benachrichtigungen", "Alarms, timers and presets, calendar, notifications"), steps: TIME },
     Tour { id: "todo", title: tx("Todo-Liste & Expertenmodus", "To-do list & expert mode"), summary: tx("Liste, Projekte, Tickets, Boards, Sprints, Abfragen", "List, projects, tickets, boards, sprints, queries"), steps: TODO },
     Tour { id: "claude", title: tx("Claude Code im Detail", "Claude Code in detail"), summary: tx("Claude-Modus, Status, Kosten und Budget, Verlauf, Prompts, Warteschlange", "Claude mode, status, costs and budget, history, prompts, queue"), steps: CLAUDE },
-    Tour { id: "chat", title: tx("Chats mit lokalen Modellen", "Chats with local models"), summary: tx("Ollama einrichten, Modelle verbinden, Stufen und Freigaben", "Set up Ollama, connect models, levels and approvals"), steps: CHAT },
+    Tour { id: "chat", title: tx("Chats mit lokalen Modellen", "Chats with local models"), summary: tx("Ollama einrichten, Modelle verbinden, Stufen und Freigaben, Agentenmodus", "Set up Ollama, connect models, levels and approvals, agent mode"), steps: CHAT },
     Tour { id: "mcp", title: tx("Agenten-Schnittstelle (MCP)", "Agent interface (MCP)"), summary: tx("Stufen, in Claude Code eintragen, Systemprompt", "Levels, register with Claude Code, system prompt"), steps: MCP },
     Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, Startbefehl je Sitzung, --profile, --data-dir, Sicherungen, Updates", "Profiles, start command per session, --profile, --data-dir, backups, updates"), steps: DATA },
     Tour { id: "tools", title: tx("Weitere Werkzeuge", "More tools"), summary: tx("Dateibaum, Änderungen, Vorlagen, Prozesse, Themes", "File tree, changes, templates, processes, themes"), steps: TOOLS },
@@ -1768,7 +1782,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.7.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.8.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

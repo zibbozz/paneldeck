@@ -736,6 +736,14 @@ fn build() -> Vec<Item> {
             &["systemprompt", "system prompt", "prompt", "persona", "rolle", "role", "platzhalter", "placeholder", "import", "export", "bibliothek", "library", "name", "user"],
             fm!(chat_user_name),
         ),
+        it(
+            ModelsAgent,
+            "chat_agent",
+            ("Agentenmodus der Chats", "Agent mode in chats"),
+            ("Subagenten gleichzeitig, Modell je Art, CLAUDE.md zusätzlich lesen", "Subagents at the same time, model per type, also read CLAUDE.md"),
+            &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig"],
+            f!(chat_agent),
+        ),
         // ---- Agenten › Zugriff
         it(
             AgentsAccess,

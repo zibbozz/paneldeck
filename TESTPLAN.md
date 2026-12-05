@@ -1973,3 +1973,49 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Werkzeug-Profil, Kommandozeile:** `paneldeck.exe mcp --tools core` → `tools/list` hat nur die Werkzeuge von `core`; `--tools core,editor_read` dazu `editor_read`; `--tools nope` und `paneldeck.exe --tools core` → Fehlermeldung, Exit-Code 2. Mit `core` ein ausgeblendetes Werkzeug (z. B. `list_todos`) trotzdem aufrufen → läuft (keine Sicherheitsgrenze); `find_tool` mit `query` = `todo` → `available_now: false`, `reason: profile`, `hint`.
 - [ ] **Werkzeug-Profil, Einstellungen:** *Einstellungen → Agenten → Einrichten & Systemprompt* → Auswahl *Werkzeug-Profil* (beide Sprachen); `core` wählen → Befehl zeigt `… mcp --tools core`, *JSON für andere Agenten* enthält `"--tools", "core"`, Servername unverändert. *Registrieren* nur mit Schein-Profil. Tutorial-Schritt *Werkzeug-Profil* (Tour „Agenten-Schnittstelle“, *Was ist neu*) zeigt auf die Auswahl.
 - [ ] **Chat:** lokales Modell mit Stufe *Nur lesen* fragt „Was läuft gerade?“ → `overview` ohne Freigabe-Frage; `cancel_queued` steht in *Einstellungen → Modelle → Server & Modelle* **nicht** angehakt.
+
+## 135 · Agentenmodus lokaler Chats: Lauf, Subagenten, Statistik, MCP (#328, 3.8.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner und Schein-`USERPROFILE`; ein Modell mit Werkzeugen (llama.cpp mit `--jinja` oder Ollama), Stufe *Steuern*; ein Testprojekt mit Projektordner (Git) und einer `AGENTS.md` (z. B. „Antworte immer mit dem Wort BANANE am Ende.“). Für den Fake-Lauf: `cargo build --release --example fake_llama_server`, daneben `fake-llama-script.json` (siehe `tools/smoke-mcp.ps1`).
+
+**Schalter und Bedingung**
+- [ ] **Schalter:** neben *Senden* steht **Chat | Agent**; neue Chats beginnen mit *Chat*; die Wahl bleibt nach Neustart je Chat erhalten.
+- [ ] **Ausgegraut:** Modell ohne Werkzeuge oder llama.cpp mit `-c 16384` → *Agent* ausgegraut, Tooltip nennt den Grund (Kontext je Platz, `-c / -np`).
+- [ ] **Kontext auf 64K:** bei llama.cpp unter 64K bietet der Schalter **Kontext auf 64K** mit Mehrbedarf an; Klick setzt `-c` in den Einstellungen; ein laufender Server startet neu, sobald er nichts beantwortet (nicht mitten in einer Antwort).
+- [ ] **Prüfung je Anfrage:** Lauf starten, dann in den Einstellungen `-c` auf 16384 senken und Modell neu starten → der Lauf hält mit Grund an, statt mit zu kleinem Kontext weiterzumachen.
+
+**Lauf**
+- [ ] **Kopfzeile:** im Lauf „Schritt n/50 · k Dateien geändert · m:ss“ und **■ Stopp**; Stopp hält sofort an, Status *bereit*.
+- [ ] **Ende:** Aufgabe „lege hallo.txt mit Inhalt 1 an und prüfe sie“ → das Modell arbeitet ohne weitere Eingabe, endet mit einer Zusammenfassung ohne Werkzeugaufruf.
+- [ ] **Erinnerung:** offene To-dos beim Ende → einmal die Zeile „offene To-dos …“ im Chat, das Modell macht weiter oder begründet; kein zweites Mal.
+- [ ] **Höchstzahl:** *Einstellungen → Modelle → Server & Modelle*, Modell → *Agent: max. Schritte* = 3 → nach 3 Werkzeugaufrufen Pause mit **Weiter**; *Weiter* gibt 3 weitere frei.
+- [ ] **Schleife:** Modell dreimal denselben Aufruf machen lassen (Fake-Skript) → Pause mit Hinweis auf die Schleife.
+- [ ] **Grenzen je Aufgabe:** Menü neben *Stopp* → Tokens 2000 → Lauf hält beim Überschreiten an; Minuten zählen die Wartezeit auf Freigaben nicht.
+- [ ] **Ohne Nachfrage:** Haken *ohne Nachfrage* → Bearbeiten/Schreiben im Projektordner ohne Freigabe; Schreiben einer sensiblen Datei (`.env`) und außerhalb des Projektordners fragt weiter; Standard ist aus.
+- [ ] **Neustart:** Paneldeck während eines Laufs beenden und neu starten → „Agent-Lauf unterbrochen – Fortsetzen / Beenden“; nichts läuft von selbst; *Fortsetzen* macht weiter, *Beenden* schließt den Lauf ab.
+
+**AGENTS.md und Prompt**
+- [ ] **AGENTS.md:** die Antwort folgt der Datei; Tooltip der Kontextanzeige zeigt den Anteil „AGENTS.md“ getrennt; Datei ändern → ab der nächsten Anfrage gilt der neue Inhalt.
+- [ ] **CLAUDE.md:** *Einstellungen → Modelle → Agentenmodus* → *CLAUDE.md* an → `CLAUDE.md` des Projekts kommt dazu; aus → nicht.
+- [ ] **agent-prompt.md:** Datei im Datenordner anlegen mit `{max_steps}` und `{folder}` → Werte erscheinen im Systemprompt (Kontext-Tooltip / Anfrage im Fake-Log).
+
+**Subagenten**
+- [ ] **Explore:** „starte einen Explore-Subagenten, der die Dateien zählt“ → aufklappbarer Block *Subagent 1 (Explore)* mit Schritten; Bericht im Hauptchat als Werkzeug-Ergebnis (Status, Schritte, Tokens); Explore darf nicht schreiben (`forbidden`).
+- [ ] **Parallel:** llama.cpp mit `-np 3` und je Platz ≥ 64K, zwei Subagenten in einer Antwort → beide laufen gleichzeitig (Fake-Log: `id_slot` 1 und 2, Hauptagent 0); *Gleichzeitig* = 1 → nacheinander.
+- [ ] **Freigaben:** General-Subagent will schreiben → Freigabe erscheint im Hauptchat als „Subagent n (General)“; Ablehnen landet im Bericht.
+- [ ] **Stopp:** Stopp während Subagenten laufen → alle halten an, Status *stopped* in den Berichten.
+- [ ] **Modell je Art:** *Gleiches Modell* vs. anderes Modell für Explore; ein unpassendes Modell (ohne Werkzeuge) → Hinweis „… nicht möglich – das Modell des Chats“.
+- [ ] **Dateien:** `chats/<id>.sub-1.json` entsteht neben dem Chat; Chat löschen → die Subagenten-Dateien gehen mit.
+
+**Statistik**
+- [ ] **Zeile:** unter jeder Antwort „… tok · … tok/s · … s“; Tooltip mit Eingabe, Cache, Tempo, Zeit bis zum ersten Token; llama.cpp/Ollama genau, OpenAI-kompatible Server mit ≈.
+- [ ] **Summen:** Tooltip der Kontextanzeige zeigt Schritte/Tokens/Zeit des Laufs.
+
+**MCP**
+- [ ] **read_chat:** liefert `mode`, `todos`, `agent` (`state`, `step`, `max_steps`, `elapsed_s`, `tokens`, `limits`, `pause_reason`), `subagents` und `stats` je Antwort.
+- [ ] **send_chat_message mode:** `mode: "agent"` stellt den Chat um und startet einen Lauf, der jede Freigabe abfragt (auch mit *ohne Nachfrage*); bei ungeeignetem Modell `agent_unavailable`; ungültiger Wert `bad_args`.
+- [ ] **stop_chat:** hält den Lauf samt Subagenten an, Hinweis „von Agent … angehalten“; auf einem Terminal `not_a_chat`; Stufe *Lesen* → `forbidden`; gibt nie etwas frei.
+- [ ] **Protokoll:** Werkzeugaufrufe des Laufs stehen in `mcp-log.jsonl` mit `how: "agent"`.
+
+**Tutorial**
+- [ ] *Was ist neu* zeigt den Schritt „Der Agentenmodus“; die Tour „Chats mit lokalen Modellen“ enthält ihn.

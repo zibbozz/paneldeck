@@ -397,6 +397,10 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(fit.contains(&"chat.llamacpp_fit") && !fit.contains(&"editor.smart_links"), "{fit:?}");
     assert_eq!(steps::tour("chat").and_then(|t| t.steps.iter().find(|s| s.id == "chat.llamacpp_fit")).map(|s| s.spot), Some(Some(Spot::ModelsServers)));
     assert!(!ids("3.5.2", "3.6.0").contains(&"chat.llamacpp"), "der Schritt von 3.4.0 ist nicht neu");
+    // 3.8.0: Agentenmodus der Chats (#328), ohne Ziel (der Schalter steht nur in einem offenen Chat).
+    let agent = ids("3.6.0", "3.8.0");
+    assert!(agent.contains(&"chat.agent") && !agent.contains(&"chat.llamacpp_fit"), "{agent:?}");
+    assert_eq!(steps::tour("chat").and_then(|t| t.steps.iter().find(|s| s.id == "chat.agent")).map(|s| s.spot), Some(None));
     let fmt = ids("3.1.0", "3.2.0");
     assert!(fmt.contains(&"editor.format") && !fmt.contains(&"editor.status"), "{fmt:?}");
     // Waagerechte Bildlaufleiste (#389) kam mit 3.2.0, Ziel ist das Textfeld.

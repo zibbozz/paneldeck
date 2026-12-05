@@ -46,6 +46,11 @@ impl PendingCall {
     fn new(call: ToolCall, state: CallState) -> Self {
         PendingCall { call, state, rx: None, files: FileState::None }
     }
+
+    /// Ergebnis-Kanal eines laufenden Aufrufs (#328: gleichzeitig gestartete Subagenten).
+    pub(crate) fn set_rx(&mut self, rx: Receiver<ToolResult>) {
+        self.rx = Some(rx);
+    }
 }
 
 /// Stand der Prüfung mit Plattenzugriff eines Aufrufs (Review 3.2.0: nie in der UI-Schleife).
@@ -87,7 +92,7 @@ pub struct ChatState {
     /// Laufende Antwort.
     pub turn: Option<TurnHandle>,
     /// Index der Nachricht, in die die laufende Antwort schreibt.
-    turn_msg: usize,
+    pub(crate) turn_msg: usize,
     /// Ans Ende scrollen, solange der Nutzer nicht hochgescrollt hat.
     pub follow: bool,
     /// Eingabefeld beim nächsten Zeichnen fokussieren.
@@ -115,18 +120,18 @@ pub struct ChatState {
     /// Offene Werkzeugaufrufe der laufenden Runde, in Reihenfolge (erledigte fallen weg).
     pub calls: Vec<PendingCall>,
     /// Nach den offenen Aufrufen folgt die nächste Anfrage an das Modell.
-    next_request: bool,
+    pub(crate) next_request: bool,
     /// In dieser Nutzer-Runde verlangte Werkzeugaufrufe (ausgeführte und abgewiesene; zählen gegen `max_steps`).
     pub steps: u32,
     /// Wie oft `max_steps` freigegeben ist (1 + „Weiter“).
-    grants: u32,
+    pub(crate) grants: u32,
     /// Die Runde hielt an (Höchstzahl der Aufrufe oder Kontext voll; Knopf „Weiter“).
     pub paused: bool,
     /// Grund des Anhaltens, wenn es nicht die Höchstzahl war (z. B. „Werkzeug-Ergebnisse passen nicht mehr in den
     /// Kontext“); in der Sprache der Oberfläche.
     pub pause_note: Option<String>,
     /// Hat der aktuelle Schritt (Antwort mit Aufrufen) mindestens ein Werkzeug ausgeführt?
-    step_executed: bool,
+    pub(crate) step_executed: bool,
     /// Schritte dieser Runde in Folge, in denen kein einziger Aufruf ausgeführt wurde (nur abgewiesene).
     idle_steps: u32,
     /// Platz für den Verlauf laut Backend (geschätzte Tokens; Kontext ohne Antwort-Reserve, Systemprompt und
@@ -197,6 +202,11 @@ pub struct ChatState {
     /// Prüfungen mit Plattenzugriff (`agent::file_check`) sofort statt im Hintergrund ausführen – nur in Tests (dort
     /// standardmäßig an, damit sie ohne Warten ablaufen; ein Test schaltet es ab und prüft das Warten).
     pub(crate) file_checks_inline: bool,
+    /// Agentenmodus zur Laufzeit (#328): Schleifen-Fenster, Zeitmessung, Subagenten.
+    pub agent: super::agent_run::AgentRt,
+    /// Nur Subagenten (#328): Vorsatz der Kennungen ihrer Werkzeugaufrufe (`s2_…`), damit Freigaben im Chat des
+    /// Hauptagenten eindeutig sind.
+    pub call_prefix: Option<String>,
 }
 
 /// Wartende Nachricht von Paneldeck.
@@ -328,10 +338,14 @@ impl ChatState {
             events: Vec::new(),
             events_resume: false,
             file_checks_inline: cfg!(test),
+            agent: Default::default(),
+            call_prefix: None,
         };
         if fixed > 0 {
             c.touch();
         }
+        // Agentenmodus (#328): ein offener Lauf ist nach dem Laden „unterbrochen“ (läuft nie von selbst weiter).
+        c.agent_restore();
         c
     }
 
@@ -391,9 +405,9 @@ impl ChatState {
         self.streaming() || self.paused || !self.calls.is_empty() || self.next_request || self.text_check || !self.events.is_empty() || self.events_resume
     }
 
-    /// Ein schreibender Aufruf wartet auf die Entscheidung des Nutzers.
+    /// Ein schreibender Aufruf wartet auf die Entscheidung des Nutzers (auch einer der Subagenten, #328).
     pub fn awaiting_approval(&self) -> bool {
-        self.calls.iter().any(|c| c.state == CallState::Approval)
+        self.calls.iter().any(|c| c.state == CallState::Approval) || self.sub_awaiting_approval()
     }
 
     /// Die einmalige Frage „Darf dieses Modell Paneldeck nutzen?“ wartet auf eine Antwort (die Nachricht im
@@ -637,6 +651,8 @@ impl ChatState {
         // Eine angehaltene Runde endet: ihre offenen Aufrufe laufen nicht mehr.
         self.cancel_tools();
         self.reset_steps();
+        // Agentenmodus (#328): jede Nachricht ist eine neue Aufgabe (neuer Lauf, Grenzen bleiben).
+        self.agent_run_begin();
         let at = logic::last_user(&self.file.messages).filter(|_| self.editing).unwrap_or(self.file.messages.len());
         if !(self.editing && logic::apply_edit(&mut self.file.messages, &text)) {
             self.file.messages.push(ChatMsg::new(Role::User, text));
@@ -693,6 +709,7 @@ impl ChatState {
         if retry_step {
             self.file.messages.pop();
             self.changed(n - 1);
+            self.agent_retry();
             self.start_turn(backend, meta, cx, repaint);
             return true;
         }
@@ -704,6 +721,7 @@ impl ChatState {
         self.next_request = false;
         self.paused = false;
         self.reset_steps();
+        self.agent_run_begin();
         self.plan_regenerate();
         self.changed(self.file.messages.len());
         self.start_turn(backend, meta, cx, repaint);
@@ -744,6 +762,7 @@ impl ChatState {
         self.fail_count = 0;
         self.loop_stop = false;
         self.planning.research = 0;
+        self.agent.guard.reset();
     }
 
     fn start_turn(&mut self, backend: &dyn ChatBackend, meta: &ChatMeta, cx: &TurnContext, repaint: Repaint) {
@@ -752,6 +771,12 @@ impl ChatState {
         let mut cx = cx.clone();
         cx.plan = self.plan_phase();
         let cx = &cx;
+        // Agentenmodus (#328): Bedingungen (64K, Werkzeuge) vor jeder Anfrage. Gelten sie nicht, hält der Lauf mit dem
+        // Grund an; der Chat bleibt im Agentenmodus, „Weiter“ versucht es erneut.
+        if let Some(reason) = cx.agent_mode.as_ref().and_then(|a| a.block.clone()).filter(|_| self.agent_on()) {
+            self.agent_blocked(reason);
+            return;
+        }
         // Automatisch kompaktieren (#359, nur mit Schalter): dann folgt die Anfrage nach der Zusammenfassung.
         if self.compact_before_turn(backend, meta, cx, &repaint) {
             return;
@@ -816,6 +841,8 @@ impl ChatState {
         if self.planning.round.is_some() {
             self.plan_round_ended(false);
         }
+        // Agentenmodus (#328): Stopp im Hauptagenten hält alle Subagenten an, der Lauf endet.
+        self.agent_stopped();
     }
 
     /// Alle offenen Aufrufe beenden (Ergebnis „abgebrochen“) und die Runde schließen.
@@ -1016,6 +1043,20 @@ impl ChatState {
     /// normalisierte Argumente) jetzt [`LOOP_LIMIT`]-mal in Folge fehlschlug. Ein gelungener oder anderer Aufruf
     /// beginnt die Zählung neu.
     fn note_outcome(&mut self, call: &ToolCall, failed: bool) -> bool {
+        // Agentenmodus (#328): derselbe Aufruf 3-mal in den letzten 10 Schritten – gelungen oder nicht – hält an.
+        if self.agent_on() && self.agent.guard.note(&call.name, &tools::exec_args(call)) {
+            let tool = crate::mcp::short(&call.name, 60);
+            let note = if state::lang() == state::Lang::De {
+                format!("Das Modell hat denselben Aufruf ({tool}) {}-mal in den letzten {} Schritten gesendet – angehalten (Schleife?).", super::agent_mode::LOOP_REPEATS, super::agent_mode::LOOP_WINDOW)
+            } else {
+                format!("The model sent the same call ({tool}) {} times in the last {} steps – stopped (loop?).", super::agent_mode::LOOP_REPEATS, super::agent_mode::LOOP_WINDOW)
+            };
+            self.loop_stop = true;
+            self.agent_pause(note);
+            self.fail_streak = None;
+            self.fail_count = 0;
+            return false;
+        }
         if !failed {
             self.fail_streak = None;
             self.fail_count = 0;
@@ -1090,10 +1131,16 @@ impl ChatState {
             return ToolStep::Idle;
         }
         if std::mem::take(&mut self.text_check) && !self.adopt_text_calls(policy) {
-            // Nur Text: die Runde ist zu Ende (Plan-Runde: steht darin ein Plan?).
+            // Nur Text: die Runde ist zu Ende (Plan-Runde: steht darin ein Plan?; Agentenmodus: Erinnerung oder Ende).
             self.plan_round_ended(true);
+            self.agent_round_ended();
         }
-        let max = policy.cfg.max_steps.max(1);
+        // Agentenmodus (#328): eigene Höchstzahl je Aufgabe (`agent_max_steps`); Grenzen je Aufgabe vor jedem Schritt.
+        let agent = self.agent_on();
+        if agent && (!self.calls.is_empty() || self.next_request) && self.agent_limit_check() {
+            return ToolStep::Idle;
+        }
+        let max = if agent { policy.cfg.agent_steps() } else { policy.cfg.max_steps.max(1) };
         // Plan-Runde (#358): nur lesende Werkzeuge, Recherche-Budget der Stufe statt der Höchstzahl des Modells.
         let plan_round = self.planning.round;
         let limit = plan_round.map_or(max, PlanLevel::step_limit);
@@ -1237,7 +1284,8 @@ impl ChatState {
     /// ein anderer Aufruf wartet – z. B. ein veralteter Klick nach Stopp. „Immer“ gilt nur für Aufrufe mit
     /// Ziel-Sitzung ([`AllowRule::eligible`]); sonst wirkt es wie „Erlauben“.
     pub fn decide(&mut self, call_id: &str, d: Decision) -> bool {
-        let Some(i) = self.calls.iter().position(|c| c.state == CallState::Approval && c.call.id == call_id) else { return false };
+        // Freigaben der Subagenten (#328) erscheinen im Chat des Hauptagenten.
+        let Some(i) = self.calls.iter().position(|c| c.state == CallState::Approval && c.call.id == call_id) else { return self.decide_sub(call_id, d) };
         match d {
             Decision::Allow => self.calls[i].state = CallState::Approved,
             Decision::Always => {
@@ -1303,7 +1351,13 @@ impl ChatState {
         self.loop_stop = false;
         self.idle_steps = 0;
         self.step_executed = true; // „Weiter“ zählt nicht als leerer Schritt
-        self.grants += 1;
+        if self.agent.limit_pause {
+            // An einer Grenze der Aufgabe (#328) angehalten: nicht die Höchstzahl, sondern die Grenze wird erneuert.
+            self.agent_resumed();
+        } else {
+            self.grants += 1;
+            self.agent_resumed();
+        }
         self.touch();
         true
     }
@@ -1364,12 +1418,25 @@ impl ChatState {
                     self.model_loading = l;
                 }
                 TurnEvent::VisionRejected => self.img.rejected = true,
+                TurnEvent::Stats(s) => {
+                    self.agent_count_tokens(s.tokens());
+                    if let Some(m) = self.file.messages.get_mut(i) {
+                        m.stats = Some(s);
+                    }
+                }
                 TurnEvent::ToolCall(mut c) => {
                     // Kennungen müssen im ganzen Chat eindeutig sein (Ollama vergibt je Antwort `call_0`, `call_1` …).
                     if c.id.is_empty() || self.file.messages.iter().any(|m| m.tool_calls.iter().any(|x| x.id == c.id)) {
                         let k = self.file.messages.get(i).map_or(0, |m| m.tool_calls.len());
                         c.id = unique_call_id(&self.file.messages, &[], i, k);
                     }
+                    // Subagenten (#328): eigener Vorsatz, damit Kennungen neben denen des Hauptagenten eindeutig sind.
+                    if let Some(p) = &self.call_prefix {
+                        if !c.id.starts_with(p.as_str()) {
+                            c.id = format!("{p}{}", c.id);
+                        }
+                    }
+
                     if let Some(m) = self.file.messages.get_mut(i) {
                         m.tool_calls.push(c);
                     }
@@ -1428,15 +1495,19 @@ impl ChatState {
                             ended = false;
                         }
                     }
-                    // Die Runde ist zu Ende (Plan-Runde, #358: steht in der Antwort ein Plan?).
+                    // Die Runde ist zu Ende (Plan-Runde, #358: steht in der Antwort ein Plan?; Agentenmodus #328: Erinnerung an
+                    // offene To-dos oder Ende des Laufs).
                     if ended {
                         self.plan_round_ended(true);
+                        self.agent_round_ended();
                     }
                 }
                 TurnEvent::Error(e) => {
+                    self.agent_error(&e);
                     if let Some(m) = self.file.messages.get_mut(i) {
                         m.error = Some(e);
                     }
+
                     self.turn = None;
                     p.finished = true;
                     self.plan_round_ended(false);
@@ -1765,7 +1836,7 @@ mod tests {
     /// beides zurück.
     #[test]
     fn context_parts_and_server_count_feed_the_fill_level() {
-        let parts = ContextParts { system: 3000, tools: 1000, history: 300, max: 8192, reserve: 2048, dropped: false, scale: 1.0 };
+        let parts = ContextParts { system: 3000, tools: 1000, history: 300, max: 8192, reserve: 2048, dropped: false, scale: 1.0, notes: 0 };
         let b = Script::new(vec![vec![TurnEvent::Context(parts), TurnEvent::Delta("a".into()), TurnEvent::Usage { prompt_tokens: Some(4000), completion_tokens: Some(342) }, TurnEvent::Done]]);
         let mut c = ChatState::new(ChatFile::default(), None);
         c.context_key = Some(7);

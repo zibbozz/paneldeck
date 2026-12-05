@@ -7,6 +7,23 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.8.0] - WIP
+
+### Added
+
+- Chats: **Agentenmodus** (#328) – ein Schalter *Chat | Agent* neben *Senden* (je Chat gespeichert, neue Chats beginnen mit *Chat*). Im Agentenmodus arbeitet das Modell selbstständig an der Aufgabe, bis es nur noch mit Text antwortet: mit seiner To-do-Liste, Subagenten und der `AGENTS.md` des Projekts. Sind noch To-dos offen, erinnert Paneldeck das Modell einmal („offene To-dos: … – weitermachen oder begründen“). Die Kopfzeile zeigt *Schritt 12/50 · 3 Dateien geändert · 4:12* mit *■ Stopp*.
+- Der Agentenmodus braucht **mindestens 64K Kontext je Anfrage** und ein Modell mit Werkzeugen; sonst ist der Schalter mit Grund ausgegraut. llama.cpp zählt den Kontext je Platz (`-c / -np`, im Betrieb der Wert des Servers); bei llama.cpp bietet der Schalter **Kontext auf 64K** an (mit dem Mehrbedarf an Speicher): setzt `-c` dauerhaft und startet einen laufenden Server neu, sobald er nichts mehr beantwortet. Ollama bekommt im Agentenmodus den Kontext des Modells bis 131072. Die Bedingungen werden vor jeder Anfrage geprüft; gelten sie nicht mehr, hält der Lauf mit dem Grund an.
+- **Subagenten** – der Hauptagent kann mit `run_subagent` einen Subagenten der Art *Explore* (lesen und suchen), *Plan* (nur lesen) oder *General* (wie der Hauptagent) starten. Jeder bekommt einen frischen Kontext; der Hauptagent wartet auf seinen Bericht (höchstens 8 KB, als nicht vertrauenswürdig markiert, mit Status, Schritten, geänderten Dateien und Tokens). Bei llama.cpp mit mindestens 64K je Platz laufen mehrere gleichzeitig auf eigenen Plätzen (höchstens Plätze − 1 und die neue Einstellung *gleichzeitig*, Standard 2), sonst nacheinander. Je Art kann ein Subagent ein anderes Modell nutzen, wenn es passt. Jeder Subagent erscheint als aufklappbarer Block; seine Freigaben stehen im Hauptchat als *Subagent 2 (Explore)*. *Stopp* hält alle Subagenten an.
+- Grenzen im Agentenmodus: **Höchstzahl der Werkzeugaufrufe je Aufgabe** je Modell (`agent_max_steps`, 1–500, Standard 50; *Weiter* gibt noch einmal so viele frei), **Schleifen-Erkennung** (derselbe Aufruf 3-mal in 10 Schritten hält den Lauf an) und wahlweise **Grenzen je Aufgabe** (Tokens samt Subagenten, Minuten ohne die Wartezeit auf Freigaben) – erreicht, hält der Lauf mit *Weiter* an.
+- Schalter **ohne Nachfrage** (je Chat, Standard aus): im Agentenmodus laufen Bearbeiten, Schreiben und Verschieben im Projektordner ohne Freigabe (nach der Pfad-Prüfung, nie bei sensiblen Dateien). Über MCP gestartete Läufe fragen immer.
+- **AGENTS.md** aus dem Projektordner kommt in den Systemprompt (höchstens 32 KB, 8 KB für die Subagenten Explore und Plan, als nicht vertrauenswürdig markiert, bei Änderung neu gelesen); `CLAUDE.md` nur mit Schalter. Ihr Anteil steht getrennt in der Kontextanzeige. Den Agenten-Teil des Systemprompts kann die Datei `agent-prompt.md` im Datenordner ersetzen (Platzhalter `{max_steps}`, `{project}`, `{folder}`, `{date}`).
+- **Statistik je Antwort**: *412 tok · 38 tok/s · 0.4 s* unter jeder Antwort, Einzelheiten (Eingabe, Cache, Tempo, Zeit bis zum ersten Token, Laden) im Tooltip. Genau von llama.cpp (`timings`) und Ollama, bei anderen Servern von Paneldeck gemessen (mit ≈). Summen des Agenten-Laufs im Tooltip der Kontextanzeige.
+- Nach einem Neustart zeigt ein offener Agenten-Lauf **Agent-Lauf unterbrochen – Fortsetzen / Beenden**; er läuft nie von selbst weiter.
+- Agenten-Schnittstelle: `read_chat` liefert die neuen Felder `mode`, `todos`, `agent` (`state`, `step`, `max_steps`, `elapsed_s`, `tokens`, `limits`, `pause_reason`), `subagents` (Berichte) und `stats` je Antwort; `send_chat_message` hat den optionalen Parameter `mode` (`chat`/`agent`, neuer Fehlercode `agent_unavailable`); neues Werkzeug **`stop_chat`** (Steuern) hält einen Chat samt Subagenten an – es hält nur an, Freigaben bleiben beim Nutzer. Werkzeugaufrufe von Agenten-Läufen stehen mit `how: "agent"` in `mcp-log.jsonl`.
+- Datenformat (alles optional, Formatversion bleibt 1): `chats/<id>.json` → `mode`, `auto_edit`, `agent_run`, `subagents`, `parent` und `stats` je Nachricht; Verläufe der Subagenten in `chats/<id>.sub-<n>.json`; `settings.json` → `chat_agent` (`claude_md`, `parallel`, `models`; neue Seite *Einstellungen → Modelle → Agentenmodus*) und Modellfeld `agent_max_steps` (*Agent: max. Schritte* je Modell).
+- Vorbereitet: ein nur lesender Anschluss für eine Wissensdatenbank (`search_knowledge`) für den Hauptagenten und die Subagenten Explore und Plan (#458).
+- Tutorial: Schritt *Der Agentenmodus* in der Tour *Chats mit lokalen Modellen* und unter *Was ist neu*.
+
 ## [3.7.0] - WIP
 
 ### Added
@@ -897,6 +914,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
