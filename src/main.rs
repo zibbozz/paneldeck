@@ -27,6 +27,7 @@ mod glyphs;
 mod gitops;
 mod history;
 mod hyperlink;
+mod imagegen;
 mod hooks;
 mod cli;
 mod help;

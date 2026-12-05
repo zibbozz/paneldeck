@@ -65,6 +65,9 @@ pub const EXCLUDED: &[&str] = &[
     "clipboard",
     "backups",
     "llamacpp-work",
+    // Bildgenerierung (#483): Modelle nie (groß, jederzeit neu zu beschaffen), Arbeitsordner von sd-server nie.
+    crate::imagegen::layout::DIR,
+    crate::imagegen::runner::WORK_DIR,
     "profiles",
     "restore.pending",
     RESTORE_MARKER,
@@ -78,7 +81,35 @@ pub const EXCLUDED: &[&str] = &[
 /// Einträge oben im Datenordner, die eine Wiederherstellung nie anfasst (weder ersetzt noch löscht). Laut Entscheidung
 /// `backups/`, `profiles/`, `instance.lock`, `ipc.json`; dazu die Arbeitsordner, die nie gesichert werden
 /// (`clipboard/`, `llamacpp-work/`), und die Marker.
-pub const KEPT: &[&str] = &["backups", "profiles", "instance.lock", "ipc.json", "clipboard", "llamacpp-work", "restore.pending", RESTORE_MARKER, crate::cleanup::PENDING_FILE];
+pub const KEPT: &[&str] = &[
+    "backups",
+    "profiles",
+    "instance.lock",
+    "ipc.json",
+    "clipboard",
+    "llamacpp-work",
+    crate::imagegen::layout::DIR,
+    crate::imagegen::runner::WORK_DIR,
+    "restore.pending",
+    RESTORE_MARKER,
+    crate::cleanup::PENDING_FILE,
+];
+
+/// Datenbanken oben im Datenordner, die per `VACUUM INTO` gesichert werden (ihre Begleitdateien `-wal`/`-shm` nie):
+/// `paneldeck.db` und die Galerie-Datenbank der Bildgenerierung (#483, immer gesichert).
+const DATABASES: [&str; 2] = [crate::db::FILE, crate::imagegen::gallery::DB_FILE];
+
+/// Bilder der Galerie (`gallery/`) mitsichern (#483, `image_gen.backup_gallery`, Standard aus). Die App setzt den Wert
+/// beim Start und bei jeder Änderung der Einstellung.
+static INCLUDE_GALLERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_include_gallery(on: bool) {
+    INCLUDE_GALLERY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn include_gallery() -> bool {
+    INCLUDE_GALLERY.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Ein Vorgang je Prozess zur Zeit (Zeitplan, „Jetzt sichern“, vor Update/Wiederherstellung).
 static LOCK: Mutex<()> = Mutex::new(());
@@ -608,12 +639,14 @@ fn excluded(rel: &[String]) -> bool {
     }
     if rel.len() == 1 {
         let n = last.as_str();
-        let db = crate::db::FILE;
         if EXCLUDED.iter().any(|x| x.eq_ignore_ascii_case(n)) {
             return true;
         }
-        // Datenbank: nur `paneldeck.db` selbst (per VACUUM INTO), nie ihre Begleitdateien.
-        if n.len() > db.len() && n.get(..db.len()).is_some_and(|p| p.eq_ignore_ascii_case(db)) {
+        if n.eq_ignore_ascii_case(crate::imagegen::gallery::DIR) && !include_gallery() {
+            return true;
+        }
+        // Datenbanken: nur die Datei selbst (per VACUUM INTO), nie ihre Begleitdateien.
+        if DATABASES.iter().any(|db| n.len() > db.len() && n.get(..db.len()).is_some_and(|p| p.eq_ignore_ascii_case(db))) {
             return true;
         }
     }
@@ -652,7 +685,7 @@ fn entries(data_dir: &Path, root: &Path) -> Vec<Entry> {
                         walk(&path, rel, root, data, out);
                     } else if m.is_file() {
                         let kb = rel.len() == 2 && rel[0].eq_ignore_ascii_case(crate::knowledge::DIR) && rel[1].to_ascii_lowercase().ends_with(".db");
-                        let db = (rel.len() == 1 && rel[0].eq_ignore_ascii_case(crate::db::FILE)) || kb;
+                        let db = (rel.len() == 1 && DATABASES.iter().any(|d| rel[0].eq_ignore_ascii_case(d))) || kb;
                         out.push(Entry { rel: key, path, kind: if db { EntryKind::Db } else { EntryKind::File } });
                     }
                 }
@@ -1077,7 +1110,7 @@ fn restore_skips(name: &str) -> bool {
         || n == OLD
         || n.ends_with(".tmp")
         || n.ends_with(".partial")
-        || n == format!("{}-shm", crate::db::FILE)
+        || DATABASES.iter().any(|db| n == format!("{db}-shm"))
 }
 
 /// Vorgemerkte Wiederherstellung einspielen (vor allem anderen beim Start, mit gehaltener Instanzsperre). `None`, wenn
@@ -1149,9 +1182,11 @@ fn restore_into(data_dir: &Path, backup: &Path, protect: &[PathBuf]) -> Result<(
         }
     };
     let current: Vec<String> = std::fs::read_dir(data_dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    // Sicherung ohne Galerie-Bilder (Standard, #483): die vorhandenen Bilder bleiben.
+    let keep_gallery = !is_real_dir(&backup.join(crate::imagegen::gallery::DIR));
     for n in current {
         let lower = n.to_ascii_lowercase();
-        if KEPT.iter().any(|k| k.eq_ignore_ascii_case(&lower)) || lower == STAGING || lower == OLD || protected(&data_dir.join(&n)) {
+        if KEPT.iter().any(|k| k.eq_ignore_ascii_case(&lower)) || lower == STAGING || lower == OLD || protected(&data_dir.join(&n)) || (keep_gallery && lower == crate::imagegen::gallery::DIR) {
             continue;
         }
         if let Err(e) = std::fs::rename(data_dir.join(&n), old.join(&n)) {

@@ -7,6 +7,24 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.10.0] - WIP
+
+### Added
+
+- **Lokale Bildgenerierung, Unterbau** (#483, noch nicht sichtbar – die Ansichten *Bilder* und *Galerie* folgen im nächsten Schritt): Paneldeck startet und überwacht [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) selbst – ein `sd-server` je geladenem Bildmodell, ohne Fenster, nur auf `127.0.0.1`, mit zufälligem Schlüssel aus einer Datei (nie auf der Kommandozeile), ohne Medienansicht und ohne automatische Downloads. Er wird nach 10 Minuten Leerlauf entladen (Einstellung: aus oder 1–60 Minuten), lässt sich sofort entladen und endet immer mit Paneldeck. In der Prozessliste steht er als `sdcpp-<n>`. Build-Wahl CPU (Standard), Vulkan oder CUDA (Windows); fehlt der Vulkan-/CUDA-Build, startet der CPU-Build mit Hinweis.
+- Bildmodelle nur aus Ordnern: der Modellordner `paneldeck-data\models` mit den festen Unterordnern `llm`, `checkpoints`, `loras`, `vae`, `upscale`, `embeddings`, `detect` (je mit einer Platzhalter-Datei, die erklärt, was hineingehört; Ort änderbar) und Ordner, die der Nutzer selbst hinzufügt – Paneldeck durchsucht nie andere Programme und lädt nie Modelle herunter. Formate `.safetensors` und `.gguf`; `.ckpt`, `.pt`, `.pth` und `.bin` werden abgelehnt (Pickle kann beim Laden Code ausführen). Familie (SD 1.x, SD 2.x, SDXL, SD3, Flux), Art und Quantisierung kommen nur aus dem Dateikopf.
+- Bildaufträge: Text zu Bild, Bild zu Bild, Inpainting, mehrere LoRAs mit Stärke, Embeddings per Name, Hochskalieren mit ESRGAN (über `sd-cli`) und *In GGUF umwandeln* (q8_0, q5_K, q4_K – eine neue Datei neben der Quelle, vorher wird der Platzbedarf gezeigt). Parameter: Prompt, Negativ-Prompt, Größen-Vorgaben je Familie, Schritte, CFG, Seed, Anzahl, Bilder je Durchgang und N Varianten (Seed zählt weiter); erweitert: Sampler, Scheduler, Clip-Skip, VAE, LoRA-Liste, Kacheln. Die Werte werden je Modell gemerkt.
+- Bild-Warteschlange: *Erzeugen* stellt den Auftrag vor die eigenen wartenden Aufträge, *In Warteschlange* an ihr Ende; Aufträge von Agenten stehen immer hinter denen des Nutzers. Umsortieren, abbrechen (auch einen laufenden), anhalten; Fortschritt mit Stufe, Schritt, Live-Vorschau und Restzeit.
+- Speicherprüfung vor einem Auftrag (abschaltbar): Passen Bildmodell und ein geladenes Sprachmodell nicht zusammen, wartet der Auftrag auf die Wahl *Sprachmodell vorübergehend entladen* (wird wieder geladen, sobald die Warteschlange leer ist; abschaltbar) oder *Trotzdem erzeugen*.
+- Galerie: PNG-Dateien in `paneldeck-data\gallery\JJJJ-MM\` mit dem A1111-Textblock `parameters` und allen Parametern als JSON (Textblock `paneldeck`); ein hineingezogenes Bild übernimmt seine Parameter, auch aus A1111-Bildern. Datenbank `gallery.db` mit Favoriten, Schlagwörtern, Suche, Herkunft (Nutzer/Agent), Papierkorb und *Nicht-Favoriten älter als N Tage löschen*.
+- Stil-Bibliothek `image-styles.json` mit Import und Export (eigenes JSON und A1111-`styles.csv`); Anfragetext für *Prompt mit lokalem LLM verbessern*.
+- Datenformat: `settings.json` → `image_gen` (`program`, `build`, `idle_minutes`, `models_dir`, `extra_dirs`, `memory_check`, `reload_llm`, `backup_gallery`; alles optional, geschrieben wird nur, was vom Standard abweicht). Neue Dateien im Datenordner: `gallery.db`, `gallery\`, `image-styles.json`, `models\`, `imagegen-work\`.
+- Optionale Komponente stable-diffusion.cpp `master-1195-f036d77` (MIT) für die Installer: mit SHA-256 gepinnt in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`; Lizenzen aller Bestandteile in `THIRD_PARTY.md` und `THIRD_PARTY_LICENSES.txt`.
+
+### Changed
+
+- Vollsicherung: `gallery.db` wird immer gesichert (wie `paneldeck.db`), die Bilder der Galerie nur mit *Galerie sichern* (`image_gen.backup_gallery`, Standard aus). `models\` und `imagegen-work\` werden nie gesichert und von einer Wiederherstellung nicht angefasst; eine Sicherung ohne Galerie-Bilder lässt die vorhandenen stehen.
+
 ## [3.9.0] - WIP
 
 ### Added
@@ -949,6 +967,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD

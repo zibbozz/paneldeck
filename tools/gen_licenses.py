@@ -96,6 +96,16 @@ def bundled():
             sys.exit(f"Lizenztext fehlt: {', '.join(missing)}")
         name = f"{x['name']} (Komponente llama.cpp {conf['build']})"
         out.append((name, x["version"], x["license"], "\n\n\n".join(f.read_text(encoding="utf-8").strip() for f in files)))
+    # Optionale Komponente stable-diffusion.cpp (#483, Bildgenerierung): ebenso aus tools/sdcpp.json und
+    # tools/license-extra/sdcpp/.
+    conf = json.loads((ROOT / "tools" / "sdcpp.json").read_text(encoding="utf-8"))
+    for x in conf["licenses"]:
+        files = [EXTRA / "sdcpp" / f for f in x["files"]]
+        missing = [str(f) for f in files if not f.is_file()]
+        if missing:
+            sys.exit(f"Lizenztext fehlt: {', '.join(missing)}")
+        name = f"{x['name']} (Komponente stable-diffusion.cpp {conf['build']})"
+        out.append((name, x["version"], x["license"], "\n\n\n".join(f.read_text(encoding="utf-8").strip() for f in files)))
     return out
 
 
