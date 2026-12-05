@@ -7,7 +7,7 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
-## [3.8.0] - WIP
+## [3.8.0] - 2026-12-05
 
 ### Added
 
@@ -36,7 +36,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Datenformat: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; nur geschrieben, wenn gesetzt); Chat-Dateien → `knowledge` (Datenbank und Modus) und an Antworten `knowledge_sources`; alles optional. Die Datenbanken liegen in `knowledge/` im Datenordner (`bases.json` plus je Datenbank eine SQLite-Datei; deren inneres Format ist intern).
 - Tutorial: ein Schritt zur Wissensdatenbank in der Grundlagen-Tour.
 
-## [3.7.0] - WIP
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -71,12 +71,13 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Fixed
 
 - Agenten-Schnittstelle: `wait_for_status` und `run_command` **ohne `timeout_secs`** endeten nach etwa 30 Sekunden mit `hub_timeout`, obwohl sie standardmäßig 120 bzw. 60 Sekunden warten; Paneldeck wartet jetzt so lange wie das Werkzeug (#460).
+- Windows: **Strg+C brach in den Terminals keinen laufenden Befehl ab**, wenn Paneldeck von einem Programm gestartet worden war, das Strg+C ignoriert (Windows gibt das an alle Kindprozesse weiter, z. B. bei manchen Startprogrammen oder Agenten-Werkzeugen). Paneldeck schaltet Strg+C für seine Shells jetzt wieder ein.
 
 ### Security
 
 - Agenten-Schnittstelle: **Ein Agent außerhalb von Paneldeck kann die Sitzungen, die ein anderer Agent außerhalb von Paneldeck angelegt hat, nicht mehr schließen oder verknüpfen** (#460). Bisher galt jeder externe Agent als Anleger jeder Sitzung, die irgendein externer Agent angelegt hatte. Eine Sitzung, die ein externer Agent anlegt, gehört jetzt genau seinem Brücken-Prozess (Schlüssel = Hash aus Prozess-ID und Startzeit, von Paneldeck ermittelt, nie vom Client übernommen; Antworten zeigen nur `ext-xxxx`). Endet diese Brücke, fällt die Sitzung wie bisher an „alle Agenten außerhalb von Paneldeck“ zurück. Vor 3.7.0 angelegte Sitzungen behalten die alte Regel, bis jemand den Besitz übernimmt.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
@@ -926,7 +927,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
-[3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
+[3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
