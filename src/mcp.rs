@@ -183,6 +183,7 @@ pub fn default_wait_secs(tool: &str) -> Option<u64> {
         "wait_for_status" => Some(120),
         "wait_for_output" | "run_command" => Some(60),
         "request_ownership" => Some(OWNER_ASK_DEFAULT_SECS),
+        "generate_image" => Some(crate::imagegen::agent::DEFAULT_WAIT_SECS),
         _ => None,
     }
 }
@@ -811,6 +812,8 @@ pub fn tools() -> Vec<ToolDef> {
     .chain(crate::time::agent::defs())
     // ---- Kalender (#164, 3.2.0): lesen bei Stufe Lesen, anlegen/ändern bei Steuern (kein Löschen)
     .chain(crate::calendar::agent::defs())
+    // ---- Bildgenerierung (#484, 3.11.0): lesen bei Lesen, erzeugen bei Steuern; immer mit dem Schalter image_gen.agents
+    .chain(crate::imagegen::agent::defs())
     .collect()
 }
 

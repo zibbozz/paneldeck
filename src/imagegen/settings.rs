@@ -107,6 +107,10 @@ pub struct ImageGenSettings {
     /// Bilder der Galerie in die Vollsicherung aufnehmen (die Datenbank `gallery.db` immer).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub backup_gallery: bool,
+    /// Agenten (MCP und Chats) dÃ¼rfen Bilder erzeugen und ihre eigenen Bilder lesen (#484, Welle 2). Eingreifend, darum
+    /// standardmÃ¤ÃŸig aus; ohne den Schalter liefern die Bild-Werkzeuge `forbidden` (Grund `switch_off`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agents: bool,
 }
 
 fn is_cpu(b: &Build) -> bool {
@@ -119,7 +123,7 @@ fn is_true(b: &bool) -> bool {
 
 impl Default for ImageGenSettings {
     fn default() -> Self {
-        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false }
+        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, agents: false }
     }
 }
 
@@ -139,6 +143,7 @@ impl ImageGenSettings {
             reload_llm: o.get("reload_llm").and_then(Value::as_bool).unwrap_or(true),
             // Nur ein echtes `true` schaltet ein.
             backup_gallery: o.get("backup_gallery").and_then(Value::as_bool).unwrap_or(false),
+            agents: o.get("agents").and_then(Value::as_bool).unwrap_or(false),
         };
         s.sanitize();
         s
@@ -229,6 +234,11 @@ mod tests {
         let j = serde_json::to_value(&s).unwrap();
         assert_eq!(j, json!({"build": "cuda", "idle_minutes": 0, "memory_check": false, "reload_llm": false, "backup_gallery": true}));
         assert!(!ImageGenSettings::from_value(&json!({"backup_gallery": "yes"})).backup_gallery, "nur ein echtes true");
+        // #484: Agenten standardmÃ¤ÃŸig aus, nur ein echtes true schaltet ein
+        assert!(!d.agents && !ImageGenSettings::from_value(&json!({"agents": 1})).agents);
+        let a = ImageGenSettings { agents: true, ..Default::default() };
+        assert_eq!(serde_json::to_value(&a).unwrap(), json!({"agents": true}));
+        assert_eq!(ImageGenSettings::from_value(&json!({"agents": true})), a);
         assert_eq!(ImageGenSettings::from_value(&j), s);
         assert_eq!(Build::Cuda.effective(), if cfg!(windows) { Build::Cuda } else { Build::Cpu });
     }

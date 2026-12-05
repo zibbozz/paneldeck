@@ -2,11 +2,18 @@
 """stable-diffusion.cpp-Komponente bauen (#483) – nur auf dem Build-Rechner; Paneldeck selbst lädt nie etwas herunter.
 
 Aufbau wie tools/llamacpp.py (#404). Verwendung (immer mit PYTHONUTF8=1):
-  python tools/sdcpp.py fetch [--locked]   die beiden gepinnten Archive (win-cpu-x64, win-vulkan-x64) in den Cache laden (je
-                                           Archiv ein eigener neuer Ordner) und gegen das gepinnte sha256 und den
-                                           GitHub-Digest prüfen; --locked: alles muss gepinnt sein
-  python tools/sdcpp.py scan               Archive mit Microsoft Defender prüfen (tools/defender-scan.ps1) – vor dem ersten
+  python tools/sdcpp.py fetch [--locked] [--platform P]
+                                           gepinnte Archive in den Cache laden (je Archiv ein eigener neuer Ordner) und
+                                           gegen das gepinnte sha256, den GitHub-Digest und die Größe prüfen; --locked:
+                                           alles muss gepinnt sein
+  python tools/sdcpp.py scan [--platform P]
+                                           Archive mit Microsoft Defender prüfen (tools/defender-scan.ps1) – vor dem ersten
                                            Ausführen
+
+  --platform: windows (Standard: win-cpu-x64, win-vulkan-x64 – die Windows-Komponente), cuda (CUDA-12-Paket und
+  CUDA-Laufzeit, #482, zusammen gut 1 GB), linux (CPU, Vulkan), macos (Metal, arm64) oder all. Geladen wird nur, was in
+  tools/sdcpp.json mit URL (nur die Releases von leejet/stable-diffusion.cpp) und SHA-256 steht; danach geht alles
+  offline aus dem Cache.
   python tools/sdcpp.py build <ziel>       <ziel>/sdcpp/ zusammenstellen: cpu/ und vulkan/ (sd-server, sd-cli und die
                                            Bibliotheken), leere cuda12/ und cuda13/, sdcpp.json (Build, Herkunft, Größe),
                                            LICENSES.txt
@@ -15,8 +22,8 @@ Aufbau wie tools/llamacpp.py (#404). Verwendung (immer mit PYTHONUTF8=1):
   python tools/sdcpp.py content-hash <sdcpp>
                                            Inhalts-Hash der Komponente (wie tools/llamacpp.py content-hash)
 
-Die weiteren gepinnten Archive (other_assets: CUDA-Paket #482, Linux, macOS) lädt dieses Skript noch nicht; sie stehen
-mit Prüfsumme in tools/sdcpp.json für die nächsten Schritte.
+build stellt weiterhin nur die Windows-Komponente zusammen; die Archive für CUDA (#482), Linux und macOS liegen nach
+fetch --platform … geprüft im Cache für die Pakete der anderen Plattformen.
 
 Exit-Code von scan: 0 sauber · 1 Defender-Treffer · 3 Prüfung nicht möglich · 4 Fehler im Skript (G15 wie bei llama.cpp).
 
@@ -59,8 +66,41 @@ def load():
     return json.loads(CONF.read_text(encoding="utf-8"))
 
 
+PLATFORMS = ("windows", "cuda", "linux", "macos", "all")
+
+
+def assets(conf, platform):
+    """Archive einer Plattform: windows = die Varianten der Komponente, sonst aus other_assets (cuda = Windows-Archive
+    mit cuda im Namen)."""
+    if platform not in PLATFORMS:
+        sys.exit(f"--platform: {' | '.join(PLATFORMS)}")
+    out = []
+    if platform in ("windows", "all"):
+        out += conf["variants"]
+    for a in conf.get("other_assets", []):
+        p = a.get("platform", "windows")
+        is_cuda = p == "windows" and "cuda" in a["name"]
+        if platform == "all" or (platform == "cuda" and is_cuda) or (platform in ("linux", "macos") and p == platform):
+            out.append(a)
+    if not out:
+        sys.exit(f"keine Archive für --platform {platform} in tools/sdcpp.json")
+    return out
+
+
+def platform_arg(rest):
+    if "--platform" in rest:
+        i = rest.index("--platform")
+        if i + 1 >= len(rest):
+            sys.exit("--platform braucht einen Wert")
+        return rest[i + 1]
+    return "windows"
+
+
 def archive_path(conf, v):
-    return cache_dir() / conf["build"] / f"win-{v['name']}-x64" / v["asset"]
+    # Varianten der Windows-Komponente wie bisher, weitere Archive je in einem eigenen Ordner.
+    if v in conf["variants"]:
+        return cache_dir() / conf["build"] / f"win-{v['name']}-x64" / v["asset"]
+    return cache_dir() / conf["build"] / f"other-{v['name']}" / v["asset"]
 
 
 def get(url):
@@ -82,11 +122,13 @@ def verified_archive(conf, v):
     return p, data
 
 
-def fetch(locked):
+def fetch(locked, platform="windows"):
     conf = load()
-    for v in conf["variants"]:
+    for v in assets(conf, platform):
         if locked and not (v.get("sha256") and v.get("upstream_sha256")):
             sys.exit(f"{v['name']}: sha256 fehlt in tools/sdcpp.json")
+        if not v["url"].endswith("/" + v["asset"]):
+            sys.exit(f"{v['name']}: URL passt nicht zum Archivnamen {v['asset']}")
         p = archive_path(conf, v)
         if p.is_file():
             data = p.read_bytes()
@@ -105,9 +147,9 @@ def fetch(locked):
         print(f"{v['asset']}: ok (pinned sha256 = upstream digest), {len(data) // 1024} KB")
 
 
-def scan():
+def scan(platform="windows"):
     conf = load()
-    files = [archive_path(conf, v) for v in conf["variants"]]
+    files = [archive_path(conf, v) for v in assets(conf, platform)]
     for f in files:
         if not f.is_file():
             sys.exit(f"{f} fehlt im Cache – zuerst: python tools/sdcpp.py fetch")
@@ -192,9 +234,10 @@ def main():
         sys.exit(2)
     cmd, rest = a[0], a[1:]
     if cmd == "fetch":
-        fetch("--locked" in rest)
+        fetch("--locked" in rest, platform_arg(rest))
     elif cmd == "scan":
-        common.scan_exit(scan)
+        platform = platform_arg(rest)
+        common.scan_exit(lambda: scan(platform))
     elif cmd == "build":
         build(rest[0])
     elif cmd == "content-hash":

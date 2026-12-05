@@ -254,3 +254,158 @@ fn the_fake_server_is_a_valid_program_for_the_lookup() {
     assert!(super::program::missing_flags(&help).is_empty());
     assert!(super::program::version(&p.server).unwrap().contains("stable-diffusion.cpp"));
 }
+
+fn requests(s: &Setup) -> Vec<serde_json::Value> {
+    let log = std::fs::read_to_string(s.data.join(super::runner::WORK_DIR).join("fake-sd-requests.jsonl")).unwrap_or_default();
+    log.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn server_args(s: &Setup) -> String {
+    std::fs::read_to_string(s.data.join(super::runner::WORK_DIR).join("fake-sd-args.txt")).unwrap_or_default()
+}
+
+/// #484: Kette Hochskalieren → Hires in Kacheln → Details; das Ergebnis landet einmal je Grundbild in der Galerie.
+#[test]
+fn a_chain_upscales_runs_a_tiled_hires_pass_and_fixes_details() {
+    use super::chain::{tiles, Chain, DetailStage, HiresStage, Region, Stage, UpscaleStage};
+    let Some(s) = setup("chain", "sd15.safetensors") else { return };
+    let (r, _servers) = runner(&s, ImageGenSettings::default(), 1 << 40, Arc::default());
+    let chain = Chain {
+        stages: vec![
+            Stage::Upscale(UpscaleStage { factor: 2.0, ..Default::default() }),
+            Stage::Hires(HiresStage { tile: 64, overlap: 16, strength: 0.3, steps: 2, ..Default::default() }),
+            Stage::Detail(DetailStage { regions: vec![Region { x: 8, y: 8, w: 24, h: 24 }], size: 256, steps: 2, ..Default::default() }),
+            // ausgeschaltete Stufen zählen nicht
+            Stage::Upscale(UpscaleStage { enabled: false, factor: 4.0, ..Default::default() }),
+        ],
+    };
+    let id = r.submit(GenParams { variants: 2, chain: Some(chain), ..params(&s) }, Origin::User, Placement::Front).unwrap();
+    assert_eq!(finished(r, id), State::Done);
+    let j = r.job(id).unwrap();
+    assert_eq!(j.images.len(), 2, "je Grundbild ein Ergebnis, keine Zwischenbilder");
+    let g = Gallery::open(&s.data).unwrap();
+    for i in &j.images {
+        let img = g.get(i).unwrap();
+        let pic = image::open(g.path_of(&img)).unwrap();
+        assert_eq!((pic.width(), pic.height()), (128, 128), "64×64 doppelt");
+        let back = super::gallery::params_from_png(&std::fs::read(g.path_of(&img)).unwrap()).unwrap();
+        assert!(back.params.chain.is_some(), "Kette in den Parametern der Datei");
+    }
+    let tiles_n = tiles::plan(128, 128, 64, 16).len();
+    assert!(tiles_n > 1);
+    let reqs = requests(&s);
+    assert_eq!(reqs.len(), 2 + 2 * (tiles_n + 1), "2 Grundbilder, je {tiles_n} Kacheln + 1 Detail");
+    // Grundbilder zuerst (Server frei für die Stufen), dann Kacheln als img2img, dann Inpaint
+    assert!(reqs[0].get("init_image").is_none() && reqs[1].get("init_image").is_none());
+    let hires = &reqs[2];
+    assert!(hires["init_image"].is_string() && hires.get("mask_image").is_none());
+    assert_eq!((hires["width"].as_u64(), hires["strength"].as_f64(), hires["sample_params"]["sample_steps"].as_u64()), (Some(64), Some(0.3), Some(2)));
+    let detail = &reqs[2 + tiles_n];
+    assert!(detail["mask_image"].is_string(), "Detail = Inpaint");
+    assert_eq!(detail["width"].as_u64(), Some(256), "Bereich + Rand auf size vergrößert");
+    r.shutdown();
+}
+
+/// #484: Modelle einer Kette müssen in einem Modellordner liegen.
+#[test]
+fn a_chain_model_outside_the_model_folders_is_refused() {
+    use super::chain::{Chain, HiresStage, Stage};
+    let Some(s) = setup("chain-path", "sd15.safetensors") else { return };
+    let (r, _servers) = runner(&s, ImageGenSettings::default(), 1 << 40, Arc::default());
+    let outside = s.data.join("elsewhere.safetensors");
+    std::fs::write(&outside, super::meta::tests::sd15_checkpoint()).unwrap();
+    let chain = Chain { stages: vec![Stage::Hires(HiresStage { model: outside.display().to_string(), ..Default::default() })] };
+    let id = r.submit(GenParams { chain: Some(chain), ..params(&s) }, Origin::User, Placement::Front).unwrap();
+    assert!(matches!(finished(r, id), State::Failed(_)));
+    assert!(requests(&s).is_empty(), "nichts geladen");
+    r.shutdown();
+}
+
+/// #484: ControlNet – Modell beim Start (`--control-net`), Steuerbild (Canny) in der Anfrage.
+#[test]
+fn controlnet_loads_with_the_server_and_sends_the_control_image() {
+    let Some(s) = setup("control", "sd15.safetensors") else { return };
+    let (r, _servers) = runner(&s, ImageGenSettings::default(), 1 << 40, Arc::default());
+    let cn = s.data.join("models").join("controlnet").join("canny15.safetensors");
+    std::fs::write(&cn, b"x").unwrap();
+    let pic = s.data.join("pose.png");
+    image::RgbImage::from_fn(40, 40, |x, _| image::Rgb(if x < 20 { [0, 0, 0] } else { [255, 255, 255] })).save(&pic).unwrap();
+    let control = super::control::Control { model: cn.display().to_string(), image: pic.display().to_string(), strength: 0.7, preprocess: super::control::Preprocess::parse("canny").unwrap() };
+    let id = r.submit(GenParams { control: Some(control.clone()), ..params(&s) }, Origin::User, Placement::Front).unwrap();
+    assert_eq!(finished(r, id), State::Done);
+    assert!(server_args(&s).contains("--control-net"), "{}", server_args(&s));
+    let reqs = requests(&s);
+    assert_eq!(reqs[0]["control_strength"].as_f64(), Some(0.7));
+    let b = super::client::b64_decode(reqs[0]["control_image"].as_str().unwrap()).unwrap();
+    let ci = image::load_from_memory(&b).unwrap();
+    assert_eq!((ci.width(), ci.height(), ci.color().channel_count()), (64, 64, 3), "in Auftragsgröße, RGB");
+    assert!(ci.to_luma8().pixels().any(|p| p.0[0] == 255), "Canny-Kante");
+    // ControlNet außerhalb der Modellordner: abgelehnt
+    let outside = s.data.join("cn.safetensors");
+    std::fs::write(&outside, b"x").unwrap();
+    let id = r.submit(GenParams { control: Some(super::control::Control { model: outside.display().to_string(), ..control }), ..params(&s) }, Origin::User, Placement::Front).unwrap();
+    assert!(matches!(finished(r, id), State::Failed(_)));
+    r.shutdown();
+}
+
+/// #484: Werkzeuge für Agenten – Schalter, Modelle ohne Pfade, Auftrag hinter dem Nutzer, nur eigene Bilder.
+#[test]
+fn the_agent_tools_respect_the_switch_and_see_only_agent_images() {
+    use super::agent::{call, Env};
+    use serde_json::json;
+    let Some(s) = setup("agent", "sd15.safetensors") else { return };
+    let settings = ImageGenSettings { program: s.program.display().to_string(), ..Default::default() };
+    let (r, _servers) = runner(&s, settings.clone(), 1 << 40, Arc::default());
+    let cn = s.data.join("models").join("controlnet").join("canny15.safetensors");
+    std::fs::write(&cn, b"x").unwrap();
+    let env = |agents: bool| Env { data_dir: s.data.clone(), settings: ImageGenSettings { agents, ..settings.clone() }, label: "Agent A".into(), runner: r, stop: None };
+    // Schalter aus
+    let (code, msg) = call("list_image_models", &json!({}), &env(false)).unwrap_err();
+    assert_eq!((code.as_str(), crate::mcp::errors::split(&msg).0), ("forbidden", Some("switch_off")));
+    let on = env(true);
+    // Liste ohne Pfade
+    let list = call("list_image_models", &json!({}), &on).unwrap();
+    assert_eq!(list["models"][0]["id"], "sd15.safetensors");
+    assert_eq!(list["models"][0]["family"], "sd1");
+    assert_eq!(list["controlnets"][0]["name"], "canny15");
+    assert!(!list.to_string().contains(&*s.data.to_string_lossy().replace('\\', "\\\\")), "keine Pfade");
+    // Erzeugen (einziges Modell = Standard), warten
+    let out = call("generate_image", &json!({"prompt": "a fox", "count": 2, "width": 64, "height": 64, "steps": 3, "seed": 5, "timeout_secs": 60}), &on).unwrap();
+    assert_eq!(out["state"], "done", "{out}");
+    let imgs = out["images"].as_array().unwrap();
+    assert_eq!(imgs.len(), 2);
+    assert!(imgs[0]["path"].as_str().unwrap().starts_with(&*s.data.to_string_lossy()));
+    assert_eq!(imgs[0]["seed"], 5);
+    let job = r.job(out["job"].as_u64().unwrap()).unwrap();
+    assert!(matches!(&job.origin, Origin::Agent { label } if label == "Agent A"));
+    let first = imgs[0]["id"].as_str().unwrap().to_string();
+    // Bild ansehen
+    let seen = call("read_image", &json!({"image": first, "max_side": 32}), &on).unwrap();
+    assert!(seen["image_png_base64"].is_string());
+    assert_eq!((seen["width"].as_u64(), seen["original_width"].as_u64(), seen["prompt"].as_str()), (Some(32), Some(64), Some("a fox")));
+    // img2img + ControlNet nur aus Bildern von Agenten
+    let out = call("generate_image", &json!({"prompt": "a fox in snow", "init_image": first, "strength": 0.5, "control": {"model": "canny15", "image": first, "preprocess": "canny"}, "width": 64, "height": 64, "steps": 2, "timeout_secs": 60}), &on).unwrap();
+    assert_eq!(out["state"], "done", "{out}");
+    let last = requests(&s).pop().unwrap();
+    assert!(last["init_image"].is_string() && last["control_image"].is_string());
+    // Bilder und Aufträge des Nutzers sind unsichtbar
+    let uid = r.submit(params(&s), Origin::User, Placement::Front).unwrap();
+    assert_eq!(finished(r, uid), State::Done);
+    let user_img = r.job(uid).unwrap().images[0].clone();
+    assert_eq!(call("read_image", &json!({"image": user_img}), &on).unwrap_err().0, "not_found");
+    assert_eq!(call("get_image_job", &json!({"job": uid}), &on).unwrap_err().0, "not_found");
+    assert_eq!(call("generate_image", &json!({"prompt": "x", "init_image": user_img}), &on).unwrap_err().0, "not_found");
+    // eigener Auftrag lesbar; ohne Warten sofort zurück
+    let got = call("get_image_job", &json!({"job": out["job"]}), &on).unwrap();
+    assert_eq!(got["state"], "done");
+    let quick = call("generate_image", &json!({"prompt": "later", "width": 64, "height": 64, "steps": 2, "timeout_secs": 0}), &on).unwrap();
+    assert_ne!(quick["state"], "failed", "{quick}");
+    let waited = call("get_image_job", &json!({"job": quick["job"], "timeout_secs": 60}), &on).unwrap();
+    assert_eq!(waited["state"], "done", "{waited}");
+    // Fehler: unbekanntes Modell, falsche Werte, Pfade statt Kennungen
+    assert_eq!(call("generate_image", &json!({"prompt": "x", "model": "nope"}), &on).unwrap_err().0, "not_found");
+    assert_eq!(call("generate_image", &json!({"prompt": "x", "count": 9}), &on).unwrap_err().0, "bad_args");
+    assert_eq!(call("generate_image", &json!({"prompt": "x", "model": s.model.display().to_string()}), &on).unwrap_err().0, "not_found");
+    assert_eq!(call("generate_image", &json!({"prompt": "x", "chain_template": "none"}), &on).unwrap_err().0, "not_found");
+    r.shutdown();
+}

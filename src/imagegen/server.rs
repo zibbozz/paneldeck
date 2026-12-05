@@ -53,13 +53,36 @@ pub struct Spec {
     pub force_cpu: bool,
     /// Leerlauf bis zum Entladen (`None` = nie).
     pub idle: Option<Duration>,
+    /// Weitere Teile, die beim Start geladen werden (#484): Text-Encoder, ControlNet.
+    pub parts: Parts,
+}
+
+/// Teile, die sd-server beim Start lädt (#484). Alles leer = wie in Welle 1 (`-m` mit ganzem Checkpoint).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    /// Modell ohne Text-Encoder (Flux/SD3): `--diffusion-model` statt `-m`.
+    pub diffusion_only: bool,
+    pub clip_l: Option<PathBuf>,
+    pub clip_g: Option<PathBuf>,
+    pub t5xxl: Option<PathBuf>,
+    /// ControlNet (`--control-net`); das Steuerbild kommt mit jeder Anfrage.
+    pub control_net: Option<PathBuf>,
+}
+
+impl Parts {
+    /// Alle Dateien (für Größe und Speicherschätzung).
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        [&self.clip_l, &self.clip_g, &self.t5xxl, &self.control_net].into_iter().flatten()
+    }
 }
 
 impl Spec {
-    /// Gleicher Server = gleiches Modell, VAE, Programm und Build (Leerlauf und Ordner ändern ihn nicht).
+    /// Gleicher Server = gleiches Modell, VAE, Programm, Build und gleiche Teile (Leerlauf und Ordner ändern ihn nicht).
     pub fn same_server(&self, o: &Spec) -> bool {
         let n = |p: &Path| crate::launch::norm_path(&p.display().to_string());
-        n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p)))
+        let on = |p: &Option<PathBuf>| p.as_deref().map(n);
+        let parts = self.parts.diffusion_only == o.parts.diffusion_only && on(&self.parts.clip_l) == on(&o.parts.clip_l) && on(&self.parts.clip_g) == on(&o.parts.clip_g) && on(&self.parts.t5xxl) == on(&o.parts.t5xxl) && on(&self.parts.control_net) == on(&o.parts.control_net);
+        n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p))) && parts
     }
 
     /// Anzeigename (Dateiname des Modells).
@@ -92,9 +115,15 @@ pub fn build_args(spec: &Spec, port: u16, work_dir: &Path, key_file: &Path, cpu_
     for r in &spec.roots {
         a.extend(["--model-dir".into(), s(r)]);
     }
-    a.extend(["-m".into(), s(&spec.model)]);
+    // Ohne eigene Text-Encoder (Flux/SD3, #484): reines Diffusionsmodell, die Encoder einzeln.
+    a.extend([if spec.parts.diffusion_only { "--diffusion-model" } else { "-m" }.into(), s(&spec.model)]);
     if let Some(v) = &spec.vae {
         a.extend(["--vae".into(), s(v)]);
+    }
+    for (flag, p) in [("--clip_l", &spec.parts.clip_l), ("--clip_g", &spec.parts.clip_g), ("--t5xxl", &spec.parts.t5xxl), ("--control-net", &spec.parts.control_net)] {
+        if let Some(p) = p {
+            a.extend([flag.into(), s(p)]);
+        }
     }
     if let Some(own) = spec.roots.first() {
         use super::layout::Category;
@@ -734,7 +763,7 @@ mod tests {
     #[test]
     fn arguments_start_the_server_safely() {
         let root = PathBuf::from("/data/models");
-        let spec = Spec { model: root.join("checkpoints/sd15.safetensors"), vae: Some(root.join("vae/v.safetensors")), roots: vec![root.clone(), PathBuf::from("/webui/models")], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None };
+        let spec = Spec { model: root.join("checkpoints/sd15.safetensors"), vae: Some(root.join("vae/v.safetensors")), roots: vec![root.clone(), PathBuf::from("/webui/models")], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None, parts: Parts::default() };
         let a = build_args(&spec, 7861, Path::new("/data/imagegen-work"), Path::new("/data/imagegen-work/keys/k"), true);
         let pos = |f: &str| a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f} fehlt"));
         assert_eq!(a[pos("--listen-ip") + 1], "127.0.0.1");
@@ -755,6 +784,17 @@ mod tests {
         assert!(spec.same_server(&Spec { idle: Some(Duration::from_secs(1)), ..spec.clone() }));
         assert!(!spec.same_server(&Spec { vae: None, ..spec.clone() }));
         assert!(!spec.same_server(&Spec { force_cpu: true, ..spec.clone() }));
+        // #484: Flux ohne Encoder → --diffusion-model und die Teile; andere Teile = anderer Server
+        assert!(!a.contains(&"--diffusion-model".to_string()) && a.contains(&"-m".to_string()));
+        let flux = Spec { parts: Parts { diffusion_only: true, clip_l: Some(root.join("text_encoders/clip_l.safetensors")), clip_g: None, t5xxl: Some(root.join("text_encoders/t5xxl.gguf")), control_net: Some(root.join("controlnet/canny.safetensors")) }, ..spec.clone() };
+        let f = build_args(&flux, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        let fp = |x: &str| f.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} fehlt"));
+        assert!(f[fp("--diffusion-model") + 1].ends_with("sd15.safetensors") && !f.contains(&"-m".to_string()));
+        assert!(f[fp("--clip_l") + 1].ends_with("clip_l.safetensors") && f[fp("--t5xxl") + 1].ends_with("t5xxl.gguf") && f[fp("--control-net") + 1].ends_with("canny.safetensors"));
+        assert!(!f.contains(&"--clip_g".to_string()));
+        assert_eq!(flux.parts.files().count(), 3);
+        assert!(!flux.same_server(&spec) && flux.same_server(&flux.clone()));
+        assert!(!flux.same_server(&Spec { parts: Parts { control_net: None, ..flux.parts.clone() }, ..flux.clone() }), "anderes ControlNet = neu laden");
         assert!(scrubbed_env("hf_token") && scrubbed_env("SD_MODEL") && scrubbed_env("LLAMA_ARG_X") && !scrubbed_env("PATH"));
         assert_eq!(random_key().len(), 32);
     }

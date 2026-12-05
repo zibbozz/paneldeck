@@ -1923,6 +1923,16 @@ c.close()
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'tools/list (Steuern): read_chat, send_chat_message, list_models' ($names -contains 'read_chat' -and $names -contains 'send_chat_message' -and $names -contains 'list_models')
+  # Bildgenerierung (#484): vier Werkzeuge; der Schalter image_gen.agents ist standardmaessig aus -> forbidden/switch_off
+  Check 'Bilder (Steuern): list_image_models, generate_image, get_image_job, read_image in tools/list (#484)' ($names -contains 'list_image_models' -and $names -contains 'generate_image' -and $names -contains 'get_image_job' -and $names -contains 'read_image') ($names -join ',')
+  $gi = Tool 'generate_image' @{ prompt = 'smoke' }
+  Check 'Bilder: generate_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $gi) -eq 'forbidden' -and $gi.data.error.reason -eq 'switch_off' -and $gi.text -match 'image_gen.agents') $gi.text
+  $li = Tool 'list_image_models'
+  Check 'Bilder: list_image_models ohne Schalter -> forbidden/switch_off (#484)' ((Code $li) -eq 'forbidden' -and $li.data.error.reason -eq 'switch_off') $li.text
+  $ri = Tool 'read_image' @{ image = 'x' }
+  Check 'Bilder: read_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $ri) -eq 'forbidden' -and $ri.data.error.reason -eq 'switch_off') $ri.text
+  $gt = Tool 'get_instructions' @{ topic = 'images' }
+  Check 'get_instructions: Thema images nennt die Bild-Werkzeuge (#484)' (-not $gt.err -and $gt.text -match 'generate_image' -and $gt.text -match 'switch_off') $gt.text
   $lm = Tool 'list_models'
   $fs = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-smoke' }
   Check 'list_models: Fake-Server mit Modell und Host:Port, ohne Schluessel und Adresse' ($fs.name -eq 'Fake' -and $fs.host -eq "127.0.0.1:$fakePort" -and @($fs.models).Count -eq 2 -and $fs.models[0].name -eq 'fake-model' -and $fs.models[0].level -eq 'Control' -and $fs.models[0].level_chosen -eq $true -and $fs.models[1].level_chosen -eq $false -and $lm.text -notmatch 'http://' -and $lm.text -notmatch 'api_key') $lm.text
@@ -2230,6 +2240,9 @@ c.close()
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Nur lesen: read_chat und list_models ja, send_chat_message nein' ($names -contains 'read_chat' -and $names -contains 'list_models' -and $names -notcontains 'send_chat_message')
+  Check 'Nur lesen: Bild-Werkzeuge zum Lesen ja, generate_image nein (#484)' ($names -contains 'list_image_models' -and $names -contains 'get_image_job' -and $names -contains 'read_image' -and $names -notcontains 'generate_image') ($names -join ',')
+  $gr = Tool 'generate_image' @{ prompt = 'x' }
+  Check 'Nur lesen: generate_image verboten (forbidden/level) (#484)' ((Code $gr) -eq 'forbidden' -and $gr.data.error.reason -eq 'level') $gr.text
   Check 'Nur lesen: send_chat_message verboten (forbidden)' ((Code (Tool 'send_chat_message' @{ session = 950; text = 'x' })) -eq 'forbidden')
   Check 'Nur lesen: create_session kind=chat verboten (forbidden)' ((Code (Tool 'create_session' @{ kind = 'chat' })) -eq 'forbidden')
   # Themes (#309): nur lesen, Stufe Lesen.

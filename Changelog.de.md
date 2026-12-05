@@ -7,6 +7,17 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Lokale Bildgenerierung, zweite Welle** (#484, nur Unterbau – die Ansichten folgen): **Ketten** nach dem Grundbild – *Hochskalieren* (ESRGAN aus dem Ordner `upscale` und/oder Lanczos, Faktor 1–8), *Hires-Durchgang* (Bild zu Bild mit niedriger Stärke, eigenes Modell, Schritte, Sampler, CFG und Prompt möglich; große Bilder in überlappenden Kacheln, die weich verblendet werden) und *Details nachbessern* (von Hand gewählte Bereiche werden mit Rand ausgeschnitten, größer neu gemalt und mit weicher Kante zurückgesetzt). Bis zu 8 Stufen, jede abschaltbar; in die Galerie kommt je Bild nur das Ergebnis. Ketten lassen sich als Vorlagen in `chain-templates.json` speichern und als JSON (`paneldeck_image_chain`) exportieren und importieren. Modelle einer Kette oder Vorlage müssen in den Modellordnern liegen – eine fremde Vorlage lädt nie einen beliebigen Pfad.
+- **ControlNet** (#484): neuer Modellordner `controlnet`; ein ControlNet-Modell wird mit dem Bildmodell geladen, Steuerbild und Stärke (0–2) gehen mit jedem Auftrag bzw. jeder Stufe der Kette mit. *Canny*-Kanten sind eingebaut (Schwellen wie in A1111: 100/200); Posen-, Tiefen- und andere Karten werden so verwendet, wie sie sind.
+- **Geteilte Modelle** (#484): neuer Modellordner `text_encoders` für CLIP-L, CLIP-G und T5-XXL. Reine Diffusionsdateien (SD3, Flux) bekommen ihre Text-Encoder automatisch von dort (nach Dateikopf oder Name) oder wie gewählt; ein fehlender Encoder wird vor dem Laden genannt. Der Ordner `detect` listet auch `.onnx`-Erkenner (die automatische Erkennung für *Details nachbessern* folgt später).
+- **Werkzeuge für Agenten zur Bildgenerierung** (#484): `list_image_models` (Modelle, LoRAs, VAEs, ControlNets, Hochskalierer, Text-Encoder und Kettenvorlagen – Kennungen und Namen, nie Pfade), `get_image_job` und `read_image` bei Stufe Lesen, `generate_image` bei Stufe Steuern. Sie wirken nur, wenn der Nutzer *Agenten dürfen Bilder erzeugen* einschaltet (`image_gen.agents`, Standard aus; sonst `forbidden`/`switch_off`), sind für lokale Chats aus, bis sie angehakt werden, laufen hinter allen Aufträgen des Nutzers, sehen nur Bilder und Aufträge von Agenten und nehmen Modelle nur per Kennung aus den Modellordnern. Bildpfade in Antworten liegen immer im Datenordner; ein Werkzeug zum Löschen gibt es nicht. Thema `images` in `get_instructions`.
+- Datenformat: `settings.json` → `image_gen.agents`; die Parameter eines Bildauftrags bekommen `encoders`, `control` und `chain` (alle optional); neue Datei `chain-templates.json` im Datenordner.
+- Build: `tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all` lädt und prüft die gepinnten Archive von stable-diffusion.cpp für CUDA (#482), Linux und macOS (nur die gepinnten Release-URLs, SHA-256, Größe; danach offline).
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -915,6 +926,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD

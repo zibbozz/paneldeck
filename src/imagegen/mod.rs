@@ -19,6 +19,12 @@
 //! * `cli` – Aufrufe von `sd-cli` (Hochskalieren mit ESRGAN, „In GGUF umwandeln“ samt Platzbedarf),
 //! * `styles` – Bildstil-Bibliothek (`image-styles.json`, Import/Export).
 //!
+//! Welle 2 (#484):
+//! * `encoders` – Text-Encoder für Flux/SD3 ohne eigene (Ordner `text_encoders`, `--diffusion-model`),
+//! * `control` – ControlNet (Modell, Steuerbild, Stärke) und die eingebaute Canny-Vorverarbeitung,
+//! * `chain` – Stufen-Ketten (Hochskalieren, Hires-Durchgang in Kacheln, Details nachbessern), Vorlagen, Austausch,
+//! * `agent` – MCP-Werkzeuge für Agenten (`list_image_models`, `generate_image`, `get_image_job`, `read_image`).
+//!
 //! Alles offline: Paneldeck lädt nie Modelle herunter; sd-server startet ohne automatische Downloads (`--autodl`
 //! bleibt aus), nur auf 127.0.0.1, mit eigenem Schlüssel und ohne Medienansicht.
 
@@ -26,8 +32,12 @@
 // Tests einen Teil davon.
 #![allow(dead_code)]
 
+pub mod agent;
+pub mod chain;
 pub mod cli;
 pub mod client;
+pub mod control;
+pub mod encoders;
 pub mod gallery;
 pub mod layout;
 pub mod memory;
