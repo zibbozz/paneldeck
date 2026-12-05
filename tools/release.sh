@@ -81,6 +81,8 @@ fi
 grep -q "^$V|" tools/titles.txt || { echo "tools/titles.txt hat keinen (englischen) Titel für $V"; exit 1; }
 grep -q "^$V|Paneldeck $V – ." tools/titles.txt || { echo "Titel in tools/titles.txt muss „Paneldeck $V – <Untertitel>“ lauten: $(grep "^$V|" tools/titles.txt)"; exit 1; }
 [ -f "docs/release-notes/$V.en.md" ] || { echo "docs/release-notes/$V.en.md fehlt (englischer Release-Text)"; exit 1; }
+# Alles, was der Release-Text braucht (.en.md, .de.md, Changelog.de.md-Abschnitt, Windows-Download-Hinweis) – in Sekunden statt erst nach Stunden
+PYTHONUTF8=1 "$PY" tools/release_notes.py "$V" --check || { echo "Release-Text unvollständig (siehe oben) – release-prep.sh mit --notes und --notes-de"; exit 1; }
 
 # Früher Start der Linux-/macOS-Pakete (nur --publish): release-build.yml per workflow_dispatch auf genau diesem Commit von
 # release/x.y, damit die CI-Builds (macOS ca. 19 min, ohne Cache) parallel zum lokalen Teil laufen. Das Tag wird weiterhin
