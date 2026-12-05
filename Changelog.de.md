@@ -48,7 +48,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Agenten-Schnittstelle: **Ein Agent außerhalb von Paneldeck kann die Sitzungen, die ein anderer Agent außerhalb von Paneldeck angelegt hat, nicht mehr schließen oder verknüpfen** (#460). Bisher galt jeder externe Agent als Anleger jeder Sitzung, die irgendein externer Agent angelegt hatte. Eine Sitzung, die ein externer Agent anlegt, gehört jetzt genau seinem Brücken-Prozess (Schlüssel = Hash aus Prozess-ID und Startzeit, von Paneldeck ermittelt, nie vom Client übernommen; Antworten zeigen nur `ext-xxxx`). Endet diese Brücke, fällt die Sitzung wie bisher an „alle Agenten außerhalb von Paneldeck“ zurück. Vor 3.7.0 angelegte Sitzungen behalten die alte Regel, bis jemand den Besitz übernimmt.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
