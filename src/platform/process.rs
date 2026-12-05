@@ -768,6 +768,52 @@ pub fn shell_idle(console: &[u32], shell: u32, parent_of: impl Fn(u32) -> Option
     true
 }
 
+/// Vordergrundprogramm an der Konsole einer Shell (#460, `get_session.foreground`), geschätzt: Ohne die Shell (und ihre
+/// Kette gleichnamiger Kinder wie bei [`shell_idle`]) und ohne Konsolen-Hosts bleibt, was dort läuft; bevorzugt ein
+/// direktes Kind der Shell, sonst der jüngste Prozess. `None`, wenn nichts läuft.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pick_foreground(console: &[u32], shell: u32, parent_of: impl Fn(u32) -> Option<u32>, name_of: impl Fn(u32) -> String, born_of: impl Fn(u32) -> Option<u64>) -> Option<u32> {
+    let shell_name = name_of(shell).to_ascii_lowercase();
+    let host = |p: u32| {
+        let n = name_of(p).to_ascii_lowercase();
+        n == "conhost.exe" || n == "openconsole.exe"
+    };
+    let mut rest: Vec<u32> = console.iter().copied().filter(|p| *p != shell && !host(*p)).collect();
+    let mut cur = shell;
+    loop {
+        let kids: Vec<u32> = rest.iter().copied().filter(|p| parent_of(*p) == Some(cur)).collect();
+        match kids.as_slice() {
+            [k] if !shell_name.is_empty() && name_of(*k).to_ascii_lowercase() == shell_name => {
+                cur = *k;
+                rest.retain(|p| p != k);
+            }
+            _ => break,
+        }
+    }
+    let direct: Vec<u32> = rest.iter().copied().filter(|p| parent_of(*p) == Some(cur)).collect();
+    let pool = if direct.is_empty() { &rest } else { &direct };
+    pool.iter().copied().max_by_key(|p| (born_of(*p).unwrap_or(0), *p))
+}
+
+/// Vordergrundprogramm der Shell `shell`: (PID, Programmname, nur geschätzt). Windows kennt keine Vordergrundgruppe –
+/// geschätzt aus den Prozessen an der Konsole ([`pick_foreground`], `true`). Nur aus der UI-Schleife (wie
+/// [`console_pids`]). `None`, wenn nichts läuft oder es nicht zu ermitteln ist. Nie Befehlszeilen oder Umgebung.
+#[cfg(windows)]
+pub fn foreground(shell: u32) -> Option<(u32, String, bool)> {
+    let me = std::process::id();
+    let console: Vec<u32> = console_pids(shell)?.into_iter().filter(|p| *p != me).collect();
+    let parents = job_parents(&console);
+    let names = process_names();
+    let pid = pick_foreground(&console, shell, |p| parents.get(&p).copied(), |p| names.get(&p).cloned().unwrap_or_default(), process_born)?;
+    Some((pid, names.get(&pid).cloned().unwrap_or_default(), true))
+}
+
+/// Linux/macOS: Leiter der Vordergrund-Prozessgruppe des Terminals (`tcgetpgrp`/tpgid), genau (`false`).
+#[cfg(unix)]
+pub fn foreground(shell: u32) -> Option<(u32, String, bool)> {
+    super::unix_proc::foreground(shell).map(|(p, n)| (p, n, false))
+}
+
 /// Läuft im Vordergrund der Shell `shell` (PID) gerade nichts ([`shell_idle`])? `None`, wenn es nicht zu ermitteln ist.
 /// Nur aus der UI-Schleife aufrufen (siehe [`console_pids`]).
 #[cfg(windows)]
@@ -1512,6 +1558,30 @@ mod peer_tests {
 #[cfg(test)]
 mod idle_tests {
     use super::*;
+
+    /// #460: Vordergrundprogramm ohne die Shell-Kette und ohne Konsolen-Hosts; ein direktes Kind der Shell vor Enkeln.
+    #[test]
+    fn the_foreground_program_skips_the_shell_chain_and_console_hosts() {
+        // 1 bash.exe → 2 bash.exe (Git Bash) → 3 node.exe → 4 esbuild.exe; 5 conhost.exe.
+        let name = |p: u32| match p {
+            1 | 2 => "bash.exe".to_string(),
+            3 => "node.exe".to_string(),
+            4 => "esbuild.exe".to_string(),
+            5 => "conhost.exe".to_string(),
+            _ => String::new(),
+        };
+        let parent = |p: u32| match p {
+            2 => Some(1),
+            3 => Some(2),
+            4 => Some(3),
+            _ => None,
+        };
+        let born = |p: u32| Some(p as u64 * 10);
+        assert_eq!(pick_foreground(&[1, 2, 3, 4, 5], 1, parent, name, born), Some(3), "direktes Kind vor dem jüngeren Enkel");
+        assert_eq!(pick_foreground(&[1, 2, 5], 1, parent, name, born), None, "nur Shell und Host: nichts im Vordergrund");
+        // Ohne Elternbezug (Elternprozess schon beendet): der jüngste.
+        assert_eq!(pick_foreground(&[1, 4, 7], 1, |_| None, name, born), Some(7));
+    }
 
     /// Review (#282): Der Prompt der Shell (OSC 133;A) lässt sich von jedem Programm ausgeben – echt ist er nur, wenn an
     /// der Konsole nichts mehr außer der Shell hängt.

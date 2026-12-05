@@ -23,12 +23,20 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Chats mit lokalen Modellen: `request_ownership` und `release_ownership` sind je Modell standardmäßig aus (anhaken unter *Einstellungen → Modelle → Server & Modelle*); `owner`, `you_own` und `handle` sind immer da.
 - Tutorial: Schritt *Wem eine Sitzung gehört* in der Tour *Agenten-Schnittstelle (MCP)* (Hinweis und Eintrag im Kontextmenü).
 - Datenformat: `state.json` → Sitzungen bekommen die optionalen Felder `agent_owner` (`"user"`, `"none"`, `"external"`, eine Sitzungskennung oder `{"bridge": "<Schlüssel>", "pid": <n>}`) und `handle`. Beide werden nur geschrieben, wenn sie gesetzt sind; ältere Versionen ignorieren sie, Unlesbares lädt als fehlend.
+- Agenten-Schnittstelle: **Sitzungsdetails** (#460) – neues Werkzeug `get_session` (Stufe Lesen): die Felder von `list_sessions` für eine Sitzung, dazu `shell` (PID, Startzeit, Exit-Code), das **Vordergrundprogramm** (nur Name und PID, nie Befehlszeilen oder Umgebung; unter Windows geschätzt, `approx: true`), `cwd_source` und – solange die Sitzung auf den Nutzer wartet – ein Objekt **`approval`** (Art, Werkzeug, Kurzfassung wie auf der Freigabe-Karte, ob im Bild zu sehen, seit wann, wer es ausgelöst hat). Freigeben kann weiterhin nur der Nutzer. `list_sessions` bekommt `started_at`, `status_source`, `status_since` und `needs_you`; `status_source` (`hooks`, `screen`, `fallback`, `chat`, `process`, `none`) und `status_since` stehen auch in `wait_for_status`.
+- Agenten-Schnittstelle: **nur Neues lesen** (#460) – `read_terminal`, `read_process_output` und `read_chat` liefern einen `next_cursor`; als `cursor` zurückgegeben, kommen nur seither neue Zeilen (bzw. Nachrichten), ohne Doppelte; aus dem Verlauf gefallene Zeilen meldet `gap`/`lost_lines`, einen neuen Lauf `restarted`. Der Cursor folgt dem Neuumbruch bei Größenänderung; ein Cursor aus einem früheren Start von Paneldeck ergibt `bad_args` mit Grund `stale_cursor`. Neu `strip_ansi` (Standard `true`): `false` behält Farben und Fettdruck als SGR-Sequenzen (nie Cursorbewegungen).
+- Agenten-Schnittstelle: **`wait_for_output`** (#460, Stufe Lesen) wartet, bis neue Ausgabe eines Terminals oder eines Eintrags der Prozessliste einen Text enthält oder auf eine Regex passt (lineare Laufzeit, begrenzte Größe), wahlweise bis die Ausgabe ruht (`quiet_ms`); die Antwort enthält die passenden Zeilen und einen Cursor zum Weitermachen. Durchsucht werden nur neue Zeilen.
+- Agenten-Schnittstelle: **`wait_for_status` für mehrere Sitzungen** (#460) – optional `sessions` (bis zu 32) und `mode` (`any`/`all`); die Antwort hat `results` je Sitzung und `matched`. Ein einzelnes `session` funktioniert wie bisher.
 
 ### Changed
 
 - Agenten-Schnittstelle: ein **unbekannter Werkzeugname** und **`arguments`, die kein JSON-Objekt sind**, liefern jetzt einen Werkzeugfehler (`not_found` mit Grund `unknown_tool`, `bad_args` mit Grund `arguments_not_object`, mit `request_id`) statt des JSON-RPC-Fehlers `-32602`, damit das Modell den Hinweis sieht; bei Stufe Aus bleibt es `mcp_disabled`. Nur ein fehlender Werkzeugname ist weiter `-32602` (#460).
 - Agenten-Schnittstelle: die kurzen Anweisungen bei `initialize` verweisen auf `get_instructions` und `find_tool` (weiter unter 2 KB) (#460).
 - Agenten-Schnittstelle: **Der Besitz ersetzt die Rechte des Anlegers** (#460). `close_session` und `link_terminal` auf einer anderen Sitzung brauchen jetzt den Besitz statt „selbst angelegt“; ohne Zusage bleibt der Anleger der Besitzer, für schon angelegte Sitzungen ändert sich also nichts. Schreiben in Sitzungen folgt denselben Regeln wie bisher, und der Besitz hebt nie die Sperre einer Agenten-Kette auf. Ablehnungen behalten den Code `forbidden` und tragen `reason` = `not_owner`.
+
+### Fixed
+
+- Agenten-Schnittstelle: `wait_for_status` und `run_command` **ohne `timeout_secs`** endeten nach etwa 30 Sekunden mit `hub_timeout`, obwohl sie standardmäßig 120 bzw. 60 Sekunden warten; Paneldeck wartet jetzt so lange wie das Werkzeug (#460).
 
 ### Security
 

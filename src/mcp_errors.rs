@@ -66,6 +66,10 @@ pub const TABLE: &[Reason] = &[
     r("bad_args", "bad_args", false, "The arguments are wrong. Fix exactly what the message names and call again; help with {\"tool\": \"<name>\"} shows the schema.", "Die Argumente sind falsch. Korrigiere genau, was die Meldung nennt, und rufe erneut auf; help mit {\"tool\": \"<name>\"} zeigt das Schema."),
     r("bad_args", "arguments_not_object", false, "`arguments` must be a JSON object, e.g. {} or {\"session\": 3}. Fix the call and send it again.", "`arguments` muss ein JSON-Objekt sein, z. B. {} oder {\"session\": 3}. Korrigiere den Aufruf und sende ihn erneut."),
     r("bad_args", "missing_tool", false, "The request names no tool. Send tools/call with the name of a tool.", "Die Anfrage nennt kein Werkzeug. Sende tools/call mit dem Namen eines Werkzeugs."),
+    r("bad_args", "stale_cursor", false, "The cursor comes from an earlier start of Paneldeck (another boot_id). Read again without cursor and use the new next_cursor.", "Der Cursor stammt aus einem früheren Start von Paneldeck (andere boot_id). Lies ohne cursor neu und nimm das neue next_cursor."),
+    r("bad_args", "bad_cursor", false, "This is not a cursor Paneldeck gave out. Pass next_cursor of an earlier answer unchanged, or read without cursor.", "Das ist kein Cursor von Paneldeck. Gib next_cursor einer früheren Antwort unverändert weiter oder lies ohne cursor."),
+    r("bad_args", "cursor_mismatch", false, "The cursor belongs to another session, process or chat. Use the cursor that the same target returned.", "Der Cursor gehört zu einer anderen Sitzung, einem anderen Prozess oder Chat. Nimm den Cursor, den dasselbe Ziel geliefert hat."),
+    r("bad_args", "bad_pattern", false, "The pattern of wait_for_output is empty, too long (over 1000 characters), not a valid regex or too large to compile. Fix or simplify it.", "Das Muster von wait_for_output ist leer, zu lang (über 1000 Zeichen), keine gültige Regex oder zu groß. Korrigiere oder vereinfache es."),
     r("too_large", "too_large", false, "The request or text is too large. Shorten it or ask for less (fewer lines, a smaller limit).", "Die Anfrage oder der Text ist zu groß. Kürze ihn oder frag weniger ab (weniger Zeilen, kleineres limit)."),
     r("timeout", "timeout", true, "It took too long. Try again later, or narrow the request (shorter wait, fewer items).", "Es dauerte zu lange. Versuche es später erneut oder schränke die Anfrage ein (kürzer warten, weniger Einträge)."),
     r("timeout", "hub_timeout", true, "Paneldeck's window did not answer in time (busy or hanging). Wait a moment and try once more; if it repeats, tell the user.", "Das Paneldeck-Fenster hat nicht rechtzeitig geantwortet (beschäftigt oder hängt). Warte kurz und versuche es noch einmal; wiederholt es sich, sag es dem Nutzer."),
@@ -262,6 +266,7 @@ mod tests {
             ("app/mcp/bg.rs", include_str!("app/mcp/bg.rs")),
             ("app/mcp/owner.rs", include_str!("app/mcp/owner.rs")),
             ("app/mcp/selfinfo.rs", include_str!("app/mcp/selfinfo.rs")),
+            ("app/mcp/sessinfo.rs", include_str!("app/mcp/sessinfo.rs")),
             ("app/taint.rs", include_str!("app/taint.rs")),
         ];
         let lit = |s: &str| -> Option<(String, usize)> {

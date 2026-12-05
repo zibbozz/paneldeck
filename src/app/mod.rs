@@ -180,6 +180,14 @@ struct Entry {
     restored: Option<Restored>,
     /// Die Warteschlange wartet, weil in der Eingabezeile von Claude ein Entwurf steht (#447; Hinweis in der Kopfzeile).
     queue_draft_wait: bool,
+    /// Woher der Claude-Status zuletzt kam (#460, `status_source`): `"hooks"`, `"screen"`, `"fallback"` (Annahme,
+    /// Transkript, Gegenprobe), `"process"` (Claude beendet) oder `"none"`. Chats und beendete Prozesse ergeben sich
+    /// beim Abfragen (`mcp::status_source`).
+    status_src: &'static str,
+    /// Woher `live_cwd` kam (#460, `cwd_source`): `"shell_integration"` (OSC 7/633) oder `"claude_hooks"`; leer = noch keins.
+    cwd_src: &'static str,
+    /// Wann die Sitzung (dieser Eintrag) in diesem Lauf entstand (Wandzeit, ms; #460 `started_at`).
+    created_ms: u64,
 }
 
 /// Wie eine Sitzung beim Programmstart zurückkam (#455).
@@ -240,7 +248,7 @@ impl Entry {
     fn new(meta: SessionMeta) -> Self {
         let launched_claude = meta.claude && meta.kind != SessionKind::Chat;
         let launched_opts = if launched_claude { meta.claude_opts_eff().0 } else { Default::default() };
-        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false }
+        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false, status_src: "none", cwd_src: "", created_ms: crate::gitinfo::now_ms().max(0) as u64 }
     }
     /// Chat-Sitzung mit geladenem Verlauf (kein Terminal, keine PTY).
     fn new_chat(meta: SessionMeta, chat: ChatState) -> Self {
@@ -3550,6 +3558,7 @@ impl App {
                     let recent = u.modified.and_then(|m| m.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(20));
                     let old = e.status;
                     e.status = if recent { ClaudeStatus::Working } else { ClaudeStatus::Idle };
+                    e.status_src = "fallback";
                     if e.queue_tick(old, e.status) {
                         fallback_done.push((*id, e.display_name()));
                     }
@@ -3751,6 +3760,7 @@ impl App {
             };
             if let Some(c) = cwd {
                 e.live_cwd = pathfmt::from_wsl(e.eff_shell(), &c);
+                e.cwd_src = "shell_integration";
                 if e.start_cwd.is_empty() {
                     e.start_cwd = e.live_cwd.clone();
                 }
@@ -4242,6 +4252,7 @@ impl App {
             if let Some(c) = m.cwd.as_ref().filter(|c| !c.is_empty()) {
                 // Linux-Pfad einer WSL-Sitzung als Windows-Pfad wie bei OSC 7 (Dateibaum, Links, #277).
                 e.live_cwd = pathfmt::from_wsl(e.eff_shell(), c);
+                e.cwd_src = "claude_hooks";
                 if e.start_cwd.is_empty() {
                     e.start_cwd = e.live_cwd.clone();
                 }

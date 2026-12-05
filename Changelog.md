@@ -23,12 +23,20 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Chats with local models: `request_ownership` and `release_ownership` are off by default per model (tick them in *Settings → Models → Servers & models*); `owner`, `you_own` and `handle` are always there.
 - Tutorial: step *Who owns a session* in the tour *Agent interface (MCP)* (notice and context menu entry).
 - Data format: `state.json` → sessions get the optional fields `agent_owner` (`"user"`, `"none"`, `"external"`, a session id or `{"bridge": "<key>", "pid": <n>}`) and `handle`. Both are only written when set; older versions ignore them, unreadable values load as missing.
+- Agent interface: **session details** (#460) – new tool `get_session` (level Read): the `list_sessions` fields of one session plus `shell` (pid, start time, exit code), the **foreground program** (name and pid only, never command lines or environment; estimated on Windows, `approx: true`), `cwd_source` and – while the session waits for the user – an **`approval`** object (kind, tool, short detail as on the approval card, whether it is visible on screen, since when, who requested it). Approving stays the user's. `list_sessions` gains `started_at`, `status_source`, `status_since` and `needs_you`; `status_source` (`hooks`, `screen`, `fallback`, `chat`, `process`, `none`) and `status_since` also come in `wait_for_status`.
+- Agent interface: **read only what is new** (#460) – `read_terminal`, `read_process_output` and `read_chat` return a `next_cursor`; passed back as `cursor` they return only lines (or messages) that came since, without duplicates; lines lost from the scrollback are reported as `gap`/`lost_lines`, a restarted run as `restarted`. The cursor follows the rewrap on resize; a cursor from an earlier start of Paneldeck returns `bad_args` with reason `stale_cursor`. New `strip_ansi` (default `true`): `false` keeps colours and bold as SGR sequences (never cursor moves).
+- Agent interface: **`wait_for_output`** (#460, level Read) waits until new output of a terminal or a process-list entry contains a text or matches a regex (linear time, size-limited), optionally until the output is quiet (`quiet_ms`); it returns the matching lines and a cursor to continue from. Only new lines are searched.
+- Agent interface: **`wait_for_status` for several sessions** (#460) – optional `sessions` (up to 32) and `mode` (`any`/`all`); the answer has `results` per session and `matched`. A single `session` works as before.
 
 ### Changed
 
 - Agent interface: an **unknown tool name** and **`arguments` that are not a JSON object** now return a tool error (`not_found` with reason `unknown_tool`, `bad_args` with reason `arguments_not_object`, with `request_id`) instead of the JSON-RPC error `-32602`, so the model sees the hint; at level Off it stays `mcp_disabled`. Only a missing tool name is still `-32602` (#460).
 - Agent interface: the short instructions at `initialize` point to `get_instructions` and `find_tool` (still under 2 KB) (#460).
 - Agent interface: **ownership replaces the creator's rights** (#460). `close_session` and `link_terminal` on another session now need ownership instead of "created it"; without a grant the creator stays the owner, so nothing changes for sessions created before. Writing into sessions follows the same rules as before, and ownership never lifts an agent-chain lock. Refusals keep the code `forbidden` and carry `reason` = `not_owner`.
+
+### Fixed
+
+- Agent interface: `wait_for_status` and `run_command` **without `timeout_secs`** ended after about 30 seconds with `hub_timeout`, although they wait 120 and 60 seconds by default; Paneldeck now waits as long as the tool does (#460).
 
 ### Security
 
