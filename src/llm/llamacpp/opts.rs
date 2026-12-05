@@ -232,6 +232,9 @@ pub struct LlamaOpts {
     pub chat_template: String,
     /// Eigene Leerlaufzeit in Minuten (`None` = die des Servers, 0 = nie entladen).
     pub idle_minutes: Option<u32>,
+    /// Einbettungs-Server (`--embedding`, #458): nur für die eigene Instanz der Wissensdatenbank, nie aus den
+    /// Modell-Einstellungen.
+    pub embedding: bool,
 }
 
 impl LlamaOpts {
@@ -362,6 +365,8 @@ impl<'de> Deserialize<'de> for LlamaOpts {
             gpu_layers: o.get("gpu_layers").and_then(GpuLayers::from_value).unwrap_or_default(),
             flash_attn: o.get("flash_attn").and_then(|v| v.as_str()).and_then(FlashAttn::parse).unwrap_or_default(),
             fit: get(o, "fit", true),
+            // nie aus den gespeicherten Einstellungen (nur die eigene Einbettungs-Instanz, #458)
+            embedding: false,
             n_cpu_moe: o.get("n_cpu_moe").and_then(MoeCpu::from_value),
             parallel: get(o, "parallel", None),
             cache_type_k: get(o, "cache_type_k", None),
@@ -583,6 +588,9 @@ pub fn build_args(input: &ArgInput, f: &Features) -> Vec<String> {
     push("--host", Some(if o.host_all { "0.0.0.0" } else { "127.0.0.1" }.into()));
     push("--port", Some(input.port.to_string()));
     push("--offline", None);
+    if o.embedding {
+        push("--embedding", None);
+    }
     push(if f.has("--no-webui") { "--no-webui" } else { "--no-ui" }, None);
     push("--log-colors", Some("off".into()));
     // Prompts anderer Programme auf diesem Rechner nicht über `/slots` lesbar machen.

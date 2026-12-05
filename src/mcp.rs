@@ -818,6 +818,8 @@ pub fn tools() -> Vec<ToolDef> {
     .chain(crate::time::agent::defs())
     // ---- Kalender (#164, 3.2.0): lesen bei Stufe Lesen, anlegen/ändern bei Steuern (kein Löschen)
     .chain(crate::calendar::agent::defs())
+    // ---- Wissensdatenbank (#458, 3.8.0): nur lesen (kein Import über MCP)
+    .chain(crate::knowledge::agent::defs())
     .collect()
 }
 

@@ -1546,6 +1546,21 @@ impl App {
             "cleanup_sizes" => Out::Now(Ok(self.cleanup_sizes_json())),
             "list_processes" | "read_process_output" | "start_process" | "stop_process" | "restart_process" => Out::Now(self.mcp_procs_scoped(ctx, tool, args, caller, how)),
             // Regeln für Ordner gesperrter Projekte fehlen (#386, Review 3.2.0).
+            // Wissensdatenbank (#458): nur lesen, filtert selbst (privat, Projekte); Platte und ggf. Einbettung im Hilfsthread.
+            t if crate::knowledge::agent::TOOLS.contains(&t) => match self.knowledge_ctx_for(caller, how) {
+                Err(e) => Out::Now(Err(e)),
+                Ok(kctx) => {
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    let (tool2, args2, ctx2) = (tool.to_string(), args.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::knowledge::api::run_tool(&kctx, &tool2, &args2));
+                        ctx2.request_repaint();
+                    });
+                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(180), req: self.mcp.cur_req.clone(), kind: Pend::Job { rx } });
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    Out::Later
+                }
+            },
             "list_save_actions" => Out::Now(Ok(access_gate::hide_save_action_rules(self.mcp_save_actions(), &self.locked_folders(caller, how)))),
             "theme_list" => Out::Now(Ok(theme_list_json(&self.themes, &self.theme_issues, &self.settings.theme))),
             "theme_get" => Out::Now(theme_get_json(&self.themes, &self.settings.theme, args, &|n| self.backdrops.stats_of(n))),

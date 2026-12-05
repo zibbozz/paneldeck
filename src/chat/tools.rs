@@ -136,6 +136,10 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "release_ownership",
     // Eigenen Warteschlangen-Eintrag zurücknehmen (#460, Detail 32)
     "cancel_queued",
+    // Wissensdatenbank (#458): je Unterhaltung im Werkzeug-Modus an (`AgentEnv::knowledge`), sonst je Modell anhakbar
+    "list_knowledge_bases",
+    "search_knowledge",
+    "read_knowledge",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
@@ -316,12 +320,18 @@ impl ToolPolicy {
     /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
     /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
     /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
+    /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
+    /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17).
+    fn checked(&self, name: &str) -> bool {
+        tool_checked(&self.cfg, name) || (self.agent.knowledge && crate::knowledge::agent::TOOLS.contains(&name))
+    }
+
     pub fn ready(&self, name: &str) -> bool {
         if !self.enabled() {
             return false;
         }
         if agent::is_agent_tool(name) {
-            return agent::def(name).is_some_and(|d| tool_checked(&self.cfg, d.name) && self.agent_gate(&d).is_none());
+            return agent::def(name).is_some_and(|d| self.checked(d.name) && self.agent_gate(&d).is_none());
         }
         mcp::tools().into_iter().find(|d| d.name == name).is_some_and(|d| self.ready_def(&d))
     }
@@ -332,7 +342,7 @@ impl ToolPolicy {
         if !self.enabled() {
             return false;
         }
-        let known = if agent::is_agent_tool(def.name) { tool_checked(&self.cfg, def.name) } else { self.listed(def) };
+        let known = if agent::is_agent_tool(def.name) { self.checked(def.name) } else { self.listed(def) };
         known && self.blocked_def(def).is_none()
     }
 
@@ -390,7 +400,7 @@ impl ToolPolicy {
     fn listed(&self, def: &mcp::ToolDef) -> bool {
         def.group.available(self.expert)
             // Angehakt (Einstellungen → Modelle → Server & Modelle): nicht abgewählt, Standard-aus-Werkzeuge nur eingeschaltet (#393).
-            && tool_checked(&self.cfg, def.name)
+            && self.checked(def.name)
             // Was Chats nie bekommen, steht in `NOT_FOR_CHATS` (derzeit nichts) – Platz in der Kurzfassung ist seit
             // #393 kein Grund mehr (`more_tools`).
             && !NOT_FOR_CHATS.contains(&def.name)
@@ -413,7 +423,7 @@ impl ToolPolicy {
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
-        v.extend(agent::defs().into_iter().filter(|d| tool_checked(&self.cfg, d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`; Hauptagent,
         // Explore und Plan die Wissensdatenbank (#458), sobald es eine gibt.
         if let Some(role) = self.agent_role {
@@ -511,7 +521,7 @@ impl ToolPolicy {
         }
         // Nicht angehakt (abgewählt oder standardmäßig aus und nicht eingeschaltet, #393): verboten, auch wenn das Modell
         // den Namen errät oder ihn aus einem früheren Verlauf kennt.
-        if !tool_checked(&self.cfg, def.name) || NOT_FOR_CHATS.contains(&def.name) {
+        if !self.checked(def.name) || NOT_FOR_CHATS.contains(&def.name) {
             return Err((ToolStatus::Denied, error_json("forbidden", UNCHECKED_MESSAGE)));
         }
         // Projekt, Bereich „Allgemein“, Stufe, Schalter, offenes Dokument (#386, #414: [`ToolPolicy::gate`]) – vor
@@ -546,7 +556,7 @@ impl ToolPolicy {
         if !self.enabled() {
             return Err((ToolStatus::Denied, error_json("forbidden", NO_TOOLS_MESSAGE)));
         }
-        if !tool_checked(&self.cfg, def.name) {
+        if !self.checked(def.name) {
             return Err((ToolStatus::Denied, error_json("forbidden", UNCHECKED_MESSAGE)));
         }
         // #414: gelistet auch über der Stufe des Modells und ohne Projektordner, Einstellungen oder Hintergrund-Befehle; der
@@ -1221,7 +1231,7 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 24, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 27, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + 3 Wissensdatenbank (#458)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model"].iter()) {
             assert!(default_off(t), "{t}");
         }

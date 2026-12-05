@@ -152,6 +152,10 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "delete_ticket" => ("Ticket in den Papierkorb verschieben (nur mit dem Schalter „Löschen“).", "Move a ticket to the trash (needs the user's switch)."),
         "update_comment" => ("Text eines von einem Agenten geschriebenen Kommentars ändern.", "Change the text of a comment written by an agent."),
         "delete_comment" => ("Von einem Agenten geschriebenen Kommentar in den Papierkorb verschieben (nur mit dem Schalter zum Löschen).", "Move a comment written by an agent to the trash (needs the user's switch)."),
+        // Wissensdatenbank (#458)
+        "list_knowledge_bases" => ("Wissensdatenbanken des Nutzers (Bücher, Dokumente) mit ihren Dokumenten.", "The user's knowledge bases (books, documents) with their documents."),
+        "search_knowledge" => ("In den Wissensdatenbanken suchen (Volltext, Vektoren oder beides), Treffer mit Quellenangabe.", "Search the knowledge bases (full text, vectors or both); results with a citation."),
+        "read_knowledge" => ("Einen Abschnitt mit Nachbarn und Kapitel-Zusammenfassung lesen.", "Read a chunk with its neighbours and the chapter summary."),
         // Reiter „Zeit“ (#164: Wecker … Geburtstage, Kalender) und Editor-Reiter (#54): Texte bei den Werkzeugen selbst.
         n if crate::time::agent::TOOLS.contains(&n) => return crate::time::agent::short_desc(n),
         n => return crate::editor_svc::tools::short_desc(n).or_else(|| crate::calendar::agent::short_desc(n)),

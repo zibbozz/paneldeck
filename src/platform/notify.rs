@@ -123,6 +123,28 @@ pub fn pick_file(_start: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Dokumente für die Wissensdatenbank wählen (#458): PDF, EPUB, TXT, Markdown, JPG/PNG; mehrere auf einmal.
+#[cfg(any(windows, unix))]
+pub fn pick_documents(exts: &[&str]) -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter("PDF, EPUB, TXT, MD, JPG, PNG", exts).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_documents(_exts: &[&str]) -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
+/// GGUF-Datei eines Einbettungsmodells wählen (#458).
+#[cfg(any(windows, unix))]
+pub fn pick_gguf() -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter("GGUF", &["gguf"]).pick_file()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_gguf() -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Klangdatei wählen (Reiter „Zeit“, #164): WAV oder MP3.
 #[cfg(any(windows, unix))]
 pub fn pick_sound() -> Option<std::path::PathBuf> {

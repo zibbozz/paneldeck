@@ -47,7 +47,7 @@ impl App {
     pub(in crate::app) fn agent_env(&self, chat: u64) -> AgentEnv {
         // Ein (älterer) Linux-Arbeitsordner wird zum `\\wsl.localhost\<D>\…`-Pfad (#392), sonst hätte der Chat keine Datei-Werkzeuge.
         let root = self.entries.get(&chat).map(|e| self.chat_root(e.meta.cwd.trim(), e.meta.project)).filter(|c| !c.is_empty()).map(std::path::PathBuf::from);
-        AgentEnv { root, data_dir: Some(self.dir.clone()), backup_dir: Some(self.backup_dir_path()), settings: self.settings.agent_tools.clone(), max_bytes: 0, images: None, background: self.mcp.bg.any(chat) }
+        AgentEnv { root, data_dir: Some(self.dir.clone()), backup_dir: Some(self.backup_dir_path()), settings: self.settings.agent_tools.clone(), max_bytes: 0, images: None, background: self.mcp.bg.any(chat), knowledge: self.knowledge_tool_mode(chat) }
     }
 
     /// Agenten-Werkzeug des Chats `chat` ausführen (nach Prüfung und Freigabe in `ChatState::tool_step`). `max_bytes` =

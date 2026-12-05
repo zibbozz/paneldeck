@@ -744,6 +744,14 @@ fn build() -> Vec<Item> {
             &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig"],
             f!(chat_agent),
         ),
+        it(
+            ModelsKnowledge,
+            "knowledge",
+            ("Wissensdatenbank", "Knowledge base"),
+            ("Bücher und Dokumente durchsuchbar für Chats und Agenten (offline); Einbettungsmodell, Abschnitte je Frage. Standardmäßig aus.", "Books and documents searchable for chats and agents (offline); embedding model, chunks per question. Off by default."),
+            &["rag", "wissensdatenbank", "knowledge", "bücher", "books", "pdf", "epub", "embedding", "einbettung", "bge-m3", "vektor", "vector"],
+            f!(knowledge),
+        ),
         // ---- Agenten › Zugriff
         it(
             AgentsAccess,

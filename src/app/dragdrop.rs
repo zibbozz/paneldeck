@@ -265,6 +265,10 @@ impl App {
         if files.is_empty() {
             return;
         }
+        // Über der Ansicht der Wissensdatenbank (#458) abgelegt: die importiert sie selbst.
+        if hover.is_some_and(|p| self.kb.drop_rect.is_some_and(|r| r.contains(p))) {
+            return;
+        }
         let id = target.map(|t| t.0).unwrap_or(self.focused);
         if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
             // Chat: Bilder als Platzhalter `[Image#n]` (#357), andere Dateien als Pfad ins Eingabefeld (mit Leerzeichen

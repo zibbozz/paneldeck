@@ -41,6 +41,10 @@ pub(super) struct ChatOut {
     pub llama: Option<LlamaAct>,
     /// Agentenmodus (#328): „Kontext auf 64K“.
     pub agent_64k: bool,
+    /// Wissensdatenbank der Unterhaltung gewählt (#458; `Some(None)` = keine).
+    pub knowledge: Option<Option<crate::knowledge::api::ChatKnowledge>>,
+    /// Textstelle aus der Quellenliste öffnen (Datenbank, Abschnitt).
+    pub passage: Option<(String, i64)>,
 }
 
 /// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
@@ -163,6 +167,7 @@ pub(super) fn chat_body(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatSt
             super::chat_plan_ui::plan_chip(ui, chat, lang);
             // Agentenmodus (#328): Fortschritt, „ohne Nachfrage“, Grenzen.
             super::chat_agent_ui::head(ui, session, chat, lang, &mut out);
+            knowledge_chip(ui, session, chat, lang, &mut out);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 context_gauge(ui, session, chat, lang);
                 if !chat.messages().is_empty() {
@@ -531,6 +536,9 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
             if let Some(n) = &m.note {
                 ui.label(RichText::new(format!("⚠ {n}")).small().color(crate::style::ui().warning));
             }
+            if !m.knowledge_sources.is_empty() {
+                knowledge_sources(ui, i, &m.knowledge_sources, lang, out);
+            }
             if let (true, Some(e)) = (is_last && rc.has_error, &m.error) {
                 error_box(ui, e, rc.jinja_off && crate::llm::llamacpp::error_needs_jinja(e), lang, out);
             } else if let Some(e) = &m.error {
@@ -727,6 +735,65 @@ fn compact_failed_bar(ui: &mut Ui, text: &str, lang: Lang) -> bool {
 
 /// Kopfzeile: „Kompaktieren“ (#359) – aktiv, wenn es vor den letzten zwei Runden etwas zusammenzufassen gibt und keine
 /// Runde läuft. Im Layout von rechts nach links aufrufen.
+/// Wissensdatenbank der Unterhaltung (#458, Entscheidung 17): Datenbank und Modus (automatisch beigelegt oder Suche über
+/// das Werkzeug). Nur, wenn die Wissensdatenbank an ist (sonst ist die Liste leer).
+fn knowledge_chip(ui: &mut Ui, session: u64, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
+    use crate::knowledge::api::{ChatKnowledge, ChatMode};
+    let bases = crate::knowledge::registry::snapshot();
+    let cur = chat.file.knowledge.clone();
+    if bases.is_empty() && cur.is_none() {
+        return;
+    }
+    let name = cur.as_ref().map(|k| bases.iter().find(|b| b.id == k.base).map(|b| b.name.clone()).unwrap_or_else(|| k.base.clone()));
+    let text = match &name {
+        Some(n) => format!("📚 {n}"),
+        None => format!("📚 {}", lang.t("Wissen", "Knowledge")),
+    };
+    let r = ui.menu_button(RichText::new(text).small(), |ui| {
+        ui.set_min_width(220.0);
+        if ui.selectable_label(cur.is_none(), lang.t("Keine Wissensdatenbank", "No knowledge base")).clicked() {
+            out.knowledge = Some(None);
+            ui.close();
+        }
+        let mode = cur.as_ref().map(|k| k.mode).unwrap_or_default();
+        for b in &bases {
+            let label = if b.private { format!("{} 🔒", b.name) } else { b.name.clone() };
+            if ui.selectable_label(cur.as_ref().is_some_and(|k| k.base == b.id), label).clicked() {
+                out.knowledge = Some(Some(ChatKnowledge { base: b.id.clone(), mode }));
+                ui.close();
+            }
+        }
+        if let Some(k) = &cur {
+            ui.separator();
+            for (m, label, tip) in [
+                (ChatMode::Auto, lang.t("Automatisch beilegen", "Add automatically"), lang.t("Die besten Abschnitte kommen zu jeder Frage dazu (Anzahl in Einstellungen → Modelle → Wissensdatenbank).", "The best chunks are added to every question (number in Settings → Models → Knowledge base).")),
+                (ChatMode::Tool, lang.t("Modell sucht selbst", "Model searches itself"), lang.t("Das Modell bekommt die Werkzeuge search_knowledge und read_knowledge.", "The model gets the tools search_knowledge and read_knowledge.")),
+            ] {
+                if ui.selectable_label(k.mode == m, label).on_hover_text(tip).clicked() {
+                    out.knowledge = Some(Some(ChatKnowledge { base: k.base.clone(), mode: m }));
+                    ui.close();
+                }
+            }
+        }
+    });
+    r.response.on_hover_text(lang.t("Wissensdatenbank dieser Unterhaltung", "Knowledge base of this conversation"));
+    let _ = session;
+}
+
+/// Quellenliste unter einer Antwort (#458, Entscheidung 18): aufklappbar, jeder Eintrag öffnet die Textstelle.
+fn knowledge_sources(ui: &mut Ui, i: usize, sources: &[crate::knowledge::api::SourceRef], lang: Lang, out: &mut ChatOut) {
+    egui::CollapsingHeader::new(RichText::new(format!("{} ({})", lang.t("Quellen", "Sources"), sources.len())).small())
+        .id_salt(("kb_sources", i))
+        .default_open(false)
+        .show(ui, |ui| {
+            for s in sources {
+                if ui.link(RichText::new(&s.citation).small()).on_hover_text(lang.t("Textstelle öffnen", "Open the passage")).clicked() {
+                    out.passage = Some((s.base.clone(), s.chunk));
+                }
+            }
+        });
+}
+
 fn compact_button(ui: &mut Ui, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
     let can = chat.can_compact();
     let tip = if chat.compact.running() {

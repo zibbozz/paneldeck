@@ -421,7 +421,7 @@ pub fn tool_scope(tool: &str, args: &Value) -> ToolScope {
         t if SESSION_TOOLS.contains(&t) => ToolScope::Session,
         "get_usage" if has_session => ToolScope::Session,
         "wait_for_output" if has_session => ToolScope::Session,
-        t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) => ToolScope::Own,
+        t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) || crate::knowledge::agent::TOOLS.contains(&t) => ToolScope::Own,
         _ => ToolScope::General,
     }
 }
@@ -645,6 +645,7 @@ mod tests {
                 || OWN_TOOLS.contains(&n)
                 || crate::planning::agent::TOOLS.contains(&n)
                 || crate::calendar::agent::TOOLS.contains(&n)
+                || crate::knowledge::agent::TOOLS.contains(&n)
                 || general.contains(&n)
                 || crate::editor_svc::tools::TOOLS.contains(&n)
                 || crate::time::agent::TOOLS.contains(&n);

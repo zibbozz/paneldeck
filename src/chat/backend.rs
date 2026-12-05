@@ -54,6 +54,8 @@ pub enum TurnEvent {
     Done,
     /// Abbruch mit Fehlermeldung (für den Nutzer, ein Satz).
     Error(String),
+    /// Wissensdatenbank (#458): diese Abschnitte wurden der Anfrage beigelegt (Quellenliste an der Antwort).
+    Knowledge(Vec<crate::knowledge::api::SourceRef>),
 }
 
 /// Laufende Antwort. Fallenlassen bricht sie ab (das Backend prüft [`TurnHandle::cancel`] regelmäßig).
@@ -119,6 +121,8 @@ pub struct TurnContext {
     /// Agentenmodus (#328): Rolle, Vorlage des Agenten-Prompts, Höchstzahl, `AGENTS.md`, Sperre, llama.cpp-Platz.
     /// `None` = Chat-Modus.
     pub agent_mode: Option<AgentTurn>,
+    /// Wissensdatenbank der Unterhaltung (#458): automatisch beigelegte Auszüge oder Suche über das Werkzeug; `None` = keine.
+    pub knowledge: Option<crate::knowledge::api::TurnKnowledge>,
 }
 
 /// Was eine Anfrage im Agentenmodus (#328) zusätzlich braucht.
@@ -163,6 +167,7 @@ impl Default for TurnContext {
             user_prompt: None,
             user_name: String::new(),
             agent_mode: None,
+            knowledge: None,
         }
     }
 }

@@ -364,6 +364,10 @@ pub struct Settings {
     /// Unlesbares je Wert der Standard. Die Datenbank-Sicherung (`backup_*`) bleibt davon unberührt.
     #[serde(deserialize_with = "crate::full_backup::DataBackupSettings::lenient", skip_serializing_if = "crate::full_backup::DataBackupSettings::is_default")]
     pub data_backup: crate::full_backup::DataBackupSettings,
+    /// Wissensdatenbank (seit 3.8.0, #458, `knowledge::settings`): `enabled` (Standard aus), `notice_seen`, `embedding`
+    /// (Server, Modell bzw. GGUF-Datei), `auto_chunks` (5, 1–10), `paused`. Fehlt = Standard; Unlesbares je Wert der Standard.
+    #[serde(deserialize_with = "crate::knowledge::KnowledgeSettings::lenient", skip_serializing_if = "crate::knowledge::KnowledgeSettings::is_default")]
+    pub knowledge: crate::knowledge::KnowledgeSettings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -523,6 +527,7 @@ impl Default for Settings {
             llamacpp_hint_dismissed: false,
             time: Default::default(),
             data_backup: Default::default(),
+            knowledge: Default::default(),
         }
     }
 }

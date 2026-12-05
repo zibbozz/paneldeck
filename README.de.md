@@ -66,6 +66,7 @@ Die Anleitungen liegen in [`docs/de/`](docs/de/) (Englisch: [`docs/en/`](docs/en
 - [Editor](docs/de/editor.md) – der Editor-Reiter: Dateien und Ordner, Teilungen, Suchen/Ersetzen, Suche in Dateien, Kodierungen, Hot Exit, große Dateien, Agenten
 - [Zeit](docs/de/time.md) – der Reiter „Zeit“: Wecker, Timer, Kalender (Wiederholungen, iCal), Stoppuhren, Weltuhren, Geburtstage, Benachrichtigungen und Klänge, Zeiterfassung
 - [Chats mit lokalen Modellen](docs/de/chat.md) – Ollama und OpenAI-kompatible Server, Modelle, Werkzeuge und Freigaben, Sicherheit
+- [Wissensdatenbank](docs/de/knowledge-base.md) – Bücher und Dokumente für Chats und Agenten: Import, Suche, Chat, MCP
 - [Themes und der Theme-Editor](docs/de/themes.md) – Themes bearbeiten und erzeugen, Design-Prüfung, Dateiformat und Farbnamen
 - [Agenten-Schnittstelle (MCP)](docs/de/agent-interface.md) – Stufen, Werkzeuge, Sicherheit, Systemprompt
 - [Kommandozeile](docs/de/command-line.md) – alle Optionen, Suche des Datenordners, Profile, Exit-Codes

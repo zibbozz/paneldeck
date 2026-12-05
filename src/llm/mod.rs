@@ -5,6 +5,7 @@
 //! Einstellungen) baut darauf auf.
 
 pub mod config;
+pub mod embed;
 pub mod error;
 pub mod fim;
 pub mod http;

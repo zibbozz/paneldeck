@@ -126,6 +126,16 @@ pub struct ChatMsg {
     /// (`exact`) oder gemessen. Unlesbares ergibt `None`.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::agent_mode::lenient_stats")]
     pub stats: Option<super::agent_mode::MsgStats>,
+    /// Nur Antworten (seit 3.8.0, #458): Abschnitte der Wissensdatenbank, die der Anfrage automatisch beigelegt wurden
+    /// (Quellenliste unter der Antwort). Unlesbares ergibt eine leere Liste.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sources")]
+    pub knowledge_sources: Vec<crate::knowledge::api::SourceRef>,
+}
+
+/// Quellen tolerant lesen: Unlesbares fällt weg.
+fn lenient_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<crate::knowledge::api::SourceRef>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(|x| serde_json::from_value(x.clone()).ok()).take(50).collect()).unwrap_or_default())
 }
 
 /// Angaben zu einer Zusammenfassung (#359).
@@ -284,6 +294,10 @@ pub struct ChatFile {
     /// Nur Verläufe von Subagenten (`<id>.sub-<n>.json`, seit 3.8.0): Id des Chats des Hauptagenten.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<u64>,
+    /// Wissensdatenbank der Unterhaltung (seit 3.8.0, #458): Datenbank und Modus (`auto` | `tool`). Unlesbares ergibt
+    /// keine Wahl.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::knowledge::api::lenient_chat")]
+    pub knowledge: Option<crate::knowledge::api::ChatKnowledge>,
     pub messages: Vec<ChatMsg>,
 }
 
@@ -302,6 +316,7 @@ impl Default for ChatFile {
             agent_run: None,
             subagents: Vec::new(),
             parent: None,
+            knowledge: None,
             messages: Vec::new(),
         }
     }
@@ -323,6 +338,7 @@ impl ChatFile {
             agent_run: self.agent_run.clone(),
             subagents: self.subagents.clone(),
             parent: self.parent,
+            knowledge: self.knowledge.clone(),
             messages: Vec::new(),
         }
     }

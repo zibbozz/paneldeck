@@ -3364,6 +3364,62 @@ c.close()
     Stop-Hub
     $dir = $mainDir; $data = $mainData
   }
+
+  # Wissensdatenbank (#458): kleine Datenbank nur mit Volltext aus einer Markdown-Datei (interner Schalter
+  # --knowledge-import-test, bei beendetem Hub), dazu eine private. Erst ausgeschaltet, dann eingeschaltet, nur lesen.
+  Write-Host "== Wissensdatenbank (#458)" -ForegroundColor Cyan
+  Stop-Hub
+  $kbFix = Join-Path $work 'kb-fixture'
+  New-Item -ItemType Directory -Force $kbFix | Out-Null
+  $kbMd = Join-Path $kbFix 'garten.md'
+  [IO.File]::WriteAllText($kbMd, "# Gemuese`n`nDas Mangoldbeet braucht im Sommer viel Wasser und halbschattigen Boden.`n`n## Kraeuter`n`nBasilikum mag Waerme und keine kalten Naechte.`n", (New-Object Text.UTF8Encoding $false))
+  $kbSecret = Join-Path $kbFix 'geheim.txt'
+  [IO.File]::WriteAllText($kbSecret, "Das Zauberwort Quarzlampe steht nur in der privaten Datenbank.`n", (New-Object Text.UTF8Encoding $false))
+  $p1 = Start-Process "$dir\paneldeck.exe" -ArgumentList '--knowledge-import-test', '"Smoke Garten"', "`"$kbMd`"" -PassThru -Wait -WindowStyle Hidden
+  $p2 = Start-Process "$dir\paneldeck.exe" -ArgumentList '--knowledge-import-test', '"Smoke Privat"', "`"$kbSecret`"" -PassThru -Wait -WindowStyle Hidden
+  $kbReg = "$data\knowledgeases.json"
+  Check 'Wissensdatenbank: Import fuer den Test (Exit 0, bases.json)' ($p1.ExitCode -eq 0 -and $p2.ExitCode -eq 0 -and (Test-Path $kbReg)) "exit=$($p1.ExitCode)/$($p2.ExitCode)"
+  if (Test-Path $kbReg) {
+    $reg = [IO.File]::ReadAllText($kbReg).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    foreach ($b in $reg.bases) { if ($b.name -eq 'Smoke Privat') { $b.private = $true } }
+    [IO.File]::WriteAllText($kbReg, ($reg | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+    $kbId = @($reg.bases | Where-Object name -eq 'Smoke Garten')[0].id
+    $kbPrivId = @($reg.bases | Where-Object name -eq 'Smoke Privat')[0].id
+  }
+  # Ausgeschaltet (Standard): knowledge_off
+  Set-Level 'Read' -Empty
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+  Check 'Wissensdatenbank: drei Werkzeuge auf Stufe Lesen' ($names -contains 'list_knowledge_bases' -and $names -contains 'search_knowledge' -and $names -contains 'read_knowledge')
+  Check 'Wissensdatenbank: ausgeschaltet -> knowledge_off' ((Code (Tool 'search_knowledge' @{ query = 'Mangoldbeet' })) -eq 'knowledge_off')
+  # Einschalten (Hinweis zum Urheberrecht als gesehen)
+  $f = "$data\settings.json"
+  $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+  $j | Add-Member -Force knowledge ([pscustomobject]@{ enabled = $true; notice_seen = $true })
+  [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  Set-Level 'Read' -Empty
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 2
+  $kl = Tool 'list_knowledge_bases'
+  $kbNames = @($kl.data.bases | ForEach-Object name)
+  Check 'Wissensdatenbank: list_knowledge_bases zeigt die Datenbank, nicht die private' (-not $kl.err -and $kbNames -contains 'Smoke Garten' -and $kbNames -notcontains 'Smoke Privat') "$($kbNames -join ', ') $($kl.text)"
+  $g = @($kl.data.bases | Where-Object name -eq 'Smoke Garten')[0]
+  Check 'Wissensdatenbank: Dokument und Abschnitte gezaehlt, keine Vektoren, Hinweis "untrusted"' ($g -and @($g.documents).Count -eq 1 -and $g.chunks -ge 1 -and $g.vectors -eq $false -and [string]$kl.data.note -ne '') ($g | ConvertTo-Json -Depth 5 -Compress)
+  $ks = Tool 'search_knowledge' @{ query = 'Mangoldbeet Wasser'; mode = 'fulltext' }
+  $hit = @($ks.data.results)[0]
+  Check 'Wissensdatenbank: Volltextsuche findet den Abschnitt mit Kapitel und Zitat' (-not $ks.err -and $hit -and $hit.text -match 'Mangoldbeet' -and $hit.chapter -match 'Gemuese' -and [string]$hit.citation -match 'garten|Gemuese') $ks.text
+  $kh = Tool 'search_knowledge' @{ query = 'Mangoldbeet' }
+  Check 'Wissensdatenbank: hybrid ohne Einbettungsmodell faellt auf Volltext zurueck' (-not $kh.err -and $kh.data.mode_used -eq 'fulltext' -and @($kh.data.results).Count -ge 1) $kh.text
+  Check 'Wissensdatenbank: vector ohne Einbettungsmodell -> vector_unavailable' ((Code (Tool 'search_knowledge' @{ query = 'Mangoldbeet'; mode = 'vector' })) -eq 'vector_unavailable')
+  $kp = Tool 'search_knowledge' @{ query = 'Quarzlampe'; mode = 'fulltext' }
+  Check 'Wissensdatenbank: private Datenbank nicht durchsuchbar' (-not $kp.err -and @($kp.data.results).Count -eq 0) $kp.text
+  Check 'Wissensdatenbank: private Datenbank per Kennung -> not_found' ((Code (Tool 'search_knowledge' @{ query = 'Quarzlampe'; base = "$kbPrivId" })) -eq 'not_found')
+  if ($hit) {
+    $kr = Tool 'read_knowledge' @{ base = "$kbId"; chunk = [int64]$hit.chunk; neighbours = 1 }
+    Check 'Wissensdatenbank: read_knowledge liefert Abschnitt, Nachbarn und Zitat' (-not $kr.err -and $kr.data.chunk.text -match 'Mangoldbeet' -and $null -ne $kr.data.after -and [string]$kr.data.citation -ne '') $kr.text
+  } else { Skip 'Wissensdatenbank: read_knowledge' 'kein Treffer' }
+  Check 'Wissensdatenbank: Pflichtfeld fehlt -> bad_args' ((Code (Tool 'search_knowledge' @{})) -eq 'bad_args')
+  Stop-Hub
 } catch {
   # Abbruch (z. B. Sicherheitspruefung): als Fehler zaehlen, aufraeumen und die Schutzpruefung trotzdem ausfuehren.
   $script:fail++; Write-Host "  ABBRUCH  $($_.Exception.Message)" -ForegroundColor Red

@@ -2019,3 +2019,48 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 
 **Tutorial**
 - [ ] *Was ist neu* zeigt den Schritt „Der Agentenmodus“; die Tour „Chats mit lokalen Modellen“ enthält ihn.
+
+## 136 · Wissensdatenbank (#458, 3.8.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner und Schein-`USERPROFILE`. Testdateien: ein PDF mit Textebene und Inhaltsverzeichnis, ein gescanntes PDF ohne Textebene, ein PDF mit Abbildungen (JPEG), ein EPUB, eine TXT (Windows-1252 mit Umlauten), eine Markdown-Datei mit `#`-Überschriften, ein JPG/PNG. Ein lokales Chat-Modell (Ollama oder llama.cpp); für Bilder eines mit Bildverständnis; für Vektoren ein Einbettungsmodell (bge-m3 als GGUF für llama.cpp **und** `bge-m3` in Ollama).
+
+**Einschalten und Ansicht**
+- [ ] Neuer Datenordner: Wissensdatenbank aus; Bücher-Knopf in der Seitenleiste neben *Neuer Chat* (Tooltip). Klick → Fenster mit Erklärung und *Wissensdatenbank einschalten …*; MCP `search_knowledge` → `knowledge_off`.
+- [ ] Einschalten → einmaliger Hinweis zum Urheberrecht; *Abbrechen* lässt es aus; *Verstanden, einschalten* schaltet ein. Aus- und wieder Einschalten (Einstellungen → Modelle → Wissensdatenbank) zeigt den Hinweis **nicht** noch einmal.
+- [ ] Projekt-Pillen wie in der Seitenleiste plus *Allgemein*; beim Öffnen ist das aktive Projekt gewählt. Neue Datenbank anlegen → landet in *Allgemein*, Filter springt dorthin. Projekt in den Einstellungen der Datenbank ändern → erscheint unter dem Projekt (Zähler in der Pille stimmt).
+- [ ] Umbenennen, Privat, Sicherung, Regler (Tokens, Überlappung, Fragen), Stichwörter/Zusammenfassungen werden gespeichert (Neustart → noch da; `knowledge/bases.json`).
+
+**Import**
+- [ ] Alle Testdateien per Drag & Drop auf das Fenster ziehen → sie landen in der gewählten Datenbank, **nicht** als Pfad in einem Terminal dahinter. *Dateien hinzufügen …* mit Mehrfachauswahl geht ebenso.
+- [ ] PDF mit Text: Seitenzahl, Kapitel aus dem Inhaltsverzeichnis, Volltextsuche findet ein Wort sofort nach dem Import (auch ohne Modelle). Treffer zeigt `[Titel, Kapitel, S. n]`.
+- [ ] EPUB: Kapitel aus den Überschriften; TXT: Umlaute richtig; Markdown: Kapitel aus `#`-Überschriften, Codeblöcke nicht zerrissen.
+- [ ] Gescanntes PDF mit Bildmodell: Seiten erscheinen nach und nach als Abschnitte (`page_image`); ohne Bildmodell: „bereit (n Bilder übersprungen)“.
+- [ ] PDF mit Abbildungen und JPG/PNG: Beschreibungen als Abschnitte (`figure`), in der Sprache des Dokuments.
+- [ ] Dieselbe unveränderte Datei noch einmal ziehen → kein Duplikat; ↻ liest neu ein; ✕ entfernt das Dokument (Datei bleibt auf der Platte).
+- [ ] Kaputte Datei (umbenannte .exe als .pdf) → Status „Fehler: …“, Paneldeck läuft weiter (kein Absturz; Hilfsprozess).
+
+**Hintergrund**
+- [ ] Großes Buch importieren → *Hintergrund* zeigt den laufenden Schritt; *Pausieren* hält Bilder/Einbettungen/Extras an, die Volltextsuche geht weiter; *Fortsetzen* macht weiter. Paneldeck während der Arbeit beenden und neu starten → Warteschlange läuft weiter.
+- [ ] *Abbrechen* leert die Warteschlange einer Datenbank; Fehlgeschlagenes (Modell-Server stoppen) → „n fehlgeschlagen“, *Erneut versuchen* holt es nach.
+- [ ] Extras: erzeugte Fragen (Standard 3) und Stichwörter verbessern die Suche (Frage aus den Extras findet den Abschnitt); Kapitel-Zusammenfassung erscheint in der Textstelle unter „Kapitel“.
+
+**Vektoren**
+- [ ] Einbettungsmodell llama.cpp: GGUF-Datei wählen → in der Prozessliste erscheint `embedding: <Datei>`; zählt bei *Höchstens geladen* mit (bei 1 wird ein geladenes Chat-Modell entladen bzw. gewarnt); Speicher-Prüfung warnt wie bei anderen Modellen.
+- [ ] „Vektoren: n/m“ zählt hoch; Suche *Hybrid* und *Vektoren* finden sinngemäße Treffer ohne gleiche Wörter.
+- [ ] Modell wechseln (Ollama `bge-m3`) → Hinweis „Vektoren stammen von einem anderen Einbettungsmodell“, *Neu aufbauen …* nennt die geschätzte Dauer; nach Bestätigung werden die Vektoren neu berechnet; währenddessen geht die Volltextsuche.
+
+**Chat**
+- [ ] Chat öffnen → 📚 im Kopf; Datenbank wählen (Modus *Automatisch beilegen*) → Frage zum Buch: Antwort zitiert `[Buch, Kapitel, S. n]`; *Quellen (5)* aufklappbar, Klick öffnet die Textstelle im Fenster der Wissensdatenbank.
+- [ ] Modus *Modell sucht selbst* (Modell mit Werkzeugen) → Modell ruft `search_knowledge`/`read_knowledge` auf (Freigabe-Anzeige wie bei anderen Werkzeugen), zitiert die Quelle.
+- [ ] Private Datenbank/Dokument: im eigenen Chat nutzbar; schickt ein Agent über `send_chat_message` eine Frage in diesen Chat, erscheinen private Abschnitte **nicht**.
+- [ ] Kleiner Kontext (4K): Auszüge passen, keine Überschreitung (Kontext-Anzeige).
+
+**Agenten (MCP)**
+- [ ] Stufe Lesen: `list_knowledge_bases` zeigt nur nicht private Datenbanken von Projekten mit Zugriff; private Datenbank/Dokument fehlt, `read_knowledge` darauf → `not_found`.
+- [ ] Projekt für den Agenten sperren → dessen Datenbanken verschwinden aus der Liste.
+- [ ] `search_knowledge` `mode` `vector` ohne Einbettungsmodell → `vector_unavailable`; `hybrid` liefert `mode_used: fulltext`.
+- [ ] Antworten tragen `note` (nicht vertrauenswürdig); Text mit Steuerzeichen/Bidi-Zeichen im Dokument erscheint bereinigt.
+
+**Sicherung und Löschen**
+- [ ] Komplett-Sicherung ohne Häkchen *Sicherung* → `knowledge/<id>.db` fehlt im ZIP; mit Häkchen → enthalten; die Originale nie.
+- [ ] Datenbank löschen → Rückfrage, danach ist die `.db` weg, die Originaldateien bleiben.

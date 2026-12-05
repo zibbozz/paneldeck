@@ -547,6 +547,7 @@ impl App {
             Page::ModelsCompact => self.models_compact_page(ui, cx),
             Page::ModelsPrompts => self.models_prompts_page(ui, cx),
             Page::ModelsAgent => self.models_agent_page(ui, cx),
+            Page::ModelsKnowledge => self.knowledge_settings_page(ui, cx),
             Page::AgentsAccess => self.agents_access_page(ui, cx),
             Page::AgentsEditor => self.editor_agents_page(ui, cx),
             Page::AgentsSetup => self.agents_setup_page(ui, cx),

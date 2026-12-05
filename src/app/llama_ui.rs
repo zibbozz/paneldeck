@@ -133,7 +133,11 @@ impl App {
         if self.llama.retain_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             self.llama.retain_at = Some(Instant::now());
             let keys: HashSet<(String, String)> = self.settings.llm_servers.iter().filter(|s| s.kind == ServerKind::LlamaCpp).flat_map(|s| s.models.iter().filter(|x| x.llamacpp.is_some()).map(move |x| (s.id.clone(), x.name.clone()))).collect();
-            m.retain(|k| keys.contains(&(k.server.clone(), k.model.clone())));
+            // Die Einbettungs-Instanz der Wissensdatenbank (#458) steht in keiner Modell-Liste: sie bleibt, solange ihr Server
+            // eingerichtet und die Wissensdatenbank an ist.
+            let kb_on = self.settings.knowledge.enabled;
+            let servers: HashSet<String> = self.settings.llm_servers.iter().filter(|s| s.kind == ServerKind::LlamaCpp).map(|s| s.id.clone()).collect();
+            m.retain(|k| keys.contains(&(k.server.clone(), k.model.clone())) || (kb_on && crate::knowledge::embed::is_embedding_key(k) && servers.contains(&k.server)));
             // „Entladen nach“ und „Höchstens geladen“ gelten sofort, auch für laufende Server (kein Startargument).
             for st in m.snapshot() {
                 let Some(s) = self.settings.llm_servers.iter().find(|s| s.id == st.key.server && s.kind == ServerKind::LlamaCpp) else { continue };

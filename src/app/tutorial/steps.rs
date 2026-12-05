@@ -462,6 +462,19 @@ const BASICS: &[Step] = &[
         need: Some(Need::Ollama),
     },
     Step {
+        id: "basics.knowledge",
+        since: "3.8.0",
+        spot: Some(Spot::SidebarKnowledge),
+        title: tx("Wissensdatenbank", "Knowledge base"),
+        body: tx(
+            "Hier machst du Bücher und Dokumente (PDF, EPUB, TXT, Markdown, Bilder) für deine Chats und – auf Wunsch – für Agenten durchsuchbar, komplett offline. Standardmäßig aus; einschalten, Datenbank anlegen, Dateien hineinziehen. Im Kopf eines Chats wählst du dann die Datenbank: die besten Abschnitte kommen automatisch dazu, die Antwort nennt die Quelle.",
+            "Here you make books and documents (PDF, EPUB, TXT, Markdown, images) searchable for your chats and – if you want – for agents, fully offline. Off by default; switch it on, create a base, drop files in. In the header of a chat you then choose the base: the best chunks are added automatically, and the answer names the source.",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "basics.todo",
         since: "2.0.0",
         spot: Some(Spot::TitlebarTodo),

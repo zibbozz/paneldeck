@@ -177,6 +177,9 @@ pub struct AgentEnv {
     /// Der Chat hat Hintergrund-Befehle (#355): erst dann bekommt das Modell `command_status`, `command_output` und
     /// `stop_command` (spart Kontext, wie die Editor-Werkzeuge nur bei offenem Dokument).
     pub background: bool,
+    /// Für diese Unterhaltung ist eine Wissensdatenbank im Werkzeug-Modus gewählt (#458): dann bekommt das Modell
+    /// `list_knowledge_bases`/`search_knowledge`/`read_knowledge`, auch wenn sie für das Modell nicht angehakt sind.
+    pub knowledge: bool,
 }
 
 impl AgentEnv {
