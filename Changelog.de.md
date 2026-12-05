@@ -121,6 +121,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Fixed
 
 - Agenten-Schnittstelle: `wait_for_status` und `run_command` **ohne `timeout_secs`** endeten nach etwa 30 Sekunden mit `hub_timeout`, obwohl sie standardmäßig 120 bzw. 60 Sekunden warten; Paneldeck wartet jetzt so lange wie das Werkzeug (#460).
+- Windows: **Strg+C brach in den Terminals keinen laufenden Befehl ab**, wenn Paneldeck von einem Programm gestartet worden war, das Strg+C ignoriert (Windows gibt das an alle Kindprozesse weiter, z. B. bei manchen Startprogrammen oder Agenten-Werkzeugen). Paneldeck schaltet Strg+C für seine Shells jetzt wieder ein.
 
 ### Security
 

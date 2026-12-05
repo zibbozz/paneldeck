@@ -4,7 +4,7 @@
 # Prüft ein veröffentlichtes GitHub-Release gegen das, was es sein soll – nach `release.sh --publish` (ruft es selbst auf)
 # und nach jeder Veröffentlichung von Hand:
 #   Titel = Zeile aus tools/titles.txt („Paneldeck <version> – <Untertitel>“), kein Entwurf, Pre-release nur bei „-“ in der
-#   Version, alle Dateien für Windows, Linux und macOS da (ab 3.6.0 ohne Ausnahme), SHA256SUMS.txt nennt jede Datei,
+#   Version, alle Dateien für Windows, Linux und macOS da (ab 3.6.0 ohne Ausnahme; ab 3.9.0 mit dem CUDA-Paket), SHA256SUMS.txt nennt jede Datei,
 #   der Text beginnt mit dem englischen Changelog-Abschnitt (### Added/Changed/Fixed …) und enthält den deutschen.
 # Exit 0 = alles in Ordnung, sonst 1 mit einer Zeile je Fehler.
 set -uo pipefail
@@ -35,6 +35,8 @@ need=(
   "Paneldeck-$V-macos-universal.dmg" "paneldeck-$V-macos-universal.zip"
   "SHA256SUMS.txt"
 )
+# ab 3.9.0 das CUDA-Paket (#482) als eigene Windows-Datei (ältere Releases haben keins)
+if [ "$(printf '%s\n' 3.9.0 "${V%%-*}" | sort -V | head -1)" = 3.9.0 ]; then need+=("paneldeck-$V-cuda-pack.zip"); fi
 for f in "${need[@]}"; do grep -qxF "$f" <<<"$assets" || bad "Datei fehlt im Release: $f"; done
 
 if grep -qxF SHA256SUMS.txt <<<"$assets"; then

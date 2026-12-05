@@ -80,6 +80,8 @@ function Mcp([object[]]$calls) {
   $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
   $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
   $psi.EnvironmentVariables['USERPROFILE'] = "$script:CT\profile"
+  # PANELDECK_* eines umgebenden Paneldeck-Terminals nicht erben (sonst spräche die Brücke mit dem echten Hub)
+  foreach ($k in @($psi.EnvironmentVariables.Keys)) { if ($k -like 'PANELDECK_*') { $psi.EnvironmentVariables.Remove($k) } }
   $b = [System.Diagnostics.Process]::Start($psi); $id = 0
   $send = { param($m) $bytes = (New-Object Text.UTF8Encoding $false).GetBytes(($m | ConvertTo-Json -Depth 20 -Compress) + "`n"); $b.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length); $b.StandardInput.BaseStream.Flush() }
   $read = { $t = $b.StandardOutput.ReadLineAsync(); if ($t.Wait(30000)) { $t.Result | ConvertFrom-Json } else { $null } }

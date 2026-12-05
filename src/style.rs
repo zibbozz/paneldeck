@@ -382,6 +382,8 @@ pub enum Icon {
     Link,
     /// Sprechblase (Chat mit einem lokalen Modell).
     Chat,
+    /// Aufgeschlagenes Buch (Wissensdatenbank, #458).
+    Book,
     /// Pfeil nach unten auf eine Linie: Bereich minimieren (aus dem Layout nehmen, Sitzung läuft weiter).
     Collapse,
     /// Kreispfeil: Sitzung neu laden.
@@ -436,6 +438,20 @@ pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, col: Color32) {
             for x in [-3.0, 0.0, 3.0] {
                 p.circle_filled(c + v(x, -1.0), 0.9, col);
             }
+        }
+        Icon::Book => {
+            // Aufgeschlagenes Buch: zwei Seiten mit Mittelfalz und je zwei Zeilen
+            l(v(0.0, -4.0), v(0.0, 5.5));
+            l(v(0.0, -4.0), v(-6.5, -5.5));
+            l(v(-6.5, -5.5), v(-6.5, 4.0));
+            l(v(-6.5, 4.0), v(0.0, 5.5));
+            l(v(0.0, -4.0), v(6.5, -5.5));
+            l(v(6.5, -5.5), v(6.5, 4.0));
+            l(v(6.5, 4.0), v(0.0, 5.5));
+            l(v(-4.8, -2.2), v(-1.8, -1.5));
+            l(v(-4.8, 0.6), v(-1.8, 1.3));
+            l(v(1.8, -1.5), v(4.8, -2.2));
+            l(v(1.8, 1.3), v(4.8, 0.6));
         }
         Icon::Link => {
             p.rect_stroke(Rect::from_center_size(c + v(-3.0, 0.0), v(9.5, 6.0)), 3.0, st, StrokeKind::Inside);
