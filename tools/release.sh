@@ -933,8 +933,13 @@ do_publish() {
       sleep 10
     done
     [ "$concl" = "completed:success" ] || { echo "Build \`$job\` nicht rechtzeitig fertig (Lauf $RUN)"; exit 1; }
-    rm -rf "$dir"
-    "$GH" run download "$RUN" -n "paneldeck-$V-$job" -D "$dir"
+    # Schon heruntergeladen und vollständig (früheres --publish)? Dann nicht neu laden – nur unten Prüfsummen und Herkunft prüfen.
+    if [ -f "$dir/$sums" ] && (cd "$dir" && sha256sum -c --quiet "$sums" >/dev/null 2>&1); then
+      echo "   Pakete von \`$job\` liegen schon in $dir (Prüfsummen stimmen) – nicht neu geladen"
+    else
+      rm -rf "$dir"
+      "$GH" run download "$RUN" -n "paneldeck-$V-$job" -D "$dir"
+    fi
     (cd "$dir" && sha256sum -c --quiet "$sums") || { echo "Prüfsummen der Pakete von \`$job\` passen nicht"; exit 1; }
     local f
     for f in "$@"; do
