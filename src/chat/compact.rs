@@ -884,7 +884,7 @@ mod tests {
     }
 
     fn parts(total: usize, max: u32) -> ContextParts {
-        ContextParts { system: total / 2, tools: 0, history: total - total / 2, max, reserve: max / 4, dropped: false, scale: 1.0 }
+        ContextParts { system: total / 2, tools: 0, history: total - total / 2, max, reserve: max / 4, dropped: false, scale: 1.0, notes: 0 }
     }
 
     #[test]

@@ -44,6 +44,7 @@ spots! {
     SidebarNew = "sidebar.new",
     SidebarClaude = "sidebar.claude",
     SidebarChat = "sidebar.chat",
+    SidebarKnowledge = "sidebar.knowledge",
     SidebarComposer = "sidebar.composer",
     SidebarPalette = "sidebar.palette",
     SidebarPrompts = "sidebar.prompts",
@@ -77,6 +78,8 @@ spots! {
     McpLog = "settings.agents.log",
     ModelsServers = "settings.models.servers",
     ModelsCommands = "settings.models.commands",
+    // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)
+    ModelsAgentPrompt = "settings.models.agent_prompt",
     DataBackups = "settings.data.backups",
     DataCleanup = "settings.data.cleanup",
     // Komplett-Sicherung und ihre Wiederherstellung (#468/#471, 3.5.2)

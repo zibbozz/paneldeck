@@ -69,6 +69,7 @@ The guides live in [`docs/en/`](docs/en/) (German: [`docs/de/`](docs/de/)) and a
 - [Editor](docs/en/editor.md) – the Editor tab: files and folders, splits, find/replace, search in files, encodings, hot exit, large files, agents
 - [Time](docs/en/time.md) – the Time tab: alarms, timers, calendar (recurrence, iCal), stopwatches, world clocks, birthdays, notifications and sounds, time tracking
 - [Chats with local models](docs/en/chat.md) – Ollama and OpenAI-compatible servers, models, tools and approvals, security
+- [Knowledge base](docs/en/knowledge-base.md) – books and documents for chats and agents: import, search, chat, MCP
 - [Themes and the theme editor](docs/en/themes.md) – editing and generating themes, design check, file format and colour names
 - [Agent interface (MCP)](docs/en/agent-interface.md) – levels, tools, security, system prompt
 - [Command line](docs/en/command-line.md) – every option, data folder lookup, profiles, exit codes

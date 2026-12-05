@@ -337,6 +337,11 @@ pub struct Settings {
     /// Dein Name für den Platzhalter `{{user}}` in den Systemprompts der Chats (seit 3.6.0, #479). Leer = „user“.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub chat_user_name: String,
+    /// Agentenmodus der Chats (seit 3.8.0, #328): `claude_md` (CLAUDE.md zusätzlich lesen, Standard aus), `parallel`
+    /// (Subagenten gleichzeitig, 1–4, Standard 2) und `models` (anderes Modell je Art `explore`/`plan`/`general`). Fehlt
+    /// das Feld, gelten die Standards; Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::agent_mode::AgentSettings::is_default")]
+    pub chat_agent: crate::chat::agent_mode::AgentSettings,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -359,6 +364,10 @@ pub struct Settings {
     /// Unlesbares je Wert der Standard. Die Datenbank-Sicherung (`backup_*`) bleibt davon unberührt.
     #[serde(deserialize_with = "crate::full_backup::DataBackupSettings::lenient", skip_serializing_if = "crate::full_backup::DataBackupSettings::is_default")]
     pub data_backup: crate::full_backup::DataBackupSettings,
+    /// Wissensdatenbank (seit 3.8.0, #458, `knowledge::settings`): `enabled` (Standard aus), `notice_seen`, `embedding`
+    /// (Server, Modell bzw. GGUF-Datei), `auto_chunks` (5, 1–10), `paused`. Fehlt = Standard; Unlesbares je Wert der Standard.
+    #[serde(deserialize_with = "crate::knowledge::KnowledgeSettings::lenient", skip_serializing_if = "crate::knowledge::KnowledgeSettings::is_default")]
+    pub knowledge: crate::knowledge::KnowledgeSettings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -511,11 +520,14 @@ impl Default for Settings {
             chat_prompt_parts: Default::default(),
             chat_compact: Default::default(),
             chat_user_name: String::new(),
+            chat_agent: Default::default(),
             editor: Default::default(),
+
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,
             time: Default::default(),
             data_backup: Default::default(),
+            knowledge: Default::default(),
         }
     }
 }

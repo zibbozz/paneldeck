@@ -122,6 +122,20 @@ pub struct ChatMsg {
     /// Unlesbares ergibt `None` (ältere Versionen zeigen solche Nachrichten als Systemnachricht und senden sie nicht).
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_event")]
     pub event: Option<ChatEvent>,
+    /// Nur Antworten des Modells: Statistik (seit 3.8.0, #328) – Tokens, Geschwindigkeit, Zeiten; genau vom Server
+    /// (`exact`) oder gemessen. Unlesbares ergibt `None`.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::agent_mode::lenient_stats")]
+    pub stats: Option<super::agent_mode::MsgStats>,
+    /// Nur Antworten (seit 3.8.0, #458): Abschnitte der Wissensdatenbank, die der Anfrage automatisch beigelegt wurden
+    /// (Quellenliste unter der Antwort). Unlesbares ergibt eine leere Liste.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sources")]
+    pub knowledge_sources: Vec<crate::knowledge::api::SourceRef>,
+}
+
+/// Quellen tolerant lesen: Unlesbares fällt weg.
+fn lenient_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<crate::knowledge::api::SourceRef>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(|x| serde_json::from_value(x.clone()).ok()).take(50).collect()).unwrap_or_default())
 }
 
 /// Angaben zu einer Zusammenfassung (#359).
@@ -263,12 +277,70 @@ pub struct ChatFile {
     /// Prompts; steht vor dem Master-Prompt. Fehlt = keiner. Unlesbares ergibt keinen Prompt.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::user_prompts::lenient_chat_prompt")]
     pub system_prompt: Option<crate::user_prompts::ChatPrompt>,
+    /// Modus des Chats (seit 3.8.0, #328): `chat` (Standard, fehlt dann) oder `agent`.
+    #[serde(skip_serializing_if = "super::agent_mode::ChatMode::is_chat", deserialize_with = "super::agent_mode::lenient_mode")]
+    pub mode: super::agent_mode::ChatMode,
+    /// Agentenmodus (seit 3.8.0, #328): Bearbeiten, Schreiben und Verschieben im Projektordner ohne Nachfrage (Standard
+    /// aus; nur ein echtes `true` gilt).
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool")]
+    pub auto_edit: bool,
+    /// Stand des letzten Agenten-Laufs (seit 3.8.0, #328): Zustand, Schritte, Freigaben, Beginn, Tokens, Grenzen.
+    /// Unlesbares ergibt `None`.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::agent_mode::lenient_run")]
+    pub agent_run: Option<super::agent_mode::AgentRun>,
+    /// Subagenten des Chats (seit 3.8.0, #328): Art, Aufgabe, Modell, Stand, Bericht, Datei des Verlaufs.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "super::agent_mode::lenient_subagents")]
+    pub subagents: Vec<super::agent_mode::SubagentInfo>,
+    /// Nur Verläufe von Subagenten (`<id>.sub-<n>.json`, seit 3.8.0): Id des Chats des Hauptagenten.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u64>,
+    /// Wissensdatenbank der Unterhaltung (seit 3.8.0, #458): Datenbank und Modus (`auto` | `tool`). Unlesbares ergibt
+    /// keine Wahl.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::knowledge::api::lenient_chat")]
+    pub knowledge: Option<crate::knowledge::api::ChatKnowledge>,
     pub messages: Vec<ChatMsg>,
 }
 
 impl Default for ChatFile {
     fn default() -> Self {
-        ChatFile { version: VERSION, context_start: None, always_allow: Vec::new(), todos: Vec::new(), images: Vec::new(), plan: None, system_prompt: None, messages: Vec::new() }
+        ChatFile {
+            version: VERSION,
+            context_start: None,
+            always_allow: Vec::new(),
+            todos: Vec::new(),
+            images: Vec::new(),
+            plan: None,
+            system_prompt: None,
+            mode: Default::default(),
+            auto_edit: false,
+            agent_run: None,
+            subagents: Vec::new(),
+            parent: None,
+            knowledge: None,
+            messages: Vec::new(),
+        }
+    }
+}
+
+impl ChatFile {
+    /// Kopf der Datei ohne Nachrichten (für [`serialize_capped`]).
+    fn head(&self, context_start: Option<usize>) -> ChatFile {
+        ChatFile {
+            version: self.version,
+            context_start,
+            always_allow: self.always_allow.clone(),
+            todos: self.todos.clone(),
+            images: self.images.clone(),
+            plan: self.plan.clone(),
+            system_prompt: self.system_prompt.clone(),
+            mode: self.mode,
+            auto_edit: self.auto_edit,
+            agent_run: self.agent_run.clone(),
+            subagents: self.subagents.clone(),
+            parent: self.parent,
+            knowledge: self.knowledge.clone(),
+            messages: Vec::new(),
+        }
     }
 }
 
@@ -535,7 +607,7 @@ pub fn serialize_capped(file: &ChatFile, cap: usize) -> Vec<u8> {
     let keep_from = file.messages.iter().take_while(|m| m.role == Role::System && m.event.is_none()).count();
     let size = |from: usize| -> usize { parts[..keep_from].iter().chain(&parts[from..]).map(|p| p.len() + 1).sum() };
     // Kopf ohne Nachrichten (+ Reserve für context_start): `{"version":1,"context_start":N,"always_allow":[…],"messages":[]}`
-    let head_len = 64 + serde_json::to_vec(&file.always_allow).map(|v| v.len()).unwrap_or(0) + serde_json::to_vec(&file.todos).map(|v| v.len() + 10).unwrap_or(0) + serde_json::to_vec(&file.images).map(|v| v.len() + 12).unwrap_or(0) + serde_json::to_vec(&file.plan).map(|v| v.len() + 10).unwrap_or(0) + 16;
+    let head_len = 64 + serde_json::to_vec(&file.head(Some(usize::MAX))).map(|v| v.len()).unwrap_or(0);
     let mut drop_to = keep_from;
     if head_len + size(keep_from) > cap {
         let mut total = size(keep_from);
@@ -547,7 +619,7 @@ pub fn serialize_capped(file: &ChatFile, cap: usize) -> Vec<u8> {
     let dropped = drop_to - keep_from;
     // Gekürzt: der Index rückt nach; lag er im weggefallenen Teil, sieht das Modell ohnehin alles Übrige.
     let context_start = if dropped == 0 { file.context_start } else { file.context_start.and_then(|c| (c >= drop_to).then(|| c - dropped)).filter(|c| *c > keep_from) };
-    let head = ChatFile { version: file.version, context_start, always_allow: file.always_allow.clone(), todos: file.todos.clone(), images: file.images.clone(), plan: file.plan.clone(), system_prompt: file.system_prompt.clone(), messages: Vec::new() };
+    let head = file.head(context_start);
     let mut data = serde_json::to_vec(&head).unwrap_or_default();
     // `messages` ist das letzte Feld: `…"messages":[]}` → Nachrichten zwischen die Klammern setzen.
     data.truncate(data.len().saturating_sub(2));
@@ -618,18 +690,61 @@ pub fn remove(data_dir: &Path, id: u64) {
     let _ = std::fs::remove_file(path(data_dir, id));
     super::images::remove_all(data_dir, id);
     let prefix = format!("{id}.defekt-");
+    // Verläufe der Subagenten (#328, `<id>.sub-<n>.json`) gehören zum Chat.
+    let sub = format!("{id}.sub-");
     if let Ok(rd) = std::fs::read_dir(dir(data_dir)) {
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with(&prefix) {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with(&prefix) || (name.starts_with(&sub) && super::agent_mode::parse_sub_file(&name).is_some_and(|(i, _)| i == id)) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
 }
 
+/// Pfad des Verlaufs von Subagent `n` des Chats `id` (#328).
+pub fn sub_path(data_dir: &Path, id: u64, n: u32) -> PathBuf {
+    dir(data_dir).join(super::agent_mode::sub_file_name(id, n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_fields_are_optional_lenient_round_trip_and_sub_files_go_with_the_chat() {
+        use super::super::agent_mode::*;
+        // Fehlen alle: wie vor 3.8.0, und nichts davon wird geschrieben.
+        let plain: ChatFile = serde_json::from_str(r#"{"version":1,"messages":[]}"#).unwrap();
+        assert!(plain.mode.is_chat() && !plain.auto_edit && plain.agent_run.is_none() && plain.subagents.is_empty() && plain.parent.is_none());
+        let s = String::from_utf8(serialize_capped(&plain, 1 << 20)).unwrap();
+        for k in ["mode", "auto_edit", "agent_run", "subagents", "parent", "stats"] {
+            assert!(!s.contains(k), "{k} fehlt ohne Wert: {s}");
+        }
+        // Unlesbares: Standard.
+        let bad: ChatFile = serde_json::from_str(r#"{"version":1,"mode":7,"auto_edit":"yes","agent_run":"x","subagents":[{"n":0},"x",{"n":2,"type":"plan","task":"t"}],"messages":[{"role":"assistant","content":"a","stats":"fast"}]}"#).unwrap();
+        assert!(bad.mode.is_chat() && !bad.auto_edit && bad.agent_run.is_none() && bad.messages[0].stats.is_none());
+        assert_eq!(bad.subagents.iter().map(|s| (s.n, s.kind)).collect::<Vec<_>>(), [(2, SubType::Plan)]);
+        // Rundweg mit Werten (auch durch die Größenbegrenzung).
+        let mut f = ChatFile { mode: ChatMode::Agent, auto_edit: true, agent_run: Some(AgentRun::start(AgentLimits { tokens: Some(5000), minutes: None }, true)), parent: None, ..ChatFile::default() };
+        f.subagents.push(SubagentInfo { n: 1, kind: SubType::Explore, task: "find".into(), model: "m".into(), status: SubStatus::Done, report: "r".into(), file: sub_file_name(3, 1), ..Default::default() });
+        let mut a = ChatMsg::new(Role::Assistant, "x");
+        a.stats = Some(MsgStats { completion_tokens: Some(4), total_ms: 10, exact: true, ..Default::default() });
+        f.messages.push(a);
+        let back: ChatFile = serde_json::from_slice(&serialize_capped(&f, 1 << 20)).unwrap();
+        assert_eq!(back, f);
+        let v: serde_json::Value = serde_json::from_slice(&serialize_capped(&f, 1 << 20)).unwrap();
+        assert_eq!((v["mode"].as_str(), v["subagents"][0]["type"].as_str(), v["agent_run"]["state"].as_str()), (Some("agent"), Some("explore"), Some("running")));
+        // Subagenten-Dateien gehen mit dem Chat (nur die eigenen).
+        let d = tmp("subfiles");
+        std::fs::create_dir_all(dir(&d)).unwrap();
+        for name in ["3.json", "3.sub-1.json", "3.sub-2.json", "33.sub-1.json"] {
+            std::fs::write(dir(&d).join(name), "{}").unwrap();
+        }
+        remove(&d, 3);
+        assert!(!sub_path(&d, 3, 1).exists() && !sub_path(&d, 3, 2).exists() && sub_path(&d, 33, 1).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pd-chat-{name}-{}", std::process::id()));
@@ -646,7 +761,7 @@ mod tests {
         t.status = Some(ToolStatus::Ok);
         let mut e = ChatMsg::new(Role::Assistant, "");
         e.error = Some("connection refused".into());
-        ChatFile { version: VERSION, context_start: Some(1), always_allow: vec![rule("send_text", Some(4))], todos: Vec::new(), images: Vec::new(), plan: None, system_prompt: None, messages: vec![ChatMsg::new(Role::User, "Hi ä 😀"), a, t, ChatMsg::new(Role::Assistant, "**done**"), e] }
+        ChatFile { version: VERSION, context_start: Some(1), always_allow: vec![rule("send_text", Some(4))], todos: Vec::new(), images: Vec::new(), plan: None, messages: vec![ChatMsg::new(Role::User, "Hi ä 😀"), a, t, ChatMsg::new(Role::Assistant, "**done**"), e], ..ChatFile::default() }
     }
 
     #[test]

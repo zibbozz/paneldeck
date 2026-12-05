@@ -1973,3 +1973,102 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigen
 - [ ] **Werkzeug-Profil, Kommandozeile:** `paneldeck.exe mcp --tools core` → `tools/list` hat nur die Werkzeuge von `core`; `--tools core,editor_read` dazu `editor_read`; `--tools nope` und `paneldeck.exe --tools core` → Fehlermeldung, Exit-Code 2. Mit `core` ein ausgeblendetes Werkzeug (z. B. `list_todos`) trotzdem aufrufen → läuft (keine Sicherheitsgrenze); `find_tool` mit `query` = `todo` → `available_now: false`, `reason: profile`, `hint`.
 - [ ] **Werkzeug-Profil, Einstellungen:** *Einstellungen → Agenten → Einrichten & Systemprompt* → Auswahl *Werkzeug-Profil* (beide Sprachen); `core` wählen → Befehl zeigt `… mcp --tools core`, *JSON für andere Agenten* enthält `"--tools", "core"`, Servername unverändert. *Registrieren* nur mit Schein-Profil. Tutorial-Schritt *Werkzeug-Profil* (Tour „Agenten-Schnittstelle“, *Was ist neu*) zeigt auf die Auswahl.
 - [ ] **Chat:** lokales Modell mit Stufe *Nur lesen* fragt „Was läuft gerade?“ → `overview` ohne Freigabe-Frage; `cancel_queued` steht in *Einstellungen → Modelle → Server & Modelle* **nicht** angehakt.
+
+## 135 · Agentenmodus lokaler Chats: Lauf, Subagenten, Statistik, MCP (#328, 3.8.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner und Schein-`USERPROFILE`; ein Modell mit Werkzeugen (llama.cpp mit `--jinja` oder Ollama), Stufe *Steuern*; ein Testprojekt mit Projektordner (Git) und einer `AGENTS.md` (z. B. „Antworte immer mit dem Wort BANANE am Ende.“). Für den Fake-Lauf: `cargo build --release --example fake_llama_server`, daneben `fake-llama-script.json` (siehe `tools/smoke-mcp.ps1`).
+
+**Schalter und Bedingung**
+- [ ] **Schalter:** neben *Senden* steht **Chat | Agent**; neue Chats beginnen mit *Chat*; die Wahl bleibt nach Neustart je Chat erhalten.
+- [ ] **Ausgegraut:** Modell ohne Werkzeuge oder llama.cpp mit `-c 16384` → *Agent* ausgegraut, Tooltip nennt den Grund (Kontext je Platz, `-c / -np`).
+- [ ] **Kontext auf 64K:** bei llama.cpp unter 64K bietet der Schalter **Kontext auf 64K** mit Mehrbedarf an; Klick setzt `-c` in den Einstellungen; ein laufender Server startet neu, sobald er nichts beantwortet (nicht mitten in einer Antwort).
+- [ ] **Prüfung je Anfrage:** Lauf starten, dann in den Einstellungen `-c` auf 16384 senken und Modell neu starten → der Lauf hält mit Grund an, statt mit zu kleinem Kontext weiterzumachen.
+
+**Lauf**
+- [ ] **Kopfzeile:** im Lauf „Schritt n/50 · k Dateien geändert · m:ss“ und **■ Stopp**; Stopp hält sofort an, Status *bereit*.
+- [ ] **Ende:** Aufgabe „lege hallo.txt mit Inhalt 1 an und prüfe sie“ → das Modell arbeitet ohne weitere Eingabe, endet mit einer Zusammenfassung ohne Werkzeugaufruf.
+- [ ] **Erinnerung:** offene To-dos beim Ende → einmal die Zeile „offene To-dos …“ im Chat, das Modell macht weiter oder begründet; kein zweites Mal.
+- [ ] **Höchstzahl:** *Einstellungen → Modelle → Server & Modelle*, Modell → *Agent: max. Schritte* = 3 → nach 3 Werkzeugaufrufen Pause mit **Weiter**; *Weiter* gibt 3 weitere frei.
+- [ ] **Schleife:** Modell dreimal denselben Aufruf machen lassen (Fake-Skript) → Pause mit Hinweis auf die Schleife.
+- [ ] **Grenzen je Aufgabe:** Menü neben *Stopp* → Tokens 2000 → Lauf hält beim Überschreiten an; Minuten zählen die Wartezeit auf Freigaben nicht.
+- [ ] **Ohne Nachfrage:** Haken *ohne Nachfrage* → Bearbeiten/Schreiben im Projektordner ohne Freigabe; Schreiben einer sensiblen Datei (`.env`) und außerhalb des Projektordners fragt weiter; Standard ist aus.
+- [ ] **Neustart:** Paneldeck während eines Laufs beenden und neu starten → „Agent-Lauf unterbrochen – Fortsetzen / Beenden“; nichts läuft von selbst; *Fortsetzen* macht weiter, *Beenden* schließt den Lauf ab.
+
+**AGENTS.md und Prompt**
+- [ ] **AGENTS.md:** die Antwort folgt der Datei; Tooltip der Kontextanzeige zeigt den Anteil „AGENTS.md“ getrennt; Datei ändern → ab der nächsten Anfrage gilt der neue Inhalt.
+- [ ] **CLAUDE.md:** *Einstellungen → Modelle → Agentenmodus* → *CLAUDE.md* an → `CLAUDE.md` des Projekts kommt dazu; aus → nicht.
+- [ ] **agent-prompt.md:** Datei im Datenordner anlegen mit `{max_steps}` und `{folder}` → Werte erscheinen im Systemprompt (Kontext-Tooltip / Anfrage im Fake-Log).
+- [ ] **Editor des Agenten-Prompts:** *Einstellungen → Modelle → Agentenmodus*, Abschnitt *Agenten-Prompt* (auch über die Suche „agent-prompt.md“): ohne Datei „Eingebaute Vorlage“ mit dem Standardtext. Text ändern → „ungespeicherte Änderungen“; *Speichern* legt `agent-prompt.md` an, Meldung „gilt ab der nächsten Anfrage“; die nächste Anfrage im Fake-Log enthält den neuen Text. *Änderungen verwerfen* lädt die Datei; Datei im Explorer ändern, während der Editor ungespeicherte Änderungen hat → gelbe Warnung „außerhalb von Paneldeck geändert“. *Auf Standard zurücksetzen* → `agent-prompt.md.bak`, wieder „Eingebaute Vorlage“. Leeren Text speichern → Standard. Über 32 KB einfügen → rote Meldung, *Speichern* gesperrt. Deutsch/Englisch umschalten → alle Texte übersetzt.
+
+**Subagenten**
+- [ ] **Explore:** „starte einen Explore-Subagenten, der die Dateien zählt“ → aufklappbarer Block *Subagent 1 (Explore)* mit Schritten; Bericht im Hauptchat als Werkzeug-Ergebnis (Status, Schritte, Tokens); Explore darf nicht schreiben (`forbidden`).
+- [ ] **Parallel:** llama.cpp mit `-np 3` und je Platz ≥ 64K, zwei Subagenten in einer Antwort → beide laufen gleichzeitig (Fake-Log: `id_slot` 1 und 2, Hauptagent 0); *Gleichzeitig* = 1 → nacheinander.
+- [ ] **Freigaben:** General-Subagent will schreiben → Freigabe erscheint im Hauptchat als „Subagent n (General)“; Ablehnen landet im Bericht.
+- [ ] **Stopp:** Stopp während Subagenten laufen → alle halten an, Status *stopped* in den Berichten.
+- [ ] **Modell je Art:** *Gleiches Modell* vs. anderes Modell für Explore; ein unpassendes Modell (ohne Werkzeuge) → Hinweis „… nicht möglich – das Modell des Chats“.
+- [ ] **Dateien:** `chats/<id>.sub-1.json` entsteht neben dem Chat; Chat löschen → die Subagenten-Dateien gehen mit.
+
+**Wissensdatenbank im Agentenmodus (#458)**
+- [ ] **Angeboten:** Wissensdatenbank an, eine Datenbank in *Allgemein* mit einem Dokument; Chat im Agentenmodus, die drei Werkzeuge für das Modell **nicht** angehakt → „suche in der Wissensdatenbank nach …“ → das Modell ruft `search_knowledge` ohne Freigabe-Frage auf, das Ergebnis hat Zitate. Explore- und Plan-Subagent dürfen ebenso suchen (Fake-Log: Werkzeugliste des Subagenten enthält `search_knowledge`).
+- [ ] **General:** ein General-Subagent bekommt die Werkzeuge nicht (Werkzeugliste im Fake-Log); ruft er `search_knowledge` trotzdem auf → `forbidden` „not available to a general subagent“. Eine im Chat-Kopf gewählte Datenbank (automatisch) legt dem General-Subagenten keine Auszüge bei, Explore/Plan bekommen sie.
+- [ ] **Nicht angeboten:** Wissensdatenbank aus, oder keine Datenbank, oder die einzige Datenbank ist privat bzw. liegt in einem für den Chat gesperrten Projekt → im Agentenmodus keine Wissensdatenbank-Werkzeuge; im Chat-Modus wie bisher nur mit Haken oder Werkzeug-Modus.
+- [ ] **Privat:** private Datenbank im Kopf des Chats gewählt → der Agent findet ihre Abschnitte; private Dokumente darin nur, wenn der Nutzer den Lauf gestartet hat (nicht bei `send_chat_message` mit `mode: "agent"` über MCP).
+
+**Statistik**
+- [ ] **Zeile:** unter jeder Antwort „… tok · … tok/s · … s“; Tooltip mit Eingabe, Cache, Tempo, Zeit bis zum ersten Token; llama.cpp/Ollama genau, OpenAI-kompatible Server mit ≈.
+- [ ] **Summen:** Tooltip der Kontextanzeige zeigt Schritte/Tokens/Zeit des Laufs.
+
+**MCP**
+- [ ] **read_chat:** liefert `mode`, `todos`, `agent` (`state`, `step`, `max_steps`, `elapsed_s`, `tokens`, `limits`, `pause_reason`), `subagents` und `stats` je Antwort.
+- [ ] **send_chat_message mode:** `mode: "agent"` stellt den Chat um und startet einen Lauf, der jede Freigabe abfragt (auch mit *ohne Nachfrage*); bei ungeeignetem Modell `agent_unavailable`; ungültiger Wert `bad_args`.
+- [ ] **stop_chat:** hält den Lauf samt Subagenten an, Hinweis „von Agent … angehalten“; auf einem Terminal `not_a_chat`; Stufe *Lesen* → `forbidden`; gibt nie etwas frei.
+- [ ] **Protokoll:** Werkzeugaufrufe des Laufs stehen in `mcp-log.jsonl` mit `how: "agent"`.
+
+**Tutorial**
+- [ ] *Was ist neu* zeigt den Schritt „Der Agentenmodus“; die Tour „Chats mit lokalen Modellen“ enthält ihn.
+- [ ] Schritt „Der Agenten-Prompt“ öffnet *Einstellungen → Modelle → Agentenmodus* und hebt den Abschnitt *Agenten-Prompt* hervor (auch unter *Was ist neu*).
+
+## 136 · Wissensdatenbank (#458, 3.8.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner und Schein-`USERPROFILE`. Testdateien: ein PDF mit Textebene und Inhaltsverzeichnis, ein gescanntes PDF ohne Textebene, ein PDF mit Abbildungen (JPEG), ein EPUB, eine TXT (Windows-1252 mit Umlauten), eine Markdown-Datei mit `#`-Überschriften, ein JPG/PNG. Ein lokales Chat-Modell (Ollama oder llama.cpp); für Bilder eines mit Bildverständnis; für Vektoren ein Einbettungsmodell (bge-m3 als GGUF für llama.cpp **und** `bge-m3` in Ollama).
+
+**Einschalten und Ansicht**
+- [ ] Neuer Datenordner: Wissensdatenbank aus; Bücher-Knopf in der Seitenleiste neben *Neuer Chat* (Tooltip). Klick → Fenster mit Erklärung und *Wissensdatenbank einschalten …*; MCP `search_knowledge` → `knowledge_off`.
+- [ ] Einschalten → einmaliger Hinweis zum Urheberrecht; *Abbrechen* lässt es aus; *Verstanden, einschalten* schaltet ein. Aus- und wieder Einschalten (Einstellungen → Modelle → Wissensdatenbank) zeigt den Hinweis **nicht** noch einmal.
+- [ ] Projekt-Pillen wie in der Seitenleiste plus *Allgemein*; beim Öffnen ist das aktive Projekt gewählt. Neue Datenbank anlegen → landet in *Allgemein*, Filter springt dorthin. Projekt in den Einstellungen der Datenbank ändern → erscheint unter dem Projekt (Zähler in der Pille stimmt).
+- [ ] Umbenennen, Privat, Sicherung, Regler (Tokens, Überlappung, Fragen), Stichwörter/Zusammenfassungen werden gespeichert (Neustart → noch da; `knowledge/bases.json`).
+
+**Import**
+- [ ] Alle Testdateien per Drag & Drop auf das Fenster ziehen → sie landen in der gewählten Datenbank, **nicht** als Pfad in einem Terminal dahinter. *Dateien hinzufügen …* mit Mehrfachauswahl geht ebenso.
+- [ ] PDF mit Text: Seitenzahl, Kapitel aus dem Inhaltsverzeichnis, Volltextsuche findet ein Wort sofort nach dem Import (auch ohne Modelle). Treffer zeigt `[Titel, Kapitel, S. n]`.
+- [ ] EPUB: Kapitel aus den Überschriften; TXT: Umlaute richtig; Markdown: Kapitel aus `#`-Überschriften, Codeblöcke nicht zerrissen.
+- [ ] Gescanntes PDF mit Bildmodell: Seiten erscheinen nach und nach als Abschnitte (`page_image`); ohne Bildmodell: „bereit (n Bilder übersprungen)“.
+- [ ] PDF mit Abbildungen und JPG/PNG: Beschreibungen als Abschnitte (`figure`), in der Sprache des Dokuments.
+- [ ] Dieselbe unveränderte Datei noch einmal ziehen → kein Duplikat; ↻ liest neu ein; ✕ entfernt das Dokument (Datei bleibt auf der Platte).
+- [ ] Kaputte Datei (umbenannte .exe als .pdf) → Status „Fehler: …“, Paneldeck läuft weiter (kein Absturz; Hilfsprozess).
+
+**Hintergrund**
+- [ ] Großes Buch importieren → *Hintergrund* zeigt den laufenden Schritt; *Pausieren* hält Bilder/Einbettungen/Extras an, die Volltextsuche geht weiter; *Fortsetzen* macht weiter. Paneldeck während der Arbeit beenden und neu starten → Warteschlange läuft weiter.
+- [ ] *Abbrechen* leert die Warteschlange einer Datenbank; Fehlgeschlagenes (Modell-Server stoppen) → „n fehlgeschlagen“, *Erneut versuchen* holt es nach.
+- [ ] Extras: erzeugte Fragen (Standard 3) und Stichwörter verbessern die Suche (Frage aus den Extras findet den Abschnitt); Kapitel-Zusammenfassung erscheint in der Textstelle unter „Kapitel“.
+
+**Vektoren**
+- [ ] Einbettungsmodell llama.cpp: GGUF-Datei wählen → in der Prozessliste erscheint `embedding: <Datei>`; zählt bei *Höchstens geladen* mit (bei 1 wird ein geladenes Chat-Modell entladen bzw. gewarnt); Speicher-Prüfung warnt wie bei anderen Modellen.
+- [ ] „Vektoren: n/m“ zählt hoch; Suche *Hybrid* und *Vektoren* finden sinngemäße Treffer ohne gleiche Wörter.
+- [ ] Modell wechseln (Ollama `bge-m3`) → Hinweis „Vektoren stammen von einem anderen Einbettungsmodell“, *Neu aufbauen …* nennt die geschätzte Dauer; nach Bestätigung werden die Vektoren neu berechnet; währenddessen geht die Volltextsuche.
+
+**Chat**
+- [ ] Chat öffnen → 📚 im Kopf; Datenbank wählen (Modus *Automatisch beilegen*) → Frage zum Buch: Antwort zitiert `[Buch, Kapitel, S. n]`; *Quellen (5)* aufklappbar, Klick öffnet die Textstelle im Fenster der Wissensdatenbank.
+- [ ] Modus *Modell sucht selbst* (Modell mit Werkzeugen) → Modell ruft `search_knowledge`/`read_knowledge` auf (Freigabe-Anzeige wie bei anderen Werkzeugen), zitiert die Quelle.
+- [ ] Private Datenbank/Dokument: im eigenen Chat nutzbar; schickt ein Agent über `send_chat_message` eine Frage in diesen Chat, erscheinen private Abschnitte **nicht**.
+- [ ] Kleiner Kontext (4K): Auszüge passen, keine Überschreitung (Kontext-Anzeige).
+
+**Agenten (MCP)**
+- [ ] Stufe Lesen: `list_knowledge_bases` zeigt nur nicht private Datenbanken von Projekten mit Zugriff; private Datenbank/Dokument fehlt, `read_knowledge` darauf → `not_found`.
+- [ ] Projekt für den Agenten sperren → dessen Datenbanken verschwinden aus der Liste.
+- [ ] `search_knowledge` `mode` `vector` ohne Einbettungsmodell → `vector_unavailable`; `hybrid` liefert `mode_used: fulltext`.
+- [ ] Antworten tragen `note` (nicht vertrauenswürdig); Text mit Steuerzeichen/Bidi-Zeichen im Dokument erscheint bereinigt.
+
+**Sicherung und Löschen**
+- [ ] Komplett-Sicherung ohne Häkchen *Sicherung* → `knowledge/<id>.db` fehlt im ZIP; mit Häkchen → enthalten; die Originale nie.
+- [ ] Datenbank löschen → Rückfrage, danach ist die `.db` weg, die Originaldateien bleiben.

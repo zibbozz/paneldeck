@@ -20,6 +20,9 @@ ttf-parser = "0.25"
 # Bilder in Chats (#357): PNG, JPEG (zune-jpeg steckt über tiff ohnehin im Baum) und BMP (ohne eigene Crate).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
+# Wissensdatenbank (#458): Textebene und Bilder aus PDFs, reines Rust (MIT). Laeuft in einem eigenen Prozess (panic = abort).
+pdf-extract = "0.12"
+lopdf = { version = "0.42", default-features = false }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # Kalender (#164): IANA-Name der Rechner-Zeitzone für den iCal-Export (TZID); steckt über chrono ohnehin im Baum.
 iana-time-zone = "0.1"

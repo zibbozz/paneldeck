@@ -634,13 +634,14 @@ struct Entry {
 
 /// Was gesichert wird, sortiert nach relativem Pfad. `root` (die Ablage) wird nie betreten, falls sie im Datenordner liegt.
 fn entries(data_dir: &Path, root: &Path) -> Vec<Entry> {
-    fn walk(dir: &Path, rel: &mut Vec<String>, root: &Path, out: &mut Vec<Entry>) {
+    fn walk(dir: &Path, rel: &mut Vec<String>, root: &Path, data: &Path, out: &mut Vec<Entry>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             rel.push(name);
             let path = e.path();
-            if !excluded(rel) && !same_path(&path, root) {
+            // Wissensdatenbanken (#458) nur mit ihrem Schalter „In die Sicherung“ (Standard aus).
+            if !excluded(rel) && !crate::knowledge::registry::backup_excluded(data, rel) && !same_path(&path, root) {
                 if let Ok(m) = std::fs::symlink_metadata(&path) {
                     let link = m.file_type().is_symlink() || is_reparse(&m);
                     let key = rel.join("/");
@@ -648,9 +649,10 @@ fn entries(data_dir: &Path, root: &Path) -> Vec<Entry> {
                         // Verknüpfungen werden nie verfolgt.
                     } else if m.is_dir() {
                         out.push(Entry { rel: key, path: path.clone(), kind: EntryKind::Dir });
-                        walk(&path, rel, root, out);
+                        walk(&path, rel, root, data, out);
                     } else if m.is_file() {
-                        let db = rel.len() == 1 && rel[0].eq_ignore_ascii_case(crate::db::FILE);
+                        let kb = rel.len() == 2 && rel[0].eq_ignore_ascii_case(crate::knowledge::DIR) && rel[1].to_ascii_lowercase().ends_with(".db");
+                        let db = (rel.len() == 1 && rel[0].eq_ignore_ascii_case(crate::db::FILE)) || kb;
                         out.push(Entry { rel: key, path, kind: if db { EntryKind::Db } else { EntryKind::File } });
                     }
                 }
@@ -659,7 +661,7 @@ fn entries(data_dir: &Path, root: &Path) -> Vec<Entry> {
         }
     }
     let mut out = Vec::new();
-    walk(data_dir, &mut Vec::new(), root, &mut out);
+    walk(data_dir, &mut Vec::new(), root, data_dir, &mut out);
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
 }
