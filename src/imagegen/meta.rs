@@ -18,6 +18,8 @@ const MAX_STR: u64 = 1 << 20;
 pub enum Format {
     Safetensors,
     Gguf,
+    /// Erkennungsmodell (#484, nur im Ordner `detect`): wird gelistet, Paneldeck liest keinen Kopf daraus.
+    Onnx,
 }
 
 impl Format {
@@ -27,6 +29,7 @@ impl Format {
         match e.as_str() {
             "safetensors" => Some(Format::Safetensors),
             "gguf" => Some(Format::Gguf),
+            "onnx" => Some(Format::Onnx),
             _ => None,
         }
     }
@@ -35,6 +38,7 @@ impl Format {
         match self {
             Format::Safetensors => "safetensors",
             Format::Gguf => "gguf",
+            Format::Onnx => "onnx",
         }
     }
 }
@@ -115,8 +119,35 @@ pub enum Kind {
     Vae,
     Upscaler,
     Embedding,
+    /// Einzelner Text-Encoder (#484); welcher steht in [`Info::encoder`].
+    TextEncoder,
+    /// ControlNet (#484).
+    ControlNet,
+    /// Erkennungsmodell für das automatische Nachbessern (#484: `.onnx` oder YOLOv8 als `.safetensors`).
+    Detector,
     #[default]
     Unknown,
+}
+
+/// Welcher Text-Encoder (#484): Flux braucht `clip_l` + `t5xxl`, SD3 `clip_l` + `clip_g` + `t5xxl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Encoder {
+    ClipL,
+    ClipG,
+    T5xxl,
+    /// Sprachmodell als Text-Encoder (z. B. Qwen bei neueren Modellen); nur gelistet.
+    Llm,
+}
+
+impl Encoder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Encoder::ClipL => "clip_l",
+            Encoder::ClipG => "clip_g",
+            Encoder::T5xxl => "t5xxl",
+            Encoder::Llm => "llm",
+        }
+    }
 }
 
 impl Kind {
@@ -127,6 +158,9 @@ impl Kind {
             Kind::Vae => "vae",
             Kind::Upscaler => "upscaler",
             Kind::Embedding => "embedding",
+            Kind::TextEncoder => "text_encoder",
+            Kind::ControlNet => "controlnet",
+            Kind::Detector => "detector",
             Kind::Unknown => "unknown",
         }
     }
@@ -145,6 +179,8 @@ pub struct Info {
     pub dtype: Option<String>,
     /// Ausgewählte Metadaten (`modelspec.title`, `ss_base_model_version`, `general.name` …), höchstens 32 Einträge.
     pub metadata: BTreeMap<String, String>,
+    /// Bei [`Kind::TextEncoder`]: welcher (#484).
+    pub encoder: Option<Encoder>,
 }
 
 /// Fehler beim Lesen des Kopfes.
@@ -161,7 +197,7 @@ impl MetaError {
         match self {
             MetaError::Io(e) => format!("{}: {e}", lang.t("Datei nicht lesbar", "file not readable")),
             MetaError::Invalid(e) => format!("{}: {e}", lang.t("kein gültiger Modellkopf", "not a valid model header")),
-            MetaError::Unsupported => lang.t("Format nicht unterstützt (nur .safetensors und .gguf)", "format not supported (only .safetensors and .gguf)").into(),
+            MetaError::Unsupported => lang.t("Format nicht unterstützt (nur .safetensors und .gguf, Erkennungsmodelle auch .onnx)", "format not supported (only .safetensors and .gguf, detection models also .onnx)").into(),
         }
     }
 }
@@ -186,6 +222,8 @@ pub fn read_file(path: &Path) -> Result<Info, MetaError> {
     let (tensors, meta) = match fmt {
         Format::Safetensors => read_safetensors(r)?,
         Format::Gguf => read_gguf(r)?,
+        // ONNX wird nie geöffnet (kein Laufzeitsystem in Paneldeck, #484): nur als Erkennungsmodell gelistet.
+        Format::Onnx => return Ok(Info { format: Some(fmt), kind: Kind::Detector, ..Default::default() }),
     };
     let mut info = classify(&tensors, &meta);
     info.format = Some(fmt);
@@ -397,8 +435,15 @@ pub fn classify(tensors: &[Tensor], meta: &BTreeMap<String, String>) -> Info {
     let vae_in = has("first_stage_model.") || has("vae.");
     let esrgan = has("conv_first.weight") || (has("model.0.weight") && has("model.1.sub.")) || (has("body.0.") && has("conv_last"));
     let embedding = !lora && !diffusion && (has("emb_params") || tensors.iter().any(|t| t.name == "clip_l" || t.name == "clip_g")) && n <= 4;
+    // ControlNet (#484): eigene Eingangsstufe für das Steuerbild; enthält sonst dieselben Blöcke wie ein UNet.
+    let controlnet = !lora && (has("input_hint_block.") || has("controlnet_cond_embedding") || has("control_model.") || has("controlnet_blocks.") || has("controlnet_x_embedder"));
+    // YOLOv8 als .safetensors (sd.cpp-Erkennung): Verteilungsschicht `dfl` des Kopfes.
+    let detector = !lora && !diffusion && has(".dfl.") && has("model.0.");
+    let encoder = if lora || diffusion || controlnet { None } else { encoder_of(tensors) };
     let kind = if lora {
         Kind::Lora
+    } else if controlnet {
+        Kind::ControlNet
     } else if diffusion {
         Kind::Checkpoint
     } else if embedding {
@@ -407,6 +452,10 @@ pub fn classify(tensors: &[Tensor], meta: &BTreeMap<String, String>) -> Info {
         Kind::Upscaler
     } else if vae_parts {
         Kind::Vae
+    } else if detector {
+        Kind::Detector
+    } else if encoder.is_some() {
+        Kind::TextEncoder
     } else {
         Kind::Unknown
     };
@@ -419,7 +468,27 @@ pub fn classify(tensors: &[Tensor], meta: &BTreeMap<String, String>) -> Info {
     let dtype = by.iter().max_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.to_string());
     let keep = ["modelspec.title", "modelspec.architecture", "modelspec.description", "ss_base_model_version", "ss_output_name", "ss_sd_model_name", "general.name", "general.architecture"];
     let metadata = meta.iter().filter(|(k, _)| keep.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).take(32).collect();
-    Info { format: None, kind, family, complete: kind == Kind::Checkpoint && text_enc && vae_in, tensor_count: n, dtype, metadata }
+    Info { format: None, kind, family, complete: kind == Kind::Checkpoint && text_enc && vae_in, tensor_count: n, dtype, metadata, encoder: encoder.filter(|_| kind == Kind::TextEncoder) }
+}
+
+/// Einzelner Text-Encoder (#484) nach Tensor-Namen und Breite: CLIP-L (768) bzw. CLIP-G (1280) über die Token-Einbettung
+/// (49408 Einträge), T5 über seine Blöcke, ein Sprachmodell über `model.layers`/`blk.`.
+fn encoder_of(tensors: &[Tensor]) -> Option<Encoder> {
+    let has = |pat: &str| tensors.iter().any(|t| t.name.contains(pat));
+    if has("encoder.block.") || has("enc.blk.") || (has("shared.weight") && has("encoder.final_layer_norm")) {
+        return Some(Encoder::T5xxl);
+    }
+    if let Some(t) = tensors.iter().find(|t| t.name.ends_with("token_embedding.weight") && (t.name.contains("text_model") || t.name.starts_with("token_embedding"))) {
+        return match t.elements / 49408 {
+            768 => Some(Encoder::ClipL),
+            1280 => Some(Encoder::ClipG),
+            _ => None,
+        };
+    }
+    if has("model.embed_tokens.") || (has("token_embd.weight") && has("blk.0.")) {
+        return Some(Encoder::Llm);
+    }
+    None
 }
 
 fn family_of(tensors: &[Tensor], meta: &BTreeMap<String, String>, kind: Kind) -> Family {
@@ -444,7 +513,7 @@ fn family_of(tensors: &[Tensor], meta: &BTreeMap<String, String>, kind: Kind) ->
             }
         }
     }
-    if has("double_blocks.") || has("single_blocks.") || has("single_transformer_blocks.") {
+    if has("double_blocks.") || has("single_blocks.") || has("single_transformer_blocks.") || (kind == Kind::ControlNet && has("controlnet_x_embedder")) {
         return Family::Flux;
     }
     if has("joint_blocks.") {
@@ -562,6 +631,18 @@ pub(crate) mod tests {
         assert_eq!(info(&esr).kind, Kind::Upscaler);
         let emb = safetensors(&[("emb_params", "F32", &[8, 768])], &[]);
         assert_eq!(info(&emb).kind, Kind::Embedding);
+        // #484: Text-Encoder, ControlNet, Erkennung
+        let cl = safetensors(&[("text_model.embeddings.token_embedding.weight", "F16", &[49408, 768]), ("text_model.encoder.layers.0.mlp.fc1.weight", "F16", &[3072, 768])], &[]);
+        assert_eq!((info(&cl).kind, info(&cl).encoder, info(&cl).complete), (Kind::TextEncoder, Some(Encoder::ClipL), false));
+        let cg = safetensors(&[("text_model.embeddings.token_embedding.weight", "F16", &[49408, 1280])], &[]);
+        assert_eq!(info(&cg).encoder, Some(Encoder::ClipG));
+        let t5 = safetensors(&[("encoder.block.0.layer.0.SelfAttention.q.weight", "F16", &[4096, 4096]), ("shared.weight", "F16", &[32128, 4096])], &[]);
+        assert_eq!((info(&t5).kind, info(&t5).encoder), (Kind::TextEncoder, Some(Encoder::T5xxl)));
+        let cn = safetensors(&[("control_model.input_hint_block.0.weight", "F16", &[16, 3, 3, 3]), ("control_model.input_blocks.0.0.weight", "F16", &[320, 4, 3, 3])], &[]);
+        assert_eq!((info(&cn).kind, info(&cn).family, info(&cn).encoder), (Kind::ControlNet, Family::Sd1, None));
+        let yolo = safetensors(&[("model.0.conv.weight", "F16", &[16, 3, 3, 3]), ("model.22.dfl.conv.weight", "F16", &[1, 16, 1, 1])], &[]);
+        assert_eq!(info(&yolo).kind, Kind::Detector);
+        assert_eq!(Format::of(Path::new("face.onnx")), Some(Format::Onnx));
         let i = info(&safetensors(&[("x", "F16", &[1])], &[("modelspec.title", "My model"), ("other", "y")]));
         assert_eq!((i.kind, i.metadata.len(), i.metadata.get("modelspec.title").map(String::as_str)), (Kind::Unknown, 1, Some("My model")));
     }

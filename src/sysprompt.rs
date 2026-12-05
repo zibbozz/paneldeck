@@ -158,6 +158,8 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "read_knowledge" => ("Einen Abschnitt mit Nachbarn und Kapitel-Zusammenfassung lesen.", "Read a chunk with its neighbours and the chapter summary."),
         // Reiter „Zeit“ (#164: Wecker … Geburtstage, Kalender) und Editor-Reiter (#54): Texte bei den Werkzeugen selbst.
         n if crate::time::agent::TOOLS.contains(&n) => return crate::time::agent::short_desc(n),
+        // Bildgenerierung (#484)
+        n if crate::imagegen::agent::TOOLS.contains(&n) => return crate::imagegen::agent::short_desc(n),
         n => return crate::editor_svc::tools::short_desc(n).or_else(|| crate::calendar::agent::short_desc(n)),
     })
 }

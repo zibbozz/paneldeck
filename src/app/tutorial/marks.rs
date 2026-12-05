@@ -146,6 +146,10 @@ spots! {
     LocalAiImageQueue = "local_ai.images.queue",
     LocalAiGallery = "local_ai.gallery",
     LocalAiImageStyles = "local_ai.prompts.image_styles",
+    // Bildgenerierung, Welle 2 (#484, 3.11.0)
+    LocalAiControlNet = "local_ai.images.controlnet",
+    LocalAiImageChain = "local_ai.images.chain",
+    ImageGenAgents = "settings.models.images.agents",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

@@ -6982,8 +6982,8 @@ impl chatmod::driver::ChatToolHost for ChatHost<'_> {
             let max = self.app.entries.get(&chat).and_then(|e| e.chat.as_ref()).map_or(0, |c| c.result_cap_for(&call.name));
             return self.app.agent_call(self.ctx, chat, call, max);
         }
-        // `screenshot` für ein Modell mit Bildverständnis (#357): das Bild kommt in den Chat.
-        let sink = if call.name == "screenshot" { self.app.chat_tool_image_sink(chat, call) } else { None };
+        // `screenshot` (#357) und `read_image` (#484) für ein Modell mit Bildverständnis: das Bild kommt in den Chat.
+        let sink = if call.name == "screenshot" || call.name == "read_image" { self.app.chat_tool_image_sink(chat, call) } else { None };
         let rx = self.app.mcp_call_chat(self.ctx, chat, &call.name, &call.arguments);
         match sink {
             Some(s) => chatmod::images::forward_screenshot(rx, s),

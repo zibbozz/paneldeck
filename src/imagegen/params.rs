@@ -118,6 +118,16 @@ pub struct GenParams {
     pub upscaler: String,
     /// Wie oft das ESRGAN-Modell läuft (1–4).
     pub upscale_repeats: u32,
+    // --- Welle 2 (#484)
+    /// Eigene Text-Encoder (Flux/SD3 ohne eigene; leer = automatisch aus dem Ordner `text_encoders`).
+    #[serde(skip_serializing_if = "super::encoders::Encoders::is_empty")]
+    pub encoders: super::encoders::Encoders,
+    /// ControlNet für die Erzeugung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control: Option<super::control::Control>,
+    /// Stufen nach dem Erzeugen (Hochskalieren, Hires-Durchgang, Details).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain: Option<super::chain::Chain>,
 }
 
 impl Default for GenParams {
@@ -146,6 +156,9 @@ impl Default for GenParams {
             mask_image: String::new(),
             upscaler: String::new(),
             upscale_repeats: 1,
+            encoders: Default::default(),
+            control: None,
+            chain: None,
         }
     }
 }
@@ -168,6 +181,12 @@ pub enum ParamError {
     Repeats,
     Loras,
     LoraStrength(String),
+    /// ControlNet ohne Modell bzw. ohne Steuerbild (#484).
+    NoControlModel,
+    NoControlImage,
+    ControlStrength,
+    /// Fehler einer Stufe der Kette (#484).
+    Chain(super::chain::ChainError),
 }
 
 impl ParamError {
@@ -187,6 +206,8 @@ impl ParamError {
             ParamError::NoUpscaler => "upscaler",
             ParamError::Repeats => "upscale_repeats",
             ParamError::Loras | ParamError::LoraStrength(_) => "loras",
+            ParamError::NoControlModel | ParamError::NoControlImage | ParamError::ControlStrength => "control",
+            ParamError::Chain(_) => "chain",
         }
     }
 
@@ -215,6 +236,10 @@ impl ParamError {
             (ParamError::Loras, Lang::En) => format!("At most {MAX_LORAS} LoRAs."),
             (ParamError::LoraStrength(n), Lang::De) => format!("Stärke der LoRA „{n}“: −4 bis 4."),
             (ParamError::LoraStrength(n), Lang::En) => format!("Strength of the LoRA “{n}”: −4 to 4."),
+            (ParamError::NoControlModel, _) => lang.t("Kein ControlNet-Modell gewählt.", "No ControlNet model selected.").into(),
+            (ParamError::NoControlImage, _) => lang.t("Kein Steuerbild für ControlNet gewählt.", "No control image selected for ControlNet.").into(),
+            (ParamError::ControlStrength, _) => lang.t("ControlNet-Stärke: 0–2.", "ControlNet strength: 0–2.").into(),
+            (ParamError::Chain(c), _) => c.text(lang),
         }
     }
 }
@@ -285,7 +310,29 @@ impl GenParams {
                 e.push(ParamError::LoraStrength(lora_name(&l.rel)));
             }
         }
+        if let Some(c) = &self.control {
+            if c.model.trim().is_empty() {
+                e.push(ParamError::NoControlModel);
+            }
+            if c.image.trim().is_empty() {
+                e.push(ParamError::NoControlImage);
+            }
+            if !c.strength_ok() {
+                e.push(ParamError::ControlStrength);
+            }
+        }
+        if let Some(ch) = &self.chain {
+            e.extend(ch.validate().into_iter().map(ParamError::Chain));
+        }
         e
+    }
+
+    /// Steuerbild (PNG, Base64) in die Anfrage setzen (#484, `control_image`, `control_strength`).
+    pub fn apply_control(&self, req: &mut Value, control: Option<(&super::control::Control, &str)>) {
+        if let Some((c, b64)) = control {
+            req["control_image"] = json!(b64);
+            req["control_strength"] = json!(r3(c.strength));
+        }
     }
 
     /// Bilder des ganzen Auftrags.
@@ -384,6 +431,27 @@ impl GenParams {
         }
         if self.batch > 1 {
             kv.push(("Batch size".into(), self.batch.to_string()));
+        }
+        // #484: ControlNet und Kette (vollständig nur im JSON-Block; hier die Angaben, die A1111 kennt)
+        if let Some(c) = &self.control {
+            kv.push(("ControlNet 0".into(), format!("Module: {}, Model: {}, Weight: {}", c.preprocess.as_str(), lora_name(&c.model), fmt_num(c.strength))));
+        }
+        if let Some(ch) = &self.chain {
+            let (w, h) = ch.output_size(self.width, self.height);
+            if (w, h) != (self.width, self.height) {
+                kv.push(("Hires resize".into(), format!("{w}x{h}")));
+            }
+            for s in ch.active() {
+                match s {
+                    super::chain::Stage::Upscale(u) if !u.model.is_empty() => kv.push(("Hires upscaler".into(), lora_name(&u.model))),
+                    super::chain::Stage::Hires(hs) => {
+                        kv.push(("Hires steps".into(), hs.steps.to_string()));
+                        kv.push(("Hires denoising strength".into(), fmt_num(hs.strength)));
+                    }
+                    super::chain::Stage::Detail(d) => kv.push(("ADetailer denoising strength".into(), fmt_num(d.strength))),
+                    _ => {}
+                }
+            }
         }
         kv.push(("Version".into(), format!("Paneldeck {}", env!("CARGO_PKG_VERSION"))));
         let line = kv.into_iter().map(|(k, v)| format!("{k}: {}", quote_value(&v))).collect::<Vec<_>>().join(", ");
@@ -647,6 +715,14 @@ mod tests {
         assert_eq!(f, vec!["model", "prompt", "size", "steps", "cfg", "batch", "variants"]);
         let i = GenParams { mode: Mode::Inpaint, strength: 1.5, loras: vec![LoraRef { rel: "a/b.safetensors".into(), strength: 9.0 }], ..base() };
         assert_eq!(i.validate(), vec![ParamError::Strength, ParamError::NoInitImage, ParamError::NoMask, ParamError::LoraStrength("b".into())]);
+        // #484: ControlNet und Kette werden mitgeprüft
+        let c = GenParams { control: Some(crate::imagegen::control::Control { strength: 5.0, ..Default::default() }), chain: Some(crate::imagegen::chain::Chain { stages: vec![crate::imagegen::chain::Stage::Upscale(crate::imagegen::chain::UpscaleStage { factor: 0.5, ..Default::default() })] }), ..base() };
+        assert_eq!(c.validate(), vec![ParamError::NoControlModel, ParamError::NoControlImage, ParamError::ControlStrength, ParamError::Chain(crate::imagegen::chain::ChainError::Factor(0))]);
+        assert_eq!(c.validate().last().map(ParamError::field), Some("chain"));
+        assert!(ParamError::Chain(crate::imagegen::chain::ChainError::Factor(0)).text(Lang::De).starts_with("Stufe 1"));
+        let old: GenParams = serde_json::from_value(json!({"prompt": "x"})).unwrap();
+        assert!(old.control.is_none() && old.chain.is_none() && old.encoders.is_empty(), "ältere Fassungen lesen sich");
+        assert!(serde_json::to_value(base()).unwrap().get("chain").is_none());
         let u = GenParams { mode: Mode::Upscale, upscale_repeats: 5, ..Default::default() };
         assert_eq!(u.validate(), vec![ParamError::NoInitImage, ParamError::NoUpscaler, ParamError::Repeats], "Hochskalieren braucht kein Modell und keinen Prompt");
         for e in [ParamError::NoModel, ParamError::Size, ParamError::LoraStrength("x".into()), ParamError::PromptTooLong] {
@@ -673,6 +749,14 @@ mod tests {
         assert_eq!(r["vae_tiling_params"]["enabled"], true);
         let t = base().request(1, None, None, 0);
         assert!(t.get("init_image").is_none() && t.get("mask_image").is_none() && t["preview"] == "none");
+        // #484: ControlNet in der Anfrage
+        let c = crate::imagegen::control::Control { model: "/m/controlnet/canny.safetensors".into(), image: "/x/a.png".into(), strength: 0.5, ..Default::default() };
+        let mut r = base().request(1, None, None, 0);
+        base().apply_control(&mut r, Some((&c, "CCC")));
+        assert_eq!((r["control_image"].as_str(), r["control_strength"].as_f64()), (Some("CCC"), Some(0.5)));
+        let mut r2 = base().request(1, None, None, 0);
+        base().apply_control(&mut r2, None);
+        assert!(r2.get("control_image").is_none());
     }
 
     #[test]

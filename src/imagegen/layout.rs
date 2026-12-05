@@ -1,5 +1,6 @@
 //! Fester Aufbau des Modellordners (#483): `<Datenordner>\models\` (Ort in den Einstellungen verlegbar) mit `llm\`,
-//! `checkpoints\`, `loras\`, `vae\`, `upscale\`, `embeddings\` und `detect\`. Leere Ordner bekommen eine Platzhalterdatei,
+//! `checkpoints\`, `loras\`, `vae\`, `upscale\`, `embeddings\`, `text_encoders\` (Flux/SD3: clip_l, clip_g, t5xxl; #484),
+//! `controlnet\` (#484) und `detect\`. Leere Ordner bekommen eine Platzhalterdatei,
 //! damit der Aufbau sichtbar ist. Der Ordner ist nie Teil der Komplett-Sicherung (`full_backup::EXCLUDED`) und wird von
 //! einer Wiederherstellung nie angefasst (`full_backup::KEPT`).
 //!
@@ -27,12 +28,16 @@ pub enum Category {
     Upscale,
     /// Textual Inversion (Name im Prompt).
     Embedding,
-    /// Erkennungsmodelle (`.onnx`) für Welle 2 (#484).
+    /// Text-Encoder für Modelle, die sie nicht enthalten (Flux: clip_l + t5xxl, SD3: clip_l + clip_g + t5xxl; #484).
+    TextEncoder,
+    /// ControlNet-Modelle (#484).
+    ControlNet,
+    /// Erkennungsmodelle (`.onnx`, YOLOv8 auch als `.safetensors`) für das automatische Nachbessern (#484).
     Detect,
 }
 
 impl Category {
-    pub const ALL: [Category; 7] = [Category::Llm, Category::Checkpoint, Category::Lora, Category::Vae, Category::Upscale, Category::Embedding, Category::Detect];
+    pub const ALL: [Category; 9] = [Category::Llm, Category::Checkpoint, Category::Lora, Category::Vae, Category::Upscale, Category::Embedding, Category::TextEncoder, Category::ControlNet, Category::Detect];
 
     /// Ordnername im eigenen Modellordner.
     pub fn dir(self) -> &'static str {
@@ -43,6 +48,8 @@ impl Category {
             Category::Vae => "vae",
             Category::Upscale => "upscale",
             Category::Embedding => "embeddings",
+            Category::TextEncoder => "text_encoders",
+            Category::ControlNet => "controlnet",
             Category::Detect => "detect",
         }
     }
@@ -53,6 +60,9 @@ impl Category {
             Category::Checkpoint => &["Stable-diffusion", "diffusion_models", "unet"],
             Category::Lora => &["Lora", "LyCORIS"],
             Category::Upscale => &["ESRGAN", "RealESRGAN", "upscale_models"],
+            Category::TextEncoder => &["clip", "text_encoder", "t5"],
+            Category::ControlNet => &["ControlNet", "controlnets"],
+            Category::Detect => &["adetailer", "ultralytics"],
             _ => &[],
         }
     }
@@ -66,6 +76,8 @@ impl Category {
             Category::Vae => "vae",
             Category::Upscale => "upscale",
             Category::Embedding => "embedding",
+            Category::TextEncoder => "text_encoder",
+            Category::ControlNet => "controlnet",
             Category::Detect => "detect",
         }
     }
@@ -79,7 +91,9 @@ impl Category {
             Category::Vae => ("VAEs (.safetensors or .gguf).", "VAEs (.safetensors oder .gguf)."),
             Category::Upscale => ("ESRGAN upscaling models (.safetensors or .gguf).", "ESRGAN-Modelle zum Hochskalieren (.safetensors oder .gguf)."),
             Category::Embedding => ("Embeddings (textual inversion, .safetensors); use them by name in the prompt.", "Embeddings (Textual Inversion, .safetensors); im Prompt per Name verwenden."),
-            Category::Detect => ("Detection models (.onnx) for automatic detail fixes (later).", "Erkennungsmodelle (.onnx) für das automatische Nachbessern von Details (später)."),
+            Category::TextEncoder => ("Text encoders for models without them: Flux needs clip_l + t5xxl, SD3 clip_l + clip_g + t5xxl (.safetensors or .gguf).", "Text-Encoder für Modelle ohne eigene: Flux braucht clip_l + t5xxl, SD3 clip_l + clip_g + t5xxl (.safetensors oder .gguf)."),
+            Category::ControlNet => ("ControlNet models (.safetensors or .gguf), e.g. canny, depth, openpose.", "ControlNet-Modelle (.safetensors oder .gguf), z. B. Canny, Tiefe, OpenPose."),
+            Category::Detect => ("Detection models (.onnx, YOLOv8 also as .safetensors) for automatic detail fixes.", "Erkennungsmodelle (.onnx, YOLOv8 auch als .safetensors) für das automatische Nachbessern von Details."),
         };
         format!(
             "Paneldeck – {en}\r\nPut your model files into this folder. Paneldeck never downloads models. .ckpt/.pt/.pth files (pickle) are refused.\r\n\r\nPaneldeck – {de}\r\nModelldateien in diesen Ordner legen. Paneldeck lädt nie Modelle herunter. .ckpt-/.pt-/.pth-Dateien (Pickle) werden abgelehnt.\r\n"
@@ -147,7 +161,8 @@ mod tests {
     fn the_layout_is_created_with_placeholders_that_go_away_when_files_arrive() {
         let root = tmp("ensure");
         let made = ensure(&root).unwrap();
-        assert_eq!(made.len(), 7);
+        assert_eq!(made.len(), 9);
+        assert!(root.join("text_encoders").is_dir() && root.join("controlnet").is_dir(), "#484");
         for c in Category::ALL {
             let t = std::fs::read_to_string(root.join(c.dir()).join(PLACEHOLDER)).unwrap();
             assert!(t.contains("Paneldeck never downloads") && t.contains("lädt nie"), "{t}");

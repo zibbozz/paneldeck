@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "comment": "Bundled stable-diffusion.cpp (#483): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/leejet/stable-diffusion.cpp/releases (sd-server for generation, sd-cli for ESRGAN upscaling and GGUF conversion; no models, no automatic downloads: --autodl stays off). sha256 = the GitHub asset digest, verified by tools/sdcpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. other_assets = pinned assets of the same build for later steps (CUDA pack #482, Linux, macOS); not part of the Windows component.",
+  "comment": "Bundled stable-diffusion.cpp (#483): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/leejet/stable-diffusion.cpp/releases (sd-server for generation, sd-cli for ESRGAN upscaling and GGUF conversion; no models, no automatic downloads: --autodl stays off). sha256 = the GitHub asset digest, verified by tools/sdcpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. other_assets = pinned assets of the same build (CUDA pack #482, Linux, macOS): fetched and scanned with tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all (same URL, sha256 and size checks); not part of the Windows component.",
   "build": "master-1195-f036d77",
   "release": "master-1195-f036d77 (2026-12-04)",
   "commit": "f036d778c08c8dc7173adda072848cd89f22e47f",

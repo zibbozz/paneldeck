@@ -14,6 +14,7 @@ use eframe::egui::{Align, Layout, Response};
 
 mod chats;
 mod gallery;
+mod image_chain;
 mod image_models;
 pub(crate) mod images;
 pub(crate) mod meter;

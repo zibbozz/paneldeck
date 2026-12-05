@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Local image generation, wave 2** (#484): **chains** after the base image – *Upscale* (ESRGAN from the `upscale` folder and/or Lanczos, factor 1–8), *Hires pass* (image to image with low strength, own model, steps, sampler, CFG and prompt possible; large images in overlapping tiles that are blended softly) and *Detail fix* (regions chosen by hand are cut out with a margin, painted again larger and pasted back with a soft edge). Up to 8 stages, each can be switched off; the gallery gets only the result per image. Chains are saved as templates in `chain-templates.json` and can be exported and imported as JSON (`paneldeck_image_chain`). Models of a chain or template must lie in the model folders – a foreign template never loads an arbitrary path.
+- **ControlNet** (#484): new model folder `controlnet`; a ControlNet model loads with the image model, the control image and strength (0–2) go with each job or chain stage. *Canny* edges are built in (thresholds like A1111: 100/200); pose, depth and other maps are used as they are.
+- **Split models** (#484): new model folder `text_encoders` for CLIP-L, CLIP-G and T5-XXL. Diffusion-only files (SD3, Flux) get their text encoders from there automatically (by file header or name) or as chosen; a missing encoder is named before loading. The `detect` folder also lists `.onnx` detectors (automatic detection for *Detail fix* follows later).
+- **Agent tools for image generation** (#484): `list_image_models` (models, LoRAs, VAEs, ControlNets, upscalers, text encoders and chain templates – ids and names, never paths), `get_image_job`, `read_image` and `generate_image`, all only at level Control. They work only when the user switches on *Agents may generate images* (`image_gen.agents`, default off; else `forbidden`/`switch_off`), are off for local chats until ticked, run behind all of the user's jobs, see only images and jobs of agents and take models only by id from the model folders. Image paths in answers always lie in the data folder; there is no tool to delete. Topic `images` in `get_instructions`.
+- *Local AI* → *Images* (#484): new collapsed sections *ControlNet* (model, preprocessing none/Canny with thresholds, strength, control image) and *Stages after generating* (add, switch off, reorder and remove stages, each with its own values and its own ControlNet; the result size is shown; *Template ▾* applies, saves, deletes, imports and exports chains; *Draw regions …* opens a window to drag the regions of a detail stage over the input image or the last image). *Advanced* shows the text encoders of Flux/SD3 files (automatic or chosen, missing ones named). The progress names the chain stage (e.g. "Stage 2/3: Hires pass").
+- *Models*: the group *Image models* also lists text encoders and ControlNets; a ControlNet has *Use as ControlNet*. Settings → Models → *Image generation*: switch *Agents may generate images* (default off).
+- Tutorial: three new steps for ControlNet, the stages after generating and images for agents and chats.
+- Data format: `settings.json` → `image_gen.agents`; image job parameters gain `encoders`, `control` and `chain` (all optional); new file `chain-templates.json` in the data folder.
+- Build: `tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all` fetches and checks the pinned stable-diffusion.cpp archives for CUDA (#482), Linux and macOS (only the pinned release URLs, SHA-256, size; offline afterwards).
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -976,6 +990,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

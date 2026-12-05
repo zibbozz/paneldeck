@@ -1122,7 +1122,11 @@ impl App {
                     Ok(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r),
                     Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < p.deadline => self.mcp.pending.push(p),
                     Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        let r = Err(er("timeout", tr("Der Vergleich dauerte zu lange.", "The comparison took too long.")));
+                        let r = if crate::imagegen::agent::TOOLS.contains(&p.tool.as_str()) {
+                            Err(er("timeout", tr("Die Bildgenerierung hat nicht rechtzeitig geantwortet – später get_image_job aufrufen.", "Image generation did not answer in time – call get_image_job later.")))
+                        } else {
+                            Err(er("timeout", tr("Der Vergleich dauerte zu lange.", "The comparison took too long.")))
+                        };
                         self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r);
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1331,6 +1335,8 @@ impl App {
             (_, t) if crate::time::agent::TOOLS.contains(&t) => crate::time::agent::log_info(t, args),
             // Kalender (#164): Zeitraum bzw. Kennung und Kurztitel, nie die Notiz.
             (_, t) if crate::calendar::agent::TOOLS.contains(&t) => crate::calendar::agent::log_info(t, args),
+            // Bildgenerierung (#484): Kurzprompt bzw. Kennung, nie Bilddaten.
+            (_, t) if crate::imagegen::agent::TOOLS.contains(&t) => crate::imagegen::agent::log_info(t, args),
             _ => String::new(),
         };
         let (log_how, model) = self.log_origin(how, caller);
@@ -1610,6 +1616,8 @@ impl App {
             t if crate::time::agent::TOOLS.contains(&t) => Out::Now(self.mcp_time(t, args, caller, how)),
             // Kalender (#164): `calendar::agent`, Oberfläche `calendar_ui`.
             t if crate::calendar::agent::TOOLS.contains(&t) => Out::Now(self.mcp_calendar(t, args, caller, how)),
+            // Bildgenerierung (#484, `imagegen::agent`): im Hilfsthread (Ordner durchsuchen, auf den Auftrag warten).
+            t if crate::imagegen::agent::TOOLS.contains(&t) => self.mcp_image(t, args, caller, how, reply),
             "send_text" => Out::Now(self.mcp_send_text(args, caller)),
             "send_keys" => Out::Now(self.mcp_send_keys(args, caller)),
             "run_command" => self.mcp_run(args, caller, reply, tool, how),
@@ -1748,6 +1756,37 @@ impl App {
                 Err(tool_err(e))
             }
         }
+    }
+
+    /// Bildgenerierung für Agenten (#484, `imagegen::agent`): nur mit dem Schalter `image_gen.agents`; läuft im Hilfsthread
+    /// (Modellordner durchsuchen, auf den Auftrag warten) und meldet sich über `Pend::Job`. Aufträge von Agenten stehen
+    /// immer hinter denen des Nutzers (`imagegen::queue`).
+    fn mcp_image(&mut self, tool: &str, args: &Value, caller: Option<u64>, how: &'static str, reply: &SyncSender<R>) -> Out {
+        if !self.settings.image_gen.agents {
+            return Out::Now(Err(crate::imagegen::agent::switch_error()));
+        }
+        let label = match (caller.and_then(|c| self.entries.get(&c)), &self.mcp.own.cur_agent) {
+            (Some(e), _) => e.display_name(),
+            (None, Some(owner::AgentId::Bridge(b))) => owner::ext_label(&b.key),
+            _ => "agent".to_string(),
+        };
+        let env = crate::imagegen::agent::Env { data_dir: self.dir.clone(), settings: self.settings.image_gen.clone(), label, runner: crate::imagegen::runner::runner(), stop: self.mcp.cur_cancel.clone() };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (t, a) = (tool.to_string(), args.clone());
+        let spawned = std::thread::Builder::new().name("mcp-image".into()).spawn(move || {
+            let _ = tx.send(crate::imagegen::agent::call(&t, &a, &env));
+        });
+        if spawned.is_err() {
+            return Out::Now(Err(er("internal", "thread")));
+        }
+        // Frist knapp unter der des Hubs (`hooks::handle_mcp`: Wartezeit + 10 s, sonst 30 s); die Werkzeuge rechnen das
+        // Durchsuchen der Modellordner in ihre Wartezeit ein, also kommt die Antwort (mit Auftragsnummer) vorher.
+        let wait = match args.get("timeout_secs").and_then(Value::as_u64).or_else(|| mcp::default_wait_secs(tool)) {
+            Some(t) => t.clamp(1, mcp::MAX_WAIT_SECS) + 8,
+            None => 28,
+        };
+        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(wait), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx } });
+        Out::Later
     }
 
     /// Kalender (#164, `calendar::agent`): kurz in der UI-Schleife auf der Datenbank. Änderungen zeigen einen Hinweis und

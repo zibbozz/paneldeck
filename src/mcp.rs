@@ -183,6 +183,7 @@ pub fn default_wait_secs(tool: &str) -> Option<u64> {
         "wait_for_status" => Some(120),
         "wait_for_output" | "run_command" => Some(60),
         "request_ownership" => Some(OWNER_ASK_DEFAULT_SECS),
+        "generate_image" => Some(crate::imagegen::agent::DEFAULT_WAIT_SECS),
         _ => None,
     }
 }
@@ -820,6 +821,8 @@ pub fn tools() -> Vec<ToolDef> {
     .chain(crate::calendar::agent::defs())
     // ---- Wissensdatenbank (#458, 3.8.0): nur lesen (kein Import über MCP)
     .chain(crate::knowledge::agent::defs())
+    // ---- Bildgenerierung (#484, 3.11.0): alle vier nur bei Steuern und immer mit dem Schalter image_gen.agents
+    .chain(crate::imagegen::agent::defs())
     .collect()
 }
 

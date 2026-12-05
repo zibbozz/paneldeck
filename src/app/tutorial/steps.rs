@@ -1522,6 +1522,45 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        id: "chat.local_ai_controlnet",
+        since: "3.11.0",
+        spot: Some(Spot::LocalAiControlNet),
+        title: tx("ControlNet", "ControlNet"),
+        body: tx(
+            "Neu: Unter „ControlNet“ gibst du dem Bild eine Vorlage – ein Steuerbild, ein ControlNet-Modell aus dem Ordner models\\controlnet und die Stärke (0–2). „Canny“ macht aus einem normalen Foto die Kanten; Posen und Tiefenkarten nimmst du als fertiges Steuerbild. Flux- und SD3-Dateien ohne eigene Text-Encoder holen sie aus models\\text_encoders (unter „Erweitert“ auch von Hand).",
+            "New: under “ControlNet” you give the image a template – a control image, a ControlNet model from the models\\controlnet folder and the strength (0–2). “Canny” turns a normal photo into edges; poses and depth maps are used as a ready-made control image. Flux and SD3 files without their own text encoders take them from models\\text_encoders (by hand under “Advanced”, too).",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_chain",
+        since: "3.11.0",
+        spot: Some(Spot::LocalAiImageChain),
+        title: tx("Stufen nach dem Erzeugen", "Stages after generating"),
+        body: tx(
+            "Neu: Jedes Bild kann danach durch Stufen laufen – Hochskalieren (ESRGAN oder Lanczos, beliebiger Faktor), Hires-Durchgang (Bild → Bild mit wenig Stärke, auf Wunsch mit eigenem Modell; große Bilder in Kacheln) und Details nachbessern (Bereiche von Hand ziehen, sie werden neu gemalt). Jede Stufe hat eigene Werte und ein eigenes ControlNet. „Vorlage ▾“ speichert die Kette, exportiert und importiert sie.",
+            "New: each image can then run through stages – upscale (ESRGAN or Lanczos, any factor), hires pass (image → image with low strength, with its own model if you like; large images in tiles) and detail fix (draw regions by hand, they are painted again). Each stage has its own values and its own ControlNet. “Template ▾” saves the chain, exports and imports it.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.image_agents",
+        since: "3.11.0",
+        spot: Some(Spot::ImageGenAgents),
+        title: tx("Bilder für Agenten und Chats", "Images for agents and chats"),
+        body: tx(
+            "Neu: Mit „Agenten dürfen Bilder erzeugen“ bekommen Agenten mit Stufe Steuern die Werkzeuge generate_image, list_image_models, get_image_job und read_image. Lokale Chats bekommen sie, wenn du sie beim Modell anhakst (standardmäßig aus). Ihre Aufträge stehen hinter deinen; im Chat erscheinen die Bilder mit Fortschritt, ein Klick öffnet sie in der Galerie.",
+            "New: with “Agents may generate images”, agents with level Control get the tools generate_image, list_image_models, get_image_job and read_image. Local chats get them when you tick them at the model (off by default). Their jobs queue behind yours; in the chat the images appear with progress, a click opens them in the gallery.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsImages)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.sysprompt",
         since: "3.6.0",
         spot: None,
@@ -2007,7 +2046,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.10.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.11.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

@@ -1,6 +1,8 @@
 //! Bildmodelle in Local AI → Modelle (#482 Entscheidungen 11, 12; #483): eigene Gruppe „Bildmodelle“ unter den
 //! Servern, Filter „Bild“, rechts Familie, Art, Format, Größe, Pfad, „In Bilder verwenden“, „Jetzt entladen“ und
 //! „In GGUF umwandeln“ (sd-cli, Platzbedarf vorher). Dazu die Einstellungsseite Modelle › Bilderzeugung.
+//! Ab 3.11.0 (#484) stehen auch Text-Encoder und ControlNets in der Liste; die Einstellungsseite hat den Schalter
+//! „Agenten dürfen Bilder erzeugen“ (`image_gen.agents`, Standard aus).
 
 use super::images::{family_of, Convert};
 use super::*;
@@ -17,7 +19,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) const IMAGE_SERVER: &str = "\u{1}imagegen";
 
 /// Arten, die als Bildmodelle in der Liste stehen (die Sprachmodelle im Ordner `llm` nicht).
-const LISTED: [Category; 5] = [Category::Checkpoint, Category::Lora, Category::Vae, Category::Upscale, Category::Embedding];
+const LISTED: [Category; 7] = [Category::Checkpoint, Category::Lora, Category::Vae, Category::Upscale, Category::Embedding, Category::TextEncoder, Category::ControlNet];
 
 pub(crate) fn category_label(c: Category, lang: Lang) -> &'static str {
     match c {
@@ -27,6 +29,8 @@ pub(crate) fn category_label(c: Category, lang: Lang) -> &'static str {
         Category::Upscale => lang.t("Hochskalierer", "Upscaler"),
         Category::Embedding => "Embedding",
         Category::Llm => lang.t("Sprachmodell", "Language model"),
+        Category::TextEncoder => lang.t("Text-Encoder", "Text encoder"),
+        Category::ControlNet => "ControlNet",
         Category::Detect => lang.t("Erkennung", "Detection"),
     }
 }
@@ -63,8 +67,8 @@ impl App {
                 let root = self.settings.image_gen.models_root(&self.dir);
                 ui.add_space(S3);
                 ui.label(RichText::new(match lang {
-                    Lang::De => format!("Noch keine Bildmodelle. Lege Dateien in {} (checkpoints, loras, vae, upscale, embeddings). Paneldeck lädt nichts herunter.", root.display()),
-                    Lang::En => format!("No image models yet. Put files into {} (checkpoints, loras, vae, upscale, embeddings). Paneldeck downloads nothing.", root.display()),
+                    Lang::De => format!("Noch keine Bildmodelle. Lege Dateien in {} (checkpoints, loras, vae, upscale, embeddings, text_encoders, controlnet). Paneldeck lädt nichts herunter.", root.display()),
+                    Lang::En => format!("No image models yet. Put files into {} (checkpoints, loras, vae, upscale, embeddings, text_encoders, controlnet). Paneldeck downloads nothing.", root.display()),
                 }).small().color(meta_col(ui)));
                 if ui.small_button(lang.t("Ordner öffnen", "Open folder")).clicked() {
                     let _ = crate::imagegen::layout::ensure(&root);
@@ -101,6 +105,8 @@ impl App {
                 let icon = match f.category {
                     Category::Checkpoint => "image",
                     Category::Upscale => "maximize",
+                    Category::ControlNet => "scan-line",
+                    Category::TextEncoder => "type",
                     _ => "layers",
                 };
                 if list_row(ui, ("ai_img_model", path.as_str()), sel, icon, &f.name(), &meta.join(" · "), status, false).clicked() {
@@ -172,6 +178,16 @@ impl App {
             if f.category == Category::Upscale && ui.button(lang.t("Zum Hochskalieren verwenden", "Use for upscaling")).clicked() {
                 self.img.form.mode = crate::imagegen::params::Mode::Upscale;
                 self.img.form.upscaler = path.to_string();
+                self.local_ai.view = View::Images;
+                self.local_ai.detail = false;
+            }
+            // ControlNet (#484): für den nächsten Auftrag wählen (Steuerbild wählt der Nutzer in „Bilder“).
+            if f.category == Category::ControlNet && ui.button(lang.t("Als ControlNet verwenden", "Use as ControlNet")).clicked() {
+                let c = self.img.form.control.get_or_insert_with(Default::default);
+                c.model = path.to_string();
+                if self.img.form.mode == crate::imagegen::params::Mode::Upscale {
+                    self.img.form.mode = crate::imagegen::params::Mode::Txt2img;
+                }
                 self.local_ai.view = View::Images;
                 self.local_ai.detail = false;
             }
@@ -338,7 +354,7 @@ impl App {
                     crate::platform::open::folder(&own);
                 }
             });
-            ui.label(RichText::new(lang.t("Paneldeck legt darin checkpoints, loras, vae, upscale und embeddings an.", "Paneldeck creates checkpoints, loras, vae, upscale and embeddings inside it.")).small().color(dim));
+            ui.label(RichText::new(lang.t("Paneldeck legt darin checkpoints, loras, vae, upscale, embeddings, text_encoders, controlnet und detect an.", "Paneldeck creates checkpoints, loras, vae, upscale, embeddings, text_encoders, controlnet and detect inside it.")).small().color(dim));
             ui.label(lang.t("Weitere Ordner (nur lesen, z. B. von ComfyUI oder A1111)", "More folders (read only, e.g. from ComfyUI or A1111)"));
             let mut remove = None;
             for (i, d) in s.extra_dirs.iter().enumerate() {
@@ -360,6 +376,15 @@ impl App {
                     }
                 }
             }
+            ui.add_space(S2);
+            // Agenten (#484): eingreifend, darum standardmäßig aus; gilt für externe Agenten (MCP) und lokale Chats.
+            ui.label(RichText::new(lang.t("Agenten", "Agents")).strong());
+            let r = ui.checkbox(&mut s.agents, lang.t("Agenten dürfen Bilder erzeugen", "Agents may generate images"));
+            tutorial::spot_rect(ui, Spot::ImageGenAgents, r.rect);
+            ui.label(RichText::new(lang.t(
+                "Gilt für externe Agenten (MCP, Stufe Steuern) und für lokale Chats, bei denen die Bild-Werkzeuge angehakt sind (Einstellungen → Modelle). Ihre Aufträge stehen hinter deinen; ihre Bilder tragen in der Galerie die Herkunft „Agent“. Agenten sehen nur Bilder von Agenten und löschen nie etwas.",
+                "Applies to external agents (MCP, level Control) and to local chats with the image tools ticked (Settings → Models). Their jobs queue behind yours; their images carry the origin “agent” in the gallery. Agents only see images of agents and never delete anything.",
+            )).small().color(dim));
             ui.add_space(S2);
             ui.label(RichText::new(lang.t("Galerie", "Gallery")).strong());
             ui.checkbox(&mut s.backup_gallery, lang.t("Bilder der Galerie in die Vollsicherung aufnehmen (die Datenbank immer)", "Include gallery images in the full backup (the database always)"));

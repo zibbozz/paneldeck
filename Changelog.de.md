@@ -7,6 +7,20 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Lokale Bildgenerierung, zweite Welle** (#484): **Ketten** nach dem Grundbild – *Hochskalieren* (ESRGAN aus dem Ordner `upscale` und/oder Lanczos, Faktor 1–8), *Hires-Durchgang* (Bild zu Bild mit niedriger Stärke, eigenes Modell, Schritte, Sampler, CFG und Prompt möglich; große Bilder in überlappenden Kacheln, die weich verblendet werden) und *Details nachbessern* (von Hand gewählte Bereiche werden mit Rand ausgeschnitten, größer neu gemalt und mit weicher Kante zurückgesetzt). Bis zu 8 Stufen, jede abschaltbar; in die Galerie kommt je Bild nur das Ergebnis. Ketten lassen sich als Vorlagen in `chain-templates.json` speichern und als JSON (`paneldeck_image_chain`) exportieren und importieren. Modelle einer Kette oder Vorlage müssen in den Modellordnern liegen – eine fremde Vorlage lädt nie einen beliebigen Pfad.
+- **ControlNet** (#484): neuer Modellordner `controlnet`; ein ControlNet-Modell wird mit dem Bildmodell geladen, Steuerbild und Stärke (0–2) gehen mit jedem Auftrag bzw. jeder Stufe der Kette mit. *Canny*-Kanten sind eingebaut (Schwellen wie in A1111: 100/200); Posen-, Tiefen- und andere Karten werden so verwendet, wie sie sind.
+- **Geteilte Modelle** (#484): neuer Modellordner `text_encoders` für CLIP-L, CLIP-G und T5-XXL. Reine Diffusionsdateien (SD3, Flux) bekommen ihre Text-Encoder automatisch von dort (nach Dateikopf oder Name) oder wie gewählt; ein fehlender Encoder wird vor dem Laden genannt. Der Ordner `detect` listet auch `.onnx`-Erkenner (die automatische Erkennung für *Details nachbessern* folgt später).
+- **Werkzeuge für Agenten zur Bildgenerierung** (#484): `list_image_models` (Modelle, LoRAs, VAEs, ControlNets, Hochskalierer, Text-Encoder und Kettenvorlagen – Kennungen und Namen, nie Pfade), `get_image_job`, `read_image` und `generate_image`, alle nur mit Stufe Steuern. Sie wirken nur, wenn der Nutzer *Agenten dürfen Bilder erzeugen* einschaltet (`image_gen.agents`, Standard aus; sonst `forbidden`/`switch_off`), sind für lokale Chats aus, bis sie angehakt werden, laufen hinter allen Aufträgen des Nutzers, sehen nur Bilder und Aufträge von Agenten und nehmen Modelle nur per Kennung aus den Modellordnern. Bildpfade in Antworten liegen immer im Datenordner; ein Werkzeug zum Löschen gibt es nicht. Thema `images` in `get_instructions`.
+- *Local AI* → *Bilder* (#484): neue, zugeklappte Abschnitte *ControlNet* (Modell, Vorverarbeitung keine/Canny mit Schwellen, Stärke, Steuerbild) und *Stufen nach dem Erzeugen* (Stufen hinzufügen, abschalten, umsortieren und entfernen, jede mit eigenen Werten und eigenem ControlNet; die Ergebnisgröße wird angezeigt; *Vorlage ▾* wendet Ketten an, speichert, löscht, importiert und exportiert sie; *Bereiche ziehen …* öffnet ein Fenster, in dem die Bereiche einer Detail-Stufe über dem Eingabebild bzw. dem letzten Bild gezogen werden). *Erweitert* zeigt die Text-Encoder von Flux/SD3-Dateien (automatisch oder gewählt, fehlende werden genannt). Der Fortschritt nennt die Stufe der Kette (z. B. „Stufe 2/3: Hires-Durchgang“).
+- *Modelle*: Die Gruppe *Bildmodelle* listet auch Text-Encoder und ControlNets; ein ControlNet hat *Als ControlNet verwenden*. Einstellungen → Modelle → *Bilderzeugung*: Schalter *Agenten dürfen Bilder erzeugen* (Standard aus).
+- Tutorial: drei neue Schritte zu ControlNet, den Stufen nach dem Erzeugen und Bildern für Agenten und Chats.
+- Datenformat: `settings.json` → `image_gen.agents`; die Parameter eines Bildauftrags bekommen `encoders`, `control` und `chain` (alle optional); neue Datei `chain-templates.json` im Datenordner.
+- Build: `tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all` lädt und prüft die gepinnten Archive von stable-diffusion.cpp für CUDA (#482), Linux und macOS (nur die gepinnten Release-URLs, SHA-256, Größe; danach offline).
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -976,6 +990,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

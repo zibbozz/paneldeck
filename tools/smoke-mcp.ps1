@@ -1922,6 +1922,8 @@ c.close()
     $f = "$data\settings.json"
     $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
     foreach ($p in @('llm_servers', 'last_chat_model')) { if ($j.PSObject.Properties.Name -contains $p) { $j.PSObject.Properties.Remove($p) } }
+    # Bildgenerierung (#484): Schalter image_gen.agents nur fuer den Block mit $script:imgAgents
+    if ($script:imgAgents) { $j | Add-Member -Force image_gen ([pscustomobject]@{ agents = $true }) } elseif ($j.PSObject.Properties.Name -contains 'image_gen') { $j.PSObject.Properties.Remove('image_gen') }
     $t = ($j | ConvertTo-Json -Depth 10) -replace '^\s*\{', ('{"llm_servers":[' + $srvJson + $llamaPart + '],')
     [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding $false))
   }
@@ -1930,6 +1932,16 @@ c.close()
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'tools/list (Steuern): read_chat, send_chat_message, list_models' ($names -contains 'read_chat' -and $names -contains 'send_chat_message' -and $names -contains 'list_models')
+  # Bildgenerierung (#484): vier Werkzeuge; der Schalter image_gen.agents ist standardmaessig aus -> forbidden/switch_off
+  Check 'Bilder (Steuern): list_image_models, generate_image, get_image_job, read_image in tools/list (#484)' ($names -contains 'list_image_models' -and $names -contains 'generate_image' -and $names -contains 'get_image_job' -and $names -contains 'read_image') ($names -join ',')
+  $gi = Tool 'generate_image' @{ prompt = 'smoke' }
+  Check 'Bilder: generate_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $gi) -eq 'forbidden' -and $gi.data.error.reason -eq 'switch_off' -and $gi.text -match 'image_gen.agents') $gi.text
+  $li = Tool 'list_image_models'
+  Check 'Bilder: list_image_models ohne Schalter -> forbidden/switch_off (#484)' ((Code $li) -eq 'forbidden' -and $li.data.error.reason -eq 'switch_off') $li.text
+  $ri = Tool 'read_image' @{ image = 'x' }
+  Check 'Bilder: read_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $ri) -eq 'forbidden' -and $ri.data.error.reason -eq 'switch_off') $ri.text
+  $gt = Tool 'get_instructions' @{ topic = 'images' }
+  Check 'get_instructions: Thema images nennt die Bild-Werkzeuge (#484)' (-not $gt.err -and $gt.text -match 'generate_image' -and $gt.text -match 'switch_off') $gt.text
   $lm = Tool 'list_models'
   $fs = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-smoke' }
   Check 'list_models: Fake-Server mit Modell und Host:Port, ohne Schluessel und Adresse' ($fs.name -eq 'Fake' -and $fs.host -eq "127.0.0.1:$fakePort" -and @($fs.models).Count -eq 2 -and $fs.models[0].name -eq 'fake-model' -and $fs.models[0].level -eq 'Control' -and $fs.models[0].level_chosen -eq $true -and $fs.models[1].level_chosen -eq $false -and $lm.text -notmatch 'http://' -and $lm.text -notmatch 'api_key') $lm.text
@@ -2290,11 +2302,33 @@ c.close()
   Check 'wait_for_status bei offener Frage: Zeitlimit mit needs_you' ($wq.data.timed_out -eq $true -and $wq.data.needs_you -eq $true -and $wq.data.status -eq 'approval') $wq.text
   [void](Tool 'close_session' @{ session = $raw.data.id })
   Check 'close_session: selbst angelegter Chat' (-not (Tool 'close_session' @{ session = $C }).err)
+  # Bildgenerierung mit Schalter (#484, 3.11.0): ohne Bildmodell im Arbeitsordner -> leere Listen, nie Pfade; Auftraege und
+  # Bilder des Nutzers bzw. unbekannte Kennungen -> not_found. Nichts wird erzeugt (kein Modell, kein sd-server).
+  $script:imgAgents = $true
+  Set-Level 'Control' -Tray
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 2
+  $li = Tool 'list_image_models'
+  Check 'Bilder mit Schalter: list_image_models ohne Modelle -> leere Listen, keine Pfade (#484)' (-not $li.err -and @($li.data.models).Count -eq 0 -and @($li.data.controlnets).Count -eq 0 -and @($li.data.text_encoders).Count -eq 0 -and $null -ne $li.data.chain_templates -and $li.text -notmatch '"path"') $li.text
+  $gi = Tool 'generate_image' @{ prompt = 'smoke'; timeout_secs = 0 }
+  Check 'Bilder mit Schalter: generate_image ohne Bildmodell -> not_found (#484)' ((Code $gi) -eq 'not_found') $gi.text
+  $gb = Tool 'generate_image' @{ prompt = 'smoke'; model = 'C:\Windows\x.safetensors'; timeout_secs = 0 }
+  Check 'Bilder mit Schalter: generate_image mit Pfad als Modell -> not_found (#484)' ((Code $gb) -eq 'not_found') $gb.text
+  $gj = Tool 'get_image_job' @{ job = 999999 }
+  Check 'Bilder mit Schalter: get_image_job unbekannt -> not_found (#484)' ((Code $gj) -eq 'not_found') $gj.text
+  $ri = Tool 'read_image' @{ image = 'nope' }
+  Check 'Bilder mit Schalter: read_image unbekannt -> not_found (#484)' ((Code $ri) -eq 'not_found') $ri.text
+  $script:imgAgents = $false
   Set-Level 'Read' -Tray
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Nur lesen: read_chat und list_models ja, send_chat_message nein' ($names -contains 'read_chat' -and $names -contains 'list_models' -and $names -notcontains 'send_chat_message')
+  Check 'Nur lesen: keins der vier Bild-Werkzeuge (nur Steuern, #484)' ($names -notcontains 'list_image_models' -and $names -notcontains 'get_image_job' -and $names -notcontains 'read_image' -and $names -notcontains 'generate_image') ($names -join ',')
+  $gr = Tool 'generate_image' @{ prompt = 'x' }
+  Check 'Nur lesen: generate_image verboten (forbidden/level) (#484)' ((Code $gr) -eq 'forbidden' -and $gr.data.error.reason -eq 'level') $gr.text
+  $lr = Tool 'list_image_models'
+  Check 'Nur lesen: list_image_models verboten (forbidden/level) (#484)' ((Code $lr) -eq 'forbidden' -and $lr.data.error.reason -eq 'level') $lr.text
   Check 'Nur lesen: send_chat_message verboten (forbidden)' ((Code (Tool 'send_chat_message' @{ session = 950; text = 'x' })) -eq 'forbidden')
   Check 'Nur lesen: create_session kind=chat verboten (forbidden)' ((Code (Tool 'create_session' @{ kind = 'chat' })) -eq 'forbidden')
   # Themes (#309): nur lesen, Stufe Lesen.

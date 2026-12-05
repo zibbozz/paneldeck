@@ -81,6 +81,8 @@ pub(crate) struct ImgUi {
     pub(crate) st: super::styles_ui::StylesState,
     pub(crate) convert: Option<Convert>,
     pub(crate) convert_quant: crate::imagegen::cli::Quant,
+    /// Stufenkette, Vorlagen und „Bereiche ziehen“ (#484).
+    pub(crate) chain: super::image_chain::ChainUi,
 }
 
 impl ImgUi {
@@ -121,6 +123,7 @@ impl Default for ImgUi {
             st: Default::default(),
             convert: None,
             convert_quant: crate::imagegen::cli::Quant::Q8_0,
+            chain: Default::default(),
         }
     }
 }
@@ -171,6 +174,9 @@ fn meta_col_static() -> Color32 {
 
 /// Stufe von sd-server als Text.
 fn stage_label(stage: &str, lang: Lang) -> String {
+    if let Some(t) = super::image_chain::chain_stage_label(stage, lang) {
+        return t;
+    }
     match stage {
         "loading" => lang.t("Modell wird geladen", "Loading the model").into(),
         "conditioning" => lang.t("Prompt wird gelesen", "Reading the prompt").into(),
@@ -483,6 +489,7 @@ impl App {
                 });
             });
             self.img_mask_window(&ctx);
+            self.img_regions_window(&ctx);
             return;
         }
         egui::SidePanel::left(style::salted(Id::new("img_inputs")))
@@ -513,6 +520,7 @@ impl App {
             self.img_preview(ui, h.max(200.0));
         });
         self.img_mask_window(&ctx);
+        self.img_regions_window(&ctx);
         let _ = lang;
     }
 
@@ -713,6 +721,11 @@ impl App {
         ui.add_space(S1);
         egui::CollapsingHeader::new(lang.t("Erweitert", "Advanced")).id_salt("img_adv").default_open(false).show(ui, |ui| self.img_advanced(ui, fam));
         show_err(ui, "loras");
+        // Zweite Welle (#484): ControlNet des Auftrags und Stufen nach dem Erzeugen (beide zugeklappt, standardmäßig aus).
+        ui.add_space(S1);
+        self.img_control_section(ui);
+        show_err(ui, "control");
+        self.img_chain_section(ui);
         ui.add_space(S3);
         self.img_buttons(ui);
     }
@@ -854,6 +867,8 @@ impl App {
         if !emb.is_empty() {
             ui.label(RichText::new(format!("{} {}", lang.t("Embeddings (Name im Prompt):", "Embeddings (name in the prompt):"), emb.join(", "))).small().color(meta_col(ui)));
         }
+        // Text-Encoder für Flux/SD3-Dateien ohne eigene (#484).
+        self.img_encoder_rows(ui, fam);
     }
 
     /// Erzeugen / In Warteschlange (+ Fehler und Hinweise).
