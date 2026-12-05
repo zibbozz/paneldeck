@@ -1,26 +1,27 @@
 #!/bin/bash
 # Verwendung: tools/release.sh <version> [--build] [--publish] [--detach] [--skip-tests] [--skip-smoke] [--no-git] [--ignore-defender]
-#                                        [--no-langpack] [--no-llamacpp]
+#                                        [--no-langpack] [--no-llamacpp] [--no-cuda]
 #
 # Release-Lauf für den Branch release/x.y (siehe CLAUDE.md, „Branching- und Release-Strategie“). Dieses Skript committet NICHT:
 # Versionsnummer, Changelog-Datum und Titel kommen vorher über einen Pull Request in release/x.y (tools/release-prep.sh).
 # Zwei getrennte Schritte – gebaut wird genau EINMAL, veröffentlicht wird der fertige, geprüfte Build:
-#   --build          (Standard ohne Modus) Vorprüfungen → Tests → Release-Build → Sprachpaket und llama.cpp → Installer → ZIPs
+#   --build          (Standard ohne Modus) Vorprüfungen → Tests → Release-Build → Sprachpaket, llama.cpp, CUDA-Paket → Installer → ZIPs
 #                    → Defender → Größen → Smoke- und Update-Test → SHA256SUMS.txt. Kein Tag, kein Push. Auf release/x.y startet
 #                    es außerdem gleich zu Beginn die Linux-/macOS-Pakete in GitHub Actions (release-build.yml per
 #                    workflow_dispatch, veröffentlicht nichts), damit sie zum --publish fertig sind.
 #                    Jede Stufe hält ihr Ergebnis in dist/release-<v>/state.json fest (Commit, Optionen, SHA-256 jeder Datei,
 #                    Defender-Ergebnis je Datei). Ein erneuter Aufruf mit demselben Commit überspringt jede fertige Stufe, deren
 #                    Dateien noch da und unverändert sind (Fortsetzen nach Abbruch oder Absturz); ändert sich die Ausgabe einer
-#                    Stufe, laufen alle späteren neu. Anderer Commit oder andere --no-langpack/--no-llamacpp → alles von vorn
-#                    (W6: die dist/-Dateien dieser Version werden dann gelöscht).
-#                    Sprachpaket und llama.cpp liegen fertig gebaut und geprüft im Komponenten-Cache (PANELDECK_RELEASE_CACHE,
-#                    Standard E:\paneldeck-test\release-cache bzw. ~/.cache/paneldeck-release), Schlüssel = SHA-256 ihrer
-#                    Eingaben (langpack.json/langpack.py/Lockfiles/Startdateien bzw. llamacpp.json/llamacpp.py/Lizenztexte).
+#                    Stufe, laufen alle späteren neu. Anderer Commit oder andere --no-langpack/--no-llamacpp/--no-cuda → alles
+#                    von vorn (W6: die dist/-Dateien dieser Version werden dann gelöscht).
+#                    Sprachpaket, llama.cpp und CUDA-Paket liegen fertig gebaut und geprüft im Komponenten-Cache
+#                    (PANELDECK_RELEASE_CACHE, Standard E:\paneldeck-test\release-cache bzw. ~/.cache/paneldeck-release),
+#                    Schlüssel = SHA-256 ihrer Eingaben (langpack.json/langpack.py/Lockfiles/Startdateien bzw.
+#                    llamacpp.json/llamacpp.py/Lizenztexte bzw. cudapack.json/cudapack.py/llamacpp.json/llamacpp.py/CUDA-Lizenztexte).
 #                    Gleiche Eingaben = gleicher Ordner: über Läufe und Versionen hinweg nicht neu gebaut und nicht neu geprüft,
 #                    nur der Inhalts-Hash wird vor dem Einbau nachgerechnet.
 #   --publish        nur veröffentlichen: prüft, dass dist/ der vollständige Build genau dieses Commits von release/x.y ist
-#                    (alle Stufen fertig, alle SHA-256 gleich, nicht mit --no-langpack/--no-llamacpp/--no-git gebaut, Defender
+#                    (alle Stufen fertig, alle SHA-256 gleich, nicht mit --no-langpack/--no-llamacpp/--no-cuda/--no-git gebaut, Defender
 #                    überall sauber), wartet auf die Linux-/macOS-Pakete (früh gestarteter Lauf, sonst jetzt starten), setzt
 #                    und pusht das Tag v<version>, legt das GitHub-Release an (bzw. lädt bei einem halb angelegten Release nur
 #                    die fehlenden Dateien hoch) und prüft es mit tools/check-release.sh. Ohne gültigen Build bricht es ab und
@@ -37,8 +38,9 @@
 #                    Ein späteres --build ohne diese Optionen holt nur die übersprungenen Prüfungen nach.
 #   --no-langpack    Sprachpaket (#368) weglassen (= SKIP_LANGPACK=1): kein ZIP mit Sprachpaket, keine Installer-Komponente; Probelauf ohne Cache/Netz
 #   --no-llamacpp    llama.cpp (#404) weglassen (= SKIP_LLAMACPP=1); beide Optionen zusammen bauen nur Setup.exe und das kleine ZIP
-#                    --publish lehnt einen so gebauten Build ab (ein Release braucht alle vier Windows-Dateien).
-#                    In GitHub Actions (GITHUB_ACTIONS=true) werden beide Pakete automatisch ausgelassen: der Cache liegt nur auf dem
+#   --no-cuda        CUDA-Paket (#482, paneldeck-<v>-cuda-pack.zip) weglassen (= SKIP_CUDA=1); Probelauf ohne die großen CUDA-Archive
+#                    --publish lehnt einen so gebauten Build ab (ein Release braucht alle fünf Windows-Dateien).
+#                    In GitHub Actions (GITHUB_ACTIONS=true) werden alle drei Pakete automatisch ausgelassen: der Cache liegt nur auf dem
 #                    Build-Rechner und CI lädt nichts (kostenlos, kein Netz). Das Release baut der Nutzer lokal.
 #   --ignore-defender  trotz Defender-Treffer weitermachen (nur nach Rücksprache mit dem Nutzer; Fehlalarm vorher bei Microsoft melden).
 #                    Beim --build wird ein übergangener Treffer bzw. „Prüfung nicht möglich“ festgehalten; --publish lehnt den
@@ -46,8 +48,8 @@
 # Umgebung: CARGO_CMD (optional) ersetzt `cargo`, z. B. CARGO_CMD="bash /e/paneldeck-test/cargo-serial.sh" (nur ein cargo-Lauf
 #   gleichzeitig). PANELDECK_TEST_ROOT: Temp-Ordner für Smoke- und Update-Test. Nie zwei Läufe derselben Version gleichzeitig
 #   (Sperre dist/release-<v>/lock).
-# Defender-Prüfung (Windows, Vorgabe des Nutzers): paneldeck.exe, paneldeck-ls.exe, beide Installer, beide ZIPs, die Archive des
-#   Sprachpakets und von llama.cpp und das fertige Sprachpaket werden VOR jedem Tag mit tools/defender-scan.ps1 geprüft (einzeln,
+# Defender-Prüfung (Windows, Vorgabe des Nutzers): paneldeck.exe, paneldeck-ls.exe, beide Installer, beide ZIPs, das CUDA-Paket, die
+#   Archive des Sprachpakets, von llama.cpp und des CUDA-Pakets und das fertige Sprachpaket werden VOR jedem Tag mit tools/defender-scan.ps1 geprüft (einzeln,
 #   je Datei festgehalten – ein Fortsetzen prüft eine saubere, unveränderte Datei nicht erneut); bei einem Treffer bricht das Skript
 #   ab und gibt die Werte für das Microsoft-Formular aus. „Prüfung nicht möglich“ (Exit 3) bricht mit --publish ebenfalls ab.
 #   Jeder andere Exit-Code (4 = Fehler im Prüfskript, Traceback, fehlende Datei …) bricht immer ab, auch mit --ignore-defender (G15).
@@ -63,7 +65,7 @@ cd "$(dirname "$0")/.."
 
 V="${1:?Version fehlt}"; shift
 UNTIL=""; BUILD=0; PUBLISH=0; DETACH=0; NOGIT=0; SKIP_SMOKE=0; SKIP_TESTS=0; IGNORE_DEFENDER=0
-SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
+SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"; SKIP_CUDA="${SKIP_CUDA:-0}"
 PASS_ARGS=()
 for a in "$@"; do
   case "$a" in
@@ -76,6 +78,7 @@ for a in "$@"; do
     --skip-tests) SKIP_TESTS=1 ;;
     --no-langpack) SKIP_LANGPACK=1 ;;
     --no-llamacpp) SKIP_LLAMACPP=1 ;;
+    --no-cuda) SKIP_CUDA=1 ;;
     --until=*) UNTIL="${a#--until=}"; BUILD=1 ;;
     *) echo "Unbekannte Option: $a"; exit 1 ;;
   esac
@@ -86,17 +89,17 @@ done
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Ungültige Version (erwartet x.y.z): $V"; exit 1; }
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   # CI hat keinen lokalen Cache der optionalen großen Pakete und lädt nichts: sauber auslassen (kein Fehler).
-  echo "Hinweis: GitHub Actions – Sprachpaket (#368) und llama.cpp (#404) werden ausgelassen (Cache nur auf dem Build-Rechner); es entstehen nur Setup.exe und das kleine ZIP."
-  SKIP_LANGPACK=1; SKIP_LLAMACPP=1
+  echo "Hinweis: GitHub Actions – Sprachpaket (#368), llama.cpp (#404) und CUDA-Paket (#482) werden ausgelassen (Cache nur auf dem Build-Rechner); es entstehen nur Setup.exe und das kleine ZIP."
+  SKIP_LANGPACK=1; SKIP_LLAMACPP=1; SKIP_CUDA=1
 fi
-export SKIP_LANGPACK SKIP_LLAMACPP
-# W6: Ein Release braucht die vier Windows-Dateien aus einem vollständigen Build – nie einen Probe-Build ohne die großen Pakete.
-if [ "$PUBLISH" = 1 ] && { [ "$SKIP_LANGPACK" = 1 ] || [ "$SKIP_LLAMACPP" = 1 ]; }; then
-  echo "--publish geht nicht mit --no-langpack/--no-llamacpp (bzw. SKIP_LANGPACK/SKIP_LLAMACPP/GitHub Actions): ein Release braucht alle vier Windows-Dateien"; exit 1
+export SKIP_LANGPACK SKIP_LLAMACPP SKIP_CUDA
+# W6: Ein Release braucht die fünf Windows-Dateien aus einem vollständigen Build – nie einen Probe-Build ohne die großen Pakete.
+if [ "$PUBLISH" = 1 ] && { [ "$SKIP_LANGPACK" = 1 ] || [ "$SKIP_LLAMACPP" = 1 ] || [ "$SKIP_CUDA" = 1 ]; }; then
+  echo "--publish geht nicht mit --no-langpack/--no-llamacpp/--no-cuda (bzw. SKIP_LANGPACK/SKIP_LLAMACPP/SKIP_CUDA/GitHub Actions): ein Release braucht alle Windows-Dateien"; exit 1
 fi
 [ "$PUBLISH" = 1 ] && [ "$NOGIT" = 1 ] && { echo "--publish und --no-git passen nicht zusammen"; exit 1; }
 if [ -n "$UNTIL" ]; then
-  case " tests build smoke langpack llamacpp installers package defender sizes updatetest sums " in *" $UNTIL "*) ;; *) echo "--until=$UNTIL: unbekannter Schritt (tests build smoke langpack llamacpp installers package defender sizes updatetest sums)"; exit 1 ;; esac
+  case " tests build smoke langpack llamacpp cudapack installers package defender sizes updatetest sums " in *" $UNTIL "*) ;; *) echo "--until=$UNTIL: unbekannter Schritt (tests build smoke langpack llamacpp cudapack installers package defender sizes updatetest sums)"; exit 1 ;; esac
   [ "$PUBLISH" = 1 ] && { echo "--until und --publish passen nicht zusammen (erst alle Schritte, dann tools/release/7-publish.sh)"; exit 1; }
 fi
 
@@ -227,7 +230,7 @@ if [ "$NOGIT" = 1 ] && [ -n "$(git status --porcelain)" ]; then
   SRC_ID="$SRC_ID+dirty-$({ git diff HEAD --binary; git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-16)"
 fi
 # Optionen, die den Inhalt der Release-Dateien ändern (die anderen ändern nur, welche Prüfungen gelaufen sind)
-OPT_ID="langpack=$([ "$SKIP_LANGPACK" = 1 ] && echo no || echo yes) llamacpp=$([ "$SKIP_LLAMACPP" = 1 ] && echo no || echo yes)"
+OPT_ID="langpack=$([ "$SKIP_LANGPACK" = 1 ] && echo no || echo yes) llamacpp=$([ "$SKIP_LLAMACPP" = 1 ] && echo no || echo yes) cuda=$([ "$SKIP_CUDA" = 1 ] && echo no || echo yes)"
 
 # Früher Start der Linux-/macOS-Pakete (auf release/x.y, nicht in CI): release-build.yml per workflow_dispatch auf genau diesem
 # Commit von release/x.y, damit die CI-Builds (macOS ca. 19 min, ohne Cache) parallel zum lokalen Teil laufen und zum --publish
@@ -327,10 +330,10 @@ worst() { # worst <status>…: clean < unavailable < ignored
 }
 
 # ------------------------------------------------------------------------------------------------------------ Build
-# Stufen in fester Reihenfolge. Erzeugende Stufen (build, langpack, llamacpp, installers, package, sums): ändert sich ihre Ausgabe
-# gegenüber dem festgehaltenen Stand, laufen alle späteren Stufen neu (RERUN=1, ihre Einträge werden vergessen). Prüfstufen
+# Stufen in fester Reihenfolge. Erzeugende Stufen (build, langpack, llamacpp, cudapack, installers, package, sums): ändert sich ihre
+# Ausgabe gegenüber dem festgehaltenen Stand, laufen alle späteren Stufen neu (RERUN=1, ihre Einträge werden vergessen). Prüfstufen
 # (tests, defender, smoke, updatetest) ändern nichts.
-STAGES=(tests build smoke langpack llamacpp installers package defender updatetest sums)
+STAGES=(tests build smoke langpack llamacpp cudapack installers package defender updatetest sums)
 RERUN=0
 # valid <stufe>: festgehaltener Status, solange in diesem Lauf keine frühere Stufe eine neue Ausgabe erzeugt hat
 valid() { [ "$RERUN" = 0 ] || return 0; st status "$STATE" "$1"; }
@@ -463,6 +466,52 @@ llamacpp_component() {
   fi
   echo "llama.cpp: Inhalts-Hash $LLAMA_HASH (Defender: $LLAMA_DEF)"
 }
+# CUDA-Paket (#482, nur Windows): CUDA-Build von llama.cpp (derselbe gepinnte Build) und nur die Laufzeit-DLLs cudart, cublas,
+# cublasLt (tools/cudapack.json, sha256 + GitHub-Digest), geladen nur hier in den Cache (PANELDECK_CUDAPACK_CACHE) und vor dem
+# ersten Ausführen (build startet llama-server --version) von Defender geprüft. Zu groß für Full-ZIP/Full-Installer (NSIS: über
+# 2 GiB Daten) → eigene Release-Datei paneldeck-<v>-cuda-pack.zip; „CUDA-Paket installieren“ lädt sie auf Klick. Der Inhalt hängt
+# nicht von der Programmversion ab (nur das Präfix im ZIP): fertig gebaut und geprüft im Komponenten-Cache <RCACHE>/cp-<schlüssel>/
+# (component.json wie oben). Kein Marker im Paket – der Inhalts-Hash steht nur in component.json und state.json.
+# Setzt CUDA_DIR, CUDA_HASH, CUDA_DEF.
+verify_cudapack() { # verify_cudapack <ordner> <hash>
+  local dir="$1" want="$2" got
+  [ -d "$dir" ] && [[ "$want" =~ ^[0-9a-f]{64}$ ]] || return 1
+  got="$(PYTHONUTF8=1 "$PY" tools/cudapack.py content-hash "$dir")" || return 1
+  [ "$got" = "$want" ] || { echo "   $dir: Inhalts-Hash $got ≠ festgehaltener $want"; return 1; }
+  PYTHONUTF8=1 "$PY" tools/cudapack.py licenses "$dir" --check >/dev/null || return 1
+}
+cudapack_component() {
+  local key dir
+  key="$(input_key tools/cudapack.json tools/cudapack.py tools/llamacpp.json tools/llamacpp.py tools/license-extra/cuda tools/license-extra/llamacpp)"
+  dir="$RCACHE/cp-${key:0:16}"; CUDA_DIR="$dir/cuda-pack"; CUDA_HASH=""; CUDA_DEF=""
+  if [ -f "$dir/component.json" ] && [ "$(st json-get "$dir/component.json" input_key)" = "$key" ]; then
+    CUDA_HASH="$(st json-get "$dir/component.json" content_sha256)"
+    echo "CUDA-Paket aus dem Komponenten-Cache: $dir (gebaut für $(st json-get "$dir/component.json" built_for), Inhalts-Hash $CUDA_HASH) – Hash wird nachgerechnet"
+    if verify_cudapack "$CUDA_DIR" "$CUDA_HASH"; then
+      CUDA_DEF="$(st json-get "$dir/component.json" defender)"
+    else
+      echo "   Cache-Eintrag passt nicht mehr – CUDA-Paket wird neu gebaut"; CUDA_HASH=""
+    fi
+  fi
+  if [ -z "$CUDA_HASH" ]; then
+    rm -rf "$dir"; mkdir -p "$dir"
+    PYTHONUTF8=1 "$PY" tools/cudapack.py fetch --locked
+    defender_run "Archive des CUDA-Pakets" env PYTHONUTF8=1 "$PY" tools/cudapack.py scan; CUDA_DEF="$DEF_STATUS"
+    PYTHONUTF8=1 "$PY" tools/cudapack.py build "$dir" --version "$V"
+    PYTHONUTF8=1 "$PY" tools/cudapack.py licenses "$CUDA_DIR" --check
+    CUDA_HASH="$(PYTHONUTF8=1 "$PY" tools/cudapack.py content-hash "$CUDA_DIR")" || { echo "Inhalts-Hash des CUDA-Pakets fehlgeschlagen"; exit 1; }
+    [[ "$CUDA_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "Inhalts-Hash des CUDA-Pakets ungültig: '$CUDA_HASH'"; exit 1; }
+    st json-write "$dir/component.json" "content_sha256=$CUDA_HASH" "input_key=$key" "built_for=$V" "built_at=$(date '+%Y-%m-%dT%H:%M:%S')" "defender=$CUDA_DEF"
+  elif [ "$CUDA_DEF" != clean ]; then
+    echo "   Defender-Ergebnis des Cache-Eintrags: ${CUDA_DEF:-keins} – Prüfung wird wiederholt"
+    PYTHONUTF8=1 "$PY" tools/cudapack.py fetch --locked
+    defender_run "Archive des CUDA-Pakets" env PYTHONUTF8=1 "$PY" tools/cudapack.py scan; CUDA_DEF="$DEF_STATUS"
+    st json-write "$dir/component.json" "content_sha256=$CUDA_HASH" "input_key=$key" "built_for=$(st json-get "$dir/component.json" built_for)" "built_at=$(st json-get "$dir/component.json" built_at)" "defender=$CUDA_DEF"
+  else
+    echo "   unverändert und sauber geprüft – nicht neu gebaut, nicht neu geprüft"
+  fi
+  echo "CUDA-Paket: Inhalts-Hash $CUDA_HASH (Defender: $CUDA_DEF)"
+}
 # Wurde die Stufe einer Komponente übersprungen, kommen Ordner und Hash aus state.json; bevor eine spätere Stufe sie einbaut,
 # wird der Inhalt einmal nachgerechnet.
 COMP_VERIFIED=1
@@ -470,6 +519,7 @@ need_components() {
   [ "$COMP_VERIFIED" = 1 ] && return 0
   if [ -n "$PACK_DIR" ]; then verify_component langpack "$PACK_DIR" "$PACK_HASH" || { echo "Sprachpaket $PACK_DIR passt nicht mehr zum festgehaltenen Inhalts-Hash – dist/release-$V/state.json löschen und neu bauen"; exit 1; }; fi
   if [ -n "$LLAMA_DIR" ]; then verify_component llamacpp "$LLAMA_DIR" "$LLAMA_HASH" || { echo "llama.cpp $LLAMA_DIR passt nicht mehr zum festgehaltenen Inhalts-Hash – dist/release-$V/state.json löschen und neu bauen"; exit 1; }; fi
+  if [ -n "$CUDA_DIR" ]; then verify_cudapack "$CUDA_DIR" "$CUDA_HASH" || { echo "CUDA-Paket $CUDA_DIR passt nicht mehr zum festgehaltenen Inhalts-Hash – dist/release-$V/state.json löschen und neu bauen"; exit 1; }; fi
   COMP_VERIFIED=1
 }
 
@@ -479,7 +529,7 @@ need_components() {
 # H16 – GitHub nimmt höchstens 2 GiB je Release-Datei an: größer → Abbruch, bevor ein Tag entsteht oder gepusht wird.
 check_sizes() {
   local f s
-  for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip"; do
+  for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip" "paneldeck-$V-cuda-pack.zip"; do
     [ -f "dist/$f" ] || continue
     s="$(wc -c < "dist/$f" | tr -d ' ')"
     printf '  %-44s %6d MiB\n' "$f" "$((s / 1048576))"
@@ -500,7 +550,8 @@ check_sizes() {
 }
 
 SUMS_DIR="dist/sums-$V"
-WIN_FILES=("Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip")
+# ab 3.9.0 dazu das CUDA-Paket (#482) als eigene Release-Datei („CUDA-Paket installieren“ lädt sie, geprüft gegen SHA256SUMS.txt)
+WIN_FILES=("Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip" "paneldeck-$V-cuda-pack.zip")
 
 # Alle build-test-Läufe der CI für HEAD abgeschlossen und erfolgreich (mindestens einer)?
 ci_tests_green() {
@@ -523,14 +574,17 @@ do_build() {
     # W6: Dateien früherer Läufe dieser Version löschen – nichts aus einem alten Probelauf darf in SHA256SUMS.txt oder ins Release.
     rm -rf "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha256" "dist/Paneldeck-Setup-$V.exe" "dist/Paneldeck-Setup-$V-full.exe" \
       "dist/paneldeck-$V-windows-x64.zip" "dist/paneldeck-$V-windows-x64-full.zip" "dist/langpack-$V" "dist/llamacpp-$V" "dist/sums-$V" \
+      "dist/cudapack-$V" "dist/paneldeck-$V-cuda-pack.zip" \
       "dist/gh-title-$V.txt" "dist/gh-notes-$V.md" "dist/release-notes-$V.md" "$REL_DIR/publish"
     st init "$STATE" "version=$V" "src=$SRC_ID" "opts=$OPT_ID"
   fi
   st meta-set "$STATE" nogit "$NOGIT"
 
-  stage "Selbsttest Sprachpaket-Skript"
+  stage "Selbsttest Sprachpaket- und CUDA-Paket-Skript"
   # Prüfungen des Sprachpaket-Skripts ohne Netz (Inhalts-Hash unabhängig von der Version, Lockfiles, Pfadlängen, sichere Pfade)
   PYTHONUTF8=1 "$PY" tools/langpack.py selftest
+  # ebenso das CUDA-Paket (#482): Pins vollständig, gleicher llama.cpp-Build, Aufteilung, Größenentscheidung, Inhalts-Hash
+  PYTHONUTF8=1 "$PY" tools/cudapack.py selftest
   fetch_conpty   # dist/conpty/{conpty.dll,OpenConsole.exe} für Tests, Installer und ZIP (geprüft per SHA-256)
 
   stage tests "cargo test"
@@ -650,6 +704,26 @@ do_build() {
     llamacpp_component
     produced llamacpp "@dir=$LLAMA_DIR" "@hash=$LLAMA_HASH" "@defender=$LLAMA_DEF"
   fi
+
+  stage cudapack "CUDA-Paket (#482)"
+  CUDA_DIR=""; CUDA_HASH=""; CUDA_DEF=""
+  if [ "$IS_WIN" != 1 ] || [ "$SKIP_CUDA" = 1 ]; then
+    echo "   ausgelassen (SKIP_CUDA/--no-cuda bzw. nicht Windows)"
+    rm -f "dist/paneldeck-$V-cuda-pack.zip"
+    produced cudapack "@hash="
+  elif [ -n "$(valid cudapack)" ] && [ -n "$(st value "$STATE" cudapack hash)" ]; then
+    CUDA_DIR="$(st value "$STATE" cudapack dir)"; CUDA_HASH="$(st value "$STATE" cudapack hash)"; CUDA_DEF="$(st value "$STATE" cudapack defender)"
+    COMP_VERIFIED=0
+    skip_msg "dist/paneldeck-$V-cuda-pack.zip aus $CUDA_DIR, Inhalts-Hash $CUDA_HASH"
+  else
+    cudapack_component
+    # Release-Datei (Präfix paneldeck-<v>-cuda-pack/, also je Version neu gepackt) und Gegenprobe des Inhalts-Hashes am ZIP
+    PYTHONUTF8=1 "$PY" tools/cudapack.py zip "$CUDA_DIR" "dist/paneldeck-$V-cuda-pack.zip" --version "$V"
+    local ch
+    ch="$(PYTHONUTF8=1 "$PY" tools/cudapack.py zip-content-hash "dist/paneldeck-$V-cuda-pack.zip" "paneldeck-$V-cuda-pack/")" || { echo "Inhalts-Hash des CUDA-ZIPs fehlgeschlagen"; exit 1; }
+    [ "$ch" = "$CUDA_HASH" ] || { echo "Inhalts-Hash im CUDA-ZIP ($ch) ≠ CUDA-Paket ($CUDA_HASH)"; exit 1; }
+    produced cudapack "dist/paneldeck-$V-cuda-pack.zip" "@dir=$CUDA_DIR" "@hash=$CUDA_HASH" "@defender=$CUDA_DEF"
+  fi
   # COMP_VERIFIED=0: mindestens eine Komponente kam ungeprüft aus state.json – need_components rechnet nach, bevor sie eingebaut wird.
 
   stage installers "Lite- und Full-Installer (NSIS)"
@@ -706,10 +780,23 @@ do_build() {
         fi
       done
     fi
+    # Größenentscheidung des CUDA-Pakets (#482): passt CUDA in Full-ZIP (GitHub 2 GiB) und Full-Installer (NSIS 2 GiB Daten)?
+    # Paneldeck liefert CUDA als eigenes Paket aus; sagt die Prüfung „embed“, gibt es nur einen Hinweis.
+    if [ -n "$CUDA_DIR" ]; then
+      local full_for_plan="dist/paneldeck-$V-windows-x64-full.zip" cuda_plan
+      [ -f "$full_for_plan" ] || full_for_plan="dist/paneldeck-$V-windows-x64.zip"
+      [ -f "dist/paneldeck-$V-cuda-pack.zip" ] || { echo "dist/paneldeck-$V-cuda-pack.zip fehlt trotz CUDA-Paket"; exit 1; }
+      cuda_plan="$(PYTHONUTF8=1 "$PY" tools/cudapack.py plan --full-zip "$full_for_plan" --pack-zip "dist/paneldeck-$V-cuda-pack.zip" --cuda-dir "$CUDA_DIR")" \
+        || { echo "Größenprüfung des CUDA-Pakets fehlgeschlagen"; exit 1; }
+      echo "$cuda_plan"
+      if ! grep -qx 'decision: pack' <<<"$cuda_plan"; then
+        echo "HINWEIS: CUDA würde in Full-ZIP und Full-Installer passen – ausgeliefert wird trotzdem das eigene CUDA-Paket (Einbetten ist nicht umgesetzt, #482)."
+      fi
+    fi
     produced package "${OUT[@]}"
   fi
 
-  # Defender-Prüfung auf Fehlalarme (Windows): paneldeck.exe, paneldeck-ls.exe, beide Installer und beide ZIPs – vor Tag und
+  # Defender-Prüfung auf Fehlalarme (Windows): paneldeck.exe, paneldeck-ls.exe, beide Installer, beide ZIPs und das CUDA-Paket – vor Tag und
   # Veröffentlichung. Einzeln geprüft und je Datei (Name + SHA-256) festgehalten: ein Fortsetzen prüft eine sauber geprüfte,
   # unveränderte Datei nicht erneut (das Full-ZIP braucht allein viele Minuten).
   stage defender "Defender-Prüfung (tools/defender-scan.ps1)"
@@ -790,7 +877,7 @@ do_build() {
     mkdir -p "$SUMS_DIR"
     : > "$SUMS_DIR/SHA256SUMS.txt"
     local f
-    for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip"; do
+    for f in "Paneldeck-Setup-$V.exe" "paneldeck-$V-windows-x64.zip" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64-full.zip" "paneldeck-$V-cuda-pack.zip"; do
       [ -f "dist/$f" ] || continue
       printf '%s  %s\n' "$(sha256sum "dist/$f" | cut -d' ' -f1)" "$f" >> "$SUMS_DIR/SHA256SUMS.txt"
     done
@@ -830,18 +917,20 @@ verify_build() {
   [ -f "$STATE" ] || { echo "Kein Build für $V in $STATE – zuerst bauen: tools/release.sh $V --build (dann --publish)"; exit 1; }
   [ "$(st meta "$STATE" version)" = "$V" ] || bad "state.json gehört zu Version $(st meta "$STATE" version)"
   [ "$(st meta "$STATE" src)" = "$SRC_ID" ] || bad "Build stammt von $(st meta "$STATE" src), aktueller Stand ist $SRC_ID (neu bauen)"
-  [ "$(st meta "$STATE" opts)" = "langpack=yes llamacpp=yes" ] || bad "Build mit ausgelassenen Paketen ($(st meta "$STATE" opts); --no-langpack/--no-llamacpp) – kein Release"
+  [ "$(st meta "$STATE" opts)" = "langpack=yes llamacpp=yes cuda=yes" ] || bad "Build mit ausgelassenen Paketen ($(st meta "$STATE" opts); --no-langpack/--no-llamacpp/--no-cuda) – kein Release"
   [ "$(st meta "$STATE" nogit)" = 0 ] || bad "letzter Build lief mit --no-git (ohne die Release-Prüfungen) – auf $BRANCH_WANT mit --build fertigstellen"
-  for s in tests build langpack llamacpp installers package defender smoke updatetest sums; do
+  for s in tests build langpack llamacpp cudapack installers package defender smoke updatetest sums; do
     [ -n "$(st recorded "$STATE" "$s")" ] || bad "Stufe $s nicht fertig"
   done
   # jede Datei aller Stufen gegen ihren festgehaltenen SHA-256
   if ! st verify "$STATE" | sed 's/^/   ✗ /'; then fail=1; fi
   for f in "${WIN_FILES[@]}" "paneldeck-ls-$V.exe"; do
-    [ -f "dist/$f" ] || bad "dist/$f fehlt – ohne llama.cpp, Sprachpaket und paneldeck-ls kein Release"
+    [ -f "dist/$f" ] || bad "dist/$f fehlt – ohne llama.cpp, Sprachpaket, CUDA-Paket und paneldeck-ls kein Release"
   done
   PACK_HASH="$(st value "$STATE" langpack hash)"; LLAMA_HASH="$(st value "$STATE" llamacpp hash)"
   [[ "$PACK_HASH" =~ ^[0-9a-f]{64}$ ]] && [[ "$LLAMA_HASH" =~ ^[0-9a-f]{64}$ ]] || bad "Inhalts-Hash von Sprachpaket oder llama.cpp fehlt"
+  [[ "$(st value "$STATE" cudapack hash)" =~ ^[0-9a-f]{64}$ ]] || bad "Inhalts-Hash des CUDA-Pakets fehlt"
+  grep -q "  paneldeck-$V-cuda-pack.zip\$" "$SUMS_DIR/SHA256SUMS.txt" 2>/dev/null || bad "SHA256SUMS.txt nennt paneldeck-$V-cuda-pack.zip nicht"
   grep -qx "# paneldeck-langpack-content-sha256 $PACK_HASH" "$SUMS_DIR/SHA256SUMS.txt" 2>/dev/null || bad "SHA256SUMS.txt ohne passende Zeile paneldeck-langpack-content-sha256"
   grep -qx "# paneldeck-llamacpp-content-sha256 $LLAMA_HASH" "$SUMS_DIR/SHA256SUMS.txt" 2>/dev/null || bad "SHA256SUMS.txt ohne passende Zeile paneldeck-llamacpp-content-sha256"
   (cd dist && sha256sum -c --quiet "sums-$V/SHA256SUMS.txt") >/dev/null 2>&1 || bad "SHA256SUMS.txt passt nicht zu den Dateien in dist/"
@@ -854,6 +943,7 @@ verify_build() {
   done
   s="$(st value "$STATE" langpack defender)"; [ "$s" = clean ] || defbad+=("Sprachpaket: ${s:-nicht geprüft}")
   s="$(st value "$STATE" llamacpp defender)"; [ "$s" = clean ] || defbad+=("llama.cpp: ${s:-nicht geprüft}")
+  s="$(st value "$STATE" cudapack defender)"; [ "$s" = clean ] || defbad+=("CUDA-Paket (Archive): ${s:-nicht geprüft}")
   if [ ${#defbad[@]} -gt 0 ]; then
     for s in "${defbad[@]}"; do echo "   Defender: $s"; done
     if [ "$IGNORE_DEFENDER" = 1 ]; then echo "   WARNUNG: Defender nicht überall sauber – weiter wegen --ignore-defender"
@@ -999,8 +1089,8 @@ do_publish() {
   cat "$PUB_SUMS"
 
   stage publish-release "GitHub-Release v$V"
-  # Windows (ab 3.5.0): ZIP (mit llama.cpp), Full-ZIP (zusätzlich Sprachpaket), Lite- und Full-Installer – genau die geprüften
-  # Dateien des Builds; dazu Linux/macOS aus CI und SHA256SUMS.txt
+  # Windows (ab 3.5.0): ZIP (mit llama.cpp), Full-ZIP (zusätzlich Sprachpaket), Lite- und Full-Installer, ab 3.9.0 das CUDA-Paket
+  # – genau die geprüften Dateien des Builds; dazu Linux/macOS aus CI und SHA256SUMS.txt
   local ASSETS=() f PRE=()
   for f in "${WIN_FILES[@]}"; do ASSETS+=("dist/$f"); done
   for f in "${LINUX_FILES[@]}"; do ASSETS+=("$LINUX_DIR/$f"); done

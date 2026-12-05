@@ -522,6 +522,7 @@ impl App {
         let ed = self.editor_probe();
         Probe {
             time: self.mode == titlebar::Mode::Time,
+            local_ai: self.mode == titlebar::Mode::LocalAi,
             alarms: self.time.data.alarms.len(),
             editor: self.mode == titlebar::Mode::Editor,
             editor_docs: ed.docs,
@@ -614,6 +615,12 @@ impl App {
                 Prep::Time(sub) => {
                     self.set_mode(titlebar::Mode::Time);
                     self.time.sub = sub;
+                }
+                // Reiter „Local AI“ mit dieser Ansicht (#482).
+                Prep::LocalAi(v) => {
+                    self.set_mode(titlebar::Mode::LocalAi);
+                    self.local_ai.view = v;
+                    self.local_ai.detail = false;
                 }
                 Prep::EditorTree => self.editor_show_tree(),
                 Prep::EditorOutline => self.editor_show_outline(),

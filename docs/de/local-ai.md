@@ -1,0 +1,60 @@
+[← README](../../README.de.md) · [English](../en/local-ai.md) · **Deutsch**
+
+# Der Reiter Local AI
+
+Seit 3.9.0 steht alles rund um lokale Modelle in einem Reiter: **Local AI**, an zweiter Stelle in der Fensterleiste, direkt nach dem Terminal Hub (Chip-Symbol, **Alt+Umschalt+5**). Der Terminal Hub zeigt nur noch Terminals; deine Chats, Modelle, Systemprompts und Wissensdatenbanken sind hier. An deinen Daten ändert sich nichts: Chats bleiben in ihren Projekten und Ordnern, und die [Agenten-Schnittstelle](agent-interface.md) verhält sich wie bisher.
+
+## Ansichten
+
+Eine Zeile Pillen oben wechselt die Ansicht:
+
+| Ansicht | Was sie zeigt |
+|---|---|
+| **Chats** | links die Chat-Liste, rechts ein Chat – siehe [Chats mit lokalen Modellen](chat.md) |
+| **Modelle** | alle Modelle deiner Server, Speicher, Startwerte |
+| **Prompts** | die Bibliothek der Systemprompts |
+| **Wissen** | die [Wissensdatenbank](knowledge-base.md) |
+
+*Bilder* und *Galerie* folgen mit 3.10.0.
+
+- **Alt+1 … Alt+4** (macOS **Cmd+1 … 4**) und **Strg+Bild↓ / Strg+Bild↑** wechseln die Ansicht – nur im Reiter.
+- Die Pille *Chats* zählt Chats, die **auf deine Freigabe warten**; solange einer wartet, bekommt das Reitersymbol in der Fensterleiste einen gelben Punkt – auch aus dem Terminal Hub sichtbar. Die Pille *Wissen* zeigt den **Fortschritt beim Indexieren**.
+- Die **Speicheranzeige** oben rechts zeigt, wie voll Grafikspeicher (GPU) und Arbeitsspeicher sind, in jeder Ansicht. Sie misst etwa alle 2 Sekunden, solange der Reiter offen ist; der GPU-Teil braucht einen llama.cpp-Server mit GPU-Build (Vulkan oder CUDA). Ein Klick öffnet *Modelle*. Schmale Fenster lassen die Zahlen weg (sie stehen im Tooltip), sehr schmale die ganze Anzeige.
+- **Optionen …** führt zu den Einstellungsseiten der Modelle: Server und Build, Werkzeuge, Kompaktieren, Systemprompts, Agentenmodus, Wissensdatenbank.
+- **Strg+Klick** auf den Reiter öffnet ein neues Fenster in derselben Ansicht; danach hat jedes Fenster seine eigene Ansicht und Auswahl.
+- Die Befehls-Palette kennt *Local AI: Chats*, *Local AI: Modelle* usw.
+
+## Chats
+
+- Links: **Neuer Chat**, die Projekt-Pillen (die Zahl zählt die Chats je Projekt), ein Filter nach **Name, Modell oder #Tag** (**Strg+F**), die Chats (Ordner als aufklappbare Gruppen, Agenten-Chats mit der Marke *Agent*) und unten **Geladene Modelle**: jedes geladene Modell mit Zustand und **⏻** zum Entladen (ein Modell, das gerade antwortet, bleibt geladen). *Alle in „Modelle“ zeigen* öffnet die Modelle mit dem Filter *Geladen*.
+- Rechts: **ein Chat** in einer Spalte von höchstens 880 pt. Sein Kopf zeigt Zustand, Name und ID und **Chips** für das Modell (öffnet *Modelle* bei diesem Modell), den Systemprompt des Chats (öffnet *Prompts*) und die Wissensdatenbank (Datenbank und Modus wählen), dann den Füllstand, *In eigenem Fenster öffnen* und ein Menü (Umbenennen, Tags, ID kopieren, Schließen).
+- **Agentenmodus:** unter dem Kopf eine Zeile mit To-dos, Freigaben, Grenzen und dem Schalter **Im Projektordner ohne Nachfrage** (Standard aus); während eines Laufs zeigt eine **Statuszeile über der Eingabe** *Agent · Schritt 12/50 · 3 Dateien geändert · 4:12 · 41.2k Tokens · arbeitet* mit **■ Stopp**.
+- **Strg+Klick** auf einen Chat (oder der Fenster-Knopf in seinem Kopf) öffnet ihn in einem neuen Fenster. Ein Chat darf in mehreren Fenstern zugleich offen sein; sie zeigen dieselbe Unterhaltung.
+- Im Reiter öffnet **Strg+Umschalt+T** (das Kürzel *Neue Sitzung*) *Neuer Chat*; im Terminal Hub bleibt es *Neue Sitzung*. Die Kürzel *nächste/vorige Sitzung* wechseln zwischen den Chats.
+- Der Terminal Hub behält seinen Knopf **Neuer Chat**: nach *Chat beginnen* wechselt Paneldeck zu Local AI mit dem neuen Chat.
+
+## Modelle
+
+- Oben ein **Speicherband** je Gerät (jede Grafikkarte und der Arbeitsspeicher): wie viel frei ist.
+- Links alle Modelle, **nach Server gruppiert**, mit Suchfeld und den Filtern **Alle · Geladen · Sprache · Einbettung**. Jedes llama.cpp-Modell zeigt seinen Zustand oder eine grobe Schätzung: *passt*, *knapp* oder *passt nicht*.
+- Rechts das gewählte Modell: bei llama.cpp **Laden / Entladen / Neu starten**, die [Speicher-Vorschau](chat.md) mit Empfehlung, die Startwerte **Kontextlänge, GPU-Schichten, parallele Plätze** und **Experten auf der CPU** (nur MoE-Modelle), der **Standard-Systemprompt** und die Prozesszeile (Kennung, Port, Build, Kontext). Ollama und OpenAI-kompatible Server laden und entladen selbst – diese Knöpfe sind ausgegraut.
+- Geändert werden dieselben Einstellungen wie unter *Einstellungen → Modelle → Server & Modelle*. **Alle Optionen …** öffnet diese Seite mit dem Modell aufgeklappt.
+
+## Prompts
+
+- Die Bibliothek deiner **Systemprompts**: *Neuer Prompt*, *Importieren …* (Paneldeck-JSON oder `.txt`/`.md`), *Alle exportieren …*, Suche.
+- Die Liste zeigt, für wie viele Modelle ein Prompt der Standard ist. Der Editor speichert **ausdrücklich**: die Marke *ungespeicherte Änderungen* zeigt offene Änderungen, **Speichern** (oder **Strg+S**) speichert sie, **Änderungen verwerfen** nimmt sie zurück. *Duplizieren*, *Exportieren …* und *Löschen …* (mit Rückfrage) stehen daneben; die Chips unter *Standard für* öffnen das Modell in *Modelle*.
+- Wer mit ungespeicherten Änderungen zu einem anderen Prompt wechselt, wird erst gefragt: *Speichern*, *Verwerfen* oder *Abbrechen*.
+- Der Umschalter *Systemprompts | Bildstile* ist schon da; Bildstile kommen mit der Bilderzeugung in 3.10.0.
+
+## Wissen
+
+Die [Wissensdatenbank](knowledge-base.md) als Ansicht: links die Projekt-Pillen (*Allgemein* zuerst), ein Feld zum **Anlegen** einer Datenbank im gewählten Bereich, die Datenbanken mit Zustand (*bereit*, *indexiert 38 %*, *angehalten*, *Fehler*) und die Hintergrund-Warteschlange; rechts die gewählte Datenbank. Dateien, die du auf die Ansicht ziehst, kommen in die gewählte Datenbank.
+
+## Schmale Fenster
+
+Unter etwa 820 pt zeigen die Ansichten eine Spalte: erst die Liste, dann Chat, Modell, Prompt oder Datenbank mit **← Zurück** (auch **Esc** oder **Alt+←**). Die Pillen werden zu Symbolen, wenn ihre Beschriftungen nicht passen.
+
+## Helle Themes
+
+Seit 3.9.0 leiten helle Themes Links und Hauptknöpfe (`link`, `chat_send`) aus der Akzentfarbe **30 % dunkler** ab, damit sie einen Kontrast von mindestens 4,5:1 erreichen. Dunkle Themes und Themes, die diese Farben selbst setzen, bleiben unverändert (siehe [Themes](themes.md)).

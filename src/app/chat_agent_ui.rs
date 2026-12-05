@@ -103,6 +103,82 @@ pub(super) fn head(ui: &mut Ui, session: u64, chat: &mut ChatState, lang: Lang, 
     limits_menu(ui, session, chat, lang);
 }
 
+/// Local AI (#482 Entscheidung 7): rechter Teil der To-do-Leiste im Agentenmodus – Schalter „Im Projektordner ohne
+/// Nachfrage“ (Standard aus) und die Grenzen. Fortschritt und Stopp stehen in der Statuszeile ([`status_line`]).
+pub(super) fn strip_right(ui: &mut Ui, session: u64, chat: &mut ChatState, lang: Lang) {
+    if !chat.agent_on() {
+        return;
+    }
+    limits_menu(ui, session, chat, lang);
+    let mut auto = chat.file.auto_edit;
+    let r = ui.checkbox(&mut auto, RichText::new(lang.t("Im Projektordner ohne Nachfrage", "Inside the project folder without asking")).small()).on_hover_text(lang.t(
+        "Bearbeiten, Schreiben und Verschieben im Projektordner laufen ohne Freigabe (nach der Pfad-Prüfung; nie bei sensiblen Dateien). Über MCP gestartete Läufe fragen immer.",
+        "Edit, write and move inside the project folder run without approval (after the path check; never for sensitive files). Runs started over MCP always ask.",
+    ));
+    if r.changed() {
+        chat.set_auto_edit(auto);
+    }
+}
+
+/// Gibt es eine Statuszeile (Agentenmodus mit Lauf: läuft, angehalten oder unterbrochen)?
+pub(super) fn has_status(chat: &ChatState) -> bool {
+    chat.agent_on() && chat.file.agent_run.as_ref().is_some_and(|r| matches!(r.state, RunState::Running | RunState::Paused | RunState::Interrupted))
+}
+
+/// Statuszeile über der Eingabe (#482 Entscheidung 7): „Agent · Schritt 12/50 · 3 Dateien geändert · 4:12 · 41,2K Tokens ·
+/// <Zustand>“, rechts Stopp. Angehalten bzw. unterbrochen: „Weiter“ steht wie bisher im Verlauf.
+pub(super) fn status_line(ui: &mut Ui, rect: Rect, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
+    let Some(run) = chat.file.agent_run.as_ref() else { return };
+    let fill = style::ui().surface;
+    ui.painter().rect_filled(rect, 0.0, fill);
+    let state = if chat.status() == crate::chat::session::ChatStatus::Approval {
+        lang.t("wartet auf deine Freigabe", "waiting for your approval")
+    } else {
+        match run.state {
+            RunState::Paused => lang.t("angehalten", "paused"),
+            RunState::Interrupted => lang.t("unterbrochen", "interrupted"),
+            _ if chat.busy() => lang.t("arbeitet", "working"),
+            _ => lang.t("bereit", "ready"),
+        }
+    };
+    let changed = changed_files(chat);
+    let text = run_status_text(lang, chat.steps, step_limit(chat), changed, &clock(run.active_ms), run.tokens, state);
+    let running = chat.busy() && run.state == RunState::Running;
+    ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(Vec2::new(10.0, 3.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        ui.add(egui::Label::new(RichText::new(text).small().color(ui.visuals().text_color().gamma_multiply(0.7))).truncate()).on_hover_text(run.usage_text());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if running && ui.add(egui::Button::new(RichText::new(lang.t("■ Stopp", "■ Stop")).small()).min_size(Vec2::new(70.0, 24.0))).on_hover_text(lang.t("Lauf beenden (hält auch alle Subagenten an)", "End the run (also stops all subagents)")).clicked() {
+                out.stop = true;
+            }
+        });
+    });
+    if running {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
+}
+
+/// Text der Statuszeile (ohne Oberfläche, testbar).
+pub(super) fn run_status_text(lang: Lang, steps: u32, limit: u32, changed: usize, clock: &str, tokens: u64, state: &str) -> String {
+    let mut parts = vec!["Agent".to_string(), match lang {
+        Lang::De => format!("Schritt {steps}/{limit}"),
+        Lang::En => format!("Step {steps}/{limit}"),
+    }];
+    if changed > 0 {
+        parts.push(match (lang, changed) {
+            (Lang::De, 1) => "1 Datei geändert".into(),
+            (Lang::De, n) => format!("{n} Dateien geändert"),
+            (Lang::En, 1) => "1 file changed".into(),
+            (Lang::En, n) => format!("{n} files changed"),
+        });
+    }
+    parts.push(clock.to_string());
+    if tokens > 0 {
+        parts.push(format!("{} {}", crate::usage::fmt_tokens(tokens), lang.t("Tokens", "tokens")));
+    }
+    parts.push(state.to_string());
+    parts.join(" · ")
+}
+
 /// Menü „Grenzen“: höchstens N Tokens (Subagenten eingeschlossen) und M Minuten (ohne Warten auf Freigaben) je Aufgabe.
 fn limits_menu(ui: &mut Ui, session: u64, chat: &mut ChatState, lang: Lang) {
     let l = chat.limits();

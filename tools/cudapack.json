@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "comment": "CUDA pack (#482): official upstream Windows release assets, pinned by version and SHA-256 (sha256 = GitHub asset digest, verified by tools/cudapack.py fetch). Downloaded only on the build machine; Paneldeck downloads the finished pack only when the user clicks “Install CUDA pack” (or ticks the component in the full installer). From the runtime archive only the DLLs in runtime_keep are shipped (no CUDA toolkit). The CUDA build of llama.cpp must be the same pinned build as tools/llamacpp.json. sizes = compressed sizes of the archives; unpacked (read from the ZIP directories on 2026-12-04): llama.cpp CUDA archive 864 MB (kept files about 830 MB, ggml-cuda.dll alone 798 MB), runtime 574 MB.",
+  "cuda_major": 12,
+  "cuda_version": "12.4",
+  "min_driver_windows": "527.41",
+  "recommended_driver_windows": "551.61",
+  "driver_note": "527.41 = minimum for CUDA 12.x minor version compatibility, 551.61 = driver of the CUDA 12.4 GA toolkit (NVIDIA CUDA toolkit release notes). Mirrored in src/llm/gpu.rs (driver_needs).",
+  "runtime_keep": ["cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll"],
+  "components": [
+    {
+      "name": "llamacpp",
+      "build": "b12835",
+      "cuda_major": 12,
+      "archive": {"asset": "llama-b12835-bin-win-cuda-12.4-x64.zip", "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12835/llama-b12835-bin-win-cuda-12.4-x64.zip", "size": 370266071, "sha256": "8876727d558ac10bf73c46a0da08d2051d358de9aa273560dde6df72d89ed65e", "upstream_sha256": "8876727d558ac10bf73c46a0da08d2051d358de9aa273560dde6df72d89ed65e"},
+      "runtime": {"asset": "cudart-llama-bin-win-cuda-12.4-x64.zip", "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12835/cudart-llama-bin-win-cuda-12.4-x64.zip", "size": 391443627, "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6", "upstream_sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"},
+      "server": "llama-server.exe",
+      "keep": ["llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-*.dll", "ggml-cuda.dll", "libomp.dll", "LICENSE*"]
+    }
+  ],
+  "todo_483": "stable-diffusion.cpp (#483, 3.10.0): add a component {name: sdcpp, build: <pinned>, cuda_major, archive: <sd CUDA build>, runtime: cudart-sd-bin-win-cu12-x64.zip, server: sd-server.exe, keep: [...]}. With the same cuda_major it shares cuda\\ (only one runtime is shipped; plan_layout); with another major its runtime goes next to its build (sdcpp\\cuda\\). Also: Component::SdCpp in src/llm/gpu.rs and its licenses below.",
+  "licenses_note": "llamacpp\\cuda\\LICENSES.txt is the same text as llamacpp\\LICENSES.txt (tools/llamacpp.json: llama.cpp, ggml, libomp and the third-party code inside llama-server; every license file in the CUDA archive must be listed there as in_archive). cuda\\LICENSES.txt holds the entries below.",
+  "licenses": [
+    {"name": "NVIDIA CUDA runtime (cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll)", "version": "12.4", "license": "NVIDIA CUDA Toolkit EULA (redistributable files, Attachment A)", "source_url": "https://docs.nvidia.com/cuda/eula/index.html", "files": ["NVIDIA-CUDA-EULA-NOTICE.txt"]}
+  ]
+}

@@ -41,8 +41,13 @@ pub(super) struct State {
     notice: Option<(String, bool)>,
     /// Modell für Kontextanteil und Vorschau (Server, Modell); `None` = das erste bekannte.
     model: Option<(String, String)>,
+    /// Local AI (#482): diesen Prompt zeigen (`Some(None)` = neuer), z. B. vom Chip im Kopf eines Chats.
+    want: Option<Option<String>>,
+    /// Local AI: Wechsel zu diesem Prompt wartet auf „Speichern / Verwerfen“ (ungespeicherte Änderungen).
+    confirm_switch: Option<Option<String>>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 struct Edit {
     /// `None` = neuer Eintrag.
     id: Option<String>,
@@ -349,6 +354,339 @@ fn edit_ui(ui: &mut Ui, lang: Lang, lib: &mut Vec<Entry>, user: &str, servers: &
         }
         ch.lib = true;
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Local AI → Prompts (#482 Entscheidungen 13, 14)
+
+/// Was die Bibliothek in Local AI verlangt (außer gespeicherten Änderungen).
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) struct LibraryOut {
+    pub changed: Changed,
+    /// Chip „Standard für …“ geklickt: dieses Modell (Server, Name) in „Modelle“ zeigen.
+    pub goto_model: Option<(String, String)>,
+}
+
+impl State {
+    /// Diesen Prompt gleich zeigen (Chip im Kopf eines Chats).
+    pub(super) fn want(&mut self, id: &str) {
+        self.want = Some(Some(id.to_string()));
+    }
+}
+
+/// Ungespeicherte Änderungen im Editor?
+fn dirty(st: &State, lib: &[Entry]) -> bool {
+    match st.edit.as_ref() {
+        None => false,
+        Some(e) => match e.id.as_ref().and_then(|id| lib.iter().find(|x| &x.id == id)) {
+            Some(x) => *e != Edit::of(x),
+            None => !(e.name.trim().is_empty() && e.text.trim().is_empty() && e.description.trim().is_empty() && e.tags.trim().is_empty()),
+        },
+    }
+}
+
+/// Modelle, die diesen Prompt als Standard haben (Server, Name).
+fn used_by(servers: &LlmServers, id: &str) -> Vec<(String, String)> {
+    servers.iter().flat_map(|s| s.models.iter().filter(|m| m.system_prompt.as_deref() == Some(id)).map(move |m| (s.id.clone(), m.name.clone()))).collect()
+}
+
+/// Wechsel zu `target` (`None` = neuer Prompt): mit ungespeicherten Änderungen erst fragen (Entscheidung 14).
+fn switch_to(st: &mut State, lib: &[Entry], target: Option<String>) {
+    if dirty(st, lib) && st.edit.as_ref().and_then(|e| e.id.clone()) != target {
+        st.confirm_switch = Some(target);
+        return;
+    }
+    open(st, lib, target);
+}
+
+fn open(st: &mut State, lib: &[Entry], target: Option<String>) {
+    st.confirm_delete = None;
+    st.edit = match target {
+        Some(id) => lib.iter().find(|x| x.id == id).map(Edit::of),
+        None => Some(Edit::new()),
+    };
+}
+
+/// Speichert den Editor in die Bibliothek; `false` = Name oder Text fehlt.
+fn save_edit(lib: &mut Vec<Entry>, st: &mut State) -> bool {
+    let Some(e) = st.edit.as_mut() else { return false };
+    if e.name.trim().is_empty() || e.text.trim().is_empty() {
+        return false;
+    }
+    let now = up::now_secs();
+    let tags = e.tag_list();
+    match e.id.as_ref().and_then(|id| lib.iter().position(|x| &x.id == id)) {
+        Some(i) => {
+            lib[i].name = e.name.trim().to_string();
+            lib[i].description = e.description.trim().to_string();
+            lib[i].tags = tags;
+            lib[i].text = e.text.clone();
+            lib[i].updated = now;
+            *e = Edit::of(&lib[i]);
+        }
+        None => {
+            let id = up::new_id(lib);
+            lib.push(Entry { id: id.clone(), name: e.name.trim().to_string(), description: e.description.trim().to_string(), tags, text: e.text.clone(), created: now, updated: now });
+            *e = Edit::of(&lib[lib.len() - 1]);
+        }
+    }
+    true
+}
+
+/// Local AI → Prompts: oben Werkzeugleiste mit Umschalter „Systemprompts | Bildstile“ (Bildstile ab 3.10.0), links die
+/// Liste (380 pt), rechts der Editor mit ausdrücklichem Speichern (Marke „ungespeicherte Änderungen“, Strg+S, Verwerfen).
+/// `narrow`: eine Spalte; `detail` = Editor statt Liste.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn library_view(ui: &mut Ui, lang: Lang, lib: &mut Vec<Entry>, user: &str, servers: &LlmServers, st: &mut State, narrow: bool, detail: &mut bool) -> LibraryOut {
+    let mut out = LibraryOut::default();
+    if let Some(w) = st.want.take() {
+        switch_to(st, lib, w);
+        *detail = true;
+    }
+    // Werkzeugleiste
+    let bar = egui::TopBottomPanel::top(crate::style::salted(egui::Id::new("sp_lib_bar"))).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8))).show_inside(ui, |ui| {
+        ui.horizontal(|ui| {
+            if super::local_ai::primary_button(ui, lang.t("＋ Neuer Prompt", "＋ New prompt"), true).clicked() {
+                switch_to(st, lib, None);
+                *detail = true;
+            }
+            if ui.button(lang.t("Importieren …", "Import …")).on_hover_text(lang.t("JSON-Export von Paneldeck oder Textdateien (.txt, .md; eine Datei = ein Prompt)", "Paneldeck JSON export or text files (.txt, .md; one file = one prompt)")).clicked() {
+                import_files(lang, lib, st, &mut out.changed);
+            }
+            if ui.add_enabled(!lib.is_empty(), egui::Button::new(lang.t("Alle exportieren …", "Export all …"))).clicked() {
+                export_entries(lang, lib, "system-prompts.json", st);
+            }
+            ui.add_space(S2);
+            // Umschalter (Entscheidung 13); Bildstile kommen mit der Bilderzeugung (#483, 3.10.0).
+            style::tab(ui, lang.t("Systemprompts", "System prompts"), true);
+            ui.add_enabled(false, egui::Button::new(lang.t("Bildstile", "Image styles")).frame(false)).on_disabled_hover_text(lang.t("Bildstile kommen mit der Bilderzeugung (3.10.0).", "Image styles arrive with image generation (3.10.0)."));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut st.query).hint_text(lang.t("Suchen", "Search")).desired_width(200.0));
+            });
+        });
+        if let Some((msg, err)) = st.notice.clone() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(msg).small().color(if err { err_col() } else { style::dim(ui) }));
+                if ui.small_button("✕").clicked() {
+                    st.notice = None;
+                }
+            });
+        }
+        pending_ui(ui, lang, lib, st, &mut out.changed);
+    });
+    super::tutorial::spot_rect(ui, super::tutorial::Spot::LocalAiPrompts, bar.response.rect);
+    // Rückfrage beim Wechsel mit ungespeicherten Änderungen.
+    if let Some(target) = st.confirm_switch.clone() {
+        egui::TopBottomPanel::top(crate::style::salted(egui::Id::new("sp_lib_confirm"))).frame(egui::Frame::new().fill(warn_col().gamma_multiply(0.15)).inner_margin(egui::Margin::symmetric(14, 6))).show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(lang.t("Der Prompt hat ungespeicherte Änderungen.", "The prompt has unsaved changes.")).color(warn_col()));
+                if ui.button(lang.t("Speichern", "Save")).clicked() {
+                    if save_edit(lib, st) {
+                        out.changed.lib = true;
+                        open(st, lib, target.clone());
+                    }
+                    st.confirm_switch = None;
+                }
+                if ui.button(lang.t("Verwerfen", "Discard")).clicked() {
+                    open(st, lib, target.clone());
+                    st.confirm_switch = None;
+                }
+                if ui.button(lang.t("Abbrechen", "Cancel")).clicked() {
+                    st.confirm_switch = None;
+                }
+            });
+        });
+    }
+    if lib.is_empty() && st.edit.is_none() {
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| {
+            super::local_ai::empty_state_with(ui, "scroll-text", lang.t("Noch keine Systemprompts", "No system prompts yet"), lang.t(
+                "Ein Systemprompt steht vor den Anweisungen von Paneldeck – etwa „Antworte knapp, auf Deutsch“. Einen Standard legst du je Modell fest.",
+                "A system prompt is placed in front of Paneldeck's instructions – for example “Answer briefly”. You set a default per model.",
+            ), |ui| {
+                if super::local_ai::primary_button(ui, lang.t("Neuer Prompt", "New prompt"), true).clicked() {
+                    open(st, lib, None);
+                    *detail = true;
+                }
+                if ui.button(lang.t("Importieren …", "Import …")).clicked() {
+                    import_files(lang, lib, st, &mut out.changed);
+                }
+            });
+        });
+        return out;
+    }
+    let show_list = !narrow || !*detail;
+    let show_edit = !narrow || *detail;
+    if show_list {
+        let mut list = |ui: &mut Ui| {
+            let query = st.query.clone();
+            let mut pick = None;
+            egui::ScrollArea::vertical().id_salt("sp_lib_rows").auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for e in lib.iter().filter(|e| up::matches(e, &query)) {
+                    let n = used_by(servers, &e.id).len();
+                    let mut meta = match (lang, n) {
+                        (_, 0) => String::new(),
+                        (Lang::De, 1) => "Standard für 1 Modell".into(),
+                        (Lang::De, n) => format!("Standard für {n} Modelle"),
+                        (Lang::En, 1) => "default for 1 model".into(),
+                        (Lang::En, n) => format!("default for {n} models"),
+                    };
+                    let extra = if e.description.trim().is_empty() { e.tags.join(", ") } else { e.description.clone() };
+                    if !extra.is_empty() {
+                        meta = if meta.is_empty() { extra } else { format!("{meta} · {extra}") };
+                    }
+                    let sel = st.edit.as_ref().and_then(|x| x.id.as_deref()) == Some(e.id.as_str());
+                    if super::local_ai::list_row(ui, ("sp_row", e.id.as_str()), sel, "scroll-text", &e.name, &meta, None, false).clicked() {
+                        pick = Some(e.id.clone());
+                    }
+                }
+            });
+            if let Some(id) = pick {
+                switch_to(st, lib, Some(id));
+                *detail = true;
+            }
+        };
+        if narrow {
+            egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 10))).show_inside(ui, |ui| list(ui));
+            return out;
+        }
+        let fill = super::local_ai::list_fill(ui);
+        egui::SidePanel::left(crate::style::salted(egui::Id::new("sp_lib_list")))
+            .resizable(true)
+            .default_width(380.0)
+            .width_range(280.0..=520.0)
+            .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 10)))
+            .show_inside(ui, |ui| super::panels::fixed_body(ui, |ui| list(ui)));
+    }
+    if show_edit {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 10))).show_inside(ui, |ui| {
+            if narrow && super::local_ai::back_button(ui, lang) {
+                *detail = false;
+            }
+            egui::ScrollArea::vertical().id_salt("sp_lib_edit").auto_shrink([false, false]).show(ui, |ui| library_editor(ui, lang, lib, user, servers, st, &mut out));
+        });
+    }
+    out
+}
+
+/// Editor der Bibliothek (rechte Spalte).
+fn library_editor(ui: &mut Ui, lang: Lang, lib: &mut Vec<Entry>, user: &str, servers: &LlmServers, st: &mut State, out: &mut LibraryOut) {
+    let is_dirty = dirty(st, lib);
+    let (model, ctx_len) = model_ctx(servers, &st.model);
+    let Some(e) = st.edit.as_mut() else {
+        ui.add_space(24.0);
+        ui.label(RichText::new(lang.t("Links einen Prompt wählen oder „Neuer Prompt“.", "Choose a prompt on the left or “New prompt”.")).color(super::local_ai::meta_col(ui)));
+        return;
+    };
+    let id = e.id.clone();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(if id.is_some() { e.name.clone() } else { lang.t("Neuer Prompt", "New prompt").to_string() }).size(17.0).strong());
+        if is_dirty {
+            let w = warn_col();
+            ui.label(RichText::new(lang.t("ungespeicherte Änderungen", "unsaved changes")).small().color(w).background_color(w.gamma_multiply(0.15)));
+        }
+    });
+    ui.add_space(S1);
+    egui::Grid::new("sp_lib_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+        ui.label(lang.t("Name", "Name"));
+        ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(360.0));
+        ui.end_row();
+        ui.label(lang.t("Beschreibung", "Description"));
+        ui.add(egui::TextEdit::singleline(&mut e.description).desired_width(360.0));
+        ui.end_row();
+        ui.label(lang.t("Tags", "Tags"));
+        ui.add(egui::TextEdit::singleline(&mut e.tags).desired_width(360.0).hint_text(lang.t("durch Komma getrennt", "comma separated")));
+        ui.end_row();
+    });
+    ui.add(egui::TextEdit::multiline(&mut e.text).desired_rows(14).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace).hint_text(lang.t("Systemprompt …", "System prompt …")));
+    if e.text.len() > up::MAX_BYTES {
+        e.text = up::clamp_text(&e.text);
+    }
+    counter_line(ui, lang, &e.text, &model, ctx_len);
+    ui.label(RichText::new(placeholder_help(lang)).small().color(style::dim(ui)));
+    let ok = !e.name.trim().is_empty() && !e.text.trim().is_empty();
+    let (text, name) = (e.text.clone(), e.name.clone());
+    let key_save = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+    let mut save = false;
+    let mut discard = false;
+    let mut dup = false;
+    let mut exp = false;
+    let mut del = false;
+    ui.add_space(S1);
+    ui.horizontal(|ui| {
+        let tip = if cfg!(target_os = "macos") { "Cmd+S" } else { "Ctrl+S" };
+        if super::local_ai::primary_button(ui, lang.t("Speichern", "Save"), ok && is_dirty).on_hover_text(tip).clicked() {
+            save = true;
+        }
+        if ui.add_enabled(is_dirty, egui::Button::new(lang.t("Änderungen verwerfen", "Discard changes"))).clicked() {
+            discard = true;
+        }
+        if !ok {
+            ui.label(RichText::new(lang.t("Name und Text dürfen nicht leer sein.", "Name and text must not be empty.")).small().color(style::dim(ui)));
+        }
+        if id.is_some() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if st.confirm_delete.as_deref() == id.as_deref() {
+                    if ui.button(lang.t("Abbrechen", "Cancel")).clicked() {
+                        st.confirm_delete = None;
+                    }
+                    if ui.button(RichText::new(lang.t("Wirklich löschen", "Really delete")).color(err_col())).clicked() {
+                        del = true;
+                    }
+                } else {
+                    if ui.button(lang.t("Löschen …", "Delete …")).clicked() {
+                        st.confirm_delete = id.clone();
+                    }
+                    exp = ui.button(lang.t("Exportieren …", "Export …")).clicked();
+                    dup = ui.button(lang.t("Duplizieren", "Duplicate")).clicked();
+                }
+            });
+        }
+    });
+    if (save || (key_save && ok)) && save_edit(lib, st) {
+        out.changed.lib = true;
+    }
+    if discard {
+        open(st, lib, id.clone());
+    }
+    if let Some(i) = id.as_ref().and_then(|id| lib.iter().position(|x| &x.id == id)) {
+        if exp {
+            let name = format!("{}.json", file_safe(&lib[i].name));
+            export_entries(lang, &lib[i..=i], &name, st);
+        }
+        if dup {
+            if let Some(j) = up::duplicate(lib, i, lang) {
+                st.edit = Some(Edit::of(&lib[j]));
+                out.changed.lib = true;
+            }
+        }
+        if del {
+            let gone = lib.remove(i).id;
+            st.checked.remove(&gone);
+            st.confirm_delete = None;
+            st.edit = None;
+            out.changed.lib = true;
+            return;
+        }
+    }
+    // Wer den Prompt als Standard nutzt (Chips → Modelle).
+    if let Some(id) = &id {
+        let users = used_by(servers, id);
+        ui.add_space(S2);
+        ui.label(RichText::new(lang.t("Standard für", "Used as default by")).small().strong());
+        if users.is_empty() {
+            ui.label(RichText::new(lang.t("Kein Modell. Den Standard legst du in „Modelle“ fest.", "No model. You set the default in “Models”.")).small().color(super::local_ai::meta_col(ui)));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (s, m) in users {
+                if ui.add(egui::Button::new(RichText::new(format!("▣ {m}")).small()).corner_radius(11.0)).on_hover_text(lang.t("In „Modelle“ zeigen", "Show in “Models”")).clicked() {
+                    out.goto_model = Some((s, m));
+                }
+            }
+        });
+    }
+    ui.add_space(S2);
+    preview(ui, lang, "lib", &text, &name, &model, user);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

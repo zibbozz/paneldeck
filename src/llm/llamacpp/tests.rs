@@ -24,7 +24,7 @@ pub(crate) fn mgr(exe: PathBuf, cpu_seen: Arc<std::sync::Mutex<Vec<bool>>>) -> &
     let m: &'static Manager = Box::leak(Box::new(Manager::new()));
     m.set_resolver(Arc::new(move |_own: &str, b: Backend, cpu: bool| {
         cpu_seen.lock().unwrap().push(cpu || b == Backend::Cpu);
-        Ok(Program { path: exe.clone(), origin: Origin::Bundled, variant: "cpu".into(), cpu_only: cpu })
+        Ok(Program { path: exe.clone(), origin: Origin::Bundled, variant: "cpu".into(), cpu_only: cpu, note: None })
     }));
     m.set_free(Arc::new(|_| memory::Free { ram: Some(1 << 40), vram: None }));
     m.set_work_dir(work_dir());
@@ -348,7 +348,7 @@ fn slow_mgr(exe: PathBuf, delay: Duration) -> &'static Manager {
     let m: &'static Manager = Box::leak(Box::new(Manager::new()));
     m.set_resolver(Arc::new(move |_own: &str, _b: Backend, cpu: bool| {
         std::thread::sleep(delay);
-        Ok(Program { path: exe.clone(), origin: Origin::Bundled, variant: "cpu".into(), cpu_only: cpu })
+        Ok(Program { path: exe.clone(), origin: Origin::Bundled, variant: "cpu".into(), cpu_only: cpu, note: None })
     }));
     m.set_free(Arc::new(|_| memory::Free { ram: Some(1 << 40), vram: None }));
     m.set_work_dir(work_dir());

@@ -802,6 +802,47 @@ pub(super) fn model_summary(s: &LlmServer, name: &str, lang: Lang) -> String {
     format!("{tools} · {} {ctx}{vision}{missing}", lang.t("Kontext", "context"))
 }
 
+/// Feld „Kontextlänge“ eines Modells (Einstellungen → Modelle und Local AI → Modelle, #482).
+pub(super) fn context_field(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, cfg: &mut crate::llm::config::LlmModel) {
+    let is_llama = s.kind == ServerKind::LlamaCpp;
+    let mut own = cfg.context_length.is_some();
+    let detected = s.info(name).and_then(|i| i.context_length).filter(|d| *d > 0);
+    if ui.checkbox(&mut own, lang.t("eigene", "custom")).changed() {
+        cfg.context_length = own.then(|| config::snap_context(detected.unwrap_or(config::DEFAULT_CONTEXT)));
+    }
+    // Regler in Zweierpotenzen (4096 … 1M): zeigt die nächste Stufe; ein Wert außerhalb oder zwischen den
+    // Stufen bleibt unverändert, bis der Regler bewegt wird. Pfeiltasten = eine Stufe.
+    let shown = cfg.context_length.unwrap_or(detected.unwrap_or(config::DEFAULT_CONTEXT));
+    let mut idx = config::context_step_index(shown);
+    let slider = egui::Slider::new(&mut idx, 0..=config::CONTEXT_STEPS.len() - 1).show_value(false);
+    let r = ui.add_enabled(cfg.context_length.is_some(), slider).on_hover_text(lang.t(
+        "Zweierpotenzen von 4K bis 1M (←/→ = eine Stufe). Andere Werte im Zahlenfeld daneben (256 bis 16M).",
+        "Powers of two from 4K to 1M (←/→ = one step). Other values in the number field next to it (256 to 16M).",
+    ));
+    // egui fokussiert einen Regler nur per Tab; nach Klick/Ziehen sollen die Pfeiltasten gleich wirken.
+    if r.clicked() || r.drag_started() {
+        r.request_focus();
+    }
+    if r.changed() {
+        cfg.context_length = Some(config::CONTEXT_STEPS[idx]);
+    }
+    if let Some(c) = cfg.context_length.as_mut() {
+        ui.label(RichText::new(config::context_short(*c).unwrap_or_default()).strong());
+        ui.add(
+            egui::DragValue::new(c)
+                .range(config::MIN_CONTEXT..=config::MAX_CONTEXT)
+                .speed(256.0)
+                .custom_formatter(|v, _| group_digits(v as u64, lang))
+                .custom_parser(parse_digits)
+                .suffix(lang.t(" Tokens", " tokens")),
+        );
+    } else if is_llama {
+        ui.label(RichText::new(super::llama_settings_ui::context_label(s, name, lang)).small().color(style::dim(ui)));
+    } else {
+        ui.label(RichText::new(context_default_label(detected, lang)).small().color(style::dim(ui)));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: bool, out: &mut ModelsOut, prompt: &mut super::prompt_ui::PromptUi, llama: &mut super::llama_settings_ui::LlamaSettingsUi) {
     let before = s.model_cfg(name);
@@ -811,7 +852,9 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
     job.append(&model_summary(s, name, lang), 10.0, egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: style::dim(ui), ..Default::default() });
     let is_llama = s.kind == ServerKind::LlamaCpp;
     let mut remove_model = false;
-    egui::CollapsingHeader::new(job).id_salt(("llm_model", s.id.as_str(), name)).show(ui, |ui| {
+    // Aus Local AI → Modelle „Alle Optionen …“ (#482): dieses Modell offen und sichtbar.
+    let focus = llama.focus.as_ref().is_some_and(|(sv, m)| *sv == s.id && m == name);
+    let head = egui::CollapsingHeader::new(job).id_salt(("llm_model", s.id.as_str(), name)).open(focus.then_some(true)).show(ui, |ui| {
         // llama.cpp (#404): Zustand, Laden/Entladen, Kurzzeile, Speicher, Details aus dem GGUF.
         if is_llama {
             super::llama_settings_ui::model_head(ui, lang, s, name, llama);
@@ -875,44 +918,7 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
             crate::afford::choice_value(ui, &mut cfg.vision, Some(true), lang.t("An", "On"), 0.0);
             crate::afford::choice_value(ui, &mut cfg.vision, Some(false), lang.t("Aus", "Off"), 0.0);
         });
-        row(ui, lang.t("Kontextlänge", "Context length"), |ui| {
-            let mut own = cfg.context_length.is_some();
-            let detected = s.info(name).and_then(|i| i.context_length).filter(|d| *d > 0);
-            if ui.checkbox(&mut own, lang.t("eigene", "custom")).changed() {
-                cfg.context_length = own.then(|| config::snap_context(detected.unwrap_or(config::DEFAULT_CONTEXT)));
-            }
-            // Regler in Zweierpotenzen (4096 … 1M): zeigt die nächste Stufe; ein Wert außerhalb oder zwischen den
-            // Stufen bleibt unverändert, bis der Regler bewegt wird. Pfeiltasten = eine Stufe.
-            let shown = cfg.context_length.unwrap_or(detected.unwrap_or(config::DEFAULT_CONTEXT));
-            let mut idx = config::context_step_index(shown);
-            let slider = egui::Slider::new(&mut idx, 0..=config::CONTEXT_STEPS.len() - 1).show_value(false);
-            let r = ui.add_enabled(cfg.context_length.is_some(), slider).on_hover_text(lang.t(
-                "Zweierpotenzen von 4K bis 1M (←/→ = eine Stufe). Andere Werte im Zahlenfeld daneben (256 bis 16M).",
-                "Powers of two from 4K to 1M (←/→ = one step). Other values in the number field next to it (256 to 16M).",
-            ));
-            // egui fokussiert einen Regler nur per Tab; nach Klick/Ziehen sollen die Pfeiltasten gleich wirken.
-            if r.clicked() || r.drag_started() {
-                r.request_focus();
-            }
-            if r.changed() {
-                cfg.context_length = Some(config::CONTEXT_STEPS[idx]);
-            }
-            if let Some(c) = cfg.context_length.as_mut() {
-                ui.label(RichText::new(config::context_short(*c).unwrap_or_default()).strong());
-                ui.add(
-                    egui::DragValue::new(c)
-                        .range(config::MIN_CONTEXT..=config::MAX_CONTEXT)
-                        .speed(256.0)
-                        .custom_formatter(|v, _| group_digits(v as u64, lang))
-                        .custom_parser(parse_digits)
-                        .suffix(lang.t(" Tokens", " tokens")),
-                );
-            } else if is_llama {
-                ui.label(RichText::new(super::llama_settings_ui::context_label(s, name, lang)).small().color(style::dim(ui)));
-            } else {
-                ui.label(RichText::new(context_default_label(detected, lang)).small().color(style::dim(ui)));
-            }
-        });
+        row(ui, lang.t("Kontextlänge", "Context length"), |ui| context_field(ui, lang, s, name, &mut cfg));
         if is_llama {
             if let Some(m) = crate::llm::llamacpp::model_max_ctx(s, name) {
                 if cfg.context_length.is_some_and(|c| u64::from(c) > m) {
@@ -967,6 +973,10 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
         // Teile des Master-Prompts für dieses Modell (#341).
         super::prompt_ui::model_section(ui, lang, s, name, &mut cfg, prompt, expert);
     });
+    if focus {
+        head.header_response.scroll_to_me(Some(egui::Align::TOP));
+        llama.focus = None;
+    }
     if remove_model {
         s.models.retain(|m| m.name != name);
         s.last_models.retain(|m| m.name != name);

@@ -166,7 +166,7 @@ Die Namen gehören zur öffentlichen Schnittstelle (sie kommen nur dazu, werden 
 | `text` | Text | Normaler Text | `mix(fg, white, 18%)` (dunkel) / `mix(fg, black, 15%)` (hell) |
 | `text_dim` | Text | Gedämpfter Text (Hinweise) | `@text/60` |
 | `text_strong` | Text | Betonter Text (Hover, gedrückt) | `#ffffff` (dunkel) / `#000000` (hell) |
-| `link` | Text | Links | `@accent` |
+| `link` | Text | Links | `@accent` (dunkel) / `mix(accent, black, 30%)` (hell, seit 3.9.0) |
 | `widget_bg` | Flächen und Rahmen | Knöpfe und Bedienelemente | `mix(sidebar_bg, white, 10%)` (dunkel) / `mix(sidebar_bg, black, 8%)` (hell) |
 | `hover_bg` | Flächen und Rahmen | Fläche beim Überfahren | `mix(sidebar_bg, white, 7%)` (dunkel) / `mix(sidebar_bg, black, 6%)` (hell) |
 | `border` | Flächen und Rahmen | Rahmen und Trennlinien | `mix(bg, white, 12%)` (dunkel) / `mix(bg, black, 14%)` (hell) |
@@ -191,7 +191,7 @@ Die Namen gehören zur öffentlichen Schnittstelle (sie kommen nur dazu, werden 
 | `danger_button` | Tickets und Chips | Knopf für zerstörende Aktionen | `#c24141` |
 | `chat_user_bg` | Chat | Eigene Nachricht | `@accent/28` |
 | `chat_approval_bg` | Chat | Freigabe-Frage | `@warning/18` |
-| `chat_send` | Chat | Senden-Knopf | `@accent/70` |
+| `chat_send` | Chat | Senden-Knopf und Hauptknöpfe in Local AI | `@accent/70` (dunkel) / `mix(accent, black, 30%)` (hell, seit 3.9.0) |
 | `diff_add` | Diff und Syntax | Diff: hinzugefügt | `#98c379` |
 | `diff_remove` | Diff und Syntax | Diff: entfernt | `@error` |
 | `diff_change` | Diff und Syntax | Diff: geändert | `@warning` |

@@ -111,6 +111,10 @@ $AllViews = @(
   @{ Name = 'chat-ask-form';       Spec = 'chat-ask-form';       W = 1100; H = 860; Wait = 2 }
   # Chats (#358)
   @{ Name = 'chat-plan';           Spec = 'chat-plan';           W = 1300; H = 900;  Wait = 2 }
+  # Reiter Local AI (#482)
+  @{ Name = 'local-ai-chats';      Spec = 'local-ai-chats';      W = 1400; H = 900;  Wait = 2 }
+  @{ Name = 'local-ai-models';     Spec = 'local-ai-models';     W = 1400; H = 900;  Wait = 3 }
+  @{ Name = 'local-ai-prompts';    Spec = 'local-ai-prompts';    W = 1400; H = 900;  Wait = 2 }
   # Tutorial
   @{ Name = 'tutorial-card';       Spec = 'tutorial-card';       Wait = 1 }
   @{ Name = 'tutorial-tour';       Spec = 'tutorial-tour:basics/basics.sidebar'; Wait = 2 }

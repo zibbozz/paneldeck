@@ -7,6 +7,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.9.0] - WIP
+
+### Added
+
+- Local models (llama.cpp): **build choice CPU, Vulkan or CUDA** per llama.cpp server (*Settings → Models → Servers & models → Build*). **CPU stays the default**; CUDA is offered on Windows only. Models with the backend *As server* start with the chosen build. Stored in `settings.json` as the optional field `build` of the server (`"vulkan"`/`"cuda"`, only written when not CPU; unknown values read as CPU) (#482).
+- Local models: **CUDA pack** for NVIDIA graphics cards (Windows) as the separate release file `paneldeck-<version>-cuda-pack.zip` (about 750 MB): the CUDA build of llama-server (the same pinned llama.cpp build, CUDA 12.4) and only the CUDA runtime DLLs `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` – no CUDA toolkit, no admin rights. It is too big for the full installer and the full ZIP (NSIS limit of 2 GiB). **Install CUDA pack** in the settings or the new, unchecked component **CUDA pack (download)** of the full installer downloads it from the release of the installed version and checks it against `SHA256SUMS.txt`. The runtime goes into the shared folder `cuda\` next to `paneldeck.exe` (shared by all components with the same CUDA major version), the build into `llamacpp\cuda\`. Own builds in `llamacpp\cuda12`/`cuda13` keep working and take precedence (#482).
+- Local models: **NVIDIA driver check** (Windows, without admin rights): Paneldeck reads the version of `nvcuda.dll` and says clearly when the driver is missing, too old for CUDA 12 (below 527.41) or older than recommended for CUDA 12.4 (below 551.61) (#482).
+- **Local AI tab** (#482): everything around local models in one place, second in the title bar, right after the Terminal Hub (chip icon, **Alt+Shift+5**). A row of labelled pills switches between **Chats · Models · Prompts · Knowledge** (**Alt+1 … Alt+4**, on macOS Cmd+1 … 4, and **Ctrl+PgDn/PgUp**, only inside the tab); *Chats* counts chats waiting for an approval, *Knowledge* shows the indexing progress, and the tab icon gets a dot while an approval is pending. *Images* and *Gallery* follow in 3.10.0. A **memory meter** (GPU and RAM) is visible in every view; a click opens *Models*. *Options …* leads to the settings pages for models. Narrow windows show the pills as icons and below 820 pt one column with *← Back*.
+- Local AI → **Chats**: the chat sidebar (project pills, filter by name, model or #tag, folders, an *Agent* mark) with **New chat** and a collapsible **Loaded models** section (state and ⏻ unload per model). One chat at a time in a centred column of at most 880 pt; its header has the status, name and ID, **chips** for the model (opens *Models*), the system prompt (opens *Prompts*) and the knowledge base, the context bar, *Open in own window* and a menu. In agent mode a to-do line below the header holds the to-dos, limits and the switch **Inside the project folder without asking**, and a **status line above the input** shows *Agent · Step 12/50 · 3 files changed · 4:12 · tokens · state* with *■ Stop*. **Ctrl+click** on a chat (or on the tab) opens a new window in the same view; a chat may be open in several windows. In the tab, **Ctrl+Shift+T** opens *New chat*, and the next/previous session keys switch chats.
+- Local AI → **Models**: a memory band per device, the models of all servers grouped by server with search and the filters *All · Loaded · Language · Embedding* and a rough *fits / tight / does not fit* per llama.cpp model. The chosen model shows load/unload/restart, the memory preview with its recommendation (#409), the start values **context length, GPU layers, parallel slots, experts on the CPU** (MoE only), the default system prompt and the process line; **All options …** opens *Settings → Models* with this model opened. Changes are the same settings as on the settings page.
+- Local AI → **Prompts**: the library of system prompts (#479) with a list (*default for n models*) and an editor that **saves explicitly** – badge *unsaved changes*, **Save** (also Ctrl+S), **Discard changes**, duplicate, export, delete with confirmation, chips *Used as default by* – and a question before switching away from unsaved changes. The switch *System prompts | Image styles* is there; image styles follow in 3.10.0.
+- Local AI → **Knowledge**: the knowledge bases (#458) with project pills (*General* first, starting at the active project), *Create*, the bases with their state and the background queue on the left and the chosen base on the right.
+- Command palette: *Local AI: Chats/Models/Prompts/Knowledge*.
+- Tutorial: step *The Local AI tab* in the short tour and steps for views, new chat, memory, loaded models, models and the prompt library in *Chats with local models*; the step *Knowledge base* points to Local AI → Knowledge. All new steps are also under *What's new*.
+
+### Changed
+
+- Local models: the model backend **Auto** is now **As server** – it follows the server's build choice (CPU by default) instead of picking Vulkan on its own when `--list-devices` reports a Vulkan device. Choose *Vulkan* under *Build* (or per model) to keep using the graphics card. Stored values stay the same (`"auto"`) (#482).
+- **The Terminal Hub shows terminals only** (#482): chats are no longer panes of the hub layout and no longer appear in its sidebar; they live in the *Local AI* tab. The *New chat* button stays in the hub and switches to the new chat. Chats from older versions (in a layout, detached or in another window) appear in Local AI; nothing is lost and the data format is unchanged (`state.json`, `chats/*.json`). Clicking a chat notification or *Jump to* opens it in Local AI. The agent interface behaves as before.
+- **Knowledge base** (#458): instead of its own window behind the book button in the sidebar it is the *Knowledge* view of the Local AI tab (the book button is gone; *Settings → Models → Knowledge base → Open in Local AI*). This replaces decision 21 of #458.
+- **Light themes**: links and primary buttons (`link`, `chat_send`) are derived from the accent **30 % darker** (contrast at least 4.5:1); dark themes and themes that set these colours themselves are unchanged (#482).
+- Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
+
 ## [3.8.0] - WIP
 
 ### Added
@@ -927,6 +950,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD

@@ -598,6 +598,35 @@ impl App {
             "theme-checks" => self.shot_theme_editor("ansi8", true),
             // ---- Chats
             "chat-plan" => self.shot_chat_plan(ctx),
+            // ---- Reiter „Local AI“ (#482): Chats (wie chat-plan), Modelle und Prompt-Bibliothek
+            "local-ai-chats" => {
+                self.shot_chat_plan(ctx);
+                self.set_mode(titlebar::Mode::LocalAi);
+                self.local_ai.view = super::local_ai::View::Chats;
+            }
+            "local-ai-models" | "local-ai-prompts" => {
+                self.shot_chat_plan(ctx);
+                let lang = self.settings.language;
+                let now = crate::usage::today_secs();
+                let demo = [
+                    (lang.t("Knapp und auf Deutsch", "Brief and precise"), lang.t("Antworte knapp und sachlich. Nenne Dateien und Zeilen.", "Answer briefly and to the point. Name files and lines.")),
+                    (lang.t("Code-Review", "Code review"), lang.t("Du prüfst Änderungen im Projekt {{project}}: erst Fehler, dann Stil.", "You review changes in the project {{project}}: bugs first, then style.")),
+                ];
+                for (i, (name, text)) in demo.into_iter().enumerate() {
+                    let id = format!("shot-{i}");
+                    if !self.sys_prompts.iter().any(|e| e.id == id) {
+                        self.sys_prompts.push(crate::user_prompts::Entry { id, name: name.into(), text: text.into(), description: String::new(), tags: vec!["demo".into()], created: now, updated: now });
+                    }
+                }
+                self.set_mode(titlebar::Mode::LocalAi);
+                if view == "local-ai-models" {
+                    self.local_ai.view = super::local_ai::View::Models;
+                    self.local_ai.model = Some(("shot-ollama".into(), "qwen3:14b".into()));
+                } else {
+                    self.local_ai.view = super::local_ai::View::Prompts;
+                    self.sysprompt_ui.want("shot-1");
+                }
+            }
             "chat-compacted" => self.shot_chat_compacted(ctx),
             // ---- Tutorial
             "chat-images" => self.shot_chat_images(ctx),

@@ -1,10 +1,10 @@
 //! Wissensdatenbank in der App (#458): Liste der Datenbanken, Hintergrund-Faden, Verwaltungsansicht, MCP- und
 //! Chat-Anbindung.
 //!
-//! **Ansicht:** [`App::knowledge_view`] zeichnet die ganze Verwaltungsseite in ein gegebenes `Ui` und macht keine Annahmen
-//! über ihren Ort. In 3.8.0 zeigt sie ein Fenster, das der Bücher-Knopf in der Seitenleiste öffnet (Entscheidung 21); ab
-//! 3.9.0 kann der Reiter „Lokale KI“ dieselbe Funktion aufrufen. Gefiltert wird nach Projekt mit den Projekt-Pillen der
-//! Seitenleiste, beginnend beim aktiven Projekt.
+//! **Ansicht:** [`App::knowledge_view`] zeichnet die Verwaltung in ein gegebenes `Ui`. In 3.8.0 stand sie in einem Fenster
+//! (Bücher-Knopf der Seitenleiste, Entscheidung 21); seit 3.9.0 ist sie die Ansicht „Wissen“ im Reiter „Local AI“ (#482
+//! Entscheidung 15), mit Liste (300 pt) und Detail. Gefiltert wird nach Projekt mit den Projekt-Pillen der Seitenleiste,
+//! beginnend beim aktiven Projekt (Entscheidung 16).
 
 use super::{style, App};
 use crate::knowledge::api::{self, Allowed, ChatKnowledge, ChatMode, Ctx};
@@ -324,36 +324,42 @@ impl App {
         Ctx { data: self.dir.clone(), bases, embedding: self.kb_embedding(), lang: self.settings.language, cancel: Arc::new(AtomicBool::new(false)) }
     }
 
-    /// Fenster der Ansicht (3.8.0; ab 3.9.0 im Reiter „Lokale KI“).
-    pub(super) fn knowledge_window(&mut self, ctx: &egui::Context) {
-        if !self.kb.open {
-            self.kb.drop_rect = None;
-            return;
-        }
-        let lang = self.settings.language;
-        let mut open = true;
-        egui::Window::new(lang.t("Wissensdatenbank", "Knowledge base"))
-            .id(egui::Id::new("knowledge_window"))
-            .open(&mut open)
-            .default_size([860.0, 600.0])
-            .min_width(520.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                self.knowledge_view(ui);
-            });
-        if !open {
+    /// Sprungwunsch (`KbUi::open`: Einstellungen, Textstelle aus einem Chat) einlösen: seit 3.9.0 zeigt Local AI → Wissen
+    /// die Verwaltung (#482 Entscheidung 15) statt eines eigenen Fensters. Läuft jedes Bild vor dem Zeichnen; die
+    /// Ablagefläche gilt nur, solange die Ansicht gezeichnet wird.
+    pub(super) fn knowledge_goto(&mut self) {
+        self.kb.drop_rect = None;
+        if self.kb.open {
             self.kb.open = false;
-            self.kb.filter_set = false;
+            self.local_ai_goto(super::local_ai::View::Knowledge);
         }
     }
 
-    /// Die ganze Verwaltungsseite in `ui` (eigenständig, ohne Annahmen über den Ort).
+    /// Zahl an der Pille „Wissen“ (#482): Fortschritt in Prozent, solange im Hintergrund indexiert wird (sonst nichts).
+    pub(super) fn knowledge_badge(&self) -> Option<String> {
+        if !self.settings.knowledge.enabled {
+            return None;
+        }
+        let st = &self.kb.status;
+        let busy: Vec<&worker::BaseStatus> = st.bases.values().filter(|b| b.open_total() > 0).collect();
+        if busy.is_empty() && st.importing == 0 && st.current.is_none() {
+            return None;
+        }
+        let (done, all) = busy.iter().fold((0i64, 0i64), |(d, a), b| (d + b.vectors, a + b.chunks));
+        Some(badge_percent(done, all))
+    }
+
+    /// Local AI → Wissen (#482): links Projekt-Pillen, „Neue Wissensbasis“ und die Datenbanken (300 pt), rechts die gewählte.
+    /// Schmale Fenster (< 820 pt): erst die Liste, dann die Datenbank mit „← Zurück“.
     pub(super) fn knowledge_view(&mut self, ui: &mut Ui) {
         let lang = self.settings.language;
         self.kb.drop_rect = Some(ui.max_rect());
+        super::tutorial::spot_rect(ui, super::tutorial::Spot::LocalAiKnowledge, ui.max_rect());
         if !self.settings.knowledge.enabled {
-            self.kb_off_view(ui);
+            egui::ScrollArea::vertical().id_salt("kb_off").auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(24.0);
+                self.kb_off_view(ui);
+            });
             return;
         }
         if !self.kb.filter_set {
@@ -371,8 +377,6 @@ impl App {
                 None => self.notify_text(lang.t("Erst eine Wissensdatenbank wählen oder anlegen.", "Choose or create a knowledge base first.").into()),
             }
         }
-        self.kb_project_pills(ui);
-        ui.separator();
         let reg = self.kb_reg().clone();
         let shown: Vec<BaseInfo> = reg.bases.iter().filter(|b| b.project == self.kb.filter).cloned().collect();
         if self.kb.selected.as_ref().is_some_and(|s| !shown.iter().any(|b| &b.id == s)) {
@@ -381,56 +385,117 @@ impl App {
         if self.kb.selected.is_none() {
             self.kb.selected = shown.first().map(|b| b.id.clone());
         }
-        ui.horizontal_top(|ui| {
-            // Links: Datenbanken.
-            ui.vertical(|ui| {
-                ui.set_width(200.0);
-                ui.label(RichText::new(lang.t("Datenbanken", "Knowledge bases")).strong());
-                egui::ScrollArea::vertical().id_salt("kb_bases").max_height(300.0).show(ui, |ui| {
-                    if shown.is_empty() {
-                        ui.label(RichText::new(lang.t("Keine in diesem Bereich.", "None in this area.")).color(style::dim(ui)));
-                    }
-                    for b in &shown {
-                        let st = self.kb.status.bases.get(&b.id);
-                        let mut label = b.name.clone();
-                        if b.private {
-                            label.push_str(" 🔒");
-                        }
-                        let docs = st.map(|s| s.docs.len()).unwrap_or(0);
-                        let sel = self.kb.selected.as_deref() == Some(b.id.as_str());
-                        if ui.selectable_label(sel, format!("{label}  ({docs})")).clicked() {
-                            self.kb.selected = Some(b.id.clone());
-                            self.kb.results.clear();
-                            self.kb.passage = None;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                ui.add(egui::TextEdit::singleline(&mut self.kb.new_name).hint_text(lang.t("Name der neuen Datenbank", "Name of the new base")).desired_width(190.0));
-                let ok = !registry::clean_name(&self.kb.new_name).is_empty();
-                if ui.add_enabled(ok, egui::Button::new(lang.t("Anlegen", "Create"))).on_hover_text(lang.t("Neue Datenbanken gehören zu „Allgemein“; das Projekt lässt sich danach ändern.", "New bases belong to “General”; the project can be changed afterwards.")).clicked() {
-                    let name = std::mem::take(&mut self.kb.new_name);
-                    let created = self.kb_reg().add(&name);
-                    self.kb.created_hook(&created);
-                    self.kb_save_reg();
-                    self.kb.filter = None;
-                    self.kb.selected = Some(created);
+        let narrow = ui.ctx().content_rect().width() < super::local_ai::ONE_COLUMN;
+        let show_list = !narrow || !self.local_ai.detail;
+        let show_detail = !narrow || self.local_ai.detail;
+        if show_list {
+            let list = |ui: &mut Ui, app: &mut App| app.kb_list_column(ui, &shown);
+            if narrow {
+                list(ui, self);
+            } else {
+                let fill = super::local_ai::list_fill(ui);
+                egui::SidePanel::left(style::salted(egui::Id::new("kb_list")))
+                    .resizable(true)
+                    .default_width(300.0)
+                    .width_range(260.0..=460.0)
+                    .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 10)))
+                    .show_inside(ui, |ui| super::panels::fixed_body(ui, |ui| list(ui, self)));
+            }
+        }
+        if show_detail {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 10))).show_inside(ui, |ui| {
+                if narrow && super::local_ai::back_button(ui, lang) {
+                    self.local_ai.detail = false;
                 }
-                ui.add_space(10.0);
-                self.kb_queue_box(ui);
-            });
-            ui.separator();
-            // Rechts: gewählte Datenbank.
-            ui.vertical(|ui| {
-                egui::ScrollArea::vertical().id_salt("kb_main").show(ui, |ui| match self.kb.selected.clone().and_then(|id| reg.get(&id).cloned()) {
+                egui::ScrollArea::vertical().id_salt("kb_main").auto_shrink([false, false]).show(ui, |ui| match self.kb.selected.clone().and_then(|id| reg.get(&id).cloned()) {
                     Some(b) => self.kb_base_view(ui, b),
                     None => {
-                        ui.label(lang.t("Links eine Datenbank wählen oder anlegen. Dateien (PDF, EPUB, TXT, Markdown, JPG, PNG) lassen sich hierher ziehen.", "Choose or create a knowledge base on the left. Files (PDF, EPUB, TXT, Markdown, JPG, PNG) can be dropped here."));
+                        let project = match self.kb.filter {
+                            Some(id) => self.projects.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default(),
+                            None => lang.t("Allgemein", "General").to_string(),
+                        };
+                        let title = match lang {
+                            Lang::De => format!("Keine Wissensbasis in {project}"),
+                            Lang::En => format!("No knowledge base in {project}"),
+                        };
+                        super::local_ai::empty_state(ui, "library", &title, lang.t(
+                            "Lege links eine Wissensbasis an und ziehe Dateien hierher (PDF, EPUB, TXT, Markdown, JPG, PNG). Alles bleibt auf diesem Rechner.",
+                            "Create a knowledge base on the left and drop files here (PDF, EPUB, TXT, Markdown, JPG, PNG). Everything stays on this computer.",
+                        ));
                     }
                 });
             });
-        });
+        }
         self.kb_dialogs(ui);
+    }
+
+    /// Linke Spalte der Ansicht „Wissen“: Projekt-Pillen, neue Datenbank, Liste, Hintergrund.
+    fn kb_list_column(&mut self, ui: &mut Ui, shown: &[BaseInfo]) {
+        let lang = self.settings.language;
+        self.kb_project_pills(ui);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 70.0).max(80.0);
+            ui.add(egui::TextEdit::singleline(&mut self.kb.new_name).hint_text(lang.t("Name der neuen Wissensbasis", "Name of the new knowledge base")).desired_width(w));
+            let ok = !registry::clean_name(&self.kb.new_name).is_empty();
+            if ui
+                .add_enabled(ok, egui::Button::new(lang.t("Anlegen", "Create")))
+                .on_hover_text(lang.t("Neue Wissensbasis im gewählten Bereich; das Projekt lässt sich danach ändern.", "New knowledge base in the chosen area; the project can be changed afterwards."))
+                .on_disabled_hover_text(lang.t("Erst einen Namen eingeben.", "Enter a name first."))
+                .clicked()
+            {
+                let name = std::mem::take(&mut self.kb.new_name);
+                let created = self.kb_reg().add(&name);
+                self.kb.created_hook(&created);
+                // Gehört gleich zum gewählten Bereich (Entscheidung 16: Pillen wie in der Seitenleiste).
+                let project = self.kb.filter;
+                if project.is_some() {
+                    if let Some(b) = self.kb_reg().bases.iter_mut().find(|b| b.id == created) {
+                        b.project = project;
+                    }
+                }
+                self.kb_save_reg();
+                self.kb.selected = Some(created);
+                self.local_ai.detail = true;
+            }
+        });
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().id_salt("kb_bases").auto_shrink([false, false]).max_height((ui.available_height() - 110.0).max(80.0)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if shown.is_empty() {
+                ui.label(RichText::new(lang.t("Keine Wissensbasis in diesem Bereich.", "No knowledge base in this area.")).color(super::local_ai::meta_col(ui)));
+            }
+            for b in shown {
+                let st = self.kb.status.bases.get(&b.id);
+                let docs = st.map(|s| s.docs.len()).unwrap_or(0);
+                let chunks = st.map(|s| s.chunks).unwrap_or(0);
+                let open = st.map(|s| s.open_total()).unwrap_or(0);
+                let error = st.and_then(|s| s.error.clone());
+                let sel = self.kb.selected.as_deref() == Some(b.id.as_str());
+                let meta = match lang {
+                    Lang::De => format!("{docs} Dokumente · {chunks} Abschnitte"),
+                    Lang::En => format!("{docs} documents · {chunks} chunks"),
+                };
+                let (status, col) = if error.is_some() {
+                    (lang.t("Fehler", "error").to_string(), style::ui().error)
+                } else if open > 0 && self.settings.knowledge.paused {
+                    (lang.t("angehalten", "paused").to_string(), style::ui().warning)
+                } else if open > 0 {
+                    (format!("{} {}", lang.t("indexiert", "indexing"), badge_percent(st.map_or(0, |s| s.vectors), chunks)), style::accent())
+                } else {
+                    (lang.t("bereit", "ready").to_string(), style::ui().success)
+                };
+                let r = super::local_ai::list_row(ui, ("kb_row", b.id.as_str()), sel, "library", &b.name, &meta, Some((&status, col)), b.private);
+                if r.clicked() {
+                    self.kb.selected = Some(b.id.clone());
+                    self.kb.results.clear();
+                    self.kb.passage = None;
+                    self.local_ai.detail = true;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        self.kb_queue_box(ui);
     }
 
     /// Ausgeschaltet: Erklärung und Einschalten (mit dem einmaligen Hinweis zum Urheberrecht).
@@ -460,13 +525,14 @@ impl App {
         let projects: Vec<(u64, String, [u8; 3])> = self.projects.iter().map(|p| (p.id, p.name.clone(), p.color)).collect();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::new(4.0, 4.0);
+            // „Allgemein“ zuerst (#482 Entwurf §4.4), dann die Projekte wie in der Seitenleiste.
+            if style::pill_ex(ui, lang.t("Allgemein", "General"), Some(count(None)), style::dim(ui), self.kb.filter.is_none(), false).clicked() {
+                self.kb.filter = None;
+            }
             for (id, name, c) in projects {
                 if style::pill_ex(ui, &name, Some(count(Some(id))), Color32::from_rgb(c[0], c[1], c[2]), self.kb.filter == Some(id), false).clicked() {
                     self.kb.filter = Some(id);
                 }
-            }
-            if style::pill_ex(ui, lang.t("Allgemein", "General"), Some(count(None)), style::dim(ui), self.kb.filter.is_none(), false).clicked() {
-                self.kb.filter = None;
             }
         });
     }
@@ -832,8 +898,8 @@ impl App {
                     changed = true;
                 }
             }
-            ui.label(RichText::new(lang.t("Bücher und Dokumente durchsuchbar für Chats und Agenten – offline. Verwalten über den Bücher-Knopf in der Seitenleiste.", "Books and documents searchable for chats and agents – offline. Manage them with the book button in the sidebar.")).small().color(style::dim(ui)));
-            if ui.button(lang.t("Wissensdatenbank öffnen", "Open knowledge base")).clicked() {
+            ui.label(RichText::new(lang.t("Bücher und Dokumente durchsuchbar für Chats und Agenten – offline. Verwalten im Reiter „Local AI“ → Wissen.", "Books and documents searchable for chats and agents – offline. Manage them in the “Local AI” tab → Knowledge.")).small().color(style::dim(ui)));
+            if ui.button(lang.t("In Local AI öffnen", "Open in Local AI")).clicked() {
                 self.kb.open = true;
             }
             ui.add_space(8.0);
@@ -885,11 +951,17 @@ impl App {
         if changed {
             self.kb_save_settings();
         }
-        if !self.kb.open {
-            // Rückfrage zum Urheberrecht auch auf der Einstellungsseite.
+        if !(self.mode == super::titlebar::Mode::LocalAi && self.local_ai.view == super::local_ai::View::Knowledge) {
+            // Rückfrage zum Urheberrecht auch auf der Einstellungsseite (sonst zeichnet sie die Ansicht „Wissen“).
             self.kb_dialogs(ui);
         }
     }
+}
+
+/// Fortschritt „38 %“ (fertige Vektoren von allen Abschnitten); ohne Abschnitte „0 %“.
+fn badge_percent(done: i64, all: i64) -> String {
+    let p = if all <= 0 { 0 } else { (done.clamp(0, all) * 100 / all) as u8 };
+    format!("{p} %")
 }
 
 impl KbUi {

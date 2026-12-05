@@ -48,7 +48,7 @@ pub(super) fn preload(server: &LlmServer, model: &str, lang: Lang) {
     }
 }
 
-fn status_color(p: &Phase) -> Color32 {
+pub(super) fn status_color(p: &Phase) -> Color32 {
     match p {
         Phase::Ready => style::ui().success,
         Phase::Queued | Phase::Starting | Phase::Loading | Phase::Stopping => style::ui().warning,
