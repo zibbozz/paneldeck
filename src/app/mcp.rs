@@ -19,6 +19,10 @@ pub(super) mod owner;
 mod selfinfo;
 #[path = "mcp/sessinfo.rs"]
 pub(super) mod sessinfo;
+#[path = "mcp/queue.rs"]
+pub(super) mod queue;
+#[path = "mcp/convenience.rs"]
+mod convenience;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -170,6 +174,11 @@ pub(super) struct McpState {
     cur_req: Option<String>,
     /// Abbruch-Merker dieses Aufrufs (#460, Detail 16); wartende Aufrufe übernehmen ihn (`PendingMcp::cancel`).
     cur_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Werkzeug-Profil der Brücke dieses Aufrufs (`mcp --tools`, #460; `None` = `full`). Nur für `find_tool`/`help`
+    /// (Grund `profile`) und `overview` – keine Grenze.
+    cur_tools: Option<String>,
+    /// Profil für die Registrier-Zeile in Einstellungen → Agenten (#460, nicht gespeichert; leer = `full`).
+    pub(super) reg_tools: String,
     /// Der gerade ausgeführte Aufruf kommt von einem nicht zuzuordnenden (losgelösten) Prozess (#152).
     unattributable: bool,
     /// Terminal je Chat und Shell für `run_command` ohne `session` (#338): (Chat, Shell-Wahl, `""` = Profil des
@@ -1138,7 +1147,7 @@ impl App {
             ctx.request_repaint();
         }
         for job in jobs {
-            let McpJob { tool, mut args, caller: env_caller, peer, caller_key, request_id, bridge_born, reply, cancel } = job;
+            let McpJob { tool, mut args, caller: env_caller, peer, caller_key, request_id, bridge_born, tools, reply, cancel } = job;
             // Schon abgebrochen, bevor die UI-Schleife ihn sah (#460): nie mehr ausführen.
             if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                 let (caller, how) = self.mcp_resolve_caller(&peer, env_caller.zip(caller_key.as_deref()));
@@ -1147,6 +1156,7 @@ impl App {
             }
             self.mcp.cur_req = request_id.clone();
             self.mcp.cur_cancel = Some(cancel);
+            self.mcp.cur_tools = tools;
             let (caller, how) = self.mcp_resolve_caller(&peer, env_caller.zip(caller_key.as_deref()));
             self.mcp.last = Some(Instant::now());
             // Agent des Aufrufs für den Besitz (#460): Sitzung oder Brücke – vom Hub ermittelt, nie vom Client.
@@ -1171,6 +1181,7 @@ impl App {
             self.mcp.own.cur_agent = None;
             self.mcp.cur_req = None;
             self.mcp.cur_cancel = None;
+            self.mcp.cur_tools = None;
         }
         if !self.mcp.pending.is_empty() {
             // Hintergrund-Befehle der Chats (#355, Frist in Tagen) laufen oft lange: dort reicht ein langsamerer Takt.
@@ -1385,8 +1396,14 @@ impl App {
         if let Err(e) = self.mcp_access_gate(tool, args, caller, how) {
             return Out::Now(Err(e));
         }
+        // Kennungen der Warteschlangen an Änderungen der Oberfläche anpassen (#460); danach lesen alle Werkzeuge sie mit `&self`.
+        self.mcp_sync_queue_tags();
         match tool {
             "whoami" => Out::Now(Ok(self.mcp_whoami(caller, pid_hint))),
+            // Bequemlichkeit (#460, Teil 4): Überblick, Vorlagen, eigenen Warteschlangen-Eintrag zurücknehmen
+            "overview" => Out::Now(Ok(self.mcp_overview(caller, how))),
+            "list_templates" => Out::Now(Ok(self.mcp_list_templates(caller, how))),
+            "cancel_queued" => Out::Now(self.mcp_cancel_queued(args, caller)),
             // Selbstbeschreibung (#460)
             "get_server_info" => Out::Now(Ok(self.mcp_server_info())),
             "get_capabilities" => Out::Now(Ok(self.mcp_capabilities(caller, how))),
@@ -1850,6 +1867,8 @@ impl App {
                     "minimized": e.meta.minimized,
                     "window": window,
                     "queue_len": e.meta.queue.len(),
+                    // Einträge der Warteschlange (#460): Kennung, Zustand, ob vom Aufrufer – ohne Texte (die liefert `get_session`).
+                    "queue": e.queue_tags.view(queue::QueueBy::Agent(caller), false),
                     // Fortschritt laut Programm (OSC 9;4): {"state": normal/error/indeterminate/paused, "percent": 0-100}, sonst null.
                     "progress": e.progress.map(|p| json!({"state": p.state.as_str(), "percent": p.percent})),
                     "cost_usd": usage.as_ref().map(|u| (u.cost() * 100.0).round() / 100.0),
@@ -2040,6 +2059,11 @@ impl App {
             Some("chat") => true,
             Some(k) => return Err(er("bad_args", if de() { format!("kind: „terminal“ oder „chat“, nicht „{k}“") } else { format!("kind: “terminal” or “chat”, not “{k}”") })),
         };
+        // `initial_prompt` ist ein dokumentierter Zweitname von `prompt` (#460, Detail 26) – beide zusammen sind ein Fehler.
+        let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+        if given("prompt") && given("initial_prompt") {
+            return Err(mcp::errors::er("bad_args", "prompt_and_initial_prompt", tr("prompt und initial_prompt sind dasselbe – nur eins angeben.", "prompt and initial_prompt are the same – give only one.")));
+        }
         // Terminal-Vorlage (#244): ihre Einstellungen, soweit der Aufruf sie nicht selbst angibt.
         let tpl = match s("template") {
             Some(_) if chat => return Err(er("bad_args", tr("template gibt es nur für Terminals (nicht mit kind = „chat“).", "template only applies to terminals (not with kind = “chat”)."))),
@@ -2180,7 +2204,11 @@ impl App {
                 },
             ));
         }
-        let prompt = if claude { s("prompt").or_else(|| item.map(|it| it.prompt.trim().to_string()).filter(|p| !p.is_empty())) } else { None };
+        // Vom Agenten (`prompt` bzw. `initial_prompt`) oder aus der Vorlage; nur der des Agenten gehört ihm in der Warteschlange.
+        let agent_prompt = s("prompt").or_else(|| s("initial_prompt"));
+        let by_agent = claude && agent_prompt.is_some();
+        let prompt = if claude { agent_prompt.or_else(|| item.map(|it| it.prompt.trim().to_string()).filter(|p| !p.is_empty())) } else { None };
+        let has_prompt = prompt.is_some();
         // Wiederholte Starts einer Vorlage zählen hoch: API, API #2 …
         let name = s("name").or_else(|| tpl.as_ref().map(|(t, _)| crate::templates::numbered_name(&t.session_name(), &self.session_names())));
         let before: HashSet<u64> = self.entries.keys().copied().collect();
@@ -2214,8 +2242,16 @@ impl App {
         self.mcp.created.insert(id, self.creator_of(caller));
         self.mcp_owner_on_create(id, caller);
         self.mcp_taint_create(caller, id);
+        // Kennung des ersten Prompts (#460, Detail 26): er steht vorn in der Warteschlange, bis Claude bereit ist.
+        let first_queue_id = match self.entries.get_mut(&id) {
+            Some(e) if has_prompt => {
+                let by = if by_agent { queue::QueueBy::Agent(caller) } else { queue::QueueBy::User };
+                e.queue_tags.claim_front(&e.meta.queue, by)
+            }
+            _ => None,
+        };
         let e = &self.entries[&id];
-        let mut v = json!({"id": id, "name": e.display_name(), "group": e.meta.group, "parent": self.mcp.created.get(&id).and_then(|c| c.parent()), "shell": e.eff_shell(), "cwd": e.cwd_now(), "claude": e.is_claude(), "env": crate::session_env::exposed(&e.meta.env), "note": tr("Die Sitzung ist angelegt, aber nicht im Fenster geöffnet (focus_session zeigt sie).", "The session was created but is not opened in the window (focus_session shows it).")});
+        let mut v = json!({"id": id, "queue_id": first_queue_id, "name": e.display_name(), "group": e.meta.group, "parent": self.mcp.created.get(&id).and_then(|c| c.parent()), "shell": e.eff_shell(), "cwd": e.cwd_now(), "claude": e.is_claude(), "env": crate::session_env::exposed(&e.meta.env), "note": tr("Die Sitzung ist angelegt, aber nicht im Fenster geöffnet (focus_session zeigt sie).", "The session was created but is not opened in the window (focus_session shows it).")});
         add_claude_opts(&mut v, e);
         // Linux-`cwd`: ob der Ordner geprüft werden konnte (false = WSL antwortete nicht rechtzeitig, trotzdem angelegt).
         if let Some(c) = cwd_checked {
@@ -2283,8 +2319,8 @@ impl App {
     fn mcp_create_chat(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>) -> R {
         let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
         let flags = args.get("claude_flags").is_some_and(|v| !v.is_null());
-        if s("shell").is_some() || s("prompt").is_some() || s("effort").is_some() || s("permission_mode").is_some() || s("agent").is_some() || flags || args.get("claude").and_then(|v| v.as_bool()) == Some(true) {
-            return Err(er("bad_args", tr("Ein Chat hat keine Shell und kein Claude: shell, claude, prompt, effort, permission_mode, agent und claude_flags gibt es nur für Terminals.", "A chat has no shell and no Claude: shell, claude, prompt, effort, permission_mode, agent and claude_flags only apply to terminals.")));
+        if s("shell").is_some() || s("prompt").is_some() || s("initial_prompt").is_some() || s("effort").is_some() || s("permission_mode").is_some() || s("agent").is_some() || flags || args.get("claude").and_then(|v| v.as_bool()) == Some(true) {
+            return Err(er("bad_args", tr("Ein Chat hat keine Shell und kein Claude: shell, claude, prompt (initial_prompt), effort, permission_mode, agent und claude_flags gibt es nur für Terminals.", "A chat has no shell and no Claude: shell, claude, prompt (initial_prompt), effort, permission_mode, agent and claude_flags only apply to terminals.")));
         }
         crate::claude_opts::user_only_param(args).map_err(|(d, e)| er("bad_args", if de() { d } else { e }))?;
         // Linux-Ordner (#392): in der Pfadart der Sitzung des Aufrufers (z. B. seiner WSL-Distribution), sonst wie beim
@@ -2778,11 +2814,28 @@ impl App {
         if !e.is_claude() {
             return Err(er("not_claude", tr("Das ist keine Claude-Sitzung (die Warteschlange gilt nur dort).", "This is not a Claude session (the queue only applies there).")));
         }
-        e.meta.queue.push(prompt);
+        // `if_input_empty` (#460, Detail 25): Steht ein Entwurf des Nutzers in der Eingabezeile, sofort ablehnen statt zu warten.
+        let if_empty = match args.get("if_input_empty") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(er("bad_args", tr("if_input_empty muss true oder false sein", "if_input_empty must be true or false"))),
+        };
+        if if_empty && e.input_draft() {
+            return Err(mcp::errors::er(
+                "input_not_empty",
+                "queue_if_input_empty",
+                tr(
+                    "In der Eingabezeile steht noch nicht abgeschickter Text des Nutzers – mit if_input_empty wurde nichts eingereiht.",
+                    "The input line holds unsent text from the user – with if_input_empty nothing was queued.",
+                ),
+            ));
+        }
+        e.meta.queue.push(prompt.clone());
+        let queue_id = e.queue_tags.push_last(queue::QueueBy::Agent(caller), &prompt);
         // Sofort, wenn Claude bereit ist – außer in der Eingabezeile steht ein Entwurf des Nutzers (#447): Dann wartet der
         // Prompt in der Warteschlange, bis der Nutzer ihn abgeschickt oder gelöscht hat (nie angehängt, nie mitgeschickt).
         let sent = e.queue_kick();
-        let out = json!({"queue_len": e.meta.queue.len(), "sent_immediately": sent, "input_draft": e.queue_draft_wait});
+        let out = json!({"queue_id": queue_id, "queue_len": e.meta.queue.len(), "sent_immediately": sent, "input_draft": e.queue_draft_wait});
         // Ein Glied einer Agenten-Kette markiert die Claude-Sitzung, der es einen Prompt gibt (#152): sie kann ihn
         // nicht in eine Sitzung der Kette weiterreichen.
         self.mcp_taint_write(caller, id);
@@ -2850,7 +2903,12 @@ impl App {
     /// Befehl zum Registrieren in Claude Code (Benutzerebene), mit Servername und Argumenten dieser Instanz;
     /// ein Fehler, wenn Programmpfad oder Argumente Zeichen enthalten, die sich nicht sicher übergeben lassen.
     pub(super) fn mcp_register_command(&self) -> Result<String, String> {
-        crate::launch::claude_add_command(&self.exe, &crate::launch::instance_args())
+        crate::launch::claude_add_command(&self.exe, &self.mcp_register_args())
+    }
+
+    /// Argumente der Brücke für die Registrier-Zeile: Instanz plus gewähltes Werkzeug-Profil (`--tools`, #460).
+    fn mcp_register_args(&self) -> Vec<String> {
+        crate::launch::with_tools(&crate::launch::instance_args(), &self.mcp.reg_tools)
     }
 
     /// `claude <args>` im Hintergrund ausführen; das Ergebnis erscheint in den Einstellungen.
@@ -3010,6 +3068,34 @@ impl App {
         let inst_args = crate::launch::instance_args();
         let server = crate::launch::mcp_server_name(&crate::launch::Instance::from_args(&inst_args));
         ui.label(RichText::new(format!("{}: {server}", lang.t("Servername dieser Instanz", "Server name of this instance"))).small());
+        // Werkzeug-Profil der Brücke (#460): nur für die Zeile unten, nicht gespeichert. Keine Sicherheitsgrenze.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(lang.t("Werkzeug-Profil", "Tool profile")).small());
+            let cur = if self.mcp.reg_tools.is_empty() { mcp::profiles::DEFAULT.to_string() } else { self.mcp.reg_tools.clone() };
+            let r = egui::ComboBox::from_id_salt("mcp_reg_tools")
+                .selected_text(cur.as_str())
+                .show_ui(ui, |ui| {
+                    for p in mcp::profiles::NAMES {
+                        let hint = match p {
+                            "full" => lang.t("alle Werkzeuge der Stufe (Standard)", "all tools of the level (default)"),
+                            "core" => lang.t("das Nötigste für Sitzungen", "the essentials for sessions"),
+                            "read" => lang.t("nur lesende Werkzeuge", "read-only tools"),
+                            "sessions" => lang.t("Sitzungen, Chats, Warteschlange, Prozesse", "sessions, chats, queue, processes"),
+                            "planning" => lang.t("Todo, Tickets, Zeit, Kalender", "to-do, tickets, time, calendar"),
+                            _ => lang.t("Editor-Werkzeuge", "editor tools"),
+                        };
+                        if ui.selectable_label(cur == p, format!("{p} – {hint}")).clicked() {
+                            self.mcp.reg_tools = if p == mcp::profiles::DEFAULT { String::new() } else { p.to_string() };
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(lang.t(
+                    "Zeigt dem Agenten nur einen Teil der Werkzeuge (paneldeck mcp --tools). Keine Sicherheitsgrenze: Paneldeck nimmt jeden Aufruf an, den die Stufe erlaubt. Zum Wechseln entfernen und neu registrieren.",
+                    "Shows the agent only part of the tools (paneldeck mcp --tools). No security boundary: Paneldeck accepts every call the level allows. To switch, remove and register again.",
+                ));
+            let _ = r.spot(Spot::McpToolsProfile);
+        });
         let cmd = self.mcp_register_command();
         match &cmd {
             Ok(c) => {
@@ -3021,7 +3107,7 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(cmd.is_ok(), egui::Button::new(lang.t("Registrieren", "Register"))).on_hover_text(lang.t("Führt den Befehl oben aus (Benutzerebene)", "Runs the command above (user scope)")).clicked() {
-                let args = crate::launch::claude_add_args(&self.exe, &inst_args);
+                let args = crate::launch::claude_add_args(&self.exe, &self.mcp_register_args());
                 self.mcp_run_claude_cli(ctx, args);
             }
             if ui.button(lang.t("Entfernen", "Remove")).on_hover_text(if de() { format!("Entfernt den Server „{server}“ aus Claude Code (Benutzerebene)") } else { format!("Removes the server “{server}” from Claude Code (user scope)") }).clicked() {
@@ -3033,7 +3119,7 @@ impl App {
                 }
             }
             if ui.button(lang.t("JSON für andere Agenten", "JSON for other agents")).on_hover_text(lang.t("Eintrag für `mcpServers` (z. B. Claude Desktop, Cursor)", "Entry for `mcpServers` (e.g. Claude Desktop, Cursor)")).clicked() {
-                let v = json!({"mcpServers": {server.as_str(): {"command": self.exe.display().to_string(), "args": crate::launch::mcp_args(&inst_args)}}});
+                let v = json!({"mcpServers": {server.as_str(): {"command": self.exe.display().to_string(), "args": crate::launch::mcp_args(&self.mcp_register_args())}}});
                 ctx.copy_text(serde_json::to_string_pretty(&v).unwrap_or_default());
             }
         });

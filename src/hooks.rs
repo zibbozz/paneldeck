@@ -830,6 +830,8 @@ pub struct McpJob {
     /// verbunden ist (#460): Aus PID und Startzeit bildet der Hub den Besitzer-Schlüssel eines Agenten außerhalb von
     /// Paneldeck – nie eine Angabe des Clients. `None`, wenn sie nicht zu ermitteln war.
     pub bridge_born: Option<u64>,
+    /// Werkzeug-Profil der Brücke (`mcp --tools`, bereinigt; `None` = `full`, #460). Filtert nur `tools/list` der Brücke.
+    pub tools: Option<String>,
     pub reply: std::sync::mpsc::SyncSender<Result<Value, (String, String)>>,
     /// Der Aufrufer hat aufgegeben (#460, Detail 16: die Brücke schließt die Verbindung bei `notifications/cancelled`):
     /// vom Verbindungs-Thread gesetzt; die UI-Schleife verwirft dann den wartenden Aufruf (`McpState::pending`).
@@ -1122,6 +1124,9 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     let caller = v.get("caller").and_then(|c| c.as_u64());
     let caller_key = v.get("caller_key").and_then(|c| c.as_str()).map(str::to_string);
     let request_id = v.get("request_id").and_then(|c| c.as_str()).filter(|r| mcp::valid_request_id(r)).map(str::to_string);
+    // Werkzeug-Profil der Brücke (#460): nur gültige Angaben, sonst `full`. Keine Sicherheitsgrenze – der Hub nimmt jeden
+    // Aufruf an, den die Stufe erlaubt; das Profil dient nur `find_tool` (Grund `profile`) und `overview`.
+    let tools = v.get("tools").and_then(|c| c.as_str()).filter(|t| t.len() <= 4096).and_then(|t| mcp::profiles::ToolFilter::parse(t).ok()).filter(|f| !f.is_full()).map(|f| f.spec().to_string());
     // Nie die Angabe des Clients: der Prozessbaum am anderen Ende der Verbindung (#152). Nicht zu ermitteln → abweisen.
     let Some(peer) = peer else {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -1138,7 +1143,7 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     let bridge_born = peer.chain.first().and_then(|pid| crate::platform::process::process_born(*pid));
     let (rtx, rrx) = std::sync::mpsc::sync_channel(1);
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, bridge_born, reply: rtx, cancel: cancel.clone() };
+    let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, bridge_born, tools, reply: rtx, cancel: cancel.clone() };
     let out = if mcp_tx.send(job).is_err() {
         mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready"))
     } else {
@@ -1219,7 +1224,8 @@ fn call_mcp_inner(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key
         }
     }
     // `caller_pid` wertet der Hub seit 2.3.0 nicht mehr aus (er ermittelt den Absender selbst); `caller_key` belegt `caller`.
-    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id});
+    // `tools`: Werkzeug-Profil der Brücke (`mcp --tools`, #460) – nur Auskunft für `find_tool`/`overview`, keine Grenze.
+    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id, "tools": crate::mcp::profiles::active_spec()});
     stream.write_all(body.to_string().as_bytes()).map_err(|_| down())?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(crate::mcp::MAX_WAIT_SECS + 30)));

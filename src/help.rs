@@ -12,7 +12,7 @@ pub fn text(l: Lang) -> String {
 
 const EN: &str = r#"Usage:
   paneldeck.exe [options]
-  paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de]
+  paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de] [--tools <list>]
 
 Options:
   --open <folder>         Open a new session in <folder> (a file opens its folder).
@@ -126,13 +126,17 @@ Details and examples:
     Paneldeck. It finds the hub in this order: --data-dir/--profile, the Paneldeck
     terminal it was started from, then the data folder lookup above. The agent
     interface must be enabled in Settings > Agents > Access.
+    --tools <list> shows the agent only part of the tools: the profiles full
+    (default), core, read, sessions, planning, editor and tool names, separated
+    by commas. A profile is no security boundary.
       claude mcp add paneldeck --scope user -- "C:\Program Files\Paneldeck\paneldeck.exe" mcp
       paneldeck.exe mcp --profile work
+      paneldeck.exe mcp --tools core,editor_read
 "#;
 
 const DE: &str = r#"Aufruf:
   paneldeck.exe [Optionen]
-  paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de]
+  paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]
 
 Optionen:
   --open <ordner>         Neue Sitzung in <ordner> öffnen (eine Datei öffnet ihren Ordner).
@@ -247,8 +251,12 @@ Einzelheiten und Beispiele:
     laufenden Paneldeck. Den Hub sucht er in dieser Reihenfolge: --data-dir/--profile,
     das Paneldeck-Terminal, aus dem er gestartet wurde, dann die Datenordner-Suche oben.
     Die Agenten-Schnittstelle muss unter Einstellungen > Agenten > Zugriff eingeschaltet sein.
+    --tools <liste> zeigt dem Agenten nur einen Teil der Werkzeuge: die Profile full
+    (Standard), core, read, sessions, planning, editor und Werkzeugnamen, mit Komma
+    getrennt. Ein Profil ist keine Sicherheitsgrenze.
       claude mcp add paneldeck --scope user -- "C:\Program Files\Paneldeck\paneldeck.exe" mcp
       paneldeck.exe mcp --profile arbeit
+      paneldeck.exe mcp --tools core,editor_read
 "#;
 
 #[cfg(test)]

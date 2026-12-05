@@ -45,8 +45,10 @@ Ein Werkzeug oberhalb der aktuellen Stufe liefert `forbidden`. Die Stufe wird im
 |---|---|---|
 | `whoami`, `list_sessions`, `read_terminal`, `read_chat`, `list_models`, `theme_list`, `theme_get`, `screenshot`, `get_usage`, `search_history`, `cleanup_sizes` | Lesen | Wer bin ich (Sitzung des Agenten), Sitzungen (mit Art `kind` und Fenster `window`), Terminaltext, die Nachrichten eines Chats, die LLM-Server und Modelle für Chats, die Farbthemes, Bild von Fenster/Sitzung, Kosten (bei eingeschalteter [Nutzungsanzeige](claude-code.md#nutzungsanzeige-limits-kontext-und-modell) auch die 5-Stunden-/7-Tage-Limits des Kontos als `claude_limits` und für eine Sitzung Modell und Kontext als `statusline`), Claude-Verlauf, Größen der Paneldeck-Daten |
 | `get_server_info`, `get_capabilities`, `get_instructions`, `help`, `find_tool` | Lesen | Selbstbeschreibung (seit 3.7.0, in jedem Todo-Modus, nie Pfade, Ports oder Werte): Version, Protokoll, `boot_id`; was der Agent gerade darf (Stufen je Bereich, Modus, Schalter des Nutzers, Grenzen, Funktionen); der Leitfaden für Agenten nach Themen; Hilfe zu einem Werkzeug; Offline-Suche nach Werkzeugen. Siehe [Selbstbeschreibung](#selbstbeschreibung). |
+| `overview`, `list_templates` | Lesen | Ein kompakter Überblick (Server, du, Sitzungen kurz, offene Freigaben, abgestürzte Prozesse; höchstens etwa 8 KB) und die Vorlagen, Gruppen, Shells und Profile zum Starten – ohne geheime Werte (seit 3.7.0, siehe [Überblick und Vorlagen](#überblick-und-vorlagen)) |
 | `get_session`, `wait_for_output` | Lesen | [Sitzungsdetails](#sitzungsdetails-warten-und-lesen) mit Laufzeitdaten, Quelle des Status und offener Freigabe; auf neue Ausgabe eines Terminals oder Prozesses warten (seit 3.7.0) |
 | `create_session`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `wait_for_status`, `rename_session`, `focus_session`, `close_session`, `send_chat_message`, `request_ownership`, `release_ownership` | Steuern | Sitzungen anlegen/steuern (auch Chats), Befehle mit Ausgabe und Exit-Code, auf Claude- oder Chat-Status warten, Nachricht an einen Chat senden |
+| `cancel_queued` | Steuern | Einen eigenen wartenden Prompt aus einer Warteschlange zurücknehmen (seit 3.7.0, siehe [Kennungen in der Warteschlange](#kennungen-in-der-warteschlange)) |
 | `list_processes`, `read_process_output` | Lesen | Die [Prozessliste](#prozessliste): Einträge mit Status, erkannten lokalen Adressen und Fehlerzahl; die Ausgabe eines Eintrags |
 | `start_process`, `stop_process`, `restart_process` | Steuern | Einen Eintrag oder eine Gruppe der Prozessliste starten, stoppen (Strg+C, nach 5 s der ganze Baum) und neu starten |
 | `load_model` | Steuern | Ein hinzugefügtes llama.cpp-Modell laden (ab 3.4.0) |
@@ -329,7 +331,36 @@ Seit 3.7.0 zeigen fünf Lese-Werkzeuge einem Agenten, was er darf, ohne Aufrufe 
 - `get_capabilities`: `level` (global), `access` (die Stufe des Agenten je erreichbarem Bereich, wie `whoami.access`), `mode` (`simple`/`expert`), `switches` (`close_any_session`, `session_env`, `create_projects`, `delete`, `editor_open`, `editor_edit`, `editor_save`, `editor_format` als true/false), `limits` (`max_concurrent_calls` 8, `max_wait_secs` 600, `max_text_bytes`, `max_terminal_lines` 2000, `progress_interval_secs` 10) und `features` (`claude_mode`, `shell_integration`, `wsl`, `llama_cpp`, `chats`).
 - `get_instructions {topic}`: der Leitfaden für Agenten, fest im Programm, in der Prompt-Sprache (*Einstellungen → Agenten → Systemprompt*, Standard Englisch). Ohne `topic`: die harten Regeln und die Liste der Themen `rules`, `access`, `sessions`, `claude_options`, `chats`, `tickets`, `time`, `editor`, `processes`, `errors` (die Tabelle der Fehlergründe unten). Jedes Werkzeug steht in mindestens einem Thema. Ein unbekanntes Thema liefert `not_found` mit Grund `unknown_topic`.
 - `help {tool | topic}`: zu einem Werkzeug die volle Beschreibung, das Eingabe-Schema, Stufe, Modus, Kurzbeschreibung, die Themen, die es nennen, und `available_now` mit `reason`; zu einem Thema dasselbe wie `get_instructions`. Beides zugleich ist `bad_args`.
-- `find_tool {query, include_schema, limit}`: Offline-Suche in Namen und Beschreibungen der Werkzeuge (mehr passende Wörter zuerst, ein Treffer im Namen zählt mehr als in der Beschreibung; `limit` 1–50, Standard 10). Je Treffer `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`), `short` und mit `include_schema` das `input_schema`. Werkzeuge des anderen Todo-Modus werden auch gefunden, gekennzeichnet über `mode`.
+- `find_tool {query, include_schema, limit}`: Offline-Suche in Namen und Beschreibungen der Werkzeuge (mehr passende Wörter zuerst, ein Treffer im Namen zählt mehr als in der Beschreibung; `limit` 1–50, Standard 10). Je Treffer `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`, seit 3.7.0 auch `profile` mit `hint`: das [Werkzeug-Profil](#werkzeug-profile) der Brücke blendet das Werkzeug aus), `short` und mit `include_schema` das `input_schema`. Werkzeuge des anderen Todo-Modus werden auch gefunden, gekennzeichnet über `mode`.
+
+## Überblick und Vorlagen
+Seit 3.7.0 sparen zwei Lese-Werkzeuge einem Agenten mehrere Aufrufe (Stufe Lesen, jeder Todo-Modus; lokale Chats bekommen sie automatisch):
+- `overview`: eine kompakte Antwort, höchstens etwa 8 KB. `server` (`version`, `level`, `mode` simple/expert, `boot_id`, `tools_profile` der Brücke), `you` (`session`, `name`, `project`, `children`; `null` außerhalb von Paneldeck), `sessions` kurz (`id`, `name`, `kind`, `status`, `needs_you`, `queue_len`, `handle`, `owner`; wer auf den Nutzer wartet, zuerst), `sessions_total`, `approvals` (Sitzungen, die auf die Freigabe des Nutzers warten – nie selbst beantworten), `processes` (nur abgestürzte oder fehlgeschlagene) und `truncated` (`true`, wenn Listen gekürzt wurden; dann `list_sessions`/`list_processes` nehmen). Nur, was der Agent sehen darf ([Zugriff je Projekt](#zugriff-je-projekt)).
+- `list_templates`: die Vorlagen des Nutzers – eine Terminal-Vorlage flach (`kind: "terminal"`), eine Gruppen-Vorlage mit ihren `items` – jeweils mit `shell`, `folder` (`null` in einem gesperrten Projekt), `group`, `claude` mit `model`/`effort`/`permission_mode`, `tags`, `variables` (**nur Namen**), `start_prompt` (`true`/`false`, nie der Text), `profile` (Name) und `agent_ignored` (Optionen der Vorlage, die für Agenten nie gelten); `groups` (Ordner des Sitzungsbaums, die der Agent sieht), `shells` (`id`, `name`, `kind`, `admin`, `default`) und `profiles` (`id`, `name`, `shell`, `admin`, `custom`). **Nie** Werte von Variablen, Start-Prompts, Startbefehle, Claude-Argumente, System-Prompts oder MCP-Konfiguration. Eine Terminal-Vorlage startet `create_session {template}`. Gehört zum Bereich „Allgemein“.
+
+## Kennungen in der Warteschlange
+Seit 3.7.0 hat jeder Eintrag der Warteschlange für Agenten eine Kennung (`queue_id`):
+- `queue_prompt` liefert `queue_id`; `create_session` liefert die `queue_id` seines ersten Prompts (`prompt` oder sein dokumentierter Zweitname **`initial_prompt`** – beide zusammen sind `bad_args` mit Grund `prompt_and_initial_prompt`; `prompt` bleibt gültig).
+- `list_sessions` nennt je Sitzung `queue`: die wartenden Einträge und die letzten 10 gesendeten mit `queue_id`, `state` (`waiting`/`sent`) und `by_you` – nie Texte. Text zeigen nur die eigenen Einträge eines Agenten (`get_session`); Einträge des Nutzers, von Vorlagen und anderer Agenten nie. Ein Eintrag, den der Nutzer im Fenster der Warteschlange bearbeitet, behält seine Kennung, gehört danach aber dem Nutzer.
+- `cancel_queued {session, queue_id}` (Steuern) nimmt einen eigenen wartenden Eintrag zurück. Einträge des Nutzers oder anderer Agenten liefern `forbidden` (Grund `not_own_entry`), ein gesendeter Eintrag `not_found` (Grund `already_sent`), eine unbekannte oder entfernte Kennung `not_found` (Grund `unknown_queue_id`). Für Chats ist es standardmäßig aus (*Einstellungen → Modelle*, Liste der Werkzeuge).
+- `queue_prompt {…, if_input_empty: true}` reiht nichts ein, solange der Nutzer ungesendeten Text in der Eingabezeile hat, und liefert sofort `input_not_empty` (Grund `queue_if_input_empty`); ohne das wartet der Prompt wie bisher ([Eingabezeile von Claude-Sitzungen](#eingabezeile-von-claude-sitzungen)).
+- Die Kennungen leben nur im Speicher und gelten, solange Paneldeck läuft (`boot_id` prüfen); `state.json` speichert die Warteschlange weiter als Liste von Texten. Agenten außerhalb von Paneldeck teilen sich vorerst einen Eigentümer: Sie sehen auch die Einträge der anderen und können sie zurücknehmen.
+
+## Werkzeug-Profile
+Seit 3.7.0 kann die Brücke nur einen Teil der Werkzeuge zeigen: `paneldeck.exe mcp --tools <liste>` (siehe [Kommandozeile](command-line.md#mcp)). Die Liste enthält Profile und einzelne Werkzeugnamen, mit Komma getrennt, z. B. `--tools core,editor_read`:
+
+| Profil | Werkzeuge |
+|---|---|
+| `full` | Alle Werkzeuge der Stufe (Standard, wie vor 3.7.0) |
+| `core` | `overview`, `whoami`, `list_sessions`, `get_session`, `read_terminal`, `wait_for_status`, `wait_for_output`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `create_session`, `find_tool`, `help` |
+| `read` | Alle Werkzeuge der Stufe Lesen |
+| `sessions` | Selbstbeschreibung, Sitzungen, Terminals, Chats, Warteschlange, Vorlagen, Modelle und die Prozessliste |
+| `planning` | Selbstbeschreibung, Todo-Liste, Tickets, Reiter „Zeit“ und Kalender |
+| `editor` | Selbstbeschreibung, die Editor-Werkzeuge und `list_save_actions` |
+
+Werkzeuge, die diese Version nicht hat, fallen weg. *Einstellungen → Agenten → Einrichten & Systemprompt* bietet das Profil für *Registrieren*, *Befehl kopieren* und das JSON an; der Servername bleibt `paneldeck`. Zum Wechseln *Entfernen* und erneut *Registrieren*.
+
+**Ein Profil ist keine Sicherheitsgrenze.** Es kürzt nur `tools/list`, damit kleine Kontexte klein bleiben. Paneldeck nimmt jeden Aufruf an, den die Stufe erlaubt, ob das Werkzeug gelistet ist oder nicht – der Client des Agenten startet die Brücke selbst und könnte jede Liste angeben. Was ein Agent darf, entscheiden allein die Stufe, der Zugriff je Projekt und die Schutzregeln. `find_tool` und `help` zeigen ausgeblendete Werkzeuge mit `available_now: false`, Grund `profile` und dem Hinweis, um ein anderes Profil zu bitten.
 
 ## Kennung und Dauer eines Aufrufs
 Seit 3.5.1 trägt jede Antwort auf einen Werkzeugaufruf – auch Fehler, ebenso `hub_not_running`, `mcp_disabled` und `forbidden` – drei zusätzliche Felder, damit ein Fehlerbericht genau den Aufruf nennen kann:
@@ -373,6 +404,7 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `forbidden` | `project_level` | nein | Die Stufe dieses Projekts reicht für diesen Aufruf nicht. Nur der Nutzer kann sie ändern (Einstellungen → Agenten → Zugriff → Zugriff je Projekt). |
 | `forbidden` | `switch_off` | nein | Ein Schalter, den nur der Nutzer stellt, ist für diese Aktion aus (die Meldung nennt ihn). Sag es dem Nutzer; nicht erneut versuchen. |
 | `forbidden` | `own_session` | nein | Du darfst nie in deine eigene Sitzung schreiben oder sie schließen. Nimm eine andere Sitzung. |
+| `forbidden` | `not_own_entry` | nein | Der Eintrag gehört dem Nutzer oder einem anderen Agenten. Du kannst nur eigene Einträge zurücknehmen; lass ihn oder frag den Nutzer. |
 | `forbidden` | `agent_chain` | nein | Das Ziel gehört zu deiner Agenten-Kette (es hat dich angelegt oder in dich geschrieben). Schreibe nie dorthin; sag es dem Nutzer, wenn du es brauchst. |
 | `forbidden` | `detached_process` | nein | Dein Prozess lässt sich keiner Sitzung zuordnen (losgelöst von seiner Shell gestartet), deshalb wird das abgelehnt. Rufe aus dem Prozessbaum der Sitzung auf oder frag den Nutzer. |
 | `forbidden` | `not_owner` | nein | Diese Sitzung gehört dir nicht (close_session, link_terminal). Frag den Nutzer mit request_ownership oder lass sie in Ruhe. |
@@ -386,9 +418,12 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `not_found` | `not_found` | nein | Die Kennung oder der Name existiert nicht oder ist für dich nicht sichtbar. Schlag ihn mit dem passenden Listen-Werkzeug nach, statt zu raten. |
 | `not_found` | `unknown_tool` | nein | Ein Werkzeug mit diesem Namen gibt es nicht. Such mit find_tool (Stichwörter) oder lade tools/list neu. |
 | `not_found` | `unknown_handle` | nein | Keine Sitzung hat diesen Kurznamen. Kurznamen gelten nur exakt (Groß-/Kleinschreibung, kein Anfang); schlag sie mit list_sessions nach oder nimm die Nummer. |
+| `not_found` | `unknown_queue_id` | nein | Kein wartender Eintrag mit dieser queue_id (der Nutzer hat ihn entfernt, oder sie wurde nie vergeben). Prüfe die Warteschlange mit get_session oder list_sessions. |
+| `not_found` | `already_sent` | nein | Der Eintrag ist schon an die Sitzung gegangen und lässt sich nicht zurücknehmen. Warte auf das Ergebnis oder sag es dem Nutzer. |
 | `not_found` | `unknown_topic` | nein | Dieses Thema gibt es nicht. Rufe get_instructions ohne topic auf, dann kommt die Liste. |
 | `bad_args` | `bad_args` | nein | Die Argumente sind falsch. Korrigiere genau, was die Meldung nennt, und rufe erneut auf; help mit {"tool": "<name>"} zeigt das Schema. |
 | `bad_args` | `arguments_not_object` | nein | `arguments` muss ein JSON-Objekt sein, z. B. {} oder {"session": 3}. Korrigiere den Aufruf und sende ihn erneut. |
+| `bad_args` | `prompt_and_initial_prompt` | nein | prompt und initial_prompt bedeuten dasselbe. Sende nur eins davon. |
 | `bad_args` | `missing_tool` | nein | Die Anfrage nennt kein Werkzeug. Sende tools/call mit dem Namen eines Werkzeugs. |
 | `bad_args` | `stale_cursor` | nein | Der Cursor stammt aus einem früheren Start von Paneldeck (andere boot_id). Lies ohne cursor neu und nimm das neue next_cursor. |
 | `bad_args` | `bad_cursor` | nein | Das ist kein Cursor von Paneldeck. Gib next_cursor einer früheren Antwort unverändert weiter oder lies ohne cursor. |
@@ -404,6 +439,7 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `internal` | `hub_not_ready` | ja | Paneldeck startet gerade oder wird beendet. Warte ein paar Sekunden und versuche es erneut. |
 | `permission_pending` | `permission_pending` | ja | Die Sitzung wartet auf die Freigabe-Entscheidung des Nutzers. Beantworte sie nie selbst; warte (wait_for_status) oder sag es dem Nutzer. |
 | `input_not_empty` | `input_not_empty` | ja | Der Nutzer hat ungesendeten Text in der Eingabezeile. Nutze queue_prompt (wartet, bis die Zeile leer ist) oder frag den Nutzer. |
+| `input_not_empty` | `queue_if_input_empty` | ja | Du wolltest mit queue_prompt nur bei leerer Eingabezeile einreihen (if_input_empty), und der Nutzer hat dort ungesendeten Text; nichts wurde eingereiht. Versuche es später erneut oder rufe ohne if_input_empty auf, dann wartet der Prompt. |
 | `admin_profile` | `admin_profile` | nein | Administrator-Profile sind für Agenten nicht nutzbar. Wähle eine andere Shell oder ein anderes Profil. |
 | `spawn_failed` | `spawn_failed` | nein | Die Sitzung oder das Modell ließ sich nicht starten (z. B. Shell oder Ordner fehlt). Nenne dem Nutzer die Meldung. |
 | `session_not_running` | `session_not_running` | nein | Die Sitzung läuft nicht. Wähle eine laufende Sitzung (list_sessions). |

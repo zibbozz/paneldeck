@@ -394,6 +394,8 @@ const OWN_TOOLS: &[&str] = &[
     "help",
     "find_tool",
     "whoami",
+    // Überblick (#460): filtert Sitzungen und Prozesse selbst (wie `list_sessions`/`list_processes`).
+    "overview",
     "list_sessions",
     "screenshot",
     "create_session",
@@ -407,7 +409,7 @@ const OWN_TOOLS: &[&str] = &[
 ];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
-const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "request_ownership", "release_ownership"];
+const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "request_ownership", "release_ownership"];
 
 /// Einteilung der Werkzeuge (für die Prüfung vor der Ausführung, siehe `App::mcp_access_gate`). Alles, was weder eine
 /// Ziel-Sitzung hat noch in [`OWN_TOOLS`], bei den Todo-/Ticket- oder den Kalender-Werkzeugen steht, gehört zu
@@ -636,7 +638,7 @@ mod tests {
     #[test]
     fn every_tool_is_classified_and_unknown_tools_fall_into_general() {
         use serde_json::json;
-        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions"];
+        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates"];
         for def in crate::mcp::tools() {
             let n = def.name;
             let explicit = SESSION_TOOLS.contains(&n)

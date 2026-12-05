@@ -1481,6 +1481,19 @@ const MCP: &[Step] = &[
         need: Some(Need::Claude),
     },
     Step {
+        id: "mcp.tools_profile",
+        since: "3.7.0",
+        spot: Some(Spot::McpToolsProfile),
+        title: tx("Werkzeug-Profil", "Tool profile"),
+        body: tx(
+            "Mit einem Profil sieht ein Agent nur einen Teil der Werkzeuge – „core“ etwa nur das Nötigste für Sitzungen. Das hält kleine Kontexte klein, ist aber keine Sicherheitsgrenze: Was ein Agent darf, bestimmen weiter Stufe und Zugriff je Projekt. Zum Wechseln entfernen und neu registrieren.",
+            "With a profile an agent sees only part of the tools – “core”, for example, only what it needs for sessions. That keeps small contexts small, but it is no security boundary: the level and the access per project still decide what an agent may do. To switch, remove and register again.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "mcp.session_env",
         since: "3.2.0",
         spot: Some(Spot::McpSessionEnv),

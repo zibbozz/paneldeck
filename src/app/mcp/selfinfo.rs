@@ -51,8 +51,9 @@ impl App {
     }
 
     /// Kann der Aufrufer das Werkzeug jetzt nutzen? Sonst der Grund: `interface_off`, `level`, `mode`, `switch_off`
-    /// (ein Schalter des Nutzers) oder `not_available` (z. B. kein offenes Dokument im Editor). Ziel-Bereiche einzelner
-    /// Aufrufe (Projekt gesperrt) prüft erst der Aufruf selbst.
+    /// (ein Schalter des Nutzers), `not_available` (z. B. kein offenes Dokument im Editor) oder `profile` (das
+    /// Werkzeug-Profil der Brücke, `mcp --tools`, blendet es aus; #460). Ziel-Bereiche einzelner Aufrufe (Projekt
+    /// gesperrt) prüft erst der Aufruf selbst.
     fn selfinfo_available(&self, def: &ToolDef, top: McpLevel, how: &str) -> (bool, Option<&'static str>) {
         if how != "chat" && self.settings.mcp_level == McpLevel::Off {
             return (false, Some("interface_off"));
@@ -75,7 +76,33 @@ impl App {
         if off {
             return (false, Some("switch_off"));
         }
+        // Zuletzt: nur ausgeblendet (#460, Detail 28). Der Hub nähme den Aufruf an, aber der Client kennt das Werkzeug
+        // nicht – der Agent braucht ein anderes Profil. Chats haben kein Profil.
+        if how != "chat" && !self.mcp_in_profile(def.name) {
+            return (false, Some("profile"));
+        }
         (true, None)
+    }
+
+    /// Steht das Werkzeug im Profil der Brücke des laufenden Aufrufs (`mcp --tools`, #460)? Ohne Profil (oder außerhalb
+    /// eines Aufrufs) immer. API für `find_tool`/`help` – keine Sicherheitsgrenze.
+    pub(super) fn mcp_in_profile(&self, tool: &str) -> bool {
+        mcp::profiles::in_profile(self.mcp.cur_tools.as_deref(), tool)
+    }
+
+    /// Hinweis zu einem Grund von `available_now` (nur `profile`: das Profil wechseln).
+    fn selfinfo_hint(&self, reason: Option<&str>) -> Value {
+        match reason {
+            Some("profile") => {
+                let spec = self.mcp.cur_tools.as_deref().unwrap_or("full");
+                Value::String(if self.settings.mcp_prompt_lang == state::Lang::De {
+                    format!("Das Werkzeug-Profil deiner Brücke ({spec}) blendet dieses Werkzeug aus. Bitte den Nutzer, die Brücke mit einem passenden Profil zu registrieren (Einstellungen → Agenten, z. B. --tools full); dann tools/list neu laden.")
+                } else {
+                    format!("The tool profile of your bridge ({spec}) hides this tool. Ask the user to register the bridge with a fitting profile (Settings → Agents, e.g. --tools full); then reload tools/list.")
+                })
+            }
+            _ => Value::Null,
+        }
     }
 
     pub(super) fn mcp_server_info(&self) -> Value {
@@ -165,6 +192,7 @@ impl App {
                     "mode": mode_name(def.group),
                     "available_now": ok,
                     "reason": reason,
+                    "hint": self.selfinfo_hint(reason),
                     "short": short_of(def, lang),
                     "description": def.description,
                     "input_schema": def.schema,
@@ -207,6 +235,9 @@ impl App {
                     "reason": reason,
                     "short": short_of(def, lang),
                 });
+                if reason == Some("profile") {
+                    v["hint"] = self.selfinfo_hint(reason);
+                }
                 if schema {
                     v["input_schema"] = def.schema.clone();
                 }

@@ -45,8 +45,10 @@ A tool above the current level returns `forbidden`. The level is checked in the 
 |---|---|---|
 | `whoami`, `list_sessions`, `read_terminal`, `read_chat`, `list_models`, `theme_list`, `theme_get`, `screenshot`, `get_usage`, `search_history`, `cleanup_sizes` | Read | Who am I (the agent's own session), sessions (with their `kind` and the `window` they belong to), terminal text, the messages of a chat, the LLM servers and models for chats, the colour themes, image of window/session, costs (with the [usage display](claude-code.md#usage-display-limits-context-and-model) on, also the account's 5-hour/7-day limits as `claude_limits` and, for one session, model and context as `statusline`), Claude history, sizes of Paneldeck's data |
 | `get_server_info`, `get_capabilities`, `get_instructions`, `help`, `find_tool` | Read | Self-description (since 3.7.0, in every to-do mode, never paths, ports or values): version, protocol, `boot_id`; what the agent may do now (levels per area, mode, the user's switches, limits, features); the guide for agents by topic; help for one tool; offline search for tools. See [Self-description](#self-description). |
+| `overview`, `list_templates` | Read | A compact overview (server, you, sessions in short, open approvals, crashed processes; at most about 8 KB) and the templates, groups, shells and profiles to start from – without secret values (since 3.7.0, see [Overview and templates](#overview-and-templates)) |
 | `get_session`, `wait_for_output` | Read | [Session details](#session-details-waiting-and-reading) with runtime data, status source and a pending approval; wait for new output of a terminal or process (since 3.7.0) |
 | `create_session`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `wait_for_status`, `rename_session`, `focus_session`, `close_session`, `send_chat_message`, `request_ownership`, `release_ownership` | Control | Create/control sessions (also chats), commands with output and exit code, wait for Claude or chat status, send a message to a chat |
+| `cancel_queued` | Control | Take one of your own waiting prompts back out of a queue (since 3.7.0, see [Queue ids](#queue-ids)) |
 | `list_processes`, `read_process_output` | Read | The [process list](#process-list): entries with status, detected local addresses and error count; the output of an entry |
 | `start_process`, `stop_process`, `restart_process` | Control | Start, stop (Ctrl+C, after 5 s the whole tree) and restart an entry or a group of the process list |
 | `load_model` | Control | Load an added llama.cpp model (since 3.4.0) |
@@ -329,7 +331,36 @@ Since 3.7.0 five read tools let an agent find out what it may do without trying 
 - `get_capabilities`: `level` (global), `access` (the agent's level per reachable area, as in `whoami.access`), `mode` (`simple`/`expert`), `switches` (`close_any_session`, `session_env`, `create_projects`, `delete`, `editor_open`, `editor_edit`, `editor_save`, `editor_format` as true/false), `limits` (`max_concurrent_calls` 8, `max_wait_secs` 600, `max_text_bytes`, `max_terminal_lines` 2000, `progress_interval_secs` 10) and `features` (`claude_mode`, `shell_integration`, `wsl`, `llama_cpp`, `chats`).
 - `get_instructions {topic}`: the guide for agents, built into the program, in the prompt language (*Settings → Agents → System prompt*, English by default). Without `topic`: the hard rules and the list of topics `rules`, `access`, `sessions`, `claude_options`, `chats`, `tickets`, `time`, `editor`, `processes`, `errors` (the table of error reasons below). Every tool is named in at least one topic. An unknown topic returns `not_found` with reason `unknown_topic`.
 - `help {tool | topic}`: for a tool its full description, input schema, level, mode, short description, the topics that name it and `available_now` with `reason`; for a topic the same as `get_instructions`. Both at once is `bad_args`.
-- `find_tool {query, include_schema, limit}`: offline search in tool names and descriptions (more matching words first, a name ranks above the description; `limit` 1–50, default 10). Per hit `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`), `short` and with `include_schema` the `input_schema`. Tools of the other to-do mode are found too, marked `mode`.
+- `find_tool {query, include_schema, limit}`: offline search in tool names and descriptions (more matching words first, a name ranks above the description; `limit` 1–50, default 10). Per hit `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`, since 3.7.0 also `profile` with a `hint`: the [tool profile](#tool-profiles) of the bridge hides the tool), `short` and with `include_schema` the `input_schema`. Tools of the other to-do mode are found too, marked `mode`.
+
+## Overview and templates
+Since 3.7.0 two read tools save an agent several calls (level Read, every to-do mode; local chats get them automatically):
+- `overview`: one compact answer of at most about 8 KB. `server` (`version`, `level`, `mode` simple/expert, `boot_id`, `tools_profile` of the bridge), `you` (`session`, `name`, `project`, `children`; `null` outside Paneldeck), `sessions` in short (`id`, `name`, `kind`, `status`, `needs_you`, `queue_len`, `handle`, `owner`; sessions waiting for the user first), `sessions_total`, `approvals` (sessions waiting for the user's approval – never answer them), `processes` (only crashed or failed ones) and `truncated` (`true` when lists were cut to fit; then use `list_sessions`/`list_processes`). Only what the agent may see ([Access per project](#access-per-project)).
+- `list_templates`: the user's templates – a terminal template flat (`kind: "terminal"`), a group template with its `items` – each with `shell`, `folder` (`null` in a locked project), `group`, `claude` with `model`/`effort`/`permission_mode`, `tags`, `variables` (**names only**), `start_prompt` (`true`/`false`, never the text), `profile` (name) and `agent_ignored` (template options that never apply to agents); `groups` (folders of the session tree the agent sees), `shells` (`id`, `name`, `kind`, `admin`, `default`) and `profiles` (`id`, `name`, `shell`, `admin`, `custom`). **Never** variable values, start prompts, start commands, Claude arguments, system prompts or MCP configuration. Start a terminal template with `create_session {template}`. Belongs to the area *General*.
+
+## Queue ids
+Since 3.7.0 every queue entry has an id (`queue_id`) for agents:
+- `queue_prompt` returns `queue_id`; `create_session` returns the `queue_id` of its first prompt (`prompt`, or its documented alias **`initial_prompt`** – giving both is `bad_args` with reason `prompt_and_initial_prompt`; `prompt` stays valid).
+- `list_sessions` lists per session `queue`: the waiting entries and the last 10 sent ones with `queue_id`, `state` (`waiting`/`sent`) and `by_you` – never texts. Only the agent's own entries can show their text (`get_session`); entries of the user, of templates and of other agents never do. An entry the user edits in the queue window keeps its id but then belongs to the user.
+- `cancel_queued {session, queue_id}` (Control) takes one of the agent's own waiting entries back. Entries of the user or of other agents return `forbidden` (reason `not_own_entry`), a sent entry `not_found` (reason `already_sent`), an unknown or removed id `not_found` (reason `unknown_queue_id`). For chats it is off by default (*Settings → Models*, list of tools).
+- `queue_prompt {…, if_input_empty: true}` queues nothing while the user has unsent text in the input line and returns `input_not_empty` (reason `queue_if_input_empty`) at once; without it the prompt waits as before ([Input line of Claude sessions](#input-line-of-claude-sessions)).
+- The ids live only in memory and are valid while Paneldeck runs (check `boot_id`); `state.json` still stores the queue as a list of texts. Agents outside Paneldeck share one owner for now: they can see and cancel each other's entries.
+
+## Tool profiles
+Since 3.7.0 the bridge can show only part of the tools: `paneldeck.exe mcp --tools <list>` (see [Command line](command-line.md#mcp)). The list holds profiles and single tool names, separated by commas, e.g. `--tools core,editor_read`:
+
+| Profile | Tools |
+|---|---|
+| `full` | All tools of the level (default, as before 3.7.0) |
+| `core` | `overview`, `whoami`, `list_sessions`, `get_session`, `read_terminal`, `wait_for_status`, `wait_for_output`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `create_session`, `find_tool`, `help` |
+| `read` | All tools at level Read |
+| `sessions` | Self-description, sessions, terminals, chats, queue, templates, models and the process list |
+| `planning` | Self-description, to-do list, tickets, Time tab and calendar |
+| `editor` | Self-description, the editor tools and `list_save_actions` |
+
+Names of tools that this version does not have are left out. *Settings → Agents → Setup & system prompt* offers the profile for *Register*, *Copy command* and the JSON; the server name stays `paneldeck`. To change the profile, *Remove* and *Register* again.
+
+**A profile is no security boundary.** It only shortens `tools/list` so small contexts stay small. Paneldeck accepts every call the level allows, whether the tool is listed or not – the agent's client starts the bridge itself and could pass any list. What an agent may do is decided only by the level, the access per project and the safety rules. `find_tool` and `help` show hidden tools with `available_now: false`, reason `profile` and a hint to ask for another profile.
 
 ## Request id and timing
 Since 3.5.1 every answer to a tool call – errors included, also `hub_not_running`, `mcp_disabled` and `forbidden` – carries three additional fields, so a bug report can name the exact call:
@@ -373,6 +404,7 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `forbidden` | `project_level` | no | The level of this project is too low for this call. Only the user can change it (Settings → Agents → Access → Access per project). |
 | `forbidden` | `switch_off` | no | A switch only the user controls is off for this action (the message names it). Tell the user; do not retry. |
 | `forbidden` | `own_session` | no | You must never write into or close your own session. Use another session. |
+| `forbidden` | `not_own_entry` | no | The queue entry belongs to the user or another agent. You can only cancel your own entries; leave it or ask the user. |
 | `forbidden` | `agent_chain` | no | The target belongs to your agent chain (it created you or wrote into you). Never write there; tell the user if you need it. |
 | `forbidden` | `detached_process` | no | Your process cannot be attributed to a session (it was started detached from its shell), so this is refused. Call from the session's own process tree or ask the user. |
 | `forbidden` | `not_owner` | no | You do not own this session (close_session, link_terminal). Ask the user with request_ownership, or leave it alone. |
@@ -386,9 +418,12 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `not_found` | `not_found` | no | The id or name does not exist or is not visible to you. Look it up with the matching list tool instead of guessing. |
 | `not_found` | `unknown_tool` | no | There is no tool with that name. Search the tools with find_tool (keywords) or reload tools/list. |
 | `not_found` | `unknown_handle` | no | No session has this handle. Handles match exactly (case, no prefixes); look them up with list_sessions or use the numeric id. |
+| `not_found` | `unknown_queue_id` | no | No waiting queue entry with this queue_id (the user removed it, or it was never given). Check the queue with get_session or list_sessions. |
+| `not_found` | `already_sent` | no | The queue entry was already sent to the session; it cannot be taken back. Wait for the result or tell the user. |
 | `not_found` | `unknown_topic` | no | There is no such topic. Call get_instructions without a topic for the list. |
 | `bad_args` | `bad_args` | no | The arguments are wrong. Fix exactly what the message names and call again; help with {"tool": "<name>"} shows the schema. |
 | `bad_args` | `arguments_not_object` | no | `arguments` must be a JSON object, e.g. {} or {"session": 3}. Fix the call and send it again. |
+| `bad_args` | `prompt_and_initial_prompt` | no | prompt and initial_prompt mean the same. Send only one of them. |
 | `bad_args` | `missing_tool` | no | The request names no tool. Send tools/call with the name of a tool. |
 | `bad_args` | `stale_cursor` | no | The cursor comes from an earlier start of Paneldeck (another boot_id). Read again without cursor and use the new next_cursor. |
 | `bad_args` | `bad_cursor` | no | This is not a cursor Paneldeck gave out. Pass next_cursor of an earlier answer unchanged, or read without cursor. |
@@ -404,6 +439,7 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `internal` | `hub_not_ready` | yes | Paneldeck is starting or closing. Wait a few seconds and try again. |
 | `permission_pending` | `permission_pending` | yes | The session waits for the user's approval decision. Never answer it yourself; wait (wait_for_status) or tell the user. |
 | `input_not_empty` | `input_not_empty` | yes | The user has unsent text in the input line. Use queue_prompt (it waits until the line is empty) or ask the user. |
+| `input_not_empty` | `queue_if_input_empty` | yes | You asked queue_prompt to queue only while the input line is empty (if_input_empty), and the user has unsent text there; nothing was queued. Try again later, or call without if_input_empty to let it wait. |
 | `admin_profile` | `admin_profile` | no | Administrator profiles cannot be used by agents. Pick another shell or profile. |
 | `spawn_failed` | `spawn_failed` | no | The session or model could not be started (e.g. shell or folder missing). Tell the user the message. |
 | `session_not_running` | `session_not_running` | no | The session is not running. Choose a running session (list_sessions). |
