@@ -36,6 +36,10 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Datenformat: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; nur geschrieben, wenn gesetzt); Chat-Dateien → `knowledge` (Datenbank und Modus) und an Antworten `knowledge_sources`; alles optional. Die Datenbanken liegen in `knowledge/` im Datenordner (`bases.json` plus je Datenbank eine SQLite-Datei; deren inneres Format ist intern).
 - Tutorial: ein Schritt zur Wissensdatenbank in der Grundlagen-Tour.
 
+### Fixed
+
+- Agenten-Schnittstelle: Endet die Brücke eines Agenten (`paneldeck.exe mcp`), fallen seine Sitzungen wieder an `owner: external`, auch wenn der MCP-Client das Handle des beendeten Prozesses noch hält (#460). Bisher galt eine solche Brücke weiter als laufend; kein anderer externer Agent durfte die Sitzungen schließen oder verknüpfen. Bekannter Fehler von 3.7.0.
+
 ## [3.7.0] - 2026-12-05
 
 ### Added
