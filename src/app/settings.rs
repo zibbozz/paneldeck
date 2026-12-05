@@ -251,6 +251,11 @@ impl App {
         self.refresh_hooks_global();
     }
 
+    /// Statuszeile ausschalten (Zurücksetzen): der frühere Eintrag kommt zurück (#457).
+    pub(super) fn reset_statusline(&mut self) {
+        self.set_statusline(false);
+    }
+
     /// Offene Fenster des Hubs, die eine Seite öffnen kann (Aufräumen, Theme-Editor, Regeln beim Speichern): geht eines
     /// auf, kommt der Hub nach vorn – sonst läge es hinter dem Einstellungsfenster.
     fn hub_dialog_sig(&self) -> [bool; 4] {
@@ -540,6 +545,7 @@ impl App {
             Page::ModelsServers => self.models_servers_page(ui, cx),
             Page::ModelsTools => self.models_tools_page(ui, cx),
             Page::ModelsCompact => self.models_compact_page(ui, cx),
+            Page::ModelsPrompts => self.models_prompts_page(ui, cx),
             Page::AgentsAccess => self.agents_access_page(ui, cx),
             Page::AgentsEditor => self.editor_agents_page(ui, cx),
             Page::AgentsSetup => self.agents_setup_page(ui, cx),
@@ -1278,6 +1284,20 @@ impl App {
             if !self.hooks_msg.is_empty() {
                 ui.colored_label(Color32::LIGHT_RED, &self.hooks_msg);
             }
+        });
+        // Nutzung in der Seitenleiste (#457): trägt Paneldeck als Statuszeile ein bzw. stellt den früheren Eintrag wieder her.
+        let mut on = self.statusline_on;
+        srow(ui, cx, "claude_statusline", |ui| {
+            style::toggle(ui, &mut on);
+        });
+        if on != self.statusline_on {
+            self.set_statusline(on);
+        }
+        if !self.statusline_msg.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.statusline_msg);
+        }
+        srow(ui, cx, "claude_context_tokens", |ui| {
+            style::toggle(ui, &mut self.settings.claude_context_tokens);
         });
     }
 

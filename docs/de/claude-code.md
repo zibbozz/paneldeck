@@ -41,6 +41,15 @@ Claude-Sitzungen lassen sich mit Optionen für Claude Code starten. Du setzt sie
 
 <p align="center"><img src="../images/de/kosten.png" alt="Kosten-Übersicht" width="85%"></p>
 
+## Nutzungsanzeige: Limits, Kontext und Modell
+Optional, **standardmäßig aus** (*Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste*; seit 3.6.0).
+- **Zwei Balken oben in der Seitenleiste** zeigen die **5-Stunden-** und **7-Tage-Limits** des Kontos: Verbrauch in Prozent und die Zeit bis zum Zurücksetzen. Die Limits gehören zum Konto, deshalb gilt der **neueste Wert irgendeiner Claude-Instanz** für alle Sitzungen. Ist die Reset-Zeit vorbei, wird der Balken abgeblendet, und der Tooltip nennt den Wert veraltet, bis Claude das nächste Mal antwortet; im Tooltip stehen außerdem die Uhrzeit des Zurücksetzens und das Alter des Werts.
+- **Jede Claude-Sitzungszeile** zeigt die **Kontextauslastung** (`ctx 12%`) und das **Modell**. Ein Klick auf den Wert – oder *Einstellungen → Claude → Hooks → Kontext als Token anzeigen* – schaltet zwischen Prozent und Token um (`123.456 / 1.000.000`). Der Tooltip nennt zusätzlich den Ordner und Details.
+- Die Daten kommen aus der **Statuszeile** von Claude Code. Einschalten trägt Paneldeck als `statusLine` in `~/.claude/settings.json` ein (`paneldeck.exe --statusline`; mit `CLAUDE_CONFIG_DIR` in diesem Ordner). Bei jeder Aktualisierung startet Claude Code den Aufruf; er gibt die Zahlen an Paneldeck weiter (nur auf deinem Rechner, mit kurzen Zeitgrenzen – er blockiert die Statuszeile nie), führt danach **deinen bisherigen Statuszeilen-Befehl** mit derselben Eingabe aus und gibt dessen Ausgabe unverändert aus; ohne bisherigen Befehl eine kurze eigene Zeile. Der bisherige Eintrag wird neben der `settings.json` gesichert (`paneldeck-statusline-backup.json`).
+- **Ausschalten** (oder Paneldeck deinstallieren) stellt den früheren Eintrag genau wieder her, bzw. entfernt den Eintrag, wenn es keinen gab. Hat inzwischen jemand anderes den `statusLine`-Eintrag geändert, lässt Paneldeck ihn unberührt.
+- Nur Sitzungen in einem Paneldeck-Terminal melden ihre Zahlen. Profile mit eigenem `CLAUDE_CONFIG_DIR` nutzen eine andere `settings.json`; der Schalter ändert nur die, die Paneldeck sieht.
+- Agenten sehen dieselben Zahlen über `get_usage` (siehe [Agenten-Schnittstelle](agent-interface.md)).
+
 ## Verlauf und Fortsetzen
 - **Claude-Verlauf** (Seitenleiste): frühere Unterhaltungen durchsuchen und exakt fortsetzen.
 - *Claude-Sitzungen beim Programmstart fortsetzen* (*Einstellungen → Claude → Allgemein*): Nach einem Neustart von Paneldeck (auch nach einem Selbst-Update) starten Claude-Sitzungen nach *Fortsetzen nach Neustart* (*Fortsetzen*: `--continue`, *Konversation auswählen*: die Auswahl erscheint, *Aus*: eine neue Konversation).

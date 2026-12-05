@@ -1,0 +1,10 @@
+{"type":"log","time":44997,"level":"info","msg":"common_params_fit_impl: getting device memory data for initial parameters:\n"}
+{"type":"log","time":76997,"level":"info","msg":"common_memory_breakdown_print: | memory breakdown [MiB] | total   free    self   model   context   compute    unaccounted |\n"}
+{"type":"log","time":77027,"level":"info","msg":"common_memory_breakdown_print: |   - Host               |                   31 =     5 +      20 +       5                |\n"}
+{"type":"fit_memory_breakdown","data":{"unit":"MiB","rows":[{"kind":"host","name":"Host","self":31,"model":5,"context":20,"compute":5}]}}
+{"type":"log","time":78952,"level":"info","msg":"common_params_fit_impl: projected to use 31 MiB of host memory vs. 130992 MiB of total host memory\n"}
+{"type":"log","time":78978,"level":"info","msg":"common_params_fit_impl: will leave 130961 >= 1024 MiB of system memory, no changes needed\n"}
+{"type":"log","time":78989,"level":"info","msg":"common_fit_params: successfully fit params to free device memory\n"}
+{"type":"log","time":79005,"level":"info","msg":"common_fit_params: fitting params to free memory took 0.03 seconds\n"}
+{"type":"log","time":79011,"level":"info","msg":"llama_fit_params: printing fitted CLI arguments to stdout...\n"}
+-c 4096 -ngl -1

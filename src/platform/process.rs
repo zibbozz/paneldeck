@@ -42,6 +42,31 @@ pub fn hide_window(cmd: &mut Command) -> &mut Command {
     }
 }
 
+/// Runs `f` (which spawns a child) with the Windows error dialogs of the system switched off, so that a crashing child
+/// (`llama-fit-params`, #409) does not open the "program has stopped working" window; the child inherits the error mode
+/// of the spawning process. The previous mode is restored right after `f`. No effect elsewhere.
+pub fn without_crash_dialogs<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        const SEM_FAILCRITICALERRORS: u32 = 0x1;
+        const SEM_NOGPFAULTERRORBOX: u32 = 0x2;
+        // SAFETY: SetErrorMode only sets flags of the calling process and returns the previous ones.
+        let old = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+        let r = f();
+        // SAFETY: as above.
+        unsafe { SetErrorMode(old) };
+        r
+    }
+    #[cfg(not(windows))]
+    {
+        f()
+    }
+}
+
 /// The child ends when Paneldeck ends, even after a crash of Paneldeck (llama.cpp servers, #404). Windows: not needed
 /// here (the caller puts the child into a job object with kill-on-close). Linux: `PR_SET_PDEATHSIG` = `SIGKILL`. It
 /// fires when the *thread* that spawned the child ends, so the caller must keep that thread alive as long as the child
@@ -563,12 +588,20 @@ impl SessionJob {
     /// das nie (dort entscheidet der Nutzer, siehe oben). `true`, wenn die Grenze gesetzt ist.
     #[cfg(windows)]
     pub fn kill_on_close(&self) -> bool {
+        self.set_kill_on_close(true)
+    }
+
+    /// Die Grenze `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` setzen oder wieder aufheben (der Job hat sonst keine Grenzen). Für
+    /// `--statusline` (#457): während der frühere Befehl läuft gesetzt, danach aufgehoben, damit absichtlich im
+    /// Hintergrund gestartete Prozesse das Ende von Paneldeck überleben.
+    #[cfg(windows)]
+    pub fn set_kill_on_close(&self, on: bool) -> bool {
         use windows_sys::Win32::System::JobObjects::{JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
         jobs().iter().find(|(k, _)| *k == self.key).is_some_and(|&(_, jh)| {
-            // SAFETY: genullte Struktur mit nur dem einen Grenz-Flag; gültiges Job-Handle unter der Sperre.
+            // SAFETY: genullte Struktur mit höchstens dem einen Grenz-Flag; gültiges Job-Handle unter der Sperre.
             unsafe {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                info.BasicLimitInformation.LimitFlags = if on { JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } else { 0 };
                 SetInformationJobObject(jh as windows_sys::Win32::Foundation::HANDLE, JobObjectExtendedLimitInformation, (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) != 0
             }
         })

@@ -149,6 +149,8 @@ pub(super) struct PromptUi {
     pub counter: TokenCounter,
     /// Geplante Prompts (Schlüssel: Server, Einstellungen des Modells, Schalter, Modus).
     previews: HashMap<u64, PromptPlan>,
+    /// Bibliothek der Systemprompts (Kennung, Name) für den Standard je Modell (#479; setzt die App).
+    pub library: Vec<(String, String)>,
     /// Neuzeichnen, wenn der Server fertig gezählt hat (setzt die App).
     pub repaint: Option<Arc<dyn Fn() + Send + Sync>>,
 }

@@ -44,6 +44,7 @@ mod save_actions;
 // Dienste des Editor-Reiters (#54): MCP-Werkzeuge, Suche in Dateien, Plattenänderungen, Einstellungen.
 mod editor_svc;
 mod prompts;
+mod user_prompts;
 mod query;
 mod search;
 mod session_env;
@@ -57,6 +58,7 @@ mod mcp;
 mod shellinit;
 mod shells;
 mod state;
+mod statusline;
 mod style;
 mod sysfonts;
 mod takeover;
@@ -172,6 +174,10 @@ fn main() -> eframe::Result<()> {
     if cli::is_hook_invocation(&std::env::args().collect::<Vec<_>>()) {
         std::process::exit(hooks::run_hook_client());
     }
+    // Statuszeile von Claude Code (`--statusline`, #457): ebenfalls vor der Weiterleitung; blockiert nie.
+    if statusline::is_invocation(&std::env::args().collect::<Vec<_>>()) {
+        std::process::exit(statusline::run_client());
+    }
     // Kommandozeile lesen (nach `--hook`, das eigene Argumente von Claude Code mitbringt). Fehler: Exit-Code 2.
     let args = command_line_args();
     // `mcp`: stdout gehört dem Protokoll – Meldungen nur auf stderr, nie ein Meldungsfenster.
@@ -190,6 +196,14 @@ fn main() -> eframe::Result<()> {
     if cli.uninstall_hooks {
         // Am geltenden Ort und – mit CLAUDE_CONFIG_DIR – auch in ~/.claude, wohin ältere Versionen immer schrieben.
         let ok = hooks::global_settings_candidates().iter().all(|p| !p.exists() || hooks::uninstall_global(p).is_ok());
+        // Statuszeile (#457): den früheren Eintrag zurückspielen, sonst zeigt `statusLine` auf eine gelöschte .exe.
+        let ok = hooks::global_settings_candidates().iter().all(|p| !p.exists() || statusline::uninstall(p).is_ok()) && ok;
+        // … und die Prüfsummen der Sicherungen im Datenordner (#457) vergessen.
+        if let Some(d) = paths::peek_dir(&paths::inputs(cli)) {
+            for p in hooks::global_settings_candidates() {
+                let _ = statusline::forget_trust(&d, &p);
+            }
+        }
         // Ebenso eine Registrierung als MCP-Server in Claude Code, falls sie auf diese .exe zeigt.
         mcp::unregister_if_ours();
         // Autostart-Werte `Paneldeck (…)` von Instanzen mit Profil/Datenordner (den Standardwert löscht der Installer).

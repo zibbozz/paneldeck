@@ -88,6 +88,8 @@ pub struct GgufInfo {
     pub head_count_kv: Option<u64>,
     pub key_length: Option<u64>,
     pub value_length: Option<u64>,
+    /// Anzahl der Experten eines MoE-Modells (`<arch>.expert_count`, #409); `None` bzw. 0/1 = kein MoE.
+    pub expert_count: Option<u64>,
     /// `tokenizer.chat_template` vorhanden?
     pub has_chat_template: bool,
     /// Die Vorlage behandelt Werkzeuge (`tools`/`tool_calls` kommen darin vor).
@@ -106,6 +108,11 @@ pub struct GgufInfo {
 }
 
 impl GgufInfo {
+    /// Mixture-of-Experts-Modell (mehr als ein Experte)?
+    pub fn is_moe(&self) -> bool {
+        self.expert_count.is_some_and(|n| n > 1)
+    }
+
     /// Ein Projektor (`mmproj`) statt eines Chat-Modells?
     pub fn is_projector(&self) -> bool {
         self.arch == "clip" || self.clip_vision.is_some() || self.clip_audio.is_some()
@@ -387,7 +394,7 @@ pub fn read<R: Read + Seek>(r: R, lim: Limits) -> Result<GgufInfo, GgufError> {
     let mut arch_keys: Vec<(String, Val)> = Vec::new();
     // FIM-Tokens: Bit 0 = Präfix, 1 = Suffix, 2 = Mitte.
     let mut fim = 0u8;
-    const ARCH_SUFFIXES: [&str; 7] = [".context_length", ".block_count", ".embedding_length", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length"];
+    const ARCH_SUFFIXES: [&str; 8] = [".context_length", ".block_count", ".embedding_length", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length", ".expert_count"];
     for _ in 0..kv_count {
         let key = rd.string()?.ok_or(GgufError::TooLarge("key"))?;
         let t = rd.u32()?;
@@ -434,6 +441,7 @@ pub fn read<R: Read + Seek>(r: R, lim: Limits) -> Result<GgufInfo, GgufError> {
     info.head_count_kv = get(".attention.head_count_kv");
     info.key_length = get(".attention.key_length");
     info.value_length = get(".attention.value_length");
+    info.expert_count = get(".expert_count");
     Ok(info)
 }
 
@@ -568,6 +576,16 @@ pub(crate) mod tests {
         assert!((i.sampling.temp.unwrap() - 0.6).abs() < 1e-6);
         assert_eq!(i.sampling.top_k, Some(20));
         assert_eq!(i.sampling.top_p, None);
+    }
+
+    #[test]
+    fn the_expert_count_marks_moe_models() {
+        let h = Builder::default().str("general.architecture", "qwen3moe").u32("qwen3moe.block_count", 48).u32("qwen3moe.expert_count", 128).build();
+        let i = read(Cursor::new(h), Limits::default()).unwrap();
+        assert_eq!(i.expert_count, Some(128));
+        assert!(i.is_moe());
+        let i = read(Cursor::new(llama_header()), Limits::default()).unwrap();
+        assert!(i.expert_count.is_none() && !i.is_moe(), "dichtes Modell");
     }
 
     #[test]

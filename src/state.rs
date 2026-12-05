@@ -192,6 +192,10 @@ pub struct Settings {
     pub daily_budget: f64,
     /// Budget je Sitzung in USD (0 = aus): Hinweis, sobald eine einzelne Sitzung es überschreitet (einmal je Sitzung).
     pub session_budget: f64,
+    /// Kontextauslastung der Claude-Sitzungen in der Seitenleiste als Token (`123.456 / 1.000.000`) statt als Prozent
+    /// (seit 3.6.0, #457, Standard aus = Prozent). Lässt sich auch per Klick auf den Wert umschalten. Fehlt in älteren Dateien (aus).
+    #[serde(deserialize_with = "lenient_false")]
+    pub claude_context_tokens: bool,
     /// Agenten-Schnittstelle (MCP): Aus / Nur lesen / Steuern. Standard: Aus.
     pub mcp_level: crate::mcp::McpLevel,
     /// Agenten dürfen auch Sitzungen schließen, die sie nicht selbst angelegt haben.
@@ -330,6 +334,9 @@ pub struct Settings {
     /// je Wert den Standard, Zahlen werden auf ihre Grenzen gesetzt.
     #[serde(skip_serializing_if = "crate::chat::compact::CompactSettings::is_default")]
     pub chat_compact: crate::chat::compact::CompactSettings,
+    /// Dein Name für den Platzhalter `{{user}}` in den Systemprompts der Chats (seit 3.6.0, #479). Leer = „user“.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub chat_user_name: String,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -461,6 +468,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             daily_budget: 0.0,
             session_budget: 0.0,
+            claude_context_tokens: false,
             mcp_level: crate::mcp::McpLevel::Off,
             mcp_close_any: false,
             mcp_session_env: false,
@@ -502,6 +510,7 @@ impl Default for Settings {
             theme_checks_off: Vec::new(),
             chat_prompt_parts: Default::default(),
             chat_compact: Default::default(),
+            chat_user_name: String::new(),
             editor: Default::default(),
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,

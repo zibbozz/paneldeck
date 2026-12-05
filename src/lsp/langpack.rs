@@ -4,7 +4,8 @@
 //! `tool.json` (intern, keine öffentliche API; Entscheidung zu #368): `format` (1), `name`, `version`, `license` (SPDX),
 //! `source_url`, `kind` (`server`/`formatter`/`linter`, dazu `runtime` für Node.js/PHP selbst), `languages`
 //! (Sprach-Ids), `command` (relativ zum Werkzeug-Ordner, nie `..`/absolut), `args` (`${language}` = Sprach-Id),
-//! `runtime` (`node`/`php`/`none`), `version_args`, `sha256` (der Hauptdatei). Eine geänderte Hauptdatei (anderer
+//! `runtime` (`node`/`php`/`none`), `version_args`, `sha256` (der Hauptdatei), optional `shared` (Ordnername unter `langpack/shared/`, #420: `command` gilt dann dort, nicht im
+//! Werkzeug-Ordner – mehrere Werkzeuge teilen eine Kopie). Eine geänderte Hauptdatei (anderer
 //! SHA-256) ist nur eine Warnung („geändert“) – das Werkzeug wird trotzdem geladen (Werkzeuge sind ersetzbar).
 //!
 //! Reihenfolge der Server (`servers::resolve_full`): eigener Pfad je Sprache > Projekt (Haken für #397) > Sprachpaket
@@ -105,12 +106,15 @@ pub struct Tool {
     pub sha256: Option<String>,
     /// Liegt im Programmordner (Grundpaket, `paneldeck-ls`), nicht im Sprachpaket.
     pub bundled: bool,
+    /// Gemeinsamer Ordner `langpack\shared\<name>` (#420): mehrere Werkzeuge teilen eine installierte Kopie (z. B. die drei
+    /// Server aus `vscode-langservers-extracted`); `command` ist dann relativ zu diesem Ordner statt zum Werkzeug-Ordner.
+    pub shared: Option<PathBuf>,
 }
 
 impl Tool {
     /// Absoluter Pfad der Hauptdatei.
     pub fn main_file(&self) -> PathBuf {
-        self.dir.join(&self.command)
+        self.shared.as_deref().unwrap_or(&self.dir).join(&self.command)
     }
 
     pub fn for_language(&self, lang: &str) -> bool {
@@ -194,6 +198,12 @@ pub fn parse_tool(dir: &Path, v: &Value) -> Result<Tool, String> {
         "php" => Runtime::Php,
         _ => return Err("bad runtime".into()),
     };
+    // `shared`: Name eines Ordners unter `langpack\shared\` (Paketwurzel = zwei Ebenen über dem Werkzeug-Ordner)
+    let shared = match v["shared"].as_str() {
+        None => None,
+        Some(n) if safe_name(n) => Some(dir.parent().and_then(Path::parent).ok_or("shared folder not found")?.join("shared").join(n)),
+        Some(_) => return Err("bad shared folder name".into()),
+    };
     let sha256 = v["sha256"].as_str().map(|s| s.to_ascii_lowercase()).filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
     Ok(Tool {
         dir: dir.to_path_buf(),
@@ -209,6 +219,7 @@ pub fn parse_tool(dir: &Path, v: &Value) -> Result<Tool, String> {
         version_args: strings(&v["version_args"], 10),
         sha256,
         bundled: false,
+        shared,
     })
 }
 
@@ -302,6 +313,7 @@ impl Pack {
             version_args: vec!["--version".into()],
             sha256: None,
             bundled: true,
+            shared: None,
         };
         let pos = self.tools.partition_point(|x| x.name.as_str() < name);
         self.tools.insert(pos, t);
@@ -331,11 +343,7 @@ impl Pack {
                 let prog = self.runtime_program(rt, tool_paths)?;
                 let mut v = Vec::new();
                 if rt == Runtime::Php {
-                    // php.ini des Pakets (Erweiterungen), sonst keine ini aus dem System
-                    match prog.parent().map(|d| d.join("php.ini")).filter(|p| p.is_file()) {
-                        Some(ini) => v.extend(["-c".to_string(), ini.to_string_lossy().to_string()]),
-                        None => v.push("-n".into()),
-                    }
+                    v.extend(php_runtime_args(&prog));
                 }
                 v.push(main.to_string_lossy().to_string());
                 v.extend(args);
@@ -343,6 +351,26 @@ impl Pack {
             }
         }
     }
+}
+
+/// Anfang der PHP-Befehlszeile (#445): `php.ini` des Pakets (`-c`), sonst `-n` (keine ini aus dem System) – dann mit
+/// Erweiterungsordner `ext` neben `php.exe` und der Erweiterung `mbstring`, die phpactor braucht (die PHP-Runtime
+/// von php.net bringt keine `php.ini` mit; ohne `-d extension=…` wäre mbstring nie geladen).
+pub fn php_runtime_args(php: &Path) -> Vec<String> {
+    let dir = php.parent().unwrap_or_else(|| Path::new("."));
+    let ini = dir.join("php.ini");
+    if ini.is_file() {
+        return vec!["-c".into(), ini.to_string_lossy().to_string()];
+    }
+    let mut v = vec!["-n".to_string()];
+    let ext = dir.join("ext");
+    if ext.join("php_mbstring.dll").is_file() {
+        v.push("-d".into());
+        v.push(format!("extension_dir={}", ext.to_string_lossy()));
+        v.push("-d".into());
+        v.push("extension=mbstring".into());
+    }
+    v
 }
 
 /// Prüfsumme der Hauptdatei gegen `sha256` der `tool.json` (im Hilfsthread).
@@ -492,6 +520,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn php_command_line_loads_mbstring_without_ini() {
+        // #445: ohne php.ini: -n, aber Erweiterungsordner und mbstring (wenn die DLL im Paket liegt)
+        let d = std::env::temp_dir().join(format!("pd-php-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("ext")).unwrap();
+        let php = d.join("php.exe");
+        assert_eq!(php_runtime_args(&php), vec!["-n"], "ohne DLL nur -n");
+        std::fs::write(d.join("ext").join("php_mbstring.dll"), b"x").unwrap();
+        let a = php_runtime_args(&php);
+        assert_eq!(a[0], "-n");
+        assert!(a.contains(&"extension=mbstring".to_string()));
+        assert!(a.iter().any(|x| x.starts_with("extension_dir=") && x.ends_with("ext")));
+        // mit php.ini des Pakets: nur -c
+        std::fs::write(d.join("php.ini"), b"").unwrap();
+        let a = php_runtime_args(&php);
+        assert_eq!(a[0], "-c");
+        assert_eq!(a.len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn shared_folder_serves_the_main_file_of_several_tools() {
+        // #420: drei Server teilen eine installierte Kopie unter shared/<name>; jeder Eintrag zeigt nur auf sein Skript
+        let d = tmp("shared");
+        std::fs::write(d.join("pack.json"), br#"{"format":1,"version":"0.0.1"}"#).unwrap();
+        let bin = d.join("shared").join("vsc").join("node_modules").join("vsc").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("css"), b"css").unwrap();
+        std::fs::write(bin.join("json"), b"json").unwrap();
+        let cmd = |n: &str| json!({"format": 1, "name": n, "kind": "server", "languages": [n], "command": format!("node_modules/vsc/bin/{}", &n[4..]), "args": ["--stdio"], "runtime": "node", "shared": "vsc", "sha256": "00".repeat(32)});
+        write(&d, "vsc-css", cmd("vsc-css"));
+        write(&d, "vsc-json", cmd("vsc-json"));
+        write(&d, "bad", json!({"format": 1, "name": "bad", "kind": "server", "command": "x", "shared": "..", "sha256": "00".repeat(32)}));
+        write(&d, "bad2", json!({"format": 1, "name": "bad2", "kind": "server", "command": "x", "shared": "a/b"}));
+        write(&d, "node", json!({"format": 1, "name": "node", "kind": "runtime", "command": "node.exe"}));
+        let p = Pack::load(&d);
+        assert_eq!(p.problems.len(), 2, "{:?}", p.problems);
+        let css = p.tool("vsc-css").unwrap();
+        assert_eq!(css.main_file(), bin.join("css"));
+        assert_eq!(p.tool("vsc-json").unwrap().main_file(), bin.join("json"));
+        assert_eq!(css.dir, d.join("tools").join("vsc-css"));
+        // Prüfsumme gilt der gemeinsamen Datei (hier: andere -> geändert), eine fehlende Datei ist „fehlt"
+        assert_eq!(verify(css), Integrity::Modified);
+        std::fs::remove_file(bin.join("css")).unwrap();
+        assert_eq!(verify(css), Integrity::Missing);
+        let (prog, args) = p.command(css, "vsc-css", None, &BTreeMap::new()).unwrap();
+        assert_eq!(prog, d.join("tools").join("node").join("node.exe"));
+        assert_eq!(args, vec![bin.join("css").to_string_lossy().to_string(), "--stdio".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

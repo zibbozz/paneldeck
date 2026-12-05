@@ -68,9 +68,10 @@ StartupWMClass=paneldeck
 install_tree() { # install_tree <root> <prefix-im-root>
   local root="$1" pre="$2"
   install -Dm755 "$BIN" "$root$pre/bin/paneldeck"
-  install -d "$root$pre/share/applications" "$root$pre/share/icons/hicolor/64x64/apps" "$root$pre/share/doc/paneldeck/licenses"
+  install -d "$root$pre/share/applications" "$root$pre/share/icons/hicolor/64x64/apps" "$root$pre/share/icons/hicolor/256x256/apps" "$root$pre/share/doc/paneldeck/licenses"
   printf '%s' "$DESKTOP_FILE" > "$root$pre/share/applications/paneldeck.desktop"
   install -m644 assets/icon64.png "$root$pre/share/icons/hicolor/64x64/apps/paneldeck.png"
+  install -m644 assets/icon256.png "$root$pre/share/icons/hicolor/256x256/apps/paneldeck.png"
   install -m644 LICENSE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md README.de.md Changelog.md Changelog.de.md "$root$pre/share/doc/paneldeck/"
   install -m644 assets/fonts/LICENSE-*.txt "$root$pre/share/doc/paneldeck/licenses/"
 }
@@ -81,7 +82,7 @@ if ! skip tar; then
   mkdir -p "$T"
   install -m755 "$BIN" "$T/paneldeck"
   printf '%s' "$DESKTOP_FILE" > "$T/paneldeck.desktop"
-  install -m644 assets/icon64.png "$T/paneldeck.png"
+  install -m644 assets/icon256.png "$T/paneldeck.png"
   install -m644 LICENSE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md README.de.md Changelog.md Changelog.de.md "$T/"
   mkdir -p "$T/licenses" && install -m644 assets/fonts/LICENSE-*.txt "$T/licenses/"
   tar -C "$STAGE/tar" --owner=0 --group=0 --sort=name -czf "$OUT/paneldeck-$V-linux-x86_64.tar.gz" "paneldeck-$V"
@@ -144,6 +145,7 @@ cp -a $R/root/. %{buildroot}/
 /usr/bin/paneldeck
 /usr/share/applications/paneldeck.desktop
 /usr/share/icons/hicolor/64x64/apps/paneldeck.png
+/usr/share/icons/hicolor/256x256/apps/paneldeck.png
 %doc /usr/share/doc/paneldeck
 EOF
   rpmbuild --quiet --define "_topdir $R" --define "_build_id_links none" --define "__strip /bin/true" -bb "$R/SPECS/paneldeck.spec"
@@ -167,7 +169,7 @@ if ! skip appimage; then
   A="$STAGE/Paneldeck.AppDir"
   install_tree "$A" /usr
   printf '%s' "$DESKTOP_FILE" > "$A/paneldeck.desktop"
-  cp assets/icon64.png "$A/paneldeck.png"
+  cp assets/icon256.png "$A/paneldeck.png"
   cat > "$A/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"

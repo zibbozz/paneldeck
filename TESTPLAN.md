@@ -1784,3 +1784,127 @@ Vorbereitung: Paneldeck immer aus einer **Kopie** (`E:\paneldeck-test\...`) mit 
 - [ ] **Deinstaller – Paneldeck läuft noch:** (Sandbox) Paneldeck aus dem Installationsordner laufen lassen (bzw. nur ein Profil mit `--profile x`), Deinstaller starten, *Daten löschen* anhaken → Meldung „Paneldeck läuft noch mit diesem Datenordner (oder einem Profil darin), darum wurden deine Daten (paneldeck-data) weder gesichert noch gelöscht …“ mit dem Pfad der gesperrten `instance.lock`; `paneldeck-data` vollständig da, kein neuer `…-pre-uninstall`-Ordner. Paneldeck beenden, Deinstaller erneut → Sicherung, dann gelöscht. Englisch: *Paneldeck is still running on this data folder …*.
 - [ ] **Installer – Übernahme behält Profile und Sicherungen:** (Sandbox) Ziel-`paneldeck-data` mit `profiles\work\…` und `backups\…`, auf der Seite *Daten gefunden* einen anderen Fund wählen, *Ziel ersetzen* anhaken → danach hat `paneldeck-data` die übernommenen Daten **und** die bisherigen `profiles\` und `backups\` (Profil `--profile work` startet mit seinen Daten), kein `paneldeck-data.replaced`/`.takeover` übrig, der ganze bisherige Stand liegt zusätzlich in `…-pre-<version>`. Läuft Paneldeck auf dem Ziel → Meldung *Der Datenordner wird gerade benutzt …*, nichts übernommen. Liegt ein altes `paneldeck-data.replaced` neben dem Ziel → Meldung mit dessen Pfad, nichts übernommen und nichts gelöscht. Die Fehlerfälle (Tausch/Zurückholen/Verschieben scheitert, Quelle fehlt) deckt `tools\installer-logic-test.ps1` ab.
 - [ ] **Start-Dialog:** beschädigte Datendatei (Abschnitt 121) → *Letzte Sicherung wiederherstellen …* öffnet *Wiederherstellen* mit frisch eingelesener Liste (eine eben angelegte Komplett-Sicherung steht darin).
+
+## 124 · llama.cpp: genaue Speicher-Vorschau mit llama-fit-params (#409, 3.6.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner und Schein-`USERPROFILE`; die mitgelieferte llama.cpp-Komponente (`llamacpp\cpu`, `llamacppulkan`, enthält `llama-fit-params.exe`) neben der .exe; ein kleines GGUF-Modell (z. B. 1–4 GB) als llama.cpp-Server → Modell hinzufügen. Nichts davon mit dem echten Datenordner.
+
+**CPU (läuft überall, kein Treiber nötig)**
+- [ ] **Vorschau:** *Einstellungen → Modelle → Server & Modelle*, Modell aufklappen → unter „llama-server“ erscheint erst „Speicher: wird genau berechnet …“ (Spinner), dann „Speicher (exakt, Kontext …): RAM … von … frei“ mit **passt**; *Speicher je Gerät* aufklappen → eine Zeile „Arbeitsspeicher“ mit Modell/Kontext/Rechnen. Das Modell wurde nie geladen (Zustand bleibt „nicht geladen“, kein `llama-server`-Prozess im Task-Manager; kurz ein `llama-fit-params.exe`).
+- [ ] **Entprellen:** Kontextlänge mit dem Regler mehrfach schnell ändern → während des Ziehens und 700 ms danach keine neue Berechnung (Zeile bleibt), danach genau eine; die Zahl in der Zeile passt zum neuen Kontext. *Neu berechnen* rechnet sofort noch einmal.
+- [ ] **Passt nicht / knapp:** Kontext auf einen Wert stellen, der den freien Arbeitsspeicher übersteigt (z. B. 1M bei einem großen Modell) → **passt nicht** (rot); knapp unter dem freien Speicher → **knapp** (gelb). Beim Laden warnt die Speicher-Warnung im Chat mit „(exakt)“; „Trotzdem laden“ funktioniert weiter (nie gesperrt).
+- [ ] **Empfehlung:** bei MoE-Modell: Feld *Experten auf CPU (-ncmoe)* nur bei MoE sichtbar; *Empfehlung übernehmen* setzt nur `-ngl`/`-ncmoe`, nicht den Kontext. Bei Modell ohne Experten fehlt das Feld.
+- [ ] **64K / Plätze:** bei Kontext kleiner als 64K erscheint **Kontext auf 64K** mit „braucht … (passt)“; Klick setzt nur die Kontextlänge und zeigt „Gilt nach „Neu starten“ des Modells.“; ein laufendes Modell wird **nicht** neu gestartet. Passen mehrere Plätze zu je 64K, steht „Bis zu N Plätze zu je 64K passen“ mit **N Plätze einrichten** (setzt `-np` und den Kontext, kein Neustart).
+- [ ] **Abgeschaltet:** beim Server *Genaue Berechnung* aus → nur die Schätzung „(≈ Schätzung …)“, kein `llama-fit-params`-Aufruf (Task-Manager); *Sicherheitsabstand* ändern → Urteil ändert sich bei knappem Speicher.
+- [ ] **Programm fehlt:** `llama-fit-params.exe` (und `-impl.dll`) aus dem Ordner der Komponente der Test-Kopie nehmen → „Genaue Berechnung nicht möglich (llama-fit-params fehlt)“ plus Schätzung (≈); das Modell lädt weiter normal.
+- [ ] **Andere Modelle:** zwei Modelle laden (*Gleichzeitig geladen* 2) → bei dem einen steht „1 weitere geladen, belegen … GB“.
+- [ ] **MCP:** `list_models` (Stufe Lesen) liefert je llama.cpp-Modell `fit` mit `quality`, `verdict`, `need_mb`, `recommended`; direkt nach dem ersten Aufruf `quality: pending` mit `null`-Werten, kurz danach `exact`.
+- [ ] **Sprache:** alle Texte der Vorschau auf Deutsch und Englisch.
+- [ ] **Tutorial:** Tour „Was ist neu“ (nach Update von 3.5.2) enthält den Schritt „Passt das Modell in den Speicher?“ und zeigt auf *Server & Modelle*.
+
+**Grafikkarte – nur mit funktionierendem Vulkan- oder CUDA-Treiber (auf dem Entwicklungsrechner nicht möglich: Vulkan stürzt im Treiber ab; das Zeilenformat der GPU-Zeilen ist dort nie gemessen worden und muss hier zum ersten Mal an einem echten Lauf bestätigt werden)**
+- [ ] **GPU-Zeilen:** Backend *Vulkan* (oder CUDA), GPU-Schichten *auto* → Tabelle zeigt je Grafikkarte eine Zeile mit Modell/Kontext/Rechnen/Gesamt/Frei **und** die Zeile „Arbeitsspeicher“; „GPU … von … frei“ in der Zeile. Zahlen mit der Anzeige von `llama-fit-params --log-jsonl -lv 4 -m <modell> …` in einer Konsole vergleichen (von Hand mit denselben Argumenten aufrufen: `-m`, `-c`, `-np`, `-fa`, `-ngl auto`, `-fitt 1024`, `--log-jsonl -lv 4`, `--offline`).
+- [ ] **Mit GPU:** Modell mit 0 GPU-Schichten → Zeile „Mit GPU: N Schichten, Grafikspeicher …“ mit **Mit GPU einstellen** (setzt `-ngl N`).
+- [ ] **Verfall:** nach 60 s ohne Änderung und nach dem Laden/Entladen eines anderen Modells rechnet die Vorschau neu („wird aktualisiert“).
+- [ ] **Absturz:** (nur falls der Treiber abstürzt) „Genaue Berechnung nicht möglich (llama-fit-params ist abgestürzt …)“, kein Windows-Absturzdialog; nach Neustart von Paneldeck „… schon abgestürzt …, nicht erneut versucht“ und **Erneut versuchen** probiert es noch einmal.
+- [ ] **Freier Grafikspeicher:** ein zweites Programm belegt Grafikspeicher (z. B. Spiel/Browser-Video) → nach **Neu berechnen** sinkt „frei“, das Urteil kann auf **knapp**/**passt nicht** wechseln.
+
+## 125 · Claude-Nutzung in der Seitenleiste: Limits, Kontext, Modell (#457, 3.6.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigenem Datenordner. **Nie das echte `~/.claude` verwenden:** Paneldeck und die Claude-Sitzungen mit `CLAUDE_CONFIG_DIR=E:\paneldeck-test\claude-cfg` **und** einem Schein-Profil starten (`USERPROFILE=E:\paneldeck-test\fake-home` und `HOME=E:\paneldeck-test\fake-home`, Ordner vorher anlegen; in der Shell vor dem Start setzen). `CLAUDE_CONFIG_DIR` allein reicht nicht: Einige Wege von Paneldeck schauen zusätzlich in `~/.claude` (z. B. `--uninstall-hooks` über `hooks::global_settings_candidates`, das immer auch `%USERPROFILE%\.claude\settings.json` bzw. `$HOME/.claude/settings.json` bearbeitet, weil ältere Versionen dorthin schrieben). Dort liegt eine `settings.json` mit einer eigenen Statuszeile, z. B. `{"statusLine":{"type":"command","command":"node \"E:/paneldeck-test/claude-cfg/line.js\"","padding":1}}` (`line.js` gibt eine erkennbare Zeile aus). Claude Code ist installiert und angemeldet (die Limits kommen nur mit einem Abo-Konto). Zwei Claude-Sitzungen A und B in zwei Ordnern.
+
+**§125a – Ein- und Ausschalten**
+
+- [ ] **Standard aus:** *Einstellungen → Claude → Hooks*: „Nutzung in der Seitenleiste“ ist **aus**; `settings.json` im Test-Claude-Ordner unverändert, in der Seitenleiste keine Balken, keine Kontext-/Modellangabe an den Sitzungen.
+- [ ] **Einschalten:** Schalter an → `settings.json` hat `statusLine` mit `… paneldeck.exe" --statusline` (und `padding: 1` wie vorher); daneben `paneldeck-statusline-backup.json` mit dem alten Eintrag; keine Fehlermeldung. Die übrigen Einträge der Datei sind unverändert.
+- [ ] **Alte Zeile bleibt:** in einer **neu gestarteten** Claude-Sitzung (Statuszeile wird beim Start gelesen) zeigt Claude Code weiter die Zeile aus `line.js`, unverändert (Farben, Text) – nicht die von Paneldeck.
+- [ ] **Ohne frühere Statuszeile:** Schalter aus, `statusLine` aus der Test-`settings.json` löschen, wieder an → Claude Code zeigt eine kurze Zeile `Modell | ctx n% | 5h n% | 7d n%`. Dann aus → der Eintrag ist wieder **ganz weg** (nicht `null`), die Sicherung gelöscht.
+- [ ] **Ausschalten:** (mit früherer Zeile) Schalter aus → `statusLine` ist wieder **genau** der alte Eintrag (Befehl und `padding`), `paneldeck-statusline-backup.json` ist weg, Balken und Kontextangaben verschwinden aus der Seitenleiste.
+- [ ] **Zurücksetzen (↺):** Schalter an, in der Einstellungsliste auf ↺ neben „Nutzung in der Seitenleiste“ klicken → Rückfrage, danach wie Ausschalten. Die Einstellung erscheint bei „Geändert“, solange sie an ist.
+- [ ] **Fremde Änderung:** Schalter an, dann `statusLine` in der Test-`settings.json` von Hand auf einen anderen Befehl ändern, Schalter aus → die Datei bleibt **unverändert** (fremder Befehl bleibt), die Sicherung wird gelöscht, keine Fehlermeldung.
+- [ ] **Deinstallation:** Schalter an, Paneldeck beenden, dann in einer **neuen** PowerShell mit `$env:CLAUDE_CONFIG_DIR='E:\paneldeck-test\claude-cfg'; $env:USERPROFILE='E:\paneldeck-test\fake-home'; $env:HOME='E:\paneldeck-test\fake-home'` die **Kopie** aufrufen: `& 'E:\paneldeck-test\…\paneldeck.exe' --uninstall-hooks` (nie die installierte Version). Grund für `USERPROFILE`/`HOME`: `--uninstall-hooks` bearbeitet außer `CLAUDE_CONFIG_DIR\settings.json` **immer auch** `~/.claude/settings.json` (Hooks und Statuszeile) und sucht MCP-Einträge in `~/.claude.json` – ohne Schein-Profil wären das die echten Dateien. (Registry: nur Autostart-/Kontextmenü-Werte, die auf genau diese Kopie zeigen.) Ergebnis: alter Eintrag ist zurück, Sicherung weg, in `fake-home\.claude` nichts Unerwartetes; `statusline-trust.json` im Datenordner der Kopie ist weg. Mit dem Installer: nur in einer virtuellen Maschine oder mit Schein-Profil (`USERPROFILE`/`HOME`), nie mit dem echten Profil.
+- [ ] **Kaputte Datei:** `settings.json` mit ungültigem JSON → Einschalten zeigt eine rote Meldung, die Datei bleibt unverändert, der Schalter bleibt aus.
+- [ ] **Kaputte Sicherung:** Schalter an, `paneldeck-statusline-backup.json` durch `{ kaputt` ersetzen, Schalter aus → rote Meldung, `settings.json` und Sicherung bleiben **unverändert**, der Schalter bleibt an. Sicherung wieder richtig hinlegen (oder löschen: dann gilt der `statusLine`-Eintrag aus `settings.json.paneldeck-backup`, der einmaligen Kopie des Originals), Schalter aus → alter Eintrag zurück.
+- [ ] **Prüfsumme der Sicherung:** Schalter an → im Datenordner der Kopie liegt `statusline-trust.json` (Pfad der `settings.json` → SHA-256). Den Befehl in `paneldeck-statusline-backup.json` von Hand ändern (z. B. auf `echo fremd`) → die nächste Statuszeile einer Claude-Sitzung zeigt **nicht** `fremd`, sondern Paneldecks eigene kurze Zeile; der Tooltip der Claude-Sitzungen zeigt den Hinweis „Statuszeile: Die Sicherung des früheren Befehls … wurde außerhalb von Paneldeck geändert …“ (spätestens 30 s nach der nächsten Meldung bzw. nach einem Neustart). Schalter aus → der geänderte Eintrag steht sichtbar in der `settings.json`, `statusline-trust.json` ist weg.
+- [ ] **Verschobene .exe:** Schalter an, Paneldeck beenden, den Ordner der Kopie (.exe samt `paneldeck-data` daneben) umbenennen und die .exe von dort starten → `statusLine` zeigt jetzt auf den neuen Pfad, die Sicherung (und `padding`) sind unverändert, die alte Zeile erscheint weiter.
+- [ ] **Keine Endloskette:** den früheren Befehl (in der Sicherung, vor dem Einschalten in der `settings.json`) auf ein Hüllskript setzen, das selbst `paneldeck.exe --statusline` aufruft (z. B. `line.cmd` mit `@"E:\paneldeck-test\…\paneldeck.exe" --statusline`) → die Statuszeile zeigt Paneldecks eigene Zeile, im Task-Manager entsteht **keine** Kette von `paneldeck.exe`-Prozessen.
+- [ ] **Suche:** in den Einstellungen nach „statusline“, „Statuszeile“, „Token“ suchen → beide Einträge werden gefunden.
+
+**§125b – Balken, Kontext und Modell**
+
+- [ ] **Balken:** eine Nachricht in Sitzung A schicken → nach der Antwort erscheinen oben in der Seitenleiste zwei Balken „5 h“ und „7 d“ mit Prozent und „↻ 2h05m“ (Zeit bis zum Zurücksetzen); Farbe grün, ab 70 % gelb, ab 90 % rot; Balkenlänge passt zum Prozentwert. Tooltip: Name des Limits, „n % verbraucht“, Uhrzeit des Zurücksetzens, „Stand vor …“.
+- [ ] **Neuester Wert gilt für alle:** danach in Sitzung B eine Nachricht schicken → die Balken aktualisieren sich (Prozent steigt nie nach unten, solange das Fenster dasselbe ist); die Limits stehen nur einmal oben, nicht je Sitzung.
+- [ ] **Veraltet:** Systemuhr bzw. Reset-Zeit lässt sich nicht gut ändern → ersatzweise ein Limit mit kurzer Restzeit abwarten (oder im Test-Build die Uhr eines Test-Hubs vorstellen): nach Ablauf der Reset-Zeit ist der Balken **abgeblendet**, der Text zeigt „zurückgesetzt?“, der Tooltip „Veraltet …“; die nächste Antwort von Claude erneuert ihn.
+- [ ] **Sitzungszeile:** jede Claude-Sitzung zeigt in der zweiten Zeile `ctx 12%` und den Modellnamen (hinter Status, Ordner/Git und Kosten); bei langen Texten wird abgeschnitten, der volle Text steht im Tooltip. Ab 70 % Kontext wird der Wert gelb, ab 90 % rot. Terminals ohne Claude und Chats zeigen nichts davon.
+- [ ] **Umschalten per Klick:** Klick auf `ctx 12%` → wechselt zu `ctx 123.456 / 1.000.000` (Deutsch; Englisch `123,456 / 1,000,000`) und zurück; der Klick wählt **nicht** die Sitzung; der Mauszeiger ist über dem Wert eine Hand. Die Einstellung *Kontext als Token anzeigen* (*Einstellungen → Claude → Hooks*) folgt dem Klick und umgekehrt; nach einem Neustart bleibt die Wahl.
+- [ ] **Tooltip der Sitzung:** zeigt Modell, Kontext (Token und Prozent), **Ordner** (aktueller Arbeitsordner von Claude) und „Statuszeile, Stand vor …“. Über dem `ctx`-Wert zusätzlich der Hinweis zum Umschalten.
+- [ ] **Sitzung schließen:** eine Sitzung schließen → ihre Angaben verschwinden; die Limits bleiben.
+- [ ] **Neue Konversation:** in Sitzung A `/clear` → der Kontext springt auf den neuen Wert (kein alter Wert bleibt stehen).
+- [ ] **Sprache:** Deutsch/Englisch umschalten → Balkentexte, Tooltips und Einstellungen wechseln mit; Tausenderpunkte bzw. -kommas passend.
+
+**§125c – Robustheit und Agenten**
+
+- [ ] **Hub nicht erreichbar:** Paneldeck beenden, in der noch laufenden Claude-Sitzung weiterarbeiten → die Statuszeile von Claude Code bleibt **unverzögert** und zeigt weiter die alte Zeile (kein Hängen, keine Fehlerzeile).
+- [ ] **Claude außerhalb von Paneldeck** (normales PowerShell-Fenster mit demselben `CLAUDE_CONFIG_DIR` und demselben Schein-Profil `USERPROFILE`/`HOME`): die Statuszeile zeigt ebenfalls die alte Zeile; Paneldeck bekommt nichts davon und zeigt nichts Falsches.
+- [ ] **Hängende alte Zeile:** `line.js` künstlich länger als 8 s laufen lassen → Claude Code wartet nicht länger als nötig; die Statuszeile fällt auf Paneldecks eigene kurze Zeile zurück. `line.js` startet dabei ein Kind (z. B. `child_process.spawn('ping', ['-n', '60', '127.0.0.1'])`) → nach der Zeitgrenze sind `node` **und** `ping` beendet (Task-Manager); ebenso, wenn Claude Code den `paneldeck.exe --statusline`-Prozess selbst beendet.
+- [ ] **Leere Ausgabe:** `line.js` gibt nichts aus → die Statuszeile zeigt Paneldecks eigene kurze Zeile statt einer leeren.
+- [ ] **MCP:** `get_usage` ohne `session` enthält `claude_limits` (`five_hour`, `seven_day` mit `used_percent`, `resets_at`, `updated_at`, `stale`), mit `session` das Feld `statusline` (`model`, `context_used_tokens`, `context_window_tokens`, `context_used_percent`, `updated_at`); bei ausgeschaltetem Schalter fehlen beide. Alle bisherigen Felder unverändert. Stufe *Aus* → `mcp_disabled`.
+- [ ] **Schein-Meldung:** von Hand eine Meldung ohne gültigen Token an den Hub-Port schicken → wird ignoriert; mit gültigem Token, aber unbekannter Sitzungsnummer, ohne oder mit falschem `key` (Schlüssel des Starts, `PANELDECK_SESSION_KEY`) oder für ein Terminal ohne Claude → **nichts** ändert sich, auch die Limits nicht. Eine Reset-Zeit weit in der Zukunft (mehr als 5 h bzw. 7 Tage) wird ignoriert.
+- [ ] **MCP `get_usage` mit `session`:** `statusline.note` kennzeichnet die Angaben als nicht vertrauenswürdig; ein Modellname mit Sonderzeichen (`<`, `;`, `` ` ``) kommt ohne diese an.
+- [ ] **Claude außerhalb von Paneldeck / Projekt mit eigener `statusLine`:** Claude in einem fremden Terminal ändert die Anzeige nicht (keine PANELDECK_*-Umgebung, nichts wird gemeldet). Projekt mit eigener `statusLine` in `.claude/settings.json`: die Sitzung zeigt im Tooltip nur den Hinweis „Statuszeile: keine Daten …“; die Projektdatei bleibt unverändert.
+- [ ] **Hooks unberührt:** Status der Sitzungen (Arbeitet/Fertig/Freigabe) und globale Hooks verhalten sich wie vorher; *Hooks entfernen* lässt den `statusLine`-Eintrag in Ruhe und umgekehrt.
+
+## 126 · Eigene Systemprompts für Chats (#479, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner; ein Ollama-/OpenAI-kompatibler Server (oder ein Schein-Server) mit mindestens zwei Modellen eingetragen. Für Textdateien zwei Dateien `Pirat.md` („Du bist {{char}} auf {{os}}.“) und `Kurz.txt` anlegen.
+
+- [ ] **Seite:** *Einstellungen → Modelle → Systemprompts* ist da (auch über die Suche „persona“); leere Liste zeigt „Noch keine Prompts“; deutsch und englisch lesbar.
+- [ ] **Anlegen:** *Neu* → Name „Coder“, Beschreibung, Tags „a, b“, Text mit `{{date}} {{user}} {{unbekannt}}` → *Speichern* ist erst mit Name und Text aktiv; Eintrag erscheint mit Tokenzahl; `system-prompts.json` im Datenordner enthält ihn.
+- [ ] **Zähler und Vorschau:** im Editor zeigt die Zeile Größe (KB von 64), ~Tokens und Anteil am Kontext des gewählten Modells (Auswahl *Kontext von*); sehr langen Text einfügen → ab 25 % gelbe Warnung, bei 64 KB wird gekürzt (rot). *Vorschau* ersetzt Datum/Name, `{{unbekannt}}` bleibt stehen.
+- [ ] **Name `{{user}}`:** Feld „Dein Name“ setzen → Vorschau übernimmt ihn; leer → „user“. Nach Neustart noch gesetzt.
+- [ ] **Bearbeiten/Duplizieren/Löschen:** *Bearbeiten* und Klick auf den Namen öffnen den Editor; *Duplizieren* legt „Coder (Kopie)“ an und öffnet ihn; *Löschen* fragt „Wirklich löschen“ (Abbrechen geht); Suche findet nach Name, Beschreibung, Tag und Text.
+- [ ] **Export:** *Exportieren …* an einem Eintrag, *Auswahl exportieren …* (zwei angehakt), *Alle exportieren …* → JSON mit `format`, `version` und `prompts`; Meldung nennt den Pfad.
+- [ ] **Import:** exportierte Datei importieren → bei gleichen Namen erscheint die Frage; *Umbenennen* ergibt „Coder (2)“, *Überspringen* ändert nichts, *Ersetzen* behält Kennung und überschreibt den Text, *Abbrechen* nichts. `Pirat.md` und `Kurz.txt` zusammen auswählen → zwei Einträge „Pirat“, „Kurz“. Eine kaputte `.json` / Datei über 64 KB → rote Meldung, nichts aufgenommen.
+- [ ] **Standard je Modell:** *Server & Modelle* → Modell → *Systemprompt (Standard)* = Coder; Modell B bleibt „Keiner“. Nach Neustart erhalten. Eintrag in der Bibliothek löschen → das Feld zeigt „(gelöscht)“, neue Chats bekommen keinen Prompt.
+- [ ] **Neuer Chat:** Dialog zeigt *Systemprompt* mit „Standard des Modells: Coder“ + Zähler + Vorschau; Modellwechsel aktualisiert die Zeile. Wahl *Kein eigener Prompt* → Chat ohne Chip. Wahl *Pirat* → Chat hat in der Kopfzeile *Systemprompt: Pirat*; der Chip zeigt den Text.
+- [ ] **Wirkung:** Chat mit Prompt „Antworte nur mit dem Wort {{model}}.“ → das Modell antwortet entsprechend (Prompt steht vor den Paneldeck-Anweisungen); Füllanzeige des Kontexts steigt um die Tokens des Prompts.
+- [ ] **Chat behält seinen Prompt:** Bibliothekseintrag ändern/löschen → bestehender Chat nutzt weiter den alten Text; Paneldeck neu starten (Sitzungen merken an) → Chip und Prompt sind noch da; *Duplizieren* eines Chats übernimmt den Prompt.
+- [ ] **Agenten:** MCP `create_session` mit Modell (Stufe Steuern) → neuer Chat hat den Standard des Modells; kein Werkzeug und kein Parameter kann einen Prompt setzen (`tools/list`); `read_chat` zeigt weiterhin keinen Systemprompt.
+- [ ] **Kompatibilität:** `system-prompts.json` von Hand beschädigen (ein Eintrag mit falschem Typ, ein kaputtes Zeichen am Dateiende) → kaputter Eintrag fehlt, Rest lädt; unlesbare Datei → Hinweis-Dialog des Starts (#470). Ältere Version mit den neuen Dateien starten → läuft, ignoriert sie.
+
+
+## 127 · Agenten-Schnittstelle: editor_open/editor_list bei noch nicht geladenen Tabs (#465, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner, MCP-Stufe Steuern, Schalter *Agenten dürfen Dateien öffnen* an.
+
+- [ ] **Wiederhergestellter Tab:** im Editor zwei Dateien öffnen (z. B. `a.txt` mit CRLF-Zeilenenden, mehrere Zeilen), Paneldeck beenden und neu starten, **nicht** in den Editor-Reiter wechseln. Per MCP `editor_open` mit dem Pfad von `a.txt` → `already_open: true`, `bytes` und `lines` > 0, `encoding` `utf-8`, `eol` `crlf` (nicht 0 und leer). `editor_list` zeigt für beide Dateien dieselben richtigen Werte.
+- [ ] **WSL:** liegt eine WSL-Datei in einem wiederhergestellten Tab, blockiert `editor_open`/`editor_list` die Oberfläche nicht (die Werte können zunächst noch 0 sein und stimmen beim nächsten Aufruf).
+
+
+## 128 · Editor: Hover-Popup verdeckt den Farbwähler nicht (#466, 3.6.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\...`) mit eigenem Datenordner; Smart-Modus an, ein Sprachserver für CSS verfügbar, Hover aktiv (*Einstellungen → Editor → Smart-Modus*).
+
+- [ ] **Farbwähler bleibt frei:** eine `.css`-Datei mit `color: #ff0000;` öffnen, auf das Farbkästchen klicken → Farbwähler geht auf. Maus auf dem Farbwert ruhen lassen (mehr als die Hover-Ruhezeit) → es erscheint **kein** Hover-Popup, der Farbwähler bleibt ganz sichtbar.
+- [ ] **Offenes Popup schließt:** Maus auf dem Farbwert ruhen lassen, bis das Hover-Popup erscheint, dann Kästchen anklicken → das Hover-Popup schließt sich, der Farbwähler steht vorn.
+- [ ] **Danach wieder Hover:** Farbwähler schließen (Esc oder Klick daneben), Maus kurz wegbewegen und auf dem Wert ruhen lassen → das Hover-Popup erscheint wieder wie gewohnt.
+- [ ] **Tastenhover:** bei offenem Farbwähler wirkt das Kürzel `ed_hover` weiterhin wie bisher (nur das Maus-Hover ist gesperrt).
+
+
+## 129 · Sprachpaket: PHP-Sprachserver phpactor unter Windows (#445, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **Sprachpaket mit Werkzeug phpactor** (Ordner `langpack\tools\phpactor` mit `phpactor-launcher.php` und `phpactor.phar`, dazu `langpack\tools\php`), Smart-Modus an. Testprojekt mit einer `.php`-Datei, die eine Funktion definiert und aufruft.
+
+- [ ] **Server startet:** `.php`-Datei öffnen, Modus *Smart* → die Statusleiste zeigt phpactor als laufenden Server (kein Fehler „Server beendet“/„nicht gestartet“).
+- [ ] **Hover / Definition / Vervollständigung:** Maus auf den Funktionsaufruf → Hover zeigt die Signatur; Ctrl+Klick springt zur Definition; in einer neuen Zeile `str` tippen → Vorschlagsliste mit PHP-Funktionen.
+- [ ] **Version prüfen:** *Einstellungen → Editor → Smart-Modus → Sprachpaket* → *Version prüfen* für phpactor zeigt die Version, keine Warnung „geändert“.
+
+
+## 130 · Sprachpaket: eine gemeinsame Kopie der CSS-, HTML- und JSON-Server (#420, 3.6.0)
+
+Vorbereitung: Paneldeck aus einer **Kopie** mit eigenem Datenordner und einem **frisch gebauten Sprachpaket** (`python tools/langpack.py build <Ordner>`), Smart-Modus an.
+
+- [ ] **Ordnerstruktur:** im Paket gibt es `langpack\shared\vscode-langservers-extracted\node_modules` **einmal**; `langpack\tools\vscode-css-language-server`, `…-html-…` und `…-json-…` enthalten nur `tool.json` und die Lizenzdatei (kein `node_modules`). Das Paket ist rund 150 MB kleiner als das 3.5.x-Paket.
+- [ ] **Alle drei Server laufen:** `.css`, `.html` und `.json` öffnen, Modus *Smart* → Diagnosen/Vervollständigung kommen (z. B. in CSS `col` + Strg+Leertaste → `color`; in JSON ein Komma zu viel → Fehler markiert; in HTML `<di` → `div`).
+- [ ] **Einstellungen → Editor → Sprachpaket:** die drei Server stehen mit Version 4.10.0 und Herkunft *Sprachpaket* in der Liste, ohne Warnung „geändert“ und ohne Eintrag unter Problemen; *Version prüfen* zeigt keinen Fehler. Der Ordner `shared` erscheint nicht als Werkzeug.
+- [ ] **Lizenzen:** *Info → Lizenzen* nennt `vscode-langservers-extracted` (MIT) wie zuvor.

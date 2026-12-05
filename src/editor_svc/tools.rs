@@ -146,6 +146,10 @@ pub trait EditorHost {
     fn save(&mut self, doc: u64) -> Result<(), String>;
     /// Reiter eines offenen Dokuments zeigen (wechselt in den Editor-Reiter).
     fn show(&mut self, _doc: u64) {}
+    /// Dokument jetzt laden, falls es noch nicht geladen ist (wiederhergestellte Tabs laden erst bei Bedarf, #465), damit
+    /// [`DocInfo`] (`bytes`, `lines`, `encoding`, `eol`) den Inhalt beschreibt. WSL-Dateien bleiben asynchron (nie im
+    /// UI-Thread abwarten).
+    fn ensure_loaded(&mut self, _doc: u64) {}
     /// Aktionen beim Speichern (#383) des letzten [`EditorHost::save`]: welche Regeln liefen bzw. übersprungen wurden
     /// (ohne Befehle). `None` = nichts zu melden.
     fn save_actions_report(&mut self) -> Option<Value> {
@@ -724,7 +728,11 @@ fn doc_json(d: &DocInfo) -> Value {
 }
 
 /// `editor_list`.
-pub fn list(host: &dyn EditorHost, s: &EditorSettings) -> R {
+pub fn list(host: &mut dyn EditorHost, s: &EditorSettings) -> R {
+    // #465: noch nicht geladene (wiederhergestellte) Tabs zuerst laden, sonst stehen dort 0 Bytes und leere Kodierung.
+    for d in host.docs() {
+        host.ensure_loaded(d.id);
+    }
     let docs: Vec<Value> = host.docs().iter().map(doc_json).collect();
     Ok(json!({
         "docs": docs,
@@ -858,6 +866,8 @@ pub fn open(host: &mut dyn EditorHost, s: &EditorSettings, args: &Value) -> R {
                     // Zeigen ohne zweiten Tab und ohne die Markierung „von einem Agenten geöffnet“.
                     host.show(d.id);
                 }
+                // #465: ein wiederhergestellter, noch nicht gezeigter Tab ist nicht geladen – erst laden, dann beschreiben.
+                host.ensure_loaded(d.id);
                 return opened(host, d.id, true);
             }
             let id = host.open_file(&checked, show).map_err(|e| er("internal", e))?;
@@ -1376,6 +1386,8 @@ pub(crate) mod fake {
         pub hidden: Option<PathBuf>,
         /// Diagnosen je Dokument (#397; fehlt = kein Smart-Modus).
         pub diags: std::collections::HashMap<u64, SmartDiags>,
+        /// Noch nicht geladene Dokumente (#465): `docs()` meldet dort 0 Bytes/Zeilen und leere Kodierung, bis `ensure_loaded` lief.
+        pub lazy: std::collections::HashSet<u64>,
     }
 
     impl FakeHost {
@@ -1419,7 +1431,19 @@ pub(crate) mod fake {
         }
 
         fn docs(&self) -> Vec<DocInfo> {
-            self.docs.iter().map(|d| d.info.clone()).collect()
+            self.docs
+                .iter()
+                .map(|d| {
+                    let mut i = d.info.clone();
+                    if self.lazy.contains(&i.id) {
+                        (i.bytes, i.lines, i.encoding, i.eol) = (0, 0, String::new(), String::new());
+                    }
+                    i
+                })
+                .collect()
+        }
+        fn ensure_loaded(&mut self, doc: u64) {
+            self.lazy.remove(&doc);
         }
         fn text(&mut self, doc: u64) -> Option<String> {
             self.docs.iter().find(|d| d.info.id == doc).map(|d| d.text.clone())
@@ -1522,7 +1546,7 @@ mod tests {
     fn switches_off_means_forbidden_for_writes_but_reading_works() {
         let mut h = FakeHost::with_file(r"C:\w\a.txt", "one\ntwo");
         let off = EditorSettings::default();
-        assert_eq!(code(list(&h, &off)), "ok");
+        assert_eq!(code(list(&mut h, &off)), "ok");
         assert_eq!(code(read(&mut h, &EditorSettings::default(), &json!({"doc": 1}))), "ok");
         let (c, m) = open(&mut h, &off, &json!({"untitled": true})).unwrap_err();
         assert_eq!(c, "forbidden");
@@ -1534,15 +1558,26 @@ mod tests {
         let only_edit = EditorSettings { agent_edit: true, ..Default::default() };
         assert_eq!(code(edit(&mut h, &only_edit, &json!({"doc": 1, "old_text": "one", "new_text": "1"}))), "ok");
         assert_eq!(code(save(&mut h, &only_edit, &json!({"doc": 1}), |_| true)), "forbidden");
-        let v = list(&h, &only_edit).unwrap();
+        let v = list(&mut h, &only_edit).unwrap();
         assert_eq!(v["agents"], json!({"open": false, "edit": true, "save": false, "format": false, "selections": false}));
+    }
+
+    #[test]
+    fn list_loads_lazy_tabs_first() {
+        // #465: wiederhergestellte, noch nicht gezeigte Tabs sind nicht geladen
+        let mut h = FakeHost::with_file(r"C:\w\a.txt", "one\ntwo");
+        h.lazy.insert(1);
+        assert_eq!(h.docs()[0].bytes, 0);
+        let v = list(&mut h, &EditorSettings::default()).unwrap();
+        assert_eq!((v["docs"][0]["bytes"].as_u64(), v["docs"][0]["lines"].as_u64()), (Some(7), Some(2)));
+        assert_eq!((v["docs"][0]["encoding"].as_str(), v["docs"][0]["eol"].as_str()), (Some("utf-8"), Some("lf")));
     }
 
     #[test]
     fn list_and_read_with_offsets_caps_and_untrusted_note() {
         let text: String = (1..=500).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
         let mut h = FakeHost::with_file(r"C:\w\big.txt", &text);
-        let v = list(&h, &EditorSettings::default()).unwrap();
+        let v = list(&mut h, &EditorSettings::default()).unwrap();
         assert_eq!(v["docs"][0]["id"], 1);
         assert_eq!(v["docs"][0]["path"], r"C:\w\big.txt");
         assert_eq!(v["docs"][0]["lines"], 500);
@@ -1597,6 +1632,13 @@ mod tests {
         let v = open(&mut h, &s, &json!({"path": f.to_string_lossy()})).unwrap();
         assert_eq!((v["doc"].as_u64(), v["already_open"].as_bool()), (Some(id), Some(true)));
         assert_eq!(h.docs.len(), 1);
+        // #465: schon offener, noch nicht geladener (wiederhergestellter) Tab: erst laden, dann beschreiben
+        h.lazy.insert(id);
+        let v = open(&mut h, &s, &json!({"path": f.to_string_lossy()})).unwrap();
+        assert_eq!(v["already_open"], true);
+        assert_eq!((v["bytes"].as_u64(), v["lines"].as_u64()), (Some(11), Some(2)));
+        assert_eq!((v["encoding"].as_str(), v["eol"].as_str()), (Some("utf-8"), Some("lf")));
+        assert!(h.lazy.is_empty());
         // Netzwerk, Geräte, relative Pfade, fehlende Dateien, Ordner
         let net = if cfg!(windows) { r"\\server\share\a.txt" } else { "/dev/null" };
         assert_eq!(code(open(&mut h, &s, &json!({"path": net}))), "forbidden");
