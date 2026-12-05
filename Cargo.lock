@@ -3023,7 +3023,7 @@ dependencies = [
 
 [[package]]
 name = "paneldeck"
-version = "3.5.2"
+version = "3.7.0"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -3070,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "paneldeck-ls"
-version = "3.5.2"
+version = "3.7.0"
 dependencies = [
  "crossbeam-channel",
  "lsp-server",
