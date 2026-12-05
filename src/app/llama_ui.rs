@@ -431,10 +431,18 @@ impl App {
         let st = lm::manager().status_no(no)?;
         Some(match tool {
             "read_process_output" => {
-                let n = args.get("lines").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 2000) as usize;
                 // Eigene Zeilen von Paneldeck ohne Pfade und Ports; die übrigen sind die Ausgabe von llama-server selbst.
-                let (lines, more) = lm::manager().log_tail_agent(no, n).unwrap_or_default();
-                let mut v = json!({"process": st.process_id(), "status": st.phase.process_status(), "model_state": st.phase.model_state(), "exit_code": st.exit_code, "text": lines.join("\n"), "more_above": more, "error_lines": 0, "note": note});
+                // Mit `cursor` nur neue Zeilen (#460).
+                let read = match crate::app::mcp::sessinfo::llama_read_json(no, args) {
+                    Ok(r) => r,
+                    Err(e) => return Some(Err(e)),
+                };
+                let mut v = json!({"process": st.process_id(), "status": st.phase.process_status(), "model_state": st.phase.model_state(), "exit_code": st.exit_code, "error_lines": 0, "note": note});
+                if let Some(o) = read.as_object() {
+                    for (k, x) in o {
+                        v[k.as_str()] = x.clone();
+                    }
+                }
                 if let Some(m) = &st.message_agent {
                     v["message"] = json!(m);
                 }

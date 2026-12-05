@@ -306,6 +306,17 @@ impl Log {
     pub fn clear(&mut self) {
         self.lines.clear();
     }
+
+    /// Zeilen für Agenten ab der laufenden Nummer `from` (#460, Lese-Cursor; Nummern zählen ab dem Start, `total`):
+    /// (höchstens `n` Zeilen, nächste Nummer, schon verworfene Zeilen ab `from`, es gibt weitere).
+    pub fn since_agent(&self, from: u64, n: usize) -> (Vec<String>, u64, u64, bool) {
+        let first = self.total - self.lines.len() as u64;
+        let start = from.clamp(first, self.total);
+        let lost = first.saturating_sub(from);
+        let lines: Vec<String> = self.lines.iter().skip((start - first) as usize).take(n).map(|l| l.agent.clone().unwrap_or_else(|| l.text.clone())).collect();
+        let next = start + lines.len() as u64;
+        (lines, next, lost, next < self.total)
+    }
 }
 
 /// Ein Server (laufend oder zuletzt gelaufen).
@@ -939,6 +950,13 @@ impl Manager {
     pub fn log_tail_agent(&self, no: u64, n: usize) -> Option<(Vec<String>, bool)> {
         let log = self.lock().entries.iter().find(|e| e.no == no).map(|e| e.log.clone())?;
         let r = log.lock().unwrap_or_else(|e| e.into_inner()).tail_agent(n);
+        Some(r)
+    }
+
+    /// [`Log::since_agent`] des Servers `no`.
+    pub fn log_since_agent(&self, no: u64, from: u64, n: usize) -> Option<(Vec<String>, u64, u64, bool)> {
+        let log = self.lock().entries.iter().find(|e| e.no == no).map(|e| e.log.clone())?;
+        let r = log.lock().unwrap_or_else(|e| e.into_inner()).since_agent(from, n);
         Some(r)
     }
 
@@ -1580,6 +1598,25 @@ pub(crate) mod tests {
         m.hold_starts(true);
         assert_eq!(m.hold.load(Ordering::SeqCst), 1);
         m.hold_starts(false);
+    }
+
+    /// #460: Lesen ab einer laufenden Nummer – nichts doppelt, verworfene Zeilen gezählt.
+    #[test]
+    fn log_reads_since_a_cursor() {
+        let mut l = Log::default();
+        for i in 0..5 {
+            l.push(&format!("l{i}"));
+        }
+        let (a, next, lost, more) = l.since_agent(0, 3);
+        assert_eq!((a, next, lost, more), (vec!["l0".to_string(), "l1".into(), "l2".into()], 3, 0, true));
+        let (b, next, _, more) = l.since_agent(next, 10);
+        assert_eq!((b.len(), next, more), (2, 5, false));
+        assert_eq!(l.since_agent(next, 10).0.len(), 0, "nichts Neues");
+        for i in 5..(LOG_LINES as u64 + 10) {
+            l.push(&format!("l{i}"));
+        }
+        let (c, _, lost, _) = l.since_agent(5, 1);
+        assert_eq!((c[0].clone(), lost), ("l10".to_string(), 5), "die ersten Zeilen sind aus dem Ring gefallen");
     }
 
     #[test]

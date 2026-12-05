@@ -333,13 +333,13 @@ pub fn locked_error() -> (String, String) {
 }
 
 pub fn too_low_error() -> (String, String) {
-    (
-        "forbidden".to_string(),
+    crate::mcp::errors::er(
+        "forbidden",
+        "project_level",
         crate::state::t(
             "Die Stufe dieses Projekts erlaubt das nicht (nur lesen) – der Nutzer kann sie in Paneldeck ändern (Einstellungen → Agenten → Zugriff).",
             "The level of this project does not allow this (read only) – the user can change it in Paneldeck (Settings → Agents → Access).",
-        )
-        .to_string(),
+        ),
     )
 }
 
@@ -385,10 +385,31 @@ pub enum ToolScope {
 
 /// Werkzeuge, die ihre Ziele selbst prüfen und Listen selbst filtern ([`ToolScope::Own`]): ausdrücklich aufgezählt –
 /// ein neues, nicht eingeteiltes Werkzeug gilt als „Allgemein“ (sicherer Fall, nie „prüft selbst“).
-const OWN_TOOLS: &[&str] = &["whoami", "list_sessions", "screenshot", "create_session", "list_processes", "read_process_output", "start_process", "stop_process", "restart_process"];
+const OWN_TOOLS: &[&str] = &[
+    // Selbstbeschreibung (#460): nur über die Schnittstelle selbst, nie Inhalte eines Bereichs – eine Sperre von
+    // „Allgemein“ darf sie nicht verhindern.
+    "get_server_info",
+    "get_capabilities",
+    "get_instructions",
+    "help",
+    "find_tool",
+    "whoami",
+    // Überblick (#460): filtert Sitzungen und Prozesse selbst (wie `list_sessions`/`list_processes`).
+    "overview",
+    "list_sessions",
+    "screenshot",
+    "create_session",
+    "list_processes",
+    "read_process_output",
+    "start_process",
+    "stop_process",
+    "restart_process",
+    // Mit `process` (#460): prüft den Prozess wie `read_process_output`; mit `session` gilt die Sitzung (`tool_scope`).
+    "wait_for_output",
+];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
-const SESSION_TOOLS: &[&str] = &["read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message"];
+const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "request_ownership", "release_ownership"];
 
 /// Einteilung der Werkzeuge (für die Prüfung vor der Ausführung, siehe `App::mcp_access_gate`). Alles, was weder eine
 /// Ziel-Sitzung hat noch in [`OWN_TOOLS`], bei den Todo-/Ticket- oder den Kalender-Werkzeugen steht, gehört zu
@@ -399,6 +420,7 @@ pub fn tool_scope(tool: &str, args: &Value) -> ToolScope {
     match tool {
         t if SESSION_TOOLS.contains(&t) => ToolScope::Session,
         "get_usage" if has_session => ToolScope::Session,
+        "wait_for_output" if has_session => ToolScope::Session,
         t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) => ToolScope::Own,
         _ => ToolScope::General,
     }
@@ -616,7 +638,7 @@ mod tests {
     #[test]
     fn every_tool_is_classified_and_unknown_tools_fall_into_general() {
         use serde_json::json;
-        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions"];
+        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates"];
         for def in crate::mcp::tools() {
             let n = def.name;
             let explicit = SESSION_TOOLS.contains(&n)

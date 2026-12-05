@@ -223,6 +223,7 @@ impl Entry {
         // Die Runde gilt als begonnen: Ein Hintergrund-Agent, der gerade jetzt fertig wird, macht daraus kein „bereit“.
         self.track.turn.open = true;
         self.status = ClaudeStatus::Working;
+        self.status_src = "fallback";
         self.stamp_event();
     }
 
@@ -308,6 +309,7 @@ impl Entry {
             }
         }
         self.status = new;
+        self.status_src = "hooks";
         self.stamp_event();
         // Eine (neue) Rückfrage: ab hier zählen Eingaben als mögliche Antwort; kurze Sperre gegen Fehlklicks.
         if asking(new) && (new != old || hooks::notification_asks(m)) {
@@ -420,6 +422,7 @@ impl Entry {
         self.track.stop_last = false;
         if self.status != ClaudeStatus::Unknown {
             self.status = ClaudeStatus::Unknown;
+            self.status_src = "process";
             self.clear_status_msg();
             self.perm_since = None;
         }
@@ -435,6 +438,7 @@ impl Entry {
         let derived = self.is_claude() && !self.hook_seen;
         if (self.track.claude_seen || derived) && matches!(self.status, ClaudeStatus::Idle | ClaudeStatus::Working) {
             self.status = ClaudeStatus::Unknown;
+            self.status_src = "process";
             self.clear_status_msg();
             self.track.turn.tentative = None;
             self.track.turn.stale = false;
@@ -527,6 +531,7 @@ impl Entry {
     /// los und meldet nichts: Nach einer Unterbrechung oder einem Fehler entscheidet der Nutzer, wie es weitergeht.
     pub(super) fn apply_fallback(&mut self, new: ClaudeStatus) {
         self.status = new;
+        self.status_src = "fallback";
         self.clear_status_msg();
         self.perm_since = None;
         // Eine offene Frage ist damit erledigt (#390): Was bis jetzt begann, zählt für die nächste nicht.
@@ -546,9 +551,14 @@ impl Entry {
     /// Gegenprobe für eine Sitzung; `true`, wenn sich der Status geändert hat.
     fn stale_tick(&mut self, turn_ended: bool) -> bool {
         let Some(o) = self.observe(turn_ended) else { return false };
+        let old = self.status;
         match hooks::stale_status(self.status, &self.track.turn, &o) {
             Some(new) => {
                 self.apply_fallback(new);
+                // Rückfrage → „arbeitet“ erkennt nur die Arbeitsanzeige im Bild (#460, `status_source: screen`).
+                if matches!(old, ClaudeStatus::Permission | ClaudeStatus::Input) && new == ClaudeStatus::Working {
+                    self.status_src = "screen";
+                }
                 true
             }
             None => false,

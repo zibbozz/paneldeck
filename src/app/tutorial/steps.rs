@@ -1455,6 +1455,19 @@ const MCP: &[Step] = &[
         need: None,
     },
     Step {
+        id: "mcp.ownership",
+        since: "3.7.0",
+        spot: Some(Spot::SessionRow),
+        title: tx("Wem eine Sitzung gehört", "Who owns a session"),
+        body: tx(
+            "Schließen und mit Tickets verknüpfen darf ein Agent nur Sitzungen, die ihm gehören: die er selbst angelegt hat oder die du ihm überlässt. Fragt ein Agent danach, erscheint oben rechts ein Hinweis mit Zulassen und Ablehnen – er nimmt dir nie den Fokus, nur ein Mausklick entscheidet, und nach Ablehnen darf der Agent 5 Minuten lang nicht erneut fragen. Mit „Besitz zurücknehmen“ im Menü der Sitzung (Rechtsklick) gehört sie wieder dir.",
+            "An agent may only close sessions and link them to tickets if it owns them: sessions it created itself or that you hand over. When an agent asks, a notice with Allow and Deny appears at the top right – it never takes your focus, only a mouse click decides, and after Deny the agent may not ask again for 5 minutes. “Take back ownership” in the session's menu (right-click) makes it yours again.",
+        ),
+        prep: HUB_SESSION,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "mcp.register",
         since: "1.0.0",
         spot: Some(Spot::McpRegister),
@@ -1466,6 +1479,19 @@ const MCP: &[Step] = &[
         prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
         done: None,
         need: Some(Need::Claude),
+    },
+    Step {
+        id: "mcp.tools_profile",
+        since: "3.7.0",
+        spot: Some(Spot::McpToolsProfile),
+        title: tx("Werkzeug-Profil", "Tool profile"),
+        body: tx(
+            "Mit einem Profil sieht ein Agent nur einen Teil der Werkzeuge – „core“ etwa nur das Nötigste für Sitzungen. Das hält kleine Kontexte klein, ist aber keine Sicherheitsgrenze: Was ein Agent darf, bestimmen weiter Stufe und Zugriff je Projekt. Zum Wechseln entfernen und neu registrieren.",
+            "With a profile an agent sees only part of the tools – “core”, for example, only what it needs for sessions. That keeps small contexts small, but it is no security boundary: the level and the access per project still decide what an agent may do. To switch, remove and register again.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
+        done: None,
+        need: None,
     },
     Step {
         id: "mcp.session_env",
@@ -1742,7 +1768,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.6.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.7.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

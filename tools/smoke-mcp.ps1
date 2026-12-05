@@ -307,7 +307,13 @@ function Send-Raw([string]$line) {
   $b = (New-Object Text.UTF8Encoding $false).GetBytes($line + "`n")
   $script:bridge.StandardInput.BaseStream.Write($b, 0, $b.Length); $script:bridge.StandardInput.BaseStream.Flush()
 }
-function Read-Line($ms = 20000) { $t = $script:bridge.StandardOutput.ReadLineAsync(); if ($t.Wait($ms)) { $t.Result | ConvertFrom-Json } else { $null } }
+# Ein nach Zeitablauf noch offenes Lesen wird beim naechsten Aufruf weiterverwendet (ein zweites ReadLineAsync auf
+# demselben Strom wirft) – noetig fuer Pruefungen, die auf "keine Antwort" warten (#460).
+function Read-Line($ms = 20000) {
+  if (-not $script:pendingRead -or -not [object]::ReferenceEquals($script:pendingFor, $script:bridge)) { $script:pendingRead = $script:bridge.StandardOutput.ReadLineAsync(); $script:pendingFor = $script:bridge }
+  $t = $script:pendingRead
+  if ($t.Wait($ms)) { $script:pendingRead = $null; $t.Result | ConvertFrom-Json } else { $null }
+}
 function Rpc($method, $params = $null, $ms = 20000) {
   $script:rpc++; $m = @{ jsonrpc = '2.0'; id = $script:rpc; method = $method }; if ($null -ne $params) { $m.params = $params }
   Send-Raw ($m | ConvertTo-Json -Depth 20 -Compress); Read-Line $ms
@@ -354,6 +360,16 @@ try {
   Check 'Stufe Aus: Aufruf verweigert' ((Code $off) -eq 'mcp_disabled')
   # #456: auch Fehler tragen request_id/server_time/duration_ms (in _meta, structuredContent und als letzte Textzeile)
   Check 'Fehlerantwort: request_id, server_time, duration_ms (#456)' ($off.raw._meta.request_id -match '^[0-9a-f]{6}-\d+$' -and $off.raw._meta.server_time -match '^\d{4}-\d\d-\d\dT' -and $off.raw._meta.duration_ms -ge 0 -and $off.data.request_id -eq $off.raw._meta.request_id -and $off.text -match "(?m)^request_id: $($off.raw._meta.request_id)$") $off.text
+  # #460: Grund, Hinweis, retryable und Start-Kennung des Hubs auch bei Stufe Aus
+  Check 'Stufe Aus: reason interface_off, hint, retryable false (#460)' ($off.data.error.reason -eq 'interface_off' -and $off.data.error.hint -and $off.data.error.retryable -eq $false -and $off.text -match '(?m)^reason: interface_off$' -and $off.text -match '(?m)^retryable: false$' -and $off.text.StartsWith('mcp_disabled: ')) $off.text
+  Check 'Fehlerantwort: boot_id (8 Hex) und boot_time in _meta, structuredContent und Text (#460)' ($off.raw._meta.boot_id -match '^[0-9a-f]{8}$' -and $off.raw._meta.boot_time -match '^\d{4}-\d\d-\d\dT' -and $off.data.boot_id -eq $off.raw._meta.boot_id -and $off.text -match "(?m)^boot_id: $($off.raw._meta.boot_id)$") $off.text
+  $script:boot0 = $off.raw._meta.boot_id
+  Check 'Stufe Aus: auch get_server_info und get_capabilities -> mcp_disabled (#460)' ((Code (Tool 'get_server_info')) -eq 'mcp_disabled' -and (Code (Tool 'get_capabilities')) -eq 'mcp_disabled')
+  # #460, Detail 15: unbekanntes Werkzeug / arguments kein Objekt sind Werkzeugfehler – bei Aus bleibt es mcp_disabled
+  $unk = Tool 'gibt_es_nicht_460'
+  Check 'Stufe Aus: unbekanntes Werkzeug -> mcp_disabled statt -32602 (#460)' ((Code $unk) -eq 'mcp_disabled' -and $unk.raw._meta.request_id) $unk.text
+  $na = Rpc 'tools/call' @{ name = 'list_sessions'; arguments = 5 }
+  Check 'Stufe Aus: arguments kein Objekt -> mcp_disabled statt -32602 (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'mcp_disabled') ($na | ConvertTo-Json -Compress -Depth 6)
 
   Write-Host "== Stufe: Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
@@ -366,10 +382,65 @@ try {
   $ls2 = Tool 'list_sessions'
   Check 'Antwort: request_id (je Aufruf neu), server_time, duration_ms in _meta und im Ergebnis (#456)' ($ls.raw._meta.request_id -and $ls2.raw._meta.request_id -and $ls.raw._meta.request_id -ne $ls2.raw._meta.request_id -and $ls.data.request_id -eq $ls.raw._meta.request_id -and $ls.data.server_time -and $null -ne $ls.data.duration_ms)
   Check 'mcp-log.jsonl: Eintrag mit derselben request_id (#456)' ((Get-Content -LiteralPath (Join-Path $data 'mcp-log.jsonl') -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('"request_id":"' + $ls.raw._meta.request_id + '"')) "request_id=$($ls.raw._meta.request_id)"
+  # #460: Selbstbeschreibung, strukturierte Fehler, Start-Kennung
+  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -eq $script:boot0 -and $ls2.data.boot_id -eq $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
+  $si = Tool 'get_server_info'
+  Check 'get_server_info: Version, Protokolle, boot_id wie in _meta (#460)' (-not $si.err -and $si.data.name -eq 'paneldeck' -and $si.data.version -match '^\d+\.\d+\.\d+' -and @($si.data.protocol_versions).Count -ge 1 -and $si.data.boot_id -eq $si.raw._meta.boot_id -and $si.data.level -eq 'read') $si.text
+  $cap = Tool 'get_capabilities'
+  Check 'get_capabilities: Stufe, Modus, Schalter, Grenzen, Funktionen (#460)' (-not $cap.err -and $cap.data.level -eq 'read' -and $cap.data.mode -in @('simple', 'expert') -and $cap.data.switches.close_any_session -is [bool] -and $cap.data.limits.max_concurrent_calls -eq 8 -and $cap.data.features.claude_mode -is [bool] -and $null -ne $cap.data.access) $cap.text
+  Check 'get_capabilities: keine Pfade, Ports oder Token (#460)' ($cap.text -notmatch '[A-Za-z]:\\\\' -and $cap.text -notmatch '(?i)"(port|token|path|dir)"') $cap.text
+  $gi = Tool 'get_instructions'
+  Check 'get_instructions: Regeln und Themenliste (#460)' (-not $gi.err -and $gi.data.rules -match 'own session' -and @($gi.data.topics).Count -ge 10 -and (@($gi.data.topics | ForEach-Object name) -contains 'errors')) $gi.text
+  $ge = Tool 'get_instructions' @{ topic = 'errors' }
+  Check 'get_instructions errors: Tabelle mit Gruenden (#460)' (-not $ge.err -and $ge.data.text -match 'interface_off' -and $ge.data.text -match 'unknown_tool') $ge.text
+  $gu = Tool 'get_instructions' @{ topic = 'gibt_es_nicht' }
+  Check 'get_instructions: unbekanntes Thema -> not_found/unknown_topic (#460)' ((Code $gu) -eq 'not_found' -and $gu.data.error.reason -eq 'unknown_topic') $gu.text
+  $hp = Tool 'help' @{ tool = 'run_command' }
+  Check 'help run_command: Schema, Stufe, bei Nur lesen nicht nutzbar (Grund level) (#460)' (-not $hp.err -and $hp.data.level -eq 'control' -and $hp.data.available_now -eq $false -and $hp.data.reason -eq 'level' -and $hp.data.input_schema.properties.command) $hp.text
+  Check 'help: tool und topic zugleich -> bad_args (#460)' ((Code (Tool 'help' @{ tool = 'whoami'; topic = 'rules' })) -eq 'bad_args')
+  $ft = Tool 'find_tool' @{ query = 'ticket comment'; include_schema = $true; limit = 5 }
+  Check 'find_tool: Treffer mit Stufe, available_now und Schema (#460)' (-not $ft.err -and @($ft.data.tools).Count -ge 1 -and @($ft.data.tools).Count -le 5 -and $null -ne $ft.data.tools[0].available_now -and $ft.data.tools[0].input_schema) $ft.text
+  $fl = Tool 'find_tool' @{ query = 'read_terminal' }
+  Check 'find_tool: genauer Name zuerst, jetzt nutzbar (#460)' ($fl.data.tools[0].name -eq 'read_terminal' -and $fl.data.tools[0].available_now -eq $true) $fl.text
+  $unk = Tool 'gibt_es_nicht_460'
+  Check 'unbekanntes Werkzeug: not_found/unknown_tool als Werkzeugfehler mit request_id (#460)' ((Code $unk) -eq 'not_found' -and $unk.data.error.reason -eq 'unknown_tool' -and $unk.data.error.hint -match 'find_tool' -and $unk.raw._meta.request_id) $unk.text
+  $na = Rpc 'tools/call' @{ name = 'list_sessions'; arguments = 5 }
+  Check 'arguments kein Objekt: bad_args/arguments_not_object (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'bad_args' -and $na.result.structuredContent.error.reason -eq 'arguments_not_object' -and $na.result._meta.request_id) ($na | ConvertTo-Json -Compress -Depth 6)
+  $fb = Tool 'send_text' @{ session = $ls.data.sessions[0].id; text = 'x' }
+  Check 'Stufe zu niedrig: forbidden/level, nicht wiederholbar (#460)' ((Code $fb) -eq 'forbidden' -and $fb.data.error.reason -eq 'level' -and $fb.data.error.retryable -eq $false) $fb.text
+  # #460 Teil 4: Ueberblick, Vorlagen; cancel_queued braucht Steuern
+  $ov = Tool 'overview'
+  Check 'overview: Server (Version, Stufe, boot_id, Profil full), Sitzungen kurz, truncated (#460)' (-not $ov.err -and $ov.data.server.level -eq 'read' -and $ov.data.server.boot_id -eq $ov.raw._meta.boot_id -and $ov.data.server.tools_profile -eq 'full' -and @($ov.data.sessions).Count -eq $ov.data.sessions_total -and $ov.data.truncated -eq $false -and ($ov.data.sessions[0].PSObject.Properties.Name -contains 'needs_you') -and ($ov.data.sessions[0].PSObject.Properties.Name -contains 'handle')) $ov.text
+  Check 'overview: hoechstens etwa 8 KB (#460)' ($ov.text.Length -le 9000) "$($ov.text.Length)"
+  $lt = Tool 'list_templates'
+  Check 'list_templates: Vorlagen, Gruppen, Shells (mit Standard), Profile (#460)' (-not $lt.err -and $null -ne $lt.data.templates -and $null -ne $lt.data.groups -and @($lt.data.shells).Count -ge 1 -and @($lt.data.shells | Where-Object { $_.default }).Count -le 1 -and $null -ne $lt.data.profiles) $lt.text
+  $cq = Tool 'cancel_queued' @{ session = $ls.data.sessions[0].id; queue_id = 1 }
+  Check 'cancel_queued bei Nur lesen: forbidden/level (#460)' ((Code $cq) -eq 'forbidden' -and $cq.data.error.reason -eq 'level') $cq.text
   $sid = $ls.data.sessions[0].id
   Check 'list_sessions: Feld window (0 = Hauptfenster)' ($ls.data.sessions[0].PSObject.Properties.Name -contains 'window' -and $ls.data.sessions[0].window -eq 0)
   Check 'list_sessions: Terminal hat kind = terminal' ($ls.data.sessions[0].kind -eq 'terminal') ($ls.data.sessions[0] | ConvertTo-Json -Compress)
   $rt = Tool 'read_terminal' @{ session = $sid; lines = 5 }; Check 'read_terminal' (-not $rt.err -and $null -ne $rt.data.text)
+  # #460 Teil 3: Sitzungsdetails, Cursor, wait_for_output
+  $s0 = $ls.data.sessions[0]
+  Check 'list_sessions: started_at, status_source, status_since, needs_you (#460)' ($s0.started_at -match '^\d{4}-\d\d-\d\dT' -and $s0.status_source -in @('hooks', 'screen', 'fallback', 'chat', 'process', 'none') -and $s0.PSObject.Properties.Name -contains 'status_since' -and $s0.needs_you -is [bool]) ($s0 | ConvertTo-Json -Compress)
+  $gs = Tool 'get_session' @{ session = $sid }
+  Check 'get_session: shell, cwd_source, owner/queue vorbehalten, keine Befehlszeile (#460)' (-not $gs.err -and $gs.data.id -eq $sid -and $gs.data.shell.pid -gt 0 -and $gs.data.cwd_source -in @('shell_integration', 'claude_hooks', 'start') -and $gs.data.PSObject.Properties.Name -contains 'owner' -and $null -eq $gs.data.owner -and $null -eq $gs.data.queue -and $null -eq $gs.data.approval -and $gs.text -notmatch '(?i)command_line|cmdline') $gs.text
+  Check 'get_session: unbekannte Sitzung -> not_found (#460)' ((Code (Tool 'get_session' @{ session = 999999 })) -eq 'not_found')
+  Check 'read_terminal: next_cursor (#460)' ($rt.data.next_cursor -match '^pd1\.[0-9a-f]{8}\.t\.') $rt.text
+  $rc = Tool 'read_terminal' @{ session = $sid; cursor = $rt.data.next_cursor }
+  Check 'read_terminal mit cursor: nur Neues, neuer next_cursor, keine Luecke (#460)' (-not $rc.err -and $rc.data.next_cursor -and $rc.data.gap -eq $false -and $rc.data.restarted -eq $false) $rc.text
+  $bc = Tool 'read_terminal' @{ session = $sid; cursor = 'pd1.zz' }
+  Check 'read_terminal: kaputter Cursor -> bad_args/bad_cursor (#460)' ((Code $bc) -eq 'bad_args' -and $bc.data.error.reason -eq 'bad_cursor') $bc.text
+  $parts = "$($rt.data.next_cursor)".Split('.'); $parts[1] = if ($parts[1] -eq '00000000') { '11111111' } else { '00000000' }
+  $sc = Tool 'read_terminal' @{ session = $sid; cursor = ($parts -join '.') }
+  Check 'read_terminal: Cursor eines frueheren Starts -> bad_args/stale_cursor (#460)' ((Code $sc) -eq 'bad_args' -and $sc.data.error.reason -eq 'stale_cursor') $sc.text
+  $ac = Tool 'read_terminal' @{ session = $sid; strip_ansi = $false; lines = 5 }
+  Check 'read_terminal strip_ansi=false: keine Cursorbewegungen (#460)' (-not $ac.err -and "$($ac.data.text)" -notmatch "\x1b\[[0-9;]*[ABCDHJK]") $ac.text
+  $bp = Tool 'wait_for_output' @{ session = $sid; pattern = '('; regex = $true; timeout_secs = 2 }
+  Check 'wait_for_output: ungueltige Regex -> bad_args/bad_pattern (#460)' ((Code $bp) -eq 'bad_args' -and $bp.data.error.reason -eq 'bad_pattern') $bp.text
+  $wq = Tool 'wait_for_output' @{ session = $sid; pattern = 'smoke-gibt-es-nie-460'; quiet_ms = 300; timeout_secs = 10 } 20000
+  Check 'wait_for_output bei Lesen: ruhiges Terminal -> quiet, Cursor (#460)' (-not $wq.err -and $wq.data.matched -eq $false -and $wq.data.reason -in @('quiet', 'timeout') -and $wq.data.cursor -match '^pd1\.') $wq.text
+  Check 'wait_for_output: session und process zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_output' @{ session = $sid; process = 1; pattern = 'x' })) -eq 'bad_args')
   Check 'get_usage' (-not (Tool 'get_usage').err)
   Check 'search_history' (-not (Tool 'search_history' @{ query = 'smoke-test-gibt-es-nicht-xyz' }).err)
   Check 'send_text verboten' ((Code (Tool 'send_text' @{ session = $sid; text = 'x' })) -eq 'forbidden')
@@ -380,6 +451,11 @@ try {
   Set-Level 'Control'
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Check 'tools/list vollstaendig' ((Rpc 'tools/list').result.tools.Count -ge 14)
+  # #460 Teil 4: initial_prompt ist ein Zweitname von prompt; beide zusammen -> bad_args
+  $ip = Tool 'create_session' @{ claude = $true; prompt = 'a'; initial_prompt = 'b' }
+  Check 'create_session: prompt und initial_prompt zugleich -> bad_args/prompt_and_initial_prompt (#460)' ((Code $ip) -eq 'bad_args' -and $ip.data.error.reason -eq 'prompt_and_initial_prompt') $ip.text
+  $tl = (Rpc 'tools/list').result.tools
+  Check 'tools/list: overview, list_templates, cancel_queued; create_session kennt initial_prompt, queue_prompt if_input_empty (#460)' ((@($tl | ForEach-Object name) -contains 'overview') -and (@($tl | ForEach-Object name) -contains 'list_templates') -and (@($tl | ForEach-Object name) -contains 'cancel_queued') -and ($tl | Where-Object name -eq 'create_session').inputSchema.properties.initial_prompt -and ($tl | Where-Object name -eq 'queue_prompt').inputSchema.properties.if_input_empty)
   $shells = @('powershell', 'cmd')
   if (Get-Command bash -ErrorAction SilentlyContinue) { if (Test-Path "$env:ProgramFiles\Git\bin\bash.exe") { $shells += 'gitbash' } }
   foreach ($sh in $shells) {
@@ -418,6 +494,25 @@ try {
     } else {
       $r = Tool 'run_command' @{ session = $id; command = 'echo hallo-ps'; timeout_secs = 25 }
       Check "run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'hallo-ps') $r.text
+      # #460 Teil 3: Lese-Cursor liefert nur Neues, nichts doppelt; wait_for_output findet neue Ausgabe.
+      $c0 = (Tool 'read_terminal' @{ session = $id; lines = 1 }).data.next_cursor
+      $r = Tool 'run_command' @{ session = $id; command = '"cur-a"; "cur-b"'; timeout_secs = 25 }
+      $c1 = Tool 'read_terminal' @{ session = $id; cursor = $c0 }
+      $got = @("$($c1.data.text)" -split "`r?`n" | Where-Object { $_ -match '^cur-[ab]$' })
+      Check 'read_terminal mit cursor: genau die neuen Zeilen (#460)' ($got.Count -eq 2 -and $got[0] -eq 'cur-a' -and $got[1] -eq 'cur-b') $c1.text
+      $c2 = Tool 'read_terminal' @{ session = $id; cursor = $c1.data.next_cursor }
+      Check 'read_terminal mit cursor: nichts doppelt (#460)' (-not $c2.err -and "$($c2.data.text)" -notmatch '(?m)^cur-[ab]$') $c2.text
+      $c3 = (Tool 'read_terminal' @{ session = $id; lines = 1 }).data.next_cursor
+      [void](Tool 'send_text' @{ session = $id; text = "Start-Sleep -Milliseconds 300; 'WO-' + 'READY-460'"; submit = $true })
+      $wo = Tool 'wait_for_output' @{ session = $id; pattern = 'WO-READY-\d+'; regex = $true; cursor = $c3; timeout_secs = 20 } 40000
+      Check 'wait_for_output: Treffer in neuer Ausgabe, Zeile und Cursor (#460)' (-not $wo.err -and $wo.data.matched -and $wo.data.reason -eq 'match' -and $wo.data.line -eq 'WO-READY-460' -and $wo.data.cursor -match '^pd1\.') $wo.text
+      $wn = Tool 'wait_for_output' @{ session = $id; pattern = 'WO-READY-460'; cursor = $wo.data.cursor; quiet_ms = 500; timeout_secs = 10 } 20000
+      Check 'wait_for_output ab Cursor: alter Treffer zaehlt nicht noch einmal (#460)' (-not $wn.err -and $wn.data.matched -eq $false) $wn.text
+      $gf = Tool 'get_session' @{ session = $id }
+      Check 'get_session: Shell laeuft, Startzeiten (#460)' (-not $gf.err -and $gf.data.shell.exited -eq $false -and $gf.data.shell.started_at -match '^\d{4}-' -and $gf.data.started_at -match '^\d{4}-') $gf.text
+      $wm = Tool 'wait_for_status' @{ sessions = @($id); status = @('ready'); timeout_secs = 2 }
+      Check 'wait_for_status mit sessions: Terminal ohne Claude -> not_claude (#460)' ((Code $wm) -eq 'not_claude') $wm.text
+      Check 'wait_for_status: session und sessions zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_status' @{ session = $id; sessions = @($id); status = @('ready') })) -eq 'bad_args')
       $r = Tool 'run_command' @{ session = $id; command = 'cmd /c exit 3'; timeout_secs = 25 }
       Check "run_command $sh (Exit-Code 3)" ($r.data.exit_code -eq 3) $r.text
       # Exit-Code-Genauigkeit: Cmdlet-Fehler nach einem nativen Programm darf nicht dessen alten Wert melden
@@ -429,6 +524,21 @@ try {
       $long = 'Write-Output hallo-lang # ' + ('z' * 220)
       $r = Tool 'run_command' @{ session = $id; command = $long; timeout_secs = 25 }
       Check "run_command $sh (langer Befehl: Ausgabe exakt)" ($r.data.output -eq 'hallo-lang' -and $r.data.quality -eq 'exact') "out='$($r.data.output)' q=$($r.data.quality)"
+      if ($sh -eq 'powershell') {
+        # #460, Detail 16: progressToken -> notifications/progress etwa alle 10 s; notifications/cancelled -> keine Antwort,
+        # der Hub verwirft den wartenden Aufruf (im Protokoll als cancelled)
+        $script:rpc++; $cid = $script:rpc
+        Send-Raw (@{ jsonrpc = '2.0'; id = $cid; method = 'tools/call'; params = @{ name = 'run_command'; arguments = @{ session = $id; command = 'Start-Sleep -Seconds 45'; timeout_secs = 60 }; _meta = @{ progressToken = 'smoke-460' } } } | ConvertTo-Json -Depth 20 -Compress)
+        $pr = Read-Line 15000
+        Check 'progressToken: notifications/progress nach etwa 10 s (#460)' ($pr.method -eq 'notifications/progress' -and $pr.params.progressToken -eq 'smoke-460' -and $pr.params.progress -eq 1) ($pr | ConvertTo-Json -Compress -Depth 5)
+        Send-Raw (@{ jsonrpc = '2.0'; method = 'notifications/cancelled'; params = @{ requestId = $cid; reason = 'smoke' } } | ConvertTo-Json -Depth 5 -Compress)
+        $after = Read-Line 5000
+        Check 'notifications/cancelled: keine Antwort auf den abgebrochenen Aufruf (#460)' ($null -eq $after) ($after | ConvertTo-Json -Compress -Depth 5)
+        $clog = [IO.File]::ReadAllText("$data\mcp-log.jsonl")
+        Check 'notifications/cancelled: Hub verwirft den Aufruf (mcp-log: cancelled) (#460)' ($clog -match '"tool":"run_command"[^\n]*"info":"cancelled: ') ''
+        [void](Tool 'send_keys' @{ session = $id; keys = @('ctrl+c') }); Start-Sleep -Milliseconds 800
+        Check 'nach dem Abbruch: Bruecke antwortet weiter (#460)' ((Rpc 'ping').result -ne $null)
+      }
       Test-WrapWidth $id $sh
       Test-FullHistory $id $sh
       Test-Osc52 $id $sh
@@ -464,6 +574,58 @@ try {
   Check 'unbekannte Sitzung' ((Code (Tool 'send_text' @{ session = 99999; text = 'x' })) -eq 'not_found')
   Check 'Fehlertexte sind standardmaessig englisch (keine Umlaute)' ((Tool 'send_text' @{ session = 99999; text = 'x' }).text -notmatch '[äöüÄÖÜß]')
   Check 'fremde Sitzung nicht schliessbar' ((Code (Tool 'close_session' @{ session = $sid })) -eq 'forbidden')
+
+  Write-Host "== Besitz und Kurznamen (#460)" -ForegroundColor Cyan
+  # Der Smoke kann im Hinweis nicht klicken: geprueft werden Besitz beim Anlegen, Kurznamen, Timeout (Frage bleibt offen),
+  # Zurueckziehen/Zurueckgeben und die Rechte. Zulassen/Ablehnen/Sperre: TESTPLAN Abschnitt 132.
+  $tlo = Rpc 'tools/list'
+  $ro = @($tlo.result.tools | Where-Object name -eq 'request_ownership')
+  $rtSchema = @($tlo.result.tools | Where-Object name -eq 'read_terminal')
+  Check 'tools/list: request_ownership und release_ownership (Steuern), session nimmt auch den Kurznamen (#460)' ($ro.Count -eq 1 -and @($tlo.result.tools | Where-Object name -eq 'release_ownership').Count -eq 1 -and @($rtSchema[0].inputSchema.properties.session.type) -contains 'string') ($ro | ConvertTo-Json -Compress -Depth 6)
+  $own = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Smoke Own' }
+  $OW = $own.data.id
+  Check 'create_session: owner = eigene Bruecke (ext-xxxx), handle aus dem Namen (#460)' (-not $own.err -and "$($own.data.owner)" -match '^ext-[0-9a-f]{4}$' -and "$($own.data.handle)" -match '^smoke-own(-\d+)?$') $own.text
+  $lsO = (Tool 'list_sessions').data.sessions
+  $mine = $lsO | Where-Object { $_.id -eq $OW }
+  $usr = $lsO | Where-Object { $_.id -eq $sid }
+  Check 'list_sessions: owner/you_own/handle (#460)' ($mine.owner -eq $own.data.owner -and $mine.you_own -eq $true -and $mine.handle -eq $own.data.handle -and $usr.owner -eq 'user' -and $usr.you_own -eq $false -and "$($usr.handle)" -match '^[a-z][a-z0-9-]*$') ($mine | ConvertTo-Json -Compress -Depth 4)
+  $wo = Tool 'whoami'
+  Check 'whoami von aussen: agent_label = owner, owned enthaelt die Sitzung (#460)' ($wo.data.agent_label -eq $own.data.owner -and @($wo.data.owned) -contains $OW -and @($wo.data.owned) -notcontains $sid) $wo.text
+  Start-Sleep 3
+  $rh = Tool 'read_terminal' @{ session = $own.data.handle; lines = 5 }
+  Check 'Kurzname statt Kennung: read_terminal (#460)' (-not $rh.err -and $rh.data.session -eq $OW) $rh.text
+  foreach ($bad in @("$($own.data.handle)".ToUpper(), 'smoke', "$($own.data.handle)-", 'gibts-nicht-460')) {
+    Check "Kurzname nur exakt: '$bad' -> not_found (#460)" ((Code (Tool 'read_terminal' @{ session = $bad })) -eq 'not_found')
+  }
+  $nf = Tool 'send_text' @{ session = 'gibts-nicht-460'; text = 'x' }
+  Check 'unbekannter Kurzname: details.reason unknown_handle (#460)' ((Code $nf) -eq 'not_found' -and $nf.text -match 'unknown_handle') $nf.text
+  $wh = Tool 'wait_for_status' @{ sessions = @($own.data.handle, $OW); status = @('ready'); timeout_secs = 2 }
+  Check 'wait_for_status sessions: Kurzname + Kennung werden aufgeloest -> not_claude (#460)' ((Code $wh) -eq 'not_claude') $wh.text
+  $wn = Tool 'wait_for_status' @{ sessions = @($OW, 'gibts-nicht-460'); status = @('ready'); timeout_secs = 2 }
+  Check 'wait_for_status sessions: unbekannter Kurzname -> not_found/unknown_handle (#460)' ((Code $wn) -eq 'not_found' -and $wn.text -match 'unknown_handle') $wn.text
+  # Fremde Sitzung (vom Nutzer): forbidden mit not_owner; Frage nach Besitz -> timeout, Frage bleibt offen.
+  $cf = Tool 'close_session' @{ session = $sid }
+  Check 'close_session auf Sitzung des Nutzers: forbidden, details.reason not_owner (#460)' ((Code $cf) -eq 'forbidden' -and $cf.text -match 'not_owner') $cf.text
+  $t0 = Get-Date
+  $rq = Tool 'request_ownership' @{ session = $sid; reason = 'smoke #460'; timeout_secs = 2 } 30000
+  $took = ((Get-Date) - $t0).TotalSeconds
+  Check 'request_ownership: ohne Antwort des Nutzers result timeout, question_open (#460)' (-not $rq.err -and $rq.data.result -eq 'timeout' -and $rq.data.question_open -eq $true -and $rq.data.owner -eq 'user' -and $took -ge 1.5 -and $took -lt 20) "$took s: $($rq.text)"
+  $rq2 = Tool 'request_ownership' @{ session = $usr.handle; timeout_secs = 1 } 30000
+  Check 'request_ownership mit Kurzname: dieselbe offene Frage, wieder timeout (#460)' (-not $rq2.err -and $rq2.data.result -eq 'timeout' -and $rq2.data.session -eq $sid) $rq2.text
+  $wd = Tool 'release_ownership' @{ session = $sid }
+  Check 'release_ownership ohne Besitz: zieht die offene Frage zurueck (#460)' (-not $wd.err -and $wd.data.withdrawn -eq $true -and $wd.data.released -eq $false) $wd.text
+  $wd2 = Tool 'release_ownership' @{ session = $sid }
+  Check 'release_ownership ohne Besitz und ohne Frage: forbidden not_owner (#460)' ((Code $wd2) -eq 'forbidden' -and $wd2.text -match 'not_owner') $wd2.text
+  $ra = Tool 'request_ownership' @{ session = $OW; timeout_secs = 5 }
+  Check 'request_ownership auf eigene Sitzung: sofort granted, already (#460)' (-not $ra.err -and $ra.data.result -eq 'granted' -and $ra.data.already -eq $true) $ra.text
+  [void](Tool 'release_ownership' @{ session = $sid })
+  # Zurueckgeben: danach gehoert die Sitzung keinem Agenten - auch der Anleger darf sie nicht mehr schliessen.
+  $rl = Tool 'release_ownership' @{ session = $OW }
+  Check 'release_ownership: released, owner none (#460)' (-not $rl.err -and $rl.data.released -eq $true -and $rl.data.owner -eq 'none') $rl.text
+  $cl2 = Tool 'close_session' @{ session = $OW }
+  Check 'nach release_ownership: close_session forbidden (not_owner) (#460)' ((Code $cl2) -eq 'forbidden' -and $cl2.text -match 'not_owner') $cl2.text
+  # Die Sitzung bleibt (nur der Nutzer kann sie jetzt schliessen); ihr Prozess wird beendet, damit nichts weiterlaeuft.
+  [void](Tool 'send_text' @{ session = $OW; text = 'exit'; submit = $true })
   Check 'unbekannte Shell' ((Code (Tool 'create_session' @{ shell = 'gibtsnicht' })) -eq 'bad_args')
   Check 'ungueltiger Ordner' ((Code (Tool 'create_session' @{ cwd = "$work\gibtsnicht" })) -eq 'bad_args')
 
@@ -621,6 +783,12 @@ $wait
   Check 'Eltern-Agent steuert sein Kind (run_command)' ($rc.structuredContent.output.Trim() -eq 'kind-ok') ($rc | ConvertTo-Json -Compress -Depth 5)
   $self = InA 'send_text' @{ session = $A; text = 'x' }
   Check 'Eltern-Agent darf nicht in die eigene Sitzung schreiben' ($self.isError -eq $true -and $self.content[0].text -like 'forbidden*')
+  $ownSelf = InA 'request_ownership' @{ session = $A; timeout_secs = 1 }
+  Check 'request_ownership auf die eigene Sitzung: forbidden (#460)' ($ownSelf.isError -eq $true -and $ownSelf.content[0].text -like 'forbidden*') ($ownSelf | ConvertTo-Json -Compress -Depth 5)
+  $kOwn = InA 'request_ownership' @{ session = $K; timeout_secs = 1 }
+  Check 'Agent in Sitzung: angelegtes Kind gehoert ihm (granted, already) (#460)' ($kOwn.isError -ne $true -and $kOwn.structuredContent.result -eq 'granted' -and $kOwn.structuredContent.already -eq $true) ($kOwn | ConvertTo-Json -Compress -Depth 5)
+  $kl2 = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $K })
+  Check 'list_sessions: Kind gehoert der Eltern-Sitzung (owner session:<id>), nicht der Bruecke (#460)' ($kl2.owner -eq "session:$A" -and $kl2.you_own -eq $false) ($kl2 | ConvertTo-Json -Compress -Depth 3)
   # Agenten-Kette, gelockert (#152, Entscheidung des Nutzers): Der Eltern-Agent wurde vom Nutzer gestartet (keine Kette),
   # also ist sein Kind nicht markiert und darf in ihn zurueckschreiben.
   $kw = InS $K 'whoami' @{}
@@ -793,6 +961,16 @@ $wait
     Hook 'UserPromptSubmit' @{ transcript_path = $trFile }; Start-Sleep 0.5
     $q2 = Tool 'queue_prompt' @{ session = $cid; prompt = 'nach-der-unterbrechung' }
     Check 'queue_prompt waehrend working: wartet' ($q2.data.sent_immediately -eq $false -and $q2.data.queue_len -eq 1) $q2.text
+    # #460 Teil 4: Kennungen der Warteschlange
+    $row = & $rowOf; $qe = @($row.queue | Where-Object { $_.queue_id -eq $q2.data.queue_id })
+    Check 'queue_prompt: queue_id; list_sessions zeigt den Eintrag (waiting, by_you, ohne Text) (#460)' ($q2.data.queue_id -gt 0 -and $qe.Count -eq 1 -and $qe[0].state -eq 'waiting' -and $qe[0].by_you -eq $true -and -not ($qe[0].PSObject.Properties.Name -contains 'text')) ($row.queue | ConvertTo-Json -Compress)
+    $qx = Tool 'queue_prompt' @{ session = $cid; prompt = 'zum-zuruecknehmen' }
+    $cx = Tool 'cancel_queued' @{ session = $cid; queue_id = $qx.data.queue_id }
+    Check 'cancel_queued: eigener wartender Eintrag -> ok, queue_len wieder 1 (#460)' (-not $cx.err -and $cx.data.ok -and $cx.data.queue_len -eq 1 -and $qx.data.queue_id -ne $q2.data.queue_id) "$($qx.text) | $($cx.text)"
+    $cy = Tool 'cancel_queued' @{ session = $cid; queue_id = $qx.data.queue_id }
+    Check 'cancel_queued: schon zurueckgenommen -> not_found/unknown_queue_id (#460)' ((Code $cy) -eq 'not_found' -and $cy.data.error.reason -eq 'unknown_queue_id') $cy.text
+    $cz = Tool 'cancel_queued' @{ session = $cid; queue_id = $q.data.queue_id }
+    Check 'cancel_queued: schon gesendet -> not_found/already_sent (#460)' ($q.data.queue_id -gt 0 -and (Code $cz) -eq 'not_found' -and $cz.data.error.reason -eq 'already_sent') $cz.text
     Start-Sleep 6
     Check 'Ohne Stop bleibt working; eine Unterbrechung von vor der Meldung ist kein Beleg (#282)' ((& $stOf) -eq 'working') "status=$(& $stOf)"
     [IO.File]::AppendAllText($trFile, ($trPrompt + $trStop), $u8n)
@@ -1032,6 +1210,11 @@ $wait
   Check 'template: template_ignored nennt die weggelassenen Optionen' (-not $t1.err -and $ign -contains 'add_dir' -and $ign -contains 'allowed_tools' -and $ign -contains 'mcp_config' -and $ign -contains 'safe-mode' -and $ign -contains 'plugin_dir' -and $ign -contains 'system_prompt') $t1.text
   Check 'template ohne riskante Optionen: template_ignored leer' (-not $t4.err -and ($t4.data.PSObject.Properties.Name -contains 'template_ignored') -and @($t4.data.template_ignored).Count -eq 0) $t4.text
   Check 'template mit kind=chat -> bad_args' ((Code (Tool 'create_session' @{ template = 'smoke-plain'; kind = 'chat' })) -eq 'bad_args')
+  # #460 Teil 4: list_templates nennt Vorlagen ohne Prompt-Texte, Startbefehle, System-Prompts oder MCP-Konfiguration
+  $lt = Tool 'list_templates'
+  $ltT = @($lt.data.templates | Where-Object name -eq 'smoke-tpl') | Select-Object -First 1
+  Check 'list_templates: smoke-tpl mit Shell, Modell, Tags; Gruppen-Vorlage mit items; Admin-Profil markiert (#460)' (-not $lt.err -and $ltT.kind -eq 'terminal' -and $ltT.shell -eq 'powershell' -and $ltT.model -eq 'haiku' -and (@($ltT.tags) -contains 'smoke') -and @((@($lt.data.templates | Where-Object name -eq 'smoke-group'))[0].items).Count -eq 2 -and (@($lt.data.profiles | Where-Object { $_.id -eq 77 }))[0].admin -eq $true -and (@($lt.data.shells | Where-Object default))[0].id -eq 'powershell') $lt.text
+  Check 'list_templates: nie System-Prompt, Notizen, MCP-Datei, Startbefehle oder Programm-Argumente (#460)' ($lt.text -notmatch 'Template prompt' -and $lt.text -notmatch 'tpl-note' -and $lt.text -notmatch [regex]::Escape((Split-Path $mcpCfg -Leaf)) -and $lt.text -notmatch 'echo smoke-custom' -and $lt.text -notmatch 'dangerously') $lt.text
   foreach ($x in @($t1, $t2, $t3, $t4)) { if ($x.data.id) { [void](Tool 'close_session' @{ session = $x.data.id }) } }
   # Sitzung des Nutzers: Start von aussen (wie aus dem Explorer) per --open --claude -> alle Standards.
   $before = @((Tool 'list_sessions').data.sessions | ForEach-Object id)
@@ -1418,6 +1601,29 @@ c.close()
   Check 'Fehlermeldung beachtet --lang trotz Fehler' ($ue.code -eq 2 -and $ue.err -match 'Unbekannte Option') $ue.err
   $me = Run-Exe 'mcp --tray'
   Check 'mcp-Fehler nur auf stderr (stdout bleibt leer)' ($me.code -eq 2 -and $me.out -eq '' -and $me.err -match '--tray') "$($me.out)|$($me.err)"
+  # #460 Teil 4: Werkzeug-Profil der Bruecke (mcp --tools) – nur ein Filter von tools/list, keine Grenze
+  $tw = Run-Exe '--tools core'
+  Check '--tools ohne mcp: Exit-Code 2 (#460)' ($tw.code -eq 2 -and $tw.err -match '--tools') "$($tw.code) $($tw.err)"
+  $tn = Run-Exe 'mcp --tools core,gibts_nicht'
+  Check 'mcp --tools mit unbekanntem Werkzeug: Exit-Code 2, nennt es (#460)' ($tn.code -eq 2 -and $tn.err -match 'gibts_nicht' -and $tn.out -eq '') "$($tn.code) $($tn.err)"
+  $keepB = $script:bridge
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "$dir\paneldeck.exe"; $psi.Arguments = 'mcp --tools core'
+  $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+  $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $script:bridge = [System.Diagnostics.Process]::Start($psi); $script:rpc = 0
+  try {
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $core = @('overview', 'whoami', 'list_sessions', 'get_session', 'read_terminal', 'wait_for_status', 'wait_for_output', 'send_text', 'send_keys', 'run_command', 'queue_prompt', 'create_session', 'find_tool', 'help')
+    $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+    Check 'mcp --tools core: tools/list nur mit Werkzeugen aus core (#460)' ($names.Count -ge 3 -and ($names -contains 'whoami') -and -not ($names | Where-Object { $core -notcontains $_ })) ($names -join ',')
+    $hid = Tool 'list_todos'
+    Check 'mcp --tools core: ausgeblendetes Werkzeug ist trotzdem aufrufbar (kein unknown_tool) (#460)' ($hid.data.error.reason -ne 'unknown_tool') $hid.text
+  } finally {
+    try { $script:bridge.StandardInput.Close(); [void]$script:bridge.WaitForExit(3000) } catch {}
+    if (-not $script:bridge.HasExited) { $script:bridge.Kill() }
+    $script:bridge = $keepB; $script:rpc = 0
+  }
 
   # Standard-Hub (Stufe Aus) + Hub mit --data-dir + Hub mit --profile p1 + Hub mit PANELDECK_DATA, alle gleichzeitig
   Set-Level 'Off'

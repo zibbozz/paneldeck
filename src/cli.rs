@@ -2,7 +2,7 @@
 //!
 //! Start: `--open <ordner> [--claude]`, `--tray`, `--no-tray`, `--data-dir <ordner>`, `--profile <name>`,
 //! `--backup-dir <ordner>`, `--lang en|de`, `--reset-settings`, `--no-update-check`, `--version`, `--help`/`-h`/`-?`.
-//! Agenten-Brücke: `mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de]`.
+//! Agenten-Brücke: `mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]`.
 //! `--hook` wird vorher in `main` behandelt (eigene Argumente von Claude Code) und kommt hier nicht an;
 //! `--uninstall-hooks` (Deinstallationsprogramm) ist ein bekanntes Flag.
 
@@ -33,6 +33,8 @@ pub struct Cli {
     pub version: bool,
     pub help: bool,
     pub uninstall_hooks: bool,
+    /// `mcp --tools <liste>` (#460): Werkzeug-Profil der Brücke, bereinigt (`mcp::profiles::ToolFilter::spec`); `None` = `full`.
+    pub tools: Option<String>,
 }
 
 /// Fehler beim Lesen der Kommandozeile (Exit-Code 2).
@@ -46,6 +48,10 @@ pub enum CliError {
     NotWithMcp(String),
     /// `--edit` zusammen mit `--open`/`--claude` oder einem Ordner ohne Option.
     EditWithOpen,
+    /// `--tools` ohne `mcp` (#460).
+    ToolsWithoutMcp,
+    /// `--tools` mit unbekanntem Profil oder Werkzeug (leer = leere Liste).
+    BadTools(String),
 }
 
 impl CliError {
@@ -64,8 +70,20 @@ impl CliError {
             ),
             CliError::BadLang(v) => format!("{} {} – {}", l.t("Ungültige Sprache:", "Invalid language:"), l.q(v), l.t("erlaubt sind en und de", "allowed are en and de")),
             CliError::Unexpected(a) => format!("{} {}", l.t("Unerwartetes Argument:", "Unexpected argument:"), a),
-            CliError::NotWithMcp(o) => format!("{} {}", l.t("Mit mcp sind nur --data-dir, --profile, --lang und --help erlaubt, nicht:", "With mcp only --data-dir, --profile, --lang and --help are allowed, not:"), o),
+            CliError::NotWithMcp(o) => format!("{} {}", l.t("Mit mcp sind nur --data-dir, --profile, --lang, --tools und --help erlaubt, nicht:", "With mcp only --data-dir, --profile, --lang, --tools and --help are allowed, not:"), o),
             CliError::EditWithOpen => l.t("--edit geht nicht zusammen mit --open, --claude oder einem Ordner.", "--edit cannot be combined with --open, --claude or a folder.").to_string(),
+            CliError::ToolsWithoutMcp => l.t("--tools gibt es nur mit mcp (paneldeck.exe mcp --tools core).", "--tools only applies with mcp (paneldeck.exe mcp --tools core).").to_string(),
+            CliError::BadTools(v) => {
+                let what = if v.is_empty() { l.t("Leere Werkzeugliste für --tools", "Empty tool list for --tools").to_string() } else { format!("{} {}", l.t("Unbekanntes Profil oder Werkzeug für --tools:", "Unknown profile or tool for --tools:"), l.q(v)) };
+                format!(
+                    "{what} – {} {}",
+                    l.t("erlaubt sind die Profile", "allowed are the profiles"),
+                    l.t(
+                        "full, core, read, sessions, planning, editor und Werkzeugnamen, mit Komma getrennt (z. B. core,editor_read)",
+                        "full, core, read, sessions, planning, editor and tool names, separated by commas (e.g. core,editor_read)"
+                    )
+                )
+            }
         };
         format!("Paneldeck: {body}\n{}", l.t("Hilfe: paneldeck.exe --help", "Help: paneldeck.exe --help"))
     }
@@ -230,7 +248,7 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
             Some((o, v)) if o.starts_with("--") => (o.to_string(), Some(v.to_string())),
             _ => (raw.clone(), None),
         };
-        let takes_value = matches!(opt.as_str(), "--open" | "--edit" | "--data-dir" | "--backup-dir" | "--profile" | "--lang");
+        let takes_value = matches!(opt.as_str(), "--open" | "--edit" | "--data-dir" | "--backup-dir" | "--profile" | "--lang" | "--tools");
         if inline.is_some() && !takes_value {
             return Err(CliError::Unknown(raw));
         }
@@ -248,7 +266,7 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
             }
             Ok(v)
         };
-        if c.mcp && !matches!(opt.as_str(), "--data-dir" | "--profile" | "--lang" | "--help" | "-h" | "-?" | "/?") {
+        if c.mcp && !matches!(opt.as_str(), "--data-dir" | "--profile" | "--lang" | "--tools" | "--help" | "-h" | "-?" | "/?") {
             return Err(if opt.starts_with('-') { CliError::NotWithMcp(raw) } else { CliError::Unexpected(raw) });
         }
         match opt.as_str() {
@@ -289,6 +307,15 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
             "--lang" => {
                 let v = value(&mut rest)?;
                 c.lang = Some(parse_lang(&v).ok_or(CliError::BadLang(v))?);
+            }
+            // Werkzeug-Profil der Brücke (#460): nur mit `mcp`, Profile und Werkzeugnamen werden gleich geprüft.
+            "--tools" => {
+                if !c.mcp {
+                    return Err(CliError::ToolsWithoutMcp);
+                }
+                let v = value(&mut rest)?;
+                let f = crate::mcp::profiles::ToolFilter::parse(&v).map_err(CliError::BadTools)?;
+                c.tools = (!f.is_full()).then(|| f.spec().to_string());
             }
             "--claude" => c.claude = true,
             "--tray" => c.tray = true,
@@ -557,6 +584,24 @@ mod tests {
         assert!(matches!(p(&["mcp", "extra"]), Err(CliError::Unexpected(_))));
         // `mcp` nur als erstes Argument
         assert!(matches!(p(&["--tray", "mcp"]), Err(CliError::Unexpected(_))));
+    }
+
+    /// #460: `mcp --tools <liste>` – Profile und Werkzeugnamen, bereinigt; `full` = keine Angabe; nur mit `mcp`.
+    #[test]
+    fn mcp_tools_profile() {
+        assert_eq!(p(&["mcp"]).unwrap().tools, None);
+        assert_eq!(p(&["mcp", "--tools", "core"]).unwrap().tools.as_deref(), Some("core"));
+        assert_eq!(p(&["mcp", "--tools=Core, editor_read", "--profile", "p1"]).unwrap().tools.as_deref(), Some("core,editor_read"));
+        assert_eq!(p(&["mcp", "--tools", "full"]).unwrap().tools, None, "full = alles, wie ohne Angabe");
+        assert_eq!(p(&["mcp", "--tools", "core,nope"]), Err(CliError::BadTools("nope".into())));
+        assert_eq!(p(&["mcp", "--tools", ","]), Err(CliError::BadTools(String::new())));
+        assert_eq!(p(&["mcp", "--tools"]), Err(CliError::MissingValue("--tools".into())));
+        assert_eq!(p(&["--tools", "core"]), Err(CliError::ToolsWithoutMcp));
+        for e in [CliError::ToolsWithoutMcp, CliError::BadTools("nope".into()), CliError::BadTools(String::new())] {
+            let (en, de) = (e.message(Lang::En), e.message(Lang::De));
+            assert!(en.contains("--tools") && de.contains("--tools") && en != de, "{en}");
+        }
+        assert!(CliError::BadTools("x".into()).message(Lang::En).contains("core"));
     }
 
     #[test]

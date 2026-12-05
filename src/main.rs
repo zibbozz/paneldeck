@@ -64,6 +64,8 @@ mod sysfonts;
 mod takeover;
 mod tasks;
 mod templates;
+// Lese-Cursor, nur Neues lesen, Warten auf Ausgabe (#460).
+mod readcursor;
 mod terminal;
 mod undo;
 mod vtkeys;

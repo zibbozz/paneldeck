@@ -191,7 +191,7 @@ fn home(s: Spot) -> Home {
         TabShortcuts => Home::Settings(Page::Shortcuts),
         TabProfiles => Home::Settings(Page::TerminalProfiles),
         McpLevel | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
-        McpRegister | McpSysprompt => Home::Settings(Page::AgentsSetup),
+        McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
         McpLog => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
         DataCleanup => Home::Settings(Page::DataMaintenance),
@@ -794,4 +794,19 @@ fn pulse_follows_the_animation_setting() {
     let v: Vec<f32> = (0..20).map(|i| overlay::pulse(i as f64 * 0.1, true)).collect();
     assert!(v.iter().all(|x| (0.5..=1.0).contains(x)));
     assert!(v.iter().any(|x| *x < 0.8) && v.iter().any(|x| *x > 0.9), "pulsiert: {v:?}");
+}
+
+/// #460: Der Schritt zum Besitz zeigt auf die Sitzung (dort liegt „Besitz zurücknehmen“), nennt den Menüeintrag genau so
+/// wie die Seitenleiste und erscheint ab 3.7.0 unter „Was ist neu“.
+#[test]
+fn the_ownership_step_names_the_menu_entry_and_is_new_in_3_7_0() {
+    let s = step("mcp.ownership");
+    assert_eq!((s.since, s.spot), ("3.7.0", Some(Spot::SessionRow)));
+    let ui = ui_sources();
+    for (text, entry) in [(s.body.de, "Besitz zurücknehmen"), (s.body.en, "Take back ownership")] {
+        assert!(text.contains(entry), "{text}");
+        assert!(ui.contains(&format!("\"{entry}\"")), "{entry} fehlt in der Oberfläche");
+    }
+    let ids: Vec<&str> = steps::whats_new_steps("3.6.0", "3.7.0").iter().map(|s| s.id).collect();
+    assert!(ids.contains(&"mcp.ownership"), "{ids:?}");
 }

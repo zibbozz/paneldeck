@@ -1761,6 +1761,9 @@ mod tests {
                     match (level, expert) {
                         (McpLevel::Control, false) => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model}"),
                         (McpLevel::Control, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
+                        // Lesen im Expertenmodus: seit #460 (rund 3450 Tokens mehr lesende Werkzeuge) passt die volle Fassung
+                        // (rund 20,6k Tokens) nicht mehr in 32768 (Grenze 18432), sondern braucht 65536.
+                        (McpLevel::Read, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
                         _ => {
                             assert!(ctx <= 32768 && plan.variant == super::super::master_prompt::Variant::Full, "{model} {expert} {level:?}: {ctx} {:?}", plan.variant);
                             assert!(crate::llm::config::prompt_fits(32768, full + full_tools), "{model} {expert}: Lesen voll in 32768: {}", full + full_tools);
@@ -1784,11 +1787,13 @@ mod tests {
         // erkannte Länge kleiner: höchstens diese
         s.last_models[0].context_length = Some(4096);
         assert_eq!(prepare(&meta(), &[msg(store::Role::User, "q")], &cx(vec![s.clone()])).unwrap().request.num_ctx, Some(4096));
-        // eigene Angabe 8192: seit #393 (Kurzfassung nur mit Kern und `more_tools`) genug für Steuern – kein Hinweis
+        // eigene Angabe 16384: genug für Steuern – kein Hinweis. Vor #460 reichten dafür 8192 (Kurzfassung nur mit Kern und
+        // `more_tools`); seit #460 liegt die Kurzfassung knapp über der Grenze von 8192 (Prompt + 4096 Platz > 6144: mehr Fehlercodes wie
+        // `ownership_denied` und mehr Namen in der Liste von `more_tools`, rund 60 Tokens), die Zahl wird dort gemessen und nicht geküzt.
         s.last_models[0].context_length = Some(131_072);
-        s.set_model_cfg(LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(8192), ..LlmModel::named("m1") });
+        s.set_model_cfg(LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(16384), ..LlmModel::named("m1") });
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &cx(vec![s.clone()])).unwrap();
-        assert_eq!((p.request.num_ctx, p.context_notice.as_deref()), (Some(8192), None));
+        assert_eq!((p.request.num_ctx, p.context_notice.as_deref()), (Some(16384), None));
         // eigene zu kleine Angabe: bleibt, aber mit Hinweis
         s.set_model_cfg(LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(4096), ..LlmModel::named("m1") });
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &cx(vec![s.clone()])).unwrap();

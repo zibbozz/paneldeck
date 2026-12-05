@@ -180,6 +180,16 @@ struct Entry {
     restored: Option<Restored>,
     /// Die Warteschlange wartet, weil in der Eingabezeile von Claude ein Entwurf steht (#447; Hinweis in der Kopfzeile).
     queue_draft_wait: bool,
+    /// Woher der Claude-Status zuletzt kam (#460, `status_source`): `"hooks"`, `"screen"`, `"fallback"` (Annahme,
+    /// Transkript, Gegenprobe), `"process"` (Claude beendet) oder `"none"`. Chats und beendete Prozesse ergeben sich
+    /// beim Abfragen (`mcp::status_source`).
+    status_src: &'static str,
+    /// Woher `live_cwd` kam (#460, `cwd_source`): `"shell_integration"` (OSC 7/633) oder `"claude_hooks"`; leer = noch keins.
+    cwd_src: &'static str,
+    /// Wann die Sitzung (dieser Eintrag) in diesem Lauf entstand (Wandzeit, ms; #460 `started_at`).
+    created_ms: u64,
+    /// Kennungen der Warteschlangen-Einträge für Agenten (#460, nur im Speicher; `meta.queue` bleibt eine Textliste).
+    queue_tags: mcp::queue::QueueTags,
 }
 
 /// Wie eine Sitzung beim Programmstart zurückkam (#455).
@@ -240,7 +250,7 @@ impl Entry {
     fn new(meta: SessionMeta) -> Self {
         let launched_claude = meta.claude && meta.kind != SessionKind::Chat;
         let launched_opts = if launched_claude { meta.claude_opts_eff().0 } else { Default::default() };
-        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false }
+        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false, status_src: "none", cwd_src: "", created_ms: crate::gitinfo::now_ms().max(0) as u64, queue_tags: Default::default() }
     }
     /// Chat-Sitzung mit geladenem Verlauf (kein Terminal, keine PTY).
     fn new_chat(meta: SessionMeta, chat: ChatState) -> Self {
@@ -343,6 +353,8 @@ impl Entry {
         if self.meta.queue.is_empty() {
             return;
         }
+        // Kennung mitnehmen (#460): danach `state: "sent"` für `get_session`, `cancel_queued` liefert `already_sent`.
+        let tag = self.queue_tags.take_front(&self.meta.queue);
         let text = self.meta.queue.remove(0);
         match &self.live {
             // In eine beendete Shell geht nichts mehr: der Prompt bleibt in der Warteschlange.
@@ -350,8 +362,16 @@ impl Entry {
                 s.send_text(&text, true);
                 self.assume_working();
                 self.queue_active = true;
+                if let Some(t) = tag {
+                    self.queue_tags.mark_sent(t);
+                }
             }
-            _ => self.meta.queue.insert(0, text),
+            _ => {
+                self.meta.queue.insert(0, text);
+                if let Some(t) = tag {
+                    self.queue_tags.put_front(t);
+                }
+            }
         }
     }
 
@@ -545,6 +565,8 @@ enum Action {
     CopyId(u64),
     /// Agenten-Kette einer Sitzung aufheben (nur der Nutzer, Kontextmenü, #152).
     ResetAgentChain(u64),
+    /// Besitz eines Agenten an der Sitzung zurücknehmen (nur der Nutzer, Kontextmenü, #460).
+    TakeBackOwnership(u64),
     /// Mini-Suche „Ticket verknüpfen“ für die Sitzung öffnen.
     LinkTicket(u64),
     /// Ticket öffnen (Chip, Palette).
@@ -1665,6 +1687,9 @@ impl App {
         // Herkunft der von Agenten angelegten Sitzungen (#450): zurück in `mcp.created` (dort allein gepflegt).
         let origins: Vec<(u64, Option<state::AgentCreator>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_creator.take())).collect();
         app.mcp.restore_created(&origins);
+        // Besitzer und Kurznamen (#460): ebenso zurück in den Speicher (`mcp.own`).
+        let owners: Vec<(u64, Option<state::AgentOwner>, Option<String>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_owner.take(), e.meta.handle.take())).collect();
+        app.restore_owners(&owners);
         // Keine Id vergeben, zu der noch Verlauf/Scrollback daliegt (Absturz vor dem Speichern, zurückgesetzte state.json).
         app.next_id = app.next_id.max(chatmod::store::max_used_id(&app.dir).saturating_add(1));
         // Projekte: ältere Stände ohne Projekte bekommen ein Standardprojekt.
@@ -1817,7 +1842,7 @@ impl App {
                 // (#168); ein losgelöster, nicht zuzuordnender Absender darf keine Claude-Sitzung öffnen.
                 let (origin, orphan) = self.open_origin(origin.as_ref());
                 if orphan && claude {
-                    self.notify_text(taint::orphan_error().1);
+                    self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
                     continue;
                 }
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
@@ -3107,6 +3132,8 @@ impl App {
                 .map(|(id, e)| {
                     let mut m = e.meta.clone();
                     m.agent_creator = self.mcp.creator_saved(*id);
+                    // Besitzer und Kurzname (#460, `McpState::own`).
+                    (m.agent_owner, m.handle) = self.owner_saved(*id);
                     m
                 })
                 .collect(),
@@ -3543,6 +3570,7 @@ impl App {
                     let recent = u.modified.and_then(|m| m.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(20));
                     let old = e.status;
                     e.status = if recent { ClaudeStatus::Working } else { ClaudeStatus::Idle };
+                    e.status_src = "fallback";
                     if e.queue_tick(old, e.status) {
                         fallback_done.push((*id, e.display_name()));
                     }
@@ -3744,6 +3772,7 @@ impl App {
             };
             if let Some(c) = cwd {
                 e.live_cwd = pathfmt::from_wsl(e.eff_shell(), &c);
+                e.cwd_src = "shell_integration";
                 if e.start_cwd.is_empty() {
                     e.start_cwd = e.live_cwd.clone();
                 }
@@ -4235,6 +4264,7 @@ impl App {
             if let Some(c) = m.cwd.as_ref().filter(|c| !c.is_empty()) {
                 // Linux-Pfad einer WSL-Sitzung als Windows-Pfad wie bei OSC 7 (Dateibaum, Links, #277).
                 e.live_cwd = pathfmt::from_wsl(e.eff_shell(), c);
+                e.cwd_src = "claude_hooks";
                 if e.start_cwd.is_empty() {
                     e.start_cwd = e.live_cwd.clone();
                 }
@@ -4511,6 +4541,7 @@ impl App {
                     self.save_state();
                 }
             }
+            Action::TakeBackOwnership(id) => self.take_back_ownership(id),
             Action::LinkTicket(id) => self.tlinks_open_picker(id),
             Action::OpenTicket(id) => self.open_ticket_from_anywhere(id),
             Action::UnlinkTicket(session, ticket) => self.tlinks_unlink(ticket, session),
@@ -5178,6 +5209,8 @@ impl eframe::App for App {
             self.notice_ui(ctx);
             self.toasts_ui(ctx);
             self.access_dialog_ui(ctx);
+            // Besitz-Fragen der Agenten (#460): nicht modal, nimmt nie den Fokus.
+            self.ownership_ui(ctx);
             self.time_overlay(ctx);
         }
         // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.
