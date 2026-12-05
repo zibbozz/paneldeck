@@ -21,7 +21,8 @@
 # neu (docs/images/*.png, docs/images/de/*.png); danach bricht tools/check_docs_images.py ab, wenn noch ein Platzhalter
 # `<!-- screenshot: … -->` übrig ist, ein eingebundenes Bild fehlt oder die Bildsätze EN/DE verschieden sind.
 # Mit --pr wird der Branch gepusht und ein Pull Request nach release/<x.y> geöffnet. Gemergt wird nach grüner CI;
-# danach auf release/<x.y> (neu gezogen, Datum muss noch „heute“ sein): tools/release.sh <version> --publish.
+# danach auf release/<x.y> (neu gezogen, Datum muss noch „heute“ sein): tools/release.sh <version> --build --detach (baut und prüft
+# einmal), auf Wunsch des Nutzers dann tools/release.sh <version> --publish (veröffentlicht genau diesen Build).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source tools/common.sh
@@ -107,7 +108,7 @@ if [ "$PR" = 1 ]; then
   git push -u origin "$BR"
   BODY="Sets the version, changelog date, title and English release text for **$V**."
   [ ${#PICKS[@]} -eq 0 ] || BODY="$BODY Also backports from develop (cherry-pick -x): ${PICKS[*]}."
-  BODY="$BODY After the merge: \`tools/release.sh $V --publish\` on \`$REL\` (the changelog date must equal the tag date, i.e. today)."
+  BODY="$BODY After the merge, on \`$REL\`: \`tools/release.sh $V --build --detach\` (builds and verifies once), then \`tools/release.sh $V --publish\` (publishes exactly that build; the changelog date must equal the tag date, i.e. today)."
   BODY="$BODY
 
 ### README and docs checklist
