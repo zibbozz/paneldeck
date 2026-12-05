@@ -37,7 +37,7 @@ impl EmbeddingCfg {
         if self.file.is_empty() {
             format!("{}|{}", self.server, self.model)
         } else {
-            let stem = std::path::Path::new(&self.file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let stem = file_name_any(&self.file).to_string();
             format!("llamacpp|{stem}")
         }
     }
@@ -47,7 +47,8 @@ impl EmbeddingCfg {
         if self.file.is_empty() {
             self.model.clone()
         } else {
-            std::path::Path::new(&self.file).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+            let name = file_name_any(&self.file);
+            name.rsplit_once('.').map(|(s, _)| s).filter(|s| !s.is_empty()).unwrap_or(name).to_string()
         }
     }
 }
@@ -104,4 +105,10 @@ impl<'de> Deserialize<'de> for KnowledgeSettings {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         KnowledgeSettings::lenient(d)
     }
+}
+
+/// Dateiname hinter dem letzten `/` oder `\` – unabhängig vom Betriebssystem, damit die Signatur
+/// (und die Anzeige) auf allen Plattformen gleich ist, auch für Pfade aus Windows-Einstellungen.
+fn file_name_any(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
