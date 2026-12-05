@@ -20,7 +20,7 @@ pub(crate) mod images;
 pub(crate) mod meter;
 mod models;
 mod styles_ui;
-mod thumbs;
+pub(crate) mod thumbs;
 
 /// Ansichten des Reiters in ihrer festen Reihenfolge (Entscheidung 3; Alt+1 … Alt+6).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
@@ -287,6 +287,13 @@ impl App {
         if v.available() {
             self.local_ai.view = v;
         }
+    }
+
+    /// Bild `id` der Galerie zeigen (Klick auf ein Bild im Chat, #484): Reiter Local AI, Ansicht Galerie, Bild im Fokus.
+    pub(super) fn local_ai_show_image(&mut self, id: &str) {
+        self.local_ai_goto(View::Gallery);
+        self.img.gal.show(id);
+        self.local_ai.detail = true;
     }
 
     /// Chat `id` in diesem Fenster zeigen: Reiter Local AI, Ansicht Chats, Eingabe fokussiert. Das Projekt des Chats wird

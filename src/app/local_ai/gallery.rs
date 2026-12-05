@@ -69,6 +69,19 @@ impl Default for GalleryState {
     }
 }
 
+impl GalleryState {
+    /// Bild `id` zeigen (Klick auf ein Bild im Chat, #484): Filter zurücknehmen, Bild auswählen und im Fokus haben.
+    pub(crate) fn show(&mut self, id: &str) {
+        self.query.clear();
+        self.tag = None;
+        self.favourites = false;
+        self.trash = false;
+        self.selected = vec![id.to_string()];
+        self.focus = Some(id.to_string());
+        self.dirty = true;
+    }
+}
+
 /// Auswahl nach einem Klick: allein, Strg = umschalten, Umschalt = Bereich ab dem Fokus.
 pub(crate) fn click_select(sel: &mut Vec<String>, order: &[String], focus: Option<&str>, id: &str, ctrl: bool, shift: bool) {
     if shift {

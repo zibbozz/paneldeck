@@ -188,6 +188,25 @@ fn stage_label(stage: &str, lang: Lang) -> String {
     }
 }
 
+/// Fortschritt eines Auftrags als Text: Stufe, Schritt, Bild und geschätzte Restzeit (Bilder-Ansicht und Chat, #484).
+pub(crate) fn progress_text(pr: &crate::imagegen::queue::Progress, lang: Lang) -> String {
+    let mut text = stage_label(&pr.stage, lang);
+    if pr.total_steps > 0 && pr.stage == "sampling" {
+        text.push_str(&format!(" · {} {}/{}", lang.t("Schritt", "step"), pr.step, pr.total_steps));
+    }
+    if pr.images * pr.variants.max(1) > 1 {
+        let n = (pr.variant.max(1) - 1) * pr.images.max(1) + pr.image.max(1);
+        text.push_str(&format!(" · {} {n}/{}", lang.t("Bild", "image"), pr.images.max(1) * pr.variants.max(1)));
+    }
+    if let Some(r) = pr.remaining() {
+        text.push_str(&format!(" · {} {}", lang.t("noch etwa", "about"), fmt_dur(r)));
+        if lang == Lang::En {
+            text.push_str(" left");
+        }
+    }
+    text
+}
+
 /// Dauer als „1 min 05 s“ bzw. „12 s“.
 pub(crate) fn fmt_dur(d: Duration) -> String {
     let s = d.as_secs();
@@ -1020,20 +1039,7 @@ impl App {
                 }
             }
             ui.add_space(S2);
-            let mut text = stage_label(&pr.stage, lang);
-            if pr.total_steps > 0 && pr.stage == "sampling" {
-                text.push_str(&format!(" · {} {}/{}", lang.t("Schritt", "step"), pr.step, pr.total_steps));
-            }
-            if pr.images * pr.variants.max(1) > 1 {
-                let n = (pr.variant.max(1) - 1) * pr.images.max(1) + pr.image.max(1);
-                text.push_str(&format!(" · {} {n}/{}", lang.t("Bild", "image"), pr.images.max(1) * pr.variants.max(1)));
-            }
-            if let Some(r) = pr.remaining() {
-                text.push_str(&format!(" · {} {}", lang.t("noch etwa", "about"), fmt_dur(r)));
-                if lang == Lang::En {
-                    text.push_str(" left");
-                }
-            }
+            let text = progress_text(pr, lang);
             ui.add(egui::ProgressBar::new(pr.fraction()).text(text).desired_height(18.0));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(job_title(&j, lang)).small().color(meta));

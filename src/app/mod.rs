@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod calendar_ui;
 mod access_ui;
 mod chat_plan_ui;
+mod chat_gen_images;
 mod chat_images;
 mod chat_images_ui;
 mod chat_ask_ui;
@@ -641,6 +642,8 @@ enum Action {
     ChatCompact(u64),
     /// Bild in den Chat (#357): Strg+V oder Büroklammer.
     ChatImage(u64, chat_images_ui::ImageReq),
+    /// Klick auf ein Bild von `generate_image` im Chat (#484): in Local AI → Galerie zeigen.
+    GalleryShow(String),
     /// Knopf im Hinweis zu llama.cpp (#404).
     ChatLlama(u64, chat_ui::LlamaAct),
     /// Agentenmodus (#328): „Kontext auf 64K“ (llama.cpp, `-c` dauerhaft, Neustart sobald nichts mehr antwortet).
@@ -5128,6 +5131,7 @@ impl App {
             Action::LocalAiSelect(id) => self.local_ai_select(id),
             Action::LocalAiWindow(id) => self.local_ai_window(ctx, id),
             Action::LocalAiGoto(v) => self.local_ai_goto(v),
+            Action::GalleryShow(id) => self.local_ai_show_image(&id),
             Action::ChatKnowledge(id, sel) => self.knowledge_chat_select(id, sel),
             Action::KnowledgePassage(base, chunk) => self.knowledge_open_passage(ctx, &base, chunk),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
@@ -5157,6 +5161,9 @@ fn chat_out_actions(id: u64, o: chat_ui::ChatOut, actions: &mut Vec<Action>) {
     }
     if let Some(req) = o.image {
         actions.push(Action::ChatImage(id, req));
+    }
+    if let Some(g) = o.gallery {
+        actions.push(Action::GalleryShow(g));
     }
     if let Some(act) = o.llama {
         actions.push(Action::ChatLlama(id, act));
@@ -5851,6 +5858,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     );
 
     // Chat (keine PTY): Nachrichten und Eingabe; Senden usw. führt die App aus.
+    let label = if entry.chat.is_some() { entry.display_name() } else { String::new() };
     if let Some(chat) = entry.chat.as_mut() {
         ui.painter().rect_filled(body, 0.0, cx.chat_bg);
         let grab = *cx.want_focus == Some(id);
@@ -5858,7 +5866,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
             *cx.want_focus = None;
         }
         let model = entry.meta.chat.as_ref().map(|c| c.model.clone()).unwrap_or_default();
-        let o = chat_ui::chat_body(ui, body, id, chat, &model, lang, grab);
+        let o = chat_ui::chat_body_with(ui, body, id, chat, &model, lang, grab, chat_ui::BodyOpts { label, ..Default::default() });
         if o.focus && cx.focused != id {
             cx.actions.push(Action::Focus(id));
         }

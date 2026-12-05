@@ -45,6 +45,8 @@ pub(super) struct ChatOut {
     pub knowledge: Option<Option<crate::knowledge::api::ChatKnowledge>>,
     /// Textstelle aus der Quellenliste öffnen (Datenbank, Abschnitt).
     pub passage: Option<(String, i64)>,
+    /// Bild von `generate_image` angeklickt (#484): Kennung in der Galerie.
+    pub gallery: Option<String>,
 }
 
 /// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
@@ -136,12 +138,14 @@ pub(super) fn input_id(session: u64) -> Id {
 }
 
 /// Darstellung von [`chat_body_with`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct BodyOpts {
     /// Reiter „Local AI“ (#482): Modell, Systemprompt, Wissen und Füllstand zeichnet die Ansicht im eigenen Kopf; im
     /// Agentenmodus steht oben die To-do-Leiste mit „Im Projektordner ohne Nachfrage“ und über der Eingabe die Statuszeile
     /// mit Stopp (Entscheidung 7).
     pub local_ai: bool,
+    /// Anzeigename des Chats = Herkunft seiner Bildaufträge (#484): damit zeigt die Werkzeugzeile den Fortschritt.
+    pub label: String,
 }
 
 /// Höhe der Statuszeile über der Eingabe (Agentenmodus in Local AI, #482).
@@ -223,7 +227,7 @@ pub(super) fn chat_body_with(ui: &mut Ui, body: Rect, session: u64, chat: &mut C
         out.focus = true;
     }
     ui.scope_builder(UiBuilder::new().max_rect(list_rect.shrink2(Vec2::new(PAD, 0.0))), |ui| {
-        messages(ui, session, chat, model, lang, &mut out);
+        messages(ui, session, chat, model, &opts.label, lang, &mut out);
     });
     // Fragen des Modells beantwortet (#356): das Ergebnis geht gleich an den wartenden Aufruf.
     if let Some(r) = out.ask {
@@ -299,6 +303,8 @@ struct RowCx<'a> {
     images: &'a [crate::chat::images::ImageEntry],
     /// llama.cpp ohne Jinja (#404): ein Fehler „try using --jinja“ bietet an, Jinja einzuschalten.
     jinja_off: bool,
+    /// Anzeigename des Chats (Herkunft seiner Bildaufträge, #484).
+    gen_label: &'a str,
 }
 
 /// Ab so vielen Sekunden ohne Daten zeigt eine leere Antwort, wie lange schon gewartet wird (#299).
@@ -346,7 +352,7 @@ fn pending_has(calls: &[crate::chat::session::PendingCall], id: &str) -> bool {
     calls.iter().any(|p| p.call.id == id && p.state == CallState::Approval)
 }
 
-fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: Lang, out: &mut ChatOut) {
+fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, gen_label: &str, lang: Lang, out: &mut ChatOut) {
     let streaming = chat.busy();
     let waiting = waiting_text_with(chat.thinking, chat.model_loading, chat.turn_started.filter(|_| chat.streaming()).map(|t| t.elapsed()), lang);
     let still_empty = chat.messages().last().is_some_and(|m| m.role == Role::Assistant && m.content.is_empty() && m.tool_calls.is_empty());
@@ -422,6 +428,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
         first_compacted: msgs.iter().position(|m| m.compacted),
         images: &file.images,
         jinja_off,
+        gen_label,
     };
     // Am Ende kleben, solange der Nutzer nicht hochscrollt; nach dem Öffnen und nach dem Senden einmal ganz nach unten.
     let jump = std::mem::take(follow);
@@ -608,6 +615,9 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
         Role::Tool => {
             tool_line(ui, Id::new(("chat_tool_r", rc.session, i)), m.tool_name.as_deref().unwrap_or("?"), None, Some(m), None, (None, None), None, lang, out);
             super::chat_images_ui::links(ui, rc.session, &m.images, rc.images, lang);
+            if super::chat_gen_images::is_gen_tool(m.tool_name.as_deref().unwrap_or("")) {
+                super::chat_gen_images::show_images(ui, &super::chat_gen_images::parse(&m.content), lang, out);
+            }
         }
         Role::System if m.summary.is_some() => summary_card(ui, i, m, cache, rc),
         Role::System if m.event.is_some() => {
@@ -908,6 +918,12 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
         tool_line(ui, Id::new(("chat_tool", session, i, k)), &c.name, Some((c.id.as_str(), &c.arguments)), result, state, (target, preview), note.as_deref(), lang, out);
         if let Some(r) = result {
             super::chat_images_ui::links(ui, session, &r.images, rc.images, lang);
+            if super::chat_gen_images::is_gen_tool(&c.name) {
+                super::chat_gen_images::show_images(ui, &super::chat_gen_images::parse(&r.content), lang, out);
+            }
+        } else if c.name == "generate_image" && state == Some(CallState::Running) {
+            // Der Auftrag läuft (oder wartet hinter denen des Nutzers): Fortschritt statt leerer Zeile.
+            super::chat_gen_images::show_pending(ui, rc.gen_label, lang);
         }
     }
 }
