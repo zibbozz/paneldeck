@@ -8,6 +8,9 @@ Paneldeck arbeitet **offline**: Es meldet sich nur bei GitHub, wenn du selbst na
 
 > Unabhängiges Open-Source-Projekt – nicht mit Anthropic verbunden und nicht von Anthropic unterstützt oder geprüft. „Claude“ und „Claude Code“ sind Marken von Anthropic, PBC. Details unter [Rechtliches](#rechtliches).
 
+> [!IMPORTANT]
+> **Fehler oder Idee melden?** [Issue anlegen](https://github.com/zibbozz/paneldeck/issues/new) und das Label **`report`** setzen. Issues anderer Nutzer ohne das Label `report` werden ungelesen gelöscht.
+
 <p align="center"><img src="docs/images/de/app.png" alt="Paneldeck mit geteilten Terminals, Freigabe-Anfrage und Seitenleiste" width="100%"><br><sub>Mehrere Sitzungen in Projekten und Ordnern, geteilte Bereiche, „Wartet auf dich“-Posteingang – alles in einem Fenster.</sub></p>
 
 ## Funktionen
@@ -89,7 +92,7 @@ Dieses Programm überträgt keine Informationen an andere Systeme im Netzwerk, a
 - Links in Terminals und Tickets öffnen sich nur auf Klick im Browser.
 
 ## Issues und Mitarbeit
-Paneldeck ist noch ein junges Projekt. Issues und Beiträge werden für alle geöffnet, sobald das Projekt einen Stand erreicht hat, mit dem ich zufrieden bin und bei dem ich mich wohlfühle, die Öffentlichkeit mitarbeiten zu lassen. Bis dahin bitte ich um Geduld – danke für das Verständnis.
+Alle können Issues anlegen. **Bitte immer das Label `report` verwenden** – für Fehlerberichte und Ideen. Issues anderer Nutzer mit einem anderen Label (oder ohne Label) werden ungelesen gelöscht. Eine Meldung ist keine Zusage: Was umgesetzt wird, entscheide ich. Pull Requests von anderen werden noch nicht angenommen; das Projekt wird weiter geöffnet, sobald es einen Stand erreicht hat, mit dem ich zufrieden bin.
 
 ## Rechtliches
 - **Lizenz:** MIT (`LICENSE`). Die Software wird ohne jede Gewährleistung bereitgestellt; die Nutzung erfolgt auf eigene Gefahr – das gilt besonders für die Agenten-Schnittstelle, die KI-Agenten in deine Terminals schreiben lässt.
