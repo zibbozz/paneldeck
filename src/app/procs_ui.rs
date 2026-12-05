@@ -1251,19 +1251,25 @@ impl App {
             "read_process_output" => {
                 let key = args.get("process").ok_or_else(|| er("bad_args", state::t("process fehlt", "process is missing").into()))?;
                 let id = find(key)?;
-                let lines = args.get("lines").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 2000) as usize;
                 let r = self.procs.runs.get(&id);
-                let (text, more) = r.and_then(|r| r.session.as_ref()).map(|s| s.tail_text(lines)).unwrap_or_default();
+                // Text, Cursor und Lücken (#460: `cursor`, `strip_ansi`; ein neuer Lauf gilt als `restarted`).
+                let read = match r.and_then(|r| r.session.as_ref()) {
+                    Some(s) => crate::app::mcp::sessinfo::session_read_json(&mut self.mcp.pins, s, crate::readcursor::Kind::Process, id, args, false)?,
+                    None => json!({"text": "", "more_above": false, "next_cursor": null}),
+                };
                 let status = r.map(|r| r.life.status).unwrap_or_default();
                 let mut v = json!({
                     "process": id,
                     "status": status.as_str(),
                     "exit_code": r.and_then(|r| r.life.exit_code),
-                    "text": text,
-                    "more_above": more,
                     "error_lines": r.map(|r| r.errors).unwrap_or(0),
                     "note": note,
                 });
+                if let Some(o) = read.as_object() {
+                    for (k, x) in o {
+                        v[k.as_str()] = x.clone();
+                    }
+                }
                 if let Some(m) = r.and_then(|r| r.life.message.clone()) {
                     v["message"] = json!(m);
                 }

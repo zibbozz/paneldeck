@@ -183,6 +183,17 @@ fn shot_covered() -> (String, String) {
 pub(in crate::app) fn gate_target(m: &AccessMap, who: Caller, tool: &str, args: &Value, session_area: &dyn Fn(&Value) -> Option<Area>) -> Result<Option<(Area, McpLevel)>, (String, String)> {
     let need = mcp::call_level(tool, args).unwrap_or(McpLevel::Control);
     Ok(match acc::tool_scope(tool, args) {
+        // `wait_for_status` mit `sessions` (#460): jede Ziel-Sitzung muss erreichbar sein.
+        ToolScope::Session if args.get("session").is_none_or(|s| s.is_null()) && args.get("sessions").is_some_and(|s| s.is_array()) => {
+            let mut last = None;
+            for s in args["sessions"].as_array().into_iter().flatten() {
+                if let Some(a) = session_area(s) {
+                    acc::gate(m.area(who, a), need)?;
+                    last = Some((a, need));
+                }
+            }
+            last
+        }
         ToolScope::Session => args.get("session").and_then(session_area).map(|a| (a, need)),
         ToolScope::General => Some((Area::General, need)),
         ToolScope::Own => match tool {
@@ -488,6 +499,23 @@ impl App {
     }
 
     /// Prozess-Werkzeuge (#386): Ziele prüfen, Listen filtern.
+    /// `wait_for_output` mit `process` (#460): prüfen wie `read_process_output` (sichtbar, Stufe Lesen); liefert
+    /// (llama.cpp-Server?, Kennung bzw. Nummer).
+    pub(in crate::app) fn proc_read_gate(&self, key: &Value, caller: Option<u64>, how: &str) -> Result<(bool, u64), (String, String)> {
+        let (m, who) = self.access_for(caller, how);
+        if let Some(no) = crate::app::llama_ui::llama_no(key) {
+            if m.general(who) == McpLevel::Off || crate::llm::llamacpp::manager::manager().status_no(no).is_none() {
+                return Err(proc_not_found(&[], "", false));
+            }
+            acc::gate(m.general(who), McpLevel::Read)?;
+            return Ok((true, no));
+        }
+        let visible_defs: Vec<procs::ProcDef> = self.procs.defs.iter().filter(|d| self.process_level(&m, who, d.project) > McpLevel::Off).cloned().collect();
+        let Some(d) = procs::find(&visible_defs, key) else { return Err(proc_not_found(&visible_defs, &key.to_string(), false)) };
+        acc::gate(self.process_level(&m, who, d.project), McpLevel::Read)?;
+        Ok((false, d.id))
+    }
+
     pub(in crate::app) fn mcp_procs_scoped(&mut self, ctx: &egui::Context, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> Result<Value, (String, String)> {
         let (m, who) = self.access_for(caller, how);
         let need = mcp::tool_level(tool).unwrap_or(McpLevel::Control);
