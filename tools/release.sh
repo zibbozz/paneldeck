@@ -62,7 +62,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 V="${1:?Version fehlt}"; shift
-BUILD=0; PUBLISH=0; DETACH=0; NOGIT=0; SKIP_SMOKE=0; SKIP_TESTS=0; IGNORE_DEFENDER=0
+UNTIL=""; BUILD=0; PUBLISH=0; DETACH=0; NOGIT=0; SKIP_SMOKE=0; SKIP_TESTS=0; IGNORE_DEFENDER=0
 SKIP_LANGPACK="${SKIP_LANGPACK:-0}"; SKIP_LLAMACPP="${SKIP_LLAMACPP:-0}"
 PASS_ARGS=()
 for a in "$@"; do
@@ -76,6 +76,7 @@ for a in "$@"; do
     --skip-tests) SKIP_TESTS=1 ;;
     --no-langpack) SKIP_LANGPACK=1 ;;
     --no-llamacpp) SKIP_LLAMACPP=1 ;;
+    --until=*) UNTIL="${a#--until=}"; BUILD=1 ;;
     *) echo "Unbekannte Option: $a"; exit 1 ;;
   esac
   PASS_ARGS+=("$a")
@@ -94,6 +95,10 @@ if [ "$PUBLISH" = 1 ] && { [ "$SKIP_LANGPACK" = 1 ] || [ "$SKIP_LLAMACPP" = 1 ];
   echo "--publish geht nicht mit --no-langpack/--no-llamacpp (bzw. SKIP_LANGPACK/SKIP_LLAMACPP/GitHub Actions): ein Release braucht alle vier Windows-Dateien"; exit 1
 fi
 [ "$PUBLISH" = 1 ] && [ "$NOGIT" = 1 ] && { echo "--publish und --no-git passen nicht zusammen"; exit 1; }
+if [ -n "$UNTIL" ]; then
+  case " tests build smoke langpack llamacpp installers package defender sizes updatetest sums " in *" $UNTIL "*) ;; *) echo "--until=$UNTIL: unbekannter Schritt (tests build smoke langpack llamacpp installers package defender sizes updatetest sums)"; exit 1 ;; esac
+  [ "$PUBLISH" = 1 ] && { echo "--until und --publish passen nicht zusammen (erst alle Schritte, dann tools/release/7-publish.sh)"; exit 1; }
+fi
 
 if [ "$BUILD" = 1 ] && [ "$PUBLISH" = 1 ]; then MODE=build+publish; elif [ "$BUILD" = 1 ]; then MODE=build; else MODE=publish; fi
 REL_DIR="dist/release-$V"; STATE="$REL_DIR/state.json"; LOG="$REL_DIR/release.log"; RESULT="$REL_DIR/result"; LOCK="$REL_DIR/lock"
@@ -158,7 +163,30 @@ source tools/common.sh
 [ "$PUBLISH" = 1 ] && [ -z "$GH" ] && { echo "gh (GitHub CLI) nicht gefunden: winget install GitHub.cli"; exit 1; }
 
 st() { PYTHONUTF8=1 "$PY" tools/release_state.py "$@"; }
-stage() { CUR_STAGE="$1"; echo; echo "== [$(date '+%H:%M:%S')] $1${2:+ – $2}"; }
+SMOKE_PID=""
+# Auf den Smoke-Test im Hintergrund warten und sein Ergebnis auswerten (Abbruch bei Fehlschlag).
+smoke_wait() {
+  [ -n "$SMOKE_PID" ] || return 0
+  local pid="$SMOKE_PID" rc
+  SMOKE_PID=""
+  echo "   warte auf den Smoke-Test im Hintergrund …"
+  wait "$pid" || true
+  rc="$(cat "$REL_DIR/smoke.rc" 2>/dev/null || echo 99)"
+  grep -E "^Ergebnis:" "$REL_DIR/smoke.log" || true
+  if [ "$rc" != 0 ]; then
+    echo "Smoke-Test fehlgeschlagen (Exit $rc) – Protokoll: $REL_DIR/smoke.log"; tail -40 "$REL_DIR/smoke.log"; CUR_STAGE=smoke; exit 1
+  fi
+  echo "   Smoke-Test bestanden"
+}
+stage() {
+  # --until=<schritt>: nach diesem Schritt sauber aufhören (einzelne Schritte, tools/release/*.sh). Fertige frühere Schritte
+  # werden über state.json übersprungen, ein Schritt kostet also nur seine eigene Arbeit.
+  if [ -n "$UNTIL" ] && [ "${CUR_STAGE:-}" = "$UNTIL" ]; then
+    smoke_wait
+    echo; echo "== Schritt „$UNTIL“ fertig – Stand: python tools/release_state.py show $STATE"; exit 0
+  fi
+  CUR_STAGE="$1"; echo; echo "== [$(date '+%H:%M:%S')] $1${2:+ – $2}"
+}
 cargo_() { if [ -n "${CARGO_CMD:-}" ]; then $CARGO_CMD "$@"; else cargo "$@"; fi; }
 
 # ------------------------------------------------------------------------------------------------------------ Vorprüfungen
@@ -302,7 +330,7 @@ worst() { # worst <status>…: clean < unavailable < ignored
 # Stufen in fester Reihenfolge. Erzeugende Stufen (build, langpack, llamacpp, installers, package, sums): ändert sich ihre Ausgabe
 # gegenüber dem festgehaltenen Stand, laufen alle späteren Stufen neu (RERUN=1, ihre Einträge werden vergessen). Prüfstufen
 # (tests, defender, smoke, updatetest) ändern nichts.
-STAGES=(tests build langpack llamacpp installers package defender smoke updatetest sums)
+STAGES=(tests build smoke langpack llamacpp installers package defender updatetest sums)
 RERUN=0
 # valid <stufe>: festgehaltener Status, solange in diesem Lauf keine frühere Stufe eine neue Ausgabe erzeugt hat
 valid() { [ "$RERUN" = 0 ] || return 0; st status "$STATE" "$1"; }
@@ -474,6 +502,17 @@ check_sizes() {
 SUMS_DIR="dist/sums-$V"
 WIN_FILES=("Paneldeck-Setup-$V.exe" "Paneldeck-Setup-$V-full.exe" "paneldeck-$V-windows-x64.zip" "paneldeck-$V-windows-x64-full.zip")
 
+# Alle build-test-Läufe der CI für HEAD abgeschlossen und erfolgreich (mindestens einer)?
+ci_tests_green() {
+  [ -n "$GH" ] || return 1
+  local sha out
+  sha="$(git rev-parse HEAD)"
+  out="$("$GH" api "repos/zibbozz/paneldeck/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | select(.name|startswith("build-test")) | (.status + ":" + (.conclusion // ""))] | join(" ")' 2>/dev/null)" || return 1
+  [ -n "$out" ] || return 1
+  for x in $out; do [ "$x" = completed:success ] || [ "$x" = completed:skipped ] || return 1; done
+  [[ " $out " == *" completed:success "* ]]
+}
+
 do_build() {
   # Fortsetzen oder von vorn: gleicher Quellstand, gleiche Version und gleiche inhaltsrelevante Optionen → fortsetzen.
   if [ -f "$STATE" ] && [ "$(st meta "$STATE" src)" = "$SRC_ID" ] && [ "$(st meta "$STATE" opts)" = "$OPT_ID" ] && [ "$(st meta "$STATE" version)" = "$V" ]; then
@@ -497,8 +536,12 @@ do_build() {
   stage tests "cargo test"
   local s
   s="$(valid tests)"
-  if [ "$s" = passed ]; then skip_msg "bestanden"
+  if [ "$s" = passed ] || [ "$s" = ci-passed ]; then skip_msg "bestanden"
   elif [ "$SKIP_TESTS" = 1 ]; then echo "   übersprungen (--skip-tests)"; checked tests skipped
+  elif [ "$NOGIT" = 0 ] && [ -z "${RELEASE_LOCAL_TESTS:-}" ] && ci_tests_green; then
+    # Entkoppelt: Die CI hat genau diesen Commit auf allen drei Plattformen getestet (build-test) – nicht lokal wiederholen.
+    # RELEASE_LOCAL_TESTS=1 erzwingt den lokalen Lauf.
+    echo "   CI (build-test) für $(git rev-parse --short HEAD) grün – lokal nicht wiederholt"; checked tests ci-passed
   else
     # Tests auch gegen die ausgelieferte ConPTY (conpty::tests::pty_runs_on_selected_host startet eine Sitzung darauf).
     PANELDECK_TEST_CONPTY_DIR="$(abspath dist/conpty)" cargo_ test --release --quiet  # bricht bei fehlschlagenden Tests ab (set -e)
@@ -548,6 +591,36 @@ do_build() {
     done
     sha256sum "dist/paneldeck-$V.exe" | tee "dist/paneldeck-$V.sha256"
     produced build "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha256"
+  fi
+
+  # Ende-zu-Ende-Test der gebauten .exe (Windows): startet sie in einem Temp-Ordner und prüft die Agenten-Schnittstelle.
+  # PANELDECK_TEST_ROOT (optional): Ordner für die Temp-Ordner beider Tests statt %TEMP% – z. B. ein Ordner mit Defender-Ausnahme,
+  # solange unsignierte Builds fälschlich erkannt werden (siehe CLAUDE.md, Defender-Prüfung).
+  local ROOT_ARGS_SMOKE=() ROOT_ARGS_UPD=()
+  if [ -n "${PANELDECK_TEST_ROOT:-}" ]; then
+    mkdir -p "$PANELDECK_TEST_ROOT"
+    ROOT_ARGS_SMOKE=(-WorkRoot "$(abspath "$PANELDECK_TEST_ROOT")"); ROOT_ARGS_UPD=(-TempRoot "$(abspath "$PANELDECK_TEST_ROOT")")
+  fi
+  # Direkt nach dem Build: braucht nur paneldeck.exe und dist/conpty – scheitert er, ist noch kein Paket gebaut und kein Scan gelaufen.
+  stage smoke "Smoke-Test (tools/smoke-mcp.ps1)"
+  s="$(valid smoke)"
+  if [ "$s" = passed ]; then skip_msg "bestanden"
+  elif [ "$IS_WIN" != 1 ] || [ "$SKIP_SMOKE" = 1 ]; then echo "   übersprungen (--skip-smoke bzw. nicht Windows)"; checked smoke skipped
+  else
+    # Wie ausgeliefert: mit der geprüften ConPTY aus dist/conpty, und sie muss genutzt werden.
+    # PARALLEL: Läuft im Hintergrund, während Sprachpaket, llama.cpp, Installer, ZIPs und Defender entstehen. Vor dem
+    # Update-Test (bzw. beim Ende eines Teilschritts) wartet smoke_wait auf das Ergebnis; ein Fehlschlag bricht dort ab.
+    SMOKE_LOG="$REL_DIR/smoke.log"
+    echo "   läuft im Hintergrund parallel weiter – Protokoll: $SMOKE_LOG"
+    (
+      set +e
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/smoke-mcp.ps1 -Exe "$(abspath "dist/paneldeck-$V.exe")"         -ConPtyDir "$(abspath dist/conpty)" -ConPty bundled ${ROOT_ARGS_SMOKE[@]+"${ROOT_ARGS_SMOKE[@]}"} > "$SMOKE_LOG" 2>&1
+      rc=$?
+      [ "$rc" = 0 ] && st done "$STATE" smoke passed >/dev/null
+      echo "$rc" > "$REL_DIR/smoke.rc"
+    ) &
+    SMOKE_PID=$!
+    [ "$UNTIL" = smoke ] && smoke_wait
   fi
 
   stage langpack "Sprachpaket (#368)"
@@ -641,20 +714,30 @@ do_build() {
   # unveränderte Datei nicht erneut (das Full-ZIP braucht allein viele Minuten).
   stage defender "Defender-Prüfung (tools/defender-scan.ps1)"
   if [ "$IS_WIN" = 1 ]; then
-    local f h prev all=() worst_s=clean
+    local f h prev all=() worst_s=clean todo=() hashes=() pids=() i rc
     for f in "paneldeck-$V.exe" "paneldeck-ls-$V.exe" "${WIN_FILES[@]}"; do
       [ -f "dist/$f" ] || continue
       h="$(st sha256 "dist/$f")"
       prev="$(st scan "$STATE" "$f" "$h")"
       if [ "$prev" = clean ]; then
-        echo "   $f: sauber (früherer Lauf, gleicher SHA-256) – übersprungen"
+        echo "   $f: sauber (früherer Lauf, gleicher SHA-256) – übersprungen"; all+=(clean)
       else
-        echo "== Defender-Prüfung von $f"
-        defender_scan "$(abspath "dist/$f")"
-        st scan-set "$STATE" "$f" "$h" "$DEF_STATUS"
-        prev="$DEF_STATUS"
+        todo+=("$f"); hashes+=("$h")
       fi
-      all+=("$prev")
+    done
+    # PARALLEL: alle noch ungeprüften Dateien gleichzeitig scannen (je ein eigener defender-scan.ps1), Auswertung danach der Reihe nach.
+    for i in "${!todo[@]}"; do
+      echo "== Defender-Prüfung von ${todo[$i]} (parallel)"
+      ( set +e; powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/defender-scan.ps1 "$(abspath "dist/${todo[$i]}")" > "$REL_DIR/defender-$i.log" 2>&1; echo $? > "$REL_DIR/defender-$i.rc" ) &
+      pids+=($!)
+    done
+    for i in "${!todo[@]}"; do
+      wait "${pids[$i]}" || true
+      cat "$REL_DIR/defender-$i.log"
+      rc="$(cat "$REL_DIR/defender-$i.rc" 2>/dev/null || echo 4)"
+      defender_rc "$rc" "${todo[$i]}"
+      st scan-set "$STATE" "${todo[$i]}" "${hashes[$i]}" "$DEF_STATUS"
+      all+=("$DEF_STATUS")
     done
     worst_s="$(worst ${all[@]+"${all[@]}"})"
     checked defender "$worst_s"
@@ -665,25 +748,8 @@ do_build() {
   stage sizes "Größen der Release-Dateien"
   check_sizes
 
-  # Ende-zu-Ende-Test der gebauten .exe (Windows): startet sie in einem Temp-Ordner und prüft die Agenten-Schnittstelle.
-  # PANELDECK_TEST_ROOT (optional): Ordner für die Temp-Ordner beider Tests statt %TEMP% – z. B. ein Ordner mit Defender-Ausnahme,
-  # solange unsignierte Builds fälschlich erkannt werden (siehe CLAUDE.md, Defender-Prüfung).
-  local ROOT_ARGS_SMOKE=() ROOT_ARGS_UPD=()
-  if [ -n "${PANELDECK_TEST_ROOT:-}" ]; then
-    mkdir -p "$PANELDECK_TEST_ROOT"
-    ROOT_ARGS_SMOKE=(-WorkRoot "$(abspath "$PANELDECK_TEST_ROOT")"); ROOT_ARGS_UPD=(-TempRoot "$(abspath "$PANELDECK_TEST_ROOT")")
-  fi
-  stage smoke "Smoke-Test (tools/smoke-mcp.ps1)"
-  s="$(valid smoke)"
-  if [ "$s" = passed ]; then skip_msg "bestanden"
-  elif [ "$IS_WIN" != 1 ] || [ "$SKIP_SMOKE" = 1 ]; then echo "   übersprungen (--skip-smoke bzw. nicht Windows)"; checked smoke skipped
-  else
-    # Wie ausgeliefert: mit der geprüften ConPTY aus dist/conpty, und sie muss genutzt werden.
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/smoke-mcp.ps1 -Exe "$(abspath "dist/paneldeck-$V.exe")" \
-      -ConPtyDir "$(abspath dist/conpty)" -ConPty bundled ${ROOT_ARGS_SMOKE[@]+"${ROOT_ARGS_SMOKE[@]}"}
-    checked smoke passed
-  fi
   # Update-Test des echten Installers (alte Version -> dieser Installer, ruhender und laufender Hub; Schein-Profil, räumt auf).
+  smoke_wait
   stage updatetest "Update-Test (tools/update-test.ps1)"
   s="$(valid updatetest)"
   if [ "$s" = passed ]; then skip_msg "bestanden"
@@ -796,7 +862,7 @@ verify_build() {
   [ "$fail" = 0 ] || { echo "Kein gültiger Build zum Veröffentlichen (siehe oben) – tools/release.sh $V --build ausführen (setzt fort bzw. baut neu), dann --publish"; exit 1; }
   # Übersprungene Prüfungen deutlich nennen (erlaubt, aber nie still)
   local skipped=()
-  [ "$(st recorded "$STATE" tests)" = passed ] || skipped+=("Unit-Tests (--skip-tests)")
+  case "$(st recorded "$STATE" tests)" in passed|ci-passed) ;; *) skipped+=("Unit-Tests (--skip-tests)") ;; esac
   [ "$(st recorded "$STATE" smoke)" = passed ] || skipped+=("Smoke-Test (--skip-smoke)")
   case "$(st recorded "$STATE" updatetest)" in
     passed) ;;

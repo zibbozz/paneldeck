@@ -50,7 +50,7 @@ def load(p):
 
 
 def save(p, d):
-    tmp = p + ".tmp"
+    tmp = f"{p}.{os.getpid()}.tmp"  # je Prozess eigene Temp-Datei (parallele Schritte)
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(d, f, indent=2, ensure_ascii=False, sort_keys=True)
         f.write("\n")
@@ -68,8 +68,51 @@ def files_ok(rec):
     return True
 
 
+class StateLock:
+    """Sperre um Lesen-Ändern-Schreiben von state.json: parallel laufende Schritte (Smoke-Test im Hintergrund, Defender-Scans)
+    schreiben gleichzeitig. Verwaiste Sperren (älter als 5 min) werden entfernt."""
+
+    def __init__(self, p):
+        self.lock = p + ".lock"
+
+    def __enter__(self):
+        start = time.time()
+        while True:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(self.lock) > 300:
+                        os.remove(self.lock)
+                        continue
+                except OSError:
+                    pass
+                if time.time() - start > 600:
+                    sys.exit(f"release_state: Sperre {self.lock} seit 10 min belegt")
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            os.remove(self.lock)
+        except OSError:
+            pass
+
+
+MUTATING = {"init", "meta-set", "done", "drop", "scan-set"}
+
+
 def main():
     a = sys.argv[1:]
+    if len(a) >= 2 and a[0] in MUTATING:
+        with StateLock(a[1]):
+            return main_unlocked(a)
+    return main_unlocked(a)
+
+
+def main_unlocked(a):
     if len(a) < 2:
         print(__doc__)
         sys.exit(2)
