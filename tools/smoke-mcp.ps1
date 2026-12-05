@@ -408,6 +408,14 @@ try {
   Check 'arguments kein Objekt: bad_args/arguments_not_object (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'bad_args' -and $na.result.structuredContent.error.reason -eq 'arguments_not_object' -and $na.result._meta.request_id) ($na | ConvertTo-Json -Compress -Depth 6)
   $fb = Tool 'send_text' @{ session = $ls.data.sessions[0].id; text = 'x' }
   Check 'Stufe zu niedrig: forbidden/level, nicht wiederholbar (#460)' ((Code $fb) -eq 'forbidden' -and $fb.data.error.reason -eq 'level' -and $fb.data.error.retryable -eq $false) $fb.text
+  # #460 Teil 4: Ueberblick, Vorlagen; cancel_queued braucht Steuern
+  $ov = Tool 'overview'
+  Check 'overview: Server (Version, Stufe, boot_id, Profil full), Sitzungen kurz, truncated (#460)' (-not $ov.err -and $ov.data.server.level -eq 'read' -and $ov.data.server.boot_id -eq $ov.raw._meta.boot_id -and $ov.data.server.tools_profile -eq 'full' -and @($ov.data.sessions).Count -eq $ov.data.sessions_total -and $ov.data.truncated -eq $false -and ($ov.data.sessions[0].PSObject.Properties.Name -contains 'needs_you') -and ($ov.data.sessions[0].PSObject.Properties.Name -contains 'handle')) $ov.text
+  Check 'overview: hoechstens etwa 8 KB (#460)' ($ov.text.Length -le 9000) "$($ov.text.Length)"
+  $lt = Tool 'list_templates'
+  Check 'list_templates: Vorlagen, Gruppen, Shells (mit Standard), Profile (#460)' (-not $lt.err -and $null -ne $lt.data.templates -and $null -ne $lt.data.groups -and @($lt.data.shells).Count -ge 1 -and @($lt.data.shells | Where-Object { $_.default }).Count -le 1 -and $null -ne $lt.data.profiles) $lt.text
+  $cq = Tool 'cancel_queued' @{ session = $ls.data.sessions[0].id; queue_id = 1 }
+  Check 'cancel_queued bei Nur lesen: forbidden/level (#460)' ((Code $cq) -eq 'forbidden' -and $cq.data.error.reason -eq 'level') $cq.text
   $sid = $ls.data.sessions[0].id
   Check 'list_sessions: Feld window (0 = Hauptfenster)' ($ls.data.sessions[0].PSObject.Properties.Name -contains 'window' -and $ls.data.sessions[0].window -eq 0)
   Check 'list_sessions: Terminal hat kind = terminal' ($ls.data.sessions[0].kind -eq 'terminal') ($ls.data.sessions[0] | ConvertTo-Json -Compress)
@@ -422,6 +430,11 @@ try {
   Set-Level 'Control'
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Check 'tools/list vollstaendig' ((Rpc 'tools/list').result.tools.Count -ge 14)
+  # #460 Teil 4: initial_prompt ist ein Zweitname von prompt; beide zusammen -> bad_args
+  $ip = Tool 'create_session' @{ claude = $true; prompt = 'a'; initial_prompt = 'b' }
+  Check 'create_session: prompt und initial_prompt zugleich -> bad_args/prompt_and_initial_prompt (#460)' ((Code $ip) -eq 'bad_args' -and $ip.data.error.reason -eq 'prompt_and_initial_prompt') $ip.text
+  $tl = (Rpc 'tools/list').result.tools
+  Check 'tools/list: overview, list_templates, cancel_queued; create_session kennt initial_prompt, queue_prompt if_input_empty (#460)' ((@($tl | ForEach-Object name) -contains 'overview') -and (@($tl | ForEach-Object name) -contains 'list_templates') -and (@($tl | ForEach-Object name) -contains 'cancel_queued') -and ($tl | Where-Object name -eq 'create_session').inputSchema.properties.initial_prompt -and ($tl | Where-Object name -eq 'queue_prompt').inputSchema.properties.if_input_empty)
   $shells = @('powershell', 'cmd')
   if (Get-Command bash -ErrorAction SilentlyContinue) { if (Test-Path "$env:ProgramFiles\Git\bin\bash.exe") { $shells += 'gitbash' } }
   foreach ($sh in $shells) {
@@ -806,6 +819,16 @@ $wait
     Hook 'UserPromptSubmit' @{ transcript_path = $trFile }; Start-Sleep 0.5
     $q2 = Tool 'queue_prompt' @{ session = $cid; prompt = 'nach-der-unterbrechung' }
     Check 'queue_prompt waehrend working: wartet' ($q2.data.sent_immediately -eq $false -and $q2.data.queue_len -eq 1) $q2.text
+    # #460 Teil 4: Kennungen der Warteschlange
+    $row = & $rowOf; $qe = @($row.queue | Where-Object { $_.queue_id -eq $q2.data.queue_id })
+    Check 'queue_prompt: queue_id; list_sessions zeigt den Eintrag (waiting, by_you, ohne Text) (#460)' ($q2.data.queue_id -gt 0 -and $qe.Count -eq 1 -and $qe[0].state -eq 'waiting' -and $qe[0].by_you -eq $true -and -not ($qe[0].PSObject.Properties.Name -contains 'text')) ($row.queue | ConvertTo-Json -Compress)
+    $qx = Tool 'queue_prompt' @{ session = $cid; prompt = 'zum-zuruecknehmen' }
+    $cx = Tool 'cancel_queued' @{ session = $cid; queue_id = $qx.data.queue_id }
+    Check 'cancel_queued: eigener wartender Eintrag -> ok, queue_len wieder 1 (#460)' (-not $cx.err -and $cx.data.ok -and $cx.data.queue_len -eq 1 -and $qx.data.queue_id -ne $q2.data.queue_id) "$($qx.text) | $($cx.text)"
+    $cy = Tool 'cancel_queued' @{ session = $cid; queue_id = $qx.data.queue_id }
+    Check 'cancel_queued: schon zurueckgenommen -> not_found/unknown_queue_id (#460)' ((Code $cy) -eq 'not_found' -and $cy.data.error.reason -eq 'unknown_queue_id') $cy.text
+    $cz = Tool 'cancel_queued' @{ session = $cid; queue_id = $q.data.queue_id }
+    Check 'cancel_queued: schon gesendet -> not_found/already_sent (#460)' ($q.data.queue_id -gt 0 -and (Code $cz) -eq 'not_found' -and $cz.data.error.reason -eq 'already_sent') $cz.text
     Start-Sleep 6
     Check 'Ohne Stop bleibt working; eine Unterbrechung von vor der Meldung ist kein Beleg (#282)' ((& $stOf) -eq 'working') "status=$(& $stOf)"
     [IO.File]::AppendAllText($trFile, ($trPrompt + $trStop), $u8n)
@@ -1045,6 +1068,11 @@ $wait
   Check 'template: template_ignored nennt die weggelassenen Optionen' (-not $t1.err -and $ign -contains 'add_dir' -and $ign -contains 'allowed_tools' -and $ign -contains 'mcp_config' -and $ign -contains 'safe-mode' -and $ign -contains 'plugin_dir' -and $ign -contains 'system_prompt') $t1.text
   Check 'template ohne riskante Optionen: template_ignored leer' (-not $t4.err -and ($t4.data.PSObject.Properties.Name -contains 'template_ignored') -and @($t4.data.template_ignored).Count -eq 0) $t4.text
   Check 'template mit kind=chat -> bad_args' ((Code (Tool 'create_session' @{ template = 'smoke-plain'; kind = 'chat' })) -eq 'bad_args')
+  # #460 Teil 4: list_templates nennt Vorlagen ohne Prompt-Texte, Startbefehle, System-Prompts oder MCP-Konfiguration
+  $lt = Tool 'list_templates'
+  $ltT = @($lt.data.templates | Where-Object name -eq 'smoke-tpl') | Select-Object -First 1
+  Check 'list_templates: smoke-tpl mit Shell, Modell, Tags; Gruppen-Vorlage mit items; Admin-Profil markiert (#460)' (-not $lt.err -and $ltT.kind -eq 'terminal' -and $ltT.shell -eq 'powershell' -and $ltT.model -eq 'haiku' -and (@($ltT.tags) -contains 'smoke') -and @((@($lt.data.templates | Where-Object name -eq 'smoke-group'))[0].items).Count -eq 2 -and (@($lt.data.profiles | Where-Object { $_.id -eq 77 }))[0].admin -eq $true -and (@($lt.data.shells | Where-Object default))[0].id -eq 'powershell') $lt.text
+  Check 'list_templates: nie System-Prompt, Notizen, MCP-Datei, Startbefehle oder Programm-Argumente (#460)' ($lt.text -notmatch 'Template prompt' -and $lt.text -notmatch 'tpl-note' -and $lt.text -notmatch [regex]::Escape((Split-Path $mcpCfg -Leaf)) -and $lt.text -notmatch 'echo smoke-custom' -and $lt.text -notmatch 'dangerously') $lt.text
   foreach ($x in @($t1, $t2, $t3, $t4)) { if ($x.data.id) { [void](Tool 'close_session' @{ session = $x.data.id }) } }
   # Sitzung des Nutzers: Start von aussen (wie aus dem Explorer) per --open --claude -> alle Standards.
   $before = @((Tool 'list_sessions').data.sessions | ForEach-Object id)
@@ -1426,6 +1454,29 @@ c.close()
   Check 'Fehlermeldung beachtet --lang trotz Fehler' ($ue.code -eq 2 -and $ue.err -match 'Unbekannte Option') $ue.err
   $me = Run-Exe 'mcp --tray'
   Check 'mcp-Fehler nur auf stderr (stdout bleibt leer)' ($me.code -eq 2 -and $me.out -eq '' -and $me.err -match '--tray') "$($me.out)|$($me.err)"
+  # #460 Teil 4: Werkzeug-Profil der Bruecke (mcp --tools) – nur ein Filter von tools/list, keine Grenze
+  $tw = Run-Exe '--tools core'
+  Check '--tools ohne mcp: Exit-Code 2 (#460)' ($tw.code -eq 2 -and $tw.err -match '--tools') "$($tw.code) $($tw.err)"
+  $tn = Run-Exe 'mcp --tools core,gibts_nicht'
+  Check 'mcp --tools mit unbekanntem Werkzeug: Exit-Code 2, nennt es (#460)' ($tn.code -eq 2 -and $tn.err -match 'gibts_nicht' -and $tn.out -eq '') "$($tn.code) $($tn.err)"
+  $keepB = $script:bridge
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "$dir\paneldeck.exe"; $psi.Arguments = 'mcp --tools core'
+  $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+  $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $script:bridge = [System.Diagnostics.Process]::Start($psi); $script:rpc = 0
+  try {
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $core = @('overview', 'whoami', 'list_sessions', 'get_session', 'read_terminal', 'wait_for_status', 'wait_for_output', 'send_text', 'send_keys', 'run_command', 'queue_prompt', 'create_session', 'find_tool', 'help')
+    $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+    Check 'mcp --tools core: tools/list nur mit Werkzeugen aus core (#460)' ($names.Count -ge 3 -and ($names -contains 'whoami') -and -not ($names | Where-Object { $core -notcontains $_ })) ($names -join ',')
+    $hid = Tool 'list_todos'
+    Check 'mcp --tools core: ausgeblendetes Werkzeug ist trotzdem aufrufbar (kein unknown_tool) (#460)' ($hid.data.error.reason -ne 'unknown_tool') $hid.text
+  } finally {
+    try { $script:bridge.StandardInput.Close(); [void]$script:bridge.WaitForExit(3000) } catch {}
+    if (-not $script:bridge.HasExited) { $script:bridge.Kill() }
+    $script:bridge = $keepB; $script:rpc = 0
+  }
 
   # Standard-Hub (Stufe Aus) + Hub mit --data-dir + Hub mit --profile p1 + Hub mit PANELDECK_DATA, alle gleichzeitig
   Set-Level 'Off'

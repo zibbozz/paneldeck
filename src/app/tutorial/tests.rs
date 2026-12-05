@@ -191,7 +191,7 @@ fn home(s: Spot) -> Home {
         TabShortcuts => Home::Settings(Page::Shortcuts),
         TabProfiles => Home::Settings(Page::TerminalProfiles),
         McpLevel | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
-        McpRegister | McpSysprompt => Home::Settings(Page::AgentsSetup),
+        McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
         McpLog => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
         DataCleanup => Home::Settings(Page::DataMaintenance),

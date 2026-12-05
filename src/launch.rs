@@ -123,6 +123,18 @@ pub fn mcp_args(instance_args: &[String]) -> Vec<String> {
     std::iter::once("mcp".to_string()).chain(instance_args.iter().cloned()).collect()
 }
 
+/// Instanz-Argumente plus Werkzeug-Profil der Brücke (`--tools <spec>`, #460) für die Registrier-Zeile; `""`/`full` =
+/// keine Angabe. Der Servername hängt nicht davon ab (`Instance::from_args` übergeht `--tools`).
+pub fn with_tools(inst_args: &[String], tools: &str) -> Vec<String> {
+    let mut v = inst_args.to_vec();
+    let t = tools.trim();
+    if !t.is_empty() && t != "full" {
+        v.push("--tools".to_string());
+        v.push(t.to_string());
+    }
+    v
+}
+
 /// Zeichen, die ein Argument nie enthalten darf: `"` (in Windows-Pfaden unmöglich, würde aber jede Quotierung
 /// aufbrechen), `%` (Explorer ersetzt `%1`/`%V`…, cmd.exe Umgebungsvariablen) und Steuerzeichen (Zeilenumbrüche).
 pub fn check_arg(a: &str) -> Result<(), String> {
@@ -371,6 +383,11 @@ mod tests {
         assert_eq!(context_command(&exe, &a, true, "%V").unwrap(), "\"C:\\pd\\paneldeck.exe\" --profile work --claude --open \"%V\"");
         assert_eq!(mcp_args(&a), s(&["mcp", "--profile", "work"]));
         assert_eq!(claude_add_command(&exe, &a).unwrap(), "claude mcp add --scope user paneldeck-work -- \"C:\\pd\\paneldeck.exe\" mcp --profile work");
+        // Werkzeug-Profil (#460): hinten angehängt, Servername bleibt
+        let t = with_tools(&a, "core,editor_read");
+        assert_eq!(claude_add_command(&exe, &t).unwrap(), "claude mcp add --scope user paneldeck-work -- \"C:\\pd\\paneldeck.exe\" mcp --profile work --tools core,editor_read");
+        assert_eq!(with_tools(&a, "full"), a);
+        assert_eq!(with_tools(&a, " "), a);
         let d = s(&["--data-dir", "D:\\My Data\\"]);
         assert_eq!(run_command(&exe, &d).unwrap(), "\"C:\\pd\\paneldeck.exe\" --data-dir \"D:\\My Data\\\\\" --tray");
         assert!(run_command(&exe, &s(&["--data-dir", "D:\\100%"])).is_err());

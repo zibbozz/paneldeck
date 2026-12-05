@@ -177,6 +177,8 @@ struct Entry {
     restored: Option<Restored>,
     /// Die Warteschlange wartet, weil in der Eingabezeile von Claude ein Entwurf steht (#447; Hinweis in der Kopfzeile).
     queue_draft_wait: bool,
+    /// Kennungen der Warteschlangen-Einträge für Agenten (#460, nur im Speicher; `meta.queue` bleibt eine Textliste).
+    queue_tags: mcp::queue::QueueTags,
 }
 
 /// Wie eine Sitzung beim Programmstart zurückkam (#455).
@@ -237,7 +239,7 @@ impl Entry {
     fn new(meta: SessionMeta) -> Self {
         let launched_claude = meta.claude && meta.kind != SessionKind::Chat;
         let launched_opts = if launched_claude { meta.claude_opts_eff().0 } else { Default::default() };
-        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false }
+        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false, queue_tags: Default::default() }
     }
     /// Chat-Sitzung mit geladenem Verlauf (kein Terminal, keine PTY).
     fn new_chat(meta: SessionMeta, chat: ChatState) -> Self {
@@ -340,6 +342,8 @@ impl Entry {
         if self.meta.queue.is_empty() {
             return;
         }
+        // Kennung mitnehmen (#460): danach `state: "sent"` für `get_session`, `cancel_queued` liefert `already_sent`.
+        let tag = self.queue_tags.take_front(&self.meta.queue);
         let text = self.meta.queue.remove(0);
         match &self.live {
             // In eine beendete Shell geht nichts mehr: der Prompt bleibt in der Warteschlange.
@@ -347,8 +351,16 @@ impl Entry {
                 s.send_text(&text, true);
                 self.assume_working();
                 self.queue_active = true;
+                if let Some(t) = tag {
+                    self.queue_tags.mark_sent(t);
+                }
             }
-            _ => self.meta.queue.insert(0, text),
+            _ => {
+                self.meta.queue.insert(0, text);
+                if let Some(t) = tag {
+                    self.queue_tags.put_front(t);
+                }
+            }
         }
     }
 

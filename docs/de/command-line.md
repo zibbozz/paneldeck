@@ -4,7 +4,7 @@
 
 ```
 paneldeck.exe [Optionen]
-paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de]
+paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]
 ```
 
 `paneldeck.exe --help` gibt dieselben Informationen aus, mit einem Beispiel zu jeder Option. Hilfe, Version und Fehlermeldungen erscheinen in der Konsole des aufrufenden Terminals (cmd, PowerShell); ohne Konsole (z. B. Win+R oder eine Verknüpfung) zeigt ein Meldungsfenster den Text.
@@ -109,10 +109,13 @@ Genau ein Argument ohne Option, das ein vorhandener Ordner ist, wirkt wie `--ope
     paneldeck.exe "C:\Dev\meine-app"
 
 ### mcp
-Startet den MCP-Server für KI-Agenten über stdin/stdout und spricht mit dem laufenden Paneldeck. Den Hub sucht er in dieser Reihenfolge: `--data-dir`/`--profile`, das Paneldeck-Terminal, aus dem er gestartet wurde, dann die Suche des Datenordners unten. Nach `mcp` sind nur `--data-dir`, `--profile`, `--lang` und `--help` erlaubt. Die Agenten-Schnittstelle muss unter *Einstellungen → Agenten → Zugriff* eingeschaltet sein – siehe [Agenten-Schnittstelle](agent-interface.md).
+Startet den MCP-Server für KI-Agenten über stdin/stdout und spricht mit dem laufenden Paneldeck. Den Hub sucht er in dieser Reihenfolge: `--data-dir`/`--profile`, das Paneldeck-Terminal, aus dem er gestartet wurde, dann die Suche des Datenordners unten. Nach `mcp` sind nur `--data-dir`, `--profile`, `--lang`, `--tools` und `--help` erlaubt. Die Agenten-Schnittstelle muss unter *Einstellungen → Agenten → Zugriff* eingeschaltet sein – siehe [Agenten-Schnittstelle](agent-interface.md).
 
     claude mcp add paneldeck --scope user -- "C:\Program Files\Paneldeck\paneldeck.exe" mcp
     paneldeck.exe mcp --profile arbeit
+    paneldeck.exe mcp --tools core,editor_read
+
+`--tools <liste>` (seit 3.7.0) zeigt dem Agenten in `tools/list` nur einen Teil der Werkzeuge: die Profile `full` (Standard), `core`, `read`, `sessions`, `planning`, `editor` und einzelne Werkzeugnamen, mit Komma getrennt (Groß-/Kleinschreibung egal). Ein unbekanntes Profil oder Werkzeug, eine leere Liste oder `--tools` ohne `mcp` ist ein Fehler (Exit-Code 2). Ein Profil ist keine Sicherheitsgrenze: Paneldeck nimmt weiter jeden Aufruf an, den die Stufe erlaubt – siehe [Werkzeug-Profile](agent-interface.md#werkzeug-profile).
 
 ## Suche des Datenordners
 Der Datenordner wird in dieser Reihenfolge gewählt (der erste Treffer gilt):

@@ -177,7 +177,28 @@ pub const DOCS: &[ToolDoc] = &[
         name: "queue_prompt",
         purpose: "Queues a prompt for a Claude Code session; it is sent as soon as Claude is ready (at once if it already is).",
         usage: &["Only for Claude sessions (`not_claude` otherwise). Afterwards wait with wait_for_status and read the result with read_terminal."],
-        examples: &[(r#"{"session": 4, "prompt": "Summarise the failing tests."}"#, "give Claude in session 4 a task")],
+        examples: &[
+            (r#"{"session": 4, "prompt": "Summarise the failing tests."}"#, "give Claude in session 4 a task"),
+            (r#"{"session": 4, "prompt": "Run the linter.", "if_input_empty": true}"#, "only if the user is not typing there"),
+        ],
+    },
+    ToolDoc {
+        name: "cancel_queued",
+        purpose: "Takes one of your own waiting prompts back out of a session's queue, by the `queue_id` that queue_prompt or create_session returned.",
+        usage: &["Only your own entries (`forbidden` otherwise); a prompt already sent cannot be taken back (`not_found`, reason `already_sent`)."],
+        examples: &[(r#"{"session": 4, "queue_id": 17}"#, "take back the prompt 17 queued for session 4")],
+    },
+    ToolDoc {
+        name: "overview",
+        purpose: "One compact overview: server (version, level, mode, `boot_id`), you, the sessions you can see in short (sessions that wait for the user first), open approvals and crashed or failed processes.",
+        usage: &["Use it first to get your bearings; `truncated: true` means lists were cut – then use list_sessions or list_processes."],
+        examples: &[("{}", "what is going on")],
+    },
+    ToolDoc {
+        name: "list_templates",
+        purpose: "Lists the user's templates (shell, folder, Claude options, tags, variable names), the folders of the session tree, the shells and profiles – never variable values, start prompts, start commands or MCP configuration.",
+        usage: &["Start a terminal template with create_session and `template`. Administrator profiles are never usable."],
+        examples: &[("{}", "which templates can I start")],
     },
     ToolDoc {
         name: "rename_session",

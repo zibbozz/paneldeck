@@ -69,6 +69,8 @@ spots! {
     McpLevel = "settings.agents.level",
     AgentAccess = "settings.agents.access",
     McpRegister = "settings.agents.register",
+    // Werkzeug-Profil der Registrier-Zeile (#460, 3.7.0)
+    McpToolsProfile = "settings.agents.tools_profile",
     McpSysprompt = "settings.agents.system_prompt",
     // Umgebungsvariablen der Sitzungen (#384, 3.2.0)
     McpSessionEnv = "settings.agents.session_env",

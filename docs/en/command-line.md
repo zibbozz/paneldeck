@@ -4,7 +4,7 @@
 
 ```
 paneldeck.exe [options]
-paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de]
+paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de] [--tools <list>]
 ```
 
 `paneldeck.exe --help` prints the same information, with an example for every option. The help, the version and error messages go to the console of the calling terminal (cmd, PowerShell); without a console (e.g. Win+R or a shortcut) a message box shows the text.
@@ -109,10 +109,13 @@ Exactly one argument without an option that is an existing folder works like `--
     paneldeck.exe "C:\Dev\my-app"
 
 ### mcp
-Runs the MCP server for AI agents over stdin/stdout and talks to the running Paneldeck. It finds the hub in this order: `--data-dir`/`--profile`, the Paneldeck terminal it was started from, then the data folder lookup below. Only `--data-dir`, `--profile`, `--lang` and `--help` are allowed after `mcp`. The agent interface must be enabled in *Settings → Agents → Access* – see [Agent interface](agent-interface.md).
+Runs the MCP server for AI agents over stdin/stdout and talks to the running Paneldeck. It finds the hub in this order: `--data-dir`/`--profile`, the Paneldeck terminal it was started from, then the data folder lookup below. Only `--data-dir`, `--profile`, `--lang`, `--tools` and `--help` are allowed after `mcp`. The agent interface must be enabled in *Settings → Agents → Access* – see [Agent interface](agent-interface.md).
 
     claude mcp add paneldeck --scope user -- "C:\Program Files\Paneldeck\paneldeck.exe" mcp
     paneldeck.exe mcp --profile work
+    paneldeck.exe mcp --tools core,editor_read
+
+`--tools <list>` (since 3.7.0) shows the agent only part of the tools in `tools/list`: the profiles `full` (default), `core`, `read`, `sessions`, `planning`, `editor` and single tool names, separated by commas (case does not matter). An unknown profile or tool, an empty list or `--tools` without `mcp` is an error (exit code 2). A profile is no security boundary: Paneldeck still accepts every call the level allows – see [Tool profiles](agent-interface.md#tool-profiles).
 
 ## Data folder lookup
 The data folder is chosen in this order (the first match wins):

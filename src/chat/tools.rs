@@ -122,6 +122,8 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "delete_comment",
     // llama.cpp (#404): Modelle laden
     "load_model",
+    // Eigenen Warteschlangen-Eintrag zurücknehmen (#460, Detail 32)
+    "cancel_queued",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
@@ -673,7 +675,8 @@ pub fn starts_agent(tool: &str, args: &Value) -> Option<&'static str> {
     match tool {
         "create_session" => {
             let claude = args.get("claude").and_then(|v| v.as_bool()) == Some(true);
-            let prompt = args.get("prompt").and_then(|v| v.as_str()).is_some_and(|p| !p.trim().is_empty());
+            // `initial_prompt` ist ein Zweitname von `prompt` (#460) und zählt genauso.
+            let prompt = ["prompt", "initial_prompt"].iter().any(|k| args.get(*k).and_then(|v| v.as_str()).is_some_and(|p| !p.trim().is_empty()));
             // Eine Terminal-Vorlage (#244) kann Claude starten, solange der Aufruf es nicht ausdrücklich abschaltet.
             let template = args.get("template").and_then(|v| v.as_str()).is_some_and(|t| !t.trim().is_empty()) && args.get("claude").and_then(|v| v.as_bool()) != Some(false);
             (claude || prompt || template).then_some(SPAWN_CLAUDE_MESSAGE)
@@ -1396,6 +1399,7 @@ mod tests {
         for (tool, args, msg) in [
             ("create_session", json!({"claude": true}), SPAWN_CLAUDE_MESSAGE),
             ("create_session", json!({"prompt": "do things"}), SPAWN_CLAUDE_MESSAGE),
+            ("create_session", json!({"initial_prompt": "do things"}), SPAWN_CLAUDE_MESSAGE),
             // Eine Terminal-Vorlage kann Claude starten (#244).
             ("create_session", json!({"template": "API"}), SPAWN_CLAUDE_MESSAGE),
             ("run_command", json!({"session": 9, "command": "paneldeck mcp"}), SPAWN_BRIDGE_MESSAGE),
