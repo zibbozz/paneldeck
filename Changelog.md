@@ -36,7 +36,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Data format: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; only written when set); chat files → `knowledge` (base and mode) and on answers `knowledge_sources`; all optional. The bases live in `knowledge/` in the data folder (`bases.json` plus one SQLite file per base; their inner format is internal).
 - Tutorial: a step for the knowledge base in the basics tour.
 
-## [3.7.0] - WIP
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -77,7 +77,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - Agent interface: **one agent outside Paneldeck can no longer close or link the sessions another agent outside Paneldeck created** (#460). Until now every external agent counted as the creator of every session any external agent had created. A session an external agent creates now belongs to exactly its bridge process (key = hash of process ID and start time, determined by Paneldeck, never taken from the client; replies only show `ext-xxxx`). When that bridge ends, the session falls back to "all agents outside Paneldeck" as before. Sessions created before 3.7.0 keep the old rule until someone takes over ownership.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
