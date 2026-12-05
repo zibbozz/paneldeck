@@ -17,6 +17,7 @@ use crate::templates::{self, Template, TplItem};
 use crate::platform::tray::{Tray, TrayCmd};
 use crate::shells::{self, ShellSpec};
 use crate::state::{self, Lang, Profile, Project, SavedState, SessionKind, SessionMeta, Settings};
+use crate::statusline;
 use crate::chat::{self as chatmod, ChatBackend, ChatState};
 use crate::terminal::{CmdDone, Session, SpawnOptions};
 use crate::termview;
@@ -70,6 +71,7 @@ mod osc52;
 mod link_ask;
 mod data_issues;
 mod list_edit;
+mod llama_fit_ui;
 mod llama_settings_ui;
 mod llama_ui;
 mod opts_tabs;
@@ -90,6 +92,7 @@ mod shot_start;
 #[cfg(unix)]
 mod secret_ui;
 mod sidebar;
+mod sysprompts_ui;
 mod sysprompt_ui;
 mod taint;
 mod tasks_ui;
@@ -685,6 +688,9 @@ struct NewOpts {
     project: Option<u64>,
     /// Chat statt Terminal: mit diesem Server/Modell (kein Prozess, Verlauf in `chats/<id>.json`).
     chat: Option<state::ChatMeta>,
+    /// Systemprompt des neuen Chats (#479): `Some(…)` = gewählt (Dialog „Neuer Chat“, Duplikat; `Some(None)` = keiner),
+    /// `None` = der Standard des Modells (so legen Agenten Chats an – sie können keinen Prompt wählen).
+    sys_prompt: Option<Option<crate::user_prompts::ChatPrompt>>,
     /// Eigene Farbe (Dialog „Neue Sitzung“, #292); None = Farbe des Profils bzw. automatisch.
     color: Option<[u8; 3]>,
     tags: Vec<String>,
@@ -1003,6 +1009,9 @@ pub struct App {
     new_dialog: Option<NewDialog>,
     /// Dialog „Neuer Chat“ (Server und Modell wählen).
     new_chat: Option<models_ui::NewChatDlg>,
+    /// Bibliothek der Systemprompts für Chats (#479; `system-prompts.json`) und der Zustand ihrer Einstellungsseite.
+    sys_prompts: Vec<crate::user_prompts::Entry>,
+    sysprompt_ui: sysprompts_ui::State,
     confirm_close: Option<closing::CloseAsk>,
     /// Rückfrage „Sitzung neu laden?“ (#169).
     reload_ask: Option<session_settings::ReloadAsk>,
@@ -1058,6 +1067,17 @@ pub struct App {
     /// Die globalen Hooks stammen von einer älteren Version und decken nicht alle Ereignisse ab: Sitzungen bekommen die
     /// Hooks dann zusätzlich per `--settings`.
     hooks_incomplete: bool,
+    /// Paneldeck ist als Statuszeile von Claude Code eingetragen (#457, nur lesend aus der settings.json).
+    statusline_on: bool,
+    /// Fehlermeldung beim Ein-/Ausschalten der Statuszeile.
+    statusline_msg: String,
+    /// Limits (5 h/7 Tage, kontoweit) und Kontext/Modell je Sitzung aus den Statuszeilen (#457).
+    statusboard: statusline::Board,
+    /// Die Sicherung des früheren Statuszeilen-Befehls passt nicht mehr zur Prüfsumme (außerhalb von Paneldeck geändert,
+    /// #457 Review L4): `--statusline` führt ihn nicht aus; Hinweis im Tooltip der Claude-Sitzungen.
+    statusline_blocked: bool,
+    /// Letzte Prüfung von `statusline_blocked` (beim Eintreffen von Meldungen höchstens alle 30 s).
+    statusline_checked: Option<Instant>,
     /// Letzte Gegenprobe des Claude-Status (`claude_status_tick`).
     last_status_check: Instant,
     hooks_msg: String,
@@ -1366,6 +1386,8 @@ impl App {
         state::set_lang(settings.language);
         // llama.cpp (#404): eigener, leerer Arbeitsordner der Server, bevor irgendetwas (auch ein Agent) laden kann.
         crate::llm::llamacpp::manager::manager().set_work_dir(llama_ui::work_dir(&dir));
+        // Exakte Speicher-Vorschau (#409): die gemerkten Abstürze von `llama-fit-params` liegen im Datenordner.
+        crate::llm::llamacpp::fit_service::service().set_data_dir(dir.clone());
         // Vor dem Wiederherstellen der Sitzungen: welche ConPTY neue Sitzungen bekommen (#183).
         crate::platform::conpty::USE_BUNDLED.store(settings.bundled_conpty, std::sync::atomic::Ordering::Relaxed);
         let (mut saved, startup_note) = state::load_saved(&dir.join("state.json"));
@@ -1443,6 +1465,8 @@ impl App {
             spawn_notes: Default::default(),
             new_dialog: None,
             new_chat: None,
+            sys_prompts: Vec::new(),
+            sysprompt_ui: Default::default(),
             confirm_close: None,
             reload_ask: None,
             conv_pick: Default::default(),
@@ -1479,6 +1503,11 @@ impl App {
             hooks_global: false,
             hooks_foreign: None,
             hooks_incomplete: false,
+            statusline_on: false,
+            statusline_msg: String::new(),
+            statusboard: statusline::Board::default(),
+            statusline_blocked: false,
+            statusline_checked: None,
             last_status_check: Instant::now(),
             hooks_msg: String::new(),
             // Linux-AppImage: die `.AppImage`-Datei (Selbst-Update, Neustart, Integrationen), nicht das eingehängte Abbild.
@@ -1591,11 +1620,14 @@ impl App {
         crate::afford::install(&cc.egui_ctx); // Hand-Zeiger über allem, was wie ein Knopf funktioniert (#187)
         app.reload_themes();
         app.prompts = state::load_json(&app.dir.join("prompts.json")).unwrap_or_else(|| prompts::defaults(state::persisted_lang(app.settings.language)));
+        app.sys_prompts = crate::user_prompts::load(&app.dir);
         if let Some(h) = &app.hook_server {
             hooks::write_ipc_file(&app.dir, h.port, &h.ipc_token);
         }
         app.hooks_file = hooks::write_session_settings(&app.dir, &app.exe);
         app.refresh_hooks_global();
+        app.repair_statusline();
+        app.refresh_statusline();
         if let Some(other) = &app.hooks_foreign {
             app.spawn_notes.borrow_mut().push(hooks_foreign_note(other));
         }
@@ -2129,6 +2161,60 @@ impl App {
         self.hooks_global = path.as_deref().is_some_and(hooks::global_installed);
         self.hooks_foreign = if self.hooks_global { path.as_deref().and_then(|p| hooks::global_foreign_exe(p, &self.exe)) } else { None };
         self.hooks_incomplete = self.hooks_global && path.as_deref().is_some_and(hooks::global_incomplete);
+    }
+
+    /// Stand der Statuszeile neu lesen (nur lesend): ist Paneldeck in der settings.json eingetragen, und passt die
+    /// Sicherung des früheren Befehls noch zu ihrer Prüfsumme?
+    fn refresh_statusline(&mut self) {
+        let path = hooks::global_settings_path();
+        self.statusline_on = path.as_deref().is_some_and(statusline::installed);
+        self.statusline_blocked = self.statusline_on && path.as_deref().is_some_and(|p| statusline::previous_command(p, std::slice::from_ref(&self.dir)) == statusline::Previous::Blocked);
+        self.statusline_checked = Some(Instant::now());
+    }
+
+    /// Beim Start (#457 Review L6): zeigt unser `statusLine`-Eintrag auf eine .exe, die es nicht mehr gibt, auf diese
+    /// umschreiben (die Sicherung des früheren Eintrags bleibt). Fehler werden still übergangen (nur lesend geprüft).
+    fn repair_statusline(&mut self) {
+        if let Some(p) = hooks::global_settings_path() {
+            let _ = statusline::repair(&p, &self.exe, Some(self.dir.as_path()));
+        }
+    }
+
+    /// Statuszeile ein- oder ausschalten (#457): trägt Paneldeck als `statusLine` ein bzw. spielt den früheren Eintrag zurück.
+    pub(super) fn set_statusline(&mut self, on: bool) {
+        self.statusline_msg = match hooks::global_settings_path() {
+            Some(p) => match if on { statusline::install(&p, &self.exe, Some(self.dir.as_path())) } else { statusline::uninstall(&p).and_then(|()| statusline::forget_trust(&self.dir, &p)) } {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            },
+            None => state::t("~/.claude nicht gefunden", "~/.claude not found").into(),
+        };
+        if !on {
+            self.statusboard = statusline::Board::default();
+        }
+        self.refresh_statusline();
+    }
+
+    /// Meldungen von `--statusline` einarbeiten (#457).
+    fn poll_statusline(&mut self) {
+        let msgs: Vec<statusline::Report> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
+        if msgs.is_empty() {
+            return;
+        }
+        let now = statusline::now_secs();
+        for r in msgs {
+            // Wie die Hooks (#260): nur von einer Claude-Sitzung mit dem Schlüssel ihres laufenden Starts. Alles andere
+            // (unbekannte Sitzung, Chat, Terminal ohne Claude, falscher oder fehlender Schlüssel) ändert nichts – auch
+            // nicht die Limits.
+            let session = self.entries.get(&r.session).map(|e| (e.is_claude(), e.session_key.as_str()));
+            if statusline::admit(session, r.key.as_deref()) {
+                self.statusboard.apply(Some(r.session), r.info, now);
+            }
+        }
+        self.statusboard.retain_sessions(|id| self.entries.contains_key(&id));
+        if self.statusline_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+            self.refresh_statusline();
+        }
     }
 
     /// Hat ein Terminal den Tastaturfokus?
@@ -2681,7 +2767,12 @@ impl App {
                 // `\\wsl.localhost\<D>\…` – die Datei-Werkzeuge des Chats arbeiten über den Windows-Zugriff (#392).
                 let cwd = self.chat_root(&meta.cwd, meta.project);
                 let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, ..meta };
-                let mut chat = ChatState::new(chatmod::ChatFile::default(), None);
+                // Systemprompt (#479): gewählt, sonst der Standard des Modells – als Momentaufnahme im Chat.
+                let sys_prompt = match o.sys_prompt.clone() {
+                    Some(p) => p,
+                    None => meta.chat.as_ref().and_then(|c| self.settings.llm_servers.iter().find(|s| s.id == c.server).map(|s| (s, &c.model))).and_then(|(s, m)| crate::user_prompts::model_default(&self.sys_prompts, &s.model_cfg(m))),
+                };
+                let mut chat = ChatState::new(chatmod::ChatFile { system_prompt: sys_prompt, ..Default::default() }, None);
                 chat.focus_input = true;
                 Entry::new_chat(meta, chat)
             }
@@ -3763,6 +3854,7 @@ impl App {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         serde_json::to_vec(&self.settings.llm_servers).unwrap_or_default().hash(&mut h);
         serde_json::to_vec(&self.settings.chat_prompt_parts).unwrap_or_default().hash(&mut h);
+        self.settings.chat_user_name.hash(&mut h);
         crate::mcp::expert_mode().hash(&mut h);
         let base = h.finish();
         for id in idle {
@@ -3770,6 +3862,7 @@ impl App {
             let (Some(c), Some(meta)) = (e.chat.as_ref(), e.meta.chat.as_ref()) else { continue };
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (base, c.rev(), c.token_scale.to_bits(), &meta.server, &meta.model, &e.meta.cwd, self.chat_project_cap(id).as_u8()).hash(&mut h);
+            c.file.system_prompt.as_ref().map(|p| &p.text).hash(&mut h);
             self.projects.iter().find(|p| p.id == e.meta.project).map(|p| &p.name).hash(&mut h);
             let key = h.finish();
             if c.context_key == Some(key) {
@@ -3872,6 +3965,8 @@ impl App {
             images: self.chat_turn_images(id),
             // Stufe des Projekts (#386, Review 3.2.0): Werkzeuge, Prompt und Kontext der Anfrage folgen ihr.
             project_cap: self.chat_project_cap(id),
+            user_prompt: e.and_then(|e| e.chat.as_ref()).and_then(|c| c.file.system_prompt.clone()),
+            user_name: self.settings.chat_user_name.clone(),
         }
     }
 
@@ -4858,6 +4953,7 @@ impl App {
                             window: Some(src.meta.window),
                             project: Some(src.meta.project),
                             chat: Some(chat),
+                            sys_prompt: Some(src.chat.as_ref().and_then(|c| c.file.system_prompt.clone())),
                             ..NewOpts::default()
                         };
                         self.new_session(ctx, o);
@@ -5031,6 +5127,7 @@ impl eframe::App for App {
         self.quit_guard(ctx);
 
         self.poll_hooks(ctx);
+        self.poll_statusline();
         self.poll_shell(ctx);
         self.claude_status_tick(ctx);
         self.poll_vt(ctx);

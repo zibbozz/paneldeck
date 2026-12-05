@@ -119,12 +119,19 @@ pub(super) fn keeps_on_retrigger(prev: Option<Option<usize>>, now: Option<usize>
     !matches!((prev, now), (Some(Some(_)), None))
 }
 
+/// #466: Solange der Farbwähler offen ist, gibt es kein Maus-Hover (das Popup würde den Farbwähler verdecken).
+/// `delay` = Ruhezeit der Einstellung (`None` = Hover aus).
+pub(super) fn hover_delay(delay: Option<Duration>, picker_open: bool) -> Option<Duration> {
+    if picker_open { None } else { delay }
+}
+
 impl EditorUi {
     /// Je Bild nach dem Zeichnen des Texts: Maus über Zeichen `at` (`None` = nicht über dem Text). Fragt nach der
     /// Ruhezeit (`delay`, `None` = Hover aus); schließt das Popup, wenn die Maus Wort und Popup verlässt.
     pub(super) fn hover_pointer(&mut self, doc: u64, g: u64, at: Option<(usize, Pos2)>, pointer: Option<Pos2>, delay: Option<Duration>) -> bool {
-        let Some(delay) = delay else {
+        let Some(delay) = hover_delay(delay, self.smart.ext.picker.is_some()) else {
             self.smart.info.hover = self.smart.info.hover.take().filter(|h| h.by_key);
+            self.smart.info.rest = None;
             return false;
         };
         // #427: Beim Ziehen am Rand bleibt das Popup offen, auch wenn der Zeiger es kurz verlässt.
@@ -339,6 +346,16 @@ mod tests {
 
     fn ch(s: &str) -> Vec<char> {
         s.chars().collect()
+    }
+
+    /// #466: Bei offenem Farbwähler gibt es kein Maus-Hover, sonst bleibt die Ruhezeit der Einstellung.
+    #[test]
+    fn no_hover_while_color_picker_is_open() {
+        let d = Some(Duration::from_millis(500));
+        assert_eq!(hover_delay(d, false), d, "ohne Farbwähler unverändert");
+        assert_eq!(hover_delay(None, false), None, "Hover aus bleibt aus");
+        assert_eq!(hover_delay(d, true), None, "Farbwähler offen: kein Hover");
+        assert_eq!(hover_delay(None, true), None);
     }
 
     /// #427: Die Größe des Hover-Popups bleibt zwischen Mindest- und Höchstgröße und im Bildschirm.

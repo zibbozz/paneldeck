@@ -1555,12 +1555,24 @@ pub(crate) mod tests {
         assert!(!c.hover(&a, p0, 17), "beendet: nichts mehr");
     }
 
+    /// Temp-Ordner in der aufgelösten Form (macOS: `/var/…` ist ein Link auf `/private/var/…`): Die Smart-Modus-Tests
+    /// vertrauen einem Ordner und vergleichen später mit der aufgelösten Projektwurzel; mit dem Link-Pfad passte beides nie.
+    pub(crate) fn temp_root() -> PathBuf {
+        let t = std::env::temp_dir();
+        // Windows: `canonicalize` liefert `\?\…`, das die Ordnerprüfung ablehnt – dort ist der Pfad ohnehin eindeutig.
+        if cfg!(unix) { std::fs::canonicalize(&t).unwrap_or(t) } else { t }
+    }
+
     /// Ersatz-Server als eigener Prozess (`examples/fake_lsp.rs`, von `cargo test` gebaut); fehlt er, wird übersprungen.
     pub(crate) fn fake_server_exe() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
-        let dir = exe.parent()?.parent()?.join("examples");
-        let p = dir.join(if cfg!(windows) { "fake_lsp.exe" } else { "fake_lsp" });
-        p.is_file().then_some(p)
+        let name = if cfg!(windows) { "fake_lsp.exe" } else { "fake_lsp" };
+        // Nicht nur `<Zielordner>/deps/../examples`: neuere Cargo-Versionen legen das Testprogramm anders ab (z. B.
+        // `build/<Paket>/<Hash>/out/`), darum alle Ordner über dem Programm absuchen.
+        let found = exe.ancestors().skip(1).take(6).map(|d| d.join("examples").join(name)).find(|p| p.is_file());
+        // In der CI (Umgebungsvariable `CI`) darf der Ersatz-Server nicht still fehlen: sonst bestehen die Tests, ohne zu laufen.
+        assert!(found.is_some() || std::env::var_os("CI").is_none(), "fake_lsp nicht gefunden (gesucht über {})", exe.display());
+        found
     }
 
     #[test]

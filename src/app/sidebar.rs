@@ -61,6 +61,9 @@ impl App {
                 self.procs_section(ui);
             }
 
+            // Limits des Kontos (5 Stunden, 7 Tage) aus den Statuszeilen von Claude Code (#457)
+            self.limits_header(ui);
+
             // Werkzeugleiste
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
@@ -541,6 +544,19 @@ impl App {
                 segs.push((format!("Queue {}{}", e.meta.queue.len(), if e.meta.queue_paused { " ⏸" } else { "" }), style::brand()));
             }
         }
+        // Kontext und Modell laut Statuszeile (#457); der Kontext lässt sich per Klick zwischen Prozent und Token umschalten.
+        let live = if claude { self.statusboard.sessions.get(&id).cloned() } else { None };
+        let mut ctx_idx: Option<usize> = None;
+        if let Some(st) = &live {
+            if let Some(c) = statusline::context_label(&st.info, self.settings.claude_context_tokens) {
+                ctx_idx = Some(segs.len());
+                let col = st.info.ctx_percent.map(statusline::level_color).filter(|_| st.info.ctx_percent.is_some_and(|p| p >= 70.0)).unwrap_or(weak_c);
+                segs.push((format!("ctx {c}"), col));
+            }
+            if let Some(m) = &st.info.model {
+                segs.push((m.clone(), weak_c));
+            }
+        }
         if status_label.is_empty() {
             if let Some(code) = e.live.as_ref().and_then(|s| s.shell_state.lock().unwrap_or_else(|x| x.into_inner()).last_exit) {
                 if code != 0 {
@@ -557,6 +573,25 @@ impl App {
         }
         let has_notes = !e.meta.notes.trim().is_empty();
         let mut status_tip = String::new();
+        if let Some(st) = &live {
+            status_tip += &live_tip(&st.info, st.updated, lang);
+            status_tip.push('\n');
+        } else if claude && self.statusline_on {
+            // Z. B. ein Projekt mit eigener `statusLine` in `.claude/settings.json`: Paneldeck fasst Projektdateien nie an (#457).
+            status_tip += lang.t(
+                "Statuszeile: keine Daten (Claude meldet nichts, z. B. bei eigener statusLine im Projekt).",
+                "Status line: no data (Claude reports nothing, e.g. a project with its own statusLine).",
+            );
+            status_tip.push('\n');
+        }
+        if claude && self.statusline_blocked {
+            // Die Sicherung des früheren Statuszeilen-Befehls wurde außerhalb von Paneldeck geändert (#457 Review L4).
+            status_tip += lang.t(
+                "Statuszeile: Die Sicherung des früheren Befehls (paneldeck-statusline-backup.json) wurde außerhalb von Paneldeck geändert und wird nicht ausgeführt – Claude zeigt Paneldecks eigene Zeile. Prüfe die Datei; Ausschalten stellt ihren Eintrag in der settings.json wieder her.",
+                "Status line: the backup of the previous command (paneldeck-statusline-backup.json) was changed outside Paneldeck and is not run – Claude shows Paneldeck's own line. Check the file; switching the status line off restores its entry in settings.json.",
+            );
+            status_tip.push('\n');
+        }
         for part in [e.meta.notes.trim().to_string(), e.status_msg.clone()] {
             if !part.is_empty() {
                 status_tip += &part;
@@ -684,6 +719,7 @@ impl App {
             }
             p.with_clip_rect(text_clip).galley(Pos2::new(nx, name_y - g.size().y / 2.0), g, name_col);
             let mut sx = text_x;
+            let mut ctx_span: Option<(f32, f32)> = None;
             for (i, (txt, col)) in segs.iter().enumerate() {
                 if i > 0 {
                     let sep = p.layout_no_wrap("·".to_string(), FontId::proportional(11.5), weak_c);
@@ -693,7 +729,22 @@ impl App {
                 let g = p.layout_no_wrap(txt.clone(), FontId::proportional(11.5), *col);
                 let w = g.size().x;
                 p.with_clip_rect(text_clip).galley(Pos2::new(sx, sub_y - g.size().y / 2.0), g, *col);
+                if ctx_idx == Some(i) {
+                    ctx_span = Some((sx, (sx + w).min(text_clip.right())));
+                }
                 sx += w + 5.0;
+            }
+            // Klick auf den Kontextwert: Prozent <-> Token (#457). Eigene Fläche über der Zeile, damit der Klick nicht die Sitzung wählt.
+            if let (Some((x0, x1)), Some(st)) = (ctx_span.filter(|(a, b)| b > a), &live) {
+                let hit = Rect::from_min_max(Pos2::new(x0, sub_y - 8.0), Pos2::new(x1, sub_y + 8.0));
+                let r = ui.interact(hit, resp.id.with("ctx_toggle"), Sense::click());
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let tip = format!("{}\n{}", live_tip(&st.info, st.updated, lang), lang.t("Klick: zwischen Prozent und Token umschalten.", "Click: switch between percent and tokens."));
+                if r.on_hover_text(tip).clicked() {
+                    self.settings.claude_context_tokens = !self.settings.claude_context_tokens;
+                }
             }
             if afford::is_clipped(sx - 5.0, text_clip.right()) {
                 clipped_full.push(segs.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" · "));
@@ -1030,4 +1081,64 @@ fn paint_progress(p: &egui::Painter, bar: Rect, pg: crate::vtnotify::Progress, t
         p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(w, bar.height())), 1.0, col);
     }
     false
+}
+
+/// Tooltip einer Claude-Sitzung mit den Angaben der Statuszeile (#457): Modell, Kontext (beide Darstellungen), Ordner, Alter.
+fn live_tip(i: &statusline::Info, updated: u64, lang: Lang) -> String {
+    let sep = if lang == Lang::De { '.' } else { ',' };
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(m) = &i.model {
+        lines.push(format!("{}: {m}", lang.t("Modell", "Model")));
+    }
+    let tokens = statusline::context_text(i, true, sep);
+    let pct = statusline::context_text(i, false, sep);
+    match (tokens, pct) {
+        (Some(t), Some(p)) => lines.push(format!("{}: {t} ({p})", lang.t("Kontext", "Context"))),
+        (Some(t), None) => lines.push(format!("{}: {t}", lang.t("Kontext", "Context"))),
+        (None, Some(p)) => lines.push(format!("{}: {p}", lang.t("Kontext", "Context"))),
+        (None, None) => {}
+    }
+    if let Some(c) = &i.cwd {
+        lines.push(format!("{}: {c}", lang.t("Ordner", "Folder")));
+    }
+    lines.push(format!("{} {}", lang.t("Statuszeile, Stand vor", "Status line, updated"), statusline::age_text(statusline::now_secs().saturating_sub(updated), lang)));
+    lines.join("\n")
+}
+
+impl App {
+    /// Zwei Balken oben in der Seitenleiste: 5-Stunden- und 7-Tage-Limit des Kontos (#457). Der neueste Wert irgendeiner
+    /// Instanz gilt für alle; ist die Reset-Zeit vorbei, ist der Wert abgeblendet und als veraltet gekennzeichnet.
+    pub(super) fn limits_header(&mut self, ui: &mut Ui) {
+        if !self.settings.claude_mode || !self.statusboard.has_limits() {
+            return;
+        }
+        let lang = self.settings.language;
+        let now = statusline::now_secs();
+        let rows = [("5 h", lang.t("5-Stunden-Limit", "5-hour limit"), self.statusboard.five_hour), ("7 d", lang.t("7-Tage-Limit", "7-day limit"), self.statusboard.seven_day)];
+        let (text_c, weak_c, track) = {
+            let v = ui.visuals();
+            (v.text_color(), v.weak_text_color(), v.extreme_bg_color)
+        };
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (short, name, lim) in rows {
+            let Some(l) = lim else { continue };
+            let stale = l.stale(now);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+            let p = ui.painter().clone();
+            p.rect_filled(rect, 4.0, track);
+            let frac = (l.win.percent / 100.0).clamp(0.0, 1.0) as f32;
+            if frac > 0.0 {
+                let fill = if stale { weak_c.gamma_multiply(0.35) } else { statusline::level_color(l.win.percent).gamma_multiply(0.55) };
+                p.rect_filled(Rect::from_min_size(rect.min, Vec2::new((rect.width() * frac).max(4.0), rect.height())), 4.0, fill);
+            }
+            let col = if stale { weak_c } else { text_c };
+            let clip = p.with_clip_rect(rect);
+            clip.text(Pos2::new(rect.min.x + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, short, FontId::proportional(11.0), weak_c);
+            clip.text(Pos2::new(rect.max.x - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER, statusline::limit_text(&l, now, lang), FontId::proportional(11.0), col);
+            resp.on_hover_text(statusline::limit_tip(name, &l, now, lang));
+        }
+        ui.add_space(S1);
+        // Der Zustand „veraltet“ hängt an der Uhr: ab und zu neu zeichnen, auch ohne Eingaben.
+        ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
 }

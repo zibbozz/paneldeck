@@ -667,6 +667,8 @@ impl EditorUi {
         let t = self.extra_target_for(g)?;
         let sw = self.extra_swatches(t.doc, t.rev)?.get(index).cloned()?;
         let bytes = sw.color.bytes();
+        // #466: Ein offenes Hover-Popup würde den Farbwähler verdecken.
+        self.smart.info.hover = self.smart.info.hover.take().filter(|h| h.by_key);
         self.smart.ext.picker = Some(Picker {
             doc: t.doc,
             group: g,
@@ -918,7 +920,7 @@ mod tests {
             eprintln!("fake_lsp fehlt – übersprungen");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("pd-smart-extra-{}", std::process::id()));
+        let dir = crate::lsp::client::tests::temp_root().join(format!("pd-smart-extra-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let proj = dir.join("proj");
         std::fs::create_dir_all(proj.join(".git")).unwrap();

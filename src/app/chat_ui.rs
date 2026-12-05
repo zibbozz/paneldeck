@@ -155,6 +155,9 @@ pub(super) fn chat_body(ui: &mut Ui, body: Rect, session: u64, chat: &mut ChatSt
             if !chat.file.always_allow.is_empty() {
                 approvals_menu(ui, session, &chat.file.always_allow, lang, &mut out);
             }
+            if let Some(p) = &chat.file.system_prompt {
+                sys_prompt_menu(ui, session, p, lang);
+            }
             super::chat_plan_ui::plan_chip(ui, chat, lang);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 context_gauge(ui, session, chat, lang);
@@ -1092,6 +1095,21 @@ fn todos_menu(ui: &mut Ui, session: u64, todos: &[ChatTodo], lang: Lang) {
                     ui.label(if t.status == TodoStatus::Completed { text.color(dim).strikethrough() } else { text });
                 });
             }
+        });
+    });
+}
+
+/// Kopfzeile: der eigene Systemprompt des Chats (#479) – Name, aufgeklappt der Text (Platzhalter werden beim Senden ersetzt).
+fn sys_prompt_menu(ui: &mut Ui, session: u64, p: &crate::user_prompts::ChatPrompt, lang: Lang) {
+    let title = format!("{}: {}", lang.t("Systemprompt", "System prompt"), crate::mcp::short(&p.name, 30));
+    let dim = style::dim(ui);
+    ui.push_id(("chat_user_sys", session), |ui| {
+        ui.menu_button(RichText::new(title).small(), |ui| {
+            ui.set_max_width(480.0);
+            ui.label(RichText::new(lang.t("Steht vor den Anweisungen von Paneldeck. Platzhalter wie {{date}} werden beim Senden ersetzt.", "Placed in front of Paneldeck's instructions. Placeholders such as {{date}} are replaced when sending.")).small().color(dim));
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                ui.label(RichText::new(&p.text).small().monospace());
+            });
         });
     });
 }

@@ -229,7 +229,7 @@ pub fn tools() -> Vec<ToolDef> {
             name: "get_usage",
             level: Read,
             group: Group::Always,
-            description: "Token usage and estimated cost (USD) from Claude transcripts: for one session, or the total and today when `session` is omitted.",
+            description: "Token usage and estimated cost (USD) from Claude transcripts: for one session, or the total and today when `session` is omitted. With the status line switched on (Settings > Claude > Hooks) it also returns `claude_limits` (account-wide 5-hour/7-day limits: used_percent, resets_at, updated_at, stale) in the total, and `statusline` (model, context tokens and percent, untrusted `note`) for a session.",
             schema: schema(json!({"session": session}), &[]),
         },
         ToolDef {
@@ -348,7 +348,7 @@ pub fn tools() -> Vec<ToolDef> {
             name: "list_models",
             level: Read,
             group: Group::Always,
-            description: "List the LLM servers configured in Paneldeck (Settings -> Models -> Servers & models) for chats: id, name, kind (ollama/openai/llamacpp; llamacpp = llama-server started by Paneldeck itself, host is then empty), host:port, and their models with the tool level the user allows the model (Off/Read/Control; level_chosen = false means the user has not decided yet - the first message to such a chat makes Paneldeck ask the user, send_chat_message then returns permission_pending), whether it can call tools, and `last_used` for the model chosen last; llamacpp models also have state (loaded/loading/off/error), memory_warning, size_bytes, parameters (e.g. 8B), quantization, architecture, context_max (trained length), context_current (context it runs or will start with), images and jinja (false = the model gets no tools). Use the names with create_session kind=chat and load_model. API keys, paths and ports are never returned.",
+            description: "List the LLM servers configured in Paneldeck (Settings -> Models -> Servers & models) for chats: id, name, kind (ollama/openai/llamacpp; llamacpp = llama-server started by Paneldeck itself, host is then empty), host:port, and their models with the tool level the user allows the model (Off/Read/Control; level_chosen = false means the user has not decided yet - the first message to such a chat makes Paneldeck ask the user, send_chat_message then returns permission_pending), whether it can call tools, and `last_used` for the model chosen last; llamacpp models also have state (loaded/loading/off/error), memory_warning, size_bytes, parameters (e.g. 8B), quantization, architecture, context_max (trained length), context_current (context it runs or will start with), images, jinja (false = the model gets no tools) and `fit` (memory preview, since 3.6.0: quality = exact (calculated with llama-fit-params)/approx (rough estimate)/pending (still calculating, the other fields are then null)/unavailable; verdict = ok/tight/no or null; need_mb {gpu, ram} in MiB; recommended {gpu_layers, n_cpu_moe, context}, null where llama.cpp may not calculate a value; reason = why only an estimate exists). Listing may start the calculation in the background; it never loads the model. Use the names with create_session kind=chat and load_model. API keys, paths and ports are never returned.",
             schema: schema(json!({}), &[]),
         },
         ToolDef {

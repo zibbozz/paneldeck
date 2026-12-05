@@ -30,7 +30,7 @@ Optionen mit Wert lassen sich auch als `--option=wert` schreiben (`--profile=arb
 | `<ordner>` | Ein einzelner Ordner ohne Option wirkt wie `--open <ordner>` |
 | `mcp` | Agenten-Schnittstelle (MCP-Server über stdin/stdout) |
 
-`--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm.
+`--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm. `--statusline` (seit 3.6.0) ist der Statuszeilen-Befehl von Claude Code, den Paneldeck einträgt, wenn *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* an ist: Er liest das Statuszeilen-JSON von Claude aus stdin, meldet die Zahlen an den Hub und gibt die bisherige Statuszeile aus (oder eine kurze eigene). Zum Aufruf von Hand ist er nicht gedacht.
 
 ## Optionen im Einzelnen
 
