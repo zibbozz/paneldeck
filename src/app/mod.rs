@@ -73,6 +73,8 @@ mod list_edit;
 mod llama_fit_ui;
 mod llama_settings_ui;
 mod llama_ui;
+// Wissensdatenbank (#458): Ansicht, Hintergrund-Faden, MCP- und Chat-Anbindung.
+mod knowledge_ui;
 mod opts_tabs;
 mod vt_notify;
 mod panels;
@@ -613,6 +615,10 @@ enum Action {
     ChatImage(u64, chat_images_ui::ImageReq),
     /// Knopf im Hinweis zu llama.cpp (#404).
     ChatLlama(u64, chat_ui::LlamaAct),
+    /// Wissensdatenbank (#458): Ansicht öffnen (Seitenleiste), Wahl im Kopf eines Chats, Textstelle aus der Quellenliste.
+    KnowledgeOpen,
+    ChatKnowledge(u64, Option<crate::knowledge::api::ChatKnowledge>),
+    KnowledgePassage(String, i64),
     /// Tutorial (#143): Tour starten, fortsetzen, „Was ist neu“, Hinweis ausblenden.
     Tutorial(tutorial::Cmd),
     /// Umgebungsvariablen (#384): kopieren, einfügen, als .env kopieren, gesperrte entsperren und starten, bearbeiten.
@@ -1169,6 +1175,8 @@ pub struct App {
     llm_conn: models_ui::Connector,
     /// llama.cpp (#404): Vorladen, Hinweise, Ausgabe im Hauptbereich.
     llama: llama_ui::LlamaUi,
+    /// Wissensdatenbank (#458): Liste, Hintergrund-Faden, Ansicht.
+    kb: knowledge_ui::KbUi,
     /// Zustand der Seiten von Einstellungen → Modelle. Bewusst für alle Fenster gemeinsam (nicht in `view_fields!`): Er
     /// bearbeitet die globalen Einstellungen, und `dirty_since` steuert das verzögerte Speichern im Hauptdurchgang
     /// (`models_save_tick`) – je Fenster getauscht, bliebe eine Änderung in einem gerade nicht gezeichneten Fenster
@@ -1573,6 +1581,7 @@ impl App {
             chat_backend: std::sync::Arc::new(chatmod::LlmBackend::new()),
             llm_conn: Default::default(),
             llama: Default::default(),
+            kb: Default::default(),
             models_ui: Default::default(),
             #[cfg(unix)]
             master_pw: Default::default(),
@@ -3875,6 +3884,8 @@ impl App {
             images: self.chat_turn_images(id),
             // Stufe des Projekts (#386, Review 3.2.0): Werkzeuge, Prompt und Kontext der Anfrage folgen ihr.
             project_cap: self.chat_project_cap(id),
+            // Wissensdatenbank der Unterhaltung (#458).
+            knowledge: self.knowledge_turn(id),
         }
     }
 
@@ -4934,6 +4945,9 @@ impl App {
             Action::ChatPlan(id, act) => self.chat_plan_action(ctx, id, &act),
             Action::ChatImage(id, req) => self.chat_image(ctx, id, req),
             Action::ChatLlama(id, act) => self.llama_chat_act(ctx, id, act),
+            Action::KnowledgeOpen => self.kb.open = !self.kb.open,
+            Action::ChatKnowledge(id, sel) => self.knowledge_chat_select(id, sel),
+            Action::KnowledgePassage(base, chunk) => self.knowledge_open_passage(ctx, &base, chunk),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
         }
     }
@@ -5006,6 +5020,9 @@ impl eframe::App for App {
         self.editor_tick(ctx);
         self.poll_procs(ctx);
         self.poll_llama(ctx);
+        // Wissensdatenbank (#458): Hintergrund-Faden und Fenster der Ansicht.
+        self.knowledge_poll(ctx);
+        self.knowledge_window(ctx);
         self.poll_save_actions(ctx);
         // Ordnerfelder ohne eigene Shell (Arbeitsordner der Planung) folgen der Standard-Shell (#392).
         folder_picker::set_default_target(folder_picker::Target::for_shell(self.shell_by_id(&self.effective_shell_id(None, self.active_project)).as_ref(), false));
@@ -5637,6 +5654,12 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         }
         if let Some(act) = o.llama {
             cx.actions.push(Action::ChatLlama(id, act));
+        }
+        if let Some(sel) = o.knowledge {
+            cx.actions.push(Action::ChatKnowledge(id, sel));
+        }
+        if let Some((base, chunk)) = o.passage {
+            cx.actions.push(Action::KnowledgePassage(base, chunk));
         }
         // llama.cpp (#404): sichtbare Chats laden ihr Modell vor.
         llama_ui::mark_shown(ui.ctx(), id);

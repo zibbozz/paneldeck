@@ -51,6 +51,8 @@ pub enum TurnEvent {
     Done,
     /// Abbruch mit Fehlermeldung (für den Nutzer, ein Satz).
     Error(String),
+    /// Wissensdatenbank (#458): diese Abschnitte wurden der Anfrage beigelegt (Quellenliste an der Antwort).
+    Knowledge(Vec<crate::knowledge::api::SourceRef>),
 }
 
 /// Laufende Antwort. Fallenlassen bricht sie ab (das Backend prüft [`TurnHandle::cancel`] regelmäßig).
@@ -109,6 +111,8 @@ pub struct TurnContext {
     /// Stufe des Projekts des Chats für die Paneldeck-Werkzeuge (#386; `ToolPolicy::with_project_cap`): die Anfrage bietet
     /// nur, was sie erlaubt, und der Prompt nennt die wirksame Stufe (Review 3.2.0). Ohne Projekt-Grenze „Steuern“.
     pub project_cap: crate::mcp::McpLevel,
+    /// Wissensdatenbank der Unterhaltung (#458): automatisch beigelegte Auszüge oder Suche über das Werkzeug; `None` = keine.
+    pub knowledge: Option<crate::knowledge::api::TurnKnowledge>,
 }
 
 impl Default for TurnContext {
@@ -126,6 +130,7 @@ impl Default for TurnContext {
             images: Default::default(),
             plan: None,
             project_cap: crate::mcp::McpLevel::Control,
+            knowledge: None,
         }
     }
 }

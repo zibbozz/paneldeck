@@ -28,6 +28,7 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | similar | Unterschied Datei/Puffer im Editor | Apache-2.0 |
 | unicode-segmentation, unicode-width | Graphem-Grenzen und Spaltenbreiten im Editor | MIT oder Apache-2.0 |
 | ignore (mit globset, walkdir, same-file) | Suche in Dateien im Editor: Ordner durchlaufen mit `.gitignore`-Regeln | Unlicense oder MIT |
+| pdf-extract, lopdf (mit adobe-cmap-parser, cff-parser, type1-encoding-parser, postscript, euclid, nom, pom, rangemap, unicode-normalization und den RustCrypto-Crates aes, cbc, ecb, md-5, sha2 für verschlüsselte PDFs) | Text und Bilder aus PDFs für die Wissensdatenbank (#458) | MIT (die Hilfs-Crates: MIT oder Apache-2.0; tinyvec auch Zlib) |
 | chrono-tz (mit phf) | Weltuhren im Reiter „Zeit“: Zeitzonen aus der IANA-Datenbank | MIT oder Apache-2.0 |
 | rodio, cpal, hound | Klänge im Reiter „Zeit“ (nur Windows): Wiedergabe über WASAPI, WAV lesen | MIT oder Apache-2.0 (hound, cpal: Apache-2.0) |
 | symphonia (symphonia-core, -metadata, -bundle-mp3) | MP3 lesen für eigene Klangdateien im Reiter „Zeit“ (nur Windows) | MPL-2.0 |

@@ -7,6 +7,23 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.8.0] - WIP
+
+### Added
+
+- **Wissensdatenbank** (#458, standardmäßig aus): Bücher und Dokumente werden für lokale Modelle im eingebauten Chat und – nur lesend – für Agenten durchsuchbar. Alles bleibt auf diesem Rechner und geht offline; Originale werden nur verknüpft, nie kopiert. Einschalten unter *Einstellungen → Modelle → Wissensdatenbank* (einmalig erscheint ein Hinweis zum Urheberrecht) oder über den neuen Bücher-Knopf in der Seitenleiste neben *Neuer Chat*.
+- Import per Drag & Drop oder Dateidialog: **PDF** (Textebene; Kapitel aus dem Inhaltsverzeichnis), **EPUB** (Kapitel aus der Lesereihenfolge), **TXT**, **Markdown** und **JPG/PNG**. Kapitel und Seite bleiben als Quelle erhalten. Abbildungen in PDF/EPUB und Bilddateien beschreibt ein Modell mit Bildverständnis; PDF-Seiten ohne Textebene liest das Bildmodell Seite für Seite. Ohne Bildmodell werden Bilder übersprungen und markiert.
+- Zerlegung nach Struktur (Standard etwa 800 Tokens, 15 % Überlappung), je Datenbank für neue Importe einstellbar.
+- **Hybride Suche**: Die Volltextsuche (SQLite FTS5) geht immer, gleich nach dem Import; mit einem Einbettungsmodell (verwaltete llama.cpp-Instanz mit `--embedding` und einer selbst gewählten GGUF-Datei – bge-m3 wird vorgeschlagen, nichts wird heruntergeladen –, Ollama oder ein OpenAI-kompatibler Server im eigenen Netz) kommen Vektoren dazu, beide Ergebnisse werden zusammengeführt. Ein Wechsel des Einbettungsmodells fragt erst, nennt die geschätzte Dauer und baut dann neu auf.
+- Wahlweise je Datenbank, durch das lokale Chat-Modell oder ein gewähltes: Kapitel-Zusammenfassungen, Stichwörter und bis zu 10 (Standard 3) erzeugte Fragen je Abschnitt, in der Sprache des Buchs.
+- Warteschlange im Hintergrund für die langsamen Schritte (Bilder, Einbettungen, Extras): pausierbar, je Datenbank abbrechbar, Fehlgeschlagenes lässt sich wiederholen, sie läuft nach einem Neustart weiter.
+- Datenbanken gehören zu einem Projekt der Seitenleiste oder zu *Allgemein* (neue zu Allgemein); die Ansicht filtert mit den Projekt-Pillen. Datenbanken und einzelne Dokumente können **privat** sein: für Agenten unsichtbar, im eigenen Chat nutzbar. In der Komplett-Sicherung sind Datenbanken nur, wenn man es ankreuzt.
+- **Chat**: Im Kopf einer Unterhaltung wählt man Datenbank und Modus – *automatisch beilegen* (Standard: die 5 besten Abschnitte gehen mit jeder Frage mit) oder *Modell sucht selbst* (Werkzeuge `search_knowledge`/`read_knowledge`). Antworten zitieren wie `[Buch, Kapitel, S. 12]`; eine aufklappbare Quellenliste unter der Antwort öffnet die Textstelle.
+- **Agenten-Schnittstelle** (Stufe Lesen): `list_knowledge_bases`, `search_knowledge` (`mode` `hybrid`/`fulltext`/`vector`, `base`, `document`, `limit`) und `read_knowledge` (Abschnitt mit Nachbarn und Kapitel-Zusammenfassung). Private Datenbanken und Dokumente sowie Datenbanken von Projekten ohne Zugriff bleiben unsichtbar (`not_found`). Neue Fehlercodes `knowledge_off`, `vector_unavailable`, `embedding_failed`. Über MCP lässt sich nichts importieren.
+- llama.cpp: Die Einbettungs-Instanz erscheint als eigener Eintrag (`embedding: <Datei>`) in der Prozessliste und zählt bei *Höchstens geladen* und bei der Speicherprüfung mit.
+- Datenformat: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; nur geschrieben, wenn gesetzt); Chat-Dateien → `knowledge` (Datenbank und Modus) und an Antworten `knowledge_sources`; alles optional. Die Datenbanken liegen in `knowledge/` im Datenordner (`bases.json` plus je Datenbank eine SQLite-Datei; deren inneres Format ist intern).
+- Tutorial: ein Schritt zur Wissensdatenbank in der Grundlagen-Tour.
+
 ## [3.6.0] - WIP
 
 ### Added
@@ -844,6 +861,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1

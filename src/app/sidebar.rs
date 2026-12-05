@@ -73,6 +73,10 @@ impl App {
                 if style::icon_btn(ui, SIcon::Chat, lang.t("Neuer Chat (lokales Modell)", "New chat (local model)"), false).spot(Spot::SidebarChat).clicked() {
                     actions.push(Action::NewChat);
                 }
+                // Wissensdatenbank (#458, Entscheidung 21): neben „Neuer Chat“; ab 3.9.0 im Reiter „Lokale KI“.
+                if style::icon_btn(ui, SIcon::Book, lang.t("Wissensdatenbank (Bücher und Dokumente für Chats und Agenten)", "Knowledge base (books and documents for chats and agents)"), self.kb.open).spot(Spot::SidebarKnowledge).clicked() {
+                    actions.push(Action::KnowledgeOpen);
+                }
                 if style::icon_btn(ui, SIcon::Queue, &format!("{} ({})", lang.t("Prompt-Composer", "Prompt composer"), self.binding_text("composer")), self.composer_open).spot(Spot::SidebarComposer).clicked() {
                     actions.push(Action::ToggleComposer);
                 }

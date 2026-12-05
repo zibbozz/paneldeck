@@ -122,6 +122,16 @@ pub struct ChatMsg {
     /// Unlesbares ergibt `None` (ältere Versionen zeigen solche Nachrichten als Systemnachricht und senden sie nicht).
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_event")]
     pub event: Option<ChatEvent>,
+    /// Nur Antworten (seit 3.8.0, #458): Abschnitte der Wissensdatenbank, die der Anfrage automatisch beigelegt wurden
+    /// (Quellenliste unter der Antwort). Unlesbares ergibt eine leere Liste.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sources")]
+    pub knowledge_sources: Vec<crate::knowledge::api::SourceRef>,
+}
+
+/// Quellen tolerant lesen: Unlesbares fällt weg.
+fn lenient_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<crate::knowledge::api::SourceRef>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(|x| serde_json::from_value(x.clone()).ok()).take(50).collect()).unwrap_or_default())
 }
 
 /// Angaben zu einer Zusammenfassung (#359).
@@ -259,12 +269,16 @@ pub struct ChatFile {
     /// nur die Nummern (`ChatMsg::images`). Unlesbares und unsichere Dateinamen fallen weg.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "super::images::lenient_entries")]
     pub images: Vec<super::images::ImageEntry>,
+    /// Wissensdatenbank der Unterhaltung (seit 3.8.0, #458): Datenbank und Modus (`auto` | `tool`). Unlesbares ergibt
+    /// keine Wahl.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::knowledge::api::lenient_chat")]
+    pub knowledge: Option<crate::knowledge::api::ChatKnowledge>,
     pub messages: Vec<ChatMsg>,
 }
 
 impl Default for ChatFile {
     fn default() -> Self {
-        ChatFile { version: VERSION, context_start: None, always_allow: Vec::new(), todos: Vec::new(), images: Vec::new(), plan: None, messages: Vec::new() }
+        ChatFile { version: VERSION, context_start: None, always_allow: Vec::new(), todos: Vec::new(), images: Vec::new(), plan: None, knowledge: None, messages: Vec::new() }
     }
 }
 
@@ -543,7 +557,7 @@ pub fn serialize_capped(file: &ChatFile, cap: usize) -> Vec<u8> {
     let dropped = drop_to - keep_from;
     // Gekürzt: der Index rückt nach; lag er im weggefallenen Teil, sieht das Modell ohnehin alles Übrige.
     let context_start = if dropped == 0 { file.context_start } else { file.context_start.and_then(|c| (c >= drop_to).then(|| c - dropped)).filter(|c| *c > keep_from) };
-    let head = ChatFile { version: file.version, context_start, always_allow: file.always_allow.clone(), todos: file.todos.clone(), images: file.images.clone(), plan: file.plan.clone(), messages: Vec::new() };
+    let head = ChatFile { version: file.version, context_start, always_allow: file.always_allow.clone(), todos: file.todos.clone(), images: file.images.clone(), plan: file.plan.clone(), knowledge: file.knowledge.clone(), messages: Vec::new() };
     let mut data = serde_json::to_vec(&head).unwrap_or_default();
     // `messages` ist das letzte Feld: `…"messages":[]}` → Nachrichten zwischen die Klammern setzen.
     data.truncate(data.len().saturating_sub(2));
@@ -642,7 +656,7 @@ mod tests {
         t.status = Some(ToolStatus::Ok);
         let mut e = ChatMsg::new(Role::Assistant, "");
         e.error = Some("connection refused".into());
-        ChatFile { version: VERSION, context_start: Some(1), always_allow: vec![rule("send_text", Some(4))], todos: Vec::new(), images: Vec::new(), plan: None, messages: vec![ChatMsg::new(Role::User, "Hi ä 😀"), a, t, ChatMsg::new(Role::Assistant, "**done**"), e] }
+        ChatFile { version: VERSION, context_start: Some(1), always_allow: vec![rule("send_text", Some(4))], todos: Vec::new(), images: Vec::new(), plan: None, knowledge: None, messages: vec![ChatMsg::new(Role::User, "Hi ä 😀"), a, t, ChatMsg::new(Role::Assistant, "**done**"), e] }
     }
 
     #[test]

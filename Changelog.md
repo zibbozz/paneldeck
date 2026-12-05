@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.8.0] - WIP
+
+### Added
+
+- **Knowledge base** (#458, off by default): books and documents become searchable for local models in the built-in chat and – read-only – for agents. Everything stays on this computer and works offline; originals are only referenced, never copied. Switch it on under *Settings → Models → Knowledge base* (a one-time copyright notice appears) or with the new book button in the sidebar next to *New chat*.
+- Import by drag & drop or file dialog: **PDF** (text layer; chapters from the outline), **EPUB** (chapters from the spine), **TXT**, **Markdown** and **JPG/PNG**. Chapter and page are kept as the source. Figures in PDF/EPUB and image files are described by a model with vision; PDF pages without a text layer are read page by page with the vision model. Without a vision model images are skipped and marked.
+- Chunking by structure (default about 800 tokens, 15 % overlap), adjustable per base for new imports.
+- **Hybrid search**: full-text search (SQLite FTS5) always works right after the import; with an embedding model (managed llama.cpp `--embedding` instance with a GGUF file of your choice – bge-m3 is suggested, nothing is downloaded –, Ollama or an OpenAI-compatible server on your own network) vectors are added and both results are merged. Changing the embedding model asks first, shows the estimated time and then rebuilds.
+- Optional per base, by the local chat model or a chosen one: chapter summaries, keywords and up to 10 (default 3) generated questions per chunk, in the language of the book.
+- Background queue for the slow steps (images, embeddings, extras): pausable, cancellable per base, failed steps can be retried, it resumes after a restart.
+- Bases belong to a sidebar project or to *General* (new bases go to General); the view filters with the project pills. Bases and single documents can be **private**: invisible to agents, usable in your own chat. Bases are only in the full backup if you tick it.
+- **Chat**: in the header of a conversation you choose a base and the mode – *add automatically* (default: the 5 best chunks go with every question) or *model searches itself* (tools `search_knowledge`/`read_knowledge`). Answers cite like `[book, chapter, p. 12]`; a collapsible source list under the answer opens the passage.
+- **Agent interface** (read level): `list_knowledge_bases`, `search_knowledge` (`mode` `hybrid`/`fulltext`/`vector`, `base`, `document`, `limit`) and `read_knowledge` (chunk with neighbours and chapter summary). Private bases and documents and bases of projects without access stay invisible (`not_found`). New error codes `knowledge_off`, `vector_unavailable`, `embedding_failed`. Nothing can be imported over MCP.
+- llama.cpp: the embedding instance appears as its own entry (`embedding: <file>`) in the process list and counts towards *At most loaded* and the memory check.
+- Data format: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; only written when set); chat files → `knowledge` (base and mode) and on answers `knowledge_sources`; all optional. The bases live in `knowledge/` in the data folder (`bases.json` plus one SQLite file per base; their inner format is internal).
+- Tutorial: a step for the knowledge base in the basics tour.
+
 ## [3.6.0] - WIP
 
 ### Added
@@ -844,6 +861,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
 [3.5.2]: https://github.com/zibbozz/paneldeck/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/zibbozz/paneldeck/compare/v3.5.0...v3.5.1

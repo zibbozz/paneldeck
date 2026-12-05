@@ -51,6 +51,8 @@ mod layout;
 mod links;
 // Smart-Modus des Editors (#367): Language-Server-Client, Server-Suche, vertrauenswürdige Ordner.
 mod lsp;
+// Wissensdatenbank (#458): Bücher und Dokumente durchsuchbar für Chats und Agenten (ohne egui).
+mod knowledge;
 mod llm;
 mod markdown;
 mod mcp;
@@ -171,6 +173,28 @@ fn main() -> eframe::Result<()> {
     // sie laufen mit demselben Datenordner wie die laufende App und dürfen nicht als „Fenster zeigen“ enden.
     if cli::is_hook_invocation(&std::env::args().collect::<Vec<_>>()) {
         std::process::exit(hooks::run_hook_client());
+    }
+    // Interner Kindprozess der Wissensdatenbank (#458): liest eine PDF und schreibt JSON-Zeilen auf stdout. Nicht Teil der
+    // öffentlichen Kommandozeile; ein Absturz des PDF-Lesers (panic = abort) trifft so nur diesen Prozess.
+    {
+        let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if raw.len() == 3 && raw[1] == knowledge::extract::pdf::CHILD_FLAG {
+            std::process::exit(knowledge::extract::pdf::run_child(std::path::Path::new(&raw[2])));
+        }
+        // Intern, nur für den Smoke-Test: Datenbank anlegen und eine Datei einlesen (Volltext), dann beenden.
+        if raw.len() == 4 && raw[1] == knowledge::worker::IMPORT_TEST_FLAG {
+            let r = knowledge::worker::import_for_test(&state::data_dir(), &raw[2].to_string_lossy(), std::path::Path::new(&raw[3]));
+            match r {
+                Ok(id) => {
+                    println!("{id}");
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
     // Kommandozeile lesen (nach `--hook`, das eigene Argumente von Claude Code mitbringt). Fehler: Exit-Code 2.
     let args = command_line_args();

@@ -540,6 +540,7 @@ impl App {
             Page::ModelsServers => self.models_servers_page(ui, cx),
             Page::ModelsTools => self.models_tools_page(ui, cx),
             Page::ModelsCompact => self.models_compact_page(ui, cx),
+            Page::ModelsKnowledge => self.knowledge_settings_page(ui, cx),
             Page::AgentsAccess => self.agents_access_page(ui, cx),
             Page::AgentsEditor => self.editor_agents_page(ui, cx),
             Page::AgentsSetup => self.agents_setup_page(ui, cx),

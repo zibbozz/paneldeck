@@ -63,6 +63,9 @@ pub struct Prepared {
     pub learn_vision: bool,
     /// llama.cpp (#404): Paneldeck startet den Server selbst; Adresse und Schlüssel kommen erst, wenn er bereit ist.
     pub managed: Option<crate::llm::llamacpp::manager::LaunchSpec>,
+    /// Wissensdatenbank im Modus „automatisch“ (#458): Auszüge zur Frage (Text der letzten Nutzer-Nachricht) werden erst im
+    /// Thread gesucht und an den Systemprompt gehängt (Platz dafür ist in `sys_tokens` reserviert).
+    pub knowledge: Option<(crate::knowledge::api::TurnKnowledge, String)>,
 }
 
 /// Endpunkt eines Servers: llama.cpp bekommt einen Platzhalter (die Adresse vergibt Paneldeck beim Laden, #404).
@@ -135,6 +138,10 @@ pub fn system_prompt_variant(policy: &ToolPolicy, model: &str, cx: &TurnContext,
         let names = policy.tool_names();
         let part = if v == super::master_prompt::Variant::Compact { super::plan::instructions_compact(phase, &names) } else { super::plan::instructions(phase, &names) };
         text = format!("{}\n\n{}", text.trim_end(), part);
+    }
+    // Wissensdatenbank im Werkzeug-Modus (#458): welche Datenbank, wie suchen, wie zitieren.
+    if let Some(part) = cx.knowledge.as_ref().and_then(|k| k.prompt_part()) {
+        text = format!("{}\n\n{part}", text.trim_end());
     }
     let line = context_line(cx);
     if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) }
@@ -333,7 +340,9 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
     // Die Werkzeug-Beschreibungen belegen ebenfalls Kontext.
     let mut tools = super::master_prompt::request_specs(policy, super::master_prompt::Variant::Full);
     let mut tool_tokens = tokens_of(&tools);
-    let mut sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone()));
+    // Wissensdatenbank im Modus „automatisch“ (#458): Platz für die Auszüge, die erst beim Senden dazukommen.
+    let kb_reserve = cx.knowledge.as_ref().map_or(0, |k| k.reserve_tokens());
+    let mut sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone())) + kb_reserve;
     // Ohne eigene Angabe: so viel Kontext, wie der volle Prompt und die Werkzeuge samt Platz für das Gespräch brauchen
     // (in echten Tokens). Ohne Werkzeuge (Stufe Aus, keine Werkzeug-Fähigkeit) bleibt es bei 8192.
     let mut ctx_len = server.request_context(model, policy.enabled().then_some(real(sys_tokens + tool_tokens)));
@@ -350,7 +359,7 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
         // Nur Kern, nachgeladene und `more_tools` (#393); erlaubt bleibt alles aus `policy.specs()`.
         tools = super::master_prompt::request_specs(policy, variant);
         tool_tokens = tokens_of(&tools);
-        sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone()));
+        sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone())) + kb_reserve;
     }
     PromptPlan { system, tools, sys_tokens, tool_tokens, ctx_len, variant }
 }
@@ -466,7 +475,11 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         dropped: context_start.is_some(),
         scale,
     };
-    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed })
+    let knowledge = cx.knowledge.clone().filter(|k| k.mode == crate::knowledge::api::ChatMode::Auto).and_then(|k| {
+        let q = history.get(round).filter(|m| m.role == store::Role::User).map(|m| m.content.trim().to_string()).filter(|q| !q.is_empty())?;
+        Some((k, q))
+    });
+    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed, knowledge })
 }
 
 /// Zusammenfassungs-Anfrage beim Kompaktieren (#359): dasselbe Modell und dieselbe Kontextlänge wie der Chat (Ollama lädt
@@ -494,7 +507,7 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         num_predict: ollama.then_some(req.max_answer),
         max_tokens: (!ollama).then_some(req.max_answer),
     };
-    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed })
+    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed, knowledge: None })
 }
 
 /// llama.cpp (#404): Server laden bzw. auf ihn warten, dann Adresse und Schlüssel in den Endpunkt. `Err` = Text für
@@ -600,6 +613,24 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
     }
     if let Some(n) = &p.context_notice {
         send(TurnEvent::ContextNotice(n.clone()));
+    }
+    // Wissensdatenbank (#458): Auszüge zur Frage suchen (Platte, ggf. Einbettung über einen lokalen Server – darum hier im
+    // Thread) und an den Systemprompt hängen; die Oberfläche bekommt die Quellen für die Liste an der Antwort.
+    if let Some((mut k, q)) = p.knowledge.take() {
+        k.ctx.cancel = cancel.clone();
+        match crate::knowledge::api::auto_context(&k.ctx, &k.base.id, &q, k.auto_chunks) {
+            Ok(Some((text, sources))) => {
+                if let Some(sys) = p.request.messages.first_mut().filter(|m| m.role == Role::System) {
+                    sys.content = format!("{}\n\n{text}", sys.content.trim_end());
+                }
+                send(TurnEvent::Knowledge(sources));
+            }
+            Ok(None) => {}
+            Err((_, e)) => send(TurnEvent::Note(format!("{}: {e}", lang.t("Wissensdatenbank", "Knowledge base")))),
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
     }
     // llama.cpp (#404): Server laden bzw. auf ihn warten („Modell wird geladen …“); er bleibt während der Antwort belegt.
     let _in_use = match p.managed.take() {

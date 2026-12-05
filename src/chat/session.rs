@@ -1404,6 +1404,11 @@ impl ChatState {
                         m.note = Some(n);
                     }
                 }
+                TurnEvent::Knowledge(sources) => {
+                    if let Some(m) = self.file.messages.get_mut(i) {
+                        m.knowledge_sources = sources;
+                    }
+                }
                 TurnEvent::Done => {
                     self.turn = None;
                     p.finished = true;

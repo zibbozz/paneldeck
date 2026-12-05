@@ -114,6 +114,7 @@ pages! {
     ModelsServers = "models.servers", Models, "Server & Modelle", "Servers & models", ["ollama", "llm", "chat"];
     ModelsTools = "models.tools", Models, "Werkzeuge der Chats", "Tools in chats", ["chat", "agent"];
     ModelsCompact = "models.compact", Models, "Kompaktieren", "Compacting", ["chat", "compact"];
+    ModelsKnowledge = "models.knowledge", Models, "Wissensdatenbank", "Knowledge base", ["rag", "bücher", "books", "pdf", "epub", "embedding", "einbettung"];
     AgentsAccess = "agents.access", Agents, "Zugriff", "Access", ["mcp", "stufe", "level"];
     AgentsEditor = "agents.editor", Agents, "Editor", "Editor", ["mcp", "editor"];
     AgentsSetup = "agents.setup", Agents, "Einrichten & Systemprompt", "Setup & system prompt", ["mcp", "claude code", "register"];
