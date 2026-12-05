@@ -44,7 +44,9 @@ fn at(ctx: &egui::Context, ed: &EditorUi, prefs: &EditorPrefs, line: usize, col:
     let (row_h, cw) = ctx.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
     let gutter_w = (3.0 + 1.5) * cw + 8.0;
     let menu_h = if prefs.menu_bar { super::menu::MENU_H } else { 0.0 };
-    let top = rect.top() + menu_h + view::BAR_H + 2.0;
+    // Brotkrümel (#440, Standard an) zwischen Reiterleiste und Text.
+    let crumbs = if prefs.breadcrumbs { super::breadcrumbs::BAR_H } else { 0.0 };
+    let top = rect.top() + menu_h + view::BAR_H + crumbs + 2.0;
     Pos2::new(rect.left() + gutter_w + 6.0 + col as f32 * cw + 1.0, top + row_h * (line as f32 + 0.5))
 }
 

@@ -162,7 +162,7 @@ impl Hier {
         out
     }
 
-    fn preview_line(&mut self, path: &PathBuf, line: usize, docs: &HashMap<u64, super::doc::DocEntry>) -> Option<String> {
+    fn preview_line(&mut self, path: &PathBuf, line: usize, docs: &std::collections::BTreeMap<u64, super::doc::DocEntry>) -> Option<String> {
         // Offenes Dokument: dessen Text (auch ungespeichert)
         let key = super::doc::path_key(path);
         if let Some(d) = docs.values().find(|d| d.path.as_deref().is_some_and(|p| super::doc::path_key(p) == key)).and_then(|d| d.doc.as_ref()) {

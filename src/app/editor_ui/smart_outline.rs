@@ -118,7 +118,7 @@ pub(crate) struct Outline {
     pending: Option<Pending>,
     pub jump: Option<Jump>,
     /// Im letzten Bild gezeichnet (Panel oder Sprungliste): erst dann wird angefragt.
-    seen: bool,
+    pub(super) seen: bool,
     /// Zeile, zu der zuletzt gerollt wurde: (Dokument, Zeile).
     scrolled: Option<(u64, usize)>,
 }

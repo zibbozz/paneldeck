@@ -816,7 +816,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     }
     if let Some(line) = sticky_click {
         let at = doc.line_to_char(line);
-        let ind = doc.line_string(line).chars().take_while(|c| *c == ' ' || *c == '	').count();
+        let ind = doc.line_string(line).chars().take_while(|c| *c == ' ' || *c == '\t').count();
         view.sels = Some(doc.new_selections(at + ind));
         view.top_line = line;
         view.top_off = 0.0;
@@ -1568,7 +1568,7 @@ fn move_cursors(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, g
             }
             let line = doc.char_to_line(p.min(len));
             match fold::span_of(&g.hidden, line) {
-                Some((a, b)) if forward => if b + 1 < doc.len_lines() { doc.line_to_char(b + 1) } else { len },
+                Some((_, b)) if forward => if b + 1 < doc.len_lines() { doc.line_to_char(b + 1) } else { len },
                 Some((a, _)) => et::line_end(rope, a.saturating_sub(1)),
                 None => p,
             }

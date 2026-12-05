@@ -159,7 +159,8 @@ impl EditorUi {
                 Which::Sem => settings.semantic_colors,
             };
             // Nicht (mehr) gezeigt, kein Smart-Modus oder ausgeschaltet: Anfrage abbrechen, Zustand weg.
-            let gone: Vec<(u64, Option<Req>)> = self.smart.view.table(w).iter().filter(|(d, _)| !on || !shown.contains(d) || !matches!(self.smart.state_of(**d), State::Running(_))).map(|(d, t)| (*d, t.req.clone())).collect();
+            let all: Vec<(u64, Option<Req>)> = self.smart.view.table(w).iter().map(|(d, t)| (*d, t.req.clone())).collect();
+            let gone: Vec<(u64, Option<Req>)> = all.into_iter().filter(|(d, _)| !on || !shown.contains(d) || !matches!(self.smart.state_of(*d), State::Running(_))).collect();
             for (d, r) in gone {
                 if let Some(r) = r
                     && let Some(c) = self.smart.servers.client(&r.key)
@@ -248,12 +249,13 @@ impl EditorUi {
         if t.req.is_some() {
             return true;
         }
+        let (t_asked, t_lines) = (t.asked, t.lines);
         // Eine neue Anfrage derselben Art bricht die offene ab (`Client::feature`): je Art nur ein Dokument zugleich.
         if self.smart.view.table(w).values().any(|t| t.req.is_some()) {
             return true;
         }
-        let covered = !ranged || t.lines.zip(vis).is_some_and(|((a, b), (va, vb))| a <= va && vb <= b);
-        if t.asked == Some(rev) && covered {
+        let covered = !ranged || t_lines.zip(vis).is_some_and(|((a, b), (va, vb))| a <= va && vb <= b);
+        if t_asked == Some(rev) && covered {
             return false;
         }
         if sent != rev {

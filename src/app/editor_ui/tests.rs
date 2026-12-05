@@ -853,8 +853,8 @@ fn formatting_runs_in_the_background_cancels_and_applies_one_undo_step() {
     }
     frame(&ctx, &mut ed, vec![], &mut t);
     let body_top = ed.bar_rects[&g].0.bottom();
-    // Hinweisleiste „vom Agenten geändert“ steht zuerst, dann die Fortschrittszeile.
-    let line_top = body_top + 30.0;
+    // Brotkrümel (#440) unter der Reiterleiste, dann die Hinweisleiste „vom Agenten geändert“, dann die Fortschrittszeile.
+    let line_top = body_top + super::breadcrumbs::BAR_H + 30.0;
     let gr = ed.group_rects[&g];
     let cancel = Pos2::new(gr.right() - 40.0, line_top + 15.0);
     let cmds = frame(&ctx, &mut ed, click_at(cancel), &mut t);
@@ -905,7 +905,7 @@ fn invalid_content_shows_line_and_column_with_go_to_and_selections_format_alone(
     // Die Leiste zeigt „Gehe zu“ links neben „Ausblenden“
     frame(&ctx, &mut ed, vec![], &mut t);
     let gr = ed.group_rects[&g];
-    let top = ed.bar_rects[&g].0.bottom();
+    let top = ed.bar_rects[&g].0.bottom() + super::breadcrumbs::BAR_H;
     let mut found = None;
     for dx in (40..200).step_by(8) {
         let cmds = frame(&ctx, &mut ed, click_at(Pos2::new(gr.right() - dx as f32, top + 15.0)), &mut t);

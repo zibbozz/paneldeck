@@ -787,6 +787,17 @@ pub fn parse_caps(init_result: &Value) -> Caps {
 /// Server darf nichts von sich aus ändern (`applyEdit: false`), Befehle führt Paneldeck nicht aus. Ab 3.5.1 (#434, #436, #437):
 /// Vorkommen hervorheben, Tags gemeinsam umbenennen, Formatieren beim Tippen, Farbvorschau.
 pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
+    // #442: eigener Block (sonst zu tief für `json!`).
+    let semantic = json!({
+                    "dynamicRegistration": false,
+                    "requests": {"range": true, "full": {"delta": true}},
+                    "tokenTypes": ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "label"],
+                    "tokenModifiers": ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary", "mutable"],
+                    "formats": ["relative"],
+                    "overlappingTokenSupport": false,
+                    "multilineTokenSupport": false,
+                    "augmentsSyntaxTokens": true
+                });
     json!({
         "processId": pid,
         "clientInfo": {"name": "Paneldeck", "version": env!("CARGO_PKG_VERSION")},
@@ -858,16 +869,7 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 // #441: Inlay-Hinweise (ohne Auflösen; textEdits übernimmt Paneldeck nie).
                 "inlayHint": {"dynamicRegistration": false},
                 // #442: semantische Tokens (Farben des Servers über der Syntaxfärbung).
-                "semanticTokens": {
-                    "dynamicRegistration": false,
-                    "requests": {"range": true, "full": {"delta": true}},
-                    "tokenTypes": ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "label"],
-                    "tokenModifiers": ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary", "mutable"],
-                    "formats": ["relative"],
-                    "overlappingTokenSupport": false,
-                    "multilineTokenSupport": false,
-                    "augmentsSyntaxTokens": true
-                },
+                "semanticTokens": semantic,
                 "foldingRange": {"dynamicRegistration": false, "lineFoldingOnly": true, "rangeLimit": 5000, "foldingRangeKind": {"valueSet": ["comment", "imports", "region"]}, "foldingRange": {"collapsedText": true}},
                 "rename": {"dynamicRegistration": false, "prepareSupport": true, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false}
             }
@@ -1127,7 +1129,7 @@ mod tests {
             "foldingRangeProvider": true, "codeLensProvider": {"resolveProvider": true},
             "callHierarchyProvider": true, "typeHierarchyProvider": {},
             "inlayHintProvider": {"resolveProvider": false},
-            "semanticTokensProvider": {"legend": {"tokenTypes": ["variable", "parameter"], "tokenModifiers": ["mutable"]}, "full": {"delta": true}}
+            "semanticTokensProvider": {"legend": {"tokenTypes": ["variable", "parameter"], "tokenModifiers": ["mutable"]}, "full": {"delta": true}, "range": true}
         }}));
         assert!(c.hover && c.signature_help && c.definition && !c.declaration && !c.type_definition && c.implementation && c.references);
         assert_eq!((c.signature_triggers.clone(), c.signature_retriggers.clone()), (vec!["(".to_string(), ",".to_string()], vec![")".to_string()]));

@@ -447,7 +447,9 @@ mod tests {
     fn editor_format_keys_avoid_altgr_and_fixed_editor_keys() {
         // Strg+D und Strg+Umschalt+L sind seit #394 keine festen Kürzel mehr (Strg+D ist `ed_next_occurrence`).
         let fixed = ["Ctrl+N", "Ctrl+O", "Ctrl+Shift+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+W", "Ctrl+F4", "Ctrl+B", "Alt+Z", "Ctrl+F", "Ctrl+H", "Ctrl+G", "Ctrl+Shift+F", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Ctrl+L", "Ctrl+Shift+K", "Alt+Up", "Alt+Down"];
-        for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty()) {
+        // Ausnahme (#439, Entscheidung im Issue): Strg+Alt+H / Strg+Alt+Umschalt+H für die Hierarchie (AltGr+H erzeugt auf
+        // den üblichen Layouts kein Zeichen).
+        for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty() && !matches!(*id, "ed_call_hierarchy" | "ed_type_hierarchy")) {
             let (m, _) = parse(d).unwrap();
             assert!(!(m.ctrl && m.alt), "{id}: Strg+Alt ist AltGr");
             assert!(!fixed.contains(d), "{id}: {d} gehört schon dem Editor");
@@ -487,7 +489,8 @@ mod tests {
             let (m, k) = parse(s).unwrap_or_else(|| panic!("parse {s}"));
             assert!(!may_need_shift(m, k), "{s}");
         }
-        for (_, d) in DEFAULTS.iter().filter(|(_, d)| !d.is_empty()) {
+        // Ausnahme (#443): Strg+Plus hat Strg+= als zweite Belegung.
+        for (_, d) in DEFAULTS.iter().filter(|(i, d)| !d.is_empty() && *i != "ed_unfold") {
             let (m, k) = parse(d).unwrap();
             assert!(!may_need_shift(m, k), "Standard {d} ohne Hinweis");
         }
