@@ -197,12 +197,28 @@ pub const DOCS: &[ToolDoc] = &[
     },
     ToolDoc {
         name: "close_session",
-        purpose: "Closes a session you created yourself (see `children` in whoami).",
+        purpose: "Closes a session you own: created by you (see `children` and `owned` in whoami) or granted by the user.",
         usage: &[
             "Sessions of the user or of other agents are refused (`forbidden`) unless the user allowed it in the settings; sessions with a git worktree are refused.",
             "Programs the session started in the background can keep running; the result lists them in `remaining_processes`.",
         ],
         examples: &[(r#"{"session": 9}"#, "close session 9")],
+    },
+    ToolDoc {
+        name: "request_ownership",
+        purpose: "Asks the user to make you the owner of a session; the owner may close it and link it to tickets.",
+        usage: &[
+            "The user answers a notice in the Paneldeck window; the call waits up to `timeout_secs` (default 60) and returns `result` granted, denied or timeout.",
+            "After timeout the question stays open: call again later to check. After a denial wait 5 minutes (`ownership_denied` with retry_after_ms).",
+            "Say briefly why in `reason`. Never your own session or a session of your agent chain.",
+        ],
+        examples: &[(r#"{"session": 4, "reason": "close the build terminal when the tests pass"}"#, "ask for session 4")],
+    },
+    ToolDoc {
+        name: "release_ownership",
+        purpose: "Gives up ownership of a session you own, or withdraws your open question for it.",
+        usage: &["Afterwards the session belongs to no agent."],
+        examples: &[(r#"{"session": 4}"#, "give session 4 back")],
     },
     ToolDoc {
         name: "read_chat",
@@ -435,7 +451,7 @@ pub const DOCS: &[ToolDoc] = &[
     ToolDoc {
         name: "link_terminal",
         purpose: "Links a ticket to a terminal session so the user sees which session works on it. It only records the link and never types into the terminal.",
-        usage: &["Without `session` your own session (this chat) is linked; otherwise only a session you created yourself."],
+        usage: &["Without `session` your own session (this chat) is linked; otherwise only a session you own (created by you or granted by the user)."],
         examples: &[(r#"{"ticket": "PAN-12", "session": 9}"#, "link PAN-12 to session 9")],
     },
     // ---- #386 (3.2.0): Projekte anlegen, Papierkorb, Kommentare von Agenten
@@ -1186,6 +1202,7 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("no_result", "An older call has no stored result. Call it again if you need the information."),
     ("permission_pending", "The target session or chat waits for the user's approval decision; nothing is sent there. Wait (wait_for_status) or tell the user – never try to answer the approval yourself."),
     ("input_not_empty", "The user has unsent text in the input line of that Claude session; nothing is sent. Use queue_prompt (it waits until the line is empty) or ask the user."),
+    ("ownership_denied", "The user denied request_ownership for that session; details.retry_after_ms says when you may ask again. Do not ask again before; tell the user if you still need it."),
     ("busy", "The target is busy: a chat is answering or the user edits its last message, or maintenance is writing to the database (details.retry_after_ms says how long to wait). Wait, then try once more."),
     ("too_large", "A text, list or request is too large. Shorten it or ask for less (fewer lines, smaller limit)."),
     ("timeout", "It took too long (a query over its 2 s limit, the WSL folder check, a wait). Simplify or narrow it, or try later."),
@@ -1268,6 +1285,7 @@ fn error_scope(code: &str) -> &'static [&'static str] {
         "admin_profile" => &["create_session", "run_command"],
         "spawn_failed" => &["create_session", "run_command", "load_model"],
         "memory_warning" => &["load_model"],
+        "ownership_denied" => &["request_ownership"],
         "not_claude" | "claude_mode_off" | "status_unavailable" => &["queue_prompt", "wait_for_status"],
         "claude_session" | "no_shell_integration" | "fullscreen_program" => &["run_command"],
         "no_model" => &["create_session", "send_chat_message"],
@@ -1624,7 +1642,7 @@ const ERROR_GROUPS: &[(&str, &[&str])] = &[
     ("Fix the arguments and call again (the message names the field and shows a correct example)", &["bad_args", "unknown_tool", "invalid_value", "required_missing", "transition_needs_fields", "invalid_query", "too_large"]),
     ("Look the id or name up with a list tool", &["not_found"]),
     ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning"]),
-    ("Wait or try later; never answer an approval yourself", &["permission_pending", "input_not_empty", "busy", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled"]),
+    ("Wait or try later; never answer an approval yourself", &["permission_pending", "input_not_empty", "busy", "ownership_denied", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled"]),
     ("Wrong kind of session or session not running", &["not_a_terminal", "not_a_chat", "not_claude", "claude_session", "no_shell_integration", "fullscreen_program", "session_not_running", "session_exited", "session_closed", "spawn_failed"]),
     ("No screenshot possible", &["window_hidden", "not_visible", "screenshot_timeout", "empty_image"]),
     ("Problem inside Paneldeck – tell the user", &["internal", "db_error", "db_unavailable"]),
@@ -2154,6 +2172,8 @@ mod tests {
             (include_str!("bg_commands.rs"), calls),
             (include_str!("ask.rs"), calls),
             (include_str!("../app/mcp/bg.rs"), calls),
+            // Besitz von Sitzungen (#460)
+            (include_str!("../app/mcp/owner.rs"), calls),
         ];
         let documented: Vec<&str> = ERRORS.iter().map(|(c, _)| *c).collect();
         let mut found = Vec::new();

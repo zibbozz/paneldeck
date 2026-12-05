@@ -826,6 +826,10 @@ pub struct McpJob {
     pub caller_key: Option<String>,
     /// Kennung des Aufrufs von der Brücke (#456; nur wenn sie `mcp::valid_request_id` besteht), fürs Aufrufprotokoll.
     pub request_id: Option<String>,
+    /// Startzeit des Absenders (`peer.chain[0]`, der Brücken-Prozess), auf dem Verbindungs-Thread ermittelt, solange er
+    /// verbunden ist (#460): Aus PID und Startzeit bildet der Hub den Besitzer-Schlüssel eines Agenten außerhalb von
+    /// Paneldeck – nie eine Angabe des Clients. `None`, wenn sie nicht zu ermitteln war.
+    pub bridge_born: Option<u64>,
     pub reply: std::sync::mpsc::SyncSender<Result<Value, (String, String)>>,
     /// Der Aufrufer hat aufgegeben (#460, Detail 16: die Brücke schließt die Verbindung bei `notifications/cancelled`):
     /// vom Verbindungs-Thread gesetzt; die UI-Schleife verwirft dann den wartenden Aufruf (`McpState::pending`).
@@ -1113,7 +1117,9 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
         return reply(s, mcp_err(&code, &message));
     }
     // Wartezeit: bei Werkzeugen mit eigener Frist deren Wert (+ Reserve), sonst kurz.
-    let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
+    // `request_ownership` (#460) wartet ohne Angabe 60 s auf den Nutzer.
+    let default_wait = if tool == "request_ownership" { mcp::OWNER_ASK_DEFAULT_SECS + 10 } else { 30 };
+    let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(default_wait);
     let caller = v.get("caller").and_then(|c| c.as_u64());
     let caller_key = v.get("caller_key").and_then(|c| c.as_str()).map(str::to_string);
     let request_id = v.get("request_id").and_then(|c| c.as_str()).filter(|r| mcp::valid_request_id(r)).map(str::to_string);
@@ -1129,9 +1135,11 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
             ),
         ));
     };
+    // Startzeit des Brücken-Prozesses (#460), solange seine Verbindung besteht: mit der PID der Besitzer-Schlüssel.
+    let bridge_born = peer.chain.first().and_then(|pid| crate::platform::process::process_born(*pid));
     let (rtx, rrx) = std::sync::mpsc::sync_channel(1);
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, reply: rtx, cancel: cancel.clone() };
+    let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, bridge_born, reply: rtx, cancel: cancel.clone() };
     let out = if mcp_tx.send(job).is_err() {
         mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready"))
     } else {

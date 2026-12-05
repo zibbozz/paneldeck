@@ -13,6 +13,8 @@ mod agent_tools;
 mod bg_tools;
 #[path = "mcp/access.rs"]
 pub(super) mod access_gate;
+#[path = "mcp/owner.rs"]
+pub(super) mod owner;
 #[path = "mcp/selfinfo.rs"]
 mod selfinfo;
 
@@ -112,7 +114,8 @@ enum Pend {
     Shot { token: u64, crop: Option<egui::Rect> },
     /// `create_session` mit Linux-`cwd`: wartet auf die Ordnerprüfung in WSL (Hintergrund-Thread, #172).
     /// `distro`/`path`: was geprüft wird (beim Anlegen muss es noch passen).
-    Create { rx: std::sync::mpsc::Receiver<crate::wsl::DirCheck>, distro: String, path: String },
+    /// `agent`: Agent des Aufrufs (#460) – das Anlegen läuft später, der Besitz geht an ihn.
+    Create { rx: std::sync::mpsc::Receiver<crate::wsl::DirCheck>, distro: String, path: String, agent: Option<owner::AgentId> },
     /// `run_command` im Terminal eines Chats (#338): wartet, bis die Shell des (frisch gestarteten) Terminals bereit ist.
     AgentRun,
     /// `run_command` eines Chats wartet auf die Prüfung seines Projektordners im Hintergrund (Review 3.2.0,
@@ -125,6 +128,8 @@ enum Pend {
     /// Lauf über den Sprachserver (#397: `format_file` mit Server, `fix_all`; `app::editor_ui::smart_agent`) für dieses
     /// Dokument.
     Smart { job: u64, doc: u64 },
+    /// `request_ownership` (#460): wartet auf die Entscheidung des Nutzers zur Frage `token` (oder die Frist).
+    Owner { token: u64, agent: owner::AgentId, started: Instant },
 }
 
 pub(super) struct PendingMcp {
@@ -179,6 +184,8 @@ pub(super) struct McpState {
     pub(super) access_dlg: Option<crate::access::Area>,
     /// Geprüfte Projektordner der Chats (Review 3.2.0: Kanonisieren und WSL-Prüfungen im Hintergrund), je Chat.
     chat_roots: HashMap<u64, agent_tools::RootCheck>,
+    /// Besitz, Kurznamen und offene Besitz-Fragen (#460).
+    pub(super) own: owner::Owners,
 }
 
 impl McpState {
@@ -186,6 +193,8 @@ impl McpState {
     /// ihre Kinder verlieren die Zuordnung zum Elternteil (bleiben aber vom Nutzer steuerbar).
     pub(super) fn session_closed(&mut self, id: u64) {
         forget_created(&mut self.created, id);
+        // Besitz, Kurzname und Fragen (#460): was ihr gehörte, gehört keinem Agenten mehr.
+        self.own.closed(id);
         // Ein geschlossener Chat vergisst seine Hintergrund-Befehle (#355; ihre Terminals bleiben normale Sitzungen). Die
         // festgehaltenen Zeilen hängen an den Terminals der Befehle, nicht am Chat.
         for k in self.bg.keys_of(id) {
@@ -435,10 +444,10 @@ fn policy_error(body: &str) -> (String, String) {
     }
 }
 
-/// Darf der Agent diese Sitzung mit einem Ticket verknüpfen? Die eigene Sitzung oder eine, die er selbst angelegt hat
-/// (`created`: Sitzung → Anleger). Es wird nichts ins Terminal geschrieben – die Verknüpfung ist nur ein Datensatz.
-fn terminal_link_allowed(caller: Option<u64>, session: u64, created: &HashMap<u64, Creator>) -> bool {
-    caller == Some(session) || created.get(&session).is_some_and(|creator| creator.is(caller))
+/// Darf der Agent diese Sitzung mit einem Ticket verknüpfen? Die eigene Sitzung oder eine, die ihm gehört (`owner`, #460;
+/// ohne eigenen Eintrag der Anleger). Es wird nichts ins Terminal geschrieben – die Verknüpfung ist nur ein Datensatz.
+fn terminal_link_allowed(caller: Option<u64>, session: u64, owner: &crate::state::AgentOwner, agent: Option<&owner::AgentId>) -> bool {
+    caller == Some(session) || owner::owns(owner, caller, agent)
 }
 
 /// Fehler eines Werkzeugs der Datenschicht in den (Code, Text) der Brücke übersetzen; Einzelheiten hängen am Text.
@@ -954,6 +963,8 @@ impl App {
         state::set_lang(self.settings.language);
         // Hintergrund-Befehle der Chats (#355): eingeben, Ergebnisse abholen, Stopps durchsetzen.
         self.poll_bg(ctx);
+        // Besitz (#460): beendete Brücken, verschwundene Fragen, abgelaufene Sperren.
+        self.mcp_owner_sweep();
         // Fertige Screenshots (kommen einen Frame nach der Anforderung als Ereignis).
         let shots: Vec<(u64, std::sync::Arc<egui::ColorImage>)> = ctx.input(|i| {
             i.events
@@ -1044,7 +1055,7 @@ impl App {
                 }
                 continue;
             }
-            if let Pend::Create { rx, distro, path } = &p.kind {
+            if let Pend::Create { rx, distro, path, agent } = &p.kind {
                 // Ordnerprüfung fertig (oder Frist um: dann gilt „unbekannt“ und die Sitzung wird trotzdem angelegt).
                 // Lange danach (der Aufrufer hat aufgegeben) wird nichts mehr angelegt.
                 match create_wait(rx.try_recv(), Instant::now(), p.deadline) {
@@ -1060,10 +1071,12 @@ impl App {
                             Err(e) => Err(e),
                             Ok(()) => {
                                 self.mcp.unattributable = p.how == "orphan";
-                                let r = match self.mcp_create(ctx, &p.args, p.caller, Some(checked)) {
+                                self.mcp.own.cur_agent = agent.clone();
+                                let r = match self.mcp_create(ctx, &p.args, p.caller, Some(checked), p.how) {
                                     CreateStep::Done(r) => r,
                                     CreateStep::Check { .. } => Err(er("internal", "cwd check repeated")),
                                 };
+                                self.mcp.own.cur_agent = None;
                                 self.mcp.unattributable = false;
                                 r
                             }
@@ -1096,7 +1109,7 @@ impl App {
             ctx.request_repaint();
         }
         for job in jobs {
-            let McpJob { tool, args, caller: env_caller, peer, caller_key, request_id, reply, cancel } = job;
+            let McpJob { tool, mut args, caller: env_caller, peer, caller_key, request_id, bridge_born, reply, cancel } = job;
             // Schon abgebrochen, bevor die UI-Schleife ihn sah (#460): nie mehr ausführen.
             if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                 let (caller, how) = self.mcp_resolve_caller(&peer, env_caller.zip(caller_key.as_deref()));
@@ -1107,8 +1120,13 @@ impl App {
             self.mcp.cur_cancel = Some(cancel);
             let (caller, how) = self.mcp_resolve_caller(&peer, env_caller.zip(caller_key.as_deref()));
             self.mcp.last = Some(Instant::now());
+            // Agent des Aufrufs für den Besitz (#460): Sitzung oder Brücke – vom Hub ermittelt, nie vom Client.
+            let live = caller.is_some_and(|c| self.entries.contains_key(&c));
+            self.mcp.own.cur_agent = owner::agent_of(caller, how, live, &peer, bridge_born);
+            // `session` als Kurzname (#460): vor allen Prüfungen in die Kennung übersetzen (nur exakt).
+            let resolved = self.mcp_resolve_handle(&mut args);
             // Stufe und Modus hier noch einmal prüfen: sie können sich zwischen Verbindung und UI geändert haben.
-            let out = match self.external_access(&tool, &args, how) {
+            let out = match resolved.and_then(|_| self.external_access(&tool, &args, how)) {
                 Err(e) => Out::Now(Err(e)),
                 Ok(()) => {
                     // Nicht zuzuordnender (losgelöster) Absender: gilt für die Prüfungen dieses Aufrufs (`chain_blocked`).
@@ -1121,6 +1139,7 @@ impl App {
             if let Out::Now(r) = out {
                 self.mcp_finish(&reply, &tool, &args, caller, how, request_id.clone(), r);
             }
+            self.mcp.own.cur_agent = None;
             self.mcp.cur_req = None;
             self.mcp.cur_cancel = None;
         }
@@ -1275,9 +1294,12 @@ impl App {
             self.mcp_finish(&tx, tool, args, Some(chat), "chat", None, Err(er("forbidden", tr(de_msg, msg))));
             return rx;
         }
+        // Der Chat ist selbst der Agent (#460): Besitz und Fragen hängen an ihm.
+        self.mcp.own.cur_agent = Some(owner::AgentId::Session(chat));
         if let Out::Now(r) = self.mcp_call(ctx, tool, args, Some(chat), "chat", &tx) {
             self.mcp_finish(&tx, tool, args, Some(chat), "chat", None, r);
         }
+        self.mcp.own.cur_agent = None;
         rx
     }
 
@@ -1328,6 +1350,8 @@ impl App {
 
     fn mcp_call(&mut self, ctx: &egui::Context, tool: &str, args: &Value, caller: Option<u64>, how: &'static str, reply: &SyncSender<R>) -> Out {
         let pid_hint = how;
+        // Kurznamen (#460) für alle Sitzungen, bevor eine Antwort sie nennt.
+        self.mcp_ensure_handles();
         // Zugriff je Projekt (#386): Ziel-Sitzung, „Allgemein“, Screenshot des ganzen Fensters.
         if let Err(e) = self.mcp_access_gate(tool, args, caller, how) {
             return Out::Now(Err(e));
@@ -1486,6 +1510,9 @@ impl App {
             "rename_session" => Out::Now(self.mcp_rename(args, caller)),
             "focus_session" => Out::Now(self.mcp_focus(ctx, args, caller)),
             "close_session" => Out::Now(self.mcp_close(args, caller)),
+            // Besitz (#460): Frage an den Nutzer bzw. zurückgeben.
+            "request_ownership" => self.mcp_request_ownership(ctx, args, caller, how, reply, tool),
+            "release_ownership" => Out::Now(self.mcp_release_ownership(args, caller, how)),
             t if agent::TOOLS.contains(&t) => Out::Now(self.mcp_planning(t, args, caller, how)),
             _ => Out::Now(Err(er("not_found", tr("Unbekanntes Werkzeug", "Unknown tool")))),
         }
@@ -1578,8 +1605,13 @@ impl App {
                 let Some(e) = self.entries.get(&sid) else {
                     return Err(agent::ToolError { code: "not_found", message: if de() { format!("Keine Sitzung mit id {sid} (siehe list_sessions)") } else { format!("No session with id {sid} (see list_sessions)") }, details: None });
                 };
-                if !terminal_link_allowed(caller, sid, &self.mcp.created) {
-                    return Err(agent::ToolError { code: "forbidden", message: tr("Ein Agent darf nur seine eigene oder eine selbst angelegte Sitzung verknüpfen.", "An agent may only link its own session or one it created itself.").to_string(), details: None });
+                if !terminal_link_allowed(caller, sid, &self.mcp_owner(sid), self.mcp.own.cur_agent.as_ref()) {
+                    return Err(agent::ToolError {
+                        code: "forbidden",
+                        // Grund `not_owner` (#460) als Markierung der Meldung (`mcp::errors::tag`).
+                        message: mcp::errors::tag("not_owner", tr("Ein Agent darf nur seine eigene Sitzung oder eine, die ihm gehört, verknüpfen (selbst angelegt oder vom Nutzer zugesagt, siehe request_ownership).", "An agent may only link its own session or one it owns (created by it or granted by the user, see request_ownership).")),
+                        details: None,
+                    });
                 }
                 agent::link_terminal(&ctx, &key, sid, &e.display_name())
             })()
@@ -1710,7 +1742,15 @@ impl App {
     /// Wer bin ich? Sitzung des Aufrufers samt Ordner/Projekt und den von ihm angelegten Sitzungen.
     fn mcp_whoami(&self, caller: Option<u64>, how: &str) -> Value {
         let Some(id) = caller else {
-            return json!({"session": null, "identified_by": "none", "access": self.access_json(None, how), "note": tr("Der Agent läuft nicht in einem Paneldeck-Terminal (oder in WSL ohne durchgereichte Variable PANELDECK_SESSION).", "The agent is not running in a Paneldeck terminal (or in WSL without the PANELDECK_SESSION variable passed through).")});
+            let mut v = json!({"session": null, "identified_by": "none", "access": self.access_json(None, how), "note": tr("Der Agent läuft nicht in einem Paneldeck-Terminal (oder in WSL ohne durchgereichte Variable PANELDECK_SESSION).", "The agent is not running in a Paneldeck terminal (or in WSL without the PANELDECK_SESSION variable passed through).")});
+            // Besitz (#460): Kurzname der eigenen Brücke (nie der Schlüssel) und die Sitzungen, die dir gehören.
+            let visible = self.visible_sessions(None, how);
+            v["agent_label"] = match &self.mcp.own.cur_agent {
+                Some(owner::AgentId::Bridge(b)) => json!(owner::ext_label(&b.key)),
+                _ => Value::Null,
+            };
+            v["owned"] = json!(self.owned_sessions(None, &visible));
+            return v;
         };
         let Some(e) = self.entries.get(&id) else { return json!({"session": null, "identified_by": "none"}) };
         let project = self.projects.iter().find(|p| p.id == e.meta.project).map(|p| p.name.clone()).unwrap_or_default();
@@ -1728,6 +1768,9 @@ impl App {
             "claude": e.is_claude(),
             "status": status_str(e),
             "children": children,
+            // Sitzungen, die diesem Agenten gehören (#460): schließen und verknüpfen darf er nur diese.
+            "owned": self.owned_sessions(caller, &visible),
+            "handle": self.mcp.own.handle(id),
             // Sitzungen, in die dieser Agent nicht schreiben darf (er stammt von ihnen ab, #152).
             "agent_chain": access_gate::only_visible(super::taint::ancestors(&self.entries, Some(id)), &visible),
             // Eigene Umgebungsvariablen der Sitzung (#384): nur Namen und Kennzeichen, nie Werte.
@@ -1781,6 +1824,10 @@ impl App {
                     // `as_of` (#446): wann `changed_files` berechnet wurde; `list_sessions` rechnet zu alte Werte vorher neu.
                     "git": git.and_then(|(g, as_of)| g.map(|g| git_json(&g, as_of))),
                     "created_by_agent": self.mcp.created.contains_key(id),
+                    // Kurzname (#460; überall statt `session` nutzbar) und Besitzer, `you_own`: sie gehört dir.
+                    "handle": self.mcp.own.handle(*id),
+                    "owner": self.owner_label(*id, &reachable),
+                    "you_own": self.mcp_owns(*id, caller),
                     "parent": self.mcp.created.get(id).and_then(|c| c.parent()).filter(|p| reachable.contains(p)),
                     "agent_chain": access_gate::only_visible(super::taint::ancestors(&self.entries, Some(*id)), &reachable),
                     "you": caller == Some(*id),
@@ -1876,7 +1923,7 @@ impl App {
     /// `create_session`: sofort fertig, oder – bei einem Linux-`cwd` für WSL – erst nach der Ordnerprüfung im
     /// Hintergrund (wartet in `McpState::pending`, die Oberfläche blockiert nicht).
     fn mcp_create_start(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>, how: &'static str, reply: &SyncSender<R>) -> Out {
-        match self.mcp_create(ctx, args, caller, None) {
+        match self.mcp_create(ctx, args, caller, None, how) {
             CreateStep::Done(r) => Out::Now(r),
             CreateStep::Check { distro, path } => {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -1897,7 +1944,7 @@ impl App {
                     how,
                     session: 0,
                     deadline: Instant::now() + wait,
-                    req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Create { rx, distro, path },
+                    req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Create { rx, distro, path, agent: self.mcp.own.cur_agent.clone() },
                 });
                 Out::Later
             }
@@ -1908,13 +1955,18 @@ impl App {
     /// (None = noch nicht geprüft → ggf. `CreateStep::Check`).
     /// Ohne `placement` still angelegt (kein Fokusklau, wie bisher); mit `placement` (#162) danach wie `focus_session` mit
     /// diesem Wert gezeigt. Ein ungültiger Wert legt nichts an.
-    fn mcp_create(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>, checked: Option<(crate::wsl::DirCheck, String, String)>) -> CreateStep {
+    fn mcp_create(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>, checked: Option<(crate::wsl::DirCheck, String, String)>, how: &str) -> CreateStep {
         let placement = match parse_placement(args) {
             Ok(p) => p,
             Err(e) => return CreateStep::Done(Err(e)),
         };
         match self.mcp_create_inner(ctx, args, caller, checked, None) {
-            Ok(Ok(v)) => CreateStep::Done(Ok(self.mcp_show_created(ctx, v, placement, caller))),
+            Ok(Ok(v)) => {
+                // Besitzer und Kurzname (#460) in die Antwort.
+                let mut v = self.mcp_show_created(ctx, v, placement, caller);
+                self.mcp_owner_fields(&mut v, caller, how);
+                CreateStep::Done(Ok(v))
+            }
             Ok(Err((distro, path))) => CreateStep::Check { distro, path },
             Err(e) => CreateStep::Done(Err(e)),
         }
@@ -2127,6 +2179,7 @@ impl App {
             self.apply_tpl_extras(id, it);
         }
         self.mcp.created.insert(id, self.creator_of(caller));
+        self.mcp_owner_on_create(id, caller);
         self.mcp_taint_create(caller, id);
         let e = &self.entries[&id];
         let mut v = json!({"id": id, "name": e.display_name(), "group": e.meta.group, "parent": self.mcp.created.get(&id).and_then(|c| c.parent()), "shell": e.eff_shell(), "cwd": e.cwd_now(), "claude": e.is_claude(), "env": crate::session_env::exposed(&e.meta.env), "note": tr("Die Sitzung ist angelegt, aber nicht im Fenster geöffnet (focus_session zeigt sie).", "The session was created but is not opened in the window (focus_session shows it).")});
@@ -2220,6 +2273,7 @@ impl App {
         let group = self.mcp_child_group(s("group"), caller);
         let id = self.new_session(ctx, NewOpts { cwd, name: s("name"), group, quiet: true, window: Some(window), project: Some(project), chat: Some(meta.clone()), ..NewOpts::default() });
         self.mcp.created.insert(id, self.creator_of(caller));
+        self.mcp_owner_on_create(id, caller);
         self.mcp_taint_create(caller, id);
         let e = &self.entries[&id];
         let server = self.settings.llm_servers.iter().find(|x| x.id == meta.server).map(|x| x.name.clone()).unwrap_or_default();
@@ -2545,6 +2599,13 @@ impl App {
             return None;
         }
         // Screenshots hängen an keiner Sitzung (Fenster-Screenshot: Sitzung 0); nur die Frist zählt.
+        if let Pend::Owner { token, agent, started } = &p.kind {
+            // Sitzung inzwischen geschlossen: wie bei den anderen Wartenden.
+            if !self.entries.contains_key(&p.session) {
+                return Some(Err(er("session_closed", tr("Die Sitzung wurde geschlossen.", "The session was closed."))));
+            }
+            return self.owner_check(p, *token, agent, *started);
+        }
         if let Pend::Shot { .. } = &p.kind {
             return if Instant::now() >= p.deadline { Some(Err(er("screenshot_timeout", tr("Es kam kein Bild vom Fenster (ist es sichtbar und nicht minimiert?).", "No image came from the window (is it visible and not minimized?).")))) } else { None };
         }
@@ -2577,7 +2638,7 @@ impl App {
                 }
                 None
             }
-            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } => None,
+            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } | Pend::Owner { .. } => None,
             Pend::Run { cmd, prompt0, cwd0, start_abs, max_lines, cmd_shell, started, mark0, nested, zsh } => {
                 let Some(s) = &e.live else { return Some(Err(er("session_not_running", tr("Die Sitzung läuft nicht mehr.", "The session is no longer running.")))) };
                 let (advanced, exit, mark) = {
@@ -2706,9 +2767,9 @@ impl App {
 
     fn mcp_close(&mut self, args: &Value, caller: Option<u64>) -> R {
         let id = self.mcp_target(args, caller, true)?;
-        let mine = self.mcp.created.get(&id).is_some_and(|creator| creator.is(caller));
-        if !mine && !self.settings.mcp_close_any {
-            return Err(mcp::errors::er("forbidden", "switch_off", tr("Ein Agent darf nur Sitzungen schließen, die er selbst angelegt hat (Einstellungen → Agenten → Zugriff → „Fremde Sitzungen schließen“ erlaubt mehr).", "An agent may only close sessions it created itself (Settings → Agents → Access → “Close other sessions” allows more).")));
+        // Besitz (#460) statt Anleger: ohne eigenen Eintrag ist der Anleger der Besitzer.
+        if !self.mcp_owns(id, caller) && !self.settings.mcp_close_any {
+            return Err(owner::not_owner());
         }
         if self.entries.get(&id).is_some_and(|e| e.meta.worktree.is_some()) {
             return Err(er("forbidden", tr("Sitzungen mit Git-Worktree müssen im Fenster geschlossen werden (dort fragt Paneldeck, was mit dem Worktree geschehen soll).", "Sessions with a Git worktree must be closed in the window (Paneldeck asks there what to do with the worktree).")));
@@ -3328,6 +3389,11 @@ mod tests {
         assert!(dir_check_result(DirCheck::Missing, "/nope", true).unwrap_err().1.contains("existiert"));
     }
 
+    /// [`terminal_link_allowed`] mit dem Besitzer aus dem Anleger (ohne eigenen Eintrag, ohne Brücke).
+    fn link_ok(caller: Option<u64>, session: u64, created: &HashMap<u64, Creator>) -> bool {
+        terminal_link_allowed(caller, session, &owner::derived(created.get(&session)), None)
+    }
+
     #[test]
     fn closing_a_session_forgets_it_and_orphans_its_children() {
         let mut created: HashMap<u64, Creator> = HashMap::new();
@@ -3341,7 +3407,7 @@ mod tests {
         // #218: Die Kinder gehören danach niemandem – auch keinem externen Aufrufer (`caller == None`).
         for caller in [None, Some(2), Some(3)] {
             assert!(!created[&5].is(caller), "{caller:?}");
-            assert!(!terminal_link_allowed(caller, 5, &created), "{caller:?}");
+            assert!(!link_ok(caller, 5, &created), "{caller:?}");
         }
         assert!(!created[&5].is(Some(5)), "die Sitzung ist nicht ihr eigener Anleger");
         assert_eq!(created[&5].parent(), None);
@@ -3369,7 +3435,7 @@ mod tests {
         back.restore_created(&saved);
         assert_eq!(back.created, st.created);
         // Der Agent in Sitzung 2 (z. B. per --resume fortgesetzt) darf seine Kinder wieder schließen und verknüpfen …
-        assert!(back.created[&5].is(Some(2)) && terminal_link_allowed(Some(2), 6, &back.created));
+        assert!(back.created[&5].is(Some(2)) && link_ok(Some(2), 6, &back.created));
         assert_eq!(back.created[&5].parent(), Some(2));
         // … aber kein anderer Agent, kein externer und keiner in der Kindsitzung selbst.
         for caller in [None, Some(4), Some(5), Some(6), Some(8), Some(99)] {
@@ -3470,16 +3536,16 @@ mod tests {
         created.insert(9, Creator::of(Some(4)));
         created.insert(10, Creator::of(None));
         // eigene Sitzung
-        assert!(terminal_link_allowed(Some(3), 3, &created));
+        assert!(link_ok(Some(3), 3, &created));
         // selbst angelegt
-        assert!(terminal_link_allowed(Some(3), 8, &created));
+        assert!(link_ok(Some(3), 8, &created));
         // von einem anderen Agenten angelegt, Sitzung des Nutzers
-        assert!(!terminal_link_allowed(Some(3), 9, &created));
-        assert!(!terminal_link_allowed(Some(3), 5, &created));
+        assert!(!link_ok(Some(3), 9, &created));
+        assert!(!link_ok(Some(3), 5, &created));
         // Agent außerhalb von Paneldeck: nur Sitzungen ohne Anleger-Sitzung (ebenfalls von außen angelegt)
-        assert!(terminal_link_allowed(None, 10, &created));
-        assert!(!terminal_link_allowed(None, 8, &created));
-        assert!(!terminal_link_allowed(None, 5, &created));
+        assert!(link_ok(None, 10, &created));
+        assert!(!link_ok(None, 8, &created));
+        assert!(!link_ok(None, 5, &created));
     }
 
     #[test]
