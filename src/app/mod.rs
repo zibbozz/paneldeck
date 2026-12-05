@@ -1408,6 +1408,9 @@ impl App {
         state::set_lang(settings.language);
         // llama.cpp (#404): eigener, leerer Arbeitsordner der Server, bevor irgendetwas (auch ein Agent) laden kann.
         crate::llm::llamacpp::manager::manager().set_work_dir(llama_ui::work_dir(&dir));
+        // Bildgenerierung (#483): Arbeitsordner von sd-server und Einstellungen; „Galerie sichern“ für die Vollsicherung.
+        crate::imagegen::runner::runner().configure(crate::imagegen::runner::Config { settings: settings.image_gen.clone(), data_dir: dir.clone() });
+        crate::full_backup::set_include_gallery(settings.image_gen.backup_gallery);
         // Exakte Speicher-Vorschau (#409): die gemerkten Abstürze von `llama-fit-params` liegen im Datenordner.
         crate::llm::llamacpp::fit_service::service().set_data_dir(dir.clone());
         // Vor dem Wiederherstellen der Sitzungen: welche ConPTY neue Sitzungen bekommen (#183).
@@ -5273,6 +5276,10 @@ impl eframe::App for App {
         // llama.cpp (#404): verwaltete Server enden mit Paneldeck (das Job Object beendet sie auch nach einem Absturz).
         crate::llm::llamacpp::manager::manager().stop_all();
         crate::llm::llamacpp::manager::manager().wait_all_stopped(std::time::Duration::from_secs(3));
+        // Bildgenerierung (#483): laufenden Auftrag abbrechen, sd-server immer beenden.
+        crate::imagegen::runner::runner().shutdown();
+        crate::imagegen::server::manager().stop_all();
+        crate::imagegen::server::manager().wait_all_stopped(std::time::Duration::from_secs(3));
     }
 }
 

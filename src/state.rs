@@ -359,6 +359,11 @@ pub struct Settings {
     /// Unlesbares je Wert der Standard. Die Datenbank-Sicherung (`backup_*`) bleibt davon unberührt.
     #[serde(deserialize_with = "crate::full_backup::DataBackupSettings::lenient", skip_serializing_if = "crate::full_backup::DataBackupSettings::is_default")]
     pub data_backup: crate::full_backup::DataBackupSettings,
+    /// Lokale Bildgenerierung (seit 3.10.0, #483, `imagegen::settings`): eigenes sd-server-Programm, Build-Wahl (CPU
+    /// Standard), Leerlauf (10 min, 0 = aus, 1–60), Modellordner, weitere Modellordner, Speicherkonflikt prüfen,
+    /// Sprachmodell danach wieder laden, Galerie sichern. Fehlt = Standard; Unlesbares je Wert der Standard.
+    #[serde(deserialize_with = "crate::imagegen::settings::ImageGenSettings::lenient", skip_serializing_if = "crate::imagegen::settings::ImageGenSettings::is_default")]
+    pub image_gen: crate::imagegen::settings::ImageGenSettings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -516,6 +521,7 @@ impl Default for Settings {
             llamacpp_hint_dismissed: false,
             time: Default::default(),
             data_backup: Default::default(),
+            image_gen: Default::default(),
         }
     }
 }
@@ -1364,6 +1370,7 @@ impl Settings {
         self.backup_interval_hours = self.backup_interval_hours.min(720);
         self.backup_keep = self.backup_keep.clamp(1, 50);
         self.data_backup.sanitize();
+        self.image_gen.sanitize();
         // auf den nächsten erlaubten Wert einrasten (0 aus einer alten/handbearbeiteten Datei → Standard 25)
         self.undo_steps = if self.undo_steps == 0 { 25 } else { *UNDO_STEP_CHOICES.iter().min_by_key(|c| c.abs_diff(self.undo_steps)).unwrap_or(&25) };
         for p in &mut self.profiles {

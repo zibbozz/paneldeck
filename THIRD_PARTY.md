@@ -115,5 +115,22 @@ Nur im Voll-Installer (Komponente „llama.cpp“, standardmäßig nicht angehak
 
 Die Texte liegen in `tools/license-extra/llamacpp/`, in der Komponente als `llamacpp\LICENSES.txt` und stehen auch in `THIRD_PARTY_LICENSES.txt`. `release.sh` bricht ab, wenn ein Text fehlt oder ein Archiv eine Lizenzdatei enthält, die `tools/llamacpp.json` nicht nennt. CUDA-Builds liefert Paneldeck nicht mit (die leeren Ordner `llamacpp\cuda12` und `llamacpp\cuda13` füllt der Nutzer selbst).
 
+## Optionale Komponente stable-diffusion.cpp (ab 3.10.0, #483)
+Für die lokale Bildgenerierung: der Ordner `sdcpp\` mit `cpu\` und `vulkan\` – `sd-server.exe`, `sd-cli.exe` und ihre Bibliotheken, unverändert aus den offiziellen Release-Archiven `win-cpu-x64` und `win-vulkan-x64` des gepinnten Builds `master-1195-f036d77` (Adressen und SHA-256 in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`; die Archive für das CUDA-Paket, Linux und macOS stehen dort ebenfalls gepinnt). stable-diffusion.cpp ist ein eigenes Programm, das Paneldeck als Prozess startet; es ist nicht in Paneldeck eingebunden. Modelle liefert Paneldeck nie mit und lädt sie nie herunter.
+
+| Bestandteil | Lizenz |
+|---|---|
+| stable-diffusion.cpp (https://github.com/leejet/stable-diffusion.cpp) | MIT |
+| ggml (Fork https://github.com/leejet/ggml) | MIT |
+| cpp-httplib, nlohmann/json, zip (kuba--) | MIT |
+| miniz | MIT (ältere Teile Unlicense) |
+| stb_image, stb_image_write, stb_image_resize | MIT oder Unlicense |
+| darts-clone, Oniguruma | BSD-2-Clause |
+| utf8proc | MIT und Unicode-Datenlizenz |
+| libwebp, libwebm | BSD-3-Clause (mit Patentzusage) |
+| CUTLASS (nur in CUDA-Builds) | BSD-3-Clause |
+
+Die Texte liegen in `tools/license-extra/sdcpp/`, in der Komponente als `sdcpp\LICENSES.txt` und stehen auch in `THIRD_PARTY_LICENSES.txt`.
+
 ## Installer
 Das Setup wird mit NSIS erstellt (zlib/libpng-Lizenz).

@@ -1,0 +1,207 @@
+{
+  "format": 1,
+  "comment": "Bundled stable-diffusion.cpp (#483): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/leejet/stable-diffusion.cpp/releases (sd-server for generation, sd-cli for ESRGAN upscaling and GGUF conversion; no models, no automatic downloads: --autodl stays off). sha256 = the GitHub asset digest, verified by tools/sdcpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. other_assets = pinned assets of the same build for later steps (CUDA pack #482, Linux, macOS); not part of the Windows component.",
+  "build": "master-1195-f036d77",
+  "release": "master-1195-f036d77 (2026-12-04)",
+  "commit": "f036d778c08c8dc7173adda072848cd89f22e47f",
+  "source_url": "https://github.com/leejet/stable-diffusion.cpp",
+  "license": "MIT",
+  "variants": [
+    {
+      "name": "cpu",
+      "asset": "sd-master-f036d77-bin-win-cpu-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-win-cpu-x64.zip",
+      "size": 20468168,
+      "sha256": "8b6446e99c00d800a109c2d47ef3ffb2b9ac8c9478a219ddef4e67770bc00c23",
+      "upstream_sha256": "8b6446e99c00d800a109c2d47ef3ffb2b9ac8c9478a219ddef4e67770bc00c23"
+    },
+    {
+      "name": "vulkan",
+      "asset": "sd-master-f036d77-bin-win-vulkan-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-win-vulkan-x64.zip",
+      "size": 32496514,
+      "sha256": "2f5baa151464545569d28b6c930aae47af92354aa0089e988151b1659279cfd2",
+      "upstream_sha256": "2f5baa151464545569d28b6c930aae47af92354aa0089e988151b1659279cfd2"
+    }
+  ],
+  "other_assets": [
+    {
+      "name": "cuda12",
+      "asset": "sd-master-f036d77-bin-win-cuda12-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-win-cuda12-x64.zip",
+      "size": 429629440,
+      "sha256": "3a30181439cd144d99e59fe4cfe9ea818634a0da5a3427291bbb8763c5774993",
+      "upstream_sha256": "3a30181439cd144d99e59fe4cfe9ea818634a0da5a3427291bbb8763c5774993",
+      "platform": "windows",
+      "note": "CUDA pack (#482)"
+    },
+    {
+      "name": "cudart12",
+      "asset": "cudart-sd-bin-win-cu12-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/cudart-sd-bin-win-cu12-x64.zip",
+      "size": 563452046,
+      "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+      "upstream_sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+      "platform": "windows",
+      "note": "CUDA runtime DLLs for the CUDA pack (#482)"
+    },
+    {
+      "name": "linux-cpu",
+      "asset": "sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64.zip",
+      "size": 37628296,
+      "sha256": "2c8dc4f5484a65fd569d32bc498701abb46653d03d7c0093bcb6d7c1edb5d375",
+      "upstream_sha256": "2c8dc4f5484a65fd569d32bc498701abb46653d03d7c0093bcb6d7c1edb5d375",
+      "platform": "linux"
+    },
+    {
+      "name": "linux-vulkan",
+      "asset": "sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
+      "size": 50837322,
+      "sha256": "68418cb70653af6d5e191d34d2b1cc1a3c442653bf35013ad4ef59edd9461f85",
+      "upstream_sha256": "68418cb70653af6d5e191d34d2b1cc1a3c442653bf35013ad4ef59edd9461f85",
+      "platform": "linux"
+    },
+    {
+      "name": "macos-metal",
+      "asset": "sd-master-f036d77-bin-Darwin-macOS-26.7.2-arm64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-Darwin-macOS-26.7.2-arm64.zip",
+      "size": 47947057,
+      "sha256": "58cecd47f311c3f9f631481103088360df01aa0d11dc3aaea9b57f8861efc79a",
+      "upstream_sha256": "58cecd47f311c3f9f631481103088360df01aa0d11dc3aaea9b57f8861efc79a",
+      "platform": "macos"
+    }
+  ],
+  "keep": [
+    "sd-server.exe",
+    "sd-cli.exe",
+    "*.dll",
+    "LICENSE*"
+  ],
+  "cuda_dirs": [
+    "cuda12",
+    "cuda13"
+  ],
+  "licenses": [
+    {
+      "name": "stable-diffusion.cpp",
+      "version": "master-1195-f036d77",
+      "license": "MIT",
+      "source_url": "https://github.com/leejet/stable-diffusion.cpp",
+      "files": [
+        "stable-diffusion.cpp-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "ggml (fork used by stable-diffusion.cpp)",
+      "version": "5db9ef6",
+      "license": "MIT",
+      "source_url": "https://github.com/leejet/ggml",
+      "files": [
+        "ggml-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "darts-clone (from sentencepiece)",
+      "version": "from thirdparty/",
+      "license": "BSD-2-Clause",
+      "source_url": "https://github.com/google/sentencepiece/tree/master/third_party/darts_clone",
+      "files": [
+        "darts_clone-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "cpp-httplib",
+      "version": "0.28.0",
+      "license": "MIT",
+      "source_url": "https://github.com/yhirose/cpp-httplib",
+      "files": [
+        "cpp-httplib-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "nlohmann/json",
+      "version": "3.11.2",
+      "license": "MIT",
+      "source_url": "https://github.com/nlohmann/json",
+      "files": [
+        "nlohmann-json-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "miniz",
+      "version": "2.2.0",
+      "license": "MIT (and Unlicense for older parts)",
+      "source_url": "https://github.com/richgel999/miniz",
+      "files": [
+        "miniz-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "stb_image, stb_image_write, stb_image_resize",
+      "version": "2.28 / 1.16 / 0.90",
+      "license": "MIT OR Unlicense",
+      "source_url": "https://github.com/nothings/stb",
+      "files": [
+        "stb-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "zip (kuba--)",
+      "version": "from thirdparty/",
+      "license": "MIT",
+      "source_url": "https://github.com/kuba--/zip",
+      "files": [
+        "kuba-zip-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "Oniguruma",
+      "version": "from thirdparty/",
+      "license": "BSD-2-Clause",
+      "source_url": "https://github.com/kkos/oniguruma",
+      "files": [
+        "oniguruma-COPYING.txt"
+      ]
+    },
+    {
+      "name": "utf8proc",
+      "version": "from thirdparty/",
+      "license": "MIT and Unicode Data Files and Software License",
+      "source_url": "https://github.com/JuliaStrings/utf8proc",
+      "files": [
+        "utf8proc-LICENSE.md"
+      ]
+    },
+    {
+      "name": "libwebp",
+      "version": "0c9546f",
+      "license": "BSD-3-Clause (with patent grant)",
+      "source_url": "https://github.com/webmproject/libwebp",
+      "files": [
+        "libwebp-COPYING.txt",
+        "libwebp-PATENTS.txt"
+      ]
+    },
+    {
+      "name": "libwebm",
+      "version": "5bf1226",
+      "license": "BSD-3-Clause (with patent grant)",
+      "source_url": "https://github.com/webmproject/libwebm",
+      "files": [
+        "libwebm-LICENSE.txt",
+        "libwebm-PATENTS.txt"
+      ]
+    },
+    {
+      "name": "CUTLASS (CUDA builds only)",
+      "version": "ad7b2f5",
+      "license": "BSD-3-Clause",
+      "source_url": "https://github.com/NVIDIA/cutlass",
+      "files": [
+        "cutlass-LICENSE.txt"
+      ]
+    }
+  ]
+}
