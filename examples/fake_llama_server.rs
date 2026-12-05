@@ -66,10 +66,15 @@ fn fit_params(args: &[String]) {
         #[cfg(windows)]
         std::process::exit(0xC000_0005u32 as i32);
         #[cfg(unix)]
-        // SAFETY: nur ein Signal an den eigenen Prozess (Absturz nachstellen).
+        // SAFETY: nur ein Signal an den eigenen Prozess (Absturz nachstellen). Die Rust-Laufzeit fängt SIGSEGV selbst ab
+        // (Stapelüberlauf-Erkennung): ihr Handler kehrt bei einem selbst ausgelösten Signal zurück, der Prozess liefe weiter.
+        // Daher zuerst die Standardbehandlung setzen, dann auslösen.
         unsafe {
+            libc::signal(libc::SIGSEGV, libc::SIG_DFL);
             libc::raise(libc::SIGSEGV);
         }
+        #[cfg(unix)]
+        std::process::abort();
     }
     if lower.contains("fitload") {
         log("error", &format!("gguf_init_from_file: failed to open GGUF file '{model}' (No such file or directory)"));
