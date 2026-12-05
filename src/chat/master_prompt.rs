@@ -59,7 +59,7 @@ pub const DOCS: &[ToolDoc] = &[
     },
     ToolDoc {
         name: "get_instructions",
-        purpose: "Returns the guide for agents: without `topic` the hard rules and the topic list, with `topic` one topic (rules, access, sessions, claude_options, chats, tickets, time, editor, processes, errors).",
+        purpose: "Returns the guide for agents: without `topic` the hard rules and the topic list, with `topic` one topic (rules, access, sessions, claude_options, chats, tickets, time, editor, processes, knowledge, errors).",
         usage: &["Topic `errors` explains every error code with its `reason`, a hint and whether trying again can help."],
         examples: &[("{}", "rules and topics"), (r#"{"topic": "errors"}"#, "error codes and reasons")],
     },
@@ -1720,10 +1720,10 @@ fn short_purpose(name: &str) -> &'static str {
 
 /// Fehlercodes der Kurzfassung, nach Reaktion zusammengefasst (eine Zeile je Gruppe; nur die passenden Codes).
 const ERROR_GROUPS: &[(&str, &[&str])] = &[
-    ("Fix the arguments and call again (the message names the field and shows a correct example)", &["bad_args", "unknown_tool", "invalid_value", "required_missing", "transition_needs_fields", "invalid_query", "too_large"]),
+    ("Fix the arguments and call again (the message names the field and shows a correct example)", &["bad_args", "unknown_tool", "invalid_value", "required_missing", "transition_needs_fields", "invalid_query", "too_large", "vector_unavailable"]),
     ("Look the id or name up with a list tool", &["not_found"]),
-    ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning"]),
-    ("Wait or try later; never answer an approval yourself", &["permission_pending", "input_not_empty", "busy", "ownership_denied", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled"]),
+    ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning", "knowledge_off", "agent_unavailable"]),
+    ("Wait or try later; never answer an approval yourself", &["permission_pending", "input_not_empty", "busy", "ownership_denied", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled", "embedding_failed"]),
     ("Wrong kind of session or session not running", &["not_a_terminal", "not_a_chat", "not_claude", "claude_session", "no_shell_integration", "fullscreen_program", "session_not_running", "session_exited", "session_closed", "spawn_failed"]),
     ("No screenshot possible", &["window_hidden", "not_visible", "screenshot_timeout", "empty_image"]),
     ("Problem inside Paneldeck – tell the user", &["internal", "db_error", "db_unavailable"]),

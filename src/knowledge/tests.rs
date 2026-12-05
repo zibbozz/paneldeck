@@ -276,8 +276,9 @@ fn fulltext_search_hides_private_documents() {
     assert_eq!(hits.len(), 1, "privates Dokument fehlt");
     let all = search::fulltext(&c, "kompost", 10, Filter { include_private: true, doc: None });
     assert_eq!(all.len(), 2);
-    // Umlaute und Akzente: „garten“ findet „Gärten“ (remove_diacritics).
-    assert!(!search::fulltext(&c, "garten", 10, Filter::default()).is_empty());
+    // Umlaute und Akzente: „fruhjahr“ findet „Frühjahr“ (remove_diacritics). („Gärten“ steht nur im Titel, der nicht im
+    // Volltext liegt.)
+    assert!(!search::fulltext(&c, "fruhjahr", 10, Filter::default()).is_empty());
     let (used, hits) = search::run(&c, "hochbeet frühjahr", None, Mode::Hybrid, 5, Filter::default());
     assert_eq!(used, Mode::Fulltext, "ohne Vektoren fällt Hybrid auf Volltext zurück");
     assert_eq!(hits[0].chunk.chapter, "Beete");

@@ -138,8 +138,10 @@ impl Registry {
         let p = super::dir(data).join(FILE);
         let Ok(bytes) = std::fs::read(&p) else { return Registry { version: VERSION, bases: Vec::new() } };
         let text = String::from_utf8_lossy(&bytes);
-        let mut r: Registry = serde_json::from_str(crate::state::strip_bom(&text)).unwrap_or_default();
-        r.version = VERSION;
+        // Eintrag für Eintrag: ein kaputter Eintrag (falscher Typ, fehlende Kennung) kostet nur sich selbst, nicht die Liste.
+        let v: serde_json::Value = serde_json::from_str(crate::state::strip_bom(&text)).unwrap_or_default();
+        let bases = v.get("bases").and_then(|b| b.as_array()).map(|a| a.iter().filter_map(|x| serde_json::from_value::<BaseInfo>(x.clone()).ok()).collect()).unwrap_or_default();
+        let mut r = Registry { version: VERSION, bases };
         r.bases.retain(|b| valid_id(&b.id));
         let mut seen = std::collections::HashSet::new();
         r.bases.retain(|b| seen.insert(b.id.clone()));

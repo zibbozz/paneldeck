@@ -276,7 +276,7 @@ pub fn tools() -> Vec<ToolDef> {
             name: "get_instructions",
             level: Read,
             group: Group::Always,
-            description: "The guide for agents, in the prompt language the user chose (English or German). Without `topic`: the hard rules and the list of topics. Topics: rules, access, sessions, claude_options, chats, tickets, time, editor, processes, errors (the table of error codes and reasons with hints and retryable). An unknown topic returns not_found (reason unknown_topic).",
+            description: "The guide for agents, in the prompt language the user chose (English or German). Without `topic`: the hard rules and the list of topics. Topics: rules, access, sessions, claude_options, chats, tickets, time, editor, processes, knowledge, errors (the table of error codes and reasons with hints and retryable). An unknown topic returns not_found (reason unknown_topic).",
             schema: schema(json!({"topic": {"type": "string", "description": "Topic name, e.g. errors; omit for the rules and the topic list"}}), &[]),
         },
         ToolDef {
