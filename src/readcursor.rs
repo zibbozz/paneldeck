@@ -12,7 +12,8 @@
 //! * llama.cpp-Server: `position` = laufende Nummer der nächsten Protokollzeile.
 //!
 //! **Zeilen**: Geliefert werden nur fertige logische Zeilen über der Cursorzeile; die unfertige letzte Zeile kommt
-//! getrennt (`partial`) und wird nicht verbraucht. Zeilen, die ein Programm an Ort und Stelle neu schreibt (Cursor nach
+//! getrennt (`partial`) und wird nicht verbraucht – außer bei einem Treffer von `wait_for_output` darin: dann steht der
+//! Cursor hinter ihr (`partial_next`). Zeilen, die ein Programm an Ort und Stelle neu schreibt (Cursor nach
 //! oben, Fortschrittsbalken), kommen nicht noch einmal. Aus dem Verlauf gefallene Zeilen zählen als `lost`.
 //!
 //! **Farben** (`strip_ansi: false`): SGR-Farben und -Attribute aus dem Raster neu erzeugt (nie Cursorbewegungen).
@@ -188,6 +189,9 @@ pub struct Lines {
     pub reset: bool,
     /// Die unfertige letzte Zeile (Cursorzeile), nicht verbraucht; `None`, wenn leer.
     pub partial: Option<String>,
+    /// Mit `partial`: absolute Zeile direkt nach der unfertigen Zeile (Cursor „nach ihr“ für einen Treffer von
+    /// `wait_for_output` darin – dieselbe Zeile kommt dann nicht noch einmal, auch nicht, wenn sie fertig wird).
+    pub partial_next: Option<u64>,
     /// Es gibt weitere fertige Zeilen (Grenze erreicht); mit `next` weiterlesen.
     pub more: bool,
     /// Eine einzelne Zeile war länger als die Byte-Grenze und wurde gekürzt.
@@ -358,6 +362,12 @@ pub fn read_from<T: EventListener>(t: &Term<T>, base: u64, from: u64, lim: &Limi
         out.lost = (top - start) as u64;
         start = top;
     }
+    if start > bottom && start == logical_end(t, cur, bottom) + 1 {
+        // Direkt nach der Cursorzeile, die bis zur untersten Zeile reicht (`partial_next` eines Treffers in der unfertigen
+        // Zeile): noch kam nichts dazu – kein Zurücksetzen.
+        out.next = from;
+        return out;
+    }
     if start > bottom {
         // Unter dem Bildschirm: der Inhalt wurde zurückgesetzt (RIS u. ä.) – eine Cursorbewegung kommt nie dorthin.
         out.reset = true;
@@ -396,6 +406,7 @@ pub fn read_from<T: EventListener>(t: &Term<T>, base: u64, from: u64, lim: &Limi
         let p = line_text(t, r, e, lim.ansi);
         if !p.trim().is_empty() {
             out.partial = Some(p);
+            out.partial_next = Some(abs(e + 1));
         }
     }
     out
@@ -572,6 +583,28 @@ mod tests {
         assert_eq!(r2.lines, ["gamma", "delta"], "die offene Zeile kommt einmal, fertig");
         assert_eq!((r2.next, r2.partial), (4, None));
         assert_eq!(read_from(&t, 0, r2.next, &PLAIN).lines, Vec::<String>::new(), "nichts doppelt");
+    }
+
+    #[test]
+    fn a_cursor_after_the_unfinished_line_skips_it_even_once_it_is_finished() {
+        // Treffer von `wait_for_output` in der unfertigen Zeile (System-ConPTY: Text und Zeilenende in getrennten Bildern):
+        // der Cursor dahinter liefert dieselbe Zeile nicht noch einmal – in der Mitte und in der untersten Zeile.
+        for (rows, before) in [(10usize, "PS> x\r\n"), (3, "a\r\nb\r\n")] {
+            let (mut t, mut p) = term(40, rows);
+            p.advance(&mut t, format!("{before}WO-READY").as_bytes());
+            let r = read_from(&t, 0, 0, &PLAIN);
+            assert_eq!(r.partial.as_deref(), Some("WO-READY"));
+            let after = r.partial_next.expect("Zeile nach der unfertigen");
+            assert_eq!(after, r.next + 1);
+            let still = read_from(&t, 0, after, &PLAIN);
+            assert_eq!((still.lines.len(), still.partial.as_deref(), still.reset, still.next), (0, None, false, after), "{rows} Zeilen: noch nichts Neues");
+            p.advance(&mut t, b"\r\nPS> ");
+            let done = read_from(&t, 0, after, &PLAIN);
+            assert!(done.lines.is_empty() && !done.reset, "{rows} Zeilen: die fertige Trefferzeile kommt nicht noch einmal: {done:?}");
+            assert_eq!(done.partial.as_deref(), Some("PS>"));
+            p.advance(&mut t, b"next\r\n");
+            assert_eq!(read_from(&t, 0, after, &PLAIN).lines, ["PS> next"]);
+        }
     }
 
     #[test]

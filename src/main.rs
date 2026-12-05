@@ -377,6 +377,8 @@ fn main() -> eframe::Result<()> {
     // (Aufrufer-Zuordnung, `platform::unix_proc`). Nur im Hub, nicht in Brücke/Weiterleitungen (die enden oben).
     #[cfg(target_os = "linux")]
     platform::unix_proc::become_subreaper();
+    // Windows: Strg+C in den Shells auch dann, wenn der Hub von einem Prozess gestartet wurde, der es ignoriert (vererbt).
+    platform::conpty::allow_ctrl_c_in_children();
     eframe::run_native(
         "Paneldeck",
         options,
