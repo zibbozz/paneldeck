@@ -2121,3 +2121,16 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner, ein llama.cpp-Server mit e
 - [ ] **Helle Themes (app-weit):** Links und Senden-/Hauptknöpfe sind in hellen Themes sichtbar dunkler als der Akzent (Kontrast ≥ 4,5:1, z. B. im Theme-Editor prüfen); dunkle Themes unverändert; eigene Themes mit gesetztem `link`/`chat_send` behalten ihren Wert.
 - [ ] **Nebentext:** Metazeilen in Local AI (Listen, Kopf, Speicheranzeige) gut lesbar (70 % statt `text_dim`).
 - [ ] **Tutorial:** *Kurze Tour* → Schritt „Der Reiter Local AI“ (weiter nach dem Öffnen); Kapitel *Chats mit lokalen Modellen* → Schritte Ansichten, Neuer Chat, Speicher, Geladene Modelle, Modelle, Prompt-Bibliothek, jeweils mit dem richtigen Ziel; Schritt *Wissensdatenbank* zeigt auf Local AI → Wissen; *Was ist neu* nach Update von 3.8.0 enthält die neuen Schritte.
+
+## 140 · Lokale Chats: Home-Ordner und Dialog „Neuer Chat“ (#507, 3.9.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und **Schein-Benutzerordner** (`USERPROFILE` auf einen Temp-Ordner mit `.ssh\id_rsa`, `.claude\settings.json`, `AppData\Roaming\x.txt` und `notes\a.md`), ein Server mit einem Modell mit Werkzeugen; ein Projekt ohne Ordner und eins mit Ordner.
+
+- [ ] **Dialog:** *Neuer Chat* zeigt die Zeilen **Server, Modell, Titel, Home-Ordner** (Raster mit Beschriftungen links); Hover-Texte an *Titel* und *Home-Ordner*; Titel-Feld leer mit Platzhalter „automatisch“; Home-Ordner hat Textfeld und „…“ (Ordnerdialog).
+- [ ] **Vorbelegung:** im Projekt ohne Ordner = Schein-Benutzerordner; im Projekt mit Ordner = Projektordner; *Neuer Chat hier* auf einem Seitenleisten-Ordner mit eigenem Arbeitsordner = dieser Ordner; *Duplizieren* eines Chats ohne Modell = sein Ordner.
+- [ ] **Titel:** mit Titel „Notizen“ → Chat heißt „Notizen“ (Liste und Kopf); ohne Titel → automatischer Name wie bisher.
+- [ ] **Prüfung:** Home-Ordner `C:\` → roter Hinweis „Laufwerks-Stammordner …“; nicht vorhandener Ordner → „Ordner nicht gefunden …“; *Chat beginnen* bleibt möglich, Datei-Werkzeuge antworten dann mit `unsafe_project_folder` bzw. `no_project_folder`.
+- [ ] **Werkzeuge im Home-Ordner:** Chat im Projekt ohne Ordner → `list_dir` zeigt den Schein-Benutzerordner, `read_file notes/a.md` geht; `.ssh/id_rsa`, `.claude/settings.json`, `AppData/Roaming/x.txt` → `blocked`; `../x` → `outside_project`; `run_command` läuft im Home-Ordner.
+- [ ] **Einstellung:** *Einstellungen → Modelle → Werkzeuge der Chats → Home-Ordner der Chats* (Hover-Text), leer = „Gilt jetzt: <Benutzerordner>“; anderen Ordner wählen → neue Chats außerhalb eines Projektordners sind damit vorbelegt; *Benutzerordner* setzt zurück. `settings.json` → `agent_tools.home_folder` nur, wenn gesetzt.
+- [ ] **Ältere Chats:** Datenordner von 3.8.0 mit einem Chat ohne Ordner (`cwd` leer in `state.json`) → lädt unverändert; seine Datei-Werkzeuge arbeiten im Standard-Home-Ordner (vorher `no_project_folder`); nach Ändern der Einstellung im neuen Ordner. `chats/<id>.json` unverändert.
+- [ ] **Tutorial:** Schritte *Einen Chat starten* und *Neuer Chat* (Local AI) nennen Titel und Home-Ordner; *weiter* nach dem Öffnen des Dialogs funktioniert wie bisher.
