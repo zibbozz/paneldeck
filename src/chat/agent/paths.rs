@@ -383,7 +383,13 @@ fn windows_blocked(real: &Path, env: &AgentEnv) -> Option<String> {
     }
     if let Some(home) = home_dir() {
         let h = norm_win(&home);
-        let under = |rel: &str| under_norm(&p, &format!("{h}{SEP}{}", rel.replace('/', SEP).to_lowercase()));
+        // Klein schreiben nur, wo `norm_win` es auch tut (Windows, macOS) – sonst greifen Einträge mit Großbuchstaben
+        // (`AppData`, `Library/…`) unter Linux nie (#507).
+        let fold = cfg!(windows) || cfg!(target_os = "macos");
+        let under = |rel: &str| {
+            let rel = rel.replace('/', SEP);
+            under_norm(&p, &format!("{h}{SEP}{}", if fold { rel.to_lowercase() } else { rel }))
+        };
         if !ALLOWED_HOME.iter().any(|a| under(a))
             && let Some(b) = BLOCKED_HOME.iter().find(|b| under(b))
         {
@@ -918,6 +924,30 @@ pub(crate) mod tests {
         let drive = AgentEnv { root: Some(PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" })), ..AgentEnv::default() };
         assert_eq!(super::root(&drive).unwrap_err().0, "unsafe_project_folder");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #507: Der Benutzerordner taugt als Home-Ordner eines Chats; seine Geheimnis-Ordner bleiben gesperrt. Nur
+    /// Auflösen (Metadaten), nichts wird gelesen oder geschrieben.
+    #[test]
+    fn user_folder_as_root_keeps_its_secret_folders_blocked() {
+        let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from) else { return };
+        let data = std::env::temp_dir().join(format!("pd-paths-home-data-{}", std::process::id()));
+        let env = AgentEnv { root: Some(home.clone()), data_dir: Some(data), ..AgentEnv::default() };
+        let root = root(&env).expect("user folder as root");
+        assert_eq!(resolve(&root, &env, "", Access::Read).unwrap().rel, ".");
+        for bad in [".ssh/id_rsa", ".ssh", ".claude/settings.json", ".claude", ".claude.json", "AppData/Roaming/x.txt", "AppData", ".aws/credentials", ".git-credentials"] {
+            for access in [Access::Read, Access::Write] {
+                let e = resolve(&root, &env, bad, access).unwrap_err();
+                assert_eq!(e.0, "blocked", "{bad} {access:?}: {e:?}");
+            }
+        }
+        // Absolut zum selben Ziel: ebenso gesperrt.
+        let abs = home.join(".ssh").join("id_rsa");
+        assert_eq!(resolve(&root, &env, &abs.to_string_lossy(), Access::Read).unwrap_err().0, "blocked");
+        // Gewöhnliche Ordner im Benutzerordner gehen (auch noch nicht vorhandene).
+        assert!(resolve(&root, &env, "pd-507-not-there/notes.md", Access::Write).is_ok());
+        // Hinaus bleibt verboten.
+        assert_eq!(resolve(&root, &env, "../x", Access::Read).unwrap_err().0, "outside_project");
     }
 
     #[test]

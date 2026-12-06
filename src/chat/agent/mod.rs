@@ -115,6 +115,11 @@ pub struct AgentToolSettings {
     /// API-Schlüssel für Brave/Tavily, verschlüsselt (`llm::secret::protect`, Base64).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub search_key: String,
+    /// Standard-Home-Ordner lokaler Chats (#507): Vorbelegung im Dialog „Neuer Chat“ und Arbeitsordner von Chats ohne
+    /// eigenen Ordner (ältere Chats, Chats von Agenten). Leer = der Benutzerordner (`%USERPROFILE%` bzw. `$HOME`).
+    /// Es gelten dieselben Pfadregeln wie für jeden Projektordner (`paths::root`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub home_folder: String,
 }
 
 pub const DEFAULT_COMMAND_TIMEOUT: u64 = 120;
@@ -130,6 +135,7 @@ impl Default for AgentToolSettings {
             search: SearchProvider::Off,
             searxng_url: String::new(),
             search_key: String::new(),
+            home_folder: String::new(),
         }
     }
 }
@@ -155,6 +161,7 @@ impl<'de> Deserialize<'de> for AgentToolSettings {
             search: get(o, "search", def.search),
             searxng_url: get(o, "searxng_url", def.searxng_url),
             search_key: get(o, "search_key", def.search_key),
+            home_folder: get(o, "home_folder", def.home_folder),
         })
     }
 }
@@ -1119,6 +1126,13 @@ mod tests {
         assert_eq!(s, AgentToolSettings::default());
         let j = serde_json::to_value(AgentToolSettings::default()).unwrap();
         assert!(j.get("search_key").is_none() && j.get("searxng_url").is_none());
+        // Home-Ordner der Chats (#507): fehlt in älteren Dateien (= Benutzerordner), wird nur gesetzt geschrieben.
+        assert!(old.home_folder.is_empty() && j.get("home_folder").is_none());
+        let s: AgentToolSettings = serde_json::from_value(json!({"home_folder": "D:\\chats"})).unwrap();
+        assert_eq!(s.home_folder, "D:\\chats");
+        assert_eq!(serde_json::to_value(&s).unwrap()["home_folder"], "D:\\chats");
+        let s: AgentToolSettings = serde_json::from_value(json!({"home_folder": 7})).unwrap();
+        assert!(s.home_folder.is_empty(), "unlesbar = Standard");
         let _ = std::fs::remove_dir_all(&d);
     }
 

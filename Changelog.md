@@ -21,6 +21,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Local AI → **Knowledge**: the knowledge bases (#458) with project pills (*General* first, starting at the active project), *Create*, the bases with their state and the background queue on the left and the chosen base on the right.
 - Command palette: *Local AI: Chats/Models/Prompts/Knowledge*.
 - Tutorial: step *The Local AI tab* in the short tour and steps for views, new chat, memory, loaded models, models and the prompt library in *Chats with local models*; the step *Knowledge base* points to Local AI → Knowledge. All new steps are also under *What's new*.
+- Local chats get a **home folder** like Claude Code sessions (#507), so file, search, git and command tools also work in chats without a project folder (before: `no_project_folder`). The **New chat** dialog now has the rows *Server · Model · Title · Home folder*: the **title** is optional (empty = automatic name as before), the **home folder** is prefilled with the project's folder (or the sidebar folder's), otherwise with the default home folder, and has a folder picker; a drive root or a missing folder shows a hint. The **default home folder** is your user folder (`%USERPROFILE%` / `$HOME`) and can be changed under *Settings → Models → Tools in chats → Home folder of chats*. All path rules stay: Paneldeck's data folder, backups, `.ssh`, `.claude`, `AppData` … stay blocked inside the home folder, and a drive root is not allowed. The folder is stored in the chat's existing `cwd` (`state.json`); **older chats without a folder** use the default home folder. Data format: `settings.json` → `agent_tools.home_folder` (optional, only written when set).
 
 ### Changed
 
@@ -30,6 +31,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Light themes**: links and primary buttons (`link`, `chat_send`) are derived from the accent **30 % darker** (contrast at least 4.5:1); dark themes and themes that set these colours themselves are unchanged (#482).
 - Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
 - **Memory preview** (#515, *Settings → Models → Servers & models*): it no longer recalculates by itself 700 ms after every change – that made values such as *GPU layers* hard to set, and the layout jumped while it calculated. By default it now calculates only when a model is first opened and on **Recalculate**; after a change the old values stay in place, marked *outdated*, and the layout does not move while a calculation runs. New switch **Recalculate automatically** (per llama.cpp server, off by default): then it recalculates 3 seconds after the last change, and never while a value is still being dragged. `settings.json` gets `fit_auto` (only written when on).
+
+### Security
+
+- Linux: the agent tools of chats now also block `~/AppData` and the blocked folders under `~/Library` (for example `Library/Keychains`); the check compared them case-sensitively and never matched (#507).
 
 ## [3.8.0] - WIP
 
