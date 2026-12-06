@@ -6,7 +6,7 @@ default-members = [".", "crates/paneldeck-ls"]
 
 [package]
 name = "paneldeck"
-version = "3.5.2"
+version = "3.9.0"
 edition = "2024"
 
 [dependencies]
