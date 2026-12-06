@@ -36,7 +36,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Linux: Die Agenten-Werkzeuge der Chats sperren jetzt auch `~/AppData` und die gesperrten Ordner unter `~/Library` (zum Beispiel `Library/Keychains`); die Prüfung verglich sie mit Groß-/Kleinschreibung und griff nie (#507).
 
-## [3.8.0] - WIP
+## [3.8.0] - 2026-12-06
 
 ### Added
 
@@ -69,7 +69,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Agenten-Schnittstelle: Endet die Brücke eines Agenten (`paneldeck.exe mcp`), fallen seine Sitzungen wieder an `owner: external`, auch wenn der MCP-Client das Handle des beendeten Prozesses noch hält (#460). Bisher galt eine solche Brücke weiter als laufend; kein anderer externer Agent durfte die Sitzungen schließen oder verknüpfen. Bekannter Fehler von 3.7.0.
 
-## [3.7.0] - WIP
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -110,7 +110,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Agenten-Schnittstelle: **Ein Agent außerhalb von Paneldeck kann die Sitzungen, die ein anderer Agent außerhalb von Paneldeck angelegt hat, nicht mehr schließen oder verknüpfen** (#460). Bisher galt jeder externe Agent als Anleger jeder Sitzung, die irgendein externer Agent angelegt hatte. Eine Sitzung, die ein externer Agent anlegt, gehört jetzt genau seinem Brücken-Prozess (Schlüssel = Hash aus Prozess-ID und Startzeit, von Paneldeck ermittelt, nie vom Client übernommen; Antworten zeigen nur `ext-xxxx`). Endet diese Brücke, fällt die Sitzung wie bisher an „alle Agenten außerhalb von Paneldeck“ zurück. Vor 3.7.0 angelegte Sitzungen behalten die alte Regel, bis jemand den Besitz übernimmt.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 

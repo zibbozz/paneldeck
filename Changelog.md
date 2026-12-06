@@ -36,7 +36,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - Linux: the agent tools of chats now also block `~/AppData` and the blocked folders under `~/Library` (for example `Library/Keychains`); the check compared them case-sensitively and never matched (#507).
 
-## [3.8.0] - WIP
+## [3.8.0] - 2026-12-06
 
 ### Added
 
@@ -69,7 +69,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - Agent interface: when an agent's bridge (`paneldeck.exe mcp`) ends, the sessions it owned fall back to `owner: external` again even if the MCP client still holds the ended process's handle (#460). Until now Paneldeck still counted such a bridge as running, so no other external agent could close or link those sessions. Known issue of 3.7.0.
 
-## [3.7.0] - WIP
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -110,7 +110,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - Agent interface: **one agent outside Paneldeck can no longer close or link the sessions another agent outside Paneldeck created** (#460). Until now every external agent counted as the creator of every session any external agent had created. A session an external agent creates now belongs to exactly its bridge process (key = hash of process ID and start time, determined by Paneldeck, never taken from the client; replies only show `ext-xxxx`). When that bridge ends, the session falls back to "all agents outside Paneldeck" as before. Sessions created before 3.7.0 keep the old rule until someone takes over ownership.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
