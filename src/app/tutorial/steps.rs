@@ -1306,8 +1306,8 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::ModelsServers),
         title: tx("Passt das Modell in den Speicher?", "Does the model fit into memory?"),
         body: tx(
-            "Neu: Klappe ein llama.cpp-Modell auf – bei „llama-server“ rechnet Paneldeck im Hintergrund mit llama-fit-params genau aus, wie viel Arbeits- und Grafikspeicher das Modell mit seinen Einstellungen braucht (passt, knapp oder passt nicht), ohne es zu laden. Eine Tabelle zeigt den Speicher je Gerät; „Empfehlung übernehmen“ setzt die Werte, die llama.cpp berechnet hat, und „Kontext auf 64K“ bzw. „N Plätze einrichten“ ändern nur Kontext und Plätze – sie gelten nach dem nächsten Neustart des Modells. Geht die genaue Rechnung nicht, steht die Schätzung (≈) mit dem Grund da. Abschalten und den Sicherheitsabstand stellst du beim Server ein.",
-            "New: open a llama.cpp model – under “llama-server” Paneldeck calculates in the background with llama-fit-params exactly how much RAM and graphics memory the model needs with its settings (fits, tight or does not fit), without loading it. A table shows the memory per device; “Apply recommendation” sets the values llama.cpp calculated, and “Set context to 64K” or “Set up N slots” change only the context and slots – they apply after the model is restarted. If the exact calculation is not possible, the estimate (≈) is shown with the reason. You can switch it off and set the safety margin at the server.",
+            "Neu: Klappe ein llama.cpp-Modell auf – bei „llama-server“ rechnet Paneldeck im Hintergrund mit llama-fit-params genau aus, wie viel Arbeits- und Grafikspeicher das Modell mit seinen Einstellungen braucht (passt, knapp oder passt nicht), ohne es zu laden. Eine Tabelle zeigt den Speicher je Gerät; „Empfehlung übernehmen“ setzt die Werte, die llama.cpp berechnet hat, und „Kontext auf 64K“ bzw. „N Plätze einrichten“ ändern nur Kontext und Plätze – sie gelten nach dem nächsten Neustart des Modells. Geht die genaue Rechnung nicht, steht die Schätzung (≈) mit dem Grund da. Nach einer Änderung bleiben die alten Werte stehen und sind als „veraltet“ markiert; „Neu berechnen“ rechnet mit den jetzigen Einstellungen – von selbst nur, wenn du beim Server „Automatisch neu berechnen“ einschaltest. Abschalten und den Sicherheitsabstand stellst du ebenfalls beim Server ein.",
+            "New: open a llama.cpp model – under “llama-server” Paneldeck calculates in the background with llama-fit-params exactly how much RAM and graphics memory the model needs with its settings (fits, tight or does not fit), without loading it. A table shows the memory per device; “Apply recommendation” sets the values llama.cpp calculated, and “Set context to 64K” or “Set up N slots” change only the context and slots – they apply after the model is restarted. If the exact calculation is not possible, the estimate (≈) is shown with the reason. After a change the old values stay and are marked “outdated”; “Recalculate” calculates with the current settings – by itself only if you switch on “Recalculate automatically” at the server. You also switch it off and set the safety margin at the server.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
         done: None,
@@ -1358,8 +1358,8 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::SidebarChat),
         title: tx("Einen Chat starten", "Start a chat"),
         body: tx(
-            "„Neuer Chat“ fragt nach Server und Modell; der Chat öffnet sich dann im Reiter „Local AI“, im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
-            "“New chat” asks for the server and the model; the chat then opens in the “Local AI” tab, in the tutorial project. Open the dialog to continue.",
+            "„Neuer Chat“ fragt nach Server, Modell, Titel und Home-Ordner; der Chat öffnet sich dann im Reiter „Local AI“, im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
+            "“New chat” asks for the server, the model, a title and the home folder; the chat then opens in the “Local AI” tab, in the tutorial project. Open the dialog to continue.",
         ),
         prep: HUB,
         done: Some(chat_started),
@@ -1397,8 +1397,8 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::LocalAiNewChat),
         title: tx("Neuer Chat", "New chat"),
         body: tx(
-            "„Neuer Chat“ fragt nach Server und Modell; in diesem Reiter öffnet auch {key:new} den Dialog. Ein Strg+Klick auf einen Chat in der Liste öffnet ihn in einem eigenen Fenster.",
-            "“New chat” asks for the server and the model; in this tab {key:new} opens the dialog too. Ctrl+click on a chat in the list opens it in its own window.",
+            "„Neuer Chat“ fragt nach Server, Modell, Titel und Home-Ordner (dort arbeiten die Datei-Werkzeuge; Standard: Projektordner, sonst dein Benutzerordner); in diesem Reiter öffnet auch {key:new} den Dialog. Ein Strg+Klick auf einen Chat in der Liste öffnet ihn in einem eigenen Fenster.",
+            "“New chat” asks for the server, the model, a title and the home folder (where the file tools work; default: the project folder, else your user folder); in this tab {key:new} opens the dialog too. Ctrl+click on a chat in the list opens it in its own window.",
         ),
         prep: LOCAL_AI_CHATS,
         done: None,

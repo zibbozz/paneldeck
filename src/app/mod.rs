@@ -5038,7 +5038,8 @@ impl App {
                     if src.is_chat() {
                         // Chat: neuer, leerer Chat mit demselben Modell im selben Ordner (ohne Modell: Dialog).
                         let Some(chat) = src.meta.chat.clone() else {
-                            let mut d = models_ui::NewChatDlg::new(&self.settings, Some(src.meta.cwd.clone()), Some(src.meta.group.clone()));
+                            let cwd = self.chat_prefill(Some(src.meta.cwd.clone()), Some(src.meta.project));
+                            let mut d = models_ui::NewChatDlg::new(&self.settings, cwd, Some(src.meta.group.clone()));
                             d.window = Some(src.meta.window);
                             d.project = Some(src.meta.project);
                             self.new_chat = Some(d);
@@ -5113,11 +5114,14 @@ impl App {
                 self.new_session(ctx, NewOpts::default());
             }
             Action::NewChat => {
-                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, None, None));
+                // Home-Ordner (#507): Ordner des aktiven Projekts, sonst der Standard-Home-Ordner.
+                let cwd = self.chat_prefill(None, None);
+                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, cwd, None));
             }
             Action::FolderNewChat(path) => {
                 let proj = self.projects.iter().find(|p| p.id == self.active_project);
                 let cwd = proj.and_then(|p| p.inherited(&path, |f| Some(f.cwd.clone()).filter(|c| !c.is_empty())));
+                let cwd = self.chat_prefill(cwd, None);
                 self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, cwd, Some(path)));
             }
             Action::ChatSend(id) | Action::ChatStop(id) | Action::ChatRegenerate(id) | Action::ChatEdit(id) | Action::ChatDecide(id, ..) | Action::ChatContinue(id) | Action::ChatRevoke(id, _) | Action::ChatLevel(id, _) | Action::ChatCompact(id) => self.chat_action(ctx, id, &a),

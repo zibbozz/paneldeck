@@ -34,7 +34,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Vollsicherung: `gallery.db` wird immer gesichert (wie `paneldeck.db`), die Bilder der Galerie nur mit *Galerie sichern* (`image_gen.backup_gallery`, Standard aus). `models\` und `imagegen-work\` werden nie gesichert und von einer Wiederherstellung nicht angefasst; eine Sicherung ohne Galerie-Bilder lässt die vorhandenen stehen.
 
-## [3.9.0] - WIP
+## [3.9.0] - 2026-12-06
 
 ### Added
 
@@ -48,6 +48,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Local AI → **Wissen**: die Wissensdatenbanken (#458) mit Projekt-Pillen (*Allgemein* zuerst, Start beim aktiven Projekt), *Anlegen*, den Datenbanken mit Zustand und der Hintergrund-Warteschlange links und der gewählten Datenbank rechts.
 - Befehls-Palette: *Local AI: Chats/Modelle/Prompts/Wissen*.
 - Tutorial: Schritt *Der Reiter Local AI* in der kurzen Tour und Schritte zu Ansichten, neuem Chat, Speicher, geladenen Modellen, Modellen und der Prompt-Bibliothek in *Chats mit lokalen Modellen*; der Schritt *Wissensdatenbank* zeigt auf Local AI → Wissen. Alle neuen Schritte stehen auch unter *Was ist neu*.
+- Lokale Chats bekommen einen **Home-Ordner** wie Claude-Code-Sitzungen (#507), damit Datei-, Such-, Git- und Befehls-Werkzeuge auch in Chats ohne Projektordner gehen (vorher: `no_project_folder`). Der Dialog **Neuer Chat** hat jetzt die Zeilen *Server · Modell · Titel · Home-Ordner*: der **Titel** ist optional (leer = automatischer Name wie bisher), der **Home-Ordner** ist mit dem Ordner des Projekts (bzw. des Seitenleisten-Ordners) vorbelegt, sonst mit dem Standard-Home-Ordner, und hat eine Ordnerauswahl; ein Laufwerks-Stammordner oder ein fehlender Ordner zeigt einen Hinweis. **Standard-Home-Ordner** ist dein Benutzerordner (`%USERPROFILE%` / `$HOME`), änderbar unter *Einstellungen → Modelle → Werkzeuge der Chats → Home-Ordner der Chats*. Alle Pfadregeln bleiben: Datenordner von Paneldeck, Sicherungen, `.ssh`, `.claude`, `AppData` … bleiben im Home-Ordner gesperrt, ein Laufwerks-Stammordner ist nicht erlaubt. Gespeichert wird der Ordner im vorhandenen `cwd` des Chats (`state.json`); **ältere Chats ohne Ordner** nutzen den Standard-Home-Ordner. Datenformat: `settings.json` → `agent_tools.home_folder` (optional, nur geschrieben, wenn gesetzt).
 
 ### Changed
 
@@ -56,8 +57,13 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Wissensdatenbank** (#458): statt eines eigenen Fensters hinter dem Bücher-Knopf der Seitenleiste ist sie die Ansicht *Wissen* im Reiter Local AI (der Bücher-Knopf entfällt; *Einstellungen → Modelle → Wissensdatenbank → In Local AI öffnen*). Das ersetzt Entscheidung 21 von #458.
 - **Helle Themes**: Links und Hauptknöpfe (`link`, `chat_send`) werden aus dem Akzent **30 % dunkler** abgeleitet (Kontrast mindestens 4,5:1); dunkle Themes und Themes, die diese Farben selbst setzen, bleiben unverändert (#482).
 - Lokale Modelle: Fehlt der gewählte Build (Vulkan oder CUDA) oder passt der NVIDIA-Treiber nicht, **startet das Modell mit dem CPU-Build und einem Hinweis** (Chat, Ausgabe des Servers, Einstellungen), statt mit einem Fehler abzubrechen (#482).
+- **Speicher-Vorschau** (#515, *Einstellungen → Modelle → Server & Modelle*): sie rechnet nicht mehr 700 ms nach jeder Änderung von selbst neu – dadurch ließen sich Werte wie *GPU-Layer* kaum einstellen, und das Layout sprang während der Rechnung. Standardmäßig rechnet sie jetzt nur beim ersten Aufklappen eines Modells und auf **Neu berechnen**; nach einer Änderung bleiben die alten Werte stehen, als *veraltet* markiert, und das Layout bewegt sich während der Rechnung nicht. Neuer Schalter **Automatisch neu berechnen** (je llama.cpp-Server, Standard aus): dann wird 3 Sekunden nach der letzten Änderung neu gerechnet, nie, solange noch ein Wert gezogen wird. In der `settings.json` steht `fit_auto` (nur geschrieben, wenn an).
 
-## [3.8.0] - WIP
+### Security
+
+- Linux: Die Agenten-Werkzeuge der Chats sperren jetzt auch `~/AppData` und die gesperrten Ordner unter `~/Library` (zum Beispiel `Library/Keychains`); die Prüfung verglich sie mit Groß-/Kleinschreibung und griff nie (#507).
+
+## [3.8.0] - 2026-12-06
 
 ### Added
 
@@ -86,7 +92,11 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Datenformat: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; nur geschrieben, wenn gesetzt); Chat-Dateien → `knowledge` (Datenbank und Modus) und an Antworten `knowledge_sources`; alles optional. Die Datenbanken liegen in `knowledge/` im Datenordner (`bases.json` plus je Datenbank eine SQLite-Datei; deren inneres Format ist intern).
 - Tutorial: ein Schritt zur Wissensdatenbank in der Grundlagen-Tour.
 
-## [3.7.0] - WIP
+### Fixed
+
+- Agenten-Schnittstelle: Endet die Brücke eines Agenten (`paneldeck.exe mcp`), fallen seine Sitzungen wieder an `owner: external`, auch wenn der MCP-Client das Handle des beendeten Prozesses noch hält (#460). Bisher galt eine solche Brücke weiter als laufend; kein anderer externer Agent durfte die Sitzungen schließen oder verknüpfen. Bekannter Fehler von 3.7.0.
+
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -127,7 +137,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Agenten-Schnittstelle: **Ein Agent außerhalb von Paneldeck kann die Sitzungen, die ein anderer Agent außerhalb von Paneldeck angelegt hat, nicht mehr schließen oder verknüpfen** (#460). Bisher galt jeder externe Agent als Anleger jeder Sitzung, die irgendein externer Agent angelegt hatte. Eine Sitzung, die ein externer Agent anlegt, gehört jetzt genau seinem Brücken-Prozess (Schlüssel = Hash aus Prozess-ID und Startzeit, von Paneldeck ermittelt, nie vom Client übernommen; Antworten zeigen nur `ext-xxxx`). Endet diese Brücke, fällt die Sitzung wie bisher an „alle Agenten außerhalb von Paneldeck“ zurück. Vor 3.7.0 angelegte Sitzungen behalten die alte Regel, bis jemand den Besitz übernimmt.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
@@ -978,7 +988,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
-[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
