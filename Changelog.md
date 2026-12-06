@@ -29,6 +29,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Knowledge base** (#458): instead of its own window behind the book button in the sidebar it is the *Knowledge* view of the Local AI tab (the book button is gone; *Settings → Models → Knowledge base → Open in Local AI*). This replaces decision 21 of #458.
 - **Light themes**: links and primary buttons (`link`, `chat_send`) are derived from the accent **30 % darker** (contrast at least 4.5:1); dark themes and themes that set these colours themselves are unchanged (#482).
 - Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
+- **Memory preview** (#515, *Settings → Models → Servers & models*): it no longer recalculates by itself 700 ms after every change – that made values such as *GPU layers* hard to set, and the layout jumped while it calculated. By default it now calculates only when a model is first opened and on **Recalculate**; after a change the old values stay in place, marked *outdated*, and the layout does not move while a calculation runs. New switch **Recalculate automatically** (per llama.cpp server, off by default): then it recalculates 3 seconds after the last change, and never while a value is still being dragged. `settings.json` gets `fit_auto` (only written when on).
 
 ## [3.8.0] - WIP
 
