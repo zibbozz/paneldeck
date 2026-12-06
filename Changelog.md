@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
-## [3.9.0] - WIP
+## [3.9.0] - 2026-12-06
 
 ### Added
 
@@ -21,6 +21,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Local AI → **Knowledge**: the knowledge bases (#458) with project pills (*General* first, starting at the active project), *Create*, the bases with their state and the background queue on the left and the chosen base on the right.
 - Command palette: *Local AI: Chats/Models/Prompts/Knowledge*.
 - Tutorial: step *The Local AI tab* in the short tour and steps for views, new chat, memory, loaded models, models and the prompt library in *Chats with local models*; the step *Knowledge base* points to Local AI → Knowledge. All new steps are also under *What's new*.
+- Local chats get a **home folder** like Claude Code sessions (#507), so file, search, git and command tools also work in chats without a project folder (before: `no_project_folder`). The **New chat** dialog now has the rows *Server · Model · Title · Home folder*: the **title** is optional (empty = automatic name as before), the **home folder** is prefilled with the project's folder (or the sidebar folder's), otherwise with the default home folder, and has a folder picker; a drive root or a missing folder shows a hint. The **default home folder** is your user folder (`%USERPROFILE%` / `$HOME`) and can be changed under *Settings → Models → Tools in chats → Home folder of chats*. All path rules stay: Paneldeck's data folder, backups, `.ssh`, `.claude`, `AppData` … stay blocked inside the home folder, and a drive root is not allowed. The folder is stored in the chat's existing `cwd` (`state.json`); **older chats without a folder** use the default home folder. Data format: `settings.json` → `agent_tools.home_folder` (optional, only written when set).
 
 ### Changed
 
@@ -29,8 +30,13 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Knowledge base** (#458): instead of its own window behind the book button in the sidebar it is the *Knowledge* view of the Local AI tab (the book button is gone; *Settings → Models → Knowledge base → Open in Local AI*). This replaces decision 21 of #458.
 - **Light themes**: links and primary buttons (`link`, `chat_send`) are derived from the accent **30 % darker** (contrast at least 4.5:1); dark themes and themes that set these colours themselves are unchanged (#482).
 - Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
+- **Memory preview** (#515, *Settings → Models → Servers & models*): it no longer recalculates by itself 700 ms after every change – that made values such as *GPU layers* hard to set, and the layout jumped while it calculated. By default it now calculates only when a model is first opened and on **Recalculate**; after a change the old values stay in place, marked *outdated*, and the layout does not move while a calculation runs. New switch **Recalculate automatically** (per llama.cpp server, off by default): then it recalculates 3 seconds after the last change, and never while a value is still being dragged. `settings.json` gets `fit_auto` (only written when on).
 
-## [3.8.0] - WIP
+### Security
+
+- Linux: the agent tools of chats now also block `~/AppData` and the blocked folders under `~/Library` (for example `Library/Keychains`); the check compared them case-sensitively and never matched (#507).
+
+## [3.8.0] - 2026-12-06
 
 ### Added
 
@@ -63,7 +69,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - Agent interface: when an agent's bridge (`paneldeck.exe mcp`) ends, the sessions it owned fall back to `owner: external` again even if the MCP client still holds the ended process's handle (#460). Until now Paneldeck still counted such a bridge as running, so no other external agent could close or link those sessions. Known issue of 3.7.0.
 
-## [3.7.0] - WIP
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -104,7 +110,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 - Agent interface: **one agent outside Paneldeck can no longer close or link the sessions another agent outside Paneldeck created** (#460). Until now every external agent counted as the creator of every session any external agent had created. A session an external agent creates now belongs to exactly its bridge process (key = hash of process ID and start time, determined by Paneldeck, never taken from the client; replies only show `ext-xxxx`). When that bridge ends, the session falls back to "all agents outside Paneldeck" as before. Sessions created before 3.7.0 keep the old rule until someone takes over ownership.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
@@ -954,7 +960,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD
