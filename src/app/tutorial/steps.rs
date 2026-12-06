@@ -1356,8 +1356,8 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::SidebarChat),
         title: tx("Einen Chat starten", "Start a chat"),
         body: tx(
-            "„Neuer Chat“ fragt nach Server und Modell; der Chat öffnet sich dann im Reiter „Local AI“, im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
-            "“New chat” asks for the server and the model; the chat then opens in the “Local AI” tab, in the tutorial project. Open the dialog to continue.",
+            "„Neuer Chat“ fragt nach Server, Modell, Titel und Home-Ordner; der Chat öffnet sich dann im Reiter „Local AI“, im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
+            "“New chat” asks for the server, the model, a title and the home folder; the chat then opens in the “Local AI” tab, in the tutorial project. Open the dialog to continue.",
         ),
         prep: HUB,
         done: Some(chat_started),
@@ -1395,8 +1395,8 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::LocalAiNewChat),
         title: tx("Neuer Chat", "New chat"),
         body: tx(
-            "„Neuer Chat“ fragt nach Server und Modell; in diesem Reiter öffnet auch {key:new} den Dialog. Ein Strg+Klick auf einen Chat in der Liste öffnet ihn in einem eigenen Fenster.",
-            "“New chat” asks for the server and the model; in this tab {key:new} opens the dialog too. Ctrl+click on a chat in the list opens it in its own window.",
+            "„Neuer Chat“ fragt nach Server, Modell, Titel und Home-Ordner (dort arbeiten die Datei-Werkzeuge; Standard: Projektordner, sonst dein Benutzerordner); in diesem Reiter öffnet auch {key:new} den Dialog. Ein Strg+Klick auf einen Chat in der Liste öffnet ihn in einem eigenen Fenster.",
+            "“New chat” asks for the server, the model, a title and the home folder (where the file tools work; default: the project folder, else your user folder); in this tab {key:new} opens the dialog too. Ctrl+click on a chat in the list opens it in its own window.",
         ),
         prep: LOCAL_AI_CHATS,
         done: None,
