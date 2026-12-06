@@ -31,6 +31,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Light themes**: links and primary buttons (`link`, `chat_send`) are derived from the accent **30 % darker** (contrast at least 4.5:1); dark themes and themes that set these colours themselves are unchanged (#482).
 - Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
 
+### Security
+
+- Linux: the agent tools of chats now also block `~/AppData` and the blocked folders under `~/Library` (for example `Library/Keychains`); the check compared them case-sensitively and never matched (#507).
+
 ## [3.8.0] - WIP
 
 ### Added

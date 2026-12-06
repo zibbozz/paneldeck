@@ -383,7 +383,13 @@ fn windows_blocked(real: &Path, env: &AgentEnv) -> Option<String> {
     }
     if let Some(home) = home_dir() {
         let h = norm_win(&home);
-        let under = |rel: &str| under_norm(&p, &format!("{h}{SEP}{}", rel.replace('/', SEP).to_lowercase()));
+        // Klein schreiben nur, wo `norm_win` es auch tut (Windows, macOS) – sonst greifen Einträge mit Großbuchstaben
+        // (`AppData`, `Library/…`) unter Linux nie (#507).
+        let fold = cfg!(windows) || cfg!(target_os = "macos");
+        let under = |rel: &str| {
+            let rel = rel.replace('/', SEP);
+            under_norm(&p, &format!("{h}{SEP}{}", if fold { rel.to_lowercase() } else { rel }))
+        };
         if !ALLOWED_HOME.iter().any(|a| under(a))
             && let Some(b) = BLOCKED_HOME.iter().find(|b| under(b))
         {

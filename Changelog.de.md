@@ -31,6 +31,10 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Helle Themes**: Links und Hauptknöpfe (`link`, `chat_send`) werden aus dem Akzent **30 % dunkler** abgeleitet (Kontrast mindestens 4,5:1); dunkle Themes und Themes, die diese Farben selbst setzen, bleiben unverändert (#482).
 - Lokale Modelle: Fehlt der gewählte Build (Vulkan oder CUDA) oder passt der NVIDIA-Treiber nicht, **startet das Modell mit dem CPU-Build und einem Hinweis** (Chat, Ausgabe des Servers, Einstellungen), statt mit einem Fehler abzubrechen (#482).
 
+### Security
+
+- Linux: Die Agenten-Werkzeuge der Chats sperren jetzt auch `~/AppData` und die gesperrten Ordner unter `~/Library` (zum Beispiel `Library/Keychains`); die Prüfung verglich sie mit Groß-/Kleinschreibung und griff nie (#507).
+
 ## [3.8.0] - WIP
 
 ### Added
