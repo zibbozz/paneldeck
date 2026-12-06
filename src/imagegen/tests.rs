@@ -25,10 +25,16 @@ struct Setup {
     data: PathBuf,
     program: PathBuf,
     model: PathBuf,
+    /// Die Tests mit Ersatz-Server laufen nacheinander: jeder hat seinen eigenen `server::Manager`, und zwei Manager
+    /// würden parallel denselben freien Port wählen (der zweite Ersatz-Server scheitert dann beim `bind`).
+    _serial: std::sync::MutexGuard<'static, ()>,
 }
+
+static SERIAL: Mutex<()> = Mutex::new(());
 
 fn setup(tag: &str, model: &str) -> Option<Setup> {
     let exe = fake_exe()?;
+    let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let data = std::env::temp_dir().join(format!("paneldeck-test-imagegen-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let bin = data.join("bin");
@@ -41,7 +47,7 @@ fn setup(tag: &str, model: &str) -> Option<Setup> {
     let model = root.join("checkpoints").join(model);
     std::fs::write(&model, super::meta::tests::sd15_checkpoint()).unwrap();
     std::fs::write(root.join("loras").join("ink.safetensors"), b"x").unwrap();
-    Some(Setup { data, program, model })
+    Some(Setup { data, program, model, _serial: serial })
 }
 
 impl Drop for Setup {
