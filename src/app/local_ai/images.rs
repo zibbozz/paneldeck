@@ -81,6 +81,8 @@ pub(crate) struct ImgUi {
     pub(crate) st: super::styles_ui::StylesState,
     pub(crate) convert: Option<Convert>,
     pub(crate) convert_quant: crate::imagegen::cli::Quant,
+    /// Komponente stable-diffusion.cpp (#483): wann gelesen, Summe der fertigen Installationsläufe, Stand (höchstens alle 10 s).
+    pub(crate) sd_comp: Option<(Instant, u64, crate::imagegen::program::Installed)>,
 }
 
 impl ImgUi {
@@ -121,6 +123,7 @@ impl Default for ImgUi {
             st: Default::default(),
             convert: None,
             convert_quant: crate::imagegen::cli::Quant::Q8_0,
+            sd_comp: None,
         }
     }
 }
@@ -535,6 +538,8 @@ impl App {
     /// Linke Spalte: Eingaben.
     fn img_inputs(&mut self, ui: &mut Ui) {
         let lang = self.settings.language;
+        // stable-diffusion.cpp fehlt bzw. ist veraltet, CUDA gewählt ohne Paket: die Knöpfe zum Installieren (#483)
+        self.sd_component_ui(ui, self.settings.image_gen.build, false);
         let found = self.img.found.clone();
         let meta = meta_col(ui);
         let err_of = |errs: &[ParamError], field: &str| errs.iter().find(|e| e.field() == field).map(|e| e.text(lang));

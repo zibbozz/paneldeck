@@ -8,8 +8,8 @@
 //! ZIP layout (`tools/cudapack.py build`): `paneldeck-<v>-cuda-pack/cuda/` (shared runtime + `cuda-pack.json`) and
 //! `paneldeck-<v>-cuda-pack/llamacpp/cuda/` (CUDA build of llama-server). Each part is unpacked to `<part>.new\`, checked,
 //! then swapped (`<part>` → `<part>.old\`, new → `<part>`; back on an error); [`recover`] cleans up after an abort.
-//! stable-diffusion.cpp (#483) is not in the pack in 3.10.0 (see `gpu::Component`); once it is, it adds the part `sdcpp/cuda/`
-//! through `gpu::Component::ALL` – nothing else changes here.
+//! stable-diffusion.cpp (#483) has its own pack since 3.10.0, the CUDA pack for images (`super::cuda_pack_sd`,
+//! `paneldeck-<v>-cuda-pack-sd.zip`): each pack stays below the 2 GiB limit of a GitHub asset.
 
 use super::http;
 use super::pack;
@@ -80,40 +80,6 @@ pub fn verify_unpacked(root: &Path) -> Result<gpu::PackInfo, String> {
     Ok(info)
 }
 
-/// Swap the unpacked parts (`<part>.new`) in: old → `<part>.old`, new → `<part>`; on an error everything goes back.
-fn swap_parts(app: &Path, rels: &[PathBuf]) -> Result<(), String> {
-    let mut done: Vec<(PathBuf, bool)> = Vec::new();
-    let undo = |done: &[(PathBuf, bool)]| {
-        for (cur, had_old) in done.iter().rev() {
-            let _ = pack::rename_retry(cur, &pack::sibling(cur, "new"));
-            if *had_old {
-                let _ = pack::rename_retry(&pack::sibling(cur, "old"), cur);
-            }
-        }
-    };
-    for rel in rels {
-        let cur = app.join(rel);
-        let (new, old) = (pack::sibling(&cur, "new"), pack::sibling(&cur, "old"));
-        let _ = std::fs::remove_dir_all(&old);
-        let had_old = std::fs::symlink_metadata(&cur).is_ok();
-        if had_old {
-            if let Err(e) = pack::rename_retry(&cur, &old) {
-                undo(&done);
-                return Err(format!("CUDA pack in use? {}: {e}", cur.display()));
-            }
-        }
-        if let Err(e) = pack::rename_retry(&new, &cur) {
-            if had_old {
-                let _ = pack::rename_retry(&old, &cur);
-            }
-            undo(&done);
-            return Err(format!("{}: {e}", cur.display()));
-        }
-        done.push((cur, had_old));
-    }
-    Ok(())
-}
-
 /// Install the pack from the downloaded ZIP (checksum, unpack the parts next to the old ones, check, swap). Returns the number
 /// of files. Running CUDA servers are stopped by [`install_guarded`].
 pub fn install(exe: &Path, zip_file: &Path, zip_sha: &[u8; 32], v: &Version) -> Result<usize, String> {
@@ -156,7 +122,7 @@ pub fn install(exe: &Path, zip_file: &Path, zip_sha: &[u8; 32], v: &Version) -> 
         return Err(e);
     }
     let rels: Vec<PathBuf> = parts.iter().map(|(_, r)| r.clone()).collect();
-    if let Err(e) = swap_parts(app, &rels) {
+    if let Err(e) = pack::swap_dirs(app, &rels, "CUDA pack") {
         clean(app);
         return Err(e);
     }

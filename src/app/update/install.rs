@@ -420,7 +420,7 @@ pub fn nsis_backup_done_arg(backup: &Path) -> Result<String, String> {
 /// einmal); dazu die roh zu übergebenden Teile (zweiter Wert): `/BACKUPDONE="<ordner>"`, wenn Paneldeck schon gesichert hat
 /// (#472), und `/D=<ordner>` – der muss als Letztes stehen. Ohne `with` und Sicherung genau wie bisher.
 pub fn setup_args(dir: &Path, with: &[&str], backup_done: Option<&Path>) -> Result<(Vec<String>, Vec<String>), String> {
-    let known = [super::release::WITH_LLAMACPP, super::release::WITH_LANGPACK];
+    let known = [super::release::WITH_LLAMACPP, super::release::WITH_LANGPACK, super::release::WITH_SDCPP];
     let mut args = vec!["/S".to_string()];
     if !with.is_empty() {
         if with.iter().any(|w| !known.contains(w)) || with.iter().enumerate().any(|(i, w)| with[..i].contains(w)) {
@@ -663,7 +663,7 @@ mod tests {
         assert!(setup_args(Path::new("C:\\a\"b"), &["llamacpp"], None).is_err());
         // die Kennungen, die der Installer kennt (installer/paneldeck.nsi prüft genau diese Wörter)
         let nsi = include_str!("../../../installer/paneldeck.nsi");
-        for w in [super::super::release::WITH_LLAMACPP, super::super::release::WITH_LANGPACK] {
+        for w in [super::super::release::WITH_LLAMACPP, super::super::release::WITH_LANGPACK, super::super::release::WITH_SDCPP] {
             assert!(nsi.contains(&format!("\",{w},\"")), "{w} fehlt im Installer");
         }
         assert!(nsi.contains("\"/WITH=\""));

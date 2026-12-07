@@ -203,8 +203,8 @@ LangString STR_LlamaFail ${LANG_ENGLISH} "llama.cpp could not be written complet
 LangString STR_LlamaFail ${LANG_GERMAN} "llama.cpp ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige llama.cpp bleibt unverändert."
 LangString NAME_Sd ${LANG_ENGLISH} "stable-diffusion.cpp (image generation, CPU and Vulkan)"
 LangString NAME_Sd ${LANG_GERMAN} "stable-diffusion.cpp (Bilderzeugung, CPU und Vulkan)"
-LangString DESC_Sd ${LANG_ENGLISH} "sd-server and sd-cli (CPU and Vulkan build) for generating images with local models in Local AI - Images, which Paneldeck starts itself; in the folder sdcpp. Models are not included and nothing is downloaded. CUDA (NVIDIA): not in the CUDA pack yet - an own CUDA build with its runtime DLLs in sdcpp\cuda12."
-LangString DESC_Sd ${LANG_GERMAN} "sd-server und sd-cli (CPU- und Vulkan-Build) für die Bilderzeugung mit lokalen Modellen in Local AI - Bilder, die Paneldeck selbst startet; im Ordner sdcpp. Modelle sind nicht enthalten, nichts wird heruntergeladen. CUDA (NVIDIA): noch nicht im CUDA-Paket - ein eigener CUDA-Build samt Laufzeit-DLLs in sdcpp\cuda12."
+LangString DESC_Sd ${LANG_ENGLISH} "sd-server and sd-cli (CPU and Vulkan build) for generating images with local models in Local AI - Images, which Paneldeck starts itself; in the folder sdcpp. Models are not included and nothing is downloaded. CUDA (NVIDIA): the button Install CUDA for images in Paneldeck loads the CUDA pack for images on a click."
+LangString DESC_Sd ${LANG_GERMAN} "sd-server und sd-cli (CPU- und Vulkan-Build) für die Bilderzeugung mit lokalen Modellen in Local AI - Bilder, die Paneldeck selbst startet; im Ordner sdcpp. Modelle sind nicht enthalten, nichts wird heruntergeladen. CUDA (NVIDIA): der Knopf CUDA für Bilder installieren in Paneldeck lädt das CUDA-Paket für Bilder auf Klick."
 LangString STR_SdLicTitle ${LANG_ENGLISH} "stable-diffusion.cpp licenses"
 LangString STR_SdLicTitle ${LANG_GERMAN} "Lizenzen von stable-diffusion.cpp"
 LangString STR_SdLicSub ${LANG_ENGLISH} "stable-diffusion.cpp is a separate program under its own licenses."
@@ -890,6 +890,13 @@ Section "un.$(NAME_UnMain)" SecUnMain
   Delete "$INSTDIR\sdcpp\.content-sha256"
   Delete "$INSTDIR\sdcpp\sdcpp.json.new"
   Delete "$INSTDIR\sdcpp\LICENSES.txt.new"
+  ; CUDA-Paket für Bilder (#483, von Paneldeck nach sdcpp\cuda geladen): nur mit seiner Info-Datei ganz entfernen; ein selbst
+  ; gefüllter Ordner ohne sie bleibt (wie cuda12/cuda13: RMDir nur, wenn leer)
+  ${If} ${FileExists} "$INSTDIR\sdcpp\cuda\cuda-pack-sd.json"
+    RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cuda"
+  ${EndIf}
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cuda.new"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cuda.old"
   RMDir "$INSTDIR\sdcpp\cuda"
   RMDir "$INSTDIR\sdcpp\cuda12"
   RMDir "$INSTDIR\sdcpp\cuda13"

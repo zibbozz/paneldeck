@@ -303,6 +303,12 @@ pub fn parse_build(text: &str) -> Option<u32> {
 
 /// Programm kurz aufrufen (ohne Fenster, mit bereinigter Umgebung, Zeitlimit) und seine Ausgabe (stdout + stderr) lesen.
 pub fn run_capture(program: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    // CUDA-Build des Pakets: die Laufzeit-DLLs liegen im gemeinsamen Ordner `cuda\` (#482)
+    run_capture_with(program, args, timeout, runtime_path(program).as_deref())
+}
+
+/// Wie [`run_capture`], mit `extra` vorn im `PATH` (`None` = PATH unverändert); für sd-server/sd-cli (#483).
+pub fn run_capture_with(program: &Path, args: &[&str], timeout: Duration, extra: Option<&Path>) -> Result<String, String> {
     use std::io::Read;
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
@@ -314,8 +320,7 @@ pub fn run_capture(program: &Path, args: &[&str], timeout: Duration) -> Result<S
             cmd.env_remove(&k);
         }
     }
-    // CUDA-Build des Pakets: die Laufzeit-DLLs liegen im gemeinsamen Ordner `cuda\` (#482)
-    if let Some(p) = path_with(runtime_path(program).as_deref()) {
+    if let Some(p) = path_with(extra) {
         cmd.env("PATH", p);
     }
     crate::platform::process::hide_window(&mut cmd);
