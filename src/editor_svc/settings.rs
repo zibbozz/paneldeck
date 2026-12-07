@@ -14,6 +14,8 @@
 //! Ab 3.3.0 (#367, Smart-Modus): `smart` (Grenzen, Schalter, eigene Server, abgewählte Server; siehe
 //! [`crate::lsp::SmartSettings`]); der Modus `smart` in `default_mode`/`language_modes`.
 //! Ab 3.5.0 (#397): `ai` (KI-Inline-Vervollständigung, standardmäßig aus; siehe [`super::ai::AiSettings`]).
+//! Ab 3.11.0 (#522, #526): `views` (Bildansicht und Markdown-Ansicht; siehe [`super::views::ViewSettings`]).
+//! Ab 3.11.0 (#522, #526): `views` (Bildansicht und Markdown-Ansicht; siehe [`super::views::ViewSettings`]).
 
 use crate::editor::syntax::{Mode, UserMap};
 use serde::{Deserialize, Serialize};
@@ -136,6 +138,8 @@ pub struct EditorSettings {
     pub smart: crate::lsp::SmartSettings,
     /// KI-Inline-Vervollständigung (#397, 3.5.0; standardmäßig aus).
     pub ai: super::ai::AiSettings,
+    /// Bild- und Markdown-Ansicht (3.11.0, #522/#526).
+    pub views: super::views::ViewSettings,
 }
 
 impl Default for EditorSettings {
@@ -166,6 +170,7 @@ impl Default for EditorSettings {
             agent_selections: false,
             smart: crate::lsp::SmartSettings::default(),
             ai: super::ai::AiSettings::default(),
+            views: super::views::ViewSettings::default(),
         }
     }
 }
@@ -249,6 +254,7 @@ impl EditorSettings {
             agent_selections: flag("agent_selections"),
             smart: crate::lsp::SmartSettings::from_value(o.get("smart")),
             ai: super::ai::AiSettings::from_value(o.get("ai")),
+            views: super::views::ViewSettings::from_value(o.get("views")),
         }
     }
 
@@ -365,7 +371,8 @@ mod tests {
                 "multi_cursor_middle",
                 "search_exclude",
                 "search_include_ignored",
-                "smart"
+                "smart",
+                "views"
             ]
         );
         assert!(!d.multi_cursor && !d.multi_cursor_alt_click && !d.multi_cursor_middle && !d.agent_selections, "mehrere Cursor standardmäßig aus (#394)");

@@ -32,6 +32,8 @@ const MIN_DRAW: f32 = 120.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Cmd {
     OpenPath(PathBuf, bool),
+    /// Datei als Text öffnen, auch wenn sie ein Bild ist (Bildansicht, #522).
+    OpenAsText(PathBuf),
     OpenFileDialog,
     OpenFolderDialog,
     SetRoot(PathBuf),
@@ -228,6 +230,7 @@ impl super::super::App {
         let g = self.ed.panes.focused;
         let doc = self.ed.active_file_doc();
         let diff = self.ed.active_diff();
+        let image = self.ed.active_image();
         let binds: Vec<(&str, Option<(Modifiers, Key)>)> = vec![
             ("split_r", self.binding("split_r")),
             ("split_d", self.binding("split_d")),
@@ -478,6 +481,11 @@ impl super::super::App {
                     }
                 }
             }
+            if let Some(iid) = image
+                && (take(ctrl, Key::W) || take(ctrl, Key::F4))
+            {
+                cmds.push(Cmd::Close(vec![(g, iid)]));
+            }
             if take(ctrl, Key::N) {
                 cmds.push(Cmd::NewFile);
             }
@@ -556,7 +564,8 @@ impl super::super::App {
             Cmd::OpenPath(p, side) => {
                 // WSL-Dateien ungeprüft (#392; sie laden im Hintergrund, ein Fehler erscheint im Reiter).
                 if crate::wsl::is_wsl_unc(&p.to_string_lossy()) || p.is_file() {
-                    self.ed.open_path(&p, side);
+                    let image_view = self.settings.editor.views.image_view;
+                    self.ed.open_any(&p, side, image_view);
                 } else {
                     self.ed.set_hint(format!("{}: {}", lang.t("Datei nicht gefunden", "File not found"), p.display()));
                     let s = p.to_string_lossy().to_string();
@@ -566,8 +575,12 @@ impl super::super::App {
             Cmd::OpenFileDialog => {
                 let start = self.ed.root.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
                 if let Some(p) = crate::platform::notify::pick_file(&start) {
-                    self.ed.open_path(&p, false);
+                    let image_view = self.settings.editor.views.image_view;
+                    self.ed.open_any(&p, false, image_view);
                 }
+            }
+            Cmd::OpenAsText(p) => {
+                self.ed.open_path(&p, false);
             }
             Cmd::OpenFolderDialog => {
                 let start = self.ed.root.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
@@ -1614,6 +1627,21 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         ui.painter().text(body.center(), Align2::CENTER_CENTER, cx.lang.t("Keine Datei offen", "No file open"), FontId::proportional(13.0), style::dim(ui));
         return;
     };
+    // Bild-Reiter (#522)
+    if let Some(iid) = ed.panes.groups.get(&g).and_then(|grp| grp.active_tab()).and_then(|t| t.image) {
+        let want = focused && std::mem::take(&mut ed.want_focus);
+        let Some(mut it) = ed.images.remove(&iid) else { return };
+        let icx = super::image_tab::ImageCx { lang: cx.lang, id: image_id(g), memory: cx.prefs.views.image_memory_bytes(), request_focus: want };
+        let out = super::image_tab::show(ui, body, &mut it, &icx, cmds);
+        ed.images.insert(iid, it);
+        if out.focused || out.clicked {
+            ed.panes.focused = g;
+        }
+        if focused && ed.panes.groups.len() > 1 {
+            ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+        }
+        return;
+    }
     // Vergleichs-Reiter (#385)
     if let Some(diff) = diff {
         let want = focused && std::mem::take(&mut ed.want_focus);
@@ -1848,6 +1876,11 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
 /// Id des Textfelds einer Gruppe (Tastaturfokus).
 pub(super) fn text_id(g: u64) -> Id {
     style::salted(Id::new(("ed_text", g)))
+}
+
+/// Id der Fläche eines Bild-Reiters einer Gruppe (Tastaturfokus, #522).
+pub(super) fn image_id(g: u64) -> Id {
+    style::salted(Id::new(("ed_image", g)))
 }
 
 /// Id der Fläche eines Vergleichs-Reiters einer Gruppe (Tastaturfokus, #385).
@@ -2105,10 +2138,11 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     let titles: Vec<(String, bool, bool, Option<PathBuf>)> = grp
         .tabs
         .iter()
-        .map(|t| match (t.diff.and_then(|d| ed.diffs.get(&d)), ed.docs.get(&t.doc)) {
-            (Some(dt), _) => (dt.title(&ed.docs, lang), dt.dirty(&ed.docs), false, None),
-            (None, Some(d)) => (d.title(lang), d.dirty(), d.agent_edited || d.opened_by_agent, d.path.clone()),
-            (None, None) => ("?".into(), false, false, None),
+        .map(|t| match (t.image.and_then(|i| ed.images.get(&i)), t.diff.and_then(|d| ed.diffs.get(&d)), ed.docs.get(&t.doc)) {
+            (Some(im), _, _) => (im.title(), false, false, Some(im.path.clone())),
+            (None, Some(dt), _) => (dt.title(&ed.docs, lang), dt.dirty(&ed.docs), false, None),
+            (None, None, Some(d)) => (d.title(lang), d.dirty(), d.agent_edited || d.opened_by_agent, d.path.clone()),
+            (None, None, None) => ("?".into(), false, false, None),
         })
         .collect();
     // Aktionen beim Speichern (#383): roter Punkt, bis ein Lauf für die Datei wieder klappt.
@@ -2190,6 +2224,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         }
         let doc = grp.tabs[i].doc;
         let tab_diff = grp.tabs[i].diff;
+        let tab_image = grp.tabs[i].image.is_some();
         let close_cmd = match tab_diff {
             Some(d) => Cmd::CloseDiff(g, d),
             None => Cmd::Close(vec![(g, doc)]),
@@ -2240,6 +2275,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
                         ui.close();
                     }
                 }
+                None if tab_image => {}
                 None => {
                     ui.separator();
                     super::diff_menu::compare_submenu(ui, ed, doc, lang, cmds);
@@ -2314,9 +2350,10 @@ fn drag_overlay(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>)
     }
     if let Some(p) = pos {
         let diff = ed.panes.groups.get(&drag.group).and_then(|grp| grp.tabs.get(drag.index)).and_then(|t| t.diff).and_then(|d| ed.diffs.get(&d));
-        let name = match diff {
-            Some(dt) => dt.title(&ed.docs, lang),
-            None => ed.docs.get(&drag.doc).map(|d| d.title(lang)).unwrap_or_default(),
+        let name = match (diff, ed.images.get(&drag.doc)) {
+            (_, Some(im)) => im.title(),
+            (Some(dt), _) => dt.title(&ed.docs, lang),
+            (None, None) => ed.docs.get(&drag.doc).map(|d| d.title(lang)).unwrap_or_default(),
         };
         let g = painter.layout_no_wrap(name, FontId::proportional(12.5), ui.visuals().strong_text_color());
         let r = Rect::from_min_size(p + Vec2::new(12.0, 8.0), g.size() + Vec2::new(16.0, 8.0));

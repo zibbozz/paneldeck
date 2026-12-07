@@ -25,6 +25,7 @@ mod doc;
 pub(crate) use doc::DiskJobDone;
 mod find;
 pub(crate) mod format;
+mod image_tab;
 mod hscroll;
 #[cfg(test)]
 mod hscroll_tests;
@@ -74,6 +75,7 @@ use panes::Panes;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use crate::imageview;
 use text::View;
 
 /// Einstellungen, die der Editor liest (Einstellungen → Editor; Standardwerte, solange es dort nichts gibt).
@@ -116,6 +118,8 @@ pub(crate) struct EditorPrefs {
     pub smart_format: SmartFormatPrefs,
     /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
     pub smart_emmet: bool,
+    /// Bild- und Markdown-Ansicht (3.11.0, #522/#526).
+    pub views: crate::editor_svc::views::ViewSettings,
 }
 
 /// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
@@ -194,6 +198,7 @@ impl Default for EditorPrefs {
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
             smart_emmet: false,
+            views: Default::default(),
         }
     }
 }
@@ -306,6 +311,8 @@ pub(crate) struct EditorUi {
     /// Vergleichs-Reiter (#385), Kennung → Zustand.
     pub(super) diffs: BTreeMap<u64, diff_tab::DiffTab>,
     next_diff: u64,
+    /// Bild-Reiter (#522), Kennung (= `Tab::doc`) → Zustand.
+    pub(super) images: BTreeMap<u64, image_tab::ImageTab>,
     /// Offenes Fenster einer Änderungsmarke.
     pub(super) mark_popup: Option<marks::MarkPopup>,
     /// Smart-Modus (#367): Language Server, Vertrauen, Diagnosen, Vervollständigen.
@@ -382,12 +389,26 @@ impl EditorUi {
                 self.next_diff = self.next_diff.max(id + 1);
             }
         }
+        // Bild-Reiter (#522): nur Dateien, die es noch gibt (WSL ungeprüft, wie bei den Dokumenten).
+        for t in s.groups.iter().flat_map(|g| g.tabs.iter()) {
+            if let Some(p) = t.image.as_deref().map(PathBuf::from)
+                && t.doc > 0
+                && !self.docs.contains_key(&t.doc)
+                && (doc::is_wsl_path(&p) || p.is_file())
+            {
+                self.images.insert(t.doc, image_tab::ImageTab::new(p));
+                self.next_doc = self.next_doc.max(t.doc + 1);
+            }
+        }
         for g in s.groups {
             let tabs: Vec<panes::Tab<View>> = g
                 .tabs
                 .into_iter()
-                .filter(|t| self.docs.contains_key(&t.doc) && t.diff.is_none_or(|d| self.diffs.contains_key(&d)) && t.extra.is_none_or(|e| self.docs.contains_key(&e)))
-                .map(|t| panes::Tab { doc: t.doc, view: View::restored(t.line, t.col, t.top), diff: t.diff, extra: t.extra.filter(|_| t.diff.is_some()) })
+                .filter(|t| match t.image {
+                    Some(_) => self.images.contains_key(&t.doc),
+                    None => self.docs.contains_key(&t.doc) && t.diff.is_none_or(|d| self.diffs.contains_key(&d)) && t.extra.is_none_or(|e| self.docs.contains_key(&e)),
+                })
+                .map(|t| panes::Tab { doc: t.doc, view: View::restored(t.line, t.col, t.top), diff: t.diff, extra: t.extra.filter(|_| t.diff.is_some()), image: t.image.as_ref().map(|_| t.doc) })
                 .collect();
             self.panes.insert_group(g.id.max(1), panes::Group { tabs, active: g.active });
         }
@@ -397,6 +418,7 @@ impl EditorUi {
         // Dokumente und Vergleiche ohne Reiter wieder vergessen.
         let shown = self.panes.docs();
         self.docs.retain(|id, _| shown.contains(id));
+        self.images.retain(|id, _| shown.contains(id));
         let diffs = self.panes.diffs();
         self.diffs.retain(|id, _| diffs.contains(id));
     }
@@ -425,7 +447,8 @@ impl EditorUi {
                         .iter()
                         .map(|t| {
                             let (line, col) = self.docs.get(&t.doc).map(|d| t.view.cursor_linecol(d)).unwrap_or(t.view.restore_pos());
-                            persist::SavedTab { doc: t.doc, line, col, top: t.view.top_f32(), diff: t.diff, extra: t.extra }
+                            let image = t.image.and_then(|i| self.images.get(&i)).map(|i| i.path.to_string_lossy().to_string());
+                            persist::SavedTab { doc: t.doc, line, col, top: t.view.top_f32(), diff: t.diff, extra: t.extra, image }
                         })
                         .collect(),
                 }
@@ -506,7 +529,7 @@ impl EditorUi {
     }
 
     fn alloc_doc(&mut self) -> u64 {
-        let id = self.next_doc.max(self.docs.keys().next_back().map(|k| k + 1).unwrap_or(1)).max(1);
+        let id = self.next_doc.max(self.docs.keys().next_back().map(|k| k + 1).unwrap_or(1)).max(self.images.keys().next_back().map(|k| k + 1).unwrap_or(1)).max(1);
         self.next_doc = id + 1;
         id
     }
@@ -566,12 +589,62 @@ impl EditorUi {
 
     /// Dokument, das der Nutzer gerade bearbeitet (aktiver Reiter der fokussierten Gruppe).
     pub(super) fn active_doc(&self) -> Option<u64> {
-        self.panes.groups.get(&self.panes.focused).and_then(|g| g.active_tab()).map(|t| t.doc)
+        self.panes.groups.get(&self.panes.focused).and_then(|g| g.active_tab()).filter(|t| t.image.is_none()).map(|t| t.doc)
+    }
+
+    /// Aktiver Bild-Reiter der fokussierten Gruppe (#522): Kennung.
+    pub(super) fn active_image(&self) -> Option<u64> {
+        self.panes.groups.get(&self.panes.focused).and_then(|g| g.active_tab()).and_then(|t| t.image)
+    }
+
+    /// Datei als Bild-Reiter öffnen (oder ihren Reiter zeigen). `side`: in einer neuen Teilung rechts. Liefert die
+    /// Kennung des Reiters.
+    pub(super) fn open_image_path(&mut self, path: &Path, side: bool) -> u64 {
+        let key = doc::path_key(path);
+        let id = match self.images.iter().find(|(_, i)| doc::path_key(&i.path) == key).map(|(id, _)| *id) {
+            Some(id) => id,
+            None => {
+                let id = self.alloc_doc();
+                self.images.insert(id, image_tab::ImageTab::new(path.to_path_buf()));
+                id
+            }
+        };
+        persist::push_recent(&mut self.recent_files, &path.to_string_lossy());
+        if let Some(root) = self.root.clone()
+            && path.starts_with(&root)
+        {
+            self.tree.reveal(&root, path);
+        }
+        if side {
+            let g = self.panes.ensure_group();
+            let has_tab = self.panes.groups.get(&g).is_some_and(|grp| !grp.tabs.is_empty());
+            if has_tab
+                && let Some(ng) = self.panes.split(g, crate::layout::Dir::Horizontal)
+                && let Some(grp) = self.panes.groups.get_mut(&ng)
+            {
+                grp.tabs.clear();
+                grp.active = 0;
+            }
+        }
+        self.panes.open_image(id);
+        self.want_focus = true;
+        id
+    }
+
+    /// Datei für den Nutzer öffnen: ein Bild (nach dem Inhalt, wenn `image_view` an ist) in der Bildansicht, alles andere
+    /// als Text. Liefert die Kennung (Dokument bzw. Bild-Reiter) und ob es ein Bild ist.
+    pub(super) fn open_any(&mut self, path: &Path, side: bool, image_view: bool) -> (u64, bool) {
+        if image_view && imageview::sniff_path(path).is_some() {
+            (self.open_image_path(path, side), true)
+        } else {
+            (self.open_path(path, side), false)
+        }
     }
 
     /// Reiter freigeben: das Dokument verschwindet, wenn es in keinem Reiter mehr offen ist (Hot-Exit-Daten mit).
     pub(super) fn release_doc(&mut self, doc: u64, dir: &Path) {
         if !self.panes.shows(doc) {
+            self.images.remove(&doc);
             self.cancel_format(doc);
             self.fmt.notes.remove(&doc);
             self.fmt.ask.retain(|a| a.doc != doc);
@@ -738,6 +811,9 @@ impl EditorUi {
     /// Dokument im aktiven Reiter (im Vergleichs-Reiter: die fokussierte Seite, sonst die andere).
     pub(super) fn active_file_doc(&self) -> Option<u64> {
         let t = self.panes.groups.get(&self.panes.focused)?.active_tab()?;
+        if t.image.is_some() {
+            return None;
+        }
         match t.diff {
             None => Some(t.doc),
             Some(d) => self.diffs.get(&d).and_then(|x| x.focused_doc()),
@@ -1193,6 +1269,44 @@ impl super::App {
             self.ed.end_agent(m);
         }
         id
+    }
+
+    /// Bild für einen Agenten öffnen (#522, MCP `editor_open`): als Bild-Reiter, nur ansehen. `None`, wenn die Datei kein Bild
+    /// ist oder die Bildansicht aus ist (sie öffnet dann als Text). Nimmt nie die Tastatur ([`EditorUi::end_agent`]).
+    pub(crate) fn editor_open_image_agent(&mut self, path: &Path, show: bool) -> Option<Result<crate::editor_svc::tools::ImageOpened, String>> {
+        let lang = self.settings.language;
+        if !self.settings.editor.views.image_view {
+            return None;
+        }
+        let probe = match imageview::probe(path) {
+            Ok(p) => p,
+            Err(imageview::Error::Unsupported) => return None,
+            Err(e) => return Some(Err(e.text(lang))),
+        };
+        let mark = self.ed.begin_agent();
+        let key = doc::path_key(path);
+        let already = self.ed.images.values().any(|i| doc::path_key(&i.path) == key);
+        let id = self.ed.open_image_path(path, false);
+        if show {
+            self.set_mode(super::titlebar::Mode::Editor);
+        }
+        self.ed.end_agent(mark);
+        Some(Ok(crate::editor_svc::tools::ImageOpened { path: path.to_path_buf(), format: probe.format.name().to_string(), width: probe.width, height: probe.height, bytes: probe.file_bytes, already_open: already, active: self.ed.active_image() == Some(id) }))
+    }
+
+    /// Offene Bild-Reiter (für `editor_list`).
+    pub(crate) fn editor_images(&self) -> Vec<crate::editor_svc::tools::ImageOpened> {
+        let active = self.ed.active_image();
+        self.ed
+            .panes
+            .docs()
+            .into_iter()
+            .filter_map(|id| self.ed.images.get(&id).map(|i| (id, i)))
+            .map(|(id, i)| {
+                let (format, w, h) = i.summary().map(|(f, w, h)| (f.to_string(), w, h)).unwrap_or_else(|| imageview::probe(&i.path).map(|p| (p.format.name().to_string(), p.width, p.height)).unwrap_or_default());
+                crate::editor_svc::tools::ImageOpened { path: i.path.clone(), format, width: w, height: h, bytes: std::fs::metadata(&i.path).map(|m| m.len()).unwrap_or(0), already_open: true, active: active == Some(id) }
+            })
+            .collect()
     }
 
     /// Offene Dokumente (für `editor_list`).

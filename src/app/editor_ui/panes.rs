@@ -16,11 +16,13 @@ pub struct Tab<V> {
     pub view: V,
     pub diff: Option<u64>,
     pub extra: Option<u64>,
+    /// Bild-Reiter (#522): Kennung in `EditorUi::images`; `doc` trägt dieselbe Zahl (es gibt kein Dokument dazu).
+    pub image: Option<u64>,
 }
 
 impl<V> Tab<V> {
     pub fn new(doc: u64, view: V) -> Self {
-        Tab { doc, view, diff: None, extra: None }
+        Tab { doc, view, diff: None, extra: None, image: None }
     }
 
     /// Zeigt der Reiter dieses Dokument (als Datei oder als Seite eines Vergleichs)?
@@ -147,7 +149,22 @@ impl<V: Clone + Default> Panes<V> {
             return (g, i);
         }
         let at = if grp.tabs.is_empty() { 0 } else { grp.active + 1 };
-        grp.tabs.insert(at, Tab { doc, view: V::default(), diff: Some(diff), extra });
+        grp.tabs.insert(at, Tab { doc, view: V::default(), diff: Some(diff), extra, image: None });
+        grp.active = at;
+        (g, at)
+    }
+
+    /// Bild-Reiter zeigen (#522): ist er in der fokussierten Gruppe offen, wird er aktiv; sonst kommt er hinter den
+    /// aktiven Reiter. Liefert (Gruppe, Index).
+    pub fn open_image(&mut self, id: u64) -> (u64, usize) {
+        let g = self.ensure_group();
+        let grp = self.groups.get_mut(&g).expect("Gruppe");
+        if let Some(i) = grp.find(id) {
+            grp.active = i;
+            return (g, i);
+        }
+        let at = if grp.tabs.is_empty() { 0 } else { grp.active + 1 };
+        grp.tabs.insert(at, Tab { doc: id, view: V::default(), diff: None, extra: None, image: Some(id) });
         grp.active = at;
         (g, at)
     }

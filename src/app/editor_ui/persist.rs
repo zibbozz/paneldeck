@@ -107,6 +107,8 @@ pub struct SavedTab {
     /// Vergleichs-Reiter (#385): Kennung in `Saved::diffs`, und das Dokument der zweiten Seite.
     pub diff: Option<u64>,
     pub extra: Option<u64>,
+    /// Bild-Reiter (#522): Pfad der Datei (`doc` ist dann nur die Kennung des Reiters).
+    pub image: Option<String>,
 }
 
 /// Liste der zuletzt geöffneten Einträge: `item` nach vorn, ohne Doppelte (Groß/Klein egal unter Windows), höchstens
