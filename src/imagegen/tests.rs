@@ -151,7 +151,7 @@ fn a_job_loads_the_server_generates_variants_and_fills_the_gallery() {
     assert!(tail.iter().any(|l| l.contains("[paneldeck]") && l.contains("ready")) || tail.iter().any(|l| l.contains("bereit")), "{tail:?}");
     assert!(!tail.iter().any(|l| l.contains(&s.program.display().to_string())), "keine Pfade für Agenten");
     // zweiter Auftrag nutzt denselben Server
-    let id2 = r.submit(params(&s), Origin::Agent { label: "agent (test)".into() }, Placement::Back).unwrap();
+    let id2 = r.submit(params(&s), Origin::Agent { label: "agent (test)".into(), caller: None }, Placement::Back).unwrap();
     assert_eq!(finished(r, id2), State::Done);
     assert_eq!(servers.snapshot().len(), 1, "kein zweiter Start");
     assert_eq!(g.search(&Query { origin: Some("agent".into()), ..Default::default() }).len(), 1);
@@ -365,7 +365,7 @@ fn the_agent_tools_respect_the_switch_and_see_only_agent_images() {
     let (r, _servers) = runner(&s, settings.clone(), 1 << 40, Arc::default());
     let cn = s.data.join("models").join("controlnet").join("canny15.safetensors");
     std::fs::write(&cn, b"x").unwrap();
-    let env = |agents: bool| Env { data_dir: s.data.clone(), settings: ImageGenSettings { agents, ..settings.clone() }, label: "Agent A".into(), runner: r, stop: None };
+    let env = |agents: bool| Env { data_dir: s.data.clone(), settings: ImageGenSettings { agents, ..settings.clone() }, label: "Agent A".into(), caller: Some(7), runner: r, stop: None };
     // Schalter aus
     let (code, msg) = call("list_image_models", &json!({}), &env(false)).unwrap_err();
     assert_eq!((code.as_str(), crate::mcp::errors::split(&msg).0), ("forbidden", Some("switch_off")));
@@ -384,7 +384,7 @@ fn the_agent_tools_respect_the_switch_and_see_only_agent_images() {
     assert!(imgs[0]["path"].as_str().unwrap().starts_with(&*s.data.to_string_lossy()));
     assert_eq!(imgs[0]["seed"], 5);
     let job = r.job(out["job"].as_u64().unwrap()).unwrap();
-    assert!(matches!(&job.origin, Origin::Agent { label } if label == "Agent A"));
+    assert!(matches!(&job.origin, Origin::Agent { label, caller } if label == "Agent A" && *caller == Some(7)));
     let first = imgs[0]["id"].as_str().unwrap().to_string();
     // Bild ansehen
     let seen = call("read_image", &json!({"image": first, "max_side": 16}), &on).unwrap();

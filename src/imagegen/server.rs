@@ -71,6 +71,8 @@ pub struct Parts {
     pub clip_l: Option<PathBuf>,
     pub clip_g: Option<PathBuf>,
     pub t5xxl: Option<PathBuf>,
+    /// Sprachmodell als Text-Encoder (`--llm`; Z-Image, FLUX.2, Qwen Image).
+    pub llm: Option<PathBuf>,
     /// ControlNet (`--control-net`); das Steuerbild kommt mit jeder Anfrage.
     pub control_net: Option<PathBuf>,
 }
@@ -78,7 +80,7 @@ pub struct Parts {
 impl Parts {
     /// Alle Dateien (für Größe und Speicherschätzung).
     pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
-        [&self.clip_l, &self.clip_g, &self.t5xxl, &self.control_net].into_iter().flatten()
+        [&self.clip_l, &self.clip_g, &self.t5xxl, &self.llm, &self.control_net].into_iter().flatten()
     }
 }
 
@@ -87,7 +89,7 @@ impl Spec {
     pub fn same_server(&self, o: &Spec) -> bool {
         let n = |p: &Path| crate::launch::norm_path(&p.display().to_string());
         let on = |p: &Option<PathBuf>| p.as_deref().map(n);
-        let parts = self.parts.diffusion_only == o.parts.diffusion_only && on(&self.parts.clip_l) == on(&o.parts.clip_l) && on(&self.parts.clip_g) == on(&o.parts.clip_g) && on(&self.parts.t5xxl) == on(&o.parts.t5xxl) && on(&self.parts.control_net) == on(&o.parts.control_net);
+        let parts = self.parts.diffusion_only == o.parts.diffusion_only && on(&self.parts.clip_l) == on(&o.parts.clip_l) && on(&self.parts.clip_g) == on(&o.parts.clip_g) && on(&self.parts.t5xxl) == on(&o.parts.t5xxl) && on(&self.parts.llm) == on(&o.parts.llm) && on(&self.parts.control_net) == on(&o.parts.control_net);
         n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.offload_to_cpu == o.offload_to_cpu && self.max_vram_gb == o.max_vram_gb && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p))) && parts
     }
 
@@ -151,7 +153,7 @@ pub fn build_args(spec: &Spec, port: u16, work_dir: &Path, key_file: &Path, cpu_
     if let Some(v) = &spec.vae {
         a.extend(["--vae".into(), s(v)]);
     }
-    for (flag, p) in [("--clip_l", &spec.parts.clip_l), ("--clip_g", &spec.parts.clip_g), ("--t5xxl", &spec.parts.t5xxl), ("--control-net", &spec.parts.control_net)] {
+    for (flag, p) in [("--clip_l", &spec.parts.clip_l), ("--clip_g", &spec.parts.clip_g), ("--t5xxl", &spec.parts.t5xxl), ("--llm", &spec.parts.llm), ("--control-net", &spec.parts.control_net)] {
         if let Some(p) = p {
             a.extend([flag.into(), s(p)]);
         }
@@ -867,7 +869,7 @@ mod tests {
         assert!(!spec.same_server(&Spec { force_cpu: true, ..spec.clone() }));
         // #484: Flux ohne Encoder → --diffusion-model und die Teile; andere Teile = anderer Server
         assert!(!a.contains(&"--diffusion-model".to_string()) && a.contains(&"-m".to_string()));
-        let flux = Spec { parts: Parts { diffusion_only: true, clip_l: Some(root.join("text_encoders/clip_l.safetensors")), clip_g: None, t5xxl: Some(root.join("text_encoders/t5xxl.gguf")), control_net: Some(root.join("controlnet/canny.safetensors")) }, ..spec.clone() };
+        let flux = Spec { parts: Parts { diffusion_only: true, clip_l: Some(root.join("text_encoders/clip_l.safetensors")), clip_g: None, t5xxl: Some(root.join("text_encoders/t5xxl.gguf")), llm: None, control_net: Some(root.join("controlnet/canny.safetensors")) }, ..spec.clone() };
         let f = build_args(&flux, 7861, Path::new("/w"), Path::new("/w/k"), false);
         let fp = |x: &str| f.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} fehlt"));
         assert!(f[fp("--diffusion-model") + 1].ends_with("sd15.safetensors") && !f.contains(&"-m".to_string()));
@@ -876,6 +878,11 @@ mod tests {
         assert_eq!(flux.parts.files().count(), 3);
         assert!(!flux.same_server(&spec) && flux.same_server(&flux.clone()));
         assert!(!flux.same_server(&Spec { parts: Parts { control_net: None, ..flux.parts.clone() }, ..flux.clone() }), "anderes ControlNet = neu laden");
+        // Z-Image/FLUX.2/Qwen Image: Sprachmodell über --llm (Entscheidung 14)
+        let z = Spec { parts: Parts { diffusion_only: true, llm: Some(root.join("text_encoders/Qwen3-4B.gguf")), ..Parts::default() }, ..spec.clone() };
+        let za = build_args(&z, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(za[za.iter().position(|x| x == "--llm").unwrap() + 1].ends_with("Qwen3-4B.gguf") && !za.contains(&"--t5xxl".to_string()));
+        assert!(!z.same_server(&Spec { parts: Parts { llm: Some(root.join("text_encoders/other.gguf")), ..z.parts.clone() }, ..z.clone() }));
         assert!(!spec.same_server(&Spec { offload_to_cpu: true, ..spec.clone() }));
         assert!(!spec.same_server(&Spec { max_vram_gb: Some(8), ..spec.clone() }));
         assert!(!b.contains(&"--offload-to-cpu".to_string()) && !b.contains(&"--max-vram".to_string()), "Standard aus");

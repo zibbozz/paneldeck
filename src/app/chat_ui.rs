@@ -144,8 +144,6 @@ pub(super) struct BodyOpts {
     /// Agentenmodus steht oben die To-do-Leiste mit „Im Projektordner ohne Nachfrage“ und über der Eingabe die Statuszeile
     /// mit Stopp (Entscheidung 7).
     pub local_ai: bool,
-    /// Anzeigename des Chats = Herkunft seiner Bildaufträge (#484): damit zeigt die Werkzeugzeile den Fortschritt.
-    pub label: String,
 }
 
 /// Höhe der Statuszeile über der Eingabe (Agentenmodus in Local AI, #482).
@@ -227,7 +225,7 @@ pub(super) fn chat_body_with(ui: &mut Ui, body: Rect, session: u64, chat: &mut C
         out.focus = true;
     }
     ui.scope_builder(UiBuilder::new().max_rect(list_rect.shrink2(Vec2::new(PAD, 0.0))), |ui| {
-        messages(ui, session, chat, model, &opts.label, lang, &mut out);
+        messages(ui, session, chat, model, lang, &mut out);
     });
     // Fragen des Modells beantwortet (#356): das Ergebnis geht gleich an den wartenden Aufruf.
     if let Some(r) = out.ask {
@@ -303,8 +301,8 @@ struct RowCx<'a> {
     images: &'a [crate::chat::images::ImageEntry],
     /// llama.cpp ohne Jinja (#404): ein Fehler „try using --jinja“ bietet an, Jinja einzuschalten.
     jinja_off: bool,
-    /// Anzeigename des Chats (Herkunft seiner Bildaufträge, #484).
-    gen_label: &'a str,
+    /// Kennung des Chats (Herkunft seiner Bildaufträge, #484): damit zeigt die Werkzeugzeile Fortschritt und Vorschau.
+    gen_chat: u64,
 }
 
 /// Ab so vielen Sekunden ohne Daten zeigt eine leere Antwort, wie lange schon gewartet wird (#299).
@@ -352,7 +350,7 @@ fn pending_has(calls: &[crate::chat::session::PendingCall], id: &str) -> bool {
     calls.iter().any(|p| p.call.id == id && p.state == CallState::Approval)
 }
 
-fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, gen_label: &str, lang: Lang, out: &mut ChatOut) {
+fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: Lang, out: &mut ChatOut) {
     let streaming = chat.busy();
     let waiting = waiting_text_with(chat.thinking, chat.model_loading, chat.turn_started.filter(|_| chat.streaming()).map(|t| t.elapsed()), lang);
     let still_empty = chat.messages().last().is_some_and(|m| m.role == Role::Assistant && m.content.is_empty() && m.tool_calls.is_empty());
@@ -428,7 +426,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, gen_la
         first_compacted: msgs.iter().position(|m| m.compacted),
         images: &file.images,
         jinja_off,
-        gen_label,
+        gen_chat: session,
     };
     // Am Ende kleben, solange der Nutzer nicht hochscrollt; nach dem Öffnen und nach dem Senden einmal ganz nach unten.
     let jump = std::mem::take(follow);
@@ -923,7 +921,7 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
             }
         } else if c.name == "generate_image" && state == Some(CallState::Running) {
             // Der Auftrag läuft (oder wartet hinter denen des Nutzers): Fortschritt statt leerer Zeile.
-            super::chat_gen_images::show_pending(ui, rc.gen_label, lang);
+            super::chat_gen_images::show_pending(ui, rc.gen_chat, lang);
         }
     }
 }

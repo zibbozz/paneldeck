@@ -5867,7 +5867,6 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     );
 
     // Chat (keine PTY): Nachrichten und Eingabe; Senden usw. führt die App aus.
-    let label = if entry.chat.is_some() { entry.display_name() } else { String::new() };
     if let Some(chat) = entry.chat.as_mut() {
         ui.painter().rect_filled(body, 0.0, cx.chat_bg);
         let grab = *cx.want_focus == Some(id);
@@ -5875,7 +5874,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
             *cx.want_focus = None;
         }
         let model = entry.meta.chat.as_ref().map(|c| c.model.clone()).unwrap_or_default();
-        let o = chat_ui::chat_body_with(ui, body, id, chat, &model, lang, grab, chat_ui::BodyOpts { label, ..Default::default() });
+        let o = chat_ui::chat_body(ui, body, id, chat, &model, lang, grab);
         if o.focus && cx.focused != id {
             cx.actions.push(Action::Focus(id));
         }

@@ -58,6 +58,14 @@ pub enum Family {
     Sdxl,
     Sd3,
     Flux,
+    /// Z-Image (Turbo) – Diffusionsmodell mit Qwen3 als Text-Encoder (`--llm`, #484 Entscheidung 14).
+    ZImage,
+    /// FLUX.2 (klein) – eigene Architektur, Qwen3 als Text-Encoder (`--llm`).
+    Flux2,
+    /// Chroma – Flux-Abkömmling ohne CLIP-L, nur T5-XXL.
+    Chroma,
+    /// Qwen Image – Qwen2.5-VL als Text-Encoder (`--llm`), `flow_shift` 3.
+    QwenImage,
     #[default]
     Unknown,
 }
@@ -70,12 +78,16 @@ impl Family {
             Family::Sdxl => "sdxl",
             Family::Sd3 => "sd3",
             Family::Flux => "flux",
+            Family::ZImage => "z_image",
+            Family::Flux2 => "flux2",
+            Family::Chroma => "chroma",
+            Family::QwenImage => "qwen_image",
             Family::Unknown => "unknown",
         }
     }
 
     pub fn parse(s: &str) -> Family {
-        [Family::Sd1, Family::Sd2, Family::Sdxl, Family::Sd3, Family::Flux].into_iter().find(|f| f.as_str() == s).unwrap_or_default()
+        [Family::Sd1, Family::Sd2, Family::Sdxl, Family::Sd3, Family::Flux, Family::ZImage, Family::Flux2, Family::Chroma, Family::QwenImage].into_iter().find(|f| f.as_str() == s).unwrap_or_default()
     }
 
     pub fn label(self) -> &'static str {
@@ -85,6 +97,10 @@ impl Family {
             Family::Sdxl => "SDXL",
             Family::Sd3 => "SD3",
             Family::Flux => "Flux",
+            Family::ZImage => "Z-Image",
+            Family::Flux2 => "FLUX.2",
+            Family::Chroma => "Chroma",
+            Family::QwenImage => "Qwen Image",
             Family::Unknown => "?",
         }
     }
@@ -94,7 +110,9 @@ impl Family {
         match self {
             Family::Sd1 | Family::Unknown => &[(512, 512), (512, 768), (768, 512), (640, 640), (768, 768)],
             Family::Sd2 => &[(768, 768), (512, 512), (768, 1024), (1024, 768)],
-            Family::Sdxl | Family::Sd3 | Family::Flux => &[(1024, 1024), (896, 1152), (1152, 896), (832, 1216), (1216, 832), (768, 1344), (1344, 768)],
+            Family::Sdxl | Family::Sd3 | Family::Flux | Family::ZImage | Family::Flux2 | Family::Chroma => &[(1024, 1024), (896, 1152), (1152, 896), (832, 1216), (1216, 832), (768, 1344), (1344, 768)],
+            // Qwen Image ist auf etwa 1328² trainiert (Seitenverhältnisse laut Modellkarte, auf Vielfache von 8 gerundet).
+            Family::QwenImage => &[(1328, 1328), (1664, 928), (928, 1664), (1472, 1104), (1104, 1472), (1024, 1024)],
         }
     }
 
@@ -106,6 +124,11 @@ impl Family {
             Family::Sd3 => (28, 4.5),
             // Flux rechnet ohne CFG (1.0) mit eingebauter Führung (distilled guidance 3.5).
             Family::Flux => (20, 1.0),
+            // Wenig-Schritt-Modelle (destilliert): ohne CFG.
+            Family::ZImage => (8, 1.0),
+            Family::Flux2 => (4, 1.0),
+            Family::Chroma => (26, 4.0),
+            Family::QwenImage => (20, 2.5),
         }
     }
 }
@@ -135,7 +158,7 @@ pub enum Encoder {
     ClipL,
     ClipG,
     T5xxl,
-    /// Sprachmodell als Text-Encoder (z. B. Qwen bei neueren Modellen); nur gelistet.
+    /// Sprachmodell als Text-Encoder (`--llm`): Qwen3 für Z-Image und FLUX.2 klein, Qwen2.5-VL für Qwen Image.
     Llm,
 }
 
@@ -429,7 +452,8 @@ pub fn classify(tensors: &[Tensor], meta: &BTreeMap<String, String>) -> Info {
     let has = |pat: &str| tensors.iter().any(|t| t.name.contains(pat));
     let n = tensors.len() as u64;
     let lora = has("lora_up") || has("lora_down") || has("lora_A.") || has("lora_B.") || has(".lora.") || tensors.iter().any(|t| t.name.starts_with("lora_unet_") || t.name.starts_with("lora_te"));
-    let diffusion = has("double_blocks.") || has("joint_blocks.") || has("diffusion_model.") || has("input_blocks.") || has("transformer_blocks.");
+    // Z-Image (#484): Lumina-artiger Aufbau ohne die Blöcke der anderen Familien
+    let diffusion = has("double_blocks.") || has("joint_blocks.") || has("diffusion_model.") || has("input_blocks.") || has("transformer_blocks.") || has("cap_embedder.") || has("noise_refiner.");
     let vae_parts = has("encoder.down") && has("decoder.up");
     let text_enc = has("cond_stage_model.") || has("conditioner.embedders") || has("text_encoders.") || has("text_model.encoder");
     let vae_in = has("first_stage_model.") || has("vae.");
@@ -496,6 +520,19 @@ fn family_of(tensors: &[Tensor], meta: &BTreeMap<String, String>, kind: Kind) ->
     // Angaben der Trainer (modelspec, kohya) zuerst – bei LoRAs sind die Tensor-Namen mehrdeutig.
     for k in ["modelspec.architecture", "ss_base_model_version", "general.architecture"] {
         if let Some(v) = meta.get(k).map(|v| v.to_ascii_lowercase()) {
+            // neuere Familien (#484) vor den älteren – „flux2“ enthält „flux“
+            if v.contains("z-image") || v.contains("z_image") || v.contains("zimage") || v.contains("lumina") {
+                return Family::ZImage;
+            }
+            if v.contains("flux2") || v.contains("flux.2") || v.contains("flux-2") {
+                return Family::Flux2;
+            }
+            if v.contains("chroma") {
+                return Family::Chroma;
+            }
+            if v.contains("qwen_image") || v.contains("qwen-image") || v.contains("qwenimage") {
+                return Family::QwenImage;
+            }
             if v.contains("xl") {
                 return Family::Sdxl;
             }
@@ -512,6 +549,20 @@ fn family_of(tensors: &[Tensor], meta: &BTreeMap<String, String>, kind: Kind) ->
                 return Family::Sd1;
             }
         }
+    }
+    // #484: Erkennung nach den Tensor-Namen, wie sie stable-diffusion.cpp nutzt (vor Flux, das teils dieselben Blöcke hat)
+    if has("cap_embedder.") || (has("noise_refiner.") && has("context_refiner.")) {
+        return Family::ZImage;
+    }
+    if has("double_stream_modulation_img") || has("single_stream_modulation") {
+        return Family::Flux2;
+    }
+    if has("distilled_guidance_layer.") {
+        return Family::Chroma;
+    }
+    // Qwen Image: `transformer_blocks.N.img_mod.1.*` (Flux hat dagegen `double_blocks.N.img_mod.lin.*`)
+    if !has("double_blocks.") && (has("img_mod.1.") || (has("txt_norm.") && has("transformer_blocks."))) {
+        return Family::QwenImage;
     }
     if has("double_blocks.") || has("single_blocks.") || has("single_transformer_blocks.") || (kind == Kind::ControlNet && has("controlnet_x_embedder")) {
         return Family::Flux;
@@ -645,6 +696,32 @@ pub(crate) mod tests {
         assert_eq!(Format::of(Path::new("face.onnx")), Some(Format::Onnx));
         let i = info(&safetensors(&[("x", "F16", &[1])], &[("modelspec.title", "My model"), ("other", "y")]));
         assert_eq!((i.kind, i.metadata.len(), i.metadata.get("modelspec.title").map(String::as_str)), (Kind::Unknown, 1, Some("My model")));
+    }
+
+    #[test]
+    fn newer_families_are_told_apart_from_flux() {
+        // #484 Entscheidung 14: Z-Image, FLUX.2, Chroma, Qwen Image (Tensor-Namen wie in stable-diffusion.cpp)
+        let z = safetensors(&[("model.diffusion_model.cap_embedder.0.weight", "BF16", &[2560]), ("model.diffusion_model.layers.0.attention.qkv.weight", "BF16", &[11520, 3840])], &[]);
+        assert_eq!((info(&z).kind, info(&z).family, info(&z).complete), (Kind::Checkpoint, Family::ZImage, false));
+        let z2 = safetensors(&[("noise_refiner.0.attention.qkv.weight", "BF16", &[11520, 3840]), ("context_refiner.0.attention.qkv.weight", "BF16", &[11520, 3840])], &[]);
+        assert_eq!((info(&z2).kind, info(&z2).family), (Kind::Checkpoint, Family::ZImage));
+        let f2 = safetensors(&[("double_blocks.0.img_attn.qkv.weight", "BF16", &[9216, 3072]), ("double_stream_modulation_img.lin.weight", "BF16", &[18432, 3072])], &[]);
+        assert_eq!(info(&f2).family, Family::Flux2);
+        let chroma = safetensors(&[("double_blocks.0.img_attn.qkv.weight", "BF16", &[9216, 3072]), ("distilled_guidance_layer.in_proj.weight", "BF16", &[5120, 64])], &[]);
+        assert_eq!(info(&chroma).family, Family::Chroma);
+        let qwen = safetensors(&[("transformer_blocks.0.img_mod.1.weight", "BF16", &[18432, 3072]), ("txt_norm.weight", "BF16", &[3584])], &[]);
+        assert_eq!((info(&qwen).kind, info(&qwen).family), (Kind::Checkpoint, Family::QwenImage));
+        // Flux bleibt Flux (img_mod.lin in double_blocks ist kein Qwen Image)
+        let flux = safetensors(&[("double_blocks.0.img_mod.lin.weight", "BF16", &[18432, 3072]), ("double_blocks.0.txt_mod.lin.weight", "BF16", &[18432, 3072])], &[]);
+        assert_eq!(info(&flux).family, Family::Flux);
+        // GGUF/LoRA-Metadaten: „flux2“ vor „flux“
+        let l = safetensors(&[("lora_unet_x.lora_down.weight", "F16", &[4, 8])], &[("modelspec.architecture", "flux.2-klein/lora")]);
+        assert_eq!(info(&l).family, Family::Flux2);
+        for f in [Family::ZImage, Family::Flux2, Family::Chroma, Family::QwenImage] {
+            assert_eq!(Family::parse(f.as_str()), f);
+            assert!(f.sizes().iter().all(|(w, h)| w % 8 == 0 && h % 8 == 0));
+        }
+        assert_eq!(Family::ZImage.defaults(), (8, 1.0));
     }
 
     #[test]

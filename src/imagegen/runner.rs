@@ -150,6 +150,55 @@ fn round8(img: RgbaImage) -> RgbaImage {
     }
 }
 
+/// „Nur maskierter Bereich“ (#484): das ganze Bild, die Maske des Ausschnitts zum Zurücksetzen, der Ausschnitt und die
+/// Rechengröße samt Eingabebild und Maske für die Anfrage.
+struct Masked {
+    full: RgbaImage,
+    paste: image::GrayImage,
+    outer: tiles::Rect,
+    w: u32,
+    h: u32,
+    init_b64: String,
+    mask_b64: String,
+}
+
+impl Masked {
+    /// Plan aus Eingabebild und Maske (beide auf die Auftragsgröße gebracht); `Ok(None)` = leere Maske (ganzes Bild).
+    fn plan(p: &GenParams, pad: u32) -> Result<Option<Masked>, String> {
+        let (w, h) = (p.width, p.height);
+        let full = image::open(&p.init_image).map_err(|e| format!("{}: {e}", p.init_image))?.resize_exact(w, h, image::imageops::FilterType::Lanczos3).to_rgba8();
+        let mask = image::open(&p.mask_image).map_err(|e| format!("{}: {e}", p.mask_image))?.to_luma8();
+        let mask = image::imageops::resize(&mask, w, h, image::imageops::FilterType::Triangle);
+        let family = super::scan::info(Path::new(&p.model)).map(|i| i.family).unwrap_or(super::meta::Family::Unknown);
+        let Some((outer, sw, sh)) = super::outpaint::plan_masked(&mask, pad.min(512), family.sizes()[0].0, params::MAX_SIDE) else { return Ok(None) };
+        let crop = image::DynamicImage::ImageRgba8(full.clone()).crop_imm(outer.x, outer.y, outer.w, outer.h);
+        let init_b64 = encode_png(&crop.resize_exact(sw, sh, image::imageops::FilterType::Lanczos3)).map(|b| crate::mcp::base64(&b))?;
+        let mcrop = image::imageops::crop_imm(&mask, outer.x, outer.y, outer.w, outer.h).to_image();
+        let mask_b64 = encode_png(&image::DynamicImage::ImageLuma8(image::imageops::resize(&mcrop, sw, sh, image::imageops::FilterType::Triangle))).map(|b| crate::mcp::base64(&b))?;
+        Ok(Some(Masked { full, paste: mcrop, outer, w: sw, h: sh, init_b64, mask_b64 }))
+    }
+
+    /// Ergebnis des Ausschnitts in das ganze Bild setzen.
+    fn finish(&self, png: &[u8]) -> Result<Vec<u8>, String> {
+        let patch = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+        let patch = image::imageops::resize(&patch, self.outer.w, self.outer.h, image::imageops::FilterType::Lanczos3);
+        let mut img = self.full.clone();
+        tiles::paste_masked(&mut img, &patch, &self.paste, self.outer);
+        encode_png(&image::DynamicImage::ImageRgba8(img))
+    }
+}
+
+/// Parameter eines Bildes mit dem aufgelösten Prompt (#484 Wildcards); die Vorlage bleibt daneben stehen.
+fn with_prompt(p: &GenParams, prompt: &str, negative: &str) -> GenParams {
+    let mut one = p.clone();
+    if prompt != p.prompt {
+        one.prompt_template = p.prompt.clone();
+    }
+    one.prompt = prompt.to_string();
+    one.negative = negative.to_string();
+    one
+}
+
 /// Schutz in der Tiefe (Review 3.10.0): Modell, VAE bzw. Hochskalierer auf einem Netzpfad nur aus einem eingetragenen
 /// Modellordner – sonst erreichte schon der Start (Größe, Laden) einen fremden Rechner. Geprüft vor jedem Dateizugriff.
 fn remote_refused(files: &[&str], cfg: &Config, lang: Lang) -> Option<State> {
@@ -387,7 +436,7 @@ impl Runner {
                     Encoder::ClipL => parts.clip_l = Some(path),
                     Encoder::ClipG => parts.clip_g = Some(path),
                     Encoder::T5xxl => parts.t5xxl = Some(path),
-                    Encoder::Llm => {}
+                    Encoder::Llm => parts.llm = Some(path),
                 }
             }
         }
@@ -402,7 +451,7 @@ impl Runner {
         if let Some(c) = &p.control {
             want.push((Category::ControlNet, c.model.clone()));
         }
-        for e in [&p.encoders.clip_l, &p.encoders.clip_g, &p.encoders.t5xxl] {
+        for e in p.encoders.all() {
             if !e.trim().is_empty() {
                 want.push((Category::TextEncoder, e.clone()));
             }
@@ -582,6 +631,8 @@ impl Runner {
         if p.seed < 0 {
             p.seed = random_seed();
         }
+        // Vorlage gilt nur für Bilder, deren Prompt hier aus Wildcards aufgelöst wird (#484)
+        p.prompt_template.clear();
         let fixed = p.clone();
         self.q().update_running(job.id, |j| j.params = fixed);
         let started = Instant::now();
@@ -624,7 +675,7 @@ impl Runner {
         }
         self.set_progress(job.id, |pr| {
             pr.stage = "loading".into();
-            pr.variants = p.variants.max(1);
+            pr.variants = p.xy.as_ref().map_or(p.variants.max(1), |xy| xy.cells().len() as u32);
             pr.images = p.batch.max(1);
         });
         let lease = match self.servers.acquire(&spec, flag) {
@@ -646,8 +697,17 @@ impl Runner {
             (Ok(i), Ok(m)) => (i, m),
             (Err(e), _) | (_, Err(e)) => return e,
         };
+        // „Nur maskierter Bereich“ (#484)
+        let masked = match (p.mode, p.masked_only) {
+            (Mode::Inpaint, Some(pad)) => match Masked::plan(&p, pad) {
+                Ok(m) => m,
+                Err(e) => return State::Failed(e),
+            },
+            _ => None,
+        };
+        let (cw, ch) = masked.as_ref().map_or((p.width, p.height), |m| (m.w, m.h));
         let control = match &p.control {
-            Some(c) => match Self::control_b64(c, None, None, p.width, p.height) {
+            Some(c) => match Self::control_b64(c, None, None, cw, ch) {
                 Ok(b) => Some((c.clone(), b)),
                 Err(s) => return s,
             },
@@ -657,16 +717,52 @@ impl Runner {
         let chain = p.chain.clone().filter(|c| c.is_active());
         let mut images: Vec<String> = Vec::new();
         // Mit Kette: erst alle Grundbilder, dann (Server frei) die Stufen je Bild.
-        let mut base: Vec<(Vec<u8>, i64)> = Vec::new();
-        let batch = p.batch.max(1);
-        for v in 0..p.variants.max(1) {
+        let mut base: Vec<(Vec<u8>, i64, GenParams)> = Vec::new();
+        // Durchgänge: Varianten oder die Zellen des Vergleichsrasters (#484) – je (Parameter fürs Bild, für die Anfrage, Seed)
+        let passes: Vec<(GenParams, GenParams, i64)> = match &p.xy {
+            Some(xy) => {
+                let mut v = Vec::new();
+                for c in xy.cells() {
+                    match (xy.cell(&p, c), xy.cell(&req_params, c)) {
+                        (Ok((a, s)), Ok((b, _))) => v.push((a, b, s)),
+                        (Err(e), _) | (_, Err(e)) => return State::Failed(e.text(lang)),
+                    }
+                }
+                v
+            }
+            None => (0..p.variants.max(1)).map(|v| (p.clone(), req_params.clone(), p.seed.saturating_add(i64::from(v) * i64::from(p.batch.max(1))))).collect(),
+        };
+        let n_pass = passes.len() as u32;
+        // Wildcards (#484, Schalter image_gen.wildcards): je Durchgang mit seinem Seed aufgelöst. Nur für eigene Aufträge:
+        // Prompts von Agenten bleiben wörtlich (sonst läsen sie über ihre Bilder die Wildcard-Dateien des Nutzers).
+        let wild = cfg.settings.wildcards && job.origin.is_user() && (super::wildcards::has_syntax(&p.prompt) || super::wildcards::has_syntax(&p.negative));
+        let mut wild_src = super::wildcards::Files::new(&cfg.data_dir);
+        for (v, (cp, rp, seed)) in passes.into_iter().enumerate() {
             if self.cancelled(job.id, flag) {
                 return State::Cancelled;
             }
-            let seed = p.seed.saturating_add(i64::from(v) * i64::from(batch));
-            let mut req = req_params.request(seed, init.as_deref(), mask.as_deref(), PREVIEW_EVERY);
-            req_params.apply_control(&mut req, control.as_ref().map(|(c, b)| (c, b.as_str())));
-            let pass = Pass { stage: String::new(), variant: v + 1, variants: p.variants.max(1), batch, steps: p.steps };
+            let (prompt, negative) = if wild {
+                match (super::wildcards::expand(&cp.prompt, seed, &mut wild_src), super::wildcards::expand(&cp.negative, seed, &mut wild_src)) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(e), _) | (_, Err(e)) => return State::Failed(e.text(lang)),
+                }
+            } else {
+                (cp.prompt.clone(), cp.negative.clone())
+            };
+            let batch = rp.batch.max(1);
+            let mut vp = rp;
+            vp.prompt = prompt.clone();
+            vp.negative = negative.clone();
+            let mut req = match &masked {
+                Some(m) => {
+                    vp.width = m.w;
+                    vp.height = m.h;
+                    vp.request(seed, Some(&m.init_b64), Some(&m.mask_b64), PREVIEW_EVERY)
+                }
+                None => vp.request(seed, init.as_deref(), mask.as_deref(), PREVIEW_EVERY),
+            };
+            vp.apply_control(&mut req, control.as_ref().map(|(c, b)| (c, b.as_str())));
+            let pass = Pass { stage: String::new(), variant: v as u32 + 1, variants: n_pass, batch, steps: cp.steps };
             let pngs = match self.run_request(job, &lease, &req, pass, started, flag, lang) {
                 Ok(i) => i,
                 Err(s) => {
@@ -678,11 +774,18 @@ impl Runner {
             };
             for (i, png) in pngs.into_iter().enumerate() {
                 let s = seed + i as i64;
+                let png = match &masked {
+                    Some(m) => match m.finish(&png) {
+                        Ok(b) => b,
+                        Err(e) => return State::Failed(e),
+                    },
+                    None => png,
+                };
                 if chain.is_some() {
-                    base.push((png, s));
+                    base.push((png, s, with_prompt(&cp, &prompt, &negative)));
                     continue;
                 }
-                let mut one = p.clone();
+                let mut one = with_prompt(&cp, &prompt, &negative);
                 one.seed = s;
                 one.batch = 1;
                 one.variants = 1;
@@ -696,11 +799,10 @@ impl Runner {
         drop(lease);
         if let Some(chain) = &chain {
             let n = base.len();
-            for (k, (png, seed)) in base.into_iter().enumerate() {
+            for (k, (png, seed, mut one)) in base.into_iter().enumerate() {
                 if self.cancelled(job.id, flag) {
                     return State::Cancelled;
                 }
-                let mut one = p.clone();
                 one.seed = seed;
                 one.batch = 1;
                 one.variants = 1;
@@ -724,6 +826,8 @@ impl Runner {
         let mut remember = job.params.clone();
         remember.init_image.clear();
         remember.mask_image.clear();
+        remember.xy = None;
+        remember.prompt_template.clear();
         let _ = gallery.remember_params(&p.model, &remember, now_secs());
         State::Done
     }

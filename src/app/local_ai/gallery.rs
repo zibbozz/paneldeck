@@ -25,6 +25,14 @@ pub(crate) struct Compare {
     pos: f32,
 }
 
+/// „Bild beschreiben“ läuft (#484).
+#[derive(Debug)]
+struct Describing {
+    id: String,
+    result: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
 #[derive(Debug)]
 pub(crate) struct GalleryState {
     pub(crate) query: String,
@@ -45,6 +53,9 @@ pub(crate) struct GalleryState {
     confirm_cleanup: Option<Vec<String>>,
     confirm_empty: bool,
     notice: Option<(String, bool)>,
+    describing: Option<Describing>,
+    /// Letzte Beschreibung: (Bild, Text des Modells – nicht vertrauenswürdig).
+    described: Option<(String, String)>,
 }
 
 impl Default for GalleryState {
@@ -67,6 +78,8 @@ impl Default for GalleryState {
             confirm_cleanup: None,
             confirm_empty: false,
             notice: None,
+            describing: None,
+            described: None,
         }
     }
 }
@@ -495,6 +508,7 @@ impl App {
                     self.local_ai.view = View::Images;
                     self.local_ai.detail = false;
                 }
+                self.gal_describe_button(ui, &id, &path);
                 for (m, de, en) in [(Mode::Img2img, "An img2img", "To img2img"), (Mode::Inpaint, "An Inpainting", "To inpainting"), (Mode::Upscale, "Hochskalieren", "Upscale")] {
                     if ui.button(lang.t(de, en)).clicked() {
                         if m == Mode::Upscale {
@@ -509,6 +523,7 @@ impl App {
                 }
             });
         }
+        self.gal_described(ui, &id);
         ui.add_space(S2);
         let row = |ui: &mut Ui, k: &str, v: String| {
             ui.horizontal_wrapped(|ui| {
@@ -674,6 +689,89 @@ pub(crate) fn export_without_metadata(src: &std::path::Path, target: &std::path:
 
 impl App {
     /// „Neuer Seed“: die Parameter des Bildes mit zufälligem Seed sofort einreihen (hinten).
+    /// „Bild beschreiben“ (#484): mit dem ersten geladenen Sprachmodell, das Bilder lesen kann (llama.cpp mit mmproj).
+    fn gal_describe_button(&mut self, ui: &mut Ui, id: &str, path: &std::path::Path) {
+        let lang = self.settings.language;
+        if let Some(d) = &self.img.gal.describing {
+            let got = d.result.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match got {
+                Some(r) => {
+                    let did = d.id.clone();
+                    self.img.gal.describing = None;
+                    match r {
+                        Ok(t) if !t.trim().is_empty() => self.img.gal.described = Some((did, t)),
+                        Ok(_) => {}
+                        Err(e) => self.img.gal.notice = Some((format!("{} {e}", lang.t("Beschreiben fehlgeschlagen:", "Describing failed:")), true)),
+                    }
+                }
+                None => {
+                    ui.spinner();
+                    if ui.small_button(lang.t("Abbrechen", "Cancel")).clicked() {
+                        d.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                        self.img.gal.describing = None;
+                    }
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    return;
+                }
+            }
+        }
+        let loaded = crate::imagegen::memory::loaded_llms();
+        let r = ui.add_enabled(!loaded.is_empty(), egui::Button::new(lang.t("Bild beschreiben", "Describe image")));
+        let r = if loaded.is_empty() {
+            r.on_disabled_hover_text(lang.t("Lade zuerst ein Sprachmodell mit Bildverständnis (mit mmproj, Ansicht Modelle).", "Load a language model that understands images first (with mmproj, Models view)."))
+        } else {
+            r.on_hover_text(lang.t("Das geladene Sprachmodell beschreibt das Bild als Prompt – lokal, nichts verlässt den Rechner.", "The loaded language model describes the image as a prompt – locally, nothing leaves the computer."))
+        };
+        if r.clicked() {
+            let servers = &self.settings.llm_servers.list;
+            let target = loaded.into_iter().filter_map(|l| crate::knowledge::models::resolve(servers, &l.server, &l.model, lang)).find(|t| t.vision() != Some(false));
+            let Some(target) = target else {
+                self.img.gal.notice = Some((lang.t("Kein geladenes Sprachmodell kann Bilder lesen (llama.cpp braucht dafür eine mmproj-Datei).", "No loaded language model can read images (llama.cpp needs an mmproj file for that).").into(), true));
+                return;
+            };
+            let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (out, c2, ctx, path) = (result.clone(), cancel.clone(), ui.ctx().clone(), path.to_path_buf());
+            std::thread::spawn(move || {
+                let (sys, user) = crate::imagegen::styles::describe_request();
+                let r = crate::imagegen::styles::describe_image(&path, 1024)
+                    .and_then(|png| crate::knowledge::models::complete(&target, &sys, &user, Some(("image/png", &png)), 300, &c2, lang))
+                    .map(|t| crate::imagegen::styles::clean_improved(&t).chars().take(4000).collect::<String>());
+                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                ctx.request_repaint();
+            });
+            self.img.gal.describing = Some(Describing { id: id.to_string(), result, cancel });
+            self.img.gal.described = None;
+        }
+    }
+
+    /// Ergebnis von „Bild beschreiben“ (nur Text; als Prompt erst auf Klick).
+    fn gal_described(&mut self, ui: &mut Ui, id: &str) {
+        let lang = self.settings.language;
+        let Some((did, text)) = self.img.gal.described.clone() else { return };
+        if did != id {
+            return;
+        }
+        ui.add_space(S1);
+        egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(6.0).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.label(RichText::new(lang.t("Beschreibung (vom Sprachmodell)", "Description (by the language model)")).small().strong());
+            ui.add(egui::Label::new(text.as_str()).selectable(true).wrap());
+            ui.horizontal(|ui| {
+                if ui.button(lang.t("Als Prompt übernehmen", "Use as prompt")).clicked() {
+                    self.img.form.prompt = text.clone();
+                    self.local_ai.view = View::Images;
+                    self.local_ai.detail = false;
+                }
+                if ui.button(lang.t("Kopieren", "Copy")).clicked() {
+                    ui.ctx().copy_text(text.clone());
+                }
+                if ui.small_button("✕").clicked() {
+                    self.img.gal.described = None;
+                }
+            });
+        });
+    }
+
     fn gal_new_seed(&mut self, id: &str) {
         let lang = self.settings.language;
         let Some(parsed) = self.img.gallery_params(id) else { return };

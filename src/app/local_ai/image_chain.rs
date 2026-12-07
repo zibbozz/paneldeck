@@ -356,7 +356,8 @@ impl App {
         tutorial::spot_rect(ui, Spot::LocalAiControlNet, r.header_response.rect);
     }
 
-    /// Text-Encoder (unter „Erweitert“): nur für Flux/SD3-Dateien ohne eigene bzw. wenn schon welche gewählt sind.
+    /// Text-Encoder (unter „Erweitert“): nur für Flux/SD3-Dateien ohne eigene, für Z-Image, FLUX.2, Chroma und Qwen Image
+    /// bzw. wenn schon welche gewählt sind.
     pub(super) fn img_encoder_rows(&mut self, ui: &mut Ui, fam: Family) {
         let lang = self.settings.language;
         let meta = meta_col(ui);
@@ -376,7 +377,7 @@ impl App {
         let encs = files(&found, Category::TextEncoder);
         let kind_of = |p: &Path| scan::info_now(p).and_then(|r| r.ok()).and_then(|i| i.encoder);
         let picked = encoders::pick(fam, &self.img.form.encoders, &found, &kind_of);
-        let list: Vec<Encoder> = if needed.is_empty() { vec![Encoder::ClipL, Encoder::ClipG, Encoder::T5xxl] } else { needed.to_vec() };
+        let list: Vec<Encoder> = if needed.is_empty() { vec![Encoder::ClipL, Encoder::ClipG, Encoder::T5xxl, Encoder::Llm] } else { needed.to_vec() };
         egui::Grid::new("img_enc_grid").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
             for e in list {
                 ui.label(e.as_str());
@@ -388,7 +389,8 @@ impl App {
                 let slot = match e {
                     Encoder::ClipL => &mut enc.clip_l,
                     Encoder::ClipG => &mut enc.clip_g,
-                    _ => &mut enc.t5xxl,
+                    Encoder::T5xxl => &mut enc.t5xxl,
+                    Encoder::Llm => &mut enc.llm,
                 };
                 let cur = if slot.is_empty() { auto.clone() } else { name_of(&encs, slot) };
                 egui::ComboBox::from_id_salt(("img_enc", e.as_str())).selected_text(cur).width(220.0).show_ui(ui, |ui| {

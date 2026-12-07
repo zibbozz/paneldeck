@@ -117,6 +117,10 @@ pub struct ImageGenSettings {
     /// Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard aus).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub notify_done: bool,
+    /// Wildcards und dynamische Prompts (`__name__`, `{a|b}`; #484). Standard aus: sonst änderten Klammern in
+    /// bestehenden Prompts ihre Bedeutung.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wildcards: bool,
 }
 
 fn is_cpu(b: &Build) -> bool {
@@ -129,7 +133,7 @@ fn is_true(b: &bool) -> bool {
 
 impl Default for ImageGenSettings {
     fn default() -> Self {
-        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, agents: false, notify_done: false }
+        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, agents: false, notify_done: false, wildcards: false }
     }
 }
 
@@ -151,6 +155,7 @@ impl ImageGenSettings {
             backup_gallery: o.get("backup_gallery").and_then(Value::as_bool).unwrap_or(false),
             agents: o.get("agents").and_then(Value::as_bool).unwrap_or(false),
             notify_done: o.get("notify_done").and_then(Value::as_bool).unwrap_or(false),
+            wildcards: o.get("wildcards").and_then(Value::as_bool).unwrap_or(false),
         };
         s.sanitize();
         s
@@ -261,6 +266,8 @@ mod tests {
         let a = ImageGenSettings { agents: true, ..Default::default() };
         assert_eq!(serde_json::to_value(&a).unwrap(), json!({"agents": true}));
         assert_eq!(ImageGenSettings::from_value(&json!({"agents": true})), a);
+        // Wildcards: Standard aus, nur ein echtes true
+        assert!(!d.wildcards && !ImageGenSettings::from_value(&json!({"wildcards": "yes"})).wildcards && ImageGenSettings::from_value(&json!({"wildcards": true})).wildcards);
         assert_eq!(ImageGenSettings::from_value(&j), s);
         assert_eq!(Build::Cuda.effective(), if cfg!(windows) { Build::Cuda } else { Build::Cpu });
     }

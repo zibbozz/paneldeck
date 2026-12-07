@@ -399,6 +399,15 @@ impl App {
             ui.label(RichText::new(lang.t("Benachrichtigung", "Notification")).strong());
             ui.checkbox(&mut s.notify_done, lang.t("Systembenachrichtigung, wenn ein Bildauftrag fertig ist", "System notification when an image job is finished"));
             ui.add_space(S2);
+            // Wildcards (#484): Standard aus – sonst bekämen Klammern in bestehenden Prompts eine neue Bedeutung
+            ui.label(RichText::new(lang.t("Prompts", "Prompts")).strong());
+            ui.checkbox(&mut s.wildcards, lang.t("Wildcards und dynamische Prompts (__name__, {a|b})", "Wildcards and dynamic prompts (__name__, {a|b})"));
+            let wdir = self.dir.join(crate::imagegen::wildcards::DIR);
+            ui.label(RichText::new(match lang {
+                Lang::De => format!("{{rot|grün}} wählt je Durchgang eine Möglichkeit, __farbe__ eine Zeile aus {}{}farbe.txt. Der Zufall hängt am Seed; ins Bild kommt der aufgelöste Prompt, die Vorlage daneben.", wdir.display(), std::path::MAIN_SEPARATOR),
+                Lang::En => format!("{{red|green}} picks one option per pass, __color__ a line from {}{}color.txt. The choice follows the seed; the image stores the expanded prompt and the template next to it.", wdir.display(), std::path::MAIN_SEPARATOR),
+            }).small().color(dim));
+            ui.add_space(S2);
             ui.label(RichText::new(lang.t("Galerie", "Gallery")).strong());
             ui.checkbox(&mut s.backup_gallery, lang.t("Bilder der Galerie in die Vollsicherung aufnehmen (die Datenbank immer)", "Include gallery images in the full backup (the database always)"));
             ui.label(RichText::new(match lang {

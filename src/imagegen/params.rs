@@ -78,6 +78,9 @@ pub struct GenParams {
     pub model: String,
     pub prompt: String,
     pub negative: String,
+    /// Prompt vor dem Auflösen von Wildcards (#484): steht nur bei Bildern, deren `prompt` daraus aufgelöst wurde.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub prompt_template: String,
     pub width: u32,
     pub height: u32,
     pub steps: u32,
@@ -106,6 +109,9 @@ pub struct GenParams {
     /// Flux: eingebaute Führung (distilled guidance).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<f32>,
+    /// Verschiebung des Zeitplans bei Flow-Modellen (sd.cpp `flow_shift`; Qwen Image: 3). `None` = Vorgabe des Modells.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_shift: Option<f32>,
     /// Speicher sparen: sd-server mit `--offload-to-cpu` starten (Gewichte im Arbeitsspeicher halten). Standard aus.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub offload_to_cpu: bool,
@@ -120,6 +126,13 @@ pub struct GenParams {
     /// Maske (weiß = neu malen) bei Inpaint.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mask_image: String,
+    /// Inpaint „Nur maskierter Bereich“ (#484): Ausschnitt um die Maske mit diesem Rand (Pixel) in der Grundgröße des
+    /// Modells rechnen und zurücksetzen. `None` = das ganze Bild.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub masked_only: Option<u32>,
+    /// Vergleichsraster X/Y (#484): statt Varianten je Zelle ein Bild.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xy: Option<super::xy::Xy>,
     /// ESRGAN-Modell (vollständiger Pfad) für `Upscale`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub upscaler: String,
@@ -144,6 +157,7 @@ impl Default for GenParams {
             model: String::new(),
             prompt: String::new(),
             negative: String::new(),
+            prompt_template: String::new(),
             width: 512,
             height: 512,
             steps: 20,
@@ -158,11 +172,14 @@ impl Default for GenParams {
             loras: Vec::new(),
             tiling: false,
             guidance: None,
+            flow_shift: None,
             offload_to_cpu: false,
             max_vram_gb: None,
             strength: 0.75,
             init_image: String::new(),
             mask_image: String::new(),
+            masked_only: None,
+            xy: None,
             upscaler: String::new(),
             upscale_repeats: 1,
             encoders: Default::default(),
@@ -181,6 +198,12 @@ pub enum ParamError {
     Size,
     Steps,
     Cfg,
+    /// `flow_shift` außerhalb 0–20 (#484).
+    FlowShift,
+    /// Rand von „Nur maskierter Bereich“ außerhalb 0–512 (#484).
+    MaskPadding,
+    /// Vergleichsraster ungültig (#484).
+    Xy,
     Batch,
     Variants,
     Strength,
@@ -209,6 +232,9 @@ impl ParamError {
             ParamError::Size => "size",
             ParamError::Steps => "steps",
             ParamError::Cfg => "cfg",
+            ParamError::FlowShift => "flow_shift",
+            ParamError::MaskPadding => "masked_only",
+            ParamError::Xy => "xy",
             ParamError::Batch => "batch",
             ParamError::Variants => "variants",
             ParamError::Strength => "strength",
@@ -235,6 +261,18 @@ impl ParamError {
             (ParamError::Steps, Lang::De) => format!("Schritte: 1–{MAX_STEPS}."),
             (ParamError::Steps, Lang::En) => format!("Steps: 1–{MAX_STEPS}."),
             (ParamError::Cfg, _) => lang.t("CFG: 0–30.", "CFG: 0–30.").into(),
+            (ParamError::FlowShift, _) => lang.t("Flow-Verschiebung: 0–20.", "Flow shift: 0–20.").into(),
+            (ParamError::MaskPadding, _) => lang.t("Rand um die Maske: 0–512 Pixel.", "Margin around the mask: 0–512 pixels.").into(),
+            (ParamError::Xy, Lang::De) => format!(
+                "Vergleichsraster: 1–{} Werte je Achse, höchstens {} Bilder, zwei verschiedene Parameter; Werte passend (Zahlen, Seed ≥ 0, Sampler-Namen), bei Prompt S/R steht der erste Wert im Prompt.",
+                super::xy::MAX_VALUES,
+                super::xy::MAX_CELLS
+            ),
+            (ParamError::Xy, Lang::En) => format!(
+                "Comparison grid: 1–{} values per axis, at most {} images, two different parameters; matching values (numbers, seed ≥ 0, sampler names), for prompt S/R the first value is in the prompt.",
+                super::xy::MAX_VALUES,
+                super::xy::MAX_CELLS
+            ),
             (ParamError::Batch, Lang::De) => format!("Bilder je Durchgang: 1–{MAX_BATCH}."),
             (ParamError::Batch, Lang::En) => format!("Images per run: 1–{MAX_BATCH}."),
             (ParamError::Variants, Lang::De) => format!("Varianten: 1–{MAX_VARIANTS}."),
@@ -264,7 +302,7 @@ impl GenParams {
     pub fn for_family(model: &str, f: super::meta::Family) -> GenParams {
         let (w, h) = f.sizes()[0];
         let (steps, cfg) = f.defaults();
-        GenParams { model: model.into(), width: w, height: h, steps, cfg, guidance: (f == super::meta::Family::Flux).then_some(3.5), ..Default::default() }
+        GenParams { model: model.into(), width: w, height: h, steps, cfg, guidance: (f == super::meta::Family::Flux).then_some(3.5), flow_shift: (f == super::meta::Family::QwenImage).then_some(3.0), ..Default::default() }
     }
 
     /// Alle Fehler (leer = in Ordnung).
@@ -307,6 +345,9 @@ impl GenParams {
         if !self.cfg.is_finite() || !(0.0..=30.0).contains(&self.cfg) {
             e.push(ParamError::Cfg);
         }
+        if self.flow_shift.is_some_and(|v| !v.is_finite() || !(0.0..=20.0).contains(&v)) {
+            e.push(ParamError::FlowShift);
+        }
         if !(1..=MAX_BATCH).contains(&self.batch) {
             e.push(ParamError::Batch);
         }
@@ -323,6 +364,9 @@ impl GenParams {
         }
         if self.mode == Mode::Inpaint && self.mask_image.trim().is_empty() {
             e.push(ParamError::NoMask);
+        }
+        if self.masked_only.is_some_and(|p| p > 512) {
+            e.push(ParamError::MaskPadding);
         }
         if self.loras.len() > MAX_LORAS {
             e.push(ParamError::Loras);
@@ -350,7 +394,7 @@ impl GenParams {
             e.push(ParamError::RefusedFile("loras"));
         }
         // #484: dieselbe Grenze für Text-Encoder, ControlNet und die Modelle der Kette
-        if [&self.encoders.clip_l, &self.encoders.clip_g, &self.encoders.t5xxl].iter().any(|f| refused_file(f)) {
+        if self.encoders.all().iter().any(|f| refused_file(f)) {
             e.push(ParamError::RefusedFile("encoders"));
         }
         if self.control.as_ref().is_some_and(|c| refused_file(&c.model) || refused_file(&c.image)) {
@@ -361,6 +405,13 @@ impl GenParams {
             ch.clone().paths_mut(|_, v| refused |= refused_file(v));
             if refused {
                 e.push(ParamError::RefusedFile("chain"));
+            }
+        }
+        if let Some(xy) = &self.xy {
+            for x in xy.validate(self) {
+                if !e.contains(&x) {
+                    e.push(x);
+                }
             }
         }
         e
@@ -387,7 +438,7 @@ impl GenParams {
             l.rel = file_name(&l.rel);
         }
         // #484: Text-Encoder, ControlNet und die Pfade der Kette ebenso
-        for e in [&mut p.encoders.clip_l, &mut p.encoders.clip_g, &mut p.encoders.t5xxl] {
+        for e in p.encoders.all_mut() {
             *e = file_name(e);
         }
         if let Some(c) = &mut p.control {
@@ -424,6 +475,9 @@ impl GenParams {
         }
         if let Some(g) = self.guidance {
             sample["guidance"]["distilled_guidance"] = json!(r3(g));
+        }
+        if let Some(s) = self.flow_shift {
+            sample["flow_shift"] = json!(r3(s));
         }
         let mut r = json!({
             "prompt": without_lora_tags(&self.prompt),
@@ -882,6 +936,14 @@ mod tests {
         let f = GenParams::for_family("m", super::super::meta::Family::Sdxl);
         assert_eq!((f.width, f.height, f.steps), (1024, 1024, 25));
         assert_eq!(GenParams::for_family("m", super::super::meta::Family::Flux).guidance, Some(3.5));
+        // #484: Qwen Image mit flow_shift 3, Z-Image mit wenigen Schritten ohne CFG
+        let q = GenParams::for_family("m", super::super::meta::Family::QwenImage);
+        assert_eq!((q.flow_shift, q.width, q.guidance), (Some(3.0), 1328, None));
+        assert_eq!(q.request(1, None, None, 0)["sample_params"]["flow_shift"], json!(3.0));
+        assert!(GenParams::for_family("m", super::super::meta::Family::Sdxl).request(1, None, None, 0)["sample_params"].get("flow_shift").is_none());
+        let z = GenParams::for_family("m", super::super::meta::Family::ZImage);
+        assert_eq!((z.steps, z.cfg, z.flow_shift), (8, 1.0, None));
+        assert!(GenParams { flow_shift: Some(25.0), ..q.clone() }.validate().contains(&ParamError::FlowShift));
     }
 
     #[test]

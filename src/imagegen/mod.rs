@@ -42,6 +42,7 @@ pub mod gallery;
 pub mod layout;
 pub mod memory;
 pub mod meta;
+pub mod outpaint;
 pub mod params;
 pub mod png;
 pub mod program;
@@ -51,6 +52,8 @@ pub mod scan;
 pub mod server;
 pub mod settings;
 pub mod styles;
+pub mod wildcards;
+pub mod xy;
 
 #[cfg(test)]
 mod tests;

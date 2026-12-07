@@ -1770,7 +1770,7 @@ impl App {
             (None, Some(owner::AgentId::Bridge(b))) => owner::ext_label(&b.key),
             _ => "agent".to_string(),
         };
-        let env = crate::imagegen::agent::Env { data_dir: self.dir.clone(), settings: self.settings.image_gen.clone(), label, runner: crate::imagegen::runner::runner(), stop: self.mcp.cur_cancel.clone() };
+        let env = crate::imagegen::agent::Env { data_dir: self.dir.clone(), settings: self.settings.image_gen.clone(), label, caller, runner: crate::imagegen::runner::runner(), stop: self.mcp.cur_cancel.clone() };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let (t, a) = (tool.to_string(), args.clone());
         let spawned = std::thread::Builder::new().name("mcp-image".into()).spawn(move || {
