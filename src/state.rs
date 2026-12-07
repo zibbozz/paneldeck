@@ -650,6 +650,40 @@ pub struct SessionMeta {
     /// Speicher übernommen; Unlesbares (falscher Typ, ungültige Zeichen) lädt als fehlend und wird neu vergeben.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_handle")]
     pub handle: Option<String>,
+    /// Zusatzordner eines Chats (seit 3.10.0, #508, wie `--add-dir`): weitere Ordner, in denen die Agenten-Werkzeuge
+    /// dieselben Rechte haben wie im Arbeitsordner (`cwd`). Nur der Nutzer setzt sie (Dialog „Neuer Chat“, Einstellungen
+    /// des Chats, Duplizieren), nie ein Agent. Fehlt in der Datei, wenn leer; ein falscher Typ oder Einträge, die keine
+    /// Texte sind, laden als leer bzw. fallen weg.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_extra_dirs")]
+    pub extra_dirs: Vec<String>,
+}
+
+/// Höchstzahl der Zusatzordner eines Chats (#508).
+pub const MAX_CHAT_EXTRA_DIRS: usize = 20;
+/// Längster Pfad eines Zusatzordners in Zeichen (längere Einträge fallen weg).
+pub const MAX_EXTRA_DIR_LEN: usize = 1024;
+
+/// Zusatzordner bereinigen (#508): ohne Rand, ohne leere und doppelte Einträge (Groß-/Kleinschreibung und Trenner am
+/// Ende egal), höchstens [`MAX_CHAT_EXTRA_DIRS`].
+pub fn clean_extra_dirs(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    // Review 3.10.0: überlange Einträge verwerfen; sobald die Liste voll ist, nichts mehr prüfen
+    for d in list.iter().map(|d| d.trim()).filter(|d| !d.is_empty() && d.chars().count() <= MAX_EXTRA_DIR_LEN) {
+        if out.len() >= MAX_CHAT_EXTRA_DIRS {
+            break;
+        }
+        let key = crate::claude_opts::path_key(d);
+        if !out.iter().any(|o| crate::claude_opts::path_key(o) == key) {
+            out.push(d.to_string());
+        }
+    }
+    out
+}
+
+fn lenient_extra_dirs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let list: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    Ok(clean_extra_dirs(&list))
 }
 
 /// Wem eine Sitzung für die Agenten-Schnittstelle gehört, so wie es in `state.json` steht (#460).
@@ -939,6 +973,7 @@ impl Default for SessionMeta {
             agent_creator: None,
             agent_owner: None,
             handle: None,
+            extra_dirs: Vec::new(),
         }
     }
 }
@@ -2211,6 +2246,32 @@ mod kind_tests {
         assert_eq!((m.id, m.resume_mode()), (3, ResumeMode::Off));
         let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_resume_mode":7}"#).unwrap();
         assert_eq!(m.resume_mode(), ResumeMode::Continue);
+    }
+
+    /// #508: Zusatzordner eines Chats – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen laden als
+    /// leer, doppelte und leere Einträge fallen weg, höchstens [`MAX_CHAT_EXTRA_DIRS`].
+    #[test]
+    fn chat_extra_dirs_are_optional_and_round_trip() {
+        let old: SessionMeta = serde_json::from_str(r#"{"id":1,"name":"a","kind":"chat"}"#).unwrap();
+        assert!(old.extra_dirs.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("extra_dirs"), "leer wird nicht geschrieben");
+        let m = SessionMeta { id: 2, extra_dirs: vec![r"D:\lib".into(), "/srv/x".into()], ..SessionMeta::default() };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""extra_dirs":["D:\\lib","/srv/x"]"#), "{s}");
+        assert_eq!(serde_json::from_str::<SessionMeta>(&s).unwrap().extra_dirs, m.extra_dirs);
+        for bad in [r#"{"id":3,"extra_dirs":"D:\\lib"}"#, r#"{"id":3,"extra_dirs":7}"#, r#"{"id":3,"extra_dirs":null}"#, r#"{"id":3,"extra_dirs":{"a":1}}"#] {
+            let m: SessionMeta = serde_json::from_str(bad).unwrap();
+            assert!(m.id == 3 && m.extra_dirs.is_empty(), "{bad}");
+        }
+        let m: SessionMeta = serde_json::from_str(r#"{"id":4,"extra_dirs":[" D:\\lib ", 5, "", "d:/LIB/", "E:\\x"]}"#).unwrap();
+        assert_eq!(m.extra_dirs, [r"D:\lib", r"E:\x"], "ohne Rand, ohne Nicht-Texte, leere und doppelte");
+        let many: Vec<String> = (0..30).map(|i| format!(r"C:\d{i}")).collect();
+        assert_eq!(clean_extra_dirs(&many).len(), MAX_CHAT_EXTRA_DIRS);
+        // Review 3.10.0: überlange Pfade fallen weg
+        let long = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN));
+        assert_eq!(clean_extra_dirs(&[long, r"D:\ok".into()]), [r"D:\ok"]);
+        let edge = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN - 3));
+        assert_eq!(clean_extra_dirs(std::slice::from_ref(&edge)), [edge]);
     }
 
     /// #422: eigener Startbefehl der Sitzung – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen

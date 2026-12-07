@@ -171,6 +171,19 @@ pub fn with_texts(png: &[u8], items: &[(&str, &str)]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Alle Textblöcke (`tEXt`, `iTXt`, `zTXt`) entfernen („Ohne Metadaten exportieren“); Bilddaten bleiben unverändert.
+pub fn without_texts(png: &[u8]) -> Option<Vec<u8>> {
+    let cs = chunks(png)?;
+    let mut out = Vec::with_capacity(png.len());
+    out.extend(SIGNATURE);
+    for c in &cs {
+        if !matches!(&c.kind, b"tEXt" | b"iTXt" | b"zTXt") {
+            out.extend(&png[c.start..c.end]);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -209,6 +222,9 @@ pub(crate) mod tests {
             let crc = u32::from_be_bytes(b[c.end - 4..c.end].try_into().unwrap());
             assert_eq!(crc, crc32(&[&c.kind, &b[c.data.clone()]]), "{:?}", std::str::from_utf8(&c.kind));
         }
+        let bare = without_texts(&b).unwrap();
+        assert!(texts(&bare).is_empty());
+        assert_eq!(image::load_from_memory(&bare).unwrap().width(), 2);
         assert!(chunks(b"not a png").is_none());
         assert!(chunks(&b[..b.len() - 5]).is_none(), "abgeschnitten");
     }

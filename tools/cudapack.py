@@ -20,6 +20,13 @@ Verwendung (immer mit PYTHONUTF8=1):
                                               NSIS: höchstens 2 GiB Daten, /SOLID: unkomprimiert gezählt)? Gibt „decision: pack“
                                               bzw. „decision: embed“ aus. Paneldeck liefert CUDA immer als eigenes Paket aus; bei
                                               „embed“ gibt release.sh nur einen Hinweis aus (Einbetten ist nicht umgesetzt).
+  python tools/cudapack.py content-hash <ziel>/cuda-pack
+                                              Inhalts-Hash des zusammengestellten Pakets (SHA-256 über die nach Pfad sortierten
+                                              Zeilen „<sha256>  <pfad>“, wie tools/llamacpp.py; unabhängig von Zeitstempeln und
+                                              von der Paneldeck-Version) – release.sh hält damit den Komponenten-Cache fest
+  python tools/cudapack.py zip-content-hash <zip> <präfix>
+                                              derselbe Hash über die Dateien unter <präfix> eines ZIPs (ohne Auspacken): Gegenprobe
+                                              an paneldeck-<v>-cuda-pack.zip
   python tools/cudapack.py licenses <ziel>/cuda-pack [--check]
                                               LICENSES.txt beider Teile erzeugen bzw. prüfen
   python tools/cudapack.py selftest           Prüfungen ohne Netz (Aufteilung, Größenentscheidung, Konfiguration)
@@ -237,7 +244,9 @@ def cuda_licenses_text():
 def component_licenses_text(c):
     if c["name"] == "llamacpp":
         return llamacpp.licenses_text().replace("The folders cpu\\ and vulkan\\ contain", "This folder (CUDA build) and the folders cpu\\ and vulkan\\ contain", 1)
-    sys.exit(f"{c['name']}: Lizenztext der Komponente unbekannt")  # TODO(#483): sd.cpp
+    # Nur llama.cpp ist im Paket; stable-diffusion.cpp (#483) hat ab 3.10.0 ein eigenes CUDA-Paket für Bilder (tools/sdcpp.py cuda-*,
+    # sdcpp_note in tools/cudapack.json).
+    sys.exit(f"{c['name']}: Lizenztext der Komponente unbekannt")
 
 
 def build(out, version):
@@ -351,6 +360,49 @@ def plan(args):
     print(f"decision: {d}")
 
 
+def _hash_lines(lines):
+    lines.sort(key=lambda x: x[0])
+    return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
+
+
+def _sha256_stream(f):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def content_hash(root):
+    """Inhalts-Hash des zusammengestellten Pakets (release.sh: Komponenten-Cache); leer = Fehler."""
+    root = pathlib.Path(root)
+    if not (root / SHARED / PACK_INFO).is_file():
+        sys.exit(f"{root}: kein zusammengestelltes CUDA-Paket (zuerst build)")
+    lines = []
+    for p in root.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            rel = p.relative_to(root).as_posix()
+            with open(p, "rb") as f:
+                lines.append((rel.encode("utf-8"), _sha256_stream(f), rel))
+    return _hash_lines(lines)
+
+
+def zip_content_hash(zip_file, prefix):
+    """Derselbe Hash wie content_hash über die Dateien unter `prefix` eines ZIPs (ohne Auspacken)."""
+    lines = []
+    with zipfile.ZipFile(zip_file) as z:
+        for i in z.infolist():
+            if i.is_dir() or not i.filename.startswith(prefix):
+                continue
+            rel = i.filename[len(prefix):]
+            if not rel:
+                continue
+            with z.open(i) as f:
+                lines.append((rel.encode("utf-8"), _sha256_stream(f), rel))
+    if not lines:
+        sys.exit(f"{zip_file}: keine Dateien unter {prefix}")
+    return _hash_lines(lines)
+
+
 def licenses(root, check):
     conf = load()
     root = pathlib.Path(root)
@@ -382,6 +434,22 @@ def selftest():
     assert pack_id(conf).startswith("cp-") and pack_id(conf) == pack_id(load())
     # Laufzeit-DLLs: nur die drei
     assert len(conf["runtime_keep"]) == 3
+    # Inhalts-Hash: Ordner und daraus gebautes ZIP ergeben denselben Wert, unabhängig von der Version im Präfix
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        r = pathlib.Path(t) / "cuda-pack"
+        (r / SHARED).mkdir(parents=True)
+        (r / "llamacpp" / BUILD_DIR).mkdir(parents=True)
+        (r / SHARED / PACK_INFO).write_text("{}", encoding="utf-8")
+        (r / "llamacpp" / BUILD_DIR / "llama-server.exe").write_bytes(b"x" * 10)
+        h = content_hash(r)
+        assert len(h) == 64
+        for v in ("1.2.3", "9.9.9"):
+            zp = pathlib.Path(t) / f"p-{v}.zip"
+            make_zip(r, zp, v)
+            assert zip_content_hash(zp, f"paneldeck-{v}-cuda-pack/") == h
+        (r / SHARED / "LICENSES.txt").write_text("y", encoding="utf-8")
+        assert content_hash(r) != h
     print("cudapack selftest ok")
 
 
@@ -401,6 +469,10 @@ def main():
         make_zip(rest[0], rest[1], rest[rest.index("--version") + 1])
     elif cmd == "plan":
         plan(rest)
+    elif cmd == "content-hash":
+        print(content_hash(rest[0]))
+    elif cmd == "zip-content-hash":
+        print(zip_content_hash(rest[0], rest[1]))
     elif cmd == "licenses":
         licenses(rest[0], "--check" in rest)
     elif cmd == "selftest":

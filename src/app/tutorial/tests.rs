@@ -300,6 +300,20 @@ fn step(id: &str) -> &'static Step {
     all_steps().find(|(_, s)| s.id == id).map(|(_, s)| s).unwrap_or_else(|| panic!("Schritt {id}"))
 }
 
+/// #508/#509: Der Schritt zu weiteren Ordnern und multi_edit ist neu in 3.10.0, zeigt auf „Neuer Chat“ und nennt die
+/// Beschriftungen genau so, wie sie im Dialog und im Menü stehen.
+#[test]
+fn the_extra_folders_step_names_the_dialog_row_and_multi_edit() {
+    let s = step("chat.local_ai_folders");
+    assert_eq!((s.since, s.spot), ("3.10.0", Some(Spot::LocalAiNewChat)));
+    for (text, row, dlg, settings) in [(s.body.de, "Weitere Ordner", "Neuer Chat", "Einstellungen …"), (s.body.en, "Extra folders", "New chat", "Settings …")] {
+        for want in [row, dlg, settings, "--add-dir", "multi_edit"] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+    }
+    assert!(steps::whats_new_steps("3.9.0", "3.10.0").iter().any(|s| s.id == "chat.local_ai_folders"));
+}
+
 /// #393: Der Schritt zur Stufe eines Modells erklärt die Werkzeugliste mit genau dem Kennzeichen, das die Liste in
 /// *Einstellungen → Modelle → Server & Modelle* neben standardmäßig ausgeschalteten Werkzeugen zeigt.
 /// #482: Der Schritt zur Build-Wahl zeigt auf *Einstellungen → Modelle → Server & Modelle*, nennt CPU als Standard, CUDA nur

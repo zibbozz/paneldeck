@@ -7,7 +7,7 @@
 //! sensible Dateien (die liest nur `read_file` mit Freigabe).
 
 use super::glob::glob_match;
-use super::paths::{self, Access, Resolved, Root};
+use super::paths::{self, Access, Resolved};
 use super::{err, int_arg, str_arg, AgentEnv, ToolErr, UNTRUSTED};
 use regex_automata::meta::Regex;
 use serde_json::{json, Value};
@@ -107,7 +107,8 @@ fn load_ignore(dir: &Path, base: &str) -> Option<RuleSet> {
 
 /// Ein Eintrag beim Durchlauf.
 pub struct Item<'a> {
-    /// Relativ zum Projektordner, mit `/`.
+    /// So, wie das Modell den Pfad sieht ([`Resolved::rel`]): relativ zum Projektordner mit `/`, in einem Zusatzordner
+    /// (#508) absolut mit `/`.
     pub rel: &'a str,
     pub is_dir: bool,
     /// Durch `.gitignore` ausgeschlossen (nur sichtbar mit `include_ignored`).
@@ -137,11 +138,13 @@ pub enum Flow {
     Stop,
 }
 
-/// Durchläuft `start` (ein Ordner im Projektordner) in Namensreihenfolge.
-pub fn walk(root: &Root, start: &Resolved, opts: &WalkOpts, f: &mut dyn FnMut(Item<'_>) -> Flow) -> Stats {
+/// Durchläuft `start` (ein Ordner im Projektordner oder in einem Zusatzordner) in Namensreihenfolge. `.gitignore`-Regeln
+/// gelten ab dem Ordner von `start` ([`Resolved::base`]).
+pub fn walk(start: &Resolved, opts: &WalkOpts, f: &mut dyn FnMut(Item<'_>) -> Flow) -> Stats {
+    let root = &start.base;
     let mut st = Stats::default();
     let t0 = Instant::now();
-    // Regeln vom Projektordner bis zum Startordner (alles innerhalb des Projekts).
+    // Regeln vom Projektordner (bzw. Zusatzordner) bis zum Startordner.
     let mut sets: Vec<RuleSet> = Vec::new();
     if let Ok(t) = std::fs::read_to_string(root.canon.join(".git").join("info").join("exclude")) {
         sets.push(parse_ignore(&t, ""));
@@ -151,8 +154,8 @@ pub fn walk(root: &Root, start: &Resolved, opts: &WalkOpts, f: &mut dyn FnMut(It
     if let Some(s) = load_ignore(&cur, "") {
         sets.push(s);
     }
-    if start.rel != "." {
-        for part in start.rel.split('/') {
+    if start.sub != "." {
+        for part in start.sub.split('/') {
             cur.push(part);
             base = if base.is_empty() { part.to_string() } else { format!("{base}/{part}") };
             if let Some(s) = load_ignore(&cur, &base) {
@@ -160,15 +163,17 @@ pub fn walk(root: &Root, start: &Resolved, opts: &WalkOpts, f: &mut dyn FnMut(It
             }
         }
     }
-    let start_rel = if start.rel == "." { String::new() } else { start.rel.clone() };
+    let start_rel = if start.sub == "." { String::new() } else { start.sub.clone() };
+    // Zusatzordner (#508): das Modell sieht absolute Pfade (`D:/lib/src/a.rs`).
+    let prefix = if root.shown.is_empty() { String::new() } else { format!("{}/", root.shown) };
     let mut stop = false;
-    visit(&start.path, &start_rel, 1, opts, &mut sets, &mut st, t0, &mut stop, f);
+    visit(&start.path, &start_rel, &prefix, 1, opts, &mut sets, &mut st, t0, &mut stop, f);
     st.stopped |= stop && (st.visited >= MAX_VISIT || t0.elapsed() >= MAX_TIME);
     st
 }
 
 #[allow(clippy::too_many_arguments)]
-fn visit(dir: &Path, rel: &str, depth: usize, opts: &WalkOpts, sets: &mut Vec<RuleSet>, st: &mut Stats, t0: Instant, stop: &mut bool, f: &mut dyn FnMut(Item<'_>) -> Flow) {
+fn visit(dir: &Path, rel: &str, prefix: &str, depth: usize, opts: &WalkOpts, sets: &mut Vec<RuleSet>, st: &mut Stats, t0: Instant, stop: &mut bool, f: &mut dyn FnMut(Item<'_>) -> Flow) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<std::fs::DirEntry> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
@@ -202,13 +207,20 @@ fn visit(dir: &Path, rel: &str, depth: usize, opts: &WalkOpts, sets: &mut Vec<Ru
         }
         let path = e.path();
         let meta = e.metadata().ok();
-        if let Flow::Stop = f(Item { rel: &child_rel, is_dir, ignored: ign, meta }) {
+        let shown_rel;
+        let shown: &str = if prefix.is_empty() {
+            &child_rel
+        } else {
+            shown_rel = format!("{prefix}{child_rel}");
+            &shown_rel
+        };
+        if let Flow::Stop = f(Item { rel: shown, is_dir, ignored: ign, meta }) {
             *stop = true;
             return;
         }
         if is_dir && depth < opts.max_depth && depth < 64 {
             let pushed = load_ignore(&path, &child_rel).map(|s| sets.push(s)).is_some();
-            visit(&path, &child_rel, depth + 1, opts, sets, st, t0, stop, f);
+            visit(&path, &child_rel, prefix, depth + 1, opts, sets, st, t0, stop, f);
             if pushed {
                 sets.pop();
             }
@@ -216,12 +228,13 @@ fn visit(dir: &Path, rel: &str, depth: usize, opts: &WalkOpts, sets: &mut Vec<Ru
     }
 }
 
-/// Startordner eines Suchwerkzeugs (`path`, Standard: Projektordner).
-fn start_dir(root: &Root, env: &AgentEnv, args: &Value, tool: &str) -> Result<Resolved, ToolErr> {
+/// Startordner eines Suchwerkzeugs (`path`, Standard: Projektordner; auch ein Zusatzordner, #508).
+fn start_dir(env: &AgentEnv, args: &Value, tool: &str) -> Result<Resolved, ToolErr> {
+    let root = paths::root(env)?;
     let p = str_arg(args, "path").unwrap_or(".");
-    let r = paths::resolve(root, env, p, Access::Read)?;
+    let r = paths::resolve(&root, env, p, Access::Read)?;
     if !r.exists {
-        return Err(paths::not_found(root, &r, "Folder", &format!("{{\"path\":\"src\"}} for {tool}")));
+        return Err(paths::not_found(&r, "Folder", &format!("{{\"path\":\"src\"}} for {tool}")));
     }
     Ok(r)
 }
@@ -238,14 +251,13 @@ fn note_stats(v: &mut Value, st: &Stats) {
 
 /// `list_dir`: Einträge eines Ordners.
 pub fn list_dir(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
-    let root = paths::root(env)?;
-    let start = start_dir(&root, env, args, "list_dir")?;
+    let start = start_dir(env, args, "list_dir")?;
     if !start.is_dir {
         return Err(err("not_a_folder", format!("“{}” is a file, not a folder. Use read_file to read it, e.g. {{\"path\":\"{}\"}}.", start.rel, start.rel)));
     }
     let mut entries: Vec<(bool, Value)> = Vec::new();
     let mut total = 0usize;
-    let st = walk(&root, &start, &WalkOpts { include_ignored: true, max_depth: 1 }, &mut |it| {
+    let st = walk(&start, &WalkOpts { include_ignored: true, max_depth: 1 }, &mut |it| {
         total += 1;
         if entries.len() < MAX_PATHS {
             let name = it.rel.rsplit('/').next().unwrap_or(it.rel);
@@ -273,20 +285,19 @@ pub fn list_dir(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
 
 /// `glob`: Dateien nach Muster.
 pub fn glob(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
-    let root = paths::root(env)?;
     let pattern = str_arg(args, "pattern").map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| err("bad_args", "pattern is missing. Example: {\"pattern\":\"src/**/*.rs\"}"))?;
     if pattern.chars().count() > super::glob::MAX_PATTERN {
         return Err(err("bad_args", "pattern is too long (at most 400 characters)."));
     }
     let pattern = pattern.trim_start_matches("./").replace('\\', "/");
-    let start = start_dir(&root, env, args, "glob")?;
+    let start = start_dir(env, args, "glob")?;
     let include_ignored = args.get("include_ignored").and_then(Value::as_bool).unwrap_or(false);
     // Ohne `/`: gilt für Dateinamen in allen Unterordnern (wie `.gitignore`).
     let any_depth = !pattern.contains('/');
     let base = if start.rel == "." { String::new() } else { format!("{}/", start.rel) };
     let mut files: Vec<String> = Vec::new();
     let mut total = 0usize;
-    let st = walk(&root, &start, &WalkOpts { include_ignored, max_depth: usize::MAX }, &mut |it| {
+    let st = walk(&start, &WalkOpts { include_ignored, max_depth: usize::MAX }, &mut |it| {
         let sub = it.rel.strip_prefix(&base).unwrap_or(it.rel);
         let hit = if any_depth { glob_match(&pattern, sub.rsplit('/').next().unwrap_or(sub), false) } else { glob_match(&pattern, sub, false) };
         if hit && !it.is_dir {
@@ -373,7 +384,7 @@ pub fn grep(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolEr
     let file_glob = str_arg(args, "glob").map(|g| g.trim().trim_start_matches("./").replace('\\', "/")).filter(|g| !g.is_empty());
     let start = paths::resolve(&root, env, str_arg(args, "path").unwrap_or("."), Access::Read)?;
     if !start.exists {
-        return Err(paths::not_found(&root, &start, "Path", "{\"pattern\":\"fn main\",\"path\":\"src\"}"));
+        return Err(paths::not_found(&start, "Path", "{\"pattern\":\"fn main\",\"path\":\"src\"}"));
     }
     let mut out: Vec<String> = Vec::new();
     let mut total = 0usize;
@@ -395,7 +406,7 @@ pub fn grep(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolEr
             return Flow::Go;
         }
         let Ok(r) = paths::resolve(&root, env, rel, Access::Read) else { return Flow::Go };
-        let Ok(f) = paths::open_read(&root, &r) else { return Flow::Go };
+        let Ok(f) = paths::open_read(&r) else { return Flow::Go };
         let mut bytes = Vec::new();
         use std::io::Read;
         if f.take(GREP_MAX_FILE).read_to_end(&mut bytes).is_err() {
@@ -445,7 +456,7 @@ pub fn grep(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolEr
         Flow::Go
     };
     let st = if start.is_dir {
-        walk(&root, &start, &WalkOpts { include_ignored: false, max_depth: usize::MAX }, &mut |it| {
+        walk(&start, &WalkOpts { include_ignored: false, max_depth: usize::MAX }, &mut |it| {
             if it.is_dir {
                 return Flow::Go;
             }

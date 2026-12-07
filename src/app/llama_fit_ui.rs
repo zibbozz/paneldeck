@@ -1,7 +1,9 @@
 //! Speicher-Vorschau eines llama.cpp-Modells in den Einstellungen (#409): eine Zeile mit Urteil (passt / knapp / passt
 //! nicht), je Gerät eine Tabelle, „Neu berechnen“, „Empfehlung übernehmen“, „Mit GPU“, die Knöpfe „Kontext auf 64K“ und
 //! „N Plätze einrichten“ (sie setzen nur `-c` und `-np`; kein automatischer Neustart). Gerechnet wird im Hintergrund
-//! (`fit_service`), 700 ms nach der letzten Änderung, beim Aufklappen und auf „Neu berechnen“.
+//! (`fit_service`): beim ersten Aufklappen (solange noch nichts da ist) und auf „Neu berechnen“; mit dem Schalter
+//! „Automatisch neu berechnen“ (#515, Standard aus) zusätzlich 3 s nach der letzten Änderung und nie, solange ein Wert
+//! gezogen wird. Nach einer Änderung bleibt das alte Ergebnis stehen, als veraltet markiert (das Layout springt nicht).
 
 use crate::llm::config::{self, LlmServer};
 use crate::llm::llamacpp::fit::{self, Verdict, BIG_CTX, MIB};
@@ -13,18 +15,92 @@ use crate::style::{self, S1};
 use eframe::egui::{self, Color32, RichText, Ui};
 use std::time::{Duration, Instant};
 
-/// Wartezeit nach der letzten Änderung, bevor gerechnet wird.
-pub const DEBOUNCE: Duration = Duration::from_millis(700);
+/// Ruhezeit nach der letzten Änderung, bevor im Automatik-Modus gerechnet wird (#515).
+pub const AUTO_PAUSE: Duration = Duration::from_secs(3);
+/// So oft wird nachgesehen, solange gezogen wird.
+const POLL: Duration = Duration::from_millis(250);
 /// Höchstens so viele Plätze plant die Platz-Planung.
 const PLAN_SLOTS: u32 = 4;
 
-/// Verfolgt je Modell, was zuletzt angefragt wurde (Entprellen).
+/// Verfolgt je Modell, was zuletzt angefragt und gezeigt wurde.
 #[derive(Default)]
 pub(super) struct Track {
     /// Gesehene Anfragen (Text) je Rolle (0 = Vorschau, 1 = 64K, 2 = Plätze) mit Zeitpunkt der letzten Änderung.
     seen: [Option<(String, Instant)>; 3],
     /// Zuletzt abgeschickt.
     sent: [Option<String>; 3],
+    /// Zuletzt gezeigter Stand der Vorschau mit seinem Kontext (bleibt als „veraltet“ stehen, bis ein neuer da ist).
+    last: Option<(lc::FitState, u32)>,
+    /// Zuletzt gezeigte Ergebnisse der Rollen 1 und 2 (64K, Plätze).
+    last_res: [Option<fit::FitResult>; 3],
+}
+
+/// Was der Zwischenspeicher zur aktuellen Anfrage hat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cached {
+    None,
+    Pending,
+    Ready,
+    /// Liegt vor, ist aber alt (freier Speicher hat sich geändert).
+    Stale,
+}
+
+/// Entscheidung, ob jetzt gerechnet wird.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Idle,
+    Send,
+    /// Später nachsehen.
+    Wait(Duration),
+}
+
+/// Eingaben der Entscheidung (rein, damit sie sich testen lässt).
+#[derive(Clone, Copy, Debug)]
+pub struct Inputs {
+    /// „Neu berechnen“ wurde gedrückt.
+    pub force: bool,
+    /// Schalter „Automatisch neu berechnen“.
+    pub auto: bool,
+    /// Es gibt noch nichts Gezeigtes (erstes Aufklappen).
+    pub nothing_shown: bool,
+    /// So lange ist die Anfrage unverändert.
+    pub since_change: Duration,
+    /// Ein Wert wird gerade gezogen oder die Maustaste ist gedrückt.
+    pub interacting: bool,
+    pub cached: Cached,
+}
+
+/// Standard: nur auf „Neu berechnen“ und beim ersten Aufklappen. Automatik: erst nach `AUTO_PAUSE` ohne Änderung und
+/// nie, solange noch gezogen wird.
+pub fn decide(i: &Inputs) -> Action {
+    if i.force {
+        return Action::Send;
+    }
+    if i.cached == Cached::Pending {
+        return Action::Idle;
+    }
+    let needed = i.cached == Cached::None || (i.auto && i.cached == Cached::Stale);
+    if !needed {
+        return Action::Idle;
+    }
+    if i.nothing_shown {
+        return Action::Send;
+    }
+    if !i.auto {
+        return Action::Idle;
+    }
+    if i.interacting {
+        return Action::Wait(POLL);
+    }
+    if i.since_change < AUTO_PAUSE {
+        return Action::Wait(AUTO_PAUSE - i.since_change + Duration::from_millis(20));
+    }
+    Action::Send
+}
+
+/// Wird gerade ein Wert gezogen (Maustaste gedrückt oder Widget wird gezogen)?
+fn interacting(ui: &Ui) -> bool {
+    ui.input(|i| i.pointer.any_down()) || ui.ctx().dragged_id().is_some()
 }
 
 fn warn_col() -> Color32 {
@@ -51,40 +127,43 @@ fn with_role(mut r: Request, role: &str) -> Request {
     r
 }
 
-/// Anfrage beobachten und nach der Wartezeit abschicken (oder sofort mit `force`).
-fn drive(ui: &Ui, tr: &mut Track, role: usize, req: &Request, force: bool) {
+/// Anfrage beobachten und je nach Einstellung abschicken (`decide`). `nothing_shown`: für diese Rolle liegt noch nichts vor.
+fn drive(ui: &Ui, tr: &mut Track, role: usize, req: &Request, auto: bool, force: bool, nothing_shown: bool) {
     let text = format!("{req:?}");
     let now = Instant::now();
-    let since = match &tr.seen[role] {
-        Some((t, at)) if *t == text => *at,
-        _ => {
-            tr.seen[role] = Some((text.clone(), now));
+    let busy = interacting(ui);
+    let since = match &mut tr.seen[role] {
+        Some((t, at)) if *t == text => {
+            if busy {
+                *at = now;
+            }
+            *at
+        }
+        slot => {
+            *slot = Some((text.clone(), now));
             now
         }
     };
     let svc = fit_service::service();
-    if force {
-        tr.sent[role] = Some(text);
-        svc.submit(req.clone(), true);
-        ui.ctx().request_repaint_after(Duration::from_millis(200));
-        return;
-    }
-    let waited = now.saturating_duration_since(since);
-    if waited < DEBOUNCE {
-        ui.ctx().request_repaint_after(DEBOUNCE - waited + Duration::from_millis(20));
-        return;
-    }
-    let again = match svc.peek(req) {
-        fit_service::Peek::None => true,
-        fit_service::Peek::Pending => false,
-        fit_service::Peek::Ready { stale, .. } => stale,
+    let cached = match svc.peek(req) {
+        fit_service::Peek::None => Cached::None,
+        fit_service::Peek::Pending => Cached::Pending,
+        fit_service::Peek::Ready { stale: false, .. } => Cached::Ready,
+        fit_service::Peek::Ready { stale: true, .. } => Cached::Stale,
     };
-    if again {
-        tr.sent[role] = Some(text);
-        svc.submit(req.clone(), false);
-    }
-    if matches!(svc.peek(req), fit_service::Peek::Pending) {
-        ui.ctx().request_repaint_after(Duration::from_millis(250));
+    let act = decide(&Inputs { force, auto, nothing_shown, since_change: now.saturating_duration_since(since), interacting: busy, cached });
+    match act {
+        Action::Send => {
+            tr.sent[role] = Some(text);
+            svc.submit(req.clone(), force);
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+        Action::Wait(d) => ui.ctx().request_repaint_after(d),
+        Action::Idle => {
+            if cached == Cached::Pending {
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            }
+        }
     }
 }
 
@@ -115,49 +194,78 @@ pub(super) fn panel(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut 
     let tkey = (s.id.clone(), name.to_string());
     let mut track = st.fit_tracks.remove(&tkey).unwrap_or_default();
     let force = st.fit_force.remove(&tkey);
+    let auto = s.llamacpp.fit_auto;
     if s.llamacpp.fit_preview {
-        drive(ui, &mut track, 0, &req, force);
+        let nothing = track.last.is_none();
+        drive(ui, &mut track, 0, &req, auto, force, nothing);
     }
     let own = lc::own_share(s, name);
     let state = lc::fit_state(s, o, &req, &info, ctx, own);
     let active = lm::manager().status(&lm::Key::new(&s.id, name)).is_some_and(|x| x.phase.active());
+    // Gezeigt wird immer das letzte Ergebnis; ist es nicht (mehr) zur aktuellen Eingabe passend, gilt es als veraltet,
+    // und das Layout bleibt stehen, bis das neue da ist (#515).
+    let running = matches!(fit_service::service().peek(&req), fit_service::Peek::Pending);
+    let (shown, outdated): (Option<(lc::FitState, u32)>, bool) = match state {
+        lc::FitState::Pending => (track.last.clone(), true),
+        other => {
+            let stale_manual = !auto && matches!(&other, lc::FitState::Exact { stale: true, .. });
+            if s.llamacpp.fit_preview {
+                track.last = Some((other.clone(), ctx));
+            }
+            (Some((other, ctx)), stale_manual)
+        }
+    };
     let mut recalc = false;
     let mut try_again = false;
     ui.add_space(S1);
     ui.horizontal_wrapped(|ui| {
-        match &state {
-            lc::FitState::Exact { res, verdict, stale, .. } => {
+        match &shown {
+            Some((lc::FitState::Exact { res, verdict, stale, .. }, sctx)) => {
                 let now = fit_service::free_now(own);
-                let mut line = format!("{} {ctx}): ", lang.t("Speicher (exakt, Kontext", "Memory (exact, context"));
+                let mut line = format!("{} {sctx}): ", lang.t("Speicher (exakt, Kontext", "Memory (exact, context"));
                 line.push_str(&fit::memory_line(Some(res), res.need_mib(res.uses_gpu), &now, gpu_free_mib(res), lang));
-                ui.label(RichText::new(line).small().color(verdict_col(ui, *verdict)));
+                let col = if outdated { style::dim(ui) } else { verdict_col(ui, *verdict) };
+                ui.label(RichText::new(line).small().color(col));
                 if let Some(v) = verdict {
-                    ui.label(RichText::new(v.label(lang)).small().strong().color(verdict_col(ui, Some(*v))));
+                    ui.label(RichText::new(v.label(lang)).small().strong().color(if outdated { style::dim(ui) } else { verdict_col(ui, Some(*v)) }));
                 }
-                if *stale {
+                if *stale && auto {
                     ui.label(RichText::new(lang.t("(wird aktualisiert)", "(refreshing)")).small().color(style::dim(ui)));
                 }
             }
-            lc::FitState::Pending => {
-                ui.spinner();
-                ui.label(RichText::new(lang.t("Speicher: wird genau berechnet …", "Memory: calculating exactly …")).small().color(style::dim(ui)));
-            }
-            lc::FitState::Approx { approx, why } => {
+            Some((lc::FitState::Approx { approx, why }, _)) => {
                 let text = match lang {
                     Lang::De => format!("Speicher (≈ Schätzung, Kontext {}): Arbeitsspeicher {}{} · frei {}", approx.ctx, memory::gb(approx.need.ram, lang), if approx.need.vram > 0 { format!(", Grafikspeicher {}", memory::gb(approx.need.vram, lang)) } else { String::new() }, approx.free.ram.map(|r| memory::gb(r, lang)).unwrap_or_else(|| "?".into())),
                     Lang::En => format!("Memory (≈ estimate, context {}): RAM {}{} · free {}", approx.ctx, memory::gb(approx.need.ram, lang), if approx.need.vram > 0 { format!(", VRAM {}", memory::gb(approx.need.vram, lang)) } else { String::new() }, approx.free.ram.map(|r| memory::gb(r, lang)).unwrap_or_else(|| "?".into())),
                 };
-                ui.label(RichText::new(text).small().color(verdict_col(ui, Some(approx.verdict))));
-                ui.label(RichText::new(approx.verdict.label(lang)).small().strong().color(verdict_col(ui, Some(approx.verdict))));
+                let col = if outdated { style::dim(ui) } else { verdict_col(ui, Some(approx.verdict)) };
+                ui.label(RichText::new(text).small().color(col));
+                ui.label(RichText::new(approx.verdict.label(lang)).small().strong().color(col));
                 if let Some(u) = why {
                     ui.label(RichText::new(u.text(lang)).small().color(warn_col()));
-                    if matches!(u, fit::Unavailable::Crashed { remembered: true, .. }) && ui.small_button(lang.t("Erneut versuchen", "Try again")).clicked() {
+                    if !outdated && matches!(u, fit::Unavailable::Crashed { remembered: true, .. }) && ui.small_button(lang.t("Erneut versuchen", "Try again")).clicked() {
                         try_again = true;
                     }
                 }
             }
+            // Noch nie etwas gezeigt (erstes Aufklappen): Platzhalter.
+            Some((lc::FitState::Pending, _)) | None => {
+                ui.spinner();
+                ui.label(RichText::new(lang.t("Speicher: wird genau berechnet …", "Memory: calculating exactly …")).small().color(style::dim(ui)));
+            }
         }
-        if s.llamacpp.fit_preview && !matches!(state, lc::FitState::Pending) && ui.small_button(lang.t("Neu berechnen", "Recalculate")).on_hover_text(lang.t("Rechnet mit llama-fit-params neu (freier Speicher ändert sich).", "Recalculates with llama-fit-params (free memory changes).")).clicked() {
+        if outdated && shown.is_some() {
+            if running {
+                ui.add(egui::Spinner::new().size(10.0));
+                ui.label(RichText::new(lang.t("(veraltet – wird berechnet …)", "(outdated – calculating …)")).small().color(warn_col()));
+            } else {
+                ui.label(RichText::new(lang.t("(veraltet – „Neu berechnen“ drücken)", "(outdated – press “Recalculate”)")).small().color(warn_col())).on_hover_text(lang.t(
+                    "Die Werte gehören zu den Einstellungen vor deiner Änderung. „Neu berechnen“ rechnet mit den jetzigen Einstellungen.",
+                    "The values belong to the settings before your change. “Recalculate” calculates with the current settings.",
+                ));
+            }
+        }
+        if s.llamacpp.fit_preview && ui.add_enabled(!running, egui::Button::new(lang.t("Neu berechnen", "Recalculate")).small()).on_hover_text(lang.t("Rechnet mit llama-fit-params neu (freier Speicher ändert sich).", "Recalculates with llama-fit-params (free memory changes).")).clicked() {
             recalc = true;
         }
     });
@@ -176,10 +284,10 @@ pub(super) fn panel(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut 
         st.fit_force.insert(tkey.clone());
         ui.ctx().request_repaint();
     }
-    if let lc::FitState::Exact { res, rec, .. } = &state {
+    if let Some((lc::FitState::Exact { res, rec, .. }, _)) = &shown {
         table(ui, lang, res, s, name);
-        recommendation(ui, lang, o, rec, res, &req);
-        slot_buttons(ui, lang, s, name, o, ctx_len, ctx, &req, &mut track, active, res);
+        recommendation(ui, lang, o, rec, res, outdated);
+        slot_buttons(ui, lang, s, name, o, ctx_len, ctx, &req, &mut track, active, (auto, force, outdated));
     }
     st.fit_tracks.insert(tkey, track);
 }
@@ -229,15 +337,14 @@ fn describe(rec: &fit::Recommendation, lang: Lang) -> String {
     p.join(" ")
 }
 
-fn recommendation(ui: &mut Ui, lang: Lang, o: &mut LlamaOpts, rec: &fit::Recommendation, res: &fit::FitResult, req: &Request) {
-    let _ = req;
+fn recommendation(ui: &mut Ui, lang: Lang, o: &mut LlamaOpts, rec: &fit::Recommendation, res: &fit::FitResult, outdated: bool) {
     if rec.applicable() {
         let mut test = o.clone();
         rec.apply(&mut test);
         let differs = test != *o;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{} {}", lang.t("Empfehlung von llama.cpp:", "llama.cpp recommends:"), describe(rec, lang))).small().color(style::dim(ui)));
-            if ui.add_enabled(differs, egui::Button::new(lang.t("Empfehlung übernehmen", "Apply recommendation")).small()).clicked() {
+            if ui.add_enabled(differs && !outdated, egui::Button::new(lang.t("Empfehlung übernehmen", "Apply recommendation")).small()).clicked() {
                 rec.apply(o);
             }
         });
@@ -255,7 +362,7 @@ fn recommendation(ui: &mut Ui, lang: Lang, o: &mut LlamaOpts, rec: &fit::Recomme
                         Lang::De => format!("Mit GPU: {n} Schichten, Grafikspeicher {}", gb_mib(gpu, lang)),
                         Lang::En => format!("With GPU: {n} layers, VRAM {}", gb_mib(gpu, lang)),
                     }).small().color(style::dim(ui)));
-                    if ui.small_button(lang.t("Mit GPU einstellen", "Use GPU")).clicked() {
+                    if ui.add_enabled(!outdated, egui::Button::new(lang.t("Mit GPU einstellen", "Use GPU")).small()).clicked() {
                         o.gpu_layers = GpuLayers::N(n);
                     }
                 });
@@ -264,10 +371,19 @@ fn recommendation(ui: &mut Ui, lang: Lang, o: &mut LlamaOpts, rec: &fit::Recomme
     }
 }
 
+/// Ergebnis einer Zusatz-Rolle: das aktuelle, sonst das zuletzt gezeigte (`true` = veraltet).
+fn shown_res(tr: &mut Track, role: usize, req: &Request) -> Option<(fit::FitResult, bool)> {
+    if let fit_service::Peek::Ready { res, .. } = fit_service::service().peek(req) {
+        tr.last_res[role] = Some(res.clone());
+        return Some((res, false));
+    }
+    tr.last_res[role].clone().map(|r| (r, true))
+}
+
 /// Knöpfe „Kontext auf 64K“ und „N Plätze einrichten“: setzen nur `-c` und `-np`, zeigen den genauen Bedarf, kein
 /// automatischer Neustart.
 #[allow(clippy::too_many_arguments)]
-fn slot_buttons(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut LlamaOpts, ctx_len: &mut Option<u32>, ctx: u32, req: &Request, track: &mut Track, active: bool, _main: &fit::FitResult) {
+fn slot_buttons(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut LlamaOpts, ctx_len: &mut Option<u32>, ctx: u32, req: &Request, track: &mut Track, active: bool, (auto, force, outdated): (bool, bool, bool)) {
     let np = o.parallel.unwrap_or(1).max(1);
     let max = lc::model_max_ctx(s, name).unwrap_or(u64::MAX);
     let sc = &s.llamacpp;
@@ -276,27 +392,32 @@ fn slot_buttons(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut Llam
     let want = BIG_CTX.saturating_mul(np);
     if ctx < want && u64::from(want) <= max && want <= config::MAX_CONTEXT {
         let r64 = with_role(Request { input: req.input.clone().with_ctx(want), gpu_suggestion: false, ..req.clone() }, "64k");
-        drive(ui, track, 1, &r64, false);
+        let nothing = track.last_res[1].is_none();
+        drive(ui, track, 1, &r64, auto, force, nothing);
+        let r64_res = shown_res(track, 1, &r64);
         ui.horizontal_wrapped(|ui| {
             if ui.small_button(lang.t("Kontext auf 64K", "Set context to 64K")).on_hover_text(lang.t("Setzt nur die Kontextlänge (64K je Platz); gilt nach einem Neustart des Modells.", "Only sets the context length (64K per slot); applies after the model is restarted.")).clicked() {
                 *ctx_len = Some(want);
                 note = true;
             }
-            match fit_service::service().peek(&r64) {
-                fit_service::Peek::Ready { res, .. } if res.exact() => {
+            match r64_res {
+                Some((res, old)) if res.exact() => {
                     let v = fit::verdict(&res, &fit_service::free_now(lc::own_share(s, name)), u64::from(sc.fit_margin()));
-                    ui.label(RichText::new(format!("{} {}", lang.t("braucht", "needs"), need_text(&res, lang))).small().color(verdict_col(ui, v)));
+                    let col = if old { style::dim(ui) } else { verdict_col(ui, v) };
+                    ui.label(RichText::new(format!("{} {}", lang.t("braucht", "needs"), need_text(&res, lang))).small().color(col));
                     if let Some(v) = v {
-                        ui.label(RichText::new(v.label(lang)).small().strong().color(verdict_col(ui, Some(v))));
+                        ui.label(RichText::new(v.label(lang)).small().strong().color(col));
                     }
                 }
-                fit_service::Peek::Ready { res, .. } => {
+                Some((res, _)) => {
                     if let Some(u) = res.unavailable() {
                         ui.label(RichText::new(u.text(lang)).small().color(warn_col()));
                     }
                 }
-                _ => {
-                    ui.spinner();
+                None => {
+                    if matches!(fit_service::service().peek(&r64), fit_service::Peek::Pending) {
+                        ui.add(egui::Spinner::new().size(10.0));
+                    }
                 }
             }
         });
@@ -305,8 +426,9 @@ fn slot_buttons(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut Llam
     let planned = PLAN_SLOTS.max(np);
     if u64::from(BIG_CTX) <= max {
         let rs = with_role(Request { input: req.input.clone().for_slots(planned), gpu_suggestion: false, ..req.clone() }, "slots");
-        drive(ui, track, 2, &rs, false);
-        if let fit_service::Peek::Ready { res, .. } = fit_service::service().peek(&rs) {
+        let nothing = track.last_res[2].is_none();
+        drive(ui, track, 2, &rs, auto, force, nothing);
+        if let Some((res, old)) = shown_res(track, 2, &rs) {
             if let Some(n) = fit::slots_possible(&res, planned) {
                 if n >= 2 && n != np {
                     ui.horizontal_wrapped(|ui| {
@@ -314,10 +436,10 @@ fn slot_buttons(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, o: &mut Llam
                             Lang::De => format!("Bis zu {n} Plätze zu je 64K passen."),
                             Lang::En => format!("Up to {n} slots of 64K fit."),
                         }).small().color(style::dim(ui)));
-                        if ui.small_button(match lang {
+                        if ui.add_enabled(!outdated && !old, egui::Button::new(match lang {
                             Lang::De => format!("{n} Plätze einrichten"),
                             Lang::En => format!("Set up {n} slots"),
-                        }).on_hover_text(lang.t("Setzt nur -np und den Kontext (64K je Platz); gilt nach einem Neustart des Modells.", "Only sets -np and the context (64K per slot); applies after the model is restarted.")).clicked() {
+                        }).small()).on_hover_text(lang.t("Setzt nur -np und den Kontext (64K je Platz); gilt nach einem Neustart des Modells.", "Only sets -np and the context (64K per slot); applies after the model is restarted.")).clicked() {
                             o.parallel = (n != 1).then_some(n);
                             *ctx_len = Some(BIG_CTX.saturating_mul(n).min(config::MAX_CONTEXT));
                             note = true;
@@ -340,6 +462,12 @@ pub(super) fn server_fields(ui: &mut Ui, lang: Lang, s: &mut LlmServer, st: &mut
         "Calculates a model's memory need exactly with llama-fit-params (next to llama-server) instead of estimating – in the background, without loading the model. Off: only the rough estimate (≈). Without llama-fit-params or on an error Paneldeck shows the estimate and says why.",
     ), |ui| {
         ui.checkbox(&mut s.llamacpp.fit_preview, lang.t("mit llama-fit-params", "with llama-fit-params"));
+    });
+    super::llama_settings_ui::row(ui, st, &format!("{sid}:fitauto"), lang.t("Automatisch neu berechnen", "Recalculate automatically"), lang.t(
+        "Aus (Standard): die Speicher-Vorschau rechnet nur beim ersten Aufklappen und auf „Neu berechnen“; nach einer Änderung bleiben die alten Werte stehen und sind als veraltet markiert. An: Paneldeck rechnet 3 Sekunden nach der letzten Änderung von selbst neu – nie, solange noch ein Wert gezogen wird.",
+        "Off (default): the memory preview calculates only when first opened and on “Recalculate”; after a change the old values stay and are marked as outdated. On: Paneldeck recalculates by itself 3 seconds after the last change – never while a value is still being dragged.",
+    ), |ui| {
+        ui.add_enabled(s.llamacpp.fit_preview, egui::Checkbox::new(&mut s.llamacpp.fit_auto, lang.t("3 s nach der letzten Änderung", "3 s after the last change")));
     });
     super::llama_settings_ui::row(ui, st, &format!("{sid}:fitmargin"), lang.t("Sicherheitsabstand", "Safety margin"), lang.t(
         "So viel Speicher je Gerät soll nach dem Laden frei bleiben (Standard 1024 MiB, 256 bis 16384). Er geht als -fitt an llama-fit-params und in das Urteil „passt / knapp / passt nicht“ ein.",
@@ -365,9 +493,10 @@ mod tests {
         });
     }
 
-    /// Die Vorschau rechnet erst nach der Wartezeit (nicht bei jedem Bild) und zeigt ohne Programm die Schätzung mit Grund.
+    /// Die Vorschau rechnet beim ersten Aufklappen, danach nur auf „Neu berechnen“ (nicht nach einer Änderung) und zeigt
+    /// ohne Programm die Schätzung mit Grund.
     #[test]
-    fn the_panel_waits_for_the_debounce_then_asks_the_service_and_falls_back_to_the_estimate() {
+    fn the_panel_calculates_on_first_open_then_only_on_recalculate_and_falls_back_to_the_estimate() {
         let file = lc::tests::model_file("fitui", "Llama-3.1-8B-Instruct-Q4_K_M.gguf");
         let mut s = LlmServer { id: format!("srv-fitui-{}", std::process::id()), kind: ServerKind::LlamaCpp, ..Default::default() };
         s.llamacpp.program = std::env::temp_dir().join("paneldeck-test-no-such-llama-server").display().to_string();
@@ -382,18 +511,17 @@ mod tests {
         }
         let req = lc::fit_request_for(&s, "m", &o, lc::start_ctx(&s, "m"));
         frame(&ctx, &s, &mut o, &mut c, &mut st);
-        frame(&ctx, &s, &mut o, &mut c, &mut st);
-        assert_eq!(fit_service::service().peek(&req), fit_service::Peek::None, "innerhalb der Wartezeit wird nicht gerechnet");
-        std::thread::sleep(DEBOUNCE + Duration::from_millis(100));
-        frame(&ctx, &s, &mut o, &mut c, &mut st);
-        let t = Instant::now();
-        let res = loop {
-            if let fit_service::Peek::Ready { res, .. } = fit_service::service().peek(&req) {
-                break res;
+        let wait_ready = |req: &Request| {
+            let t = Instant::now();
+            loop {
+                if let fit_service::Peek::Ready { res, .. } = fit_service::service().peek(req) {
+                    break res;
+                }
+                assert!(t.elapsed() < Duration::from_secs(20), "keine Antwort");
+                std::thread::sleep(Duration::from_millis(30));
             }
-            assert!(t.elapsed() < Duration::from_secs(20), "keine Antwort");
-            std::thread::sleep(Duration::from_millis(30));
         };
+        let res = wait_ready(&req);
         assert_eq!(res.unavailable(), Some(&fit::Unavailable::NoProgram), "{res:?}");
         let info = lc::file_info_now(&s, "m").unwrap();
         match lc::fit_state(&s, &o, &req, &info, lc::start_ctx(&s, "m"), None) {
@@ -401,6 +529,73 @@ mod tests {
             other => panic!("{other:?}"),
         }
         frame(&ctx, &s, &mut o, &mut c, &mut st);
+        // Eine Änderung rechnet nicht von selbst (Standard: nur auf Knopfdruck) und das alte Ergebnis bleibt gemerkt.
+        o.parallel = Some(3);
+        let req2 = lc::fit_request_for(&s, "m", &o, lc::start_ctx(&s, "m"));
+        assert_ne!(format!("{req:?}"), format!("{req2:?}"));
+        for _ in 0..3 {
+            frame(&ctx, &s, &mut o, &mut c, &mut st);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        assert_eq!(fit_service::service().peek(&req2), fit_service::Peek::None, "ohne Knopfdruck wird nicht gerechnet");
+        assert!(st.fit_tracks.values().all(|t| t.last.is_some()), "das alte Ergebnis bleibt stehen");
+        // „Neu berechnen“ rechnet mit den jetzigen Werten.
+        st.fit_force.insert((s.id.clone(), "m".to_string()));
+        frame(&ctx, &s, &mut o, &mut c, &mut st);
+        assert_eq!(wait_ready(&req2).unavailable(), Some(&fit::Unavailable::NoProgram));
+    }
+
+    fn inp(auto: bool) -> Inputs {
+        Inputs { force: false, auto, nothing_shown: false, since_change: Duration::ZERO, interacting: false, cached: Cached::None }
+    }
+
+    #[test]
+    fn the_default_calculates_only_on_the_first_open_and_on_the_button() {
+        // erstes Aufklappen, nichts da: sofort
+        assert_eq!(decide(&Inputs { nothing_shown: true, ..inp(false) }), Action::Send);
+        // nach einer Änderung (alte Anzeige da): nie von selbst, auch nicht nach langer Zeit
+        assert_eq!(decide(&Inputs { since_change: Duration::from_secs(600), ..inp(false) }), Action::Idle);
+        // Knopf: immer
+        assert_eq!(decide(&Inputs { force: true, ..inp(false) }), Action::Send);
+        assert_eq!(decide(&Inputs { force: true, cached: Cached::Pending, ..inp(false) }), Action::Send);
+        // läuft schon / liegt vor: nichts
+        assert_eq!(decide(&Inputs { nothing_shown: true, cached: Cached::Pending, ..inp(false) }), Action::Idle);
+        assert_eq!(decide(&Inputs { cached: Cached::Ready, ..inp(false) }), Action::Idle);
+        // alt gewordenes Ergebnis wird im Standard nicht von selbst erneuert
+        assert_eq!(decide(&Inputs { cached: Cached::Stale, since_change: Duration::from_secs(600), ..inp(false) }), Action::Idle);
+    }
+
+    #[test]
+    fn auto_mode_waits_three_seconds_and_never_calculates_while_dragging() {
+        assert_eq!(AUTO_PAUSE, Duration::from_secs(3));
+        // 1 s nach der Änderung: warten, Rest der Pause
+        match decide(&Inputs { since_change: Duration::from_secs(1), ..inp(true) }) {
+            Action::Wait(d) => assert!(d >= Duration::from_secs(2) && d < Duration::from_millis(2100), "{d:?}"),
+            other => panic!("{other:?}"),
+        }
+        // knapp unter 3 s: noch nicht
+        assert!(matches!(decide(&Inputs { since_change: Duration::from_millis(2999), ..inp(true) }), Action::Wait(_)));
+        // 3 s: rechnen
+        assert_eq!(decide(&Inputs { since_change: AUTO_PAUSE, ..inp(true) }), Action::Send);
+        // beim Ziehen oder Tippen nie, auch nach langer Zeit
+        assert_eq!(decide(&Inputs { since_change: Duration::from_secs(60), interacting: true, ..inp(true) }), Action::Wait(POLL));
+        // läuft schon: nichts doppelt
+        assert_eq!(decide(&Inputs { since_change: Duration::from_secs(60), cached: Cached::Pending, ..inp(true) }), Action::Idle);
+        // alt gewordenes Ergebnis wird in der Automatik nach der Pause erneuert
+        assert_eq!(decide(&Inputs { since_change: AUTO_PAUSE, cached: Cached::Stale, ..inp(true) }), Action::Send);
+        // Ergebnis liegt vor: nichts
+        assert_eq!(decide(&Inputs { since_change: Duration::from_secs(60), cached: Cached::Ready, ..inp(true) }), Action::Idle);
+    }
+
+    #[test]
+    fn the_auto_switch_is_additive_in_settings() {
+        let c: lc::opts::LlamaServerCfg = serde_json::from_str("{}").unwrap();
+        assert!(!c.fit_auto && c.is_default());
+        assert_eq!(serde_json::to_string(&c).unwrap(), "{}", "Standard wird nicht geschrieben");
+        let c: lc::opts::LlamaServerCfg = serde_json::from_str(r#"{"fit_auto":true,"fit_preview":true}"#).unwrap();
+        assert!(c.fit_auto);
+        let back: lc::opts::LlamaServerCfg = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(back.fit_auto);
     }
 
     #[test]

@@ -10,7 +10,8 @@
 //!   "extra_dirs": ["D:\\webui\\models"],   // weitere Modellordner, die der Nutzer selbst hinzufügt (gleicher Aufbau)
 //!   "memory_check": false,                 // Speicherkonflikt mit Sprachmodellen nicht prüfen (Standard: prüfen)
 //!   "reload_llm": false,                   // vorübergehend entladenes Sprachmodell danach nicht wieder laden (Standard: laden)
-//!   "backup_gallery": true                 // Galerie-Bilder in die Vollsicherung (Standard: nein; gallery.db immer)
+//!   "backup_gallery": true,                // Galerie-Bilder in die Vollsicherung (Standard: nein; gallery.db immer)
+//!   "notify_done": true                    // Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard: nein)
 //! }
 //! ```
 
@@ -25,6 +26,8 @@ pub const IDLE_DEFAULT: u32 = 10;
 pub const IDLE_MAX: u32 = 60;
 /// Höchstens so viele weitere Modellordner.
 pub const MAX_EXTRA_DIRS: usize = 16;
+/// Längster Ordnerpfad in Zeichen (längere Einträge fallen weg).
+pub const MAX_DIR_LEN: usize = 1024;
 
 /// Build-Wahl für stable-diffusion.cpp (#482: Standard CPU, klein → groß). CUDA gibt es nur unter Windows; ein fehlender
 /// Build fällt mit Hinweis auf CPU zurück ([`super::program::Note`]).
@@ -111,6 +114,9 @@ pub struct ImageGenSettings {
     /// standardmäßig aus; ohne den Schalter liefern die Bild-Werkzeuge `forbidden` (Grund `switch_off`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub agents: bool,
+    /// Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard aus).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notify_done: bool,
 }
 
 fn is_cpu(b: &Build) -> bool {
@@ -123,7 +129,7 @@ fn is_true(b: &bool) -> bool {
 
 impl Default for ImageGenSettings {
     fn default() -> Self {
-        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, agents: false }
+        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, agents: false, notify_done: false }
     }
 }
 
@@ -144,6 +150,7 @@ impl ImageGenSettings {
             // Nur ein echtes `true` schaltet ein.
             backup_gallery: o.get("backup_gallery").and_then(Value::as_bool).unwrap_or(false),
             agents: o.get("agents").and_then(Value::as_bool).unwrap_or(false),
+            notify_done: o.get("notify_done").and_then(Value::as_bool).unwrap_or(false),
         };
         s.sanitize();
         s
@@ -165,6 +172,12 @@ impl ImageGenSettings {
         if let Some(n) = self.idle_minutes.as_mut() {
             *n = (*n).min(IDLE_MAX);
         }
+        // Review 3.10.0: überlange Pfade verwerfen und erst kürzen, dann Duplikate prüfen (die Prüfung ist quadratisch)
+        if self.models_dir.chars().count() > MAX_DIR_LEN {
+            self.models_dir.clear();
+        }
+        self.extra_dirs.retain(|d| d.chars().count() <= MAX_DIR_LEN);
+        self.extra_dirs.truncate(MAX_EXTRA_DIRS * 4);
         let norm = |s: &str| crate::launch::norm_path(s.trim());
         let main = norm(&self.models_dir);
         let mut seen: Vec<String> = Vec::new();
@@ -226,13 +239,22 @@ mod tests {
             assert_eq!(s.extra_dirs, vec![r"D:\a".to_string(), r"D:\b".to_string()], "doppelt ohne Groß-/Kleinschreibung");
         }
         assert!(s.memory_check, "nur ein echtes false schaltet aus");
+        // Review 3.10.0: überlange Pfade fallen weg, viele Einträge werden erst gekürzt, dann geprüft
+        let long = format!("D:\\{}", "x".repeat(MAX_DIR_LEN));
+        let many: Vec<String> = (0..10_000).map(|i| format!("D:\\d{i}")).collect();
+        let s = ImageGenSettings::from_value(&json!({"models_dir": long, "extra_dirs": [long, "D:\\ok"]}));
+        assert_eq!((s.models_dir.as_str(), s.extra_dirs.clone()), ("", vec![r"D:\ok".to_string()]));
+        let s = ImageGenSettings::from_value(&json!({"extra_dirs": many}));
+        assert_eq!(s.extra_dirs.len(), MAX_EXTRA_DIRS);
+        assert_eq!(s.extra_dirs[0], r"D:\d0");
         assert_eq!(ImageGenSettings::from_value(&json!({"idle_minutes": 0})).idle(), None, "0 = nie entladen");
         assert_eq!(ImageGenSettings::from_value(&json!({"build": "rocm"})).build, Build::Cpu, "Unbekanntes = CPU");
         assert_eq!(ImageGenSettings::from_value(&json!("x")), d);
         // Rundweg
-        let s = ImageGenSettings { build: Build::Cuda, idle_minutes: Some(0), memory_check: false, reload_llm: false, backup_gallery: true, ..Default::default() };
+        let s = ImageGenSettings { build: Build::Cuda, idle_minutes: Some(0), memory_check: false, reload_llm: false, backup_gallery: true, notify_done: true, ..Default::default() };
         let j = serde_json::to_value(&s).unwrap();
-        assert_eq!(j, json!({"build": "cuda", "idle_minutes": 0, "memory_check": false, "reload_llm": false, "backup_gallery": true}));
+        assert_eq!(j, json!({"build": "cuda", "idle_minutes": 0, "memory_check": false, "reload_llm": false, "backup_gallery": true, "notify_done": true}));
+        assert!(!ImageGenSettings::from_value(&json!({"notify_done": 1})).notify_done);
         assert!(!ImageGenSettings::from_value(&json!({"backup_gallery": "yes"})).backup_gallery, "nur ein echtes true");
         // #484: Agenten standardmäßig aus, nur ein echtes true schaltet ein
         assert!(!d.agents && !ImageGenSettings::from_value(&json!({"agents": 1})).agents);

@@ -172,6 +172,29 @@ impl Stage {
             Stage::Detail(s) => s.control.as_ref(),
         }
     }
+
+    /// Alle Pfadfelder der Stufe: Modelle mit ihrer Art, Steuerbilder mit `None`.
+    fn paths_mut(&mut self, f: &mut dyn FnMut(Option<super::layout::Category>, &mut String)) {
+        use super::layout::Category;
+        let control = match self {
+            Stage::Upscale(u) => {
+                f(Some(Category::Upscale), &mut u.model);
+                None
+            }
+            Stage::Hires(h) => {
+                f(Some(Category::Checkpoint), &mut h.model);
+                h.control.as_mut()
+            }
+            Stage::Detail(d) => {
+                f(Some(Category::Detect), &mut d.detector);
+                d.control.as_mut()
+            }
+        };
+        if let Some(c) = control {
+            f(Some(Category::ControlNet), &mut c.model);
+            f(None, &mut c.image);
+        }
+    }
 }
 
 /// Was an einer Stufe nicht stimmt.
@@ -316,6 +339,14 @@ impl Chain {
         v
     }
 
+    /// Alle Pfadfelder der Kette (Modelle mit ihrer Art, Steuerbilder mit `None`) – zum Anonymisieren und zum Abbilden
+    /// fremder Daten auf die Dateien dieses Rechners.
+    pub fn paths_mut(&mut self, mut f: impl FnMut(Option<super::layout::Category>, &mut String)) {
+        for s in &mut self.stages {
+            s.paths_mut(&mut f);
+        }
+    }
+
     /// Größe des Ergebnisses für ein Eingangsbild (nur Hochskalieren ändert sie).
     pub fn output_size(&self, w: u32, h: u32) -> (u32, u32) {
         self.active().fold((w, h), |(w, h), s| match s {
@@ -430,7 +461,8 @@ pub fn export(t: &Template) -> String {
 }
 
 /// Exportierte Vorlage lesen und prüfen. Modellpfade bleiben, wie sie sind; ob sie auf diesem Rechner gelten (in einem
-/// Modellordner liegen), prüft der Runner beim Ausführen.
+/// Modellordner liegen), prüft der Runner beim Ausführen. Steuerbilder einer fremden Vorlage werden entfernt (nie einen
+/// Pfad aus fremden Daten lesen); die Stufe nimmt dann ihr eigenes Bild als Vorlage.
 pub fn import(text: &str) -> Result<Template, String> {
     let v: serde_json::Value = serde_json::from_str(crate::state::strip_bom(text)).map_err(|e| e.to_string())?;
     match v.get(EXPORT_KEY).and_then(|x| x.as_u64()) {
@@ -438,7 +470,12 @@ pub fn import(text: &str) -> Result<Template, String> {
         Some(n) => return Err(format!("{EXPORT_KEY}: version {n} (expected {VERSION})")),
         None => return Err(format!("not a Paneldeck image chain ({EXPORT_KEY} missing)")),
     }
-    let chain: Chain = serde_json::from_value(v.get("chain").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let mut chain: Chain = serde_json::from_value(v.get("chain").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+    chain.paths_mut(|cat, p| {
+        if cat.is_none() {
+            p.clear();
+        }
+    });
     let errors = chain.validate();
     if let Some(e) = errors.first() {
         return Err(e.text(crate::state::Lang::En));

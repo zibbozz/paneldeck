@@ -44,7 +44,9 @@ pub struct Spec {
     pub vae: Option<PathBuf>,
     /// Modellordner in Suchreihenfolge (der eigene zuerst, dann die vom Nutzer hinzugefügten): `--model-dir` je Ordner;
     /// sd-server findet darin LoRAs (Kennung ohne Vorsilbe nur im eigenen `loras`). Eingebettete Texte und
-    /// Hochskalierer kommen aus dem eigenen Ordner (`--embd-dir`, `--hires-upscalers-dir`).
+    /// Hochskalierer kommen aus dem eigenen Ordner (`--embd-dir`, `--hires-upscalers-dir`) – nur, solange darin keine
+    /// Pickle-Datei liegt ([`dir_has_pickle`]). Anfragen nennen LoRAs nur mit den Kennungen, die Paneldeck aus geprüften
+    /// Dateien bildet, und der Prompt geht ohne `<lora:…>`-Angaben hinaus ([`super::params::without_lora_tags`]).
     pub roots: Vec<PathBuf>,
     /// Eigener Pfad zu sd-server (leer = Komponente, dann PATH).
     pub program: String,
@@ -53,6 +55,10 @@ pub struct Spec {
     pub force_cpu: bool,
     /// Leerlauf bis zum Entladen (`None` = nie).
     pub idle: Option<Duration>,
+    /// Speicher sparen: `--offload-to-cpu` (Standard aus).
+    pub offload_to_cpu: bool,
+    /// Speicher sparen: `--max-vram <GB>` (Standard aus).
+    pub max_vram_gb: Option<u32>,
     /// Weitere Teile, die beim Start geladen werden (#484): Text-Encoder, ControlNet.
     pub parts: Parts,
 }
@@ -82,13 +88,38 @@ impl Spec {
         let n = |p: &Path| crate::launch::norm_path(&p.display().to_string());
         let on = |p: &Option<PathBuf>| p.as_deref().map(n);
         let parts = self.parts.diffusion_only == o.parts.diffusion_only && on(&self.parts.clip_l) == on(&o.parts.clip_l) && on(&self.parts.clip_g) == on(&o.parts.clip_g) && on(&self.parts.t5xxl) == on(&o.parts.t5xxl) && on(&self.parts.control_net) == on(&o.parts.control_net);
-        n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p))) && parts
+        n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.offload_to_cpu == o.offload_to_cpu && self.max_vram_gb == o.max_vram_gb && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p))) && parts
     }
 
     /// Anzeigename (Dateiname des Modells).
     pub fn model_name(&self) -> String {
         self.model.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
+}
+
+/// Liegt in `dir` (oder darunter, höchstens 4 Ebenen, ohne Verknüpfungen) eine Pickle-Datei? Bei sehr vielen Einträgen
+/// gilt der Ordner vorsichtshalber als belastet.
+pub fn dir_has_pickle(dir: &Path) -> bool {
+    fn walk(d: &Path, depth: usize, seen: &mut usize) -> bool {
+        let Ok(rd) = std::fs::read_dir(d) else { return false };
+        for e in rd.flatten() {
+            *seen += 1;
+            if *seen > 5000 {
+                return true;
+            }
+            let p = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+            if m.is_dir() && !m.file_type().is_symlink() {
+                if depth < 4 && walk(&p, depth + 1, seen) {
+                    return true;
+                }
+            } else if super::meta::is_pickle(&p) {
+                return true;
+            }
+        }
+        false
+    }
+    walk(dir, 0, &mut 0)
 }
 
 /// Startargumente (ohne Programm). `key_file` enthält den Schlüssel; `cpu_only` = `--backend cpu`.
@@ -127,10 +158,24 @@ pub fn build_args(spec: &Spec, port: u16, work_dir: &Path, key_file: &Path, cpu_
     }
     if let Some(own) = spec.roots.first() {
         use super::layout::Category;
-        a.extend(["--embd-dir".into(), s(&own.join(Category::Embedding.dir())), "--hires-upscalers-dir".into(), s(&own.join(Category::Upscale.dir()))]);
+        // Review 3.10.0: sd-server lädt Embeddings über ihren Namen im Prompt, auch `.pt`/`.ckpt` – an Paneldecks Prüfung
+        // vorbei. Einen Ordner mit Pickle-Dateien bekommt er darum gar nicht (Hinweis im Protokoll und unter Modelle).
+        for (flag, cat) in [("--embd-dir", Category::Embedding), ("--hires-upscalers-dir", Category::Upscale)] {
+            let d = own.join(cat.dir());
+            if !dir_has_pickle(&d) {
+                a.extend([flag.into(), s(&d)]);
+            }
+        }
     }
     if cpu_only {
         a.extend(["--backend".into(), "cpu".into()]);
+    }
+    // Beide Optionen kennt der gepinnte Build master-1203 (geprüft mit `sd-server --help`).
+    if spec.offload_to_cpu {
+        a.push("--offload-to-cpu".into());
+    }
+    if let Some(g) = spec.max_vram_gb {
+        a.extend(["--max-vram".into(), g.to_string()]);
     }
     a
 }
@@ -284,6 +329,8 @@ pub struct Manager {
     cv: Condvar,
     work_dir: Mutex<Option<PathBuf>>,
     resolver: Mutex<Resolver>,
+    /// Keine neuen Server starten (Tausch der Komponente bzw. des CUDA-Pakets für Bilder läuft); zählt.
+    hold: std::sync::atomic::AtomicU32,
 }
 
 pub fn manager() -> &'static Manager {
@@ -313,6 +360,10 @@ pub fn spawn_hidden(prog: &Path, args: &[String], work_dir: &Path) -> std::io::R
         }
     }
     cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+    // eigener CUDA-Build ohne Laufzeit-DLLs: der gemeinsame Ordner `cuda\` des CUDA-Pakets (#482, #483)
+    if let Some(p) = crate::llm::llamacpp::program::path_with(program::runtime_path(prog).as_deref()) {
+        cmd.env("PATH", p);
+    }
     crate::platform::process::hide_window(&mut cmd);
     crate::platform::process::die_with_parent(&mut cmd);
     let job = crate::platform::process::SessionJob::new();
@@ -368,7 +419,7 @@ fn random_key() -> String {
 
 impl Manager {
     pub fn new() -> Manager {
-        Manager { inner: Mutex::new(Inner { entries: Vec::new(), next_no: 1, reasons: Vec::new() }), cv: Condvar::new(), work_dir: Mutex::new(None), resolver: Mutex::new(Arc::new(program::resolve_system)) }
+        Manager { inner: Mutex::new(Inner { entries: Vec::new(), next_no: 1, reasons: Vec::new() }), cv: Condvar::new(), work_dir: Mutex::new(None), resolver: Mutex::new(Arc::new(program::resolve_system)), hold: std::sync::atomic::AtomicU32::new(0) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -402,6 +453,9 @@ impl Manager {
                         e.spec.idle = spec.idle;
                     }
                     no
+                }
+                None if self.hold.load(Ordering::SeqCst) > 0 => {
+                    return Err(lang.t("stable-diffusion.cpp wird gerade installiert – bitte gleich noch einmal versuchen.", "stable-diffusion.cpp is being installed right now – please try again in a moment.").into());
                 }
                 None => {
                     // ein Bildmodell gleichzeitig
@@ -502,6 +556,22 @@ impl Manager {
         nos.into_iter().filter(|n| self.stop(*n, why)).count()
     }
 
+    /// Für den Tausch von `sdcpp\` (#483): keine neuen Server starten (`true`, zählt) bzw. wieder erlauben (`false`).
+    pub fn hold_starts(&self, on: bool) {
+        if on {
+            self.hold.fetch_add(1, Ordering::SeqCst);
+        } else {
+            // nie unter 0 (ohne fetch_update, das neuere Toolchains als veraltet melden)
+            let mut h = self.hold.load(Ordering::SeqCst);
+            while h > 0 {
+                match self.hold.compare_exchange(h, h - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(now) => h = now,
+                }
+            }
+        }
+    }
+
     /// Paneldeck schließt: alle beenden.
     pub fn stop_all(&self) {
         self.unload_now(StopReason::Quit);
@@ -532,6 +602,11 @@ impl Manager {
 
     pub fn snapshot(&self) -> Vec<Status> {
         self.lock().entries.iter().map(Status::of).collect()
+    }
+
+    /// Fähigkeiten (`capabilities`) eines bereiten Servers – für Sampler und Scheduler in der Auswahl; `None`, solange keiner läuft.
+    pub fn live_caps(&self) -> Option<Arc<serde_json::Value>> {
+        self.lock().entries.iter().find(|e| e.phase == Phase::Ready).and_then(|e| e.caps.clone())
     }
 
     pub fn status_no(&self, no: u64) -> Option<Status> {
@@ -644,6 +719,12 @@ impl Manager {
             return fail(format!("{} {e}", lang.t("Schlüsseldatei nicht geschrieben:", "Key file not written:")));
         }
         let args = build_args(&spec, port, &wd, &key_file, prog.cpu_only);
+        if spec.roots.first().is_some() && !args.iter().any(|a| a == "--embd-dir") {
+            say2(
+                lang.t("Embeddings sind aus: Im Ordner embeddings liegt eine Pickle-Datei (.pt, .ckpt …).", "Embeddings are off: the embeddings folder holds a pickle file (.pt, .ckpt …)."),
+                lang.t("Embeddings sind aus (Pickle-Datei im Ordner embeddings).", "Embeddings are off (pickle file in the embeddings folder)."),
+            );
+        }
         match lang {
             Lang::De => say2(&format!("starte sd-server mit {} Argumenten (Port {port})", args.len()), &format!("starte sd-server mit {} Argumenten", args.len())),
             Lang::En => say2(&format!("starting sd-server with {} arguments (port {port})", args.len()), &format!("starting sd-server with {} arguments", args.len())),
@@ -763,7 +844,7 @@ mod tests {
     #[test]
     fn arguments_start_the_server_safely() {
         let root = PathBuf::from("/data/models");
-        let spec = Spec { model: root.join("checkpoints/sd15.safetensors"), vae: Some(root.join("vae/v.safetensors")), roots: vec![root.clone(), PathBuf::from("/webui/models")], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None, parts: Parts::default() };
+        let spec = Spec { model: root.join("checkpoints/sd15.safetensors"), vae: Some(root.join("vae/v.safetensors")), roots: vec![root.clone(), PathBuf::from("/webui/models")], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None, parts: Parts::default(), offload_to_cpu: false, max_vram_gb: None };
         let a = build_args(&spec, 7861, Path::new("/data/imagegen-work"), Path::new("/data/imagegen-work/keys/k"), true);
         let pos = |f: &str| a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f} fehlt"));
         assert_eq!(a[pos("--listen-ip") + 1], "127.0.0.1");
@@ -795,7 +876,36 @@ mod tests {
         assert_eq!(flux.parts.files().count(), 3);
         assert!(!flux.same_server(&spec) && flux.same_server(&flux.clone()));
         assert!(!flux.same_server(&Spec { parts: Parts { control_net: None, ..flux.parts.clone() }, ..flux.clone() }), "anderes ControlNet = neu laden");
+        assert!(!spec.same_server(&Spec { offload_to_cpu: true, ..spec.clone() }));
+        assert!(!spec.same_server(&Spec { max_vram_gb: Some(8), ..spec.clone() }));
+        assert!(!b.contains(&"--offload-to-cpu".to_string()) && !b.contains(&"--max-vram".to_string()), "Standard aus");
+        let m = build_args(&Spec { offload_to_cpu: true, max_vram_gb: Some(8), ..spec.clone() }, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(m.contains(&"--offload-to-cpu".to_string()));
+        assert_eq!(m[m.iter().position(|x| x == "--max-vram").unwrap() + 1], "8");
         assert!(scrubbed_env("hf_token") && scrubbed_env("SD_MODEL") && scrubbed_env("LLAMA_ARG_X") && !scrubbed_env("PATH"));
         assert_eq!(random_key().len(), 32);
+    }
+
+    #[test]
+    fn folders_with_pickle_files_are_not_given_to_sd_server() {
+        // Review 3.10.0: sd-server lädt Embeddings per Name aus dem Prompt (auch `.pt`) – so ein Ordner bleibt draußen
+        let root = std::env::temp_dir().join(format!("paneldeck-test-sd-embd-{}", std::process::id()));
+        let emb = root.join(super::super::layout::Category::Embedding.dir());
+        let up = root.join(super::super::layout::Category::Upscale.dir());
+        std::fs::create_dir_all(emb.join("sub")).unwrap();
+        std::fs::create_dir_all(&up).unwrap();
+        std::fs::write(emb.join("good.safetensors"), b"x").unwrap();
+        std::fs::write(up.join("4x.safetensors"), b"x").unwrap();
+        let spec = Spec { model: root.join("checkpoints/m.safetensors"), vae: None, roots: vec![root.clone()], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None, parts: Parts::default(), offload_to_cpu: false, max_vram_gb: None };
+        let has = |a: &[String], f: &str| a.iter().any(|x| x == f);
+        let a = build_args(&spec, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(has(&a, "--embd-dir") && has(&a, "--hires-upscalers-dir"));
+        std::fs::write(emb.join("sub").join("bad.PT"), b"pickle").unwrap();
+        std::fs::write(up.join("old.pth"), b"pickle").unwrap();
+        assert!(dir_has_pickle(&emb) && dir_has_pickle(&up) && !dir_has_pickle(&root.join("missing")));
+        let a = build_args(&spec, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(!has(&a, "--embd-dir") && !has(&a, "--hires-upscalers-dir"), "{a:?}");
+        assert!(has(&a, "--model-dir"), "LoRAs bleiben (Anfragen nennen nur geprüfte Kennungen)");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

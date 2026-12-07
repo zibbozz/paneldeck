@@ -19,6 +19,15 @@ Unicode true
     !define HAS_COMPONENTS
   !endif
 !endif
+; stable-diffusion.cpp (#483, ab 3.10.0): nur im Full-Installer (-DFULL -DSDCPP=<ordner>, tools/release.sh)
+!ifdef SDCPP
+  !ifndef FULL
+    !error "-DSDCPP gibt es nur im Full-Installer (-DFULL)"
+  !endif
+  !ifndef HAS_COMPONENTS
+    !define HAS_COMPONENTS
+  !endif
+!endif
 ${StrStr}
 
 !ifndef VERSION
@@ -64,6 +73,19 @@ ${StrStr}
     Abort
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\${NAME}.old"
+!macroend
+
+; Ist eine Programmdatei der stable-diffusion.cpp-Komponente gesperrt (läuft sie)? Setzt $R8 auf "busy" (#483).
+!macro SdBusyFile REL
+  ${If} ${FileExists} "$INSTDIR\sdcpp\${REL}"
+    ClearErrors
+    FileOpen $R7 "$INSTDIR\sdcpp\${REL}" a
+    ${If} ${Errors}
+      StrCpy $R8 "busy"
+    ${Else}
+      FileClose $R7
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 Name "Paneldeck ${VERSION}"
@@ -114,6 +136,13 @@ BrandingText "Paneldeck ${VERSION}"
 !define MUI_PAGE_HEADER_TEXT "$(STR_LlamaLicTitle)"
 !define MUI_PAGE_HEADER_SUBTEXT "$(STR_LlamaLicSub)"
 !insertmacro MUI_PAGE_LICENSE "${LLAMACPP}\LICENSES.txt"
+!endif
+!ifdef SDCPP
+; Zweite Lizenzseite (Lizenzen der stable-diffusion.cpp-Komponente) nur, wenn die Komponente angehakt ist (#483).
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SdLicensePre
+!define MUI_PAGE_HEADER_TEXT "$(STR_SdLicTitle)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(STR_SdLicSub)"
+!insertmacro MUI_PAGE_LICENSE "${SDCPP}\LICENSES.txt"
 !endif
 !insertmacro MUI_PAGE_DIRECTORY
 ; #472: Paneldeck-Daten an anderen Orten (übernehmen = kopieren) und Übersicht direkt vor dem Installieren (data-finder.nsh)
@@ -172,6 +201,18 @@ LangString STR_LlamaBusy ${LANG_ENGLISH} "llama.cpp is in use (is a llama-server
 LangString STR_LlamaBusy ${LANG_GERMAN} "llama.cpp wird gerade benutzt (läuft ein llama-server?). Das bisherige llama.cpp bleibt unverändert. Paneldeck (und llama-server) beenden und diesen Installer erneut starten, um llama.cpp zu aktualisieren."
 LangString STR_LlamaFail ${LANG_ENGLISH} "llama.cpp could not be written completely (disk full?). The previous llama.cpp was kept unchanged."
 LangString STR_LlamaFail ${LANG_GERMAN} "llama.cpp ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige llama.cpp bleibt unverändert."
+LangString NAME_Sd ${LANG_ENGLISH} "stable-diffusion.cpp (image generation, CPU and Vulkan)"
+LangString NAME_Sd ${LANG_GERMAN} "stable-diffusion.cpp (Bilderzeugung, CPU und Vulkan)"
+LangString DESC_Sd ${LANG_ENGLISH} "sd-server and sd-cli (CPU and Vulkan build) for generating images with local models in Local AI - Images, which Paneldeck starts itself; in the folder sdcpp. Models are not included and nothing is downloaded. CUDA (NVIDIA): the button Install CUDA for images in Paneldeck loads the CUDA pack for images on a click."
+LangString DESC_Sd ${LANG_GERMAN} "sd-server und sd-cli (CPU- und Vulkan-Build) für die Bilderzeugung mit lokalen Modellen in Local AI - Bilder, die Paneldeck selbst startet; im Ordner sdcpp. Modelle sind nicht enthalten, nichts wird heruntergeladen. CUDA (NVIDIA): der Knopf CUDA für Bilder installieren in Paneldeck lädt das CUDA-Paket für Bilder auf Klick."
+LangString STR_SdLicTitle ${LANG_ENGLISH} "stable-diffusion.cpp licenses"
+LangString STR_SdLicTitle ${LANG_GERMAN} "Lizenzen von stable-diffusion.cpp"
+LangString STR_SdLicSub ${LANG_ENGLISH} "stable-diffusion.cpp is a separate program under its own licenses."
+LangString STR_SdLicSub ${LANG_GERMAN} "stable-diffusion.cpp ist ein eigenes Programm unter eigenen Lizenzen."
+LangString STR_SdBusy ${LANG_ENGLISH} "stable-diffusion.cpp is in use (is an sd-server or sd-cli running?). The previous stable-diffusion.cpp was kept unchanged. Quit Paneldeck (and sd-server) and run this installer again to update stable-diffusion.cpp."
+LangString STR_SdBusy ${LANG_GERMAN} "stable-diffusion.cpp wird gerade benutzt (läuft ein sd-server oder sd-cli?). Das bisherige stable-diffusion.cpp bleibt unverändert. Paneldeck (und sd-server) beenden und diesen Installer erneut starten, um stable-diffusion.cpp zu aktualisieren."
+LangString STR_SdFail ${LANG_ENGLISH} "stable-diffusion.cpp could not be written completely (disk full?). The previous stable-diffusion.cpp was kept unchanged."
+LangString STR_SdFail ${LANG_GERMAN} "stable-diffusion.cpp ließ sich nicht vollständig schreiben (Datenträger voll?). Das bisherige stable-diffusion.cpp bleibt unverändert."
 
 LangString STR_BackupFail ${LANG_ENGLISH} "Your Paneldeck data (paneldeck-data) could not be backed up before the update (disk full or no access?). Setup was cancelled and nothing was changed."
 LangString STR_BackupFail ${LANG_GERMAN} "Deine Paneldeck-Daten (paneldeck-data) konnten vor dem Update nicht gesichert werden (Datenträger voll oder kein Zugriff?). Das Setup wurde abgebrochen, nichts wurde geändert."
@@ -526,6 +567,129 @@ SectionEnd
 !endif
 !endif
 
+!ifdef SDCPP
+; stable-diffusion.cpp (#483): nur im Full-Installer, angehakt (abwählbar, wie llama.cpp im Full-Installer); NSIS zeigt die Größe.
+; Aufbau wie llama.cpp: die Builds cpu\ und vulkan\ werden ganz ersetzt (erst *.new auspacken, dann tauschen, bei einem Fehler
+; zurück), die CUDA-Ordner (vom Nutzer gefüllt) bleiben unberührt. Der Lite-Installer hat die Komponente nicht und fasst sdcpp\
+; nie an (nur die Deinstallation räumt es weg).
+Section "$(NAME_Sd)" SecSd
+  ; Läuft noch ein sd-server/sd-cli aus der Komponente (Paneldeck beendet seine eigenen beim Beenden), sind seine Dateien
+  ; gesperrt: bis zu 10 s warten. Bleibt es, wird die Komponente nicht angefasst.
+  StrCpy $R9 0
+sd_busy_check:
+  StrCpy $R8 ""
+  !insertmacro SdBusyFile "cpu\sd-server.exe"
+  !insertmacro SdBusyFile "cpu\sd-cli.exe"
+  !insertmacro SdBusyFile "vulkan\sd-server.exe"
+  !insertmacro SdBusyFile "vulkan\sd-cli.exe"
+  ${If} $R8 == "busy"
+    IntOp $R9 $R9 + 1
+    ${If} $R9 < 20
+      Sleep 500
+      Goto sd_busy_check
+    ${EndIf}
+    DetailPrint "stable-diffusion.cpp: sd-server/sd-cli is running – component left unchanged"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_SdBusy)" /SD IDOK
+    Goto sd_done
+  ${EndIf}
+  ; Nie ein halber Build (wie G14): erst alles nach cpu.new\, vulkan.new\ (und *.new-Dateien) auspacken, dann je Ordner tauschen.
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\sdcpp\cpu.new"
+  RMDir /r "$INSTDIR\sdcpp\vulkan.new"
+  RMDir /r "$INSTDIR\sdcpp\cpu.old"
+  RMDir /r "$INSTDIR\sdcpp\vulkan.old"
+  Delete "$INSTDIR\sdcpp\sdcpp.json.new"
+  Delete "$INSTDIR\sdcpp\LICENSES.txt.new"
+  ClearErrors
+  SetOutPath "$INSTDIR\sdcpp\cpu.new"
+  File /r "${SDCPP}\cpu\*.*"
+  SetOutPath "$INSTDIR\sdcpp\vulkan.new"
+  File /r "${SDCPP}\vulkan\*.*"
+  SetOutPath "$INSTDIR\sdcpp"
+  File "/oname=sdcpp.json.new" "${SDCPP}\sdcpp.json"
+  File "/oname=LICENSES.txt.new" "${SDCPP}\LICENSES.txt"
+  SetOutPath "$INSTDIR"
+  ${If} ${Errors}
+    Call SdDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_SdFail)" /SD IDOK
+    Goto sd_done
+  ${EndIf}
+  ; Marker eines früheren Stands (Full-ZIP) gilt nach diesem Ersetzen nicht mehr; der Installer legt keinen ab.
+  Delete "$INSTDIR\sdcpp\.content-sha256"
+  ; cpu
+  ${If} ${FileExists} "$INSTDIR\sdcpp\cpu\*.*"
+    ClearErrors
+    Rename "$INSTDIR\sdcpp\cpu" "$INSTDIR\sdcpp\cpu.old"
+    ${If} ${Errors}
+      Call SdDropNew
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_SdBusy)" /SD IDOK
+      Goto sd_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\sdcpp\cpu.new" "$INSTDIR\sdcpp\cpu"
+  ${If} ${Errors}
+    Rename "$INSTDIR\sdcpp\cpu.old" "$INSTDIR\sdcpp\cpu"
+    Call SdDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_SdFail)" /SD IDOK
+    Goto sd_done
+  ${EndIf}
+  ; vulkan (scheitert es, kommt auch cpu zurück: beide Builds bleiben vom selben Stand)
+  ${If} ${FileExists} "$INSTDIR\sdcpp\vulkan\*.*"
+    ClearErrors
+    Rename "$INSTDIR\sdcpp\vulkan" "$INSTDIR\sdcpp\vulkan.old"
+    ${If} ${Errors}
+      Call SdUndoCpu
+      Call SdDropNew
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_SdBusy)" /SD IDOK
+      Goto sd_done
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\sdcpp\vulkan.new" "$INSTDIR\sdcpp\vulkan"
+  ${If} ${Errors}
+    Rename "$INSTDIR\sdcpp\vulkan.old" "$INSTDIR\sdcpp\vulkan"
+    Call SdUndoCpu
+    Call SdDropNew
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(STR_SdFail)" /SD IDOK
+    Goto sd_done
+  ${EndIf}
+  Delete "$INSTDIR\sdcpp\sdcpp.json"
+  Rename "$INSTDIR\sdcpp\sdcpp.json.new" "$INSTDIR\sdcpp\sdcpp.json"
+  Delete "$INSTDIR\sdcpp\LICENSES.txt"
+  Rename "$INSTDIR\sdcpp\LICENSES.txt.new" "$INSTDIR\sdcpp\LICENSES.txt"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cpu.old"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\vulkan.old"
+  CreateDirectory "$INSTDIR\sdcpp\cuda12"
+  CreateDirectory "$INSTDIR\sdcpp\cuda13"
+sd_done:
+  SetOutPath "$INSTDIR"
+SectionEnd
+
+Function SdDropNew
+  RMDir /r "$INSTDIR\sdcpp\cpu.new"
+  RMDir /r "$INSTDIR\sdcpp\vulkan.new"
+  Delete "$INSTDIR\sdcpp\sdcpp.json.new"
+  Delete "$INSTDIR\sdcpp\LICENSES.txt.new"
+FunctionEnd
+
+Function SdUndoCpu
+  ${If} ${FileExists} "$INSTDIR\sdcpp\cpu.old\*.*"
+    ClearErrors
+    Rename "$INSTDIR\sdcpp\cpu" "$INSTDIR\sdcpp\cpu.new"
+    ${IfNot} ${Errors}
+      Rename "$INSTDIR\sdcpp\cpu.old" "$INSTDIR\sdcpp\cpu"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function SdLicensePre
+  ${IfNot} ${SectionIsSelected} ${SecSd}
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section "$(NAME_Desktop)" SecDesktop
   CreateShortcut "$DESKTOP\Paneldeck.lnk" "$INSTDIR\paneldeck.exe"
 SectionEnd
@@ -571,6 +735,9 @@ LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: Open in Paneldeck / S
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCudaPack} $(DESC_CudaPack)
 !endif
 !endif
+!ifdef SDCPP
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecSd} $(DESC_Sd)
+!endif
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Daten an anderen Orten, Übersichtsseite, Übernahme (#472) – hinter den Sections (braucht ${SecMain} usw.)
@@ -612,8 +779,17 @@ Function .onInit
 !endif
     ${EndIf}
 !endif
+!ifdef SDCPP
+    ; stable-diffusion.cpp (#483, nur Full): beim stillen Update nur mitnehmen, wenn schon installiert
+    ${If} ${FileExists} "$INSTDIR\sdcpp\cpu\sd-server.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\sdcpp\vulkan\sd-server.exe"
+      !insertmacro SelectSection ${SecSd}
+    ${Else}
+      !insertmacro UnselectSection ${SecSd}
+    ${EndIf}
+!endif
   ${EndIf}
-  ; Fehlende Komponenten zusätzlich wählen (Selbst-Update mit den Häkchen „nachinstallieren“): /WITH=llamacpp,langpack vor
+  ; Fehlende Komponenten zusätzlich wählen (Selbst-Update mit den Häkchen „nachinstallieren“): /WITH=llamacpp,langpack,sdcpp vor
   ; /D=. Ohne den Schalter bleibt es genau wie oben (still: nur schon installierte Komponenten); eine Komponente, die dieser
   ; Installer nicht enthält (Sprachpaket im normalen Installer), wird übergangen.
   ${GetParameters} $R0
@@ -630,6 +806,12 @@ Function .onInit
     ${StrStr} $R2 ",$R1," ",langpack,"
     ${If} $R2 != ""
       !insertmacro SelectSection ${SecPack}
+    ${EndIf}
+!endif
+!ifdef SDCPP
+    ${StrStr} $R2 ",$R1," ",sdcpp,"
+    ${If} $R2 != ""
+      !insertmacro SelectSection ${SecSd}
     ${EndIf}
 !endif
   ${EndIf}
@@ -695,6 +877,30 @@ Section "un.$(NAME_UnMain)" SecUnMain
   RMDir "$INSTDIR\llamacpp\cuda12"
   RMDir "$INSTDIR\llamacpp\cuda13"
   RMDir "$INSTDIR\llamacpp"
+  ; stable-diffusion.cpp-Komponente (#483; auch wenn zuletzt der Lite-Installer lief), samt Resten eines abgebrochenen Tauschs.
+  ; Selbst gefüllte CUDA-Ordner (cuda, cuda12, cuda13) bleiben, wenn darin etwas liegt (Dateien des Nutzers).
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cpu"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\vulkan"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cpu.new"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cpu.old"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\vulkan.new"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\vulkan.old"
+  Delete "$INSTDIR\sdcpp\sdcpp.json"
+  Delete "$INSTDIR\sdcpp\LICENSES.txt"
+  Delete "$INSTDIR\sdcpp\.content-sha256"
+  Delete "$INSTDIR\sdcpp\sdcpp.json.new"
+  Delete "$INSTDIR\sdcpp\LICENSES.txt.new"
+  ; CUDA-Paket für Bilder (#483, von Paneldeck nach sdcpp\cuda geladen): nur mit seiner Info-Datei ganz entfernen; ein selbst
+  ; gefüllter Ordner ohne sie bleibt (wie cuda12/cuda13: RMDir nur, wenn leer)
+  ${If} ${FileExists} "$INSTDIR\sdcpp\cuda\cuda-pack-sd.json"
+    RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cuda"
+  ${EndIf}
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cuda.new"
+  RMDir /r /REBOOTOK "$INSTDIR\sdcpp\cuda.old"
+  RMDir "$INSTDIR\sdcpp\cuda"
+  RMDir "$INSTDIR\sdcpp\cuda12"
+  RMDir "$INSTDIR\sdcpp\cuda13"
+  RMDir "$INSTDIR\sdcpp"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$SMPROGRAMS\Paneldeck\Paneldeck.lnk"
   Delete "$SMPROGRAMS\Paneldeck\Uninstall Paneldeck.lnk"

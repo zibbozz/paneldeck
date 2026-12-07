@@ -240,6 +240,8 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.menu_button("…", |ui| {
                         for (de, en, a) in [
+                            // Einstellungen des Chats (u. a. weitere Ordner, #508).
+                            ("Einstellungen …", "Settings …", Action::OpenSessionSettings(id)),
                             ("Umbenennen", "Rename", Action::StartRename(id)),
                             ("Tags …", "Tags …", Action::TagsPrompt(id)),
                             ("In eigenem Fenster öffnen", "Open in own window", Action::LocalAiWindow(id)),

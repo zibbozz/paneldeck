@@ -20,9 +20,8 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Bilder im Chat** (#484): Erzeugt ein lokaler Chat ein Bild mit `generate_image`, steht unter dem Aufruf ein Balken mit Stufe, Schritt und Restzeit, solange der Auftrag läuft oder hinter deinen eigenen wartet; danach erscheinen die Bilder als Vorschau unter dem Aufruf (auch bei `get_image_job`). Ein Klick öffnet das Bild in *Local AI* → *Galerie*.
 - Tutorial: drei neue Schritte zu ControlNet, den Stufen nach dem Erzeugen und Bildern für Agenten und Chats.
 - Datenformat: `settings.json` → `image_gen.agents`; die Parameter eines Bildauftrags bekommen `encoders`, `control` und `chain` (alle optional); neue Datei `chain-templates.json` im Datenordner.
-- Build: `tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all` lädt und prüft die gepinnten Archive von stable-diffusion.cpp für CUDA (#482), Linux und macOS (nur die gepinnten Release-URLs, SHA-256, Größe; danach offline).
 
-## [3.10.0] - WIP
+## [3.10.0] - 2026-12-07
 
 ### Added
 
@@ -37,19 +36,32 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Tutorial: fünf neue Schritte zu Bilder, Erzeugen/Einreihen, Warteschlange, Galerie und Bildstile.
 - Bildgenerierung, Unterbau: Paneldeck startet und überwacht [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) selbst – ein `sd-server` je geladenem Bildmodell, ohne Fenster, nur auf `127.0.0.1`, mit zufälligem Schlüssel aus einer Datei (nie auf der Kommandozeile), ohne Medienansicht und ohne automatische Downloads. Er wird nach 10 Minuten Leerlauf entladen (Einstellung: aus oder 1–60 Minuten), lässt sich sofort entladen und endet immer mit Paneldeck. In der Prozessliste steht er als `sdcpp-<n>`. Build-Wahl CPU (Standard), Vulkan oder CUDA (Windows); fehlt der Vulkan-/CUDA-Build, startet der CPU-Build mit Hinweis.
 - Bildmodelle nur aus Ordnern: der Modellordner `paneldeck-data\models` mit den festen Unterordnern `llm`, `checkpoints`, `loras`, `vae`, `upscale`, `embeddings`, `detect` (je mit einer Platzhalter-Datei, die erklärt, was hineingehört; Ort änderbar) und Ordner, die der Nutzer selbst hinzufügt – Paneldeck durchsucht nie andere Programme und lädt nie Modelle herunter. Formate `.safetensors` und `.gguf`; `.ckpt`, `.pt`, `.pth` und `.bin` werden abgelehnt (Pickle kann beim Laden Code ausführen). Familie (SD 1.x, SD 2.x, SDXL, SD3, Flux), Art und Quantisierung kommen nur aus dem Dateikopf.
-- Bildaufträge: Text zu Bild, Bild zu Bild, Inpainting, mehrere LoRAs mit Stärke, Embeddings per Name, Hochskalieren mit ESRGAN (über `sd-cli`) und *In GGUF umwandeln* (q8_0, q5_K, q4_K – eine neue Datei neben der Quelle, vorher wird der Platzbedarf gezeigt). Parameter: Prompt, Negativ-Prompt, Größen-Vorgaben je Familie, Schritte, CFG, Seed, Anzahl, Bilder je Durchgang und N Varianten (Seed zählt weiter); erweitert: Sampler, Scheduler, Clip-Skip, VAE, LoRA-Liste, Kacheln. Die Werte werden je Modell gemerkt.
+- Bildaufträge: Text zu Bild, Bild zu Bild, Inpainting, mehrere LoRAs mit Stärke (gewählt in der LoRA-Liste; `<lora:…>`-/`<lyco:…>`-Angaben im Prompt gehen nicht an sd-server), Embeddings per Name (nur, solange im eigenen Ordner `embeddings` keine Pickle-Datei liegt), Hochskalieren mit ESRGAN (über `sd-cli`) und *In GGUF umwandeln* (q8_0, q5_K, q4_K – eine neue Datei neben der Quelle, vorher wird der Platzbedarf gezeigt). Parameter: Prompt, Negativ-Prompt, Größen-Vorgaben je Familie, Schritte, CFG, Seed, Anzahl, Bilder je Durchgang und N Varianten (Seed zählt weiter); erweitert: Sampler, Scheduler, Clip-Skip, VAE, LoRA-Liste, Kacheln. Die Werte werden je Modell gemerkt.
 - Bild-Warteschlange: *Erzeugen* stellt den Auftrag vor die eigenen wartenden Aufträge, *In Warteschlange* an ihr Ende; Aufträge von Agenten stehen immer hinter denen des Nutzers. Umsortieren, abbrechen (auch einen laufenden), anhalten; Fortschritt mit Stufe, Schritt, Live-Vorschau und Restzeit.
 - Speicherprüfung vor einem Auftrag (abschaltbar): Passen Bildmodell und ein geladenes Sprachmodell nicht zusammen, wartet der Auftrag auf die Wahl *Sprachmodell vorübergehend entladen* (wird wieder geladen, sobald die Warteschlange leer ist; abschaltbar) oder *Trotzdem erzeugen*.
 - Galerie: PNG-Dateien in `paneldeck-data\gallery\JJJJ-MM\` mit dem A1111-Textblock `parameters` und allen Parametern als JSON (Textblock `paneldeck`); ein hineingezogenes Bild übernimmt seine Parameter, auch aus A1111-Bildern. Datenbank `gallery.db` mit Favoriten, Schlagwörtern, Suche, Herkunft (Nutzer/Agent), Papierkorb und *Nicht-Favoriten älter als N Tage löschen*.
 - Stil-Bibliothek `image-styles.json` mit Import und Export (eigenes JSON und A1111-`styles.csv`); Anfragetext für *Prompt mit lokalem LLM verbessern*.
 - Datenformat: `settings.json` → `image_gen` (`program`, `build`, `idle_minutes`, `models_dir`, `extra_dirs`, `memory_check`, `reload_llm`, `backup_gallery`; alles optional, geschrieben wird nur, was vom Standard abweicht). Neue Dateien im Datenordner: `gallery.db`, `gallery\`, `image-styles.json`, `models\`, `imagegen-work\`.
-- Optionale Komponente stable-diffusion.cpp `master-1195-f036d77` (MIT) für die Installer: mit SHA-256 gepinnt in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`; Lizenzen aller Bestandteile in `THIRD_PARTY.md` und `THIRD_PARTY_LICENSES.txt`.
+- Optionale Komponente stable-diffusion.cpp `master-1203-da1c031` (MIT, CPU- und Vulkan-Build) im Full-Installer (standardmäßig angehakt, abwählbar; ihre Lizenzseite erscheint nur, wenn sie angehakt ist) und im Full-ZIP (`paneldeck-<version>/sdcpp/`); Lite-Installer und kleines ZIP bleiben ohne, und ein stilles Update nimmt nur eine schon installierte Komponente mit. Mit SHA-256 gepinnt in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`, vor dem Release wie llama.cpp mit Microsoft Defender geprüft; `SHA256SUMS.txt` nennt ihre Inhalts-Prüfsumme (`# paneldeck-sdcpp-content-sha256`); Lizenzen aller Bestandteile in `THIRD_PARTY.md` und `THIRD_PARTY_LICENSES.txt`. CUDA kommt als eigenes *CUDA-Paket für Bilder* (siehe unten); ein eigener CUDA-Build samt Laufzeit-DLLs kann weiterhin nach `sdcpp\cuda12`.
+- **stable-diffusion.cpp installieren** (#483): ein Knopf in *Local AI → Bilder* und *Einstellungen → Modelle → Bilderzeugung* lädt den gepinnten Build auf Klick unter Windows, Linux und macOS – genau die in Paneldeck festgelegten Archive des offiziellen Releases (`tools/sdcpp.json`, eingebaut), jedes vor dem Auspacken gegen seinen SHA-256 geprüft; nie etwas anderes, nie ohne Klick, nie Modelle. Windows: CPU- und Vulkan-Build neben Paneldeck (`sdcpp\`), Linux (x86_64): CPU- und Vulkan-Build, macOS (Apple Silicon): Metal-Build, beide in den Datenordner (`paneldeck-data/sdcpp/`, AppImage und App sind schreibgeschützt). Fortschritt, *Abbrechen*, Auspacken neben dem alten Stand mit atomarem Tausch (`*.new`/`*.old`, nach einem Abbruch wiederhergestellt); geladene Bildmodelle werden kurz entladen. Hat eine installierte Komponente einen anderen Build (z. B. nach einem Lite-Update), heißt der Knopf *stable-diffusion.cpp aktualisieren*.
+- **CUDA-Paket für Bilder** (#483, Windows, NVIDIA): der CUDA-Build von stable-diffusion.cpp mit nur seinen CUDA-12.8-Laufzeit-DLLs (`cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`) als eigene Release-Datei `paneldeck-<version>-cuda-pack-sd.zip` (etwa 1 GB), getrennt vom CUDA-Paket für llama.cpp, damit jede Datei unter 2 GiB bleibt. Der Knopf *CUDA für Bilder installieren* (erscheint, wenn für die Bilderzeugung der Build *CUDA* gewählt ist) lädt es auf Klick aus dem Release der laufenden Version, prüft es gegen `SHA256SUMS.txt` und packt es nach `sdcpp\cuda` aus; eigene Builds in `sdcpp\cuda12`/`cuda13` bleiben unberührt. Vor dem Start eines CUDA-Builds prüft Paneldeck den NVIDIA-Treiber (mindestens 527.41, empfohlen 572.61 für CUDA 12.8) und startet bei fehlendem oder zu altem Treiber mit Hinweis den CPU-Build; ein eigener CUDA-Build ohne Laufzeit-DLLs bekommt den gemeinsamen Ordner `cuda\` des CUDA-Pakets in den `PATH`. Die Release-Werkzeuge bauen und prüfen es (Defender, Lizenzen, Inhalts-Prüfsumme) und nennen es in `SHA256SUMS.txt` wie das CUDA-Paket; die Deinstallation entfernt es.
+- Selbst-Update: mit dem Full-Installer wird ein installiertes stable-diffusion.cpp jetzt ausdrücklich mitgegeben (`/WITH=sdcpp`), die Komponente wird also mit Paneldeck aufgefrischt.
+- Bildgenerierung, Extras: *Speicher sparen* je Auftrag (standardmäßig aus: `--offload-to-cpu`, optional `--max-vram <GB>` für sd-server; auch als *Mit Speicher sparen erzeugen* im Speicher-Band; ein anderer Wert lädt das Modell neu; beide Optionen kennt der gepinnte Build `master-1203`); Sampler- und Scheduler-Listen kommen vom laufenden sd-server (`capabilities`), die feste Liste bleibt als Rückfall; Galerie-Knöpfe *Neuer Seed* (gleiche Parameter, zufälliger Seed, sofort eingereiht), *Als Eingabebild* und *Ohne Metadaten exportieren …*; Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Einstellungen → Modelle → Bilderzeugung, standardmäßig aus; `settings.json` → `image_gen.notify_done`); neue Auftragsfelder `offload_to_cpu` und `max_vram_gb` (nur geschrieben, wenn gesetzt).
+- **Weitere Ordner je Chat** (#508), wie `--add-dir` bei Claude Code: Der Dialog *Neuer Chat* und die *Einstellungen …* des Chats haben eine Liste *Weitere Ordner* (+/−, Ordnerauswahl). Die Agenten-Werkzeuge haben dort dieselben Rechte wie im Home-Ordner – lesen und schreiben, dieselben gesperrten Ordner, Freigabe für sensible Dateien; das Modell erreicht sie über absolute Pfade, und die Chat-Anweisungen nennen sie. Laufwerks-Stammordner, Netz- und WSL-Ordner, gesperrte Ordner und Ordner in `.git` lassen sich nicht eintragen (mit Hinweis); ein fehlender Ordner steht rot da und fällt weg. Relative Pfade gelten weiter zum Home-Ordner; `..` und Verknüpfungen aus einem weiteren Ordner hinaus werden abgelehnt. `git_status`/`git_diff`/`git_log` mit einem Pfad in einem weiteren Ordner nutzen dessen Repository. Duplizieren übernimmt die weiteren Ordner. Das Menü *…* im Kopf des Chats hat jetzt auch *Einstellungen …*.
+- Datenformat: `state.json` → Sitzungsfeld `extra_dirs` (nur Chats; Liste von Ordnerpfaden, höchstens 20; optional, nur geschrieben, wenn nicht leer).
+- Agenten-Werkzeug **`multi_edit`** für lokale Chats (#509): mehrere exakte Ersetzungen in einer Datei mit einem Aufruf (`{path, edits: [{old_string, new_string, replace_all}]}`), nacheinander auf den Zwischenstand angewandt. Ganz oder gar nicht: Scheitert eine Änderung, wird nichts geschrieben, und der Fehler nennt die Änderung. Eine Freigabe mit einem gemeinsamen Diff. Folgt dem Häkchen von `edit_file` (kein eigenes) und verhält sich bei Freigaben, sensiblen Dateien, Zeilenenden und BOM wie dieses.
 
 ### Changed
 
 - Vollsicherung: `gallery.db` wird immer gesichert (wie `paneldeck.db`), die Bilder der Galerie nur mit *Galerie sichern* (`image_gen.backup_gallery`, Standard aus). `models\` und `imagegen-work\` werden nie gesichert und von einer Wiederherstellung nicht angefasst; eine Sicherung ohne Galerie-Bilder lässt die vorhandenen stehen.
 
-## [3.9.0] - WIP
+### Security
+
+- Bild-Metadaten ohne lokale Pfade: Die Textblöcke in erzeugten PNG-Dateien (`paneldeck`, A1111-`parameters`) enthalten für Modell, VAE, LoRAs, Eingabebild und Maske jetzt nur noch Dateinamen statt voller Pfade (kein Benutzername und kein Ordner deines Rechners verlässt mit einem weitergegebenen Bild den Rechner). Beim Übernehmen der Parameter aus einem Bild werden die Dateien in den bekannten Modellordnern wieder über den Namen gefunden; ältere Bilder mit vollen Pfaden funktionieren weiter. Pfade aus einem Bild werden nie direkt benutzt: Modell, VAE und Hochskalierer kommen nur aus den benutzbaren Dateien der Modellordner (nie Pickle-Dateien, nie Netzpfade), Eingabebild und Maske bleiben nur bei Bildern der eigenen Galerie. Neuer Knopf *Ohne Metadaten exportieren …* in der Galerie.
+- `git_status`, `git_diff` und `git_log` lokaler Agenten bleiben im Projektordner (bzw. im weiteren Ordner): Ohne `path` liefen sie über das ganze Repository, das auch oberhalb des Ordners liegen kann (z. B. ein Dotfiles-Repository im Benutzerordner mit `.ssh`, `.aws` oder `.claude`). Änderungen an gesperrten Orten (Datenordner von Paneldeck, `~/.ssh` …) fallen weg und werden nur gezählt (`blocked_files_omitted`); Pfade sind relativ zum Ordner.
+- Agenten-Werkzeuge können im Programmordner von Paneldeck (neben `paneldeck.exe`: der Ordner selbst, Dateien direkt darin und die Komponentenordner `sdcpp`, `llamacpp`, `langpack` und `cuda`) nicht mehr schreiben, verschieben oder löschen, auch wenn er in einem Projekt- oder weiteren Ordner liegt – Paneldeck startet von dort Programme. Lesen bleibt erlaubt.
+
+## [3.9.0] - 2026-12-06
 
 ### Added
 
@@ -63,6 +75,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Local AI → **Wissen**: die Wissensdatenbanken (#458) mit Projekt-Pillen (*Allgemein* zuerst, Start beim aktiven Projekt), *Anlegen*, den Datenbanken mit Zustand und der Hintergrund-Warteschlange links und der gewählten Datenbank rechts.
 - Befehls-Palette: *Local AI: Chats/Modelle/Prompts/Wissen*.
 - Tutorial: Schritt *Der Reiter Local AI* in der kurzen Tour und Schritte zu Ansichten, neuem Chat, Speicher, geladenen Modellen, Modellen und der Prompt-Bibliothek in *Chats mit lokalen Modellen*; der Schritt *Wissensdatenbank* zeigt auf Local AI → Wissen. Alle neuen Schritte stehen auch unter *Was ist neu*.
+- Lokale Chats bekommen einen **Home-Ordner** wie Claude-Code-Sitzungen (#507), damit Datei-, Such-, Git- und Befehls-Werkzeuge auch in Chats ohne Projektordner gehen (vorher: `no_project_folder`). Der Dialog **Neuer Chat** hat jetzt die Zeilen *Server · Modell · Titel · Home-Ordner*: der **Titel** ist optional (leer = automatischer Name wie bisher), der **Home-Ordner** ist mit dem Ordner des Projekts (bzw. des Seitenleisten-Ordners) vorbelegt, sonst mit dem Standard-Home-Ordner, und hat eine Ordnerauswahl; ein Laufwerks-Stammordner oder ein fehlender Ordner zeigt einen Hinweis. **Standard-Home-Ordner** ist dein Benutzerordner (`%USERPROFILE%` / `$HOME`), änderbar unter *Einstellungen → Modelle → Werkzeuge der Chats → Home-Ordner der Chats*. Alle Pfadregeln bleiben: Datenordner von Paneldeck, Sicherungen, `.ssh`, `.claude`, `AppData` … bleiben im Home-Ordner gesperrt, ein Laufwerks-Stammordner ist nicht erlaubt. Gespeichert wird der Ordner im vorhandenen `cwd` des Chats (`state.json`); **ältere Chats ohne Ordner** nutzen den Standard-Home-Ordner. Datenformat: `settings.json` → `agent_tools.home_folder` (optional, nur geschrieben, wenn gesetzt).
 
 ### Changed
 
@@ -71,8 +84,13 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Wissensdatenbank** (#458): statt eines eigenen Fensters hinter dem Bücher-Knopf der Seitenleiste ist sie die Ansicht *Wissen* im Reiter Local AI (der Bücher-Knopf entfällt; *Einstellungen → Modelle → Wissensdatenbank → In Local AI öffnen*). Das ersetzt Entscheidung 21 von #458.
 - **Helle Themes**: Links und Hauptknöpfe (`link`, `chat_send`) werden aus dem Akzent **30 % dunkler** abgeleitet (Kontrast mindestens 4,5:1); dunkle Themes und Themes, die diese Farben selbst setzen, bleiben unverändert (#482).
 - Lokale Modelle: Fehlt der gewählte Build (Vulkan oder CUDA) oder passt der NVIDIA-Treiber nicht, **startet das Modell mit dem CPU-Build und einem Hinweis** (Chat, Ausgabe des Servers, Einstellungen), statt mit einem Fehler abzubrechen (#482).
+- **Speicher-Vorschau** (#515, *Einstellungen → Modelle → Server & Modelle*): sie rechnet nicht mehr 700 ms nach jeder Änderung von selbst neu – dadurch ließen sich Werte wie *GPU-Layer* kaum einstellen, und das Layout sprang während der Rechnung. Standardmäßig rechnet sie jetzt nur beim ersten Aufklappen eines Modells und auf **Neu berechnen**; nach einer Änderung bleiben die alten Werte stehen, als *veraltet* markiert, und das Layout bewegt sich während der Rechnung nicht. Neuer Schalter **Automatisch neu berechnen** (je llama.cpp-Server, Standard aus): dann wird 3 Sekunden nach der letzten Änderung neu gerechnet, nie, solange noch ein Wert gezogen wird. In der `settings.json` steht `fit_auto` (nur geschrieben, wenn an).
 
-## [3.8.0] - WIP
+### Security
+
+- Linux: Die Agenten-Werkzeuge der Chats sperren jetzt auch `~/AppData` und die gesperrten Ordner unter `~/Library` (zum Beispiel `Library/Keychains`); die Prüfung verglich sie mit Groß-/Kleinschreibung und griff nie (#507).
+
+## [3.8.0] - 2026-12-06
 
 ### Added
 
@@ -101,7 +119,11 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Datenformat: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; nur geschrieben, wenn gesetzt); Chat-Dateien → `knowledge` (Datenbank und Modus) und an Antworten `knowledge_sources`; alles optional. Die Datenbanken liegen in `knowledge/` im Datenordner (`bases.json` plus je Datenbank eine SQLite-Datei; deren inneres Format ist intern).
 - Tutorial: ein Schritt zur Wissensdatenbank in der Grundlagen-Tour.
 
-## [3.7.0] - WIP
+### Fixed
+
+- Agenten-Schnittstelle: Endet die Brücke eines Agenten (`paneldeck.exe mcp`), fallen seine Sitzungen wieder an `owner: external`, auch wenn der MCP-Client das Handle des beendeten Prozesses noch hält (#460). Bisher galt eine solche Brücke weiter als laufend; kein anderer externer Agent durfte die Sitzungen schließen oder verknüpfen. Bekannter Fehler von 3.7.0.
+
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -136,12 +158,13 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Fixed
 
 - Agenten-Schnittstelle: `wait_for_status` und `run_command` **ohne `timeout_secs`** endeten nach etwa 30 Sekunden mit `hub_timeout`, obwohl sie standardmäßig 120 bzw. 60 Sekunden warten; Paneldeck wartet jetzt so lange wie das Werkzeug (#460).
+- Windows: **Strg+C brach in den Terminals keinen laufenden Befehl ab**, wenn Paneldeck von einem Programm gestartet worden war, das Strg+C ignoriert (Windows gibt das an alle Kindprozesse weiter, z. B. bei manchen Startprogrammen oder Agenten-Werkzeugen). Paneldeck schaltet Strg+C für seine Shells jetzt wieder ein.
 
 ### Security
 
 - Agenten-Schnittstelle: **Ein Agent außerhalb von Paneldeck kann die Sitzungen, die ein anderer Agent außerhalb von Paneldeck angelegt hat, nicht mehr schließen oder verknüpfen** (#460). Bisher galt jeder externe Agent als Anleger jeder Sitzung, die irgendein externer Agent angelegt hatte. Eine Sitzung, die ein externer Agent anlegt, gehört jetzt genau seinem Brücken-Prozess (Schlüssel = Hash aus Prozess-ID und Startzeit, von Paneldeck ermittelt, nie vom Client übernommen; Antworten zeigen nur `ext-xxxx`). Endet diese Brücke, fällt die Sitzung wie bisher an „alle Agenten außerhalb von Paneldeck“ zurück. Vor 3.7.0 angelegte Sitzungen behalten die alte Regel, bis jemand den Besitz übernimmt.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
@@ -992,8 +1015,8 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
-[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
-[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
+[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD

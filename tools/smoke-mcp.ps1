@@ -383,7 +383,9 @@ try {
   Check 'Antwort: request_id (je Aufruf neu), server_time, duration_ms in _meta und im Ergebnis (#456)' ($ls.raw._meta.request_id -and $ls2.raw._meta.request_id -and $ls.raw._meta.request_id -ne $ls2.raw._meta.request_id -and $ls.data.request_id -eq $ls.raw._meta.request_id -and $ls.data.server_time -and $null -ne $ls.data.duration_ms)
   Check 'mcp-log.jsonl: Eintrag mit derselben request_id (#456)' ((Get-Content -LiteralPath (Join-Path $data 'mcp-log.jsonl') -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('"request_id":"' + $ls.raw._meta.request_id + '"')) "request_id=$($ls.raw._meta.request_id)"
   # #460: Selbstbeschreibung, strukturierte Fehler, Start-Kennung
-  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -eq $script:boot0 -and $ls2.data.boot_id -eq $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
+  # Set-Level startet den Hub neu: gegenüber Stufe Aus eine neue boot_id, innerhalb dieses Laufs dieselbe.
+  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -match '^[0-9a-f]{8}$' -and $ls2.raw._meta.boot_id -eq $ls.raw._meta.boot_id -and $ls2.data.boot_id -eq $ls.raw._meta.boot_id) "$($ls.raw._meta.boot_id) / $($ls2.raw._meta.boot_id)"
+  Check 'boot_id nach Neustart des Hubs neu (#460)' ($ls.raw._meta.boot_id -ne $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
   $si = Tool 'get_server_info'
   Check 'get_server_info: Version, Protokolle, boot_id wie in _meta (#460)' (-not $si.err -and $si.data.name -eq 'paneldeck' -and $si.data.version -match '^\d+\.\d+\.\d+' -and @($si.data.protocol_versions).Count -ge 1 -and $si.data.boot_id -eq $si.raw._meta.boot_id -and $si.data.level -eq 'read') $si.text
   $cap = Tool 'get_capabilities'
@@ -538,6 +540,11 @@ try {
         Check 'notifications/cancelled: Hub verwirft den Aufruf (mcp-log: cancelled) (#460)' ($clog -match '"tool":"run_command"[^\n]*"info":"cancelled: ') ''
         [void](Tool 'send_keys' @{ session = $id; keys = @('ctrl+c') }); Start-Sleep -Milliseconds 800
         Check 'nach dem Abbruch: Bruecke antwortet weiter (#460)' ((Rpc 'ping').result -ne $null)
+        # Strg+C muss `Start-Sleep -Seconds 45` beenden, sonst tippen die folgenden run_command voraus und lesen falsche
+        # Ausgaben. Startet die Testumgebung den Hub aus einem Prozess, der Strg+C ignoriert (vererbt), schaltet der Hub es
+        # fuer seine Shells wieder ein (`allow_ctrl_c_in_children`). Wartet hoechstens bis zum Ende des Start-Sleep.
+        $r = Tool 'run_command' @{ session = $id; command = '"nach-abbruch-460"'; timeout_secs = 40 } 60000
+        Check 'nach dem Abbruch: Strg+C beendet den laufenden Befehl, Shell wieder bereit (#460)' ($r.data.finished -and $r.data.output -eq 'nach-abbruch-460' -and $r.data.duration_ms -lt 10000) "out='$($r.data.output)' q=$($r.data.quality) ms=$($r.data.duration_ms)"
       }
       Test-WrapWidth $id $sh
       Test-FullHistory $id $sh
@@ -2069,10 +2076,12 @@ c.close()
     $au = Tool 'send_chat_message' @{ session = $LC; text = 'x'; mode = 'agent' }
     Check 'llamacpp_agent: mode agent ohne Werkzeuge -> agent_unavailable' ((Code $au) -eq 'agent_unavailable' -and (Tool 'read_chat' @{ session = $LC; last = 1 }).data.mode -eq 'chat') $au.text
     [void](Tool 'close_session' @{ session = $LC })
-    # Agenten-Lauf mit zwei Explore-Subagenten auf eigenen Plaetzen; Antworten nach fake-llama-script.json (neben dem Ersatz).
-    # Hauptagent: startet die Subagenten, nach ihren Berichten "agent finished". Subagent A ruft list_sessions auf (mcp-log how agent).
+    # Agenten-Lauf mit zwei Subagenten auf eigenen Plaetzen; Antworten nach fake-llama-script.json (neben dem Ersatz).
+    # Hauptagent: startet die Subagenten, nach ihren Berichten "agent finished". Subagent A (general) ruft list_sessions auf
+    # (mcp-log how agent) - Explore hat keine Hub-Werkzeuge (nur Dateien, Git, Web, Wissensdatenbank), sein list_sessions
+    # endete schon in der Werkzeug-Pruefung als forbidden, ohne mcp-log. Subagent B bleibt explore.
     $rules = '{"rules":[' +
-      '{"last_role":"user","last_contains":"agent sub please","has_tool":"run_subagent","tool_calls":[{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task A: list the sessions"}},{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task B: say hello"}}]},' +
+      '{"last_role":"user","last_contains":"agent sub please","has_tool":"run_subagent","tool_calls":[{"name":"run_subagent","arguments":{"type":"general","task":"sub-task A: list the sessions"}},{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task B: say hello"}}]},' +
       '{"last_role":"user","last_contains":"sub-task A","tool_calls":[{"name":"list_sessions","arguments":{}}]},' +
       '{"last_role":"user","last_contains":"sub-task B","content":"sub report B"},' +
       '{"last_role":"tool","has_tool":"run_subagent","content":"agent finished"},' +
@@ -2087,12 +2096,15 @@ c.close()
     $lastA = @($rc.data.messages | Where-Object { $_.role -eq 'assistant' })[-1]
     $subs = @($rc.data.subagents)
     Check 'llamacpp_agent: Lauf endet nach den Subagenten mit "agent finished" (state done)' ($w.data.status -eq 'ready' -and $lastA.content -eq 'agent finished' -and $rc.data.agent.state -eq 'done' -and $rc.data.agent.step -ge 2) $rc.text
-    Check 'llamacpp_agent: zwei Berichte (explore, done, "sub report A/B", Aufgabe und Modell)' ($subs.Count -eq 2 -and -not ($subs | Where-Object { $_.type -ne 'explore' -or $_.status -ne 'done' }) -and ($subs.report -join ' ') -match 'sub report A' -and ($subs.report -join ' ') -match 'sub report B' -and $subs[0].model -eq 'smoke-agent' -and $subs[0].task -match 'sub-task') ($subs | ConvertTo-Json -Compress -Depth 5)
+    Check 'llamacpp_agent: zwei Berichte (general + explore, done, "sub report A/B", Aufgabe und Modell)' ($subs.Count -eq 2 -and (($subs.type | Sort-Object) -join ',') -eq 'explore,general' -and -not ($subs | Where-Object { $_.status -ne 'done' }) -and ($subs.report -join ' ') -match 'sub report A' -and ($subs.report -join ' ') -match 'sub report B' -and $subs[0].model -eq 'smoke-agent' -and $subs[0].task -match 'sub-task') ($subs | ConvertTo-Json -Compress -Depth 5)
     $rr = @($rc.data.messages | Where-Object { $_.role -eq 'tool' -and $_.tool_name -eq 'run_subagent' })
     Check 'llamacpp_agent: Bericht als Werkzeug-Ergebnis von run_subagent im Hauptchat' ($rr.Count -eq 2 -and ($rr.content -join ' ') -match 'sub report') ($rr | ConvertTo-Json -Compress -Depth 4)
     $reqs = @(Get-Content "$llDir\fake-llama-requests.log" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json })
-    $slots = @($reqs | Where-Object { $null -ne $_.id_slot } | ForEach-Object { [int]$_.id_slot } | Sort-Object -Unique)
-    Check 'llamacpp_agent: Subagenten an eigene Plaetze gebunden (id_slot 1 und 2, nie 0)' ($slots.Count -eq 2 -and $slots[0] -eq 1 -and $slots[1] -eq 2) (($reqs | ConvertTo-Json -Compress) -replace '(.{400}).*', '$1')
+    # Platz 0 gehoert dem Hauptagenten (seit 3.8.0, Plaetze - 1 fuer Subagenten); der Ersatz meldet run_subagent = Anfrage des Hauptagenten.
+    $mainReqs = @($reqs | Where-Object { $_.run_subagent -eq $true })
+    $subReqs = @($reqs | Where-Object { $_.run_subagent -eq $false })
+    $slots = @($subReqs | Where-Object { $null -ne $_.id_slot } | ForEach-Object { [int]$_.id_slot } | Sort-Object -Unique)
+    Check 'llamacpp_agent: Subagenten an eigene Plaetze gebunden (id_slot 1 und 2, nie 0), Hauptagent auf Platz 0' ($subReqs.Count -ge 3 -and -not ($subReqs | Where-Object { $null -eq $_.id_slot }) -and $slots.Count -eq 2 -and $slots[0] -eq 1 -and $slots[1] -eq 2 -and $mainReqs.Count -ge 2 -and -not ($mainReqs | Where-Object { $null -eq $_.id_slot -or [int]$_.id_slot -ne 0 })) (($reqs | ConvertTo-Json -Compress) -replace '(.{600}).*', '$1')
     $subFile = "$data\chats\$AC.sub-1.json"
     Check 'llamacpp_agent: Verlauf des Subagenten in chats/<id>.sub-1.json mit parent' ((Test-Path $subFile) -and ((Get-Content $subFile -Raw | ConvertFrom-Json).parent -eq $AC)) $subFile
     Check 'llamacpp_agent: list_sessions des Subagenten im mcp-log mit how agent' (@(Get-Content "$data\mcp-log.jsonl" -ErrorAction SilentlyContinue | Where-Object { $_ -match '"tool":"list_sessions"' -and $_ -match '"how":"agent"' }).Count -ge 1)
@@ -2137,7 +2149,7 @@ c.close()
   [IO.File]::WriteAllText("$agDir\.env", "TOKEN=needle-secret`n", (New-Object Text.UTF8Encoding $false))
   [IO.File]::WriteAllText("$proj\outside.txt", "outside-content`n", (New-Object Text.UTF8Encoding $false))
   $tl = @((Rpc 'tools/list').result.tools | ForEach-Object name)
-  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'update_todos'))
+  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'multi_edit' -or $tl -contains 'update_todos'))
   $AG = (Tool 'create_session' @{ kind = 'chat'; server = 'Fake'; model = 'fake-model'; name = 'Smoke-Agent'; cwd = "$agDir" }).data.id
   $agentStep = {
     param($text, $tool, $timeout = 40)

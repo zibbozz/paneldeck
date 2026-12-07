@@ -741,6 +741,9 @@ struct NewOpts {
     /// Eigener Startbefehl der Sitzung (#422): nur aus dem Dialog „Neue Sitzung“ und beim Duplizieren – nie von einem
     /// Agenten (MCP, Vorlagen, Chat-Befehle setzen ihn nicht). Bei Claude-Sitzungen und Chats verworfen.
     startup: String,
+    /// Zusatzordner eines neuen Chats (#508): nur aus dem Dialog „Neuer Chat“ und beim Duplizieren – nie von einem
+    /// Agenten. Bei Terminals verworfen.
+    extra_dirs: Vec<String>,
 }
 
 /// Startbefehl einer neuen Sitzung (#422): bereinigt; Claude-Sitzungen und Chats bekommen keinen.
@@ -2827,7 +2830,7 @@ impl App {
                 // Ein Linux-Ordner (aus einer WSL-Sitzung, Ordnervorgabe, Projekt) wird zum Windows-Pfad
                 // `\\wsl.localhost\<D>\…` – die Datei-Werkzeuge des Chats arbeiten über den Windows-Zugriff (#392).
                 let cwd = self.chat_root(&meta.cwd, meta.project);
-                let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, ..meta };
+                let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, extra_dirs: state::clean_extra_dirs(&o.extra_dirs), ..meta };
                 // Systemprompt (#479): gewählt, sonst der Standard des Modells – als Momentaufnahme im Chat.
                 let sys_prompt = match o.sys_prompt.clone() {
                     Some(p) => p,
@@ -5041,7 +5044,9 @@ impl App {
                     if src.is_chat() {
                         // Chat: neuer, leerer Chat mit demselben Modell im selben Ordner (ohne Modell: Dialog).
                         let Some(chat) = src.meta.chat.clone() else {
-                            let mut d = models_ui::NewChatDlg::new(&self.settings, Some(src.meta.cwd.clone()), Some(src.meta.group.clone()));
+                            let cwd = self.chat_prefill(Some(src.meta.cwd.clone()), Some(src.meta.project));
+                            let mut d = models_ui::NewChatDlg::new(&self.settings, cwd, Some(src.meta.group.clone()));
+                            d.extra_dirs = src.meta.extra_dirs.clone();
                             d.window = Some(src.meta.window);
                             d.project = Some(src.meta.project);
                             self.new_chat = Some(d);
@@ -5054,6 +5059,7 @@ impl App {
                             project: Some(src.meta.project),
                             chat: Some(chat),
                             sys_prompt: Some(src.chat.as_ref().and_then(|c| c.file.system_prompt.clone())),
+                            extra_dirs: src.meta.extra_dirs.clone(),
                             ..NewOpts::default()
                         };
                         self.new_session(ctx, o);
@@ -5116,11 +5122,14 @@ impl App {
                 self.new_session(ctx, NewOpts::default());
             }
             Action::NewChat => {
-                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, None, None));
+                // Home-Ordner (#507): Ordner des aktiven Projekts, sonst der Standard-Home-Ordner.
+                let cwd = self.chat_prefill(None, None);
+                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, cwd, None));
             }
             Action::FolderNewChat(path) => {
                 let proj = self.projects.iter().find(|p| p.id == self.active_project);
                 let cwd = proj.and_then(|p| p.inherited(&path, |f| Some(f.cwd.clone()).filter(|c| !c.is_empty())));
+                let cwd = self.chat_prefill(cwd, None);
                 self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, cwd, Some(path)));
             }
             Action::ChatSend(id) | Action::ChatStop(id) | Action::ChatRegenerate(id) | Action::ChatEdit(id) | Action::ChatDecide(id, ..) | Action::ChatContinue(id) | Action::ChatRevoke(id, _) | Action::ChatLevel(id, _) | Action::ChatCompact(id) => self.chat_action(ctx, id, &a),

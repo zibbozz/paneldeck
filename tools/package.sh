@@ -1,7 +1,8 @@
 #!/bin/bash
 # Verwendung: tools/package.sh <version>
 #   -> dist/paneldeck-<version>-windows-x64.zip  (portabel: paneldeck.exe + paneldeck-ls.exe + Lizenzen + README + llama.cpp, in einem Ordner paneldeck-<version>/)
-#   -> dist/paneldeck-<version>-windows-x64-full.zip  (dasselbe plus Sprachpaket; PACK_DIR/LLAMA_DIR/LS_EXE aus release.sh)
+#   -> dist/paneldeck-<version>-windows-x64-full.zip  (dasselbe plus Sprachpaket und ab 3.10.0 stable-diffusion.cpp;
+#      PACK_DIR/LLAMA_DIR/SD_DIR/LS_EXE aus release.sh)
 #   LS_EXE: eigener Sprachserver (#368, Grundpaket seit 3.5.0, neben paneldeck.exe); Standard dist/paneldeck-ls-<version>.exe
 #   Der Installer (dist/Paneldeck-Setup-<version>.exe, mit Lizenzen) wird von release.sh gebaut und ist das zweite Release-Asset.
 # Erzeugt außerdem dist/release-notes-<version>.md sowie dist/gh-title-<version>.txt und dist/gh-notes-<version>.md (Titel/Text für das GitHub-Release).
@@ -48,11 +49,16 @@ fi
 ls -la "dist/paneldeck-$V-windows-x64.zip"
 # ZIP mit allem (#368): dasselbe wie das normale ZIP plus paneldeck-<v>/langpack/ (ZIP64). Aus diesem ZIP erneuert sich auch das
 # Sprachpaket per Selbst-Update (nur der Teil paneldeck-<v>/langpack/ wird ausgepackt, app/update/pack.rs).
+# Ab 3.10.0 zusätzlich stable-diffusion.cpp (#483) als paneldeck-<v>/sdcpp/ (CPU- und Vulkan-Build, leere CUDA-Ordner, Lizenzen,
+# Marker) – nur hier, nie im normalen ZIP. Ohne Cache (GitHub Actions, --no-sdcpp) fehlt es (Probe-Build).
 if [ -n "${PACK_DIR:-}" ] && [ -d "$PACK_DIR/tools" ]; then
+  SD="${SD_DIR:-}"
+  if [ -n "$SD" ] && [ ! -d "$SD/cpu" ]; then echo "SD_DIR=$SD ist keine stable-diffusion.cpp-Komponente (cpu/ fehlt)"; exit 1; fi
+  [ -n "$SD" ] || echo "Hinweis: ohne stable-diffusion.cpp – paneldeck-$V-windows-x64-full.zip enthält kein sdcpp/ (Probe-Build, nicht zum Veröffentlichen)"
   rm -f "dist/paneldeck-$V-windows-x64-full.zip"
   "$PY" -c "
 import zipfile,sys,os
-v,pack=sys.argv[1],sys.argv[2]; d=f'paneldeck-{v}/'
+v,pack,sd=sys.argv[1],sys.argv[2],sys.argv[3]; d=f'paneldeck-{v}/'
 src=zipfile.ZipFile(f'dist/paneldeck-{v}-windows-x64.zip')
 z=zipfile.ZipFile(f'dist/paneldeck-{v}-windows-x64-full.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9,allowZip64=True)
 for i in src.infolist(): z.writestr(i, src.read(i.filename))
@@ -60,6 +66,13 @@ for root,dirs,files in os.walk(pack):
     dirs.sort()
     for f in sorted(files):
         p=os.path.join(root,f); z.write(p, d+'langpack/'+os.path.relpath(p,pack).replace(os.sep,'/'))
-z.close()" "$V" "$PACK_DIR"
+if sd:
+    for root,dirs,files in os.walk(sd):
+        dirs.sort()
+        rel=os.path.relpath(root,sd).replace(os.sep,'/')
+        if not files and not dirs: z.writestr(d+'sdcpp/'+rel+'/', '')   # leere CUDA-Ordner
+        for f in sorted(files):
+            p=os.path.join(root,f); z.write(p, d+'sdcpp/'+os.path.relpath(p,sd).replace(os.sep,'/'))
+z.close()" "$V" "$PACK_DIR" "$SD"
   ls -la "dist/paneldeck-$V-windows-x64-full.zip"
 fi

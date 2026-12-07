@@ -1,0 +1,25 @@
+NVIDIA CUDA runtime libraries – redistribution notice
+=====================================================
+
+The folder sdcpp\cuda\ of the Paneldeck CUDA pack for images contains these unmodified
+files of the NVIDIA CUDA Toolkit 12.8, taken from the archive cudart-sd-bin-win-cu12-x64.zip
+of the official stable-diffusion.cpp release
+(https://github.com/leejet/stable-diffusion.cpp/releases):
+
+  cudart64_12.dll    CUDA Runtime
+  cublas64_12.dll    cuBLAS
+  cublasLt64_12.dll  cuBLASLt
+
+Copyright (c) NVIDIA Corporation. All rights reserved.
+
+These files are "Redistributable Software" under Attachment A of the NVIDIA CUDA
+Toolkit End User License Agreement (EULA) and are distributed together with an
+application that uses them (sd-server and sd-cli in the same folder), as the EULA
+allows. They are licensed under the NVIDIA CUDA Toolkit EULA, not under the license of
+Paneldeck (MIT). The full text of the EULA:
+
+  https://docs.nvidia.com/cuda/eula/index.html
+
+The NVIDIA driver itself is not part of Paneldeck; it must be installed separately
+(https://www.nvidia.com/Download/index.aspx). No other part of the CUDA Toolkit is
+included.

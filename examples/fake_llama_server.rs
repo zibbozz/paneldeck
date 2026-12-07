@@ -10,7 +10,7 @@
 //! Agentenmodus (#328): `-np N` teilt den Kontext auf N Plätze (`/props` meldet `n_ctx` je Platz und `total_slots`),
 //! jede Antwort trägt `timings` wie llama-server (Datenstrom: im Abschnitt mit `usage`), und jede Anfrage an
 //! `/v1/chat/completions` landet als Zeile in `fake-llama-requests.log` neben dem Programm (`id_slot`, Zahl der
-//! Werkzeuge, letzte Rolle). Liegt `fake-llama-script.json` neben dem Programm, antwortet er nach dessen Regeln mit Text
+//! Werkzeuge, letzte Rolle, ob `run_subagent` angeboten ist = Hauptagent). Liegt `fake-llama-script.json` neben dem Programm, antwortet er nach dessen Regeln mit Text
 //! und/oder Werkzeugaufrufen (siehe [`scripted`]), sonst mit einem Echo.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -66,10 +66,15 @@ fn fit_params(args: &[String]) {
         #[cfg(windows)]
         std::process::exit(0xC000_0005u32 as i32);
         #[cfg(unix)]
-        // SAFETY: nur ein Signal an den eigenen Prozess (Absturz nachstellen).
+        // SAFETY: nur ein Signal an den eigenen Prozess (Absturz nachstellen). Die Rust-Laufzeit fängt SIGSEGV selbst ab
+        // (Stapelüberlauf-Erkennung): ihr Handler kehrt bei einem selbst ausgelösten Signal zurück, der Prozess liefe weiter.
+        // Daher zuerst die Standardbehandlung setzen, dann auslösen.
         unsafe {
+            libc::signal(libc::SIGSEGV, libc::SIG_DFL);
             libc::raise(libc::SIGSEGV);
         }
+        #[cfg(unix)]
+        std::process::abort();
     }
     if lower.contains("fitload") {
         log("error", &format!("gguf_init_from_file: failed to open GGUF file '{model}' (No such file or directory)"));
@@ -299,12 +304,13 @@ fn handle(mut s: TcpStream, ready: bool, key: Option<&str>, (ctx, slots): (u64, 
         }
         ("POST", "/v1/chat/completions") => {
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-            // Protokoll der Anfrage (Platz, Werkzeuge, letzte Rolle) für Tests.
+            // Protokoll der Anfrage (Platz, Werkzeuge, letzte Rolle, Hauptagent) für Tests.
             if let Some(dir) = exe_dir() {
                 if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("fake-llama-requests.log")) {
                     let n_tools = v["tools"].as_array().map_or(0, |t| t.len());
+                    let run_subagent = v["tools"].as_array().is_some_and(|t| t.iter().any(|t| t["function"]["name"] == "run_subagent"));
                     let last_role = v["messages"].as_array().and_then(|m| m.last()).map(|m| m["role"].to_string()).unwrap_or_default();
-                    let _ = writeln!(o, "{}", serde_json::json!({"id_slot": v["id_slot"], "tools": n_tools, "last_role": last_role}));
+                    let _ = writeln!(o, "{}", serde_json::json!({"id_slot": v["id_slot"], "tools": n_tools, "last_role": last_role, "run_subagent": run_subagent}));
                 }
             }
             if let Some((text, calls)) = scripted(&v) {

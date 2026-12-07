@@ -432,6 +432,8 @@ pub struct LlamaServerCfg {
     pub fit_margin_mib: Option<u32>,
     /// Genaue Speicher-Vorschau mit `llama-fit-params` (Standard an; nur `false` wird geschrieben, #409).
     pub fit_preview: bool,
+    /// Vorschau rechnet nach 3 s Ruhe von selbst neu (Standard aus: nur auf „Neu berechnen“; nur `true` wird geschrieben, #515).
+    pub fit_auto: bool,
     /// Build-Wahl (#482): CPU (Standard), Vulkan oder CUDA (nur Windows). Gilt für Modelle mit Variante „wie der Server“;
     /// fehlt der gewählte Build, startet der CPU-Build mit Hinweis. Nur geschrieben, wenn nicht CPU (`"build": "cuda"`).
     pub build: crate::llm::gpu::Build,
@@ -439,7 +441,7 @@ pub struct LlamaServerCfg {
 
 impl Default for LlamaServerCfg {
     fn default() -> Self {
-        LlamaServerCfg { program: String::new(), model_dirs: Vec::new(), max_loaded: None, idle_minutes: None, fit_margin_mib: None, fit_preview: true, build: crate::llm::gpu::Build::default() }
+        LlamaServerCfg { program: String::new(), model_dirs: Vec::new(), max_loaded: None, idle_minutes: None, fit_margin_mib: None, fit_preview: true, fit_auto: false, build: crate::llm::gpu::Build::default() }
     }
 }
 
@@ -493,6 +495,9 @@ impl Serialize for LlamaServerCfg {
         if !self.fit_preview {
             m.serialize_entry("fit_preview", &false)?;
         }
+        if self.fit_auto {
+            m.serialize_entry("fit_auto", &true)?;
+        }
         if self.build != crate::llm::gpu::Build::default() {
             m.serialize_entry("build", &self.build)?;
         }
@@ -505,7 +510,7 @@ impl<'de> Deserialize<'de> for LlamaServerCfg {
         let v = Value::deserialize(d)?;
         let Some(o) = v.as_object() else { return Ok(LlamaServerCfg::default()) };
         let dirs: Vec<String> = o.get("model_dirs").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        let mut c = LlamaServerCfg { program: get(o, "program", String::new()), model_dirs: dirs, max_loaded: get(o, "max_loaded", None), idle_minutes: get(o, "idle_minutes", None), fit_margin_mib: get(o, "fit_margin_mib", None), fit_preview: get(o, "fit_preview", true), build: get(o, "build", crate::llm::gpu::Build::default()) };
+        let mut c = LlamaServerCfg { program: get(o, "program", String::new()), model_dirs: dirs, max_loaded: get(o, "max_loaded", None), idle_minutes: get(o, "idle_minutes", None), fit_margin_mib: get(o, "fit_margin_mib", None), fit_preview: get(o, "fit_preview", true), fit_auto: get(o, "fit_auto", false), build: get(o, "build", crate::llm::gpu::Build::default()) };
         c.sanitize();
         Ok(c)
     }

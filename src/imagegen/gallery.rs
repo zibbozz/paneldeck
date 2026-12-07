@@ -132,9 +132,10 @@ pub fn clean_tag(t: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// JSON-Block `paneldeck` eines Bildes.
+/// JSON-Block `paneldeck` eines Bildes (Entscheidung 12: nur Dateinamen, keine lokalen Pfade; das Übernehmen löst sie über
+/// die bekannten Modellordner wieder auf, ältere Bilder mit vollen Pfaden lesen weiter).
 pub fn meta_json(p: &GenParams, seed: i64, model_name: &str, origin: &Origin, created: u64) -> String {
-    json!({"version": META_VERSION, "app": format!("Paneldeck {}", env!("CARGO_PKG_VERSION")), "params": p, "seed": seed, "model": model_name, "origin": origin.as_str(), "created": created}).to_string()
+    json!({"version": META_VERSION, "app": format!("Paneldeck {}", env!("CARGO_PKG_VERSION")), "params": p.anonymized(), "seed": seed, "model": model_name, "origin": origin.as_str(), "created": created}).to_string()
 }
 
 /// Parameter aus einer PNG-Datei (hineingezogenes Bild): erst der eigene JSON-Block, sonst der A1111-Infotext.
@@ -151,10 +152,22 @@ pub fn params_from_png(png: &[u8]) -> Option<Parsed> {
     texts.iter().find(|(k, _)| k == super::png::KEY_PARAMETERS).map(|(_, t)| super::params::parse_infotext(t))
 }
 
+/// Sicherer Dateiname eines Bildes relativ zum Galerieordner (Review 3.10.0): `JJJJ-MM/name.png` – nicht absolut, kein
+/// Laufwerk (`:`), kein `\`, kein `..`/`.`, keine leeren Abschnitte, keine Steuerzeichen. Sonst könnte eine veränderte
+/// `gallery.db` „Papierkorb leeren“ eine beliebige Datei löschen lassen.
+pub fn safe_file(f: &str) -> bool {
+    !f.is_empty() && f.len() <= 512 && !f.contains(['\\', ':']) && !f.chars().any(char::is_control) && f.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
 fn row_image(r: &rusqlite::Row) -> rusqlite::Result<Image> {
+    let file: String = r.get(1)?;
+    if !safe_file(&file) {
+        // Zeile überspringen (Abfragen lassen fehlerhafte Zeilen aus, `get` liefert `None`)
+        return Err(rusqlite::Error::InvalidColumnType(1, "file".into(), rusqlite::types::Type::Text));
+    }
     Ok(Image {
         id: r.get(0)?,
-        file: r.get(1)?,
+        file,
         created: r.get::<_, i64>(2)?.max(0) as u64,
         model: r.get(3)?,
         prompt: r.get(4)?,
@@ -404,7 +417,8 @@ impl Gallery {
     pub fn missing_files(&self) -> Vec<String> {
         let Ok(mut st) = self.conn.prepare("SELECT id, file FROM images") else { return Vec::new() };
         let rows: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect()).unwrap_or_default();
-        rows.into_iter().filter(|(_, f)| !f.split('/').fold(self.dir.clone(), |p, s| p.join(s)).is_file()).map(|(id, _)| id).collect()
+        // unsichere Namen gelten ohne Dateizugriff als fehlend (Vergessen entfernt nur die Zeile)
+        rows.into_iter().filter(|(_, f)| !safe_file(f) || !f.split('/').fold(self.dir.clone(), |p, s| p.join(s)).is_file()).map(|(id, _)| id).collect()
     }
 
     /// Zeilen ohne Datei entfernen.
@@ -444,6 +458,36 @@ mod tests {
 
     fn p(prompt: &str) -> GenParams {
         GenParams { model: "C:/m/sd15.safetensors".into(), prompt: prompt.into(), negative: "blurry".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn written_pngs_carry_no_local_paths_and_can_be_stripped() {
+        let d = temp("nopath");
+        let g = Gallery::open(&d).unwrap();
+        let png = super::super::png::tests::tiny_png();
+        let params = GenParams {
+            model: r"C:\Users\someone\models\checkpoints\sd15.safetensors".into(),
+            vae: r"C:\Users\someone\models\vae\v.safetensors".into(),
+            loras: vec![super::super::params::LoraRef { rel: "sub/ink.safetensors".into(), strength: 0.5 }],
+            ..p("a cat <lora:x:1>")
+        };
+        let img = g.add(&png, &params, 7, "sd15.safetensors", &Origin::User, 1, 1_765_000_000).unwrap();
+        let bytes = std::fs::read(g.path_of(&img)).unwrap();
+        let texts = super::super::png::texts(&bytes);
+        assert_eq!(texts.len(), 2);
+        for (k, t) in &texts {
+            assert!(!t.contains('\\') && !t.contains('/') && !t.contains("someone") && !t.contains("C:"), "{k}: {t}");
+        }
+        assert!(!texts.iter().any(|(k, t)| k == "paneldeck" && t.contains("sub/")), "auch keine Unterordner");
+        // Übernehmen klappt mit Dateinamen
+        let parsed = params_from_png(&bytes).unwrap();
+        assert_eq!(parsed.params.model, "sd15.safetensors");
+        assert_eq!(parsed.lora_names, vec![("ink".to_string(), 0.5)]);
+        // die Datenbank behält die vollen Werte (lokal)
+        assert!(g.params_of(&img.id).unwrap().model.contains("someone"));
+        let bare = super::super::png::without_texts(&bytes).unwrap();
+        assert!(super::super::png::texts(&bare).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -528,6 +572,29 @@ mod tests {
         assert_eq!(g.recall_params(r"C:\m\sd15.safetensors").map(|p| p.steps), Some(34));
         assert!(g.recall_params("other").is_none());
         assert_eq!(clean_tag(&"x".repeat(100)).map(|t| t.len()), Some(MAX_TAG));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rows_with_unsafe_file_names_are_skipped_and_never_deleted() {
+        // Review 3.10.0: veränderte gallery.db mit `../..` oder absolutem Pfad – „Papierkorb leeren“ löscht nichts außerhalb
+        let d = temp("unsafe");
+        let g = Gallery::open(&d).unwrap();
+        let victim = d.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let png = super::super::png::tests::tiny_png();
+        let img = g.add(&png, &p("x"), 1, "m", &Origin::User, 1, 1_765_000_000).unwrap();
+        let abs = victim.to_string_lossy().replace('\\', "/");
+        for bad in ["../victim.txt".to_string(), "2026-12/../../victim.txt".into(), abs, r"..\victim.txt".into(), "C:x.png".into(), "2026-12//a.png".into(), String::new()] {
+            assert!(!safe_file(&bad), "{bad}");
+            g.conn.execute("UPDATE images SET file = ?1, deleted_at = 1 WHERE id = ?2", params![bad, img.id]).unwrap();
+            assert!(g.get(&img.id).is_none(), "{bad}");
+            assert!(g.search(&Query { trash: true, ..Default::default() }).is_empty(), "{bad}");
+            assert_eq!(g.empty_trash(1_765_000_000, None).unwrap(), 0, "{bad}");
+            assert!(victim.exists(), "{bad}");
+            assert_eq!(g.missing_files(), vec![img.id.clone()], "gilt ohne Dateizugriff als fehlend: {bad}");
+        }
+        assert!(safe_file("2026-12/20261207-120000-42.png") && safe_file(&img.file));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

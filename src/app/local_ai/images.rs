@@ -25,6 +25,8 @@ use std::sync::{Arc, Mutex};
 pub(crate) const QUEUE_COLUMN: f32 = 1100.0;
 /// Modellordner neu durchsuchen, wenn die Ansicht nach so langer Zeit wieder gezeigt wird.
 const RESCAN_AFTER: Duration = Duration::from_secs(30);
+/// Größtes hineingezogenes Bild (wird im UI-Thread gelesen).
+pub(crate) const MAX_DROP_BYTES: u64 = 64 * 1024 * 1024;
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
@@ -74,6 +76,8 @@ pub(crate) struct ImgUi {
     cfg_sig: Option<crate::imagegen::settings::ImageGenSettings>,
     /// Höchste fertige Auftragsnummer, die der Nutzer gesehen hat (Punkt am Reiter, Entscheidung 25).
     pub(crate) seen_done: u64,
+    /// Höchste Auftragsnummer, für die schon benachrichtigt wurde (`None` = noch nicht gestartet: Altes meldet nichts).
+    notified_done: Option<u64>,
     /// Auftrag, dessen Bild die Vorschau zeigt (`None` = der neueste fertige).
     shown_job: Option<u64>,
     last_preview: Option<(u64, egui::TextureHandle)>,
@@ -83,6 +87,8 @@ pub(crate) struct ImgUi {
     pub(crate) convert_quant: crate::imagegen::cli::Quant,
     /// Stufenkette, Vorlagen und „Bereiche ziehen“ (#484).
     pub(crate) chain: super::image_chain::ChainUi,
+    /// Komponente stable-diffusion.cpp (#483): wann gelesen, Summe der fertigen Installationsläufe, Stand (höchstens alle 10 s).
+    pub(crate) sd_comp: Option<(Instant, u64, crate::imagegen::program::Installed)>,
 }
 
 impl ImgUi {
@@ -117,6 +123,7 @@ impl Default for ImgUi {
             tick_at: None,
             cfg_sig: None,
             seen_done: 0,
+            notified_done: None,
             shown_job: None,
             last_preview: None,
             gal: Default::default(),
@@ -124,6 +131,7 @@ impl Default for ImgUi {
             convert: None,
             convert_quant: crate::imagegen::cli::Quant::Q8_0,
             chain: Default::default(),
+            sd_comp: None,
         }
     }
 }
@@ -218,22 +226,64 @@ fn lora_for(found: &Found, name: &str) -> Option<String> {
     found.of(Category::Lora).filter(|f| f.usable()).find(|f| params::lora_name(&f.rel).eq_ignore_ascii_case(name)).map(|f| f.rel.clone())
 }
 
+/// Hineingezogene Datei lesen (Review 3.10.0: im UI-Thread, darum die Größe vorher prüfen): `None` = größer als `max`;
+/// nicht lesbar = leer.
+fn read_limited(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(path) else { return Some(Vec::new()) };
+    if f.metadata().map(|m| m.len()).unwrap_or(0) > max {
+        return None;
+    }
+    let mut buf = Vec::new();
+    // auch wenn die Datei währenddessen wächst: nie mehr als `max` + 1 Byte
+    match f.take(max + 1).read_to_end(&mut buf) {
+        Ok(_) if buf.len() as u64 > max => None,
+        Ok(_) => Some(buf),
+        Err(_) => Some(Vec::new()),
+    }
+}
+
+/// Liegt `p` als vollständiger, lokaler Pfad (kein Netz-/Gerätepfad, kein `..`) in einem der Ordner `own`? Ohne
+/// Dateizugriff.
+fn own_file(p: &str, own: &[PathBuf]) -> bool {
+    let t = p.trim();
+    if t.is_empty() || !Path::new(t).is_absolute() || params::is_remote_path(t) || t.split(['/', '\\']).any(|s| s == "..") {
+        return false;
+    }
+    let n = crate::launch::norm_path(t);
+    own.iter().map(|d| crate::launch::norm_path(&d.to_string_lossy())).any(|d| !d.is_empty() && n.strip_prefix(&d).is_some_and(|r| r.starts_with('\\')))
+}
+
 /// Übernommene Parameter (Galerie, hineingezogenes Bild, A1111) auf die Dateien dieses Rechners abbilden: Modell nach
-/// Namen, LoRAs nach Namen; was fehlt, bleibt leer bzw. fällt weg (mit Hinweis).
-pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str) -> (GenParams, Vec<String>) {
+/// Namen, LoRAs nach Namen; was fehlt, bleibt leer bzw. fällt weg (mit Hinweis). `own` = Ordner, aus denen Eingabebild
+/// und Maske übernommen werden dürfen (Galerie und Arbeitsordner bei eigenen Bildern; leer bei hineingezogenen).
+///
+/// Pfade aus den Parametern werden nie direkt benutzt (Review 3.10.0): Ein fremdes Bild kann beliebige Pfade enthalten –
+/// Pickle-Dateien oder Netzpfade, bei denen schon die Frage „gibt es die Datei?“ einen fremden Rechner erreicht. Modell,
+/// VAE und Hochskalierer kommen nur aus den gefundenen, benutzbaren Dateien (`found`): zuerst genau dieser Pfad (eigene
+/// Bilder der Galerie), sonst über den Dateinamen.
+pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str, own: &[PathBuf]) -> (GenParams, Vec<String>) {
     let mut p = parsed.params;
     let mut missing = Vec::new();
-    let model_ok = !p.model.is_empty() && Path::new(&p.model).is_file();
-    if !model_ok {
-        let want = parsed.model_name.clone().unwrap_or_default();
-        let hit = found.checkpoints().into_iter().find(|f| !want.is_empty() && (f.name().eq_ignore_ascii_case(&want) || file_name(&f.path.to_string_lossy()).eq_ignore_ascii_case(&want)));
-        match hit {
-            Some(f) => p.model = f.path.to_string_lossy().to_string(),
-            None => {
-                if !want.is_empty() {
-                    missing.push(want);
+    let same = |f: &scan::ModelFile, v: &str| crate::launch::norm_path(&f.path.to_string_lossy()) == crate::launch::norm_path(v);
+    let checkpoints = found.checkpoints();
+    let exact = checkpoints.iter().find(|f| !p.model.trim().is_empty() && same(f, &p.model)).map(|f| f.path.to_string_lossy().to_string());
+    match exact {
+        Some(m) => p.model = m,
+        None => {
+            let mut want = parsed.model_name.clone().unwrap_or_default();
+            if want.is_empty() {
+                want = params::file_name(&p.model);
+            }
+            let hit = checkpoints.iter().find(|f| !want.is_empty() && (f.name().eq_ignore_ascii_case(&want) || file_name(&f.path.to_string_lossy()).eq_ignore_ascii_case(&want)));
+            match hit {
+                Some(f) => p.model = f.path.to_string_lossy().to_string(),
+                None => {
+                    if !want.is_empty() {
+                        missing.push(want);
+                    }
+                    p.model = keep_model.to_string();
                 }
-                p.model = keep_model.to_string();
             }
         }
     }
@@ -246,6 +296,53 @@ pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str) -> 
             }
         }
         p.loras = list;
+    }
+    let known = |cat: Category, v: &str| -> String {
+        if v.trim().is_empty() {
+            return String::new();
+        }
+        let usable = || found.of(cat).filter(|f| f.usable());
+        if let Some(f) = usable().find(|f| same(f, v)) {
+            return f.path.to_string_lossy().to_string();
+        }
+        let n = params::file_name(v);
+        usable().find(|f| params::file_name(&f.rel).eq_ignore_ascii_case(&n)).map(|f| f.path.to_string_lossy().to_string()).unwrap_or_default()
+    };
+    p.vae = known(Category::Vae, &p.vae);
+    p.upscaler = known(Category::Upscale, &p.upscaler);
+    // Eingabebild und Maske: nur aus den eigenen Ordnern (im PNG steht ohnehin nur der Dateiname).
+    for f in [&mut p.init_image, &mut p.mask_image] {
+        if !own_file(f, own) {
+            f.clear();
+        }
+    }
+    // #484: Text-Encoder, ControlNet und die Kette genauso – Modelle nur aus `found`, Steuerbilder nur aus den eigenen
+    // Ordnern; was fehlt, wird genannt.
+    let mut map = |cat: Option<Category>, v: &mut String| {
+        if v.trim().is_empty() {
+            return;
+        }
+        match cat {
+            Some(c) => {
+                let hit = known(c, v);
+                if hit.is_empty() {
+                    missing.push(params::file_name(v));
+                }
+                *v = hit;
+            }
+            None if !own_file(v, own) => v.clear(),
+            None => {}
+        }
+    };
+    for e in [&mut p.encoders.clip_l, &mut p.encoders.clip_g, &mut p.encoders.t5xxl] {
+        map(Some(Category::TextEncoder), e);
+    }
+    if let Some(c) = &mut p.control {
+        map(Some(Category::ControlNet), &mut c.model);
+        map(None, &mut c.image);
+    }
+    if let Some(ch) = &mut p.chain {
+        ch.paths_mut(&mut map);
     }
     if let Some(s) = parsed.seed {
         p.seed = s;
@@ -287,6 +384,22 @@ impl App {
         let v = runner::runner().view();
         if v.running.is_some() || !v.pending.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(400));
+        }
+        // Systembenachrichtigung für fertige Aufträge (Einstellung, Standard aus)
+        let newest = v.done.iter().map(|j| j.id).max().unwrap_or(0);
+        let last = *self.img.notified_done.get_or_insert(newest);
+        if newest > last {
+            self.img.notified_done = Some(newest);
+            if self.settings.image_gen.notify_done {
+                let lang = self.settings.language;
+                for j in v.done.iter().filter(|j| j.id > last && j.state == State::Done) {
+                    let msg = match lang {
+                        Lang::De => format!("Bildauftrag fertig: {}", job_title(j, lang)),
+                        Lang::En => format!("Image job finished: {}", job_title(j, lang)),
+                    };
+                    crate::platform::notify::toast("Paneldeck", &msg, self.settings.notify_sound);
+                }
+            }
         }
         // Fertige Aufträge gesehen? (Punkt am Reiter)
         let shown = self.mode == titlebar::Mode::LocalAi && matches!(self.local_ai.view, View::Images | View::Gallery);
@@ -369,7 +482,8 @@ impl App {
         let have = !self.img.form.model.is_empty() && self.img.found.checkpoints().iter().any(|f| f.path.to_string_lossy() == self.img.form.model);
         if !have && self.img.form.mode != Mode::Upscale {
             if let Some(first) = self.img.found.checkpoints().first().map(|f| f.path.to_string_lossy().to_string()) {
-                if self.img.form.model.is_empty() || !Path::new(&self.img.form.model).is_file() {
+                // kein Dateizugriff auf Netzpfade (Review 3.10.0; ein Modell aus einem eingetragenen Netzordner ist in `found`)
+                if self.img.form.model.is_empty() || params::is_remote_path(&self.img.form.model) || !Path::new(&self.img.form.model).is_file() {
                     self.img_pick_model(first);
                 }
             }
@@ -435,11 +549,18 @@ impl App {
         }
     }
 
-    /// Parameter übernehmen (Galerie, Drag & Drop) und zur Ansicht „Bilder“ wechseln.
-    pub(in crate::app) fn img_take(&mut self, parsed: params::Parsed, mode: Option<Mode>, init: Option<String>) {
+    /// Eigene Ordner für Eingabebild und Maske übernommener Parameter: Galerie und Arbeitsordner (gemalte Masken).
+    pub(in crate::app) fn img_own_dirs(&self) -> Vec<PathBuf> {
+        vec![self.dir.join(crate::imagegen::gallery::DIR), self.dir.join(runner::WORK_DIR)]
+    }
+
+    /// Parameter übernehmen (Galerie, Drag & Drop) und zur Ansicht „Bilder“ wechseln. `own` = aus der eigenen Galerie
+    /// (dann dürfen Eingabebild und Maske aus Galerie und Arbeitsordner bleiben), sonst ein hineingezogenes Bild.
+    pub(in crate::app) fn img_take(&mut self, parsed: params::Parsed, mode: Option<Mode>, init: Option<String>, own: bool) {
         let lang = self.settings.language;
         let keep = self.img.form.model.clone();
-        let (mut p, missing) = adopt(&self.img.found, parsed, &keep);
+        let dirs = if own { self.img_own_dirs() } else { Vec::new() };
+        let (mut p, missing) = adopt(&self.img.found, parsed, &keep, &dirs);
         if let Some(m) = mode {
             p.mode = m;
         }
@@ -469,9 +590,16 @@ impl App {
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         let Some(path) = files.into_iter().find(|p| crate::chat::images::is_image_name(&p.to_string_lossy())) else { return };
         let lang = self.settings.language;
-        let bytes = std::fs::read(&path).unwrap_or_default();
+        let Some(bytes) = read_limited(&path, MAX_DROP_BYTES) else {
+            let t = match lang {
+                Lang::De => format!("Das Bild ist zu groß (höchstens {} MB).", MAX_DROP_BYTES / (1024 * 1024)),
+                Lang::En => format!("The image is too large (at most {} MB).", MAX_DROP_BYTES / (1024 * 1024)),
+            };
+            self.img.notice = Some((t, true));
+            return;
+        };
         match crate::imagegen::gallery::params_from_png(&bytes) {
-            Some(parsed) => self.img_take(parsed, None, None),
+            Some(parsed) => self.img_take(parsed, None, None, false),
             None => {
                 self.img.form.mode = Mode::Img2img;
                 self.img.form.init_image = path.to_string_lossy().to_string();
@@ -562,6 +690,8 @@ impl App {
     /// Linke Spalte: Eingaben.
     fn img_inputs(&mut self, ui: &mut Ui) {
         let lang = self.settings.language;
+        // stable-diffusion.cpp fehlt bzw. ist veraltet, CUDA gewählt ohne Paket: die Knöpfe zum Installieren (#483)
+        self.sd_component_ui(ui, self.settings.image_gen.build, false);
         let found = self.img.found.clone();
         let meta = meta_col(ui);
         let err_of = |errs: &[ParamError], field: &str| errs.iter().find(|e| e.field() == field).map(|e| e.text(lang));
@@ -798,13 +928,23 @@ impl App {
         let lang = self.settings.language;
         let found = self.img.found.clone();
         let auto = lang.t("Standard", "Default");
+        // Sampler und Scheduler: die Liste des laufenden sd-server (`capabilities`), sonst die feste Liste als Rückfall
+        let live = server::manager().live_caps();
+        let pick = |key: &str, fallback: &mut dyn Iterator<Item = &'static str>| -> Vec<String> {
+            let v = live.as_ref().map(|c| params::names_from_caps(c, key)).unwrap_or_default();
+            if v.is_empty() { fallback.map(str::to_string).collect() } else { v }
+        };
+        let samplers = pick("samplers", &mut params::samplers());
+        let schedulers = pick("schedulers", &mut params::schedulers());
         egui::Grid::new("img_adv_grid").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
             ui.label("Sampler");
             let cur = self.img.form.sampler.clone().unwrap_or_else(|| auto.to_string());
             egui::ComboBox::from_id_salt("img_sampler").selected_text(cur).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.img.form.sampler, None, auto);
-                for s in params::samplers() {
-                    ui.selectable_value(&mut self.img.form.sampler, Some(s.to_string()), format!("{s} ({})", params::sampler_to_a1111(s)));
+                for s in &samplers {
+                    let a = params::sampler_to_a1111(s);
+                    let label = if a == *s { s.clone() } else { format!("{s} ({a})") };
+                    ui.selectable_value(&mut self.img.form.sampler, Some(s.clone()), label);
                 }
             });
             ui.end_row();
@@ -812,8 +952,8 @@ impl App {
             let cur = self.img.form.scheduler.clone().unwrap_or_else(|| auto.to_string());
             egui::ComboBox::from_id_salt("img_scheduler").selected_text(cur).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.img.form.scheduler, None, auto);
-                for s in params::schedulers() {
-                    ui.selectable_value(&mut self.img.form.scheduler, Some(s.to_string()), s);
+                for s in &schedulers {
+                    ui.selectable_value(&mut self.img.form.scheduler, Some(s.clone()), s);
                 }
             });
             ui.end_row();
@@ -850,6 +990,17 @@ impl App {
             }
         });
         ui.checkbox(&mut self.img.form.tiling, lang.t("VAE in Kacheln (weniger Speicher bei großen Bildern)", "VAE in tiles (less memory for large images)"));
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.img.form.offload_to_cpu, lang.t("Speicher sparen (Gewichte im Arbeitsspeicher)", "Save memory (keep weights in system memory)"))
+                .on_hover_text(lang.t("sd-server mit --offload-to-cpu starten: weniger Grafikspeicher, etwas langsamer. Ein anderer Wert lädt das Modell neu.", "Start sd-server with --offload-to-cpu: less graphics memory, a bit slower. A different value reloads the model."));
+            let mut on = self.img.form.max_vram_gb.is_some();
+            if ui.checkbox(&mut on, lang.t("Grafikspeicher begrenzen auf", "Limit graphics memory to")).on_hover_text(lang.t("--max-vram: das Modell in Abschnitten rechnen", "--max-vram: compute the model in sections")).changed() {
+                self.img.form.max_vram_gb = on.then_some(8);
+            }
+            if let Some(g) = self.img.form.max_vram_gb.as_mut() {
+                ui.add(egui::DragValue::new(g).range(1..=256).suffix(" GB"));
+            }
+        });
         ui.add_space(S1);
         ui.label(RichText::new("LoRA").strong());
         let mut remove = None;
@@ -1005,6 +1156,9 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         if !c.llms.is_empty() && ui.button(lang.t("Sprachmodell vorübergehend entladen", "Unload language model temporarily")).clicked() {
                             runner::runner().decide(j.id, Choice::UnloadLlmTemporarily);
+                        }
+                        if c.need.vram > 0 && !j.params.offload_to_cpu && ui.button(lang.t("Mit Speicher sparen erzeugen", "Generate saving memory")).on_hover_text(lang.t("Startet sd-server mit --offload-to-cpu: Gewichte im Arbeitsspeicher, weniger Grafikspeicher, etwas langsamer.", "Starts sd-server with --offload-to-cpu: weights in system memory, less graphics memory, a bit slower.")).clicked() {
+                            runner::runner().decide(j.id, Choice::GenerateSavingMemory);
                         }
                         if ui.button(lang.t("Trotzdem erzeugen", "Generate anyway")).clicked() {
                             runner::runner().decide(j.id, Choice::GenerateAnyway);
@@ -1387,16 +1541,97 @@ mod tests {
         let mk = |p: &Path, cat: Category, rel: &str| ModelFile { path: p.to_path_buf(), category: cat, root: 0, rel: rel.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(p), refused: None };
         let found = Found { files: vec![mk(&ck, Category::Checkpoint, "dreamshaper.safetensors"), mk(&dir.join("detail.safetensors"), Category::Lora, "sub/detail.safetensors")], missing_roots: vec![] };
         let parsed = params::Parsed { params: GenParams { prompt: "a cat".into(), model: "C:\\elsewhere\\x.safetensors".into(), mode: Mode::Upscale, ..Default::default() }, seed: Some(42), model_name: Some("dreamshaper".into()), lora_names: vec![("detail".into(), 0.6), ("gone".into(), 1.0)] };
-        let (p, missing) = adopt(&found, parsed, "keep");
+        let (p, missing) = adopt(&found, parsed, "keep", &[]);
         assert_eq!(p.model, ck.to_string_lossy());
         assert_eq!(p.loras, vec![LoraRef { rel: "sub/detail.safetensors".into(), strength: 0.6 }]);
         assert_eq!(p.seed, 42);
         assert_eq!(p.mode, Mode::Txt2img, "Hochskalieren wird nicht übernommen");
         assert_eq!(missing, vec!["gone".to_string()]);
         let parsed = params::Parsed { params: GenParams::default(), seed: None, model_name: Some("unknown".into()), lora_names: vec![] };
-        let (p, missing) = adopt(&found, parsed, "keep");
+        let (p, missing) = adopt(&found, parsed, "keep", &[]);
         assert_eq!((p.model.as_str(), missing), ("keep", vec!["unknown".to_string()]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn foreign_paths_from_an_image_are_never_used_directly() {
+        // Review 3.10.0: Pfade aus einem Bild (auch vorhandene Dateien, Pickle-Dateien, Netzpfade) nur über `found`
+        let dir = std::env::temp_dir().join(format!("paneldeck-test-img-foreign-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let own = dir.join("checkpoints").join("own.safetensors");
+        let outside = dir.join("outside.ckpt");
+        let _ = std::fs::write(&outside, b"pickle");
+        let mk = |p: &Path, cat: Category, rel: &str| ModelFile { path: p.to_path_buf(), category: cat, root: 0, rel: rel.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(p), refused: crate::imagegen::meta::is_pickle(p).then_some(scan::Refused::Pickle) };
+        let vae = dir.join("vae").join("good.safetensors");
+        let found = Found {
+            files: vec![mk(&own, Category::Checkpoint, "own.safetensors"), mk(&vae, Category::Vae, "good.safetensors"), mk(&dir.join("vae").join("bad.pt"), Category::Vae, "bad.pt")],
+            missing_roots: vec![],
+        };
+        let gallery = dir.join("gallery");
+        let take = |gp: GenParams, own_dirs: &[PathBuf]| adopt(&found, params::Parsed { params: gp, seed: None, model_name: None, lora_names: vec![] }, "keep", own_dirs).0;
+        // vorhandene Datei außerhalb der Modellordner (Pickle) und Netzpfade: nie übernommen
+        let p = take(GenParams { model: outside.to_string_lossy().into(), vae: r"\\attacker\share\bad.pt".into(), upscaler: r"\\attacker\share\4x.safetensors".into(), ..Default::default() }, &[]);
+        assert_eq!((p.model.as_str(), p.vae.as_str(), p.upscaler.as_str()), ("keep", "", ""));
+        // Netzpfad mit dem Namen einer gefundenen Datei: die gefundene Datei, nicht der Netzpfad
+        let p = take(GenParams { model: r"\\attacker\share\own.safetensors".into(), vae: "//attacker/share/good.safetensors".into(), ..Default::default() }, &[]);
+        assert_eq!((p.model, p.vae), (own.to_string_lossy().to_string(), vae.to_string_lossy().to_string()));
+        // genau der Pfad einer gefundenen Datei (eigene Galerie)
+        assert_eq!(take(GenParams { model: own.to_string_lossy().into(), ..Default::default() }, &[]).model, own.to_string_lossy());
+        // Eingabebild und Maske: aus einem fremden Bild nie, aus der eigenen Galerie nur aus den eigenen Ordnern
+        let inside = gallery.join("2026-12").join("a.png").to_string_lossy().to_string();
+        let p = take(GenParams { init_image: inside.clone(), mask_image: inside.clone(), ..Default::default() }, &[]);
+        assert_eq!((p.init_image.as_str(), p.mask_image.as_str()), ("", ""), "hineingezogenes Bild");
+        let own_dirs = vec![gallery.clone()];
+        assert_eq!(take(GenParams { init_image: inside.clone(), ..Default::default() }, &own_dirs).init_image, inside, "eigene Galerie");
+        let escape = format!("{}{}..{}x.png", gallery.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+        for bad in [r"\\attacker\share\in.png".to_string(), "//attacker/share/in.png".into(), dir.join("in.png").to_string_lossy().to_string(), escape, "in.png".into()] {
+            assert_eq!(take(GenParams { init_image: bad.clone(), mask_image: bad.clone(), ..Default::default() }, &own_dirs).init_image, "", "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn foreign_encoders_controlnet_and_chain_paths_are_mapped_or_dropped() {
+        // #484: dieselben Regeln für Text-Encoder, ControlNet und die Pfade der Kette
+        use crate::imagegen::chain::{Chain, HiresStage, Stage, UpscaleStage};
+        use crate::imagegen::control::Control;
+        let dir = std::env::temp_dir().join(format!("paneldeck-test-img-foreign484-{}", std::process::id()));
+        let mk = |p: &Path, cat: Category, rel: &str| ModelFile { path: p.to_path_buf(), category: cat, root: 0, rel: rel.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(p), refused: None };
+        let clip = dir.join("text_encoders").join("clip_l.safetensors");
+        let cn = dir.join("controlnet").join("canny.safetensors");
+        let found = Found { files: vec![mk(&clip, Category::TextEncoder, "clip_l.safetensors"), mk(&cn, Category::ControlNet, "canny.safetensors")], missing_roots: vec![] };
+        let gallery = dir.join("gallery");
+        let inside = gallery.join("c.png").to_string_lossy().to_string();
+        let ctl = |image: &str| Some(Control { model: r"\\attacker\share\canny.safetensors".into(), image: image.into(), ..Default::default() });
+        let gp = GenParams {
+            encoders: crate::imagegen::encoders::Encoders { clip_l: r"\\attacker\share\clip_l.safetensors".into(), t5xxl: "/elsewhere/t5xxl.gguf".into(), ..Default::default() },
+            control: ctl(r"\\attacker\share\pose.png"),
+            chain: Some(Chain { stages: vec![Stage::Upscale(UpscaleStage { model: "/x/4x.safetensors".into(), ..Default::default() }), Stage::Hires(HiresStage { control: ctl(&inside), ..Default::default() })] }),
+            ..Default::default()
+        };
+        let (p, missing) = adopt(&found, params::Parsed { params: gp.clone(), seed: None, model_name: None, lora_names: vec![] }, "keep", &[]);
+        assert_eq!((p.encoders.clip_l.as_str(), p.encoders.t5xxl.as_str()), (clip.to_string_lossy().as_ref(), ""));
+        let c = p.control.clone().unwrap();
+        assert_eq!((c.model.as_str(), c.image.as_str()), (cn.to_string_lossy().as_ref(), ""), "Steuerbild aus fremden Daten nie");
+        let ch = p.chain.clone().unwrap();
+        let Stage::Upscale(u) = &ch.stages[0] else { panic!() };
+        let Stage::Hires(h) = &ch.stages[1] else { panic!() };
+        assert_eq!((u.model.as_str(), h.control.as_ref().unwrap().image.as_str()), ("", ""));
+        assert!(missing.contains(&"t5xxl.gguf".to_string()) && missing.contains(&"4x.safetensors".to_string()), "{missing:?}");
+        // eigene Galerie: Steuerbild aus den eigenen Ordnern bleibt
+        let (p, _) = adopt(&found, params::Parsed { params: gp, seed: None, model_name: None, lora_names: vec![] }, "keep", &[gallery]);
+        let Stage::Hires(h) = &p.chain.unwrap().stages[1] else { panic!() };
+        assert_eq!(h.control.as_ref().unwrap().image, inside);
+    }
+
+    #[test]
+    fn dropped_files_are_read_only_up_to_the_limit() {
+        let f = std::env::temp_dir().join(format!("paneldeck-test-img-drop-{}.png", std::process::id()));
+        std::fs::write(&f, vec![7u8; 100]).unwrap();
+        assert_eq!(read_limited(&f, 100).map(|b| b.len()), Some(100));
+        assert_eq!(read_limited(&f, 99), None, "zu groß");
+        assert_eq!(read_limited(&f.with_extension("missing"), 10), Some(Vec::new()), "nicht lesbar = leer");
+        let _ = std::fs::remove_file(&f);
     }
 
     #[test]

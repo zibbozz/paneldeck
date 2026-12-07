@@ -127,7 +127,7 @@ impl App {
             }
             None => {
                 // Platz 0 gehört dem Hauptagenten, wenn Subagenten auf den anderen Plätzen laufen können.
-                let slot = self.chat_server(id).filter(|(s, m)| s.kind == ServerKind::LlamaCpp && self.chat_sub_parallel_of(s, &m.model) > 1).map(|_| 0);
+                let slot = self.chat_server(id).filter(|(s, _)| s.kind == ServerKind::LlamaCpp).and_then(|(s, m)| agent_mode::main_slot(self.chat_sub_parallel_of(s, &m.model)));
                 (AgentRole::Main, self.chat_agent_gate(id).err().map(|r| r.text(lang)), slot)
             }
         };

@@ -38,6 +38,21 @@ pub fn harden_dll_search() {
     }
 }
 
+/// Strg+C für die Shells der Terminals wieder einschalten. Windows vererbt „Strg+C ignorieren“
+/// (`SetConsoleCtrlHandler(NULL, TRUE)`, auch durch `CREATE_NEW_PROCESS_GROUP` eines Vorfahren) an alle Kindprozesse – ein
+/// so gestarteter Hub gäbe es an jede Shell weiter, und Strg+C bräche dort keinen laufenden Befehl mehr ab. Nur im Hub
+/// aufrufen; wirkt auch ohne eigene Konsole (setzt nur das vererbte Merkmal des Prozesses zurück).
+pub fn allow_ctrl_c_in_children() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+        // SAFETY: einfacher Win32-Aufruf ohne Zeiger (kein Handler, nur das Merkmal „Strg+C ignorieren“ zurücksetzen).
+        unsafe {
+            SetConsoleCtrlHandler(None, 0);
+        }
+    }
+}
+
 /// `conpty.dll` in `dir`, wenn dort beide Dateien liegen (`conpty.dll` und `OpenConsole.exe`); sonst `None`.
 pub fn bundled_dll_in(dir: &Path) -> Option<PathBuf> {
     let dll = dir.join(DLL);

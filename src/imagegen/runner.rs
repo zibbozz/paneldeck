@@ -150,6 +150,17 @@ fn round8(img: RgbaImage) -> RgbaImage {
     }
 }
 
+/// Schutz in der Tiefe (Review 3.10.0): Modell, VAE bzw. Hochskalierer auf einem Netzpfad nur aus einem eingetragenen
+/// Modellordner – sonst erreichte schon der Start (Größe, Laden) einen fremden Rechner. Geprüft vor jedem Dateizugriff.
+fn remote_refused(files: &[&str], cfg: &Config, lang: Lang) -> Option<State> {
+    let roots = cfg.roots();
+    let bad = files.iter().find(|f| !f.trim().is_empty() && !super::params::remote_allowed(f, &roots))?;
+    Some(State::Failed(match lang {
+        Lang::De => format!("„{bad}“ liegt auf einem Netzpfad außerhalb der Modellordner und wird nicht geladen."),
+        Lang::En => format!("“{bad}” is on a network path outside the model folders and is not loaded."),
+    }))
+}
+
 impl Runner {
     pub fn new(servers: &'static server::Manager) -> Runner {
         Runner {
@@ -354,6 +365,8 @@ impl Runner {
             force_cpu: false,
             idle: cfg.settings.idle(),
             parts,
+            offload_to_cpu: p.offload_to_cpu,
+            max_vram_gb: p.max_vram_gb,
         }
     }
 
@@ -411,13 +424,14 @@ impl Runner {
     }
 
     /// Speicher prüfen; `Err` = Auftrag endet (abgebrochen).
-    fn check_memory(&self, job: &Job, spec: &Spec, cfg: &Config, flag: &AtomicBool) -> Result<(), State> {
+    /// `Ok(true)` = mit „Speicher sparen“ (`--offload-to-cpu`) erzeugen, auf Wunsch des Nutzers im Band.
+    fn check_memory(&self, job: &Job, spec: &Spec, cfg: &Config, flag: &AtomicBool) -> Result<bool, State> {
         if !cfg.settings.memory_check {
-            return Ok(());
+            return Ok(false);
         }
         let loaded = self.servers.loaded_spec();
         if loaded.as_ref().is_some_and(|l| l.same_server(spec)) {
-            return Ok(()); // schon geladen: der Speicher ist belegt
+            return Ok(false); // schon geladen: der Speicher ist belegt
         }
         let p = &job.params;
         let lora_root = cfg.settings.models_root(&cfg.data_dir).join(super::layout::Category::Lora.dir());
@@ -431,7 +445,7 @@ impl Runner {
         });
         let llm = self.llm.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let free = (self.free.lock().unwrap_or_else(|e| e.into_inner()).clone())(build);
-        let Decision::Conflict(c) = memory::decide(need, free, released.unwrap_or(Need::default()), &llm.loaded()) else { return Ok(()) };
+        let Decision::Conflict(c) = memory::decide(need, free, released.unwrap_or(Need::default()), &llm.loaded()) else { return Ok(false) };
         self.q().update_running(job.id, |j| j.state = State::NeedsDecision(c.clone()));
         self.cv.notify_all();
         let choice = loop {
@@ -451,7 +465,8 @@ impl Runner {
         self.q().update_running(job.id, |j| j.state = State::Running);
         match choice {
             Choice::Cancel => Err(State::Cancelled),
-            Choice::GenerateAnyway => Ok(()),
+            Choice::GenerateAnyway => Ok(false),
+            Choice::GenerateSavingMemory => Ok(true),
             Choice::UnloadLlmTemporarily => {
                 llm.unload(&c.llms);
                 let mut u = self.unloaded.lock().unwrap_or_else(|e| e.into_inner());
@@ -460,7 +475,7 @@ impl Runner {
                         u.push(l);
                     }
                 }
-                Ok(())
+                Ok(false)
             }
         }
     }
@@ -573,6 +588,21 @@ impl Runner {
         if p.mode == Mode::Upscale {
             return self.upscale(job, &p, cfg, gallery, flag, lang);
         }
+        if let Some(s) = remote_refused(&[&p.model, &p.vae], cfg, lang) {
+            return s;
+        }
+        // #484: auch Steuerbilder (Auftrag und Kette) nie von einem fremden Rechner lesen
+        let mut images: Vec<String> = p.control.iter().map(|c| c.image.clone()).collect();
+        if let Some(ch) = &p.chain {
+            ch.clone().paths_mut(|cat, v| {
+                if cat.is_none() {
+                    images.push(v.clone());
+                }
+            });
+        }
+        if let Some(s) = remote_refused(&images.iter().map(String::as_str).collect::<Vec<_>>(), cfg, lang) {
+            return s;
+        }
         // #484: Modellordner durchsuchen (Text-Encoder, ControlNet, Modelle der Kette).
         let found = super::scan::scan(&cfg.roots());
         if let Err(e) = Self::check_model_paths(&p, &found, lang) {
@@ -582,9 +612,15 @@ impl Runner {
             Ok(x) => x,
             Err(e) => return State::Failed(e),
         };
-        let spec = self.spec_for(&p, cfg, parts);
-        if let Err(s) = self.check_memory(job, &spec, cfg, flag) {
-            return s;
+        let mut spec = self.spec_for(&p, cfg, parts.clone());
+        match self.check_memory(job, &spec, cfg, flag) {
+            Err(s) => return s,
+            Ok(true) => {
+                // Wahl im Speicher-Band: nur für diesen Auftrag, steht danach auch im Bild
+                p.offload_to_cpu = true;
+                spec = self.spec_for(&p, cfg, parts);
+            }
+            Ok(false) => {}
         }
         self.set_progress(job.id, |pr| {
             pr.stage = "loading".into();
@@ -902,6 +938,9 @@ impl Runner {
     }
 
     fn upscale(&'static self, job: &Job, p: &GenParams, cfg: &Config, gallery: &Gallery, flag: &AtomicBool, lang: Lang) -> State {
+        if let Some(s) = remote_refused(&[&p.upscaler], cfg, lang) {
+            return s;
+        }
         let prog = match super::program::resolve_system(&cfg.settings.program, cfg.settings.build, false) {
             Ok(p) => p,
             Err(e) => return State::Failed(e.text(lang)),
@@ -937,6 +976,27 @@ impl Runner {
             }
             Err(super::cli::CliError::Cancelled) => State::Cancelled,
             Err(e) => State::Failed(e.text(lang)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_model_paths_only_from_model_folders() {
+        // Review 3.10.0: kein Netzpfad außerhalb der eingetragenen Modellordner (kein SMB-Zugriff beim Start)
+        let settings = ImageGenSettings { models_dir: if cfg!(windows) { r"D:\models".into() } else { "/models".into() }, extra_dirs: vec![r"\\nas\models".into()], ..Default::default() };
+        let cfg = Config { settings, data_dir: PathBuf::from("data") };
+        assert!(remote_refused(&["", r"C:\local\v.safetensors", "/local/v.safetensors"], &cfg, Lang::En).is_none(), "lokal immer");
+        if cfg!(windows) {
+            // ein eingetragener Netz-Modellordner gilt (unter Linux/macOS ist `\\nas\…` kein vollständiger Pfad)
+            assert!(remote_refused(&[r"\\nas\models\checkpoints\a.safetensors"], &cfg, Lang::En).is_none());
+        }
+        match remote_refused(&["", r"\\attacker\share\vae.safetensors"], &cfg, Lang::De) {
+            Some(State::Failed(t)) => assert!(t.contains(r"\\attacker\share"), "{t}"),
+            other => panic!("{other:?}"),
         }
     }
 }

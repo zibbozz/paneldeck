@@ -1,9 +1,9 @@
-//! Datei-Werkzeuge der Agenten (#338): `read_file`, `write_file`, `edit_file`, `move_file`, `delete_file` und die
-//! Diff-Vorschau für die Freigabe. Pfade prüft `paths`; geschrieben wird atomar (temporäre Datei im selben Ordner,
+//! Datei-Werkzeuge der Agenten (#338): `read_file`, `write_file`, `edit_file`, `multi_edit` (#509), `move_file`,
+//! `delete_file` und die Diff-Vorschau für die Freigabe. Pfade prüft `paths`; geschrieben wird atomar (temporäre Datei im selben Ordner,
 //! dann umbenennen), BOM und Zeilenenden (CRLF/LF) einer vorhandenen Datei bleiben.
 
 use super::diff::{self, Diff};
-use super::paths::{self, Access, Resolved, Root};
+use super::paths::{self, Access, Resolved};
 use super::{err, int_arg, str_arg, AgentEnv, ToolErr};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read};
@@ -31,8 +31,8 @@ pub struct TextFile {
 }
 
 /// Textdatei ganz lesen (höchstens `max` Bytes); Binärdateien und anderes als UTF-8 werden abgelehnt.
-pub fn read_text(root: &Root, r: &Resolved, max: u64) -> Result<TextFile, ToolErr> {
-    let f = paths::open_read(root, r)?;
+pub fn read_text(r: &Resolved, max: u64) -> Result<TextFile, ToolErr> {
+    let f = paths::open_read(r)?;
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     if len > max {
         return Err(err("too_large", format!("“{}” is {} KB; this tool handles files up to {} KB.", r.rel, len / 1024, max / 1024)));
@@ -67,8 +67,8 @@ pub fn to_crlf(s: &str) -> String {
 }
 
 /// `read_file` auf eine Bilddatei (#357): abgelegt im Bilderordner des Chats, das Ergebnis nennt den Platzhalter.
-fn read_image(root: &Root, r: &Resolved, sink: &crate::chat::images::ImageSink) -> Result<(Value, Vec<String>), ToolErr> {
-    let f = paths::open_read(root, r)?;
+fn read_image(r: &Resolved, sink: &crate::chat::images::ImageSink) -> Result<(Value, Vec<String>), ToolErr> {
+    let f = paths::open_read(r)?;
     let meta = f.metadata().map_err(|e| paths::io_err(&r.rel, &e))?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut v = json!({ "path": r.rel });
@@ -99,14 +99,14 @@ pub fn read_file(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), T
     let p = str_arg(args, "path").map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| err("bad_args", "path is missing. Example: {\"path\":\"src/main.rs\"}"))?;
     let r = paths::resolve(&root, env, p, Access::Read)?;
     if !r.exists {
-        return Err(paths::not_found(&root, &r, "File", "{\"path\":\"src/main.rs\"}"));
+        return Err(paths::not_found(&r, "File", "{\"path\":\"src/main.rs\"}"));
     }
     if r.is_dir {
         return Err(err("is_a_folder", format!("“{}” is a folder. Use list_dir to see its contents, e.g. {{\"path\":\"{}\"}}.", r.rel, r.rel)));
     }
     // Bilddatei für ein Modell mit Bildverständnis (#357): als Bild, nicht als Text.
     if let Some(sink) = env.images.as_ref().filter(|_| crate::chat::images::is_image_name(&r.rel)) {
-        return read_image(&root, &r, sink);
+        return read_image(&r, sink);
     }
     let offset = match int_arg(args, "offset") {
         Some(o) if o < 1 => {
@@ -128,7 +128,7 @@ pub fn read_file(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), T
         Some(l) => l as usize,
         None => READ_DEFAULT_LINES,
     };
-    let f = paths::open_read(&root, &r)?;
+    let f = paths::open_read(&r)?;
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     if len > READ_MAX_FILE {
         return Err(err("too_large", format!("“{}” is {} MB; read_file reads files up to {} MB. Use grep to find the relevant lines.", r.rel, len >> 20, READ_MAX_FILE >> 20)));
@@ -358,15 +358,17 @@ fn no_match_hint(text: &str, old: &str, rel: &str) -> String {
     format!("old_string was not found in “{rel}”. Read the file with read_file and copy the text exactly (without the line-number prefix).")
 }
 
-/// Atomar schreiben: temporäre Datei im Zielordner (geprüft, dass sie im Projektordner liegt), dann umbenennen.
-fn write_checked(root: &Root, r: &Resolved, data: &[u8]) -> Result<(), ToolErr> {
+/// Atomar schreiben: temporäre Datei im Zielordner (geprüft, dass sie im Ordner der Datei liegt – Projekt- oder
+/// Zusatzordner), dann umbenennen.
+fn write_checked(r: &Resolved, data: &[u8]) -> Result<(), ToolErr> {
+    let root = &r.base;
     let parent = r.path.parent().ok_or_else(|| err("bad_path", "The file has no parent folder."))?;
     if !parent.exists() {
         std::fs::create_dir_all(parent).map_err(|e| paths::io_err(&r.rel, &e))?;
         // Nach dem Anlegen noch einmal prüfen (ein Ordner könnte zwischendurch durch einen Link ersetzt worden sein).
         let real = std::fs::canonicalize(parent).map_err(|e| paths::io_err(&r.rel, &e))?;
         if !real.starts_with(&root.canon) {
-            return Err(err("outside_project", "The target folder is outside the project folder; nothing was written."));
+            return Err(err("outside_project", "The target folder is outside the project folder or extra folder; nothing was written."));
         }
     }
     let name = r.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -394,33 +396,138 @@ fn path_arg<'a>(args: &'a Value, key: &str, example: &str) -> Result<&'a str, To
     str_arg(args, key).map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| err("bad_args", format!("{key} is missing. Example: {example}")))
 }
 
-/// Neuer Inhalt von `edit_file` (für Ausführung und Vorschau): (Datei, alter Text, Plan).
-fn edit_target(args: &Value, env: &AgentEnv) -> Result<(Root, Resolved, TextFile, EditPlan), ToolErr> {
+/// Vorhandene Textdatei für `edit_file`/`multi_edit` auflösen und lesen.
+fn edit_file_of(args: &Value, env: &AgentEnv, ex: &str) -> Result<(Resolved, TextFile), ToolErr> {
     let root = paths::root(env)?;
-    let ex = "{\"path\":\"src/main.rs\",\"old_string\":\"old text\",\"new_string\":\"new text\"}";
     let p = path_arg(args, "path", ex)?;
     let r = paths::resolve(&root, env, p, Access::Write)?;
     if !r.exists {
-        let mut e = paths::not_found(&root, &r, "File", ex);
+        let mut e = paths::not_found(&r, "File", ex);
         e.1.push_str(" To create a new file, use write_file.");
         return Err(e);
     }
     if r.is_dir {
         return Err(err("is_a_folder", format!("“{}” is a folder, not a file.", r.rel)));
     }
+    let tf = read_text(&r, EDIT_MAX_FILE)?;
+    Ok((r, tf))
+}
+
+/// Sensible Datei: keine Hinweise auf ihren Inhalt in Fehlermeldungen (Zeilennummern, ähnliche Zeilen).
+fn mask_sensitive(e: ToolErr, r: &Resolved, env: &AgentEnv) -> ToolErr {
+    let (code, msg) = e;
+    if paths::is_sensitive(&r.rel, &env.settings.sensitive) && matches!(code.as_str(), "no_match" | "ambiguous_match") {
+        (code, format!("old_string does not match exactly once in the sensitive file “{}”; ask the user for the exact text.", r.rel))
+    } else {
+        (code, msg)
+    }
+}
+
+/// Neuer Inhalt von `edit_file` (für Ausführung und Vorschau): (Datei, alter Text, Plan).
+fn edit_target(args: &Value, env: &AgentEnv) -> Result<(Resolved, TextFile, EditPlan), ToolErr> {
+    let ex = "{\"path\":\"src/main.rs\",\"old_string\":\"old text\",\"new_string\":\"new text\"}";
     let old = str_arg(args, "old_string").ok_or_else(|| err("bad_args", format!("old_string is missing. Example: {ex}")))?;
     let new = str_arg(args, "new_string").ok_or_else(|| err("bad_args", format!("new_string is missing (use \"\" to delete the text). Example: {ex}")))?;
     let all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
-    let tf = read_text(&root, &r, EDIT_MAX_FILE)?;
-    // Sensible Datei: keine Hinweise auf ihren Inhalt in Fehlermeldungen (Zeilennummern, ähnliche Zeilen).
-    let plan = plan_edit(&tf.text, tf.crlf, old, new, all, &r.rel).map_err(|(code, msg)| {
-        if paths::is_sensitive(&r.rel, &env.settings.sensitive) && matches!(code.as_str(), "no_match" | "ambiguous_match") {
-            (code, format!("old_string does not match exactly once in the sensitive file “{}”; ask the user for the exact text.", r.rel))
-        } else {
-            (code, msg)
+    let (r, tf) = edit_file_of(args, env, ex)?;
+    let plan = plan_edit(&tf.text, tf.crlf, old, new, all, &r.rel).map_err(|e| mask_sensitive(e, &r, env))?;
+    Ok((r, tf, plan))
+}
+
+/// Höchstens so viele Änderungen je `multi_edit`.
+pub const MULTI_EDIT_MAX: usize = 100;
+
+/// Ergebnis von `multi_edit` vor dem Schreiben.
+#[derive(Debug)]
+pub struct MultiPlan {
+    pub new_text: String,
+    /// Ersetzungen je Änderung (in der Reihenfolge der Änderungen).
+    pub counts: Vec<usize>,
+    /// Erste Zeile je Änderung (im Zwischenstand, auf den sie wirkte).
+    pub first_lines: Vec<usize>,
+    /// Mindestens eine Änderung nur mit Toleranz gefunden.
+    pub tolerant: bool,
+}
+
+/// Änderungen von `multi_edit` nacheinander auf den Zwischenstand anwenden (#509), ganz oder gar nicht: Scheitert eine,
+/// nennt der Fehler ihre Nummer (1-basiert und als Index in `edits`) und es entsteht kein Ergebnis. `edits` =
+/// (old_string, new_string, replace_all).
+pub fn plan_multi(text: &str, crlf: bool, edits: &[(String, String, bool)], rel: &str) -> Result<MultiPlan, (ToolErr, usize)> {
+    let mut cur = text.to_string();
+    let (mut counts, mut first_lines, mut tolerant) = (Vec::new(), Vec::new(), false);
+    for (i, (old, new, all)) in edits.iter().enumerate() {
+        let p = plan_edit(&cur, crlf, old, new, *all, rel).map_err(|e| (e, i))?;
+        counts.push(p.count);
+        first_lines.push(p.first_line);
+        tolerant |= p.tolerant;
+        cur = p.new_text;
+    }
+    Ok(MultiPlan { new_text: cur, counts, first_lines, tolerant })
+}
+
+/// Fehler einer Änderung von `multi_edit` mit ihrer Nummer; nichts wurde geschrieben.
+fn multi_err(e: ToolErr, i: usize, n: usize) -> ToolErr {
+    let (code, msg) = e;
+    (code, format!("Edit {} of {n} (edits[{i}]) failed: {msg} Nothing was written – fix this edit and send all edits again.", i + 1))
+}
+
+/// Änderungen aus den Argumenten von `multi_edit` (auch als JSON-Text, wie manche Modelle Listen schicken).
+fn multi_edits(args: &Value, ex: &str) -> Result<Vec<(String, String, bool)>, ToolErr> {
+    let parsed;
+    let list = match args.get("edits") {
+        Some(Value::Array(a)) => a,
+        Some(Value::String(t)) => {
+            parsed = serde_json::from_str::<Value>(t).ok().filter(Value::is_array).ok_or_else(|| err("bad_args", format!("edits must be an array of {{old_string, new_string, replace_all}}. Example: {ex}")))?;
+            parsed.as_array().expect("Liste")
         }
-    })?;
-    Ok((root, r, tf, plan))
+        _ => return Err(err("bad_args", format!("edits is missing; it must be an array of {{old_string, new_string, replace_all}}. Example: {ex}"))),
+    };
+    if list.is_empty() {
+        return Err(err("bad_args", format!("edits is empty – give at least one edit. Example: {ex}")));
+    }
+    if list.len() > MULTI_EDIT_MAX {
+        return Err(err("bad_args", format!("edits has {} entries; multi_edit takes at most {MULTI_EDIT_MAX} per call.", list.len())));
+    }
+    let n = list.len();
+    list.iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let bad = |what: &str| err("bad_args", format!("Edit {} of {n} (edits[{i}]): {what}. Nothing was written. Example: {ex}", i + 1));
+            let o = e.as_object().ok_or_else(|| bad("must be an object with old_string and new_string"))?;
+            let old = o.get("old_string").and_then(Value::as_str).ok_or_else(|| bad("old_string is missing"))?;
+            let new = o.get("new_string").and_then(Value::as_str).ok_or_else(|| bad("new_string is missing (use \"\" to delete the text)"))?;
+            let all = match o.get("replace_all") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(Value::String(t)) if t.eq_ignore_ascii_case("true") => true,
+                Some(Value::String(t)) if t.eq_ignore_ascii_case("false") => false,
+                Some(_) => return Err(bad("replace_all must be true or false")),
+            };
+            Ok((old.to_string(), new.to_string(), all))
+        })
+        .collect()
+}
+
+/// Ziel und neuer Inhalt von `multi_edit` (für Ausführung und Vorschau): (Datei, alter Text, Plan).
+fn multi_target(args: &Value, env: &AgentEnv) -> Result<(Resolved, TextFile, MultiPlan), ToolErr> {
+    let ex = "{\"path\":\"src/main.rs\",\"edits\":[{\"old_string\":\"a\",\"new_string\":\"b\"},{\"old_string\":\"c\",\"new_string\":\"d\"}]}";
+    let edits = multi_edits(args, ex)?;
+    let (r, tf) = edit_file_of(args, env, ex)?;
+    let plan = plan_multi(&tf.text, tf.crlf, &edits, &r.rel).map_err(|(e, i)| multi_err(mask_sensitive(e, &r, env), i, edits.len()))?;
+    Ok((r, tf, plan))
+}
+
+/// `multi_edit` (#509): mehrere Ersetzungen in einer Datei, ganz oder gar nicht, ein Schreibvorgang.
+pub fn multi_edit(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
+    let (r, tf, plan) = multi_target(args, env)?;
+    write_checked(&r, &with_bom(tf.bom, &plan.new_text))?;
+    let d = diff::diff(&tf.text, &plan.new_text, 0, 0);
+    let edits: Vec<Value> = plan.counts.iter().zip(&plan.first_lines).map(|(c, l)| json!({"replacements": c, "first_line": l})).collect();
+    let mut v = json!({ "path": r.rel, "edits": edits, "replacements": plan.counts.iter().sum::<usize>(), "lines_added": d.added, "lines_removed": d.removed });
+    if plan.tolerant {
+        v["note"] = json!("At least one edit matched with tolerance for trailing spaces and line endings.");
+    }
+    Ok(v)
 }
 
 fn with_bom(bom: bool, text: &str) -> Vec<u8> {
@@ -434,8 +541,8 @@ fn with_bom(bom: bool, text: &str) -> Vec<u8> {
 
 /// `edit_file`.
 pub fn edit_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
-    let (root, r, tf, plan) = edit_target(args, env)?;
-    write_checked(&root, &r, &with_bom(tf.bom, &plan.new_text))?;
+    let (r, tf, plan) = edit_target(args, env)?;
+    write_checked(&r, &with_bom(tf.bom, &plan.new_text))?;
     let d = diff::diff(&tf.text, &plan.new_text, 0, 0);
     let mut v = json!({ "path": r.rel, "replacements": plan.count, "first_line": plan.first_line, "lines_added": d.added, "lines_removed": d.removed });
     if plan.tolerant {
@@ -445,8 +552,8 @@ pub fn edit_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
 }
 
 /// Ziel und neuer Inhalt von `write_file`: (Datei, alter Inhalt falls vorhanden, zu schreibende Bytes, neuer Text).
-/// Ziel von `write_file`: Projektordner, Datei, alter Inhalt (falls vorhanden), zu schreibende Bytes, neuer Text.
-type WriteTarget = (Root, Resolved, Option<TextFile>, Vec<u8>, String);
+/// Ziel von `write_file`: Datei, alter Inhalt (falls vorhanden), zu schreibende Bytes, neuer Text.
+type WriteTarget = (Resolved, Option<TextFile>, Vec<u8>, String);
 
 fn write_target(args: &Value, env: &AgentEnv) -> Result<WriteTarget, ToolErr> {
     let root = paths::root(env)?;
@@ -460,20 +567,20 @@ fn write_target(args: &Value, env: &AgentEnv) -> Result<WriteTarget, ToolErr> {
     if r.is_dir {
         return Err(err("is_a_folder", format!("“{}” is a folder; give a file path inside it, e.g. {}/new.txt.", r.rel, r.rel)));
     }
-    let old = if r.exists { Some(read_text(&root, &r, EDIT_MAX_FILE)?) } else { None };
+    let old = if r.exists { Some(read_text(&r, EDIT_MAX_FILE)?) } else { None };
     let text = match &old {
         // Zeilenenden der vorhandenen Datei übernehmen, wenn der neue Inhalt nur LF hat.
         Some(o) if o.crlf && !content.contains("\r\n") => to_crlf(content),
         _ => content.to_string(),
     };
     let bytes = with_bom(old.as_ref().is_some_and(|o| o.bom), &text);
-    Ok((root, r, old, bytes, text))
+    Ok((r, old, bytes, text))
 }
 
 /// `write_file`.
 pub fn write_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
-    let (root, r, old, bytes, text) = write_target(args, env)?;
-    write_checked(&root, &r, &bytes)?;
+    let (r, old, bytes, text) = write_target(args, env)?;
+    write_checked(&r, &bytes)?;
     let d = diff::diff(old.as_ref().map_or("", |o| o.text.as_str()), &text, 0, 0);
     Ok(json!({ "path": r.rel, "created": old.is_none(), "bytes": bytes.len(), "lines": text.lines().count(), "lines_added": d.added, "lines_removed": d.removed }))
 }
@@ -485,10 +592,10 @@ pub fn move_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
     let from = paths::resolve(&root, env, path_arg(args, "source", ex)?, Access::Write)?;
     let to = paths::resolve(&root, env, path_arg(args, "destination", ex)?, Access::Write)?;
     if !from.exists {
-        return Err(paths::not_found(&root, &from, "Source", ex));
+        return Err(paths::not_found(&from, "Source", ex));
     }
-    if from.rel == "." {
-        return Err(err("bad_args", "The project folder itself cannot be moved."));
+    if from.is_base() {
+        return Err(err("bad_args", "The project folder (or an extra folder) itself cannot be moved."));
     }
     if to.exists {
         let same = from.path == to.path || (cfg!(any(windows, target_os = "macos")) && from.rel.to_lowercase() == to.rel.to_lowercase());
@@ -504,8 +611,8 @@ pub fn move_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
     {
         std::fs::create_dir_all(p).map_err(|e| paths::io_err(&to.rel, &e))?;
         let real = std::fs::canonicalize(p).map_err(|e| paths::io_err(&to.rel, &e))?;
-        if !real.starts_with(&root.canon) {
-            return Err(err("outside_project", "The destination folder is outside the project folder; nothing was moved."));
+        if !real.starts_with(&to.base.canon) {
+            return Err(err("outside_project", "The destination folder is outside the project folder or extra folder; nothing was moved."));
         }
     }
     std::fs::rename(&from.path, &to.path).map_err(|e| {
@@ -524,10 +631,10 @@ pub fn delete_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
     let ex = "{\"path\":\"old/unused.rs\"}";
     let r = paths::resolve(&root, env, path_arg(args, "path", ex)?, Access::Write)?;
     if !r.exists {
-        return Err(paths::not_found(&root, &r, "File", ex));
+        return Err(paths::not_found(&r, "File", ex));
     }
-    if r.rel == "." {
-        return Err(err("bad_args", "The project folder itself cannot be deleted."));
+    if r.is_base() {
+        return Err(err("bad_args", "The project folder (or an extra folder) itself cannot be deleted."));
     }
     crate::platform::trash::to_trash(&r.path).map_err(|e| err("trash_failed", format!("“{}” was not deleted: {e}", r.rel)))?;
     Ok(json!({ "path": r.rel, "recycled": true, "is_folder": r.is_dir, "note": "Moved to the recycle bin (the user can restore it)." }))
@@ -549,7 +656,7 @@ pub struct Preview {
     pub sensitive: bool,
 }
 
-/// Vorschau für die Freigabe-Zeile: Diff bei `edit_file`/`write_file` (gegen die Datei auf der Platte); bei
+/// Vorschau für die Freigabe-Zeile: Diff bei `edit_file`/`multi_edit`/`write_file` (gegen die Datei auf der Platte); bei
 /// `read_file`/`move_file` nur, wenn eine sensible Datei betroffen ist (Hinweis, kein „Immer“). `None` sonst.
 #[cfg(test)]
 pub fn preview(name: &str, args: &Value, env: &AgentEnv) -> Option<Preview> {
@@ -561,11 +668,16 @@ pub fn preview(name: &str, args: &Value, env: &AgentEnv) -> Option<Preview> {
 pub fn preview_with(name: &str, args: &Value, env: &AgentEnv, sensitive: bool) -> Option<Preview> {
     let p = match name {
         "edit_file" => match edit_target(args, env) {
-            Ok((_, r, tf, plan)) => Preview { path: r.rel, diff: Some(diff::diff(&tf.text, &plan.new_text, 3, PREVIEW_LINES)), tolerant: plan.tolerant, ..Preview::default() },
+            Ok((r, tf, plan)) => Preview { path: r.rel, diff: Some(diff::diff(&tf.text, &plan.new_text, 3, PREVIEW_LINES)), tolerant: plan.tolerant, ..Preview::default() },
+            Err((_, m)) => Preview { path: str_arg(args, "path").unwrap_or("").to_string(), error: Some(m), ..Preview::default() },
+        },
+        // #509: ein gemeinsamer Diff aller Änderungen (Ausgangsdatei gegen Endstand).
+        "multi_edit" => match multi_target(args, env) {
+            Ok((r, tf, plan)) => Preview { path: r.rel, diff: Some(diff::diff(&tf.text, &plan.new_text, 3, PREVIEW_LINES)), tolerant: plan.tolerant, ..Preview::default() },
             Err((_, m)) => Preview { path: str_arg(args, "path").unwrap_or("").to_string(), error: Some(m), ..Preview::default() },
         },
         "write_file" => match write_target(args, env) {
-            Ok((_, r, old, _, text)) => Preview { path: r.rel, diff: Some(diff::diff(old.as_ref().map_or("", |o| o.text.as_str()), &text, 3, PREVIEW_LINES)), new_file: old.is_none(), ..Preview::default() },
+            Ok((r, old, _, text)) => Preview { path: r.rel, diff: Some(diff::diff(old.as_ref().map_or("", |o| o.text.as_str()), &text, 3, PREVIEW_LINES)), new_file: old.is_none(), ..Preview::default() },
             Err((_, m)) => Preview { path: str_arg(args, "path").unwrap_or("").to_string(), error: Some(m), ..Preview::default() },
         },
         "read_file" if sensitive => Preview { path: str_arg(args, "path").unwrap_or("").to_string(), ..Preview::default() },
@@ -721,6 +833,104 @@ mod tests {
         assert_eq!(write_file(&json!({"path": ".git/hooks/post-checkout", "content": "x"}), &env).unwrap_err().0, "blocked");
         assert_eq!(delete_file(&json!({"path": "."}), &env).unwrap_err().0, "bad_args");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #509: `multi_edit` – nacheinander auf den Zwischenstand, ganz oder gar nicht, Fehler mit Nummer, CRLF wie edit_file.
+    #[test]
+    fn multi_edit_applies_all_edits_or_none() {
+        let (d, env) = tmp_root("multi");
+        std::fs::write(d.join("a.txt"), "one\ntwo\nthree\nx x\n").unwrap();
+        // jede Änderung wirkt auf das Ergebnis der vorigen (die dritte findet erst, was die ersten beiden schrieben)
+        let v = multi_edit(&json!({"path": "a.txt", "edits": [{"old_string": "one", "new_string": "1"}, {"old_string": "two", "new_string": "2"}, {"old_string": "1\n2", "new_string": "12"}, {"old_string": "x", "new_string": "y", "replace_all": true}]}), &env).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "12\nthree\ny y\n");
+        assert_eq!((v["path"].clone(), v["replacements"].clone(), v["edits"].as_array().unwrap().len()), (json!("a.txt"), json!(5), 4), "{v}");
+        assert_eq!(v["edits"][3], json!({"replacements": 2, "first_line": 3}));
+        // eine scheitert → nichts geschrieben, der Fehler nennt die Nummer
+        let before = std::fs::read_to_string(d.join("a.txt")).unwrap();
+        let e = multi_edit(&json!({"path": "a.txt", "edits": [{"old_string": "12", "new_string": "zwölf"}, {"old_string": "nope", "new_string": "x"}]}), &env).unwrap_err();
+        assert!(e.0 == "no_match" && e.1.starts_with("Edit 2 of 2 (edits[1]) failed") && e.1.contains("Nothing was written"), "{e:?}");
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), before, "ganz oder gar nicht");
+        // mehrdeutig ohne replace_all
+        let e = multi_edit(&json!({"path": "a.txt", "edits": [{"old_string": "y", "new_string": "z"}]}), &env).unwrap_err();
+        assert!(e.0 == "ambiguous_match" && e.1.starts_with("Edit 1 of 1"), "{e:?}");
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), before);
+        // falsche Argumente
+        for (args, want) in [
+            (json!({"path": "a.txt"}), "edits is missing"),
+            (json!({"path": "a.txt", "edits": []}), "edits is empty"),
+            (json!({"path": "a.txt", "edits": ["x"]}), "Edit 1 of 1 (edits[0]): must be an object"),
+            (json!({"path": "a.txt", "edits": [{"old_string": "12", "new_string": "a"}, {"old_string": "three"}]}), "Edit 2 of 2 (edits[1]): new_string is missing"),
+            (json!({"path": "a.txt", "edits": [{"old_string": "12", "new_string": "a", "replace_all": 3}]}), "replace_all must be true or false"),
+            (json!({"path": "a.txt", "edits": [{"old_string": "12", "new_string": "12"}]}), "Edit 1 of 1"),
+        ] {
+            let e = multi_edit(&args, &env).unwrap_err();
+            assert!(e.0 == "bad_args" && e.1.contains(want), "{args}: {e:?}");
+        }
+        let many: Vec<Value> = (0..=MULTI_EDIT_MAX).map(|_| json!({"old_string": "a", "new_string": "b"})).collect();
+        assert!(multi_edit(&json!({"path": "a.txt", "edits": many}), &env).unwrap_err().1.contains("at most"));
+        // Liste als JSON-Text (manche Modelle schicken das so)
+        multi_edit(&json!({"path": "a.txt", "edits": "[{\"old_string\": \"three\", \"new_string\": \"3\"}]"}), &env).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "12\n3\ny y\n");
+        // fehlende Datei: wie edit_file
+        assert_eq!(multi_edit(&json!({"path": "none.txt", "edits": [{"old_string": "a", "new_string": "b"}]}), &env).unwrap_err().0, "not_found");
+        // CRLF und BOM bleiben; LF in old_string trifft tolerant wie bei edit_file
+        std::fs::write(d.join("w.txt"), b"\xEF\xBB\xBFa\r\nb\r\nc\r\n").unwrap();
+        let v = multi_edit(&json!({"path": "w.txt", "edits": [{"old_string": "a\nb", "new_string": "A\nB"}, {"old_string": "c", "new_string": "C"}]}), &env).unwrap();
+        assert_eq!(std::fs::read(d.join("w.txt")).unwrap(), b"\xEF\xBB\xBFA\r\nB\r\nC\r\n");
+        assert!(v["note"].as_str().unwrap_or("").contains("tolerance"), "{v}");
+        let p = plan_multi("a\r\nb\r\n", true, &[("a".into(), "x\ny".into(), false), ("y\nb".into(), "z".into(), false)], "m").unwrap();
+        assert_eq!(p.new_text, "x\r\nz\r\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #509: Die Freigabe zeigt einen gemeinsamen Diff aller Änderungen (oder den kommenden Fehler) und ändert nichts;
+    /// sensible Dateien verraten in Fehlern nichts über ihren Inhalt.
+    #[test]
+    fn multi_edit_preview_shows_one_combined_diff() {
+        let (d, mut env) = tmp_root("multi-preview");
+        std::fs::write(d.join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let args = json!({"path": "a.txt", "edits": [{"old_string": "one", "new_string": "1"}, {"old_string": "four", "new_string": "4"}]});
+        let p = preview("multi_edit", &args, &env).unwrap();
+        let diff = p.diff.unwrap();
+        assert_eq!((diff.added, diff.removed, p.error, p.path), (2, 2, None, "a.txt".to_string()));
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "one\ntwo\nthree\nfour\n", "Vorschau ändert nichts");
+        let p = preview("multi_edit", &json!({"path": "a.txt", "edits": [{"old_string": "one", "new_string": "1"}, {"old_string": "zwei", "new_string": "2"}]}), &env).unwrap();
+        assert!(p.diff.is_none() && p.error.unwrap().contains("Edit 2 of 2"));
+        // sensible Datei: keine Zeilen oder Hinweise aus dem Inhalt
+        env.settings.sensitive = vec![".env".into()];
+        std::fs::write(d.join(".env"), "TOKEN=secret\n").unwrap();
+        let e = multi_edit(&json!({"path": ".env", "edits": [{"old_string": "TOKEN=x", "new_string": "y"}]}), &env).unwrap_err();
+        assert!(e.0 == "no_match" && e.1.contains("sensitive file") && !e.1.contains("line 1"), "{e:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #508: Datei-Werkzeuge im Zusatzordner wie im Projektordner (absolute Pfade); der Zusatzordner selbst bleibt.
+    #[test]
+    fn file_tools_work_in_extra_folders() {
+        let (d, mut env) = tmp_root("files-extra");
+        let (x, other) = super::super::paths::tests::tmp_extra("files-extra");
+        env.extra_dirs = vec![x.clone()];
+        let shown = paths::root(&env).unwrap().extras[0].shown.clone();
+        let v = write_file(&json!({"path": format!("{shown}/doc/n.md"), "content": "a\nb\n"}), &env).unwrap();
+        assert_eq!(v["path"], json!(format!("{shown}/doc/n.md")));
+        assert_eq!(std::fs::read_to_string(x.join("doc/n.md")).unwrap(), "a\nb\n");
+        multi_edit(&json!({"path": format!("{shown}/doc/n.md"), "edits": [{"old_string": "a", "new_string": "A"}, {"old_string": "b", "new_string": "B"}]}), &env).unwrap();
+        edit_file(&json!({"path": format!("{shown}/doc/n.md"), "old_string": "A", "new_string": "Z"}), &env).unwrap();
+        assert_eq!(std::fs::read_to_string(x.join("doc/n.md")).unwrap(), "Z\nB\n");
+        let (r, _) = read_file(&json!({"path": format!("{shown}/doc/n.md")}), &env).unwrap();
+        assert!(r["content"].as_str().unwrap_or("").contains('Z'), "{r}");
+        move_file(&json!({"source": format!("{shown}/doc/n.md"), "destination": format!("{shown}/doc/m.md")}), &env).unwrap();
+        assert!(x.join("doc/m.md").exists());
+        for bad in [json!({"path": shown.clone()})] {
+            assert_eq!(delete_file(&bad, &env).unwrap_err().0, "bad_args");
+        }
+        assert_eq!(move_file(&json!({"source": shown.clone(), "destination": "moved"}), &env).unwrap_err().0, "bad_args");
+        // nicht eingetragen: draußen
+        assert_eq!(write_file(&json!({"path": other.join("n.md").to_string_lossy(), "content": "x"}), &env).unwrap_err().0, "outside_project");
+        assert!(!other.join("n.md").exists());
+        for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
     }
 
     #[test]

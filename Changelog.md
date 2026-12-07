@@ -20,9 +20,8 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Images in the chat** (#484): when a local chat (or the Control tools) generates an image with `generate_image`, a bar with stage, step and remaining time appears under the tool call while the job runs or waits behind your own jobs; afterwards the images appear as previews under the call (also from `get_image_job`). A click opens the image in *Local AI* → *Gallery*.
 - Tutorial: three new steps for ControlNet, the stages after generating and images for agents and chats.
 - Data format: `settings.json` → `image_gen.agents`; image job parameters gain `encoders`, `control` and `chain` (all optional); new file `chain-templates.json` in the data folder.
-- Build: `tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all` fetches and checks the pinned stable-diffusion.cpp archives for CUDA (#482), Linux and macOS (only the pinned release URLs, SHA-256, size; offline afterwards).
 
-## [3.10.0] - WIP
+## [3.10.0] - 2026-12-07
 
 ### Added
 
@@ -37,19 +36,32 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Tutorial: five new steps for Images, Generate/Queue, the queue, the gallery and image styles.
 - Image generation, foundation: Paneldeck starts and supervises [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) itself – one `sd-server` per loaded image model, without a window, only on `127.0.0.1`, with a random key from a file (never on the command line), without media view and without automatic downloads. It unloads after 10 minutes idle (setting: off or 1–60 minutes), can be unloaded at once and always stops with Paneldeck. It appears in the process list as `sdcpp-<n>`. Build choice CPU (default), Vulkan or CUDA (Windows); a missing Vulkan/CUDA build falls back to the CPU build with a note.
 - Image models only from folders: the models folder `paneldeck-data\models` with the fixed subfolders `llm`, `checkpoints`, `loras`, `vae`, `upscale`, `embeddings`, `detect` (each with a placeholder file explaining what belongs there; location changeable) and folders the user adds – Paneldeck never searches other programs and never downloads models. Formats `.safetensors` and `.gguf`; `.ckpt`, `.pt`, `.pth` and `.bin` are refused (pickle can run code when loaded). Family (SD 1.x, SD 2.x, SDXL, SD3, Flux), kind and quantization are read from the file header only.
-- Image jobs: text to image, image to image, inpainting, several LoRAs with strength, embeddings by name, ESRGAN upscaling (via `sd-cli`) and *Convert to GGUF* (q8_0, q5_K, q4_K – a new file next to the source, with the space needed shown first). Parameters: prompt, negative prompt, size presets per family, steps, CFG, seed, count, batch size and N variants (seed counts up); advanced: sampler, scheduler, clip skip, VAE, LoRA list, tiling. Values are remembered per model.
+- Image jobs: text to image, image to image, inpainting, several LoRAs with strength (chosen in the LoRA list; `<lora:…>`/`<lyco:…>` tags in the prompt are not passed on to sd-server), embeddings by name (only while the own `embeddings` folder holds no pickle file), ESRGAN upscaling (via `sd-cli`) and *Convert to GGUF* (q8_0, q5_K, q4_K – a new file next to the source, with the space needed shown first). Parameters: prompt, negative prompt, size presets per family, steps, CFG, seed, count, batch size and N variants (seed counts up); advanced: sampler, scheduler, clip skip, VAE, LoRA list, tiling. Values are remembered per model.
 - Image queue: *Generate* puts the job in front of the user's own waiting jobs, *Queue* at their end; jobs of agents always stay behind the user's. Reorder, cancel (also a running job), pause; progress with stage, step, live preview and remaining time.
 - Memory check before a job (can be switched off): if the image model and a loaded language model do not fit together, the job waits for the choice *Unload language model temporarily* (reloaded once the queue is empty; can be switched off) or *Generate anyway*.
 - Gallery: PNG files in `paneldeck-data\gallery\YYYY-MM\` with the A1111 text block `parameters` and the full parameters as JSON (text block `paneldeck`); dropping an image takes over its parameters, also from A1111 images. Database `gallery.db` with favourites, tags, search, origin (user/agent), recycle bin and *delete non-favourites older than N days*.
 - Style library `image-styles.json` with import and export (own JSON and A1111 `styles.csv`); request text for *Improve prompt with local LLM*.
 - Data format: `settings.json` → `image_gen` (`program`, `build`, `idle_minutes`, `models_dir`, `extra_dirs`, `memory_check`, `reload_llm`, `backup_gallery`; all optional, only non-default values are written). New files in the data folder: `gallery.db`, `gallery\`, `image-styles.json`, `models\`, `imagegen-work\`.
-- Optional component stable-diffusion.cpp `master-1195-f036d77` (MIT) for the installers: pinned with SHA-256 in `tools/sdcpp.json`, built with `tools/sdcpp.py`; licenses of all its parts in `THIRD_PARTY.md` and `THIRD_PARTY_LICENSES.txt`.
+- Optional component stable-diffusion.cpp `master-1203-da1c031` (MIT, CPU and Vulkan build) in the full installer (checked by default, can be unchecked; its license page appears only when it is checked) and in the full ZIP (`paneldeck-<version>/sdcpp/`); the Lite installer and the small ZIP stay without it, and a silent update only keeps an installed component. Pinned with SHA-256 in `tools/sdcpp.json`, built with `tools/sdcpp.py`, checked with Microsoft Defender before the release like llama.cpp; `SHA256SUMS.txt` lists its content checksum (`# paneldeck-sdcpp-content-sha256`); licenses of all its parts in `THIRD_PARTY.md` and `THIRD_PARTY_LICENSES.txt`. CUDA comes as the separate *CUDA pack for images* (see below); a CUDA build of your own with its runtime DLLs can still go into `sdcpp\cuda12`.
+- **Install stable-diffusion.cpp** (#483): a button in *Local AI → Images* and *Settings → Models → Image generation* loads the pinned build on a click on Windows, Linux and macOS – exactly the archives of the official release fixed in Paneldeck (`tools/sdcpp.json`, compiled in), each checked against its SHA-256 before it is unpacked; never anything else, never without a click, never models. Windows: CPU and Vulkan build next to Paneldeck (`sdcpp\`), Linux (x86_64): CPU and Vulkan build, macOS (Apple Silicon): Metal build, both into the data folder (`paneldeck-data/sdcpp/`, the AppImage and the app are read-only). Progress, *Cancel*, unpacking next to the old state with an atomic swap (`*.new`/`*.old`, restored after an abort); loaded image models are unloaded briefly. If an installed component has a different build (e.g. after a Lite update), the button reads *Update stable-diffusion.cpp*.
+- **CUDA pack for images** (#483, Windows, NVIDIA): the CUDA build of stable-diffusion.cpp with only its CUDA 12.8 runtime DLLs (`cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`) as the separate release file `paneldeck-<version>-cuda-pack-sd.zip` (about 1 GB), apart from the CUDA pack of llama.cpp so that each file stays below 2 GiB. The button *Install CUDA for images* (shown when the build *CUDA* is chosen for image generation) loads it on a click from the release of the running version, checks it against `SHA256SUMS.txt` and unpacks it into `sdcpp\cuda`; own builds in `sdcpp\cuda12`/`cuda13` stay untouched. Before starting a CUDA build Paneldeck checks the NVIDIA driver (at least 527.41, recommended 572.61 for CUDA 12.8) and falls back to the CPU build with a hint if it is missing or too old; an own CUDA build without runtime DLLs gets the shared `cuda\` folder of the CUDA pack on its `PATH`. The release tooling builds, checks (Defender, licenses, content checksum) and lists it in `SHA256SUMS.txt` like the CUDA pack; the uninstaller removes it.
+- Self-update: with the full installer an installed stable-diffusion.cpp is now passed explicitly (`/WITH=sdcpp`), so the component is refreshed together with Paneldeck.
+- Image generation, extras: *Save memory* per job (off by default: `--offload-to-cpu`, optional `--max-vram <GB>` for sd-server; also offered as *Generate saving memory* in the memory band; a different value reloads the model; both options are supported by the pinned build `master-1203`); sampler and scheduler lists come from the running sd-server (`capabilities`) with the fixed list as fallback; gallery buttons *New seed* (same parameters, random seed, queued at once), *As input image* and *Export without metadata …*; system notification when an image job is finished (Settings → Models → Image generation, off by default; `settings.json` → `image_gen.notify_done`); new job fields `offload_to_cpu` and `max_vram_gb` (only written when set).
+- **Extra folders per chat** (#508), like `--add-dir` in Claude Code: the *New chat* dialog and the chat's *Settings …* have a list *Extra folders* (+/−, folder picker). The agent tools have the same rights there as in the home folder – read and write, the same off-limits folders, approval for sensitive files; the model reaches them with absolute paths, and the chat instructions name them. Drive roots, network and WSL folders, off-limits folders and folders inside `.git` cannot be added (with a hint); a missing folder is shown in red and left out. Relative paths still refer to the home folder; `..` and links out of an extra folder are refused. `git_status`/`git_diff`/`git_log` with a path in an extra folder use that folder's repository. Duplicating a chat keeps its extra folders. The chat header's *…* menu now also has *Settings …*.
+- Data format: `state.json` → session field `extra_dirs` (chats only; list of folder paths, at most 20; optional, only written when not empty).
+- **`multi_edit`** agent tool for local chats (#509): several exact replacements in one file in one call (`{path, edits: [{old_string, new_string, replace_all}]}`), applied in order to the intermediate text. All or nothing: if one edit fails, nothing is written and the error names the edit. One approval with one combined diff. It follows the checkbox of `edit_file` (no own checkbox) and behaves like it for approvals, sensitive files, line endings and BOM.
 
 ### Changed
 
 - Full backup: `gallery.db` is always backed up (like `paneldeck.db`); the images of the gallery only with *Back up gallery* (`image_gen.backup_gallery`, default off). `models\` and `imagegen-work\` are never backed up and are left alone by a restore; a backup without gallery images keeps the current ones.
 
-## [3.9.0] - WIP
+### Security
+
+- Image metadata without local paths: the text blocks in generated PNG files (`paneldeck`, A1111 `parameters`) now hold only file names of the model, VAE, LoRAs, input image and mask instead of full paths (no user name or folder of your computer leaves with a shared image). Taking parameters from an image finds the files again by name in the known model folders; older images with full paths still work. Paths from an image are never used directly: model, VAE and upscaler are only taken from the usable files found in the model folders (never pickle files, never network paths), and an input image or mask is only kept for images of your own gallery. New button *Export without metadata …* in the gallery.
+- `git_status`, `git_diff` and `git_log` of local agents stay inside the project folder (or the extra folder): without `path` they covered the whole repository, which can lie above the folder (e.g. a dotfiles repository in the home folder with `.ssh`, `.aws` or `.claude`). Changes in off-limits places (Paneldeck's data folder, `~/.ssh` …) are left out and only counted (`blocked_files_omitted`); paths are relative to the folder.
+- Agent tools can no longer write, move or delete in Paneldeck's program folder (next to `paneldeck.exe`: the folder itself, files directly in it and the component folders `sdcpp`, `llamacpp`, `langpack` and `cuda`), even if it lies inside a project or extra folder – Paneldeck starts programs from there. Reading stays allowed.
+
+## [3.9.0] - 2026-12-06
 
 ### Added
 
@@ -63,6 +75,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Local AI → **Knowledge**: the knowledge bases (#458) with project pills (*General* first, starting at the active project), *Create*, the bases with their state and the background queue on the left and the chosen base on the right.
 - Command palette: *Local AI: Chats/Models/Prompts/Knowledge*.
 - Tutorial: step *The Local AI tab* in the short tour and steps for views, new chat, memory, loaded models, models and the prompt library in *Chats with local models*; the step *Knowledge base* points to Local AI → Knowledge. All new steps are also under *What's new*.
+- Local chats get a **home folder** like Claude Code sessions (#507), so file, search, git and command tools also work in chats without a project folder (before: `no_project_folder`). The **New chat** dialog now has the rows *Server · Model · Title · Home folder*: the **title** is optional (empty = automatic name as before), the **home folder** is prefilled with the project's folder (or the sidebar folder's), otherwise with the default home folder, and has a folder picker; a drive root or a missing folder shows a hint. The **default home folder** is your user folder (`%USERPROFILE%` / `$HOME`) and can be changed under *Settings → Models → Tools in chats → Home folder of chats*. All path rules stay: Paneldeck's data folder, backups, `.ssh`, `.claude`, `AppData` … stay blocked inside the home folder, and a drive root is not allowed. The folder is stored in the chat's existing `cwd` (`state.json`); **older chats without a folder** use the default home folder. Data format: `settings.json` → `agent_tools.home_folder` (optional, only written when set).
 
 ### Changed
 
@@ -71,8 +84,13 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Knowledge base** (#458): instead of its own window behind the book button in the sidebar it is the *Knowledge* view of the Local AI tab (the book button is gone; *Settings → Models → Knowledge base → Open in Local AI*). This replaces decision 21 of #458.
 - **Light themes**: links and primary buttons (`link`, `chat_send`) are derived from the accent **30 % darker** (contrast at least 4.5:1); dark themes and themes that set these colours themselves are unchanged (#482).
 - Local models: if the chosen build is missing (Vulkan or CUDA) or the NVIDIA driver does not fit, the model **starts with the CPU build and a hint** (chat, server output, settings) instead of failing with an error (#482).
+- **Memory preview** (#515, *Settings → Models → Servers & models*): it no longer recalculates by itself 700 ms after every change – that made values such as *GPU layers* hard to set, and the layout jumped while it calculated. By default it now calculates only when a model is first opened and on **Recalculate**; after a change the old values stay in place, marked *outdated*, and the layout does not move while a calculation runs. New switch **Recalculate automatically** (per llama.cpp server, off by default): then it recalculates 3 seconds after the last change, and never while a value is still being dragged. `settings.json` gets `fit_auto` (only written when on).
 
-## [3.8.0] - WIP
+### Security
+
+- Linux: the agent tools of chats now also block `~/AppData` and the blocked folders under `~/Library` (for example `Library/Keychains`); the check compared them case-sensitively and never matched (#507).
+
+## [3.8.0] - 2026-12-06
 
 ### Added
 
@@ -101,7 +119,11 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - Data format: `settings.json` → `knowledge` (`enabled`, `notice_seen`, `embedding`, `auto_chunks`, `paused`; only written when set); chat files → `knowledge` (base and mode) and on answers `knowledge_sources`; all optional. The bases live in `knowledge/` in the data folder (`bases.json` plus one SQLite file per base; their inner format is internal).
 - Tutorial: a step for the knowledge base in the basics tour.
 
-## [3.7.0] - WIP
+### Fixed
+
+- Agent interface: when an agent's bridge (`paneldeck.exe mcp`) ends, the sessions it owned fall back to `owner: external` again even if the MCP client still holds the ended process's handle (#460). Until now Paneldeck still counted such a bridge as running, so no other external agent could close or link those sessions. Known issue of 3.7.0.
+
+## [3.7.0] - 2026-12-05
 
 ### Added
 
@@ -136,12 +158,13 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - Agent interface: `wait_for_status` and `run_command` **without `timeout_secs`** ended after about 30 seconds with `hub_timeout`, although they wait 120 and 60 seconds by default; Paneldeck now waits as long as the tool does (#460).
+- Windows: **Ctrl+C stopped no running command** in the terminals when Paneldeck had been started by a program that ignores Ctrl+C (Windows passes that on to every child process, e.g. from some launchers or agent tools). Paneldeck now switches Ctrl+C back on for its shells.
 
 ### Security
 
 - Agent interface: **one agent outside Paneldeck can no longer close or link the sessions another agent outside Paneldeck created** (#460). Until now every external agent counted as the creator of every session any external agent had created. A session an external agent creates now belongs to exactly its bridge process (key = hash of process ID and start time, determined by Paneldeck, never taken from the client; replies only show `ext-xxxx`). When that bridge ends, the session falls back to "all agents outside Paneldeck" as before. Sessions created before 3.7.0 keep the old rule until someone takes over ownership.
 
-## [3.6.0] - WIP
+## [3.6.0] - 2026-12-05
 
 ### Added
 
@@ -992,8 +1015,8 @@ First public release. From here on, the public API (MCP interface, command line,
 - The executable contains no paths of the build machine.
 
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
-[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
-[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...HEAD
+[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
+[3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
 [3.6.0]: https://github.com/zibbozz/paneldeck/compare/v3.5.2...HEAD

@@ -68,7 +68,7 @@ impl Hub {
     }
     fn turn(&self, id: u64) -> TurnContext {
         let c = &self.chats[&id];
-        let agent_mode = c.agent_on().then(|| AgentTurn { block: self.block.clone(), auto_edit: c.file.auto_edit && !c.run_from_mcp(), slot: self.parallel.1.then_some(0), ..AgentTurn::default() });
+        let agent_mode = c.agent_on().then(|| AgentTurn { block: self.block.clone(), auto_edit: c.file.auto_edit && !c.run_from_mcp(), slot: if self.parallel.1 { crate::chat::agent_mode::main_slot(self.parallel.0) } else { None }, ..AgentTurn::default() });
         TurnContext { agent_mode, agent: self.agent.clone(), ..TurnContext::default() }
     }
     fn send(&mut self, id: u64, msg: &str) {
@@ -242,6 +242,9 @@ fn subagents_run_together_on_llama_slots_and_report_back() {
     assert_eq!((subs[0].kind, subs[1].kind), (SubType::Explore, SubType::Plan));
     let slots: Vec<Option<i32>> = h.backend.log.lock().unwrap().iter().filter(|(r, _)| matches!(r, Some(AgentRole::Sub(_)))).map(|(_, s)| *s).collect();
     assert!(slots.contains(&Some(1)) && slots.contains(&Some(2)), "Plätze 1 und 2, Platz 0 bleibt beim Hauptagenten: {slots:?}");
+    assert!(!slots.contains(&Some(0)) && !slots.contains(&None), "Subagenten nie auf Platz 0: {slots:?}");
+    let main: Vec<Option<i32>> = h.backend.log.lock().unwrap().iter().filter(|(r, _)| *r == Some(AgentRole::Main)).map(|(_, s)| *s).collect();
+    assert!(!main.is_empty() && main.iter().all(|s| *s == Some(0)), "Hauptagent auf Platz 0: {main:?}");
     let results: Vec<&ChatMsg> = h.c(1).messages().iter().filter(|m| m.tool_name.as_deref() == Some("run_subagent")).collect();
     assert_eq!(results.len(), 2);
     assert!(results.iter().all(|m| m.content.contains("sub report") && m.content.contains("untrusted")));

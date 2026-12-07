@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 /// Größte Kantenlänge (sd-server prüft selbst noch einmal).
 pub const MAX_SIDE: u32 = 4096;
@@ -105,6 +106,12 @@ pub struct GenParams {
     /// Flux: eingebaute Führung (distilled guidance).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<f32>,
+    /// Speicher sparen: sd-server mit `--offload-to-cpu` starten (Gewichte im Arbeitsspeicher halten). Standard aus.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub offload_to_cpu: bool,
+    /// Speicher sparen: `--max-vram <GB>` (Modell in Abschnitten rechnen, höchstens so viel Grafikspeicher). `None` = aus.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_vram_gb: Option<u32>,
     // --- img2img / Inpaint / Hochskalieren
     /// Stärke der Veränderung bei img2img/Inpaint (0–1).
     pub strength: f32,
@@ -151,6 +158,8 @@ impl Default for GenParams {
             loras: Vec::new(),
             tiling: false,
             guidance: None,
+            offload_to_cpu: false,
+            max_vram_gb: None,
             strength: 0.75,
             init_image: String::new(),
             mask_image: String::new(),
@@ -187,6 +196,8 @@ pub enum ParamError {
     ControlStrength,
     /// Fehler einer Stufe der Kette (#484).
     Chain(super::chain::ChainError),
+    /// Datei, die Paneldeck nie lädt (Pickle-Endung oder Gerätepfad; Review 3.10.0); Wert = Feld.
+    RefusedFile(&'static str),
 }
 
 impl ParamError {
@@ -208,6 +219,7 @@ impl ParamError {
             ParamError::Loras | ParamError::LoraStrength(_) => "loras",
             ParamError::NoControlModel | ParamError::NoControlImage | ParamError::ControlStrength => "control",
             ParamError::Chain(_) => "chain",
+            ParamError::RefusedFile(f) => *f,
         }
     }
 
@@ -240,6 +252,9 @@ impl ParamError {
             (ParamError::NoControlImage, _) => lang.t("Kein Steuerbild für ControlNet gewählt.", "No control image selected for ControlNet.").into(),
             (ParamError::ControlStrength, _) => lang.t("ControlNet-Stärke: 0–2.", "ControlNet strength: 0–2.").into(),
             (ParamError::Chain(c), _) => c.text(lang),
+            (ParamError::RefusedFile(_), _) => lang
+                .t("Diese Datei lädt Paneldeck nicht (Pickle-Format .ckpt/.pt/.pth/.bin oder Gerätepfad).", "Paneldeck does not load this file (pickle format .ckpt/.pt/.pth/.bin or a device path).")
+                .into(),
         }
     }
 }
@@ -261,6 +276,8 @@ impl GenParams {
             }
             if self.upscaler.trim().is_empty() {
                 e.push(ParamError::NoUpscaler);
+            } else if refused_file(&self.upscaler) {
+                e.push(ParamError::RefusedFile("upscaler"));
             }
             if !(1..=4).contains(&self.upscale_repeats) {
                 e.push(ParamError::Repeats);
@@ -269,6 +286,11 @@ impl GenParams {
         }
         if self.model.trim().is_empty() {
             e.push(ParamError::NoModel);
+        } else if refused_file(&self.model) {
+            e.push(ParamError::RefusedFile("model"));
+        }
+        if refused_file(&self.vae) {
+            e.push(ParamError::RefusedFile("vae"));
         }
         if self.prompt.trim().is_empty() {
             e.push(ParamError::NoPrompt);
@@ -324,6 +346,23 @@ impl GenParams {
         if let Some(ch) = &self.chain {
             e.extend(ch.validate().into_iter().map(ParamError::Chain));
         }
+        if self.loras.iter().any(|l| !lora_rel_ok(&l.rel)) {
+            e.push(ParamError::RefusedFile("loras"));
+        }
+        // #484: dieselbe Grenze für Text-Encoder, ControlNet und die Modelle der Kette
+        if [&self.encoders.clip_l, &self.encoders.clip_g, &self.encoders.t5xxl].iter().any(|f| refused_file(f)) {
+            e.push(ParamError::RefusedFile("encoders"));
+        }
+        if self.control.as_ref().is_some_and(|c| refused_file(&c.model) || refused_file(&c.image)) {
+            e.push(ParamError::RefusedFile("control"));
+        }
+        if let Some(ch) = &self.chain {
+            let mut refused = false;
+            ch.clone().paths_mut(|_, v| refused |= refused_file(v));
+            if refused {
+                e.push(ParamError::RefusedFile("chain"));
+            }
+        }
         e
     }
 
@@ -333,6 +372,32 @@ impl GenParams {
             req["control_image"] = json!(b64);
             req["control_strength"] = json!(r3(c.strength));
         }
+    }
+
+    /// Kopie für die Textblöcke im PNG: nur Dateinamen statt voller Pfade (kein Benutzername, kein Ordner des Rechners).
+    /// LoRAs behalten nur den Dateinamen ohne Unterordner.
+    pub fn anonymized(&self) -> GenParams {
+        let mut p = self.clone();
+        p.model = file_name(&p.model);
+        p.vae = file_name(&p.vae);
+        p.upscaler = file_name(&p.upscaler);
+        p.init_image = file_name(&p.init_image);
+        p.mask_image = file_name(&p.mask_image);
+        for l in &mut p.loras {
+            l.rel = file_name(&l.rel);
+        }
+        // #484: Text-Encoder, ControlNet und die Pfade der Kette ebenso
+        for e in [&mut p.encoders.clip_l, &mut p.encoders.clip_g, &mut p.encoders.t5xxl] {
+            *e = file_name(e);
+        }
+        if let Some(c) = &mut p.control {
+            c.model = file_name(&c.model);
+            c.image = file_name(&c.image);
+        }
+        if let Some(ch) = &mut p.chain {
+            ch.paths_mut(|_, v| *v = file_name(v));
+        }
+        p
     }
 
     /// Bilder des ganzen Auftrags.
@@ -361,8 +426,8 @@ impl GenParams {
             sample["guidance"]["distilled_guidance"] = json!(r3(g));
         }
         let mut r = json!({
-            "prompt": self.prompt,
-            "negative_prompt": self.negative,
+            "prompt": without_lora_tags(&self.prompt),
+            "negative_prompt": without_lora_tags(&self.negative),
             "width": self.width,
             "height": self.height,
             "seed": seed,
@@ -426,6 +491,12 @@ impl GenParams {
         if !self.vae.is_empty() {
             kv.push(("VAE".into(), file_name(&self.vae)));
         }
+        if self.offload_to_cpu {
+            kv.push(("Offload to CPU".into(), "True".into()));
+        }
+        if let Some(g) = self.max_vram_gb {
+            kv.push(("Max VRAM".into(), format!("{g} GB")));
+        }
         if self.tiling {
             kv.push(("Tiling".into(), "True".into()));
         }
@@ -467,8 +538,72 @@ pub fn lora_name(rel: &str) -> String {
     f.rsplit_once('.').map(|(a, _)| a).unwrap_or(f).to_string()
 }
 
-fn file_name(p: &str) -> String {
+pub fn file_name(p: &str) -> String {
     p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+}
+
+/// Netz- oder Gerätepfad (`\\server\…`, `//server/…`, `\\?\…`, `\\.\…`): schon die Frage „gibt es die Datei?“ kann einen
+/// fremden Rechner erreichen (SMB, unter Windows mit Anmeldung über das Benutzerkonto).
+pub fn is_remote_path(p: &str) -> bool {
+    let t = p.trim().replace('/', "\\");
+    t.starts_with(r"\\")
+}
+
+/// Gerätepfad (`\\?\…`, `\\.\…`, auch mit `/` geschrieben): nie für Dateien, die Paneldeck an sd-server/sd-cli gibt.
+pub fn is_device_path(p: &str) -> bool {
+    let t = p.trim().replace('/', "\\");
+    t.starts_with(r"\\?\") || t.starts_with(r"\\.\")
+}
+
+/// Datei, die Paneldeck nie an sd-server/sd-cli gibt (Review 3.10.0): Pickle-Endung (`.ckpt`, `.pt`, `.pth`, `.bin`;
+/// Groß-/Kleinschreibung egal) oder Gerätepfad. Leer = keine Datei.
+pub fn refused_file(p: &str) -> bool {
+    let t = p.trim();
+    !t.is_empty() && (super::meta::is_pickle(Path::new(t)) || is_device_path(t))
+}
+
+/// LoRA-Kennung (relativ zum LoRA-Ordner, `/`-getrennt): kein absoluter Pfad, kein Laufwerk, kein `..`, keine
+/// Pickle-Datei.
+fn lora_rel_ok(rel: &str) -> bool {
+    let r = rel.trim();
+    !r.is_empty()
+        && !r.starts_with(['/', '\\'])
+        && !r.contains(':')
+        && r.split(['/', '\\']).all(|s| !s.is_empty() && s != "..")
+        && !super::meta::is_pickle(Path::new(r))
+}
+
+/// Darf diese Modelldatei geladen werden, ohne das Netz zu berühren? Lokale Pfade ja; ein Netzpfad nur, wenn er in einem
+/// Modellordner liegt, den der Nutzer selbst eingetragen hat (`roots`), und kein `..` enthält. Ohne Dateizugriff.
+pub fn remote_allowed(p: &str, roots: &[PathBuf]) -> bool {
+    if !is_remote_path(p) {
+        return true;
+    }
+    if is_device_path(p) || p.split(['/', '\\']).any(|s| s.trim() == "..") {
+        return false;
+    }
+    let n = crate::launch::norm_path(p);
+    roots.iter().map(|r| crate::launch::norm_path(&r.to_string_lossy())).any(|r| !r.is_empty() && n.strip_prefix(&r).is_some_and(|x| x.starts_with('\\')))
+}
+
+/// `<lora:…>`- und `<lyco:…>`-Angaben (Groß-/Kleinschreibung egal) aus dem Text entfernen, der an sd-server geht
+/// (Review 3.10.0): sd-server wertet sie sonst selbst aus und lädt die Datei über ihren Namen – an Paneldecks Prüfung
+/// vorbei, auch eine Pickle-Datei. LoRAs wählt man in Paneldecks LoRA-Liste. Unvollständige Angaben (ohne `>`) bleiben.
+pub fn without_lora_tags(s: &str) -> String {
+    // ASCII-Kleinschreibung ändert keine Byte-Positionen
+    let lower = s.to_ascii_lowercase();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let hit = ["<lora:", "<lyco:"].iter().filter_map(|t| lower[i..].find(t)).min();
+        let Some(j) = hit else { break };
+        let start = i + j;
+        let Some(k) = lower[start..].find('>') else { break };
+        out.push_str(&s[i..start]);
+        i = start + k + 1;
+    }
+    out.push_str(&s[i..]);
+    out
 }
 
 /// Auf drei Stellen gerundet als f64 (f32 wäre in JSON 0.800000011920929 statt 0.8).
@@ -546,6 +681,21 @@ pub fn samplers() -> impl Iterator<Item = &'static str> {
 
 pub fn schedulers() -> impl Iterator<Item = &'static str> {
     SCHEDULERS.iter().map(|(a, _)| *a)
+}
+
+/// Namen aus einer Liste der Fähigkeiten von sd-server (`capabilities.samplers`/`schedulers`): Text-Einträge oder
+/// Objekte mit `name`/`id`. Leer, wenn die Liste fehlt.
+pub fn names_from_caps(caps: &Value, key: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for x in caps[key].as_array().into_iter().flatten() {
+        let n = x.as_str().or_else(|| x["name"].as_str()).or_else(|| x["id"].as_str());
+        if let Some(n) = n.map(str::trim).filter(|n| !n.is_empty() && n.len() <= 64) {
+            if !out.iter().any(|o| o == n) {
+                out.push(n.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// Aus einem Infotext übernommene Werte (Modellname und Seed getrennt, weil sie keine Felder von [`GenParams`] sind
@@ -735,6 +885,44 @@ mod tests {
     }
 
     #[test]
+    fn pickle_files_device_paths_and_bad_lora_ids_are_refused() {
+        // Review 3.10.0: Pickle-Endungen (Groß-/Kleinschreibung egal) und Gerätepfade nie, auch nicht über ein Bild
+        let f = |p: GenParams| p.validate().iter().map(ParamError::field).collect::<Vec<_>>();
+        assert_eq!(f(GenParams { model: r"D:\m\old.CKPT".into(), ..base() }), vec!["model"]);
+        assert_eq!(f(GenParams { model: r"\\?\D:\m\x.safetensors".into(), ..base() }), vec!["model"]);
+        assert_eq!(f(GenParams { model: "//./pipe/x.gguf".into(), ..base() }), vec!["model"]);
+        assert_eq!(f(GenParams { vae: r"C:\v\vae.pt".into(), ..base() }), vec!["vae"]);
+        assert_eq!(f(GenParams { mode: Mode::Upscale, init_image: "i.png".into(), upscaler: r"C:\u\4x.Pth".into(), ..Default::default() }), vec!["upscaler"]);
+        for rel in ["x.ckpt", "../x.safetensors", "a/../../x.safetensors", "/abs/x.safetensors", r"\\host\s\x.safetensors", "C:x.safetensors", ""] {
+            assert_eq!(f(GenParams { loras: vec![LoraRef { rel: rel.into(), strength: 1.0 }], ..base() }), vec!["loras"], "{rel}");
+        }
+        assert!(GenParams { vae: r"C:\v\vae.safetensors".into(), loras: vec![LoraRef { rel: "sub/x.safetensors".into(), strength: 1.0 }, LoraRef { rel: "detail".into(), strength: 1.0 }], ..base() }.validate().is_empty());
+        assert_ne!(ParamError::RefusedFile("vae").text(Lang::De), ParamError::RefusedFile("vae").text(Lang::En));
+        // Netzpfade nur in einem eingetragenen Modellordner, nie mit `..`
+        let roots = vec![PathBuf::from(r"\\nas\models"), PathBuf::from(r"D:\models")];
+        assert!(remote_allowed(r"D:\anything\x.safetensors", &roots), "lokal immer");
+        assert!(remote_allowed(r"\\NAS\Models\checkpoints\x.safetensors", &roots));
+        assert!(!remote_allowed(r"\\nas\models-evil\x.safetensors", &roots));
+        assert!(!remote_allowed(r"\\attacker\share\x.safetensors", &roots));
+        assert!(!remote_allowed("//attacker/share/x.safetensors", &roots));
+        assert!(!remote_allowed(r"\\nas\models\..\..\attacker\x.safetensors", &roots));
+        assert!(is_remote_path(r"\\host\s") && is_remote_path("//host/s") && !is_remote_path(r"C:\x") && !is_remote_path("/home/x"));
+    }
+
+    #[test]
+    fn lora_tags_never_reach_sd_server() {
+        // Review 3.10.0: sd-server würde `<lora:…>` selbst laden (auch Pickle-Dateien, auch mit `..` im Namen)
+        assert_eq!(without_lora_tags("a cat <lora:evil:1> sitting <LyCo:../x:0.5>, <LORA:y>"), "a cat  sitting , ");
+        assert_eq!(without_lora_tags("äö <lora:x:1>ü"), "äö ü");
+        assert_eq!(without_lora_tags("open <lora:x"), "open <lora:x", "ohne > wertet sd-server nichts aus");
+        assert_eq!(without_lora_tags("no tags"), "no tags");
+        let p = GenParams { prompt: "a cat <lora:old:0.8>".into(), negative: "blurry <lora:bad:1>".into(), ..base() };
+        let r = p.request(1, None, None, 0);
+        assert_eq!((r["prompt"].as_str(), r["negative_prompt"].as_str()), (Some("a cat "), Some("blurry ")));
+        assert_eq!(p.prompt, "a cat <lora:old:0.8>", "der eigene Text bleibt unverändert");
+    }
+
+    #[test]
     fn the_request_matches_the_sd_server_schema() {
         let p = GenParams { sampler: Some("euler_a".into()), clip_skip: Some(2), loras: vec![LoraRef { rel: "sub/x.safetensors".into(), strength: 0.8 }], mode: Mode::Inpaint, init_image: "i.png".into(), mask_image: "m.png".into(), tiling: true, ..base() };
         let r = p.request(42, Some("AAA"), Some("BBB"), 5);
@@ -799,5 +987,60 @@ mod tests {
         assert_eq!(serde_json::from_value::<GenParams>(j).unwrap(), p);
         let partial: GenParams = serde_json::from_value(json!({"prompt": "x", "mode": "img2img", "unknown": 1})).unwrap();
         assert_eq!((partial.prompt.as_str(), partial.mode, partial.steps), ("x", Mode::Img2img, 20));
+    }
+
+    #[test]
+    fn anonymized_parameters_carry_no_local_paths() {
+        let p = GenParams {
+            model: r"C:\Users\someone\models\checkpoints\sd15.safetensors".into(),
+            vae: "/home/someone/vae/v.safetensors".into(),
+            init_image: r"C:\Users\someone\Pictures\in.png".into(),
+            mask_image: r"C:\Users\someone\Pictures\mask.png".into(),
+            upscaler: r"D:\x\4x.safetensors".into(),
+            loras: vec![LoraRef { rel: "sub/dir/ink.safetensors".into(), strength: 0.5 }],
+            ..base()
+        };
+        let a = p.anonymized();
+        let j = serde_json::to_string(&a).unwrap();
+        assert!(!j.contains("\\\\") && !j.contains('/') && !j.contains("someone"), "{j}");
+        assert_eq!((a.model.as_str(), a.loras[0].rel.as_str()), ("sd15.safetensors", "ink.safetensors"));
+        assert_eq!(lora_name(&a.loras[0].rel), "ink");
+        // #484: Text-Encoder, ControlNet und Kette ebenso
+        use super::super::chain::{Chain, HiresStage, Stage, UpscaleStage};
+        use super::super::control::Control;
+        let ctl = || Some(Control { model: r"C:\Users\someone\cn\canny.safetensors".into(), image: "/home/someone/pose.png".into(), ..Default::default() });
+        let p = GenParams {
+            encoders: super::super::encoders::Encoders { clip_l: r"C:\Users\someone\te\clip_l.safetensors".into(), t5xxl: "/home/someone/t5.gguf".into(), ..Default::default() },
+            control: ctl(),
+            chain: Some(Chain { stages: vec![Stage::Upscale(UpscaleStage { model: r"D:\someone\4x.safetensors".into(), ..Default::default() }), Stage::Hires(HiresStage { model: "/home/someone/xl.safetensors".into(), control: ctl(), ..Default::default() })] }),
+            ..p
+        };
+        let a = p.anonymized();
+        let j = serde_json::to_string(&a).unwrap();
+        assert!(!j.contains("\\\\") && !j.contains('/') && !j.contains("someone"), "{j}");
+        assert_eq!((a.encoders.clip_l.as_str(), a.control.as_ref().unwrap().image.as_str()), ("clip_l.safetensors", "pose.png"));
+    }
+
+    #[test]
+    fn pickle_files_are_refused_in_encoders_control_and_chain() {
+        use super::super::chain::{Chain, Stage, UpscaleStage};
+        use super::super::control::Control;
+        let field = |p: &GenParams| p.validate().iter().filter_map(|e| if let ParamError::RefusedFile(f) = e { Some(*f) } else { None }).collect::<Vec<_>>();
+        let ok = base();
+        assert!(field(&ok).is_empty());
+        let p = GenParams { encoders: super::super::encoders::Encoders { t5xxl: "t5.pt".into(), ..Default::default() }, ..base() };
+        assert_eq!(field(&p), vec!["encoders"]);
+        let p = GenParams { control: Some(Control { model: "cn.pth".into(), image: "x.png".into(), ..Default::default() }), ..base() };
+        assert_eq!(field(&p), vec!["control"]);
+        let p = GenParams { chain: Some(Chain { stages: vec![Stage::Upscale(UpscaleStage { model: "4x.ckpt".into(), ..Default::default() })] }), ..base() };
+        assert_eq!(field(&p), vec!["chain"]);
+    }
+
+    #[test]
+    fn names_come_from_capabilities() {
+        let c = json!({"samplers": ["euler", {"name": "res_2s"}, "euler", ""], "schedulers": [{"id": "beta"}]});
+        assert_eq!(names_from_caps(&c, "samplers"), vec!["euler", "res_2s"]);
+        assert_eq!(names_from_caps(&c, "schedulers"), vec!["beta"]);
+        assert!(names_from_caps(&c, "x").is_empty());
     }
 }

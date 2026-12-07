@@ -1,76 +1,79 @@
 {
   "format": 1,
-  "comment": "Bundled stable-diffusion.cpp (#483): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/leejet/stable-diffusion.cpp/releases (sd-server for generation, sd-cli for ESRGAN upscaling and GGUF conversion; no models, no automatic downloads: --autodl stays off). sha256 = the GitHub asset digest, verified by tools/sdcpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. other_assets = pinned assets of the same build (CUDA pack #482, Linux, macOS): fetched and scanned with tools/sdcpp.py fetch|scan --platform cuda|linux|macos|all (same URL, sha256 and size checks); not part of the Windows component.",
-  "build": "master-1195-f036d77",
-  "release": "master-1195-f036d77 (2026-12-04)",
-  "commit": "f036d778c08c8dc7173adda072848cd89f22e47f",
+  "comment": "Bundled stable-diffusion.cpp (#483): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/leejet/stable-diffusion.cpp/releases (sd-server for generation, sd-cli for ESRGAN upscaling and GGUF conversion; no models, no automatic downloads: --autodl stays off). sha256 = the GitHub asset digest, verified by tools/sdcpp.py fetch. other_assets = pinned assets of the same build outside the Windows component: cuda12/cudart12 for the CUDA pack for images (cuda_pack below, release file paneldeck-<v>-cuda-pack-sd.zip, built by tools/sdcpp.py cuda-*), linux-*/macos-* for the button “Install stable-diffusion.cpp” on Linux and macOS. The app compiles this file in (src/app/update/sdcpp.rs): on a click it downloads exactly these pinned archives (Windows: cpu + vulkan, Linux: linux-cpu + linux-vulkan, macOS: macos-metal) and checks their SHA-256 before unpacking; it never downloads anything else and never without a click.",
+  "build": "master-1203-da1c031",
+  "release": "master-1203-da1c031 (2026-12-06)",
+  "commit": "da1c031c0b1b0d3c4ee1a8fdfaa124be8eb8c723",
   "source_url": "https://github.com/leejet/stable-diffusion.cpp",
   "license": "MIT",
   "variants": [
     {
       "name": "cpu",
-      "asset": "sd-master-f036d77-bin-win-cpu-x64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-win-cpu-x64.zip",
-      "size": 20468168,
-      "sha256": "8b6446e99c00d800a109c2d47ef3ffb2b9ac8c9478a219ddef4e67770bc00c23",
-      "upstream_sha256": "8b6446e99c00d800a109c2d47ef3ffb2b9ac8c9478a219ddef4e67770bc00c23"
+      "asset": "sd-master-da1c031-bin-win-cpu-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-cpu-x64.zip",
+      "size": 20493419,
+      "sha256": "7f19e922fc5d0648b80db506397c6652e36d4eb1bef9564dc43fa270799d0827",
+      "upstream_sha256": "7f19e922fc5d0648b80db506397c6652e36d4eb1bef9564dc43fa270799d0827"
     },
     {
       "name": "vulkan",
-      "asset": "sd-master-f036d77-bin-win-vulkan-x64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-win-vulkan-x64.zip",
-      "size": 32496514,
-      "sha256": "2f5baa151464545569d28b6c930aae47af92354aa0089e988151b1659279cfd2",
-      "upstream_sha256": "2f5baa151464545569d28b6c930aae47af92354aa0089e988151b1659279cfd2"
+      "asset": "sd-master-da1c031-bin-win-vulkan-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-vulkan-x64.zip",
+      "size": 32527297,
+      "sha256": "01146642e16092308ac55cb1a34bd214ac177c4ec44d40023c605eea8bb4b36f",
+      "upstream_sha256": "01146642e16092308ac55cb1a34bd214ac177c4ec44d40023c605eea8bb4b36f"
     }
   ],
   "other_assets": [
     {
       "name": "cuda12",
-      "asset": "sd-master-f036d77-bin-win-cuda12-x64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-win-cuda12-x64.zip",
-      "size": 429629440,
-      "sha256": "3a30181439cd144d99e59fe4cfe9ea818634a0da5a3427291bbb8763c5774993",
-      "upstream_sha256": "3a30181439cd144d99e59fe4cfe9ea818634a0da5a3427291bbb8763c5774993",
+      "asset": "sd-master-da1c031-bin-win-cuda12-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-cuda12-x64.zip",
+      "size": 429654061,
+      "sha256": "56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507",
+      "upstream_sha256": "56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507",
       "platform": "windows",
-      "note": "CUDA pack (#482)"
+      "note": "CUDA build of the CUDA pack for images (cuda_pack)"
     },
     {
       "name": "cudart12",
       "asset": "cudart-sd-bin-win-cu12-x64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/cudart-sd-bin-win-cu12-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/cudart-sd-bin-win-cu12-x64.zip",
       "size": 563452046,
       "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
       "upstream_sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
       "platform": "windows",
-      "note": "CUDA runtime DLLs for the CUDA pack (#482)"
+      "note": "CUDA runtime DLLs of the CUDA pack for images (cuda_pack; CUDA 12.8.1 of the upstream build, not the shared 12.4 runtime of llama.cpp)"
     },
     {
       "name": "linux-cpu",
-      "asset": "sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64.zip",
-      "size": 37628296,
-      "sha256": "2c8dc4f5484a65fd569d32bc498701abb46653d03d7c0093bcb6d7c1edb5d375",
-      "upstream_sha256": "2c8dc4f5484a65fd569d32bc498701abb46653d03d7c0093bcb6d7c1edb5d375",
-      "platform": "linux"
+      "asset": "sd-master-da1c031-bin-Linux-Ubuntu-26.04-x86_64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-Linux-Ubuntu-26.04-x86_64.zip",
+      "size": 37666644,
+      "sha256": "461476e73a9b70b7d127456826d642e85b93f4cea97cc2bd27e43803245c2325",
+      "upstream_sha256": "461476e73a9b70b7d127456826d642e85b93f4cea97cc2bd27e43803245c2325",
+      "platform": "linux",
+      "note": "button “Install stable-diffusion.cpp” (src/app/update/sdcpp.rs)"
     },
     {
       "name": "linux-vulkan",
-      "asset": "sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
-      "size": 50837322,
-      "sha256": "68418cb70653af6d5e191d34d2b1cc1a3c442653bf35013ad4ef59edd9461f85",
-      "upstream_sha256": "68418cb70653af6d5e191d34d2b1cc1a3c442653bf35013ad4ef59edd9461f85",
-      "platform": "linux"
+      "asset": "sd-master-da1c031-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
+      "size": 50878415,
+      "sha256": "68afd5f7eb5684e26cdcf6d4ea6037c38ca467ce91809bc2fedf651e62e74697",
+      "upstream_sha256": "68afd5f7eb5684e26cdcf6d4ea6037c38ca467ce91809bc2fedf651e62e74697",
+      "platform": "linux",
+      "note": "button “Install stable-diffusion.cpp” (src/app/update/sdcpp.rs)"
     },
     {
       "name": "macos-metal",
-      "asset": "sd-master-f036d77-bin-Darwin-macOS-26.7.2-arm64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1195-f036d77/sd-master-f036d77-bin-Darwin-macOS-26.7.2-arm64.zip",
-      "size": 47947057,
-      "sha256": "58cecd47f311c3f9f631481103088360df01aa0d11dc3aaea9b57f8861efc79a",
-      "upstream_sha256": "58cecd47f311c3f9f631481103088360df01aa0d11dc3aaea9b57f8861efc79a",
-      "platform": "macos"
+      "asset": "sd-master-da1c031-bin-Darwin-macOS-26.7.2-arm64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-Darwin-macOS-26.7.2-arm64.zip",
+      "size": 48012805,
+      "sha256": "994f41af5a98e65dd6229b866ee16a12e11e38e3e5c31cf8deed858b823a9a5d",
+      "upstream_sha256": "994f41af5a98e65dd6229b866ee16a12e11e38e3e5c31cf8deed858b823a9a5d",
+      "platform": "macos",
+      "note": "button “Install stable-diffusion.cpp” (src/app/update/sdcpp.rs)"
     }
   ],
   "keep": [
@@ -86,7 +89,7 @@
   "licenses": [
     {
       "name": "stable-diffusion.cpp",
-      "version": "master-1195-f036d77",
+      "version": "master-1203-da1c031",
       "license": "MIT",
       "source_url": "https://github.com/leejet/stable-diffusion.cpp",
       "files": [
@@ -118,6 +121,15 @@
       "source_url": "https://github.com/yhirose/cpp-httplib",
       "files": [
         "cpp-httplib-LICENSE.txt"
+      ]
+    },
+    {
+      "name": "BoringSSL",
+      "version": "0.20261105.0",
+      "license": "Apache-2.0 (and ISC/OpenSSL for older parts)",
+      "source_url": "https://boringssl.googlesource.com/boringssl",
+      "files": [
+        "boringssl-LICENSE.txt"
       ]
     },
     {
@@ -203,5 +215,36 @@
         "cutlass-LICENSE.txt"
       ]
     }
-  ]
+  ],
+  "cuda_pack": {
+    "comment": "CUDA pack for images (#483, decision 13): its own release file paneldeck-<v>-cuda-pack-sd.zip, separate from the CUDA pack of llama.cpp (tools/cudapack.json), so each stays below 2 GiB. Layout paneldeck-<v>-cuda-pack-sd/sdcpp/cuda/: the CUDA build (keep) and next to it only the runtime DLLs runtime_keep of the upstream runtime archive (own runtime: the build is compiled with CUDA 12.8.1, the shared cuda\\ of llama.cpp is 12.4). Paneldeck downloads it only on the click “Install CUDA pack for images” (src/app/update/cuda_pack_sd.rs) from the release of its own version and checks it against SHA256SUMS.txt. Unpacked: build 537 MB (ggml-cuda.dll 383 MB, stable-diffusion.dll 164 MB), runtime 752 MB (read from the ZIP directories on 2026-12-06).",
+    "archive": "cuda12",
+    "runtime": "cudart12",
+    "cuda_major": 12,
+    "cuda_version": "12.8",
+    "min_driver_windows": "527.41",
+    "recommended_driver_windows": "572.61",
+    "driver_note": "527.41 = minimum for CUDA 12.x minor version compatibility, 572.61 = Windows driver of the CUDA 12.8 Update 1 toolkit (NVIDIA CUDA toolkit release notes). Mirrored in src/llm/gpu.rs (driver_needs).",
+    "keep": [
+      "sd-server.exe",
+      "sd-cli.exe",
+      "*.dll"
+    ],
+    "runtime_keep": [
+      "cudart64_12.dll",
+      "cublas64_12.dll",
+      "cublasLt64_12.dll"
+    ],
+    "licenses": [
+      {
+        "name": "NVIDIA CUDA runtime (cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll)",
+        "version": "12.8",
+        "license": "NVIDIA CUDA Toolkit EULA (redistributable files, Attachment A)",
+        "source_url": "https://docs.nvidia.com/cuda/eula/index.html",
+        "files": [
+          "NVIDIA-CUDA-EULA-NOTICE.txt"
+        ]
+      }
+    ]
+  }
 }

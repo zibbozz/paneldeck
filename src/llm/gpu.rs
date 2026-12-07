@@ -7,7 +7,8 @@
 //! cuda\                     shared CUDA runtime (cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll) + cuda-pack.json
 //! llamacpp\cuda\            CUDA build of llama-server from the CUDA pack (finds the runtime via PATH = cuda\)
 //! llamacpp\cuda12\, cuda13\ CUDA builds the user unpacked himself (as before 3.9.0; they take precedence)
-//! sdcpp\cuda\               TODO(#483): CUDA build of stable-diffusion.cpp – shares cuda\ while its CUDA major matches
+//! sdcpp\cuda\               not filled by the pack yet (3.10.0, see [`Component`]); a CUDA build of stable-diffusion.cpp
+//!                           unpacked there by the user needs its runtime DLLs next to it
 //! ```
 //!
 //! One shared `cuda\` folder serves all components while their CUDA major version matches that of the pack; a component
@@ -95,8 +96,11 @@ pub const PACK_BUILD_DIR: &str = "cuda";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Component {
     LlamaCpp,
-    // TODO(#483): SdCpp – stable-diffusion.cpp (folder `sdcpp`, runtime archive `cudart-sd-bin-win-cu12-x64.zip`). Add it
-    // here, in `Component::ALL`, in `dir` and in `tools/cudapack.json`; `plan`/`runtime_dir` already handle a second component.
+    // stable-diffusion.cpp (#483) is not a component of this pack: since 3.10.0 it has its own release asset, the CUDA pack
+    // for images `paneldeck-<v>-cuda-pack-sd.zip` (decision 13: each pack stays below the 2 GiB limit of a GitHub asset),
+    // with its own CUDA 12.8 runtime next to the build in `sdcpp\cuda\` and the info file `cuda-pack-sd.json`
+    // (`tools/sdcpp.py cuda-build`, `crate::app::update::cuda_pack_sd`). `imagegen::program` checks the driver for it
+    // ([`driver_needs`] knows CUDA 12.8) and uses the shared `cuda\` folder only for own builds without runtime DLLs.
 }
 
 impl Component {
@@ -290,6 +294,8 @@ impl std::fmt::Display for DriverVersion {
 pub fn driver_needs(major: u32, version: &str) -> (DriverVersion, DriverVersion) {
     match (major, version) {
         (12, "12.4") => (DriverVersion::new(527, 41), DriverVersion::new(551, 61)),
+        // CUDA pack for images (#483): stable-diffusion.cpp is built with CUDA 12.8
+        (12, "12.8") => (DriverVersion::new(527, 41), DriverVersion::new(572, 61)),
         (12, _) => (DriverVersion::new(527, 41), DriverVersion::new(527, 41)),
         (13, _) => (DriverVersion::new(580, 0), DriverVersion::new(580, 0)),
         // unknown major: only that a driver is there
@@ -418,7 +424,7 @@ mod tests {
         assert_eq!(runtime_dir(app, Component::LlamaCpp, 12, None), app.join("llamacpp").join("cuda"));
         // one component: shared
         assert_eq!(plan(&[(Component::LlamaCpp, 12)]), (Some(12), vec![(Component::LlamaCpp, true)]));
-        // two with the same major share, another major does not (TODO(#483): a real second component)
+        // two with the same major share, another major does not (stands in for a second component such as sd.cpp)
         let (shared, v) = plan(&[(Component::LlamaCpp, 12), (Component::LlamaCpp, 12), (Component::LlamaCpp, 13)]);
         assert_eq!(shared, Some(12));
         assert_eq!(v.iter().map(|(_, s)| *s).collect::<Vec<_>>(), vec![true, true, false]);
@@ -532,7 +538,9 @@ mod tests {
         assert!(DriverStatus::Missing.text(Lang::En, 12).contains("nvcuda.dll"));
         assert!(DriverStatus::TooOld { have: DriverVersion::new(526, 50), need: min }.text(Lang::En, 12).contains("too old for CUDA 12"));
         // the known needs
-        assert_eq!(driver_needs(12, "12.8"), (DriverVersion::new(527, 41), DriverVersion::new(527, 41)));
+        assert_eq!(driver_needs(12, "12.6"), (DriverVersion::new(527, 41), DriverVersion::new(527, 41)));
+        // CUDA pack for images (#483): CUDA 12.8 of stable-diffusion.cpp
+        assert_eq!(driver_needs(12, "12.8"), (DriverVersion::new(527, 41), DriverVersion::new(572, 61)));
         assert_eq!(driver_needs(13, "13.5").0, DriverVersion::new(580, 0));
     }
 }

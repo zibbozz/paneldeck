@@ -234,7 +234,7 @@ pub fn touched_files(material: &[&ChatMsg], prev: &[TouchedFile]) -> Vec<Touched
             let arg = |k: &str| c.arguments.get(k).and_then(|v| v.as_str());
             match c.name.as_str() {
                 "read_file" | "editor_open" => arg("path").into_iter().for_each(|p| note(p, false)),
-                "edit_file" | "write_file" | "delete_file" => arg("path").into_iter().for_each(|p| note(p, true)),
+                "edit_file" | "multi_edit" | "write_file" | "delete_file" => arg("path").into_iter().for_each(|p| note(p, true)),
                 "move_file" => {
                     for k in ["source", "destination"] {
                         if let Some(p) = arg(k) {
