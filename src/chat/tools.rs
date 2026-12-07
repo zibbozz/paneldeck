@@ -2108,4 +2108,25 @@ mod tests {
         let none = policy(McpLevel::Off, &[], false).with_agent(AgentEnv { knowledge_agent: true, ..AgentEnv::default() }).with_agent_role(Some(AgentRole::Main), false);
         assert!(names(&none).is_empty());
     }
+
+    /// Smoke `llamacpp_agent` (3.10.0): Hub-Werkzeuge wie `list_sessions` gehören nicht zu Explore (nur Dateien, Git, Web,
+    /// Wissensdatenbank) – die Ablehnung kommt vor dem MCP-Aufruf, also ohne Eintrag in `mcp-log.jsonl`. Ein
+    /// General-Subagent hat die Werkzeuge des Hauptagenten (ohne `run_subagent`) und ruft `list_sessions` ohne Freigabe.
+    #[test]
+    fn hub_tools_are_for_general_subagents_not_for_explore() {
+        use crate::chat::agent_mode::{AgentRole, SubType, RUN_SUBAGENT};
+        let names = |p: &ToolPolicy| p.specs().into_iter().map(|s| s.name).collect::<Vec<_>>();
+        let base = policy(McpLevel::Read, &[], false);
+        let explore = base.clone().with_agent_role(Some(AgentRole::Sub(SubType::Explore)), false);
+        assert!(!names(&explore).contains(&"list_sessions".to_string()));
+        let (st, code, msg) = refusal(&explore, "list_sessions", json!({}));
+        assert_eq!((st, code.as_str()), (ToolStatus::Denied, "forbidden"));
+        assert!(msg.contains("explore subagent"), "{msg}");
+        let general = base.clone().with_agent_role(Some(AgentRole::Sub(SubType::General)), false);
+        let n = names(&general);
+        assert!(n.contains(&"list_sessions".to_string()) && !n.contains(&RUN_SUBAGENT.to_string()), "{n:?}");
+        assert_eq!(general.check(&call("list_sessions", json!({}))), Ok(false), "lesend, ohne Freigabe");
+        let main = base.with_agent_role(Some(AgentRole::Main), false);
+        assert!(names(&main).contains(&RUN_SUBAGENT.to_string()));
+    }
 }

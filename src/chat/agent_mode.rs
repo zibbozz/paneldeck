@@ -999,6 +999,13 @@ pub fn parallel_limit(llama_slots: Option<u32>, slot_ctx: Option<u32>, setting: 
     }
 }
 
+/// llama.cpp-Platz (`id_slot`) des Hauptagenten bei `parallel` gleichzeitigen Subagenten ([`parallel_limit`]): Laufen
+/// mehrere auf eigenen Plätzen (1 bis `parallel`), gehört Platz 0 dem Hauptagenten – kein Subagent verdrängt dann dessen
+/// Cache. Sonst bindet nichts (`None`, llama-server wählt den Platz).
+pub fn main_slot(parallel: usize) -> Option<i32> {
+    (parallel > 1).then_some(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,6 +1095,16 @@ mod tests {
         assert_eq!(parallel_limit(Some(2), Some(65536), 4), 1);
         assert_eq!(parallel_limit(Some(4), Some(32768), 4), 1);
         assert_eq!(parallel_limit(None, None, 4), 1);
+    }
+
+    /// Smoke `llamacpp_agent` (3.10.0): Der Hauptagent trägt bei parallelen Subagenten `id_slot` 0 (gewollt seit 3.8.0,
+    /// „Platz 0 bleibt beim Hauptagenten“), die Subagenten 1 bis `parallel`; nacheinander bindet keiner.
+    #[test]
+    fn main_agent_owns_slot_zero_only_while_subagents_run_in_parallel() {
+        assert_eq!(main_slot(parallel_limit(Some(3), Some(65536), 2)), Some(0));
+        assert_eq!(main_slot(parallel_limit(Some(2), Some(65536), 4)), None, "ein Subagent zur Zeit: kein Platz gebunden");
+        assert_eq!(main_slot(parallel_limit(None, None, 4)), None, "kein llama.cpp");
+        assert_eq!(main_slot(1), None);
     }
 
     #[test]
