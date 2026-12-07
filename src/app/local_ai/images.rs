@@ -74,6 +74,8 @@ pub(crate) struct ImgUi {
     cfg_sig: Option<crate::imagegen::settings::ImageGenSettings>,
     /// Höchste fertige Auftragsnummer, die der Nutzer gesehen hat (Punkt am Reiter, Entscheidung 25).
     pub(crate) seen_done: u64,
+    /// Höchste Auftragsnummer, für die schon benachrichtigt wurde (`None` = noch nicht gestartet: Altes meldet nichts).
+    notified_done: Option<u64>,
     /// Auftrag, dessen Bild die Vorschau zeigt (`None` = der neueste fertige).
     shown_job: Option<u64>,
     last_preview: Option<(u64, egui::TextureHandle)>,
@@ -117,6 +119,7 @@ impl Default for ImgUi {
             tick_at: None,
             cfg_sig: None,
             seen_done: 0,
+            notified_done: None,
             shown_job: None,
             last_preview: None,
             gal: Default::default(),
@@ -201,9 +204,14 @@ fn lora_for(found: &Found, name: &str) -> Option<String> {
 pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str) -> (GenParams, Vec<String>) {
     let mut p = parsed.params;
     let mut missing = Vec::new();
-    let model_ok = !p.model.is_empty() && Path::new(&p.model).is_file();
+    // Volle Pfade (ältere Bilder, Galerie) gelten, wenn die Datei hier liegt; Dateinamen (seit 3.10.0) werden über die
+    // bekannten Modellordner aufgelöst.
+    let model_ok = !p.model.is_empty() && Path::new(&p.model).is_absolute() && Path::new(&p.model).is_file();
     if !model_ok {
-        let want = parsed.model_name.clone().unwrap_or_default();
+        let mut want = parsed.model_name.clone().unwrap_or_default();
+        if want.is_empty() {
+            want = params::file_name(&p.model);
+        }
         let hit = found.checkpoints().into_iter().find(|f| !want.is_empty() && (f.name().eq_ignore_ascii_case(&want) || file_name(&f.path.to_string_lossy()).eq_ignore_ascii_case(&want)));
         match hit {
             Some(f) => p.model = f.path.to_string_lossy().to_string(),
@@ -224,6 +232,21 @@ pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str) -> 
             }
         }
         p.loras = list;
+    }
+    let known = |cat: Category, v: &str| -> String {
+        if v.is_empty() || (Path::new(v).is_absolute() && Path::new(v).is_file()) {
+            return v.to_string();
+        }
+        let n = params::file_name(v);
+        found.of(cat).filter(|f| f.usable()).find(|f| params::file_name(&f.rel).eq_ignore_ascii_case(&n)).map(|f| f.path.to_string_lossy().to_string()).unwrap_or_default()
+    };
+    p.vae = known(Category::Vae, &p.vae);
+    p.upscaler = known(Category::Upscale, &p.upscaler);
+    // Eingabebild und Maske liegen nur als Dateiname im PNG: ohne vollen Pfad nicht übernehmen.
+    for f in [&mut p.init_image, &mut p.mask_image] {
+        if !Path::new(f.as_str()).is_absolute() {
+            f.clear();
+        }
     }
     if let Some(s) = parsed.seed {
         p.seed = s;
@@ -265,6 +288,22 @@ impl App {
         let v = runner::runner().view();
         if v.running.is_some() || !v.pending.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(400));
+        }
+        // Systembenachrichtigung für fertige Aufträge (Einstellung, Standard aus)
+        let newest = v.done.iter().map(|j| j.id).max().unwrap_or(0);
+        let last = *self.img.notified_done.get_or_insert(newest);
+        if newest > last {
+            self.img.notified_done = Some(newest);
+            if self.settings.image_gen.notify_done {
+                let lang = self.settings.language;
+                for j in v.done.iter().filter(|j| j.id > last && j.state == State::Done) {
+                    let msg = match lang {
+                        Lang::De => format!("Bildauftrag fertig: {}", job_title(j, lang)),
+                        Lang::En => format!("Image job finished: {}", job_title(j, lang)),
+                    };
+                    crate::platform::notify::toast("Paneldeck", &msg, self.settings.notify_sound);
+                }
+            }
         }
         // Fertige Aufträge gesehen? (Punkt am Reiter)
         let shown = self.mode == titlebar::Mode::LocalAi && matches!(self.local_ai.view, View::Images | View::Gallery);
@@ -771,13 +810,23 @@ impl App {
         let lang = self.settings.language;
         let found = self.img.found.clone();
         let auto = lang.t("Standard", "Default");
+        // Sampler und Scheduler: die Liste des laufenden sd-server (`capabilities`), sonst die feste Liste als Rückfall
+        let live = server::manager().live_caps();
+        let pick = |key: &str, fallback: &mut dyn Iterator<Item = &'static str>| -> Vec<String> {
+            let v = live.as_ref().map(|c| params::names_from_caps(c, key)).unwrap_or_default();
+            if v.is_empty() { fallback.map(str::to_string).collect() } else { v }
+        };
+        let samplers = pick("samplers", &mut params::samplers());
+        let schedulers = pick("schedulers", &mut params::schedulers());
         egui::Grid::new("img_adv_grid").num_columns(2).spacing(Vec2::new(10.0, 6.0)).show(ui, |ui| {
             ui.label("Sampler");
             let cur = self.img.form.sampler.clone().unwrap_or_else(|| auto.to_string());
             egui::ComboBox::from_id_salt("img_sampler").selected_text(cur).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.img.form.sampler, None, auto);
-                for s in params::samplers() {
-                    ui.selectable_value(&mut self.img.form.sampler, Some(s.to_string()), format!("{s} ({})", params::sampler_to_a1111(s)));
+                for s in &samplers {
+                    let a = params::sampler_to_a1111(s);
+                    let label = if a == *s { s.clone() } else { format!("{s} ({a})") };
+                    ui.selectable_value(&mut self.img.form.sampler, Some(s.clone()), label);
                 }
             });
             ui.end_row();
@@ -785,8 +834,8 @@ impl App {
             let cur = self.img.form.scheduler.clone().unwrap_or_else(|| auto.to_string());
             egui::ComboBox::from_id_salt("img_scheduler").selected_text(cur).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.img.form.scheduler, None, auto);
-                for s in params::schedulers() {
-                    ui.selectable_value(&mut self.img.form.scheduler, Some(s.to_string()), s);
+                for s in &schedulers {
+                    ui.selectable_value(&mut self.img.form.scheduler, Some(s.clone()), s);
                 }
             });
             ui.end_row();
@@ -823,6 +872,17 @@ impl App {
             }
         });
         ui.checkbox(&mut self.img.form.tiling, lang.t("VAE in Kacheln (weniger Speicher bei großen Bildern)", "VAE in tiles (less memory for large images)"));
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.img.form.offload_to_cpu, lang.t("Speicher sparen (Gewichte im Arbeitsspeicher)", "Save memory (keep weights in system memory)"))
+                .on_hover_text(lang.t("sd-server mit --offload-to-cpu starten: weniger Grafikspeicher, etwas langsamer. Ein anderer Wert lädt das Modell neu.", "Start sd-server with --offload-to-cpu: less graphics memory, a bit slower. A different value reloads the model."));
+            let mut on = self.img.form.max_vram_gb.is_some();
+            if ui.checkbox(&mut on, lang.t("Grafikspeicher begrenzen auf", "Limit graphics memory to")).on_hover_text(lang.t("--max-vram: das Modell in Abschnitten rechnen", "--max-vram: compute the model in sections")).changed() {
+                self.img.form.max_vram_gb = on.then_some(8);
+            }
+            if let Some(g) = self.img.form.max_vram_gb.as_mut() {
+                ui.add(egui::DragValue::new(g).range(1..=256).suffix(" GB"));
+            }
+        });
         ui.add_space(S1);
         ui.label(RichText::new("LoRA").strong());
         let mut remove = None;
@@ -976,6 +1036,9 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         if !c.llms.is_empty() && ui.button(lang.t("Sprachmodell vorübergehend entladen", "Unload language model temporarily")).clicked() {
                             runner::runner().decide(j.id, Choice::UnloadLlmTemporarily);
+                        }
+                        if c.need.vram > 0 && !j.params.offload_to_cpu && ui.button(lang.t("Mit Speicher sparen erzeugen", "Generate saving memory")).on_hover_text(lang.t("Startet sd-server mit --offload-to-cpu: Gewichte im Arbeitsspeicher, weniger Grafikspeicher, etwas langsamer.", "Starts sd-server with --offload-to-cpu: weights in system memory, less graphics memory, a bit slower.")).clicked() {
+                            runner::runner().decide(j.id, Choice::GenerateSavingMemory);
                         }
                         if ui.button(lang.t("Trotzdem erzeugen", "Generate anyway")).clicked() {
                             runner::runner().decide(j.id, Choice::GenerateAnyway);

@@ -8,6 +8,8 @@ use super::thumbs::{self, Src};
 use super::*;
 use crate::imagegen::gallery::{Image, Query};
 use crate::imagegen::params::Mode;
+use crate::imagegen::queue::{AddError, Origin, Placement};
+use super::images::adopt;
 
 /// Kantenlänge einer Zelle im Raster.
 const CELL: f32 = 150.0;
@@ -450,6 +452,16 @@ impl App {
             if ui.button(lang.t("Im Ordner zeigen", "Show in folder")).clicked() {
                 crate::platform::open::show_in_file_manager(&path.to_string_lossy(), false);
             }
+            if ui.button(lang.t("Ohne Metadaten exportieren …", "Export without metadata …")).on_hover_text(lang.t("Speichert eine Kopie ohne Textblöcke (Prompt, Parameter) im PNG", "Saves a copy without the text blocks (prompt, parameters) in the PNG")).clicked() {
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "image.png".into());
+                if let Some(target) = crate::platform::notify::save_any(None, &name) {
+                    let r = export_without_metadata(&path, &target);
+                    self.img.gal.notice = Some(match r {
+                        Ok(()) => (format!("{} {}", lang.t("Gespeichert:", "Saved:"), target.display()), false),
+                        Err(e) => (e, true),
+                    });
+                }
+            }
         });
         ui.add_space(S1);
         if !self.img.gal.trash {
@@ -460,6 +472,16 @@ impl App {
                     }
                 }
                 let file = path.to_string_lossy().to_string();
+                if ui.button(lang.t("Neuer Seed", "New seed")).on_hover_text(lang.t("Gleiche Parameter, neuer Zufalls-Seed: sofort in die Warteschlange", "Same parameters, new random seed: queued right away")).clicked() {
+                    self.gal_new_seed(&id);
+                }
+                if ui.button(lang.t("Als Eingabebild", "As input image")).on_hover_text(lang.t("Das Bild als Eingabe für img2img nehmen, die aktuellen Einstellungen bleiben", "Use the image as input for img2img, the current settings stay")).clicked() {
+                    self.img.form.mode = Mode::Img2img;
+                    self.img.form.init_image = file.clone();
+                    self.img.form.mask_image.clear();
+                    self.local_ai.view = View::Images;
+                    self.local_ai.detail = false;
+                }
                 for (m, de, en) in [(Mode::Img2img, "An img2img", "To img2img"), (Mode::Inpaint, "An Inpainting", "To inpainting"), (Mode::Upscale, "Hochskalieren", "Upscale")] {
                     if ui.button(lang.t(de, en)).clicked() {
                         if m == Mode::Upscale {
@@ -624,6 +646,36 @@ impl App {
             });
         });
         self.img.gal.compare = if close { None } else { Some(c) };
+    }
+}
+
+/// Kopie eines Galerie-Bildes ohne Textblöcke schreiben (nie über die Quelle).
+pub(crate) fn export_without_metadata(src: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+    if crate::launch::norm_path(&src.to_string_lossy()) == crate::launch::norm_path(&target.to_string_lossy()) {
+        return Err("The target is the source file.".into());
+    }
+    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    let bare = crate::imagegen::png::without_texts(&bytes).ok_or("Not a valid PNG file.")?;
+    std::fs::write(target, bare).map_err(|e| e.to_string())
+}
+
+impl App {
+    /// „Neuer Seed“: die Parameter des Bildes mit zufälligem Seed sofort einreihen (hinten).
+    fn gal_new_seed(&mut self, id: &str) {
+        let lang = self.settings.language;
+        let Some(parsed) = self.img.gallery_params(id) else { return };
+        let (mut p, _) = adopt(&self.img.found, parsed, "");
+        p.seed = -1;
+        let notice = if p.model.is_empty() && p.mode != Mode::Upscale {
+            (lang.t("Das Modell dieses Bildes wurde nicht gefunden.", "The model of this image was not found.").to_string(), true)
+        } else {
+            match crate::imagegen::runner::runner().submit(p, Origin::User, Placement::Back) {
+                Ok(_) => (lang.t("In die Warteschlange gestellt.", "Queued.").to_string(), false),
+                Err(AddError::Full) => (lang.t("Die Warteschlange ist voll.", "The queue is full.").to_string(), true),
+                Err(AddError::Invalid(e)) => (e.first().map(|e| e.text(lang)).unwrap_or_default(), true),
+            }
+        };
+        self.img.gal.notice = Some(notice);
     }
 }
 

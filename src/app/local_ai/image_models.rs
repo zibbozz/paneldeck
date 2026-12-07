@@ -363,6 +363,9 @@ impl App {
                 }
             }
             ui.add_space(S2);
+            ui.label(RichText::new(lang.t("Benachrichtigung", "Notification")).strong());
+            ui.checkbox(&mut s.notify_done, lang.t("Systembenachrichtigung, wenn ein Bildauftrag fertig ist", "System notification when an image job is finished"));
+            ui.add_space(S2);
             ui.label(RichText::new(lang.t("Galerie", "Gallery")).strong());
             ui.checkbox(&mut s.backup_gallery, lang.t("Bilder der Galerie in die Vollsicherung aufnehmen (die Datenbank immer)", "Include gallery images in the full backup (the database always)"));
             ui.label(RichText::new(match lang {

@@ -105,6 +105,12 @@ pub struct GenParams {
     /// Flux: eingebaute Führung (distilled guidance).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<f32>,
+    /// Speicher sparen: sd-server mit `--offload-to-cpu` starten (Gewichte im Arbeitsspeicher halten). Standard aus.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub offload_to_cpu: bool,
+    /// Speicher sparen: `--max-vram <GB>` (Modell in Abschnitten rechnen, höchstens so viel Grafikspeicher). `None` = aus.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_vram_gb: Option<u32>,
     // --- img2img / Inpaint / Hochskalieren
     /// Stärke der Veränderung bei img2img/Inpaint (0–1).
     pub strength: f32,
@@ -141,6 +147,8 @@ impl Default for GenParams {
             loras: Vec::new(),
             tiling: false,
             guidance: None,
+            offload_to_cpu: false,
+            max_vram_gb: None,
             strength: 0.75,
             init_image: String::new(),
             mask_image: String::new(),
@@ -288,6 +296,21 @@ impl GenParams {
         e
     }
 
+    /// Kopie für die Textblöcke im PNG: nur Dateinamen statt voller Pfade (kein Benutzername, kein Ordner des Rechners).
+    /// LoRAs behalten nur den Dateinamen ohne Unterordner.
+    pub fn anonymized(&self) -> GenParams {
+        let mut p = self.clone();
+        p.model = file_name(&p.model);
+        p.vae = file_name(&p.vae);
+        p.upscaler = file_name(&p.upscaler);
+        p.init_image = file_name(&p.init_image);
+        p.mask_image = file_name(&p.mask_image);
+        for l in &mut p.loras {
+            l.rel = file_name(&l.rel);
+        }
+        p
+    }
+
     /// Bilder des ganzen Auftrags.
     pub fn total_images(&self) -> u32 {
         if self.mode == Mode::Upscale {
@@ -379,6 +402,12 @@ impl GenParams {
         if !self.vae.is_empty() {
             kv.push(("VAE".into(), file_name(&self.vae)));
         }
+        if self.offload_to_cpu {
+            kv.push(("Offload to CPU".into(), "True".into()));
+        }
+        if let Some(g) = self.max_vram_gb {
+            kv.push(("Max VRAM".into(), format!("{g} GB")));
+        }
         if self.tiling {
             kv.push(("Tiling".into(), "True".into()));
         }
@@ -399,7 +428,7 @@ pub fn lora_name(rel: &str) -> String {
     f.rsplit_once('.').map(|(a, _)| a).unwrap_or(f).to_string()
 }
 
-fn file_name(p: &str) -> String {
+pub fn file_name(p: &str) -> String {
     p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
 }
 
@@ -478,6 +507,21 @@ pub fn samplers() -> impl Iterator<Item = &'static str> {
 
 pub fn schedulers() -> impl Iterator<Item = &'static str> {
     SCHEDULERS.iter().map(|(a, _)| *a)
+}
+
+/// Namen aus einer Liste der Fähigkeiten von sd-server (`capabilities.samplers`/`schedulers`): Text-Einträge oder
+/// Objekte mit `name`/`id`. Leer, wenn die Liste fehlt.
+pub fn names_from_caps(caps: &Value, key: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for x in caps[key].as_array().into_iter().flatten() {
+        let n = x.as_str().or_else(|| x["name"].as_str()).or_else(|| x["id"].as_str());
+        if let Some(n) = n.map(str::trim).filter(|n| !n.is_empty() && n.len() <= 64) {
+            if !out.iter().any(|o| o == n) {
+                out.push(n.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// Aus einem Infotext übernommene Werte (Modellname und Seed getrennt, weil sie keine Felder von [`GenParams`] sind
@@ -715,5 +759,31 @@ mod tests {
         assert_eq!(serde_json::from_value::<GenParams>(j).unwrap(), p);
         let partial: GenParams = serde_json::from_value(json!({"prompt": "x", "mode": "img2img", "unknown": 1})).unwrap();
         assert_eq!((partial.prompt.as_str(), partial.mode, partial.steps), ("x", Mode::Img2img, 20));
+    }
+
+    #[test]
+    fn anonymized_parameters_carry_no_local_paths() {
+        let p = GenParams {
+            model: r"C:\Users\someone\models\checkpoints\sd15.safetensors".into(),
+            vae: "/home/someone/vae/v.safetensors".into(),
+            init_image: r"C:\Users\someone\Pictures\in.png".into(),
+            mask_image: r"C:\Users\someone\Pictures\mask.png".into(),
+            upscaler: r"D:\x\4x.safetensors".into(),
+            loras: vec![LoraRef { rel: "sub/dir/ink.safetensors".into(), strength: 0.5 }],
+            ..base()
+        };
+        let a = p.anonymized();
+        let j = serde_json::to_string(&a).unwrap();
+        assert!(!j.contains("\\\\") && !j.contains('/') && !j.contains("someone"), "{j}");
+        assert_eq!((a.model.as_str(), a.loras[0].rel.as_str()), ("sd15.safetensors", "ink.safetensors"));
+        assert_eq!(lora_name(&a.loras[0].rel), "ink");
+    }
+
+    #[test]
+    fn names_come_from_capabilities() {
+        let c = json!({"samplers": ["euler", {"name": "res_2s"}, "euler", ""], "schedulers": [{"id": "beta"}]});
+        assert_eq!(names_from_caps(&c, "samplers"), vec!["euler", "res_2s"]);
+        assert_eq!(names_from_caps(&c, "schedulers"), vec!["beta"]);
+        assert!(names_from_caps(&c, "x").is_empty());
     }
 }

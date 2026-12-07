@@ -10,7 +10,8 @@
 //!   "extra_dirs": ["D:\\webui\\models"],   // weitere Modellordner, die der Nutzer selbst hinzufügt (gleicher Aufbau)
 //!   "memory_check": false,                 // Speicherkonflikt mit Sprachmodellen nicht prüfen (Standard: prüfen)
 //!   "reload_llm": false,                   // vorübergehend entladenes Sprachmodell danach nicht wieder laden (Standard: laden)
-//!   "backup_gallery": true                 // Galerie-Bilder in die Vollsicherung (Standard: nein; gallery.db immer)
+//!   "backup_gallery": true,                // Galerie-Bilder in die Vollsicherung (Standard: nein; gallery.db immer)
+//!   "notify_done": true                    // Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard: nein)
 //! }
 //! ```
 
@@ -107,6 +108,9 @@ pub struct ImageGenSettings {
     /// Bilder der Galerie in die Vollsicherung aufnehmen (die Datenbank `gallery.db` immer).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub backup_gallery: bool,
+    /// Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard aus).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notify_done: bool,
 }
 
 fn is_cpu(b: &Build) -> bool {
@@ -119,7 +123,7 @@ fn is_true(b: &bool) -> bool {
 
 impl Default for ImageGenSettings {
     fn default() -> Self {
-        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false }
+        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, notify_done: false }
     }
 }
 
@@ -139,6 +143,7 @@ impl ImageGenSettings {
             reload_llm: o.get("reload_llm").and_then(Value::as_bool).unwrap_or(true),
             // Nur ein echtes `true` schaltet ein.
             backup_gallery: o.get("backup_gallery").and_then(Value::as_bool).unwrap_or(false),
+            notify_done: o.get("notify_done").and_then(Value::as_bool).unwrap_or(false),
         };
         s.sanitize();
         s
@@ -225,9 +230,10 @@ mod tests {
         assert_eq!(ImageGenSettings::from_value(&json!({"build": "rocm"})).build, Build::Cpu, "Unbekanntes = CPU");
         assert_eq!(ImageGenSettings::from_value(&json!("x")), d);
         // Rundweg
-        let s = ImageGenSettings { build: Build::Cuda, idle_minutes: Some(0), memory_check: false, reload_llm: false, backup_gallery: true, ..Default::default() };
+        let s = ImageGenSettings { build: Build::Cuda, idle_minutes: Some(0), memory_check: false, reload_llm: false, backup_gallery: true, notify_done: true, ..Default::default() };
         let j = serde_json::to_value(&s).unwrap();
-        assert_eq!(j, json!({"build": "cuda", "idle_minutes": 0, "memory_check": false, "reload_llm": false, "backup_gallery": true}));
+        assert_eq!(j, json!({"build": "cuda", "idle_minutes": 0, "memory_check": false, "reload_llm": false, "backup_gallery": true, "notify_done": true}));
+        assert!(!ImageGenSettings::from_value(&json!({"notify_done": 1})).notify_done);
         assert!(!ImageGenSettings::from_value(&json!({"backup_gallery": "yes"})).backup_gallery, "nur ein echtes true");
         assert_eq!(ImageGenSettings::from_value(&j), s);
         assert_eq!(Build::Cuda.effective(), if cfg!(windows) { Build::Cuda } else { Build::Cpu });

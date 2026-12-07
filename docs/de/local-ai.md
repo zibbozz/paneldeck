@@ -70,7 +70,7 @@ Seit 3.10.0 erzeugt Paneldeck Bilder mit [stable-diffusion.cpp](https://github.c
 
 - Ein Raster aller erzeugten Bilder mit Suche (Prompt, Modell, Schlagwort), **★ Favoriten**, Schlagwort-Filter und **Papierkorb**. ☆ auf einer Kachel schaltet den Favoriten um.
 - Klick wählt, **Strg+Klick** nimmt hinzu oder heraus, **Umschalt+Klick** wählt einen Bereich. Ab zwei gewählten Bildern erscheint eine **Aktionsleiste**: *Vergleichen* (genau zwei – nebeneinander oder mit Schieberegler), *★ Favorit*, *In den Papierkorb*, *Auswahl aufheben*.
-- Rechts das gewählte Bild: Prompt, Negativ-Prompt, Modell, Seed, Größe, Werte, Herkunft, **Schlagwörter**, **Parameter übernehmen**, **An img2img**, **An Inpainting**, **Hochskalieren**, *Datei öffnen*, *Im Ordner zeigen*, *In den Papierkorb*. Im Papierkorb: *Wiederherstellen* und *Endgültig löschen*.
+- Rechts das gewählte Bild: Prompt, Negativ-Prompt, Modell, Seed, Größe, Werte, Herkunft, **Schlagwörter**, **Parameter übernehmen**, **Neuer Seed**, **Als Eingabebild**, **An img2img**, **An Inpainting**, **Hochskalieren**, *Datei öffnen*, *Im Ordner zeigen*, *Ohne Metadaten exportieren …* (Kopie ohne PNG-Textblöcke; die Blöcke enthalten nur Dateinamen, keine lokalen Pfade), *In den Papierkorb*. Im Papierkorb: *Wiederherstellen* und *Endgültig löschen*.
 - **Aufräumen …** verschiebt Nicht-Favoriten älter als N Tage in den Papierkorb (nach Rückfrage); **Papierkorb leeren …** löscht die Dateien endgültig (nach Rückfrage).
 - Die Dateien sind PNGs in `paneldeck-data\gallery\JJJJ-MM\` mit allen Parametern darin (A1111-Textblock `parameters` und JSON). Die Vollsicherung enthält immer `gallery.db`, die Bilder nur mit *Bilder der Galerie in die Vollsicherung aufnehmen*.
 

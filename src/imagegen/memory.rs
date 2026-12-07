@@ -108,6 +108,8 @@ pub enum Choice {
     /// Sprachmodelle aus [`Conflict::llms`] entladen und nach dem Auftrag (bzw. wenn die Warteschlange leer ist) wieder laden.
     UnloadLlmTemporarily,
     GenerateAnyway,
+    /// Mit `--offload-to-cpu` erzeugen (Gewichte im Arbeitsspeicher; langsamer, aber weniger Grafikspeicher).
+    GenerateSavingMemory,
     Cancel,
 }
 
