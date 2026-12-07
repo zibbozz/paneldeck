@@ -126,6 +126,12 @@ impl App {
                     super::cuda_pack::recover(&exe);
                 });
             }
+            // „stable-diffusion.cpp installieren“ bzw. „CUDA für Bilder installieren“ (#483, alle Plattformen): Reste weg
+            if let Some(root) = crate::imagegen::program::install_root() {
+                std::thread::spawn(move || {
+                    super::sdcpp::recover(&root);
+                });
+            }
         }
         if self.updater.poll(&mut self.settings) {
             self.update_restart();

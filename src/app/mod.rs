@@ -738,6 +738,9 @@ struct NewOpts {
     /// Eigener Startbefehl der Sitzung (#422): nur aus dem Dialog „Neue Sitzung“ und beim Duplizieren – nie von einem
     /// Agenten (MCP, Vorlagen, Chat-Befehle setzen ihn nicht). Bei Claude-Sitzungen und Chats verworfen.
     startup: String,
+    /// Zusatzordner eines neuen Chats (#508): nur aus dem Dialog „Neuer Chat“ und beim Duplizieren – nie von einem
+    /// Agenten. Bei Terminals verworfen.
+    extra_dirs: Vec<String>,
 }
 
 /// Startbefehl einer neuen Sitzung (#422): bereinigt; Claude-Sitzungen und Chats bekommen keinen.
@@ -1082,6 +1085,8 @@ pub struct App {
     local_ai: local_ai::LocalAiUi,
     /// Speicheranzeige des Reiters (GPU/RAM, im Hintergrund gemessen; für alle Fenster gemeinsam).
     ai_meter: local_ai::meter::Meter,
+    /// Bilderzeugung (#483): Eingaben, Modellsuche, Galerie, Bildstile – für alle Fenster gemeinsam.
+    img: local_ai::images::ImgUi,
     plan: planning_ui::PlanUi,
     /// Kalender (#164, `calendar_ui`).
     cal: calendar_ui::CalUi,
@@ -1430,6 +1435,9 @@ impl App {
         state::set_lang(settings.language);
         // llama.cpp (#404): eigener, leerer Arbeitsordner der Server, bevor irgendetwas (auch ein Agent) laden kann.
         crate::llm::llamacpp::manager::manager().set_work_dir(llama_ui::work_dir(&dir));
+        // Bildgenerierung (#483): Arbeitsordner von sd-server und Einstellungen; „Galerie sichern“ für die Vollsicherung.
+        crate::imagegen::runner::runner().configure(crate::imagegen::runner::Config { settings: settings.image_gen.clone(), data_dir: dir.clone() });
+        crate::full_backup::set_include_gallery(settings.image_gen.backup_gallery);
         // Exakte Speicher-Vorschau (#409): die gemerkten Abstürze von `llama-fit-params` liegen im Datenordner.
         crate::llm::llamacpp::fit_service::service().set_data_dir(dir.clone());
         // Vor dem Wiederherstellen der Sitzungen: welche ConPTY neue Sitzungen bekommen (#183).
@@ -1532,6 +1540,7 @@ impl App {
             tasks: tasks_ui::TasksUi::default(),
             local_ai: local_ai::LocalAiUi::default(),
             ai_meter: Default::default(),
+            img: Default::default(),
             plan: planning_ui::PlanUi::default(),
             cal: calendar_ui::CalUi::default(),
             backup_rx: None,
@@ -2818,7 +2827,7 @@ impl App {
                 // Ein Linux-Ordner (aus einer WSL-Sitzung, Ordnervorgabe, Projekt) wird zum Windows-Pfad
                 // `\\wsl.localhost\<D>\…` – die Datei-Werkzeuge des Chats arbeiten über den Windows-Zugriff (#392).
                 let cwd = self.chat_root(&meta.cwd, meta.project);
-                let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, ..meta };
+                let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, extra_dirs: state::clean_extra_dirs(&o.extra_dirs), ..meta };
                 // Systemprompt (#479): gewählt, sonst der Standard des Modells – als Momentaufnahme im Chat.
                 let sys_prompt = match o.sys_prompt.clone() {
                     Some(p) => p,
@@ -5034,6 +5043,7 @@ impl App {
                         let Some(chat) = src.meta.chat.clone() else {
                             let cwd = self.chat_prefill(Some(src.meta.cwd.clone()), Some(src.meta.project));
                             let mut d = models_ui::NewChatDlg::new(&self.settings, cwd, Some(src.meta.group.clone()));
+                            d.extra_dirs = src.meta.extra_dirs.clone();
                             d.window = Some(src.meta.window);
                             d.project = Some(src.meta.project);
                             self.new_chat = Some(d);
@@ -5046,6 +5056,7 @@ impl App {
                             project: Some(src.meta.project),
                             chat: Some(chat),
                             sys_prompt: Some(src.chat.as_ref().and_then(|c| c.file.system_prompt.clone())),
+                            extra_dirs: src.meta.extra_dirs.clone(),
                             ..NewOpts::default()
                         };
                         self.new_session(ctx, o);
@@ -5300,6 +5311,8 @@ impl eframe::App for App {
         self.titlebar(ctx);
         self.backup_tick(ctx);
         self.full_backup_tick(ctx);
+        // Bilderzeugung (#483): Runner starten/einstellen, Leerlauf der sd-server, Sprachmodelle wieder laden.
+        self.imagegen_tick(ctx);
         self.window_edges(ctx);
         self.mode_shortcuts(ctx);
         if self.mode == titlebar::Mode::Terminals {
@@ -5385,6 +5398,10 @@ impl eframe::App for App {
         // llama.cpp (#404): verwaltete Server enden mit Paneldeck (das Job Object beendet sie auch nach einem Absturz).
         crate::llm::llamacpp::manager::manager().stop_all();
         crate::llm::llamacpp::manager::manager().wait_all_stopped(std::time::Duration::from_secs(3));
+        // Bildgenerierung (#483): laufenden Auftrag abbrechen, sd-server immer beenden.
+        crate::imagegen::runner::runner().shutdown();
+        crate::imagegen::server::manager().stop_all();
+        crate::imagegen::server::manager().wait_all_stopped(std::time::Duration::from_secs(3));
     }
 }
 

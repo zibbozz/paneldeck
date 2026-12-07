@@ -2064,10 +2064,12 @@ c.close()
     $au = Tool 'send_chat_message' @{ session = $LC; text = 'x'; mode = 'agent' }
     Check 'llamacpp_agent: mode agent ohne Werkzeuge -> agent_unavailable' ((Code $au) -eq 'agent_unavailable' -and (Tool 'read_chat' @{ session = $LC; last = 1 }).data.mode -eq 'chat') $au.text
     [void](Tool 'close_session' @{ session = $LC })
-    # Agenten-Lauf mit zwei Explore-Subagenten auf eigenen Plaetzen; Antworten nach fake-llama-script.json (neben dem Ersatz).
-    # Hauptagent: startet die Subagenten, nach ihren Berichten "agent finished". Subagent A ruft list_sessions auf (mcp-log how agent).
+    # Agenten-Lauf mit zwei Subagenten auf eigenen Plaetzen; Antworten nach fake-llama-script.json (neben dem Ersatz).
+    # Hauptagent: startet die Subagenten, nach ihren Berichten "agent finished". Subagent A (general) ruft list_sessions auf
+    # (mcp-log how agent) - Explore hat keine Hub-Werkzeuge (nur Dateien, Git, Web, Wissensdatenbank), sein list_sessions
+    # endete schon in der Werkzeug-Pruefung als forbidden, ohne mcp-log. Subagent B bleibt explore.
     $rules = '{"rules":[' +
-      '{"last_role":"user","last_contains":"agent sub please","has_tool":"run_subagent","tool_calls":[{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task A: list the sessions"}},{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task B: say hello"}}]},' +
+      '{"last_role":"user","last_contains":"agent sub please","has_tool":"run_subagent","tool_calls":[{"name":"run_subagent","arguments":{"type":"general","task":"sub-task A: list the sessions"}},{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task B: say hello"}}]},' +
       '{"last_role":"user","last_contains":"sub-task A","tool_calls":[{"name":"list_sessions","arguments":{}}]},' +
       '{"last_role":"user","last_contains":"sub-task B","content":"sub report B"},' +
       '{"last_role":"tool","has_tool":"run_subagent","content":"agent finished"},' +
@@ -2082,12 +2084,15 @@ c.close()
     $lastA = @($rc.data.messages | Where-Object { $_.role -eq 'assistant' })[-1]
     $subs = @($rc.data.subagents)
     Check 'llamacpp_agent: Lauf endet nach den Subagenten mit "agent finished" (state done)' ($w.data.status -eq 'ready' -and $lastA.content -eq 'agent finished' -and $rc.data.agent.state -eq 'done' -and $rc.data.agent.step -ge 2) $rc.text
-    Check 'llamacpp_agent: zwei Berichte (explore, done, "sub report A/B", Aufgabe und Modell)' ($subs.Count -eq 2 -and -not ($subs | Where-Object { $_.type -ne 'explore' -or $_.status -ne 'done' }) -and ($subs.report -join ' ') -match 'sub report A' -and ($subs.report -join ' ') -match 'sub report B' -and $subs[0].model -eq 'smoke-agent' -and $subs[0].task -match 'sub-task') ($subs | ConvertTo-Json -Compress -Depth 5)
+    Check 'llamacpp_agent: zwei Berichte (general + explore, done, "sub report A/B", Aufgabe und Modell)' ($subs.Count -eq 2 -and (($subs.type | Sort-Object) -join ',') -eq 'explore,general' -and -not ($subs | Where-Object { $_.status -ne 'done' }) -and ($subs.report -join ' ') -match 'sub report A' -and ($subs.report -join ' ') -match 'sub report B' -and $subs[0].model -eq 'smoke-agent' -and $subs[0].task -match 'sub-task') ($subs | ConvertTo-Json -Compress -Depth 5)
     $rr = @($rc.data.messages | Where-Object { $_.role -eq 'tool' -and $_.tool_name -eq 'run_subagent' })
     Check 'llamacpp_agent: Bericht als Werkzeug-Ergebnis von run_subagent im Hauptchat' ($rr.Count -eq 2 -and ($rr.content -join ' ') -match 'sub report') ($rr | ConvertTo-Json -Compress -Depth 4)
     $reqs = @(Get-Content "$llDir\fake-llama-requests.log" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json })
-    $slots = @($reqs | Where-Object { $null -ne $_.id_slot } | ForEach-Object { [int]$_.id_slot } | Sort-Object -Unique)
-    Check 'llamacpp_agent: Subagenten an eigene Plaetze gebunden (id_slot 1 und 2, nie 0)' ($slots.Count -eq 2 -and $slots[0] -eq 1 -and $slots[1] -eq 2) (($reqs | ConvertTo-Json -Compress) -replace '(.{400}).*', '$1')
+    # Platz 0 gehoert dem Hauptagenten (seit 3.8.0, Plaetze - 1 fuer Subagenten); der Ersatz meldet run_subagent = Anfrage des Hauptagenten.
+    $mainReqs = @($reqs | Where-Object { $_.run_subagent -eq $true })
+    $subReqs = @($reqs | Where-Object { $_.run_subagent -eq $false })
+    $slots = @($subReqs | Where-Object { $null -ne $_.id_slot } | ForEach-Object { [int]$_.id_slot } | Sort-Object -Unique)
+    Check 'llamacpp_agent: Subagenten an eigene Plaetze gebunden (id_slot 1 und 2, nie 0), Hauptagent auf Platz 0' ($subReqs.Count -ge 3 -and -not ($subReqs | Where-Object { $null -eq $_.id_slot }) -and $slots.Count -eq 2 -and $slots[0] -eq 1 -and $slots[1] -eq 2 -and $mainReqs.Count -ge 2 -and -not ($mainReqs | Where-Object { $null -eq $_.id_slot -or [int]$_.id_slot -ne 0 })) (($reqs | ConvertTo-Json -Compress) -replace '(.{600}).*', '$1')
     $subFile = "$data\chats\$AC.sub-1.json"
     Check 'llamacpp_agent: Verlauf des Subagenten in chats/<id>.sub-1.json mit parent' ((Test-Path $subFile) -and ((Get-Content $subFile -Raw | ConvertFrom-Json).parent -eq $AC)) $subFile
     Check 'llamacpp_agent: list_sessions des Subagenten im mcp-log mit how agent' (@(Get-Content "$data\mcp-log.jsonl" -ErrorAction SilentlyContinue | Where-Object { $_ -match '"tool":"list_sessions"' -and $_ -match '"how":"agent"' }).Count -ge 1)
@@ -2132,7 +2137,7 @@ c.close()
   [IO.File]::WriteAllText("$agDir\.env", "TOKEN=needle-secret`n", (New-Object Text.UTF8Encoding $false))
   [IO.File]::WriteAllText("$proj\outside.txt", "outside-content`n", (New-Object Text.UTF8Encoding $false))
   $tl = @((Rpc 'tools/list').result.tools | ForEach-Object name)
-  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'update_todos'))
+  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'multi_edit' -or $tl -contains 'update_todos'))
   $AG = (Tool 'create_session' @{ kind = 'chat'; server = 'Fake'; model = 'fake-model'; name = 'Smoke-Agent'; cwd = "$agDir" }).data.id
   $agentStep = {
     param($text, $tool, $timeout = 40)

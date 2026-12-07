@@ -244,7 +244,9 @@ def cuda_licenses_text():
 def component_licenses_text(c):
     if c["name"] == "llamacpp":
         return llamacpp.licenses_text().replace("The folders cpu\\ and vulkan\\ contain", "This folder (CUDA build) and the folders cpu\\ and vulkan\\ contain", 1)
-    sys.exit(f"{c['name']}: Lizenztext der Komponente unbekannt")  # TODO(#483): sd.cpp
+    # Nur llama.cpp ist im Paket; stable-diffusion.cpp (#483) hat ab 3.10.0 ein eigenes CUDA-Paket für Bilder (tools/sdcpp.py cuda-*,
+    # sdcpp_note in tools/cudapack.json).
+    sys.exit(f"{c['name']}: Lizenztext der Komponente unbekannt")
 
 
 def build(out, version):

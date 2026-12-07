@@ -14,13 +14,13 @@ A row of pills at the top switches the view:
 | **Models** | all models of your servers, memory, start values |
 | **Prompts** | the library of system prompts |
 | **Knowledge** | the [knowledge base](knowledge-base.md) |
+| **Images** | generate images with stable-diffusion.cpp (since 3.10.0) |
+| **Gallery** | the generated images (since 3.10.0) |
 
-*Images* and *Gallery* follow in 3.10.0.
-
-- **Alt+1 … Alt+4** (macOS **Cmd+1 … 4**) and **Ctrl+PgDn / Ctrl+PgUp** switch views – only inside the tab.
-- The pill *Chats* counts chats that **wait for your approval**; while one waits, the tab icon in the title bar gets a yellow dot, so you see it from the Terminal Hub too. The pill *Knowledge* shows the **indexing progress**.
+- **Alt+1 … Alt+6** (macOS **Cmd+1 … 6**) and **Ctrl+PgDn / Ctrl+PgUp** switch views – only inside the tab.
+- The pill *Chats* counts chats that **wait for your approval**; while one waits, the tab icon in the title bar gets a yellow dot, so you see it from the Terminal Hub too. The pill *Knowledge* shows the **indexing progress**, the pill *Images* the number of running and waiting image jobs. A finished image you have not seen yet puts a dot in the accent colour on the tab icon and on *Gallery*.
 - The **memory meter** at the top right shows how full graphics memory (GPU) and RAM are, in every view. It measures about every 2 seconds while the tab is open; the GPU part needs a llama.cpp server with a GPU build (Vulkan or CUDA). A click opens *Models*. Narrow windows hide the numbers (they are in the tooltip), very narrow ones the whole meter.
-- **Options …** leads to the settings pages for models: servers and build, tools, compacting, system prompts, agent mode, knowledge base.
+- **Options …** leads to the settings pages for models: servers and build, tools, compacting, system prompts, agent mode, knowledge base, image generation.
 - **Ctrl+click** on the tab opens a new window in the same view; afterwards each window has its own view and selection.
 - The command palette knows *Local AI: Chats*, *Local AI: Models* and so on.
 
@@ -36,7 +36,8 @@ A row of pills at the top switches the view:
 ## Models
 
 - At the top a **memory band** per device (each graphics card and RAM): how much is free.
-- On the left all models, **grouped by server**, with a search field and the filters **All · Loaded · Language · Embedding**. Each llama.cpp model shows its state or a rough estimate: *fits*, *tight* or *does not fit*.
+- On the left all models, **grouped by server**, with a search field and the filters **All · Loaded · Language · Embedding · Image**. Each llama.cpp model shows its state or a rough estimate: *fits*, *tight* or *does not fit*.
+- Below the servers the group **Image models**: checkpoints, LoRAs, VAE, upscalers and embeddings from the model folders (see [Images](#images)). Pickle files (`.ckpt`, `.pt`, `.pth`, `.bin`) are listed as refused, with the reason. The details show family, kind, format, data type and size, **Use in Images**, **Unload now** (while an `sd-server` has the model loaded) and **Convert to GGUF** (q8_0, q5_K, q4_K; the space needed is shown first, the original stays).
 - On the right the chosen model: for llama.cpp **Load / Unload / Restart**, the [memory preview](chat.md) with its recommendation, the start values **context length, GPU layers, parallel slots** and **experts on the CPU** (MoE models only), the **default system prompt** and the process line (ID, port, build, context). Ollama and OpenAI-compatible servers load and unload by themselves – those buttons are greyed out.
 - Changes are the same settings as under *Settings → Models → Servers & models*. **All options …** opens that page with this model opened.
 
@@ -45,15 +46,41 @@ A row of pills at the top switches the view:
 - The library of your **system prompts**: *New prompt*, *Import …* (Paneldeck JSON or `.txt`/`.md`), *Export all …*, search.
 - The list shows for how many models a prompt is the default. The editor saves **explicitly**: the badge *unsaved changes* shows pending edits, **Save** (or **Ctrl+S**) stores them, **Discard changes** reverts them. *Duplicate*, *Export …* and *Delete …* (with confirmation) are next to it; the chips under *Used as default by* open the model in *Models*.
 - Switching to another prompt with unsaved changes asks first: *Save*, *Discard* or *Cancel*.
-- The switch *System prompts | Image styles* is already there; image styles arrive with image generation in 3.10.0.
+- The switch **System prompts | Image styles** shows the [image styles](#image-styles).
 
 ## Knowledge
 
 The [knowledge base](knowledge-base.md) as a view: on the left the project pills (*General* first), a field to **create** a base in the chosen area, the bases with their state (*ready*, *indexing 38 %*, *paused*, *error*) and the background queue; on the right the chosen base. Drop files onto the view to import them into the chosen base.
 
+## Images
+
+Since 3.10.0 Paneldeck generates images with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) on your computer – offline; downloads happen only on a click (stable-diffusion.cpp itself, the CUDA pack for images), never models. **You are responsible for the images you generate; Paneldeck does not filter content.**
+
+- **stable-diffusion.cpp:** the full installer and the full ZIP (Windows) bring it along. Otherwise **Install stable-diffusion.cpp** (in *Images* and under *Settings → Models → Image generation*) loads exactly the build fixed in Paneldeck from the official release and checks its SHA-256 – Windows: CPU and Vulkan build next to Paneldeck (`sdcpp\`), Linux (x86_64): CPU and Vulkan build, macOS (Apple Silicon): Metal build, both into the data folder (`paneldeck-data/sdcpp/`). If another build is installed, the button reads **Update stable-diffusion.cpp**.
+- **CUDA (Windows, NVIDIA):** choose the build *CUDA* under *Settings → Models → Image generation*; **Install CUDA for images** then loads the CUDA pack for images (about 1 GB, `sdcpp\cuda`) from the release of your Paneldeck version. Paneldeck checks the NVIDIA driver (at least 527.41, recommended 572.61) and starts the CPU build with a hint if it is missing or too old.
+
+- **Models:** put `.safetensors` or `.gguf` files into the model folder yourself – by default `paneldeck-data\models` with the subfolders `checkpoints`, `loras`, `vae`, `upscale` and `embeddings`. More folders (for example those of ComfyUI or A1111) can be added under *Settings → Models → Image generation*; Paneldeck reads them but never searches other programs by itself.
+- **Inputs (left):** the kind – *Text → image*, *Image → image*, *Inpainting*, *Upscale* –, the image model (picking one restores the values you last used with it), prompt and negative prompt, **Style ▾** (applies an image style), **✨ Improve** (rewrites the prompt with a loaded language model; *Undo improvement* brings the old one back), size presets of the model family, steps, CFG, seed (🎲 = random, *Fix* takes the seed of the last image), count (images per pass) and variants (passes with a counting-up seed). **Advanced** has sampler, scheduler, clip skip, VAE, LoRAs with strength, VAE tiling and, for Flux, the guidance. *Image → image* and *Inpainting* need an input image; for inpainting, **Paint mask …** opens a brush (white = regenerate).
+- **Generate** (**Ctrl+Enter**) puts the job in front of your own waiting jobs, **Queue** (**Ctrl+Shift+Enter**) at the end. Jobs of agents always wait behind yours.
+- **Preview (middle):** stage, step, image number and remaining time, with a live preview while sampling; afterwards the result (a click opens it in the gallery). If the image model and a loaded language model do not fit into memory together, a **band** above the preview asks: *Unload language model temporarily* (it is reloaded once the queue is empty), *Generate anyway* or *Cancel*.
+- **Queue (right; a button below about 1100 pt):** the running job, the waiting ones (↑ ↓ reorder, cancel), the finished ones (a click shows the result), **Pause** and the loaded image model with **Unload now**. The `sd-server` is unloaded after 10 minutes idle (setting) and appears in the process list as `sdcpp-<n>`.
+- **Drop an image** onto *Images* or *Gallery*: its parameters are taken over (Paneldeck and A1111 PNGs; model and LoRAs are matched by name, missing ones are named); an image without parameters becomes the input for *Image → image*.
+
+## Gallery
+
+- A grid of all generated images with search (prompt, model, tag), **★ Favourites**, a tag filter and the **Recycle bin**. ☆ on a tile toggles the favourite.
+- Click selects, **Ctrl+click** adds or removes, **Shift+click** selects a range. From two selected images an **action bar** appears: *Compare* (exactly two – side by side or with a slider), *★ Favourite*, *Move to recycle bin*, *Clear selection*.
+- On the right the chosen image: prompt, negative prompt, model, seed, size, values, origin, **tags**, **Take parameters**, **New seed**, **As input image**, **To img2img**, **To inpainting**, **Upscale**, *Open file*, *Show in folder*, *Export without metadata …* (copy without the PNG text blocks; the blocks hold only file names, no local paths), *Move to recycle bin*. In the recycle bin: *Restore* and *Delete for good*.
+- **Clean up …** moves non-favourites older than N days to the recycle bin (after a question); **Empty recycle bin …** deletes the files for good (after a question).
+- The files are PNGs in `paneldeck-data\gallery\YYYY-MM\` with all parameters inside (A1111 text block `parameters` and JSON). The full backup always contains `gallery.db`, the images only if *Include gallery images in the full backup* is on.
+
+## Image styles
+
+*Prompts* → **Image styles**: styles add to the prompt and negative prompt. `{prompt}` in a style marks where your prompt goes; without it the style is appended. The editor saves explicitly (**Save**, **Ctrl+S**, **Discard**, *unsaved changes*); **Import …** reads Paneldeck JSON and A1111 `styles.csv` (identical styles are skipped, others with the same name get “(2)”), **Export all …** writes JSON. Styles are stored in `image-styles.json`.
+
 ## Narrow windows
 
-Below about 820 pt the views show one column: the list first, then the chat, model, prompt or base with **← Back** (also **Esc** or **Alt+←**). The pills turn into icons when their labels do not fit.
+Below about 820 pt the views show one column: the list first, then the chat, model, prompt or base with **← Back** (also **Esc** or **Alt+←**); *Images* shows inputs, queue button and preview one below the other. The pills turn into icons when their labels do not fit.
 
 ## Light themes
 

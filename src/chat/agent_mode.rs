@@ -604,7 +604,7 @@ pub fn cap_report(text: &str) -> String {
     format!("{}\n[report truncated]", &t[..end])
 }
 
-/// Geänderte Dateien eines Verlaufs (aus `edit_file`, `write_file`, `move_file`, `delete_file` mit Ergebnis ok).
+/// Geänderte Dateien eines Verlaufs (aus `edit_file`, `multi_edit`, `write_file`, `move_file`, `delete_file` mit Ergebnis ok).
 pub fn files_changed(msgs: &[super::ChatMsg]) -> Vec<String> {
     use super::{Role, ToolStatus};
     let ok: std::collections::HashSet<&str> = msgs.iter().filter(|m| m.role == Role::Tool && m.status == Some(ToolStatus::Ok)).filter_map(|m| m.tool_call_id.as_deref()).collect();
@@ -614,7 +614,7 @@ pub fn files_changed(msgs: &[super::ChatMsg]) -> Vec<String> {
             continue;
         }
         let keys: &[&str] = match c.name.as_str() {
-            "edit_file" | "write_file" | "delete_file" => &["path"],
+            "edit_file" | "multi_edit" | "write_file" | "delete_file" => &["path"],
             "move_file" => &["source", "destination"],
             _ => continue,
         };
@@ -632,7 +632,7 @@ pub fn files_changed(msgs: &[super::ChatMsg]) -> Vec<String> {
 // ---------- Schleifen-Schutz ----------
 
 /// Schreibende Werkzeuge: danach zählt ein `git_status` neu (vorherige fallen aus dem Fenster).
-const WRITE_TOOLS: &[&str] = &["edit_file", "write_file", "move_file", "delete_file", "run_command"];
+const WRITE_TOOLS: &[&str] = &["edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command"];
 /// Werkzeuge, die der Schleifen-Schutz nie zählt (Warten auf Ausgabe ist kein Kreisen).
 const LOOP_EXEMPT: &[&str] = &["command_output", "wait_for_status", "command_status"];
 
@@ -999,6 +999,13 @@ pub fn parallel_limit(llama_slots: Option<u32>, slot_ctx: Option<u32>, setting: 
     }
 }
 
+/// llama.cpp-Platz (`id_slot`) des Hauptagenten bei `parallel` gleichzeitigen Subagenten ([`parallel_limit`]): Laufen
+/// mehrere auf eigenen Plätzen (1 bis `parallel`), gehört Platz 0 dem Hauptagenten – kein Subagent verdrängt dann dessen
+/// Cache. Sonst bindet nichts (`None`, llama-server wählt den Platz).
+pub fn main_slot(parallel: usize) -> Option<i32> {
+    (parallel > 1).then_some(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,6 +1095,16 @@ mod tests {
         assert_eq!(parallel_limit(Some(2), Some(65536), 4), 1);
         assert_eq!(parallel_limit(Some(4), Some(32768), 4), 1);
         assert_eq!(parallel_limit(None, None, 4), 1);
+    }
+
+    /// Smoke `llamacpp_agent` (3.10.0): Der Hauptagent trägt bei parallelen Subagenten `id_slot` 0 (gewollt seit 3.8.0,
+    /// „Platz 0 bleibt beim Hauptagenten“), die Subagenten 1 bis `parallel`; nacheinander bindet keiner.
+    #[test]
+    fn main_agent_owns_slot_zero_only_while_subagents_run_in_parallel() {
+        assert_eq!(main_slot(parallel_limit(Some(3), Some(65536), 2)), Some(0));
+        assert_eq!(main_slot(parallel_limit(Some(2), Some(65536), 4)), None, "ein Subagent zur Zeit: kein Platz gebunden");
+        assert_eq!(main_slot(parallel_limit(None, None, 4)), None, "kein llama.cpp");
+        assert_eq!(main_slot(1), None);
     }
 
     #[test]

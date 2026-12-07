@@ -193,6 +193,41 @@ pub(super) fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     retry(RENAME_TRIES, RENAME_PAUSE, || std::fs::rename(from, to))
 }
 
+/// Ausgepackte Ordner (`<ordner>.new`) einsetzen: alt → `<ordner>.old`, neu → `<ordner>`; bei einem Fehler geht alles zurück.
+/// `rels` relativ zu `base`; `what` nennt die Komponente in der Fehlermeldung (CUDA-Paket, stable-diffusion.cpp).
+pub(super) fn swap_dirs(base: &Path, rels: &[PathBuf], what: &str) -> Result<(), String> {
+    let mut done: Vec<(PathBuf, bool)> = Vec::new();
+    let undo = |done: &[(PathBuf, bool)]| {
+        for (cur, had_old) in done.iter().rev() {
+            let _ = rename_retry(cur, &sibling(cur, "new"));
+            if *had_old {
+                let _ = rename_retry(&sibling(cur, "old"), cur);
+            }
+        }
+    };
+    for rel in rels {
+        let cur = base.join(rel);
+        let (new, old) = (sibling(&cur, "new"), sibling(&cur, "old"));
+        let _ = std::fs::remove_dir_all(&old);
+        let had_old = std::fs::symlink_metadata(&cur).is_ok();
+        if had_old {
+            if let Err(e) = rename_retry(&cur, &old) {
+                undo(&done);
+                return Err(format!("{what} in use? {}: {e}", cur.display()));
+            }
+        }
+        if let Err(e) = rename_retry(&new, &cur) {
+            if had_old {
+                let _ = rename_retry(&old, &cur);
+            }
+            undo(&done);
+            return Err(format!("{}: {e}", cur.display()));
+        }
+        done.push((cur, had_old));
+    }
+    Ok(())
+}
+
 /// Nachbarordner `<name>.new` bzw. `<name>.old` eines Ordners.
 pub(super) fn sibling(dir: &Path, ext: &str) -> PathBuf {
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

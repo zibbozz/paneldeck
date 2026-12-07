@@ -186,6 +186,9 @@ fn home(s: Spot) -> Home {
         LocalAiModels => Home::LocalAi(super::super::local_ai::View::Models),
         LocalAiPrompts => Home::LocalAi(super::super::local_ai::View::Prompts),
         LocalAiKnowledge => Home::LocalAi(super::super::local_ai::View::Knowledge),
+        LocalAiImages | LocalAiGenerate | LocalAiImageQueue => Home::LocalAi(super::super::local_ai::View::Images),
+        LocalAiGallery => Home::LocalAi(super::super::local_ai::View::Gallery),
+        LocalAiImageStyles => Home::LocalAi(super::super::local_ai::View::Prompts),
         TimeSubTabs | TimeNewAlarm | TimeOptions => Home::Time(super::super::time_ui::Sub::Alarms),
         TimePresets => Home::Time(super::super::time_ui::Sub::Timers),
         CalendarViews => Home::Time(super::super::time_ui::Sub::Calendar),
@@ -294,6 +297,20 @@ fn plan_tab_keys_round_trip() {
 
 fn step(id: &str) -> &'static Step {
     all_steps().find(|(_, s)| s.id == id).map(|(_, s)| s).unwrap_or_else(|| panic!("Schritt {id}"))
+}
+
+/// #508/#509: Der Schritt zu weiteren Ordnern und multi_edit ist neu in 3.10.0, zeigt auf „Neuer Chat“ und nennt die
+/// Beschriftungen genau so, wie sie im Dialog und im Menü stehen.
+#[test]
+fn the_extra_folders_step_names_the_dialog_row_and_multi_edit() {
+    let s = step("chat.local_ai_folders");
+    assert_eq!((s.since, s.spot), ("3.10.0", Some(Spot::LocalAiNewChat)));
+    for (text, row, dlg, settings) in [(s.body.de, "Weitere Ordner", "Neuer Chat", "Einstellungen …"), (s.body.en, "Extra folders", "New chat", "Settings …")] {
+        for want in [row, dlg, settings, "--add-dir", "multi_edit"] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+    }
+    assert!(steps::whats_new_steps("3.9.0", "3.10.0").iter().any(|s| s.id == "chat.local_ai_folders"));
 }
 
 /// #393: Der Schritt zur Stufe eines Modells erklärt die Werkzeugliste mit genau dem Kennzeichen, das die Liste in

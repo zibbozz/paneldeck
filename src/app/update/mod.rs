@@ -14,10 +14,14 @@ pub(super) mod http;
 pub mod install;
 /// llama.cpp-Komponente: Knopf „llama.cpp installieren“ und Auffrischen beim portablen Update (#404).
 pub(crate) mod cuda_pack;
+/// CUDA-Paket für Bilder (#483, Entscheidung 13): eigene Release-Datei `paneldeck-<v>-cuda-pack-sd.zip`.
+pub(crate) mod cuda_pack_sd;
 pub(crate) mod llama;
 /// Sprachpaket im Selbst-Update (#368).
 pub(crate) mod pack;
 pub(super) mod release;
+/// „stable-diffusion.cpp installieren“ (#483, Entscheidung 19): gepinnte Archive des offiziellen Releases.
+pub(crate) mod sdcpp;
 pub(crate) mod sha256;
 mod ui;
 pub(super) mod version;
@@ -241,7 +245,9 @@ impl Updater {
             return;
         }
         let flavor = self.flavor(&exe);
-        let Some(choice) = release::choose(&offer, flavor, self.want_llama, self.want_pack) else {
+        // stable-diffusion.cpp (#483): eine installierte Komponente nimmt der Full-Installer mit (/WITH=sdcpp)
+        let sd = !crate::imagegen::program::installed().base_missing();
+        let Some(choice) = release::choose_with_sd(&offer, flavor, self.want_llama, self.want_pack, sd) else {
             self.error = Some(lang.t("Die große Variante mit Sprachpaket fehlt in diesem Release – ohne Sprachpaket aktualisieren oder von der Release-Seite laden.", "The large variant with the language pack is missing in this release – update without the language pack or download it from the release page.").into());
             return;
         };
@@ -344,6 +350,12 @@ impl Updater {
         // G12: nicht, solange „llama.cpp installieren“ läuft (beide ersetzen `llamacpp\`; das Setup ohne die Sperre des Tauschs)
         if llama::job().state() == llama::JobState::Running {
             self.error = Some(llama_job_busy(lang).into());
+            self.dialog = true;
+            return;
+        }
+        // ebenso „stable-diffusion.cpp installieren“ (#483: der Full-Installer ersetzt dieselben Ordner in `sdcpp\`)
+        if sdcpp::job().state() == sdcpp::JobState::Running || cuda_pack_sd::job().state() == sdcpp::JobState::Running {
+            self.error = Some(lang.t("stable-diffusion.cpp bzw. das CUDA-Paket für Bilder wird gerade installiert – das Update lässt sich danach installieren.", "stable-diffusion.cpp or the CUDA pack for images is being installed right now – the update can be installed afterwards.").into());
             self.dialog = true;
             return;
         }

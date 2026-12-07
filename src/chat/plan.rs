@@ -924,7 +924,7 @@ mod tests {
         for t in ["read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "web_fetch", "web_search", "ask_user", "wait_for_status", "list_sessions", "read_terminal", "read_chat", "screenshot", "editor_read", "command_status", "command_output"] {
             assert!(is_read_only(t), "{t} liest nur");
         }
-        for t in ["edit_file", "write_file", "move_file", "delete_file", "run_command", "update_todos", "send_text", "send_keys", "create_session", "close_session", "focus_session", "editor_open", "editor_edit", "start_process", "stop_process", "no_such_tool", "run_command_stop", "stop_command"] {
+        for t in ["edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command", "update_todos", "send_text", "send_keys", "create_session", "close_session", "focus_session", "editor_open", "editor_edit", "start_process", "stop_process", "no_such_tool", "run_command_stop", "stop_command"] {
             assert!(!is_read_only(t), "{t} gilt als schreibend");
         }
         // Jedes Paneldeck-Werkzeug: Stufe Lesen = lesend, sonst schreibend (außer wait_for_status).

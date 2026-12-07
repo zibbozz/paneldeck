@@ -126,5 +126,32 @@ Eigene Release-Datei `paneldeck-<version>-cuda-pack.zip`, die Paneldeck nur auf 
 
 Kein weiterer Teil des CUDA-Toolkits und nicht der NVIDIA-Treiber. Der Hinweis zur Weitergabe liegt in `tools/license-extra/cuda/`, im Paket als `cuda\LICENSES.txt`; `tools/cudapack.py licenses --check` (in `release.sh`) bricht ab, wenn er fehlt.
 
+## Optionale Komponente stable-diffusion.cpp (ab 3.10.0, #483)
+Für die lokale Bildgenerierung, nur im Full-Installer (Komponente „stable-diffusion.cpp“, standardmäßig angehakt) und im Full-ZIP: der Ordner `sdcpp\` mit `cpu\` und `vulkan\` – `sd-server.exe`, `sd-cli.exe` und ihre Bibliotheken, unverändert aus den offiziellen Release-Archiven `win-cpu-x64` und `win-vulkan-x64` des gepinnten Builds `master-1203-da1c031` (Adressen und SHA-256 in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`). Dieselben Archive lädt der Knopf „stable-diffusion.cpp installieren“ auf Klick direkt aus dem offiziellen Release (Windows `cpu`/`vulkan`, Linux `linux-cpu`/`linux-vulkan`, macOS `macos-metal`; gleiche Bestandteile und Lizenzen, die Lizenztexte liegen den Archiven bei). stable-diffusion.cpp ist ein eigenes Programm, das Paneldeck als Prozess startet; es ist nicht in Paneldeck eingebunden. Modelle liefert Paneldeck nie mit und lädt sie nie herunter.
+
+| Bestandteil | Lizenz |
+|---|---|
+| stable-diffusion.cpp (https://github.com/leejet/stable-diffusion.cpp) | MIT |
+| ggml (Fork https://github.com/leejet/ggml) | MIT |
+| cpp-httplib, nlohmann/json, zip (kuba--) | MIT |
+| miniz | MIT (ältere Teile Unlicense) |
+| stb_image, stb_image_write, stb_image_resize | MIT oder Unlicense |
+| darts-clone, Oniguruma | BSD-2-Clause |
+| utf8proc | MIT und Unicode-Datenlizenz |
+| libwebp, libwebm | BSD-3-Clause (mit Patentzusage) |
+| CUTLASS (nur in CUDA-Builds) | BSD-3-Clause |
+| BoringSSL (statisch in sd-server) | Apache-2.0 (ältere Teile ISC/OpenSSL) |
+
+Die Texte liegen in `tools/license-extra/sdcpp/`, in der Komponente als `sdcpp\LICENSES.txt` und stehen auch in `THIRD_PARTY_LICENSES.txt`.
+
+### CUDA-Paket für Bilder (ab 3.10.0, #483)
+Eigene Release-Datei `paneldeck-<version>-cuda-pack-sd.zip`, nur auf Klick geladen („CUDA für Bilder installieren“, nur Windows), Ordner `sdcpp\cuda\`: der CUDA-Build desselben gepinnten stable-diffusion.cpp (Archiv `win-cuda12-x64`, Bestandteile und Lizenzen wie oben, dazu CUTLASS) und nur seine Laufzeit-DLLs aus `cudart-sd-bin-win-cu12-x64.zip`:
+
+| Bestandteil | Lizenz |
+|---|---|
+| NVIDIA-CUDA-Laufzeit 12.8: nur `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` (`sdcpp\cuda\`) | NVIDIA CUDA Toolkit EULA (weitergebbare Dateien, Attachment A) – https://docs.nvidia.com/cuda/eula/index.html |
+
+Kein weiterer Teil des CUDA-Toolkits und nicht der NVIDIA-Treiber. Die Texte stehen im Paket als `sdcpp\cuda\LICENSES.txt` (`tools/sdcpp.py cuda-licenses --check` in `release.sh`).
+
 ## Installer
 Das Setup wird mit NSIS erstellt (zlib/libpng-Lizenz).

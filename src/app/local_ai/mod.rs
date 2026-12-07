@@ -13,8 +13,13 @@ use super::*;
 use eframe::egui::{Align, Layout, Response};
 
 mod chats;
+mod gallery;
+mod image_models;
+pub(crate) mod images;
 pub(crate) mod meter;
 mod models;
+mod styles_ui;
+mod thumbs;
 
 /// Ansichten des Reiters in ihrer festen Reihenfolge (Entscheidung 3; Alt+1 … Alt+6).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
@@ -33,10 +38,10 @@ pub(crate) enum View {
 impl View {
     pub(crate) const ALL: [View; 6] = [View::Chats, View::Models, View::Prompts, View::Knowledge, View::Images, View::Gallery];
 
-    /// Gibt es die Ansicht in dieser Version? Bilder und Galerie kommen mit 3.10.0 (#483). Bis dahin fehlen ihre Pillen:
-    /// der Entwurf (§4.7) kennt für sie nur „Komponente fehlt“, keinen Zustand „kommt bald“.
+    /// Gibt es die Ansicht in dieser Version? Seit 3.10.0 (#483) alle sechs; Bilder und Galerie fehlten bis dahin (der
+    /// Entwurf §4.7 kennt nur „Komponente fehlt“, keinen Zustand „kommt bald“).
     pub(crate) fn available(self) -> bool {
-        !matches!(self, View::Images | View::Gallery)
+        true
     }
 
     /// Die Ansichten dieser Version, in ihrer Reihenfolge.
@@ -89,7 +94,7 @@ impl View {
     }
 }
 
-/// Filter der Modellliste (Entscheidung 11; „Bild“ kommt mit 3.10.0).
+/// Filter der Modellliste (Entscheidung 11; „Bild“ seit 3.10.0).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum ModelFilter {
     #[default]
@@ -97,6 +102,8 @@ pub(crate) enum ModelFilter {
     Loaded,
     Language,
     Embedding,
+    /// Bildmodelle (#483): Checkpoints, LoRAs, VAE, Hochskalierer, Embeddings.
+    Image,
 }
 
 /// Zustand des Reiters je Fenster (nicht gespeichert).
@@ -117,18 +124,20 @@ pub(crate) struct LocalAiUi {
     pub(crate) loaded_open: bool,
     /// Suchfeld der Ansicht fokussieren (Strg+F).
     pub(crate) focus_search: bool,
+    /// Prompts: Umschalter auf „Bildstile“ (#483, Entscheidung 13).
+    pub(crate) styles: bool,
 }
 
 impl Default for LocalAiUi {
     fn default() -> Self {
-        LocalAiUi { view: View::Chats, chat: None, filter: String::new(), model: None, model_filter: ModelFilter::All, model_query: String::new(), detail: false, loaded_open: true, focus_search: false }
+        LocalAiUi { view: View::Chats, chat: None, filter: String::new(), model: None, model_filter: ModelFilter::All, model_query: String::new(), detail: false, loaded_open: true, focus_search: false, styles: false }
     }
 }
 
 impl LocalAiUi {
     /// Zustand für ein neues Fenster: dieselbe Ansicht und Auswahl, danach unabhängig (Entscheidung 24).
     pub(crate) fn for_new_window(&self) -> LocalAiUi {
-        LocalAiUi { view: self.view, chat: self.chat, model: self.model.clone(), detail: self.detail, ..LocalAiUi::default() }
+        LocalAiUi { view: self.view, chat: self.chat, model: self.model.clone(), detail: self.detail, styles: self.styles, ..LocalAiUi::default() }
     }
 }
 
@@ -345,13 +354,17 @@ impl App {
             View::Models => self.local_ai_models(ui),
             View::Prompts => self.local_ai_prompts(ui),
             View::Knowledge => self.knowledge_view(ui),
-            // Ab 3.10.0 (#483); bis dahin nicht erreichbar (`available`).
-            View::Images | View::Gallery => {}
+            View::Images => self.local_ai_images(ui),
+            View::Gallery => self.local_ai_gallery(ui),
         });
     }
 
     /// Local AI → Prompts: die Bibliothek der Systemprompts (#479) mit ausdrücklichem Speichern (Entscheidungen 13, 14).
     fn local_ai_prompts(&mut self, ui: &mut Ui) {
+        if self.local_ai.styles {
+            self.image_styles_view(ui);
+            return;
+        }
         let lang = self.settings.language;
         let narrow = ui.ctx().content_rect().width() < ONE_COLUMN;
         let out = sysprompts_ui::library_view(ui, lang, &mut self.sys_prompts, &self.settings.chat_user_name, &self.settings.llm_servers, &mut self.sysprompt_ui, narrow, &mut self.local_ai.detail);
@@ -362,6 +375,10 @@ impl App {
             self.local_ai.model = Some(m);
             self.local_ai.view = View::Models;
             self.local_ai.detail = true;
+        }
+        if out.to_styles {
+            self.local_ai.styles = true;
+            self.local_ai.detail = false;
         }
     }
 
@@ -421,6 +438,9 @@ impl App {
         let width = ctx.content_rect().width();
         let waiting = self.local_ai_waiting();
         let kb_badge = self.knowledge_badge();
+        // Bilder: laufende und wartende Aufträge; Galerie: Punkt für ein fertiges, noch nicht gesehenes Bild.
+        let img_jobs = self.image_jobs_active();
+        let img_new = self.image_job_unseen();
         let snap = if width >= METER_HIDE { Some(self.ai_meter.tick(ctx, &self.settings.llm_servers)) } else { None };
         let mut open_page = None;
         egui::TopBottomPanel::top(style::salted(Id::new("local_ai_tabs"))).frame(egui::Frame::new().fill(bg).inner_margin(Margin::symmetric(12, 8))).show(ctx, |ui| {
@@ -431,6 +451,8 @@ impl App {
                     match v {
                         View::Chats if waiting > 0 => Some((waiting.to_string(), style::ui().warning)),
                         View::Knowledge => kb_badge.clone().map(|b| (b, style::accent())),
+                        View::Images if img_jobs > 0 => Some((img_jobs.to_string(), style::accent())),
+                        View::Gallery if img_new => Some(("•".to_string(), style::accent())),
                         _ => None,
                     }
                 };
@@ -465,6 +487,7 @@ impl App {
                             (settings_nav::Page::ModelsPrompts, "Systemprompts und {{user}} …", "System prompts and {{user}} …"),
                             (settings_nav::Page::ModelsAgent, "Agentenmodus …", "Agent mode …"),
                             (settings_nav::Page::ModelsKnowledge, "Wissensdatenbank, Einbettungsmodell …", "Knowledge base, embedding model …"),
+                            (settings_nav::Page::ModelsImages, "Bilderzeugung: Programm, Leerlauf, Modellordner …", "Image generation: program, idle unload, model folders …"),
                         ] {
                             if ui.button(lang.t(de, en)).clicked() {
                                 open_page = Some(page);
@@ -575,11 +598,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn views_keep_their_order_and_3_10_views_wait() {
-        assert_eq!(View::shown(), vec![View::Chats, View::Models, View::Prompts, View::Knowledge], "Bilder und Galerie erst ab 3.10.0");
+    fn views_keep_their_order_and_all_six_are_shown() {
+        assert_eq!(View::shown(), View::ALL.to_vec(), "seit 3.10.0 auch Bilder und Galerie");
         assert_eq!(View::ALL.len(), 6, "Alt+1 … Alt+6 bleiben den sechs Ansichten zugeordnet");
-        assert_eq!(View::Knowledge.step(true), View::Chats, "ringsum, ohne Bilder/Galerie");
-        assert_eq!(View::Chats.step(false), View::Knowledge);
+        assert_eq!(View::Knowledge.step(true), View::Images);
+        assert_eq!(View::Gallery.step(true), View::Chats, "ringsum");
+        assert_eq!(View::Chats.step(false), View::Gallery);
         assert_eq!(View::Models.step(true), View::Prompts);
         for v in View::ALL {
             assert!(!v.label(Lang::En).is_empty() && !v.label(Lang::De).is_empty() && !v.key().is_empty());

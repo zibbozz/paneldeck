@@ -117,6 +117,7 @@ pages! {
     ModelsPrompts = "models.prompts", Models, "Systemprompts", "System prompts", ["chat", "prompt", "systemprompt", "persona", "local ai", "lokale ki", "bibliothek", "library"];
     ModelsAgent = "models.agent", Models, "Agentenmodus", "Agent mode", ["chat", "agent", "subagent", "agents.md"];
     ModelsKnowledge = "models.knowledge", Models, "Wissensdatenbank", "Knowledge base", ["rag", "bücher", "books", "pdf", "epub", "embedding", "einbettung", "local ai", "lokale ki", "wissen", "knowledge"];
+    ModelsImages = "models.images", Models, "Bilderzeugung", "Image generation", ["bilder", "images", "stable diffusion", "sd.cpp", "sd-server", "flux", "sdxl", "galerie", "gallery", "local ai", "lokale ki"];
     AgentsAccess = "agents.access", Agents, "Zugriff", "Access", ["mcp", "stufe", "level"];
     AgentsEditor = "agents.editor", Agents, "Editor", "Editor", ["mcp", "editor"];
     AgentsSetup = "agents.setup", Agents, "Einrichten & Systemprompt", "Setup & system prompt", ["mcp", "claude code", "register"];

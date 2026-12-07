@@ -752,6 +752,14 @@ fn build() -> Vec<Item> {
             &["rag", "wissensdatenbank", "knowledge", "bücher", "books", "pdf", "epub", "embedding", "einbettung", "bge-m3", "vektor", "vector"],
             f!(knowledge),
         ),
+        it(
+            ModelsImages,
+            "image_gen",
+            ("Bilderzeugung", "Image generation"),
+            ("stable-diffusion.cpp auf diesem Rechner (offline): Programm und Build, Entladen im Leerlauf, Speicherprüfung, Modellordner, Galerie in der Vollsicherung", "stable-diffusion.cpp on this computer (offline): program and build, idle unload, memory check, model folders, gallery in the full backup"),
+            &["bilder", "images", "bilderzeugung", "image generation", "stable diffusion", "sd.cpp", "sd-server", "sd-cli", "flux", "sdxl", "lora", "vae", "leerlauf", "idle", "modellordner", "model folder", "comfyui", "a1111", "galerie", "gallery", "sicherung", "backup"],
+            f!(image_gen),
+        ),
         // ---- Agenten › Zugriff
         it(
             AgentsAccess,

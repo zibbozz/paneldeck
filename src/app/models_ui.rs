@@ -958,7 +958,8 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
             // kennt das Modell jedes angehakte Werkzeug seines To-do-Modus, auch über seiner Stufe (der Aufruf wird dann
             // abgelehnt) – darum stehen hier alle, die über der Stufe mit Kennzeichen; abwählen nimmt sie aus der Liste.
             let tools: Vec<(&str, String, McpLevel)> = crate::mcp::tools().into_iter().filter(|t| t.group.available(expert) && !crate::chat::agent::is_agent_tool(t.name)).map(|t| (t.name, t.description.chars().take(300).collect(), t.level)).collect();
-            let agent: Vec<(&str, String, McpLevel)> = crate::chat::agent::defs().into_iter().map(|d| (d.name, d.description.to_string(), d.level)).collect();
+            // Werkzeuge ohne eigenen Schalter (`multi_edit` folgt `edit_file`, #509) fehlen in der Liste.
+            let agent: Vec<(&str, String, McpLevel)> = crate::chat::agent::defs().into_iter().filter(|d| crate::chat::agent::switch_of(d.name) == d.name).map(|d| (d.name, d.description.to_string(), d.level)).collect();
             for (title, list, salt) in [(None, tools, "llm_tools"), (Some(lang.t("Agenten-Werkzeuge (Dateien, Suche, Befehle, Git, Web, To-dos):", "Agent tools (files, search, commands, git, web, to-dos):")), agent, "llm_agent_tools")] {
                 if let Some(t) = title {
                     ui.add_space(S1);
@@ -1028,6 +1029,8 @@ pub(super) struct NewChatDlg {
     /// bzw. Seitenleisten-Ordners, sonst mit dem Standard-Home-Ordner ([`chat_home`]); leer = Ordner des Projekts bzw.
     /// Standard-Home-Ordner.
     pub home: String,
+    /// Zusatzordner des neuen Chats (#508, wie `--add-dir`): dieselben Rechte wie im Home-Ordner.
+    pub extra_dirs: Vec<String>,
     /// Seitenleisten-Ordner des neuen Chats (aus dem Ordner-Kontextmenü).
     pub group: Option<String>,
     /// Fenster und Projekt des neuen Chats (`None` = das aktuelle), z. B. beim Duplizieren eines Chats ohne Modell.
@@ -1067,6 +1070,68 @@ pub(super) fn home_issue(path: &str) -> Option<(&'static str, &'static str)> {
     None
 }
 
+/// Warum ein Zusatzordner (#508) nicht taugt, als (deutsch, englisch); `None` = in Ordnung. Wie [`home_issue`] (kein
+/// Laufwerks-Stammordner, vorhanden), dazu nur lokale Ordner: Netz- und WSL-Pfade erreicht das Modell nicht.
+pub(super) fn extra_dir_issue(path: &str) -> Option<(&'static str, &'static str)> {
+    let p = path.trim();
+    if p.is_empty() {
+        return None;
+    }
+    if p.starts_with('~') {
+        return Some(("Bitte einen vollständigen Pfad angeben.", "Please give a full path."));
+    }
+    if p.starts_with("\\\\") || p.starts_with("//") || (cfg!(windows) && crate::wsl::looks_linux(p)) {
+        return Some(("Netz- und WSL-Ordner gehen als weitere Ordner nicht.", "Network and WSL folders are not supported as extra folders."));
+    }
+    if !std::path::Path::new(p).is_absolute() {
+        return Some(("Bitte einen vollständigen Pfad angeben.", "Please give a full path."));
+    }
+    let path = std::path::Path::new(p);
+    if path.parent().is_none() {
+        return Some(("Ein Laufwerks-Stammordner ist als weiterer Ordner nicht erlaubt.", "A drive root is not allowed as an extra folder."));
+    }
+    if !path.is_dir() {
+        return Some(("Ordner nicht gefunden – die Werkzeuge erreichen ihn erst, wenn es ihn gibt.", "Folder not found – the tools only reach it once it exists."));
+    }
+    // Dieselbe Prüfung wie bei den Werkzeugen (echtes Ziel, gesperrte Ordner wie `.ssh`, `AppData`, `.git`).
+    match crate::chat::agent::paths::extra_root(path, &crate::chat::agent::AgentEnv::default()) {
+        Err(why) if why.contains("drive root") => Some(("Ein Laufwerks-Stammordner ist als weiterer Ordner nicht erlaubt.", "A drive root is not allowed as an extra folder.")),
+        Err(why) if why.starts_with("off-limits") => Some(("Gesperrter Ordner (z. B. .ssh, AppData, .git) – die Werkzeuge dürfen dort nicht hinein.", "Off-limits folder (e.g. .ssh, AppData, .git) – the tools may not go there.")),
+        _ => None,
+    }
+}
+
+/// Liste „Weitere Ordner“ (#508) mit + und − (Dialog „Neuer Chat“ und Einstellungen des Chats). Ein Laufwerks-Stammordner
+/// oder Netz-/WSL-Ordner wird gar nicht erst eingetragen (Hinweis); ungültige Einträge stehen rot da, darunter der Grund.
+/// Rückgabe: Liste geändert.
+pub(super) fn extra_dirs_editor(ui: &mut Ui, salt: &str, dirs: &mut Vec<String>, lang: Lang) -> bool {
+    use super::list_edit::{list_editor, pick_entry, ListKind};
+    let issue = |p: &str| extra_dir_issue(p).map(|(de, en)| lang.t(de, en).to_string());
+    let mut pick = || match pick_entry(ListKind::Folders, &super::folder_picker::Target::Windows, lang, false)? {
+        Some((p, note)) => match extra_dir_issue(&p) {
+            Some((de, en)) => Err(format!("{}: {}", lang.q(&p), lang.t(de, en))),
+            None => Ok(Some((p, note))),
+        },
+        None => Ok(None),
+    };
+    let mut changed = false;
+    ui.vertical(|ui| {
+        changed = list_editor(ui, lang, salt, dirs, ListKind::Folders, crate::state::MAX_CHAT_EXTRA_DIRS, &issue, &mut pick);
+        if let Some((de, en)) = dirs.iter().find_map(|d| extra_dir_issue(d)) {
+            ui.label(RichText::new(lang.t(de, en)).small().color(err_col()));
+        }
+    });
+    changed
+}
+
+/// Hover-Text der Liste „Weitere Ordner“ (#508).
+pub(super) fn extra_dirs_hover(lang: Lang) -> &'static str {
+    lang.t(
+        "Weitere Ordner für diesen Chat (wie --add-dir): Die Agenten-Werkzeuge dürfen dort dasselbe wie im Home-Ordner – lesen und schreiben, mit denselben gesperrten Ordnern und Freigaben. Das Modell erreicht sie über ihren vollständigen Pfad. Laufwerks-Stammordner, Netz- und WSL-Ordner gehen nicht.",
+        "More folders for this chat (like --add-dir): the agent tools may do the same there as in the home folder – read and write, with the same blocked folders and approvals. The model reaches them by their full path. Drive roots, network and WSL folders are not allowed.",
+    )
+}
+
 impl NewChatDlg {
     /// Vorauswahl: zuletzt gewähltes Modell, sonst der erste Server und sein erstes Modell. `cwd` = Ordner des Projekts
     /// bzw. Seitenleisten-Ordners (Vorbelegung des Home-Ordners), sonst der Standard-Home-Ordner.
@@ -1078,7 +1143,7 @@ impl NewChatDlg {
             None => (servers.first().map(|s| s.id.clone()).unwrap_or_default(), String::new()),
         };
         let home = cwd.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| chat_home(&settings.agent_tools.home_folder, &super::home_dir()));
-        let mut d = NewChatDlg { server, model, title: String::new(), home, group, window: None, project: None, prompt: Default::default() };
+        let mut d = NewChatDlg { server, model, title: String::new(), home, extra_dirs: Vec::new(), group, window: None, project: None, prompt: Default::default() };
         d.fix_model(servers);
         d
     }
@@ -1179,6 +1244,10 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
                 ui.label(RichText::new(lang.t(de, en)).small().color(err_col()));
             }
         });
+        ui.end_row();
+        // Zusatzordner (#508).
+        ui.label(lang.t("Weitere Ordner", "Extra folders")).on_hover_text(extra_dirs_hover(lang));
+        extra_dirs_editor(ui, "newchat_extra_dirs", &mut d.extra_dirs, lang);
         ui.end_row();
     });
     if !d.model.is_empty() {
@@ -1398,7 +1467,7 @@ impl super::App {
                 // Titel und Home-Ordner (#507): leer = automatischer Name bzw. Ordner des Projekts, sonst Standard-Home-Ordner.
                 let title = Some(d.title.trim().to_string()).filter(|t| !t.is_empty());
                 let cwd = Some(d.home.trim().to_string()).filter(|c| !c.is_empty());
-                self.new_session(ctx, super::NewOpts { cwd, name: title, group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), sys_prompt: Some(sys_prompt), ..super::NewOpts::default() });
+                self.new_session(ctx, super::NewOpts { cwd, name: title, group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), sys_prompt: Some(sys_prompt), extra_dirs: d.extra_dirs.clone(), ..super::NewOpts::default() });
                 return;
             }
         }
@@ -1893,6 +1962,44 @@ mod tests {
             assert!(h.has(lang.t("Ordner nicht gefunden", "Folder not found")), "{:?}", h.texts);
             let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert!(o.create);
+        }
+    }
+
+    /// #508: Zeile „Weitere Ordner“ im Dialog; Laufwerks-Stammordner, Netz/WSL, relative und fehlende Ordner haben einen
+    /// Hinweis, ein vorhandener Ordner nicht; der Dialog legt den Chat trotzdem an (fehlende fallen bei den Werkzeugen weg).
+    #[test]
+    fn dialog_ui_has_extra_folders_with_hints() {
+        let drive = if cfg!(windows) { "C:\\" } else { "/" };
+        assert!(extra_dir_issue(drive).is_some_and(|(_, en)| en.contains("drive root")));
+        assert!(extra_dir_issue(r"\\server\share\x").is_some_and(|(_, en)| en.contains("Network and WSL")));
+        assert!(extra_dir_issue("//wsl.localhost/Ubuntu/home").is_some_and(|(_, en)| en.contains("Network and WSL")));
+        assert!(extra_dir_issue("rel/dir").is_some_and(|(_, en)| en.contains("full path")));
+        assert!(extra_dir_issue("~/x").is_some_and(|(_, en)| en.contains("full path")));
+        let missing = std::env::temp_dir().join(format!("pd-508-missing-{}", std::process::id())).to_string_lossy().to_string();
+        assert!(extra_dir_issue(&missing).is_some_and(|(_, en)| en.contains("not found")));
+        let secret = std::env::temp_dir().join(format!("pd-508-blocked-{}", std::process::id()));
+        std::fs::create_dir_all(secret.join(".ssh")).unwrap();
+        std::fs::create_dir_all(secret.join("r/.git")).unwrap();
+        for p in [secret.join(".ssh"), secret.join("r/.git")] {
+            assert!(extra_dir_issue(&p.to_string_lossy()).is_some_and(|(_, en)| en.contains("Off-limits")), "{p:?}");
+        }
+        assert_eq!(extra_dir_issue(&secret.join("r").to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&secret);
+        assert_eq!(extra_dir_issue(&std::env::temp_dir().to_string_lossy()), None);
+        assert_eq!(extra_dir_issue("  "), None);
+        for lang in [Lang::En, Lang::De] {
+            let conn = Connector::with_transport(Arc::new(Fake::default()));
+            let servers = vec![LlmServer { id: "a".into(), name: "Box".into(), last_models: vec![info("m1", None)], ..Default::default() }];
+            let home = std::env::temp_dir().to_string_lossy().to_string();
+            let mut d = NewChatDlg { server: "a".into(), model: "m1".into(), home, extra_dirs: vec![missing.clone()], ..Default::default() };
+            let mut h = H::new();
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            assert!(h.has(lang.t("Weitere Ordner", "Extra folders")), "{:?}", h.texts);
+            assert!(h.has(lang.t("Ordner nicht gefunden – die Werkzeuge", "Folder not found – the tools")), "{:?}", h.texts);
+            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
+            assert!(o.create);
+            assert_eq!(d.extra_dirs, [missing.clone()], "Liste bleibt");
         }
     }
 

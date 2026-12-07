@@ -83,7 +83,7 @@ pub struct ToolPolicy {
 }
 
 /// Werkzeuge, die „Im Projektordner ohne Nachfrage“ (#328) nicht mehr fragen.
-pub const AUTO_EDIT_TOOLS: &[&str] = &["edit_file", "write_file", "move_file"];
+pub const AUTO_EDIT_TOOLS: &[&str] = &["edit_file", "multi_edit", "write_file", "move_file"];
 
 /// Werkzeuge, die Chats nie bekommen – weder in der Werkzeug-Liste noch über `more_tools` noch beim Aufruf (#393: die eine
 /// Stelle dafür; `ToolPolicy::allowed` und `ToolPolicy::check`).
@@ -151,6 +151,8 @@ pub fn default_off(name: &str) -> bool {
 /// Werkzeug aus [`CHAT_DEFAULT_OFF`] nur, wenn es in `enabled_tools` steht; alle anderen, solange sie nicht abgewählt sind.
 /// Sagt nichts über Stufe, Modus oder Schalter (die prüft [`ToolPolicy`]).
 pub fn tool_checked(cfg: &LlmModel, name: &str) -> bool {
+    // Werkzeuge ohne eigenen Schalter folgen dem eines anderen (`multi_edit` → `edit_file`, #509).
+    let name = crate::chat::agent::switch_of(name);
     if cfg.disabled_tools.iter().any(|t| t == name) {
         return false;
     }
@@ -160,6 +162,7 @@ pub fn tool_checked(cfg: &LlmModel, name: &str) -> bool {
 /// Häkchen eines Werkzeugs setzen (Liste in *Einstellungen → Modelle → Server & Modelle*): bei Standard-aus-Werkzeugen über `enabled_tools`,
 /// sonst über `disabled_tools`. Anhaken nimmt das Werkzeug immer auch aus `disabled_tools`.
 pub fn set_tool_checked(cfg: &mut LlmModel, name: &str, on: bool) {
+    let name = crate::chat::agent::switch_of(name);
     if on {
         cfg.disabled_tools.retain(|t| t != name);
         if default_off(name) && !cfg.enabled_tools.iter().any(|t| t == name) {
@@ -1908,7 +1911,7 @@ mod tests {
         let n = names(&read);
         for t in [
             "send_text", "send_keys", "create_session", "close_session", "rename_session", "add_todo", "set_todo_done", "editor_open", "editor_edit", "editor_save",
-            "run_command", "edit_file", "write_file", "move_file", "delete_file", "read_file", "list_dir", "grep", "command_status", "command_output", "stop_command", "web_search",
+            "run_command", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "read_file", "list_dir", "grep", "command_status", "command_output", "stop_command", "web_search",
         ] {
             assert!(n.contains(&t.to_string()), "{t} fehlt: {n:?}");
             assert!(!read.ready(t), "{t}: läuft gerade nicht");
@@ -2104,5 +2107,26 @@ mod tests {
         // Stufe „Aus“: auch im Agentenmodus keine Werkzeuge.
         let none = policy(McpLevel::Off, &[], false).with_agent(AgentEnv { knowledge_agent: true, ..AgentEnv::default() }).with_agent_role(Some(AgentRole::Main), false);
         assert!(names(&none).is_empty());
+    }
+
+    /// Smoke `llamacpp_agent` (3.10.0): Hub-Werkzeuge wie `list_sessions` gehören nicht zu Explore (nur Dateien, Git, Web,
+    /// Wissensdatenbank) – die Ablehnung kommt vor dem MCP-Aufruf, also ohne Eintrag in `mcp-log.jsonl`. Ein
+    /// General-Subagent hat die Werkzeuge des Hauptagenten (ohne `run_subagent`) und ruft `list_sessions` ohne Freigabe.
+    #[test]
+    fn hub_tools_are_for_general_subagents_not_for_explore() {
+        use crate::chat::agent_mode::{AgentRole, SubType, RUN_SUBAGENT};
+        let names = |p: &ToolPolicy| p.specs().into_iter().map(|s| s.name).collect::<Vec<_>>();
+        let base = policy(McpLevel::Read, &[], false);
+        let explore = base.clone().with_agent_role(Some(AgentRole::Sub(SubType::Explore)), false);
+        assert!(!names(&explore).contains(&"list_sessions".to_string()));
+        let (st, code, msg) = refusal(&explore, "list_sessions", json!({}));
+        assert_eq!((st, code.as_str()), (ToolStatus::Denied, "forbidden"));
+        assert!(msg.contains("explore subagent"), "{msg}");
+        let general = base.clone().with_agent_role(Some(AgentRole::Sub(SubType::General)), false);
+        let n = names(&general);
+        assert!(n.contains(&"list_sessions".to_string()) && !n.contains(&RUN_SUBAGENT.to_string()), "{n:?}");
+        assert_eq!(general.check(&call("list_sessions", json!({}))), Ok(false), "lesend, ohne Freigabe");
+        let main = base.with_agent_role(Some(AgentRole::Main), false);
+        assert!(names(&main).contains(&RUN_SUBAGENT.to_string()));
     }
 }

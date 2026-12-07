@@ -514,3 +514,36 @@ fn a_failure_rolls_everything_back() {
     let _ = (&b, &intact);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn image_generation_models_and_work_never_gallery_only_on_request_and_its_database_always() {
+    let base = tmp("imagegen");
+    let data = sample(&base);
+    put(&data.join("models").join("checkpoints").join("sd15.safetensors"), "weights");
+    put(&data.join("imagegen-work").join("keys").join("k"), "secret");
+    put(&data.join("gallery").join("2026-12").join("a.png"), "png");
+    make_db(&data.join(crate::imagegen::gallery::DB_FILE), "galerie");
+    let st = store(&base, &data);
+    let b = st.create(Kind::Daily).unwrap();
+    assert_eq!(db_marker(&b.path.join(crate::imagegen::gallery::DB_FILE)), "galerie", "gallery.db immer, per VACUUM INTO");
+    for f in ["models", "imagegen-work", "gallery", "gallery.db-wal", "gallery.db-shm"] {
+        assert!(!b.path.join(f).exists(), "{f} gehört nicht in die Sicherung");
+    }
+    // Wiederherstellen: Sicherung ohne Galerie lässt die vorhandenen Bilder und die Modelle stehen
+    put(&data.join("gallery").join("2026-12").join("b.png"), "png");
+    make_db(&data.join(crate::imagegen::gallery::DB_FILE), "neuer");
+    st.prepare_restore(&b.path).unwrap();
+    apply_pending_restore(&data).expect("vorgemerkt").unwrap();
+    assert_eq!(db_marker(&data.join(crate::imagegen::gallery::DB_FILE)), "galerie");
+    for k in ["gallery/2026-12/a.png", "gallery/2026-12/b.png", "models/checkpoints/sd15.safetensors", "imagegen-work/keys/k"] {
+        assert!(data.join(k).is_file(), "{k} bleibt");
+    }
+    // „Galerie sichern“ an
+    set_include_gallery(true);
+    let b2 = st.create(Kind::Daily);
+    set_include_gallery(false);
+    let b2 = b2.unwrap();
+    assert!(b2.path.join("gallery").join("2026-12").join("b.png").is_file());
+    assert!(!b2.path.join("models").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}

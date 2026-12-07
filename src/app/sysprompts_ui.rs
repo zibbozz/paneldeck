@@ -365,6 +365,8 @@ pub(super) struct LibraryOut {
     pub changed: Changed,
     /// Chip „Standard für …“ geklickt: dieses Modell (Server, Name) in „Modelle“ zeigen.
     pub goto_model: Option<(String, String)>,
+    /// Umschalter „Bildstile“ geklickt (#483).
+    pub to_styles: bool,
 }
 
 impl State {
@@ -457,9 +459,13 @@ pub(super) fn library_view(ui: &mut Ui, lang: Lang, lib: &mut Vec<Entry>, user: 
                 export_entries(lang, lib, "system-prompts.json", st);
             }
             ui.add_space(S2);
-            // Umschalter (Entscheidung 13); Bildstile kommen mit der Bilderzeugung (#483, 3.10.0).
+            // Umschalter (Entscheidung 13); Bildstile seit 3.10.0 (#483).
             style::tab(ui, lang.t("Systemprompts", "System prompts"), true);
-            ui.add_enabled(false, egui::Button::new(lang.t("Bildstile", "Image styles")).frame(false)).on_disabled_hover_text(lang.t("Bildstile kommen mit der Bilderzeugung (3.10.0).", "Image styles arrive with image generation (3.10.0)."));
+            let r = style::tab(ui, lang.t("Bildstile", "Image styles"), false).on_hover_text(lang.t("Stile für die Bilderzeugung: ergänzen Prompt und Negativ-Prompt", "Styles for image generation: they add to the prompt and negative prompt"));
+            super::tutorial::spot_rect(ui, super::tutorial::Spot::LocalAiImageStyles, r.rect);
+            if r.clicked() {
+                out.to_styles = true;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add(egui::TextEdit::singleline(&mut st.query).hint_text(lang.t("Suchen", "Search")).desired_width(200.0));
             });
