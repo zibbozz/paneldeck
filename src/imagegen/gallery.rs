@@ -463,7 +463,7 @@ mod tests {
         let texts = super::super::png::texts(&bytes);
         assert_eq!(texts.len(), 2);
         for (k, t) in &texts {
-            assert!(!t.contains('\') && !t.contains("someone") && !t.contains("C:"), "{k}: {t}");
+            assert!(!t.contains('\\') && !t.contains('/') && !t.contains("someone") && !t.contains("C:"), "{k}: {t}");
         }
         assert!(!texts.iter().any(|(k, t)| k == "paneldeck" && t.contains("sub/")), "auch keine Unterordner");
         // Übernehmen klappt mit Dateinamen
