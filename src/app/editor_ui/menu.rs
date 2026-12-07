@@ -169,6 +169,11 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     let cmp = super::diff_menu::file_entries_for(ed, doc_id, lang);
     diff_items(&mut file, &FILE_DIFF_IDS, cmp, |i| if i == 0 || i == 5 { need_doc() } else { why_cmp.clone() }, f);
     file.push(Entry::Sep);
+    // PDF-Werkzeuge (#524): eigenes Fenster; der Platz unter *Tools → PDF* kommt mit der PDF-Ansicht (#523).
+    let mut pdf = item("pdf_tools", lang.t("PDF-Werkzeuge …", "PDF tools …"), String::new(), f(Cmd::OpenPdfTools));
+    pdf.tip = Some(lang.t("Umwandeln, Komprimieren, Schützen, Vergleichen, OCR – auch für viele Dateien", "Convert, compress, protect, compare, OCR – also for many files").to_string());
+    file.push(Entry::Item(pdf));
+    file.push(Entry::Sep);
     file.push(Entry::Item(match doc_id {
         Some(id) => item("close", lang.t("Reiter schließen", "Close tab"), fixed("Ctrl+W", lang), f(Cmd::Close(vec![(g, id)]))),
         None => item("close", lang.t("Reiter schließen", "Close tab"), fixed("Ctrl+W", lang), vec![]).off(no_doc()),

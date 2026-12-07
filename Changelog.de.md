@@ -7,6 +7,19 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **PDF-Werkzeuge** (#524, Teil 1): Fenster *PDF-Werkzeuge* (Editor → *Datei* → *PDF-Werkzeuge …*) mit durchsuchbarer Werkzeugliste, Dateiliste (mehrere Dateien = Stapel), Optionen, Ausgabe und Bericht je Datei. Die Arbeit läuft in einem eigenen Helferprozess: Ein beschädigtes oder bösartiges PDF lässt nur diesen Auftrag scheitern, *Abbrechen* beendet ihn.
+  - *Umwandeln*: Bilder (JPG, PNG, BMP, WebP) → PDF (ein PDF oder je Bild eins; Seite = Bildgröße oder Papierformat A3/A4/A5/Letter/Legal mit Rand und Ausrichtung; JPEG wird unverändert eingebettet, die EXIF-Drehung berücksichtigt); Text/Markdown → PDF (Überschriften, Listen, Aufgabenlisten, Code, Zitate, Tabellen, Links, Seitenzahlen; durchsuchbar, Schriften als Teilmenge eingebettet); PDF → Text (.txt) und PDF → Markdown (.md, Überschriften nach Schriftgröße, Listen, Absätze – eine Heuristik); PDF → Bilder (PNG/JPEG, dpi, Seitenbereich; braucht PDFium); eingebettete Bilder herausziehen (JPEG unverändert, sonst PNG).
+  - *Komprimieren*: verlustfrei (aufräumen, Ströme komprimieren, doppelte Objekte zusammenlegen) oder *Bildschirm* / *Standard* / *Druck* (Bilder über 96/150/300 dpi in ihrer platzierten Größe werden verkleinert und als JPEG gespeichert). Wird das Ergebnis nicht kleiner, bleibt das Original und es entsteht keine Datei.
+  - *Schützen*: AES-256 mit Öffnen- und/oder Besitzer-Passwort und Rechten (Drucken, Kopieren, Ändern, Kommentieren, Formulare ausfüllen, Seiten zusammenstellen, Barrierefreiheit – nur ein Hinweis, Reader können sie ignorieren). *Entsperren* nur mit bekanntem Passwort; eine reine Rechte-Sperre braucht das Besitzer-Passwort.
+  - *Vergleichen* zweier PDFs: Text-Unterschiede als `.diff`-Datei mit den geänderten Seiten; wahlweise optische Unterschiede je Seite als Bilder (braucht PDFium).
+  - *Texterkennung (OCR)*: durchsuchbares PDF mit unsichtbarer Textebene und wahlweise `.txt`/`.md`; Seiten mit Text werden übersprungen, außer *Auch Seiten mit Text neu erkennen* ist an. Engine: Tesseract, wenn installiert (Sprachen z. B. `deu+eng`); Paneldeck lädt dafür nichts herunter.
+  - *Werkzeugkette*: Komprimieren → OCR → Schützen in einem Lauf mit einer Ausgabedatei (Schützen immer zuletzt).
+  - Ausgabe neben der Quelle oder in einem Zielordner, mit Anhang am Dateinamen; vorhandene Dateien und die Quelle werden nie überschrieben, außer *Vorhandene Dateien überschreiben* ist angehakt (sonst neue Namen wie `name (2).pdf`). Passwörter gelten nur für den laufenden Auftrag und werden nie gespeichert oder protokolliert.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1013,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

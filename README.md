@@ -67,6 +67,7 @@ The guides live in [`docs/en/`](docs/en/) (German: [`docs/de/`](docs/de/)) and a
 - [Query language](docs/en/query-language.md) – searching tickets, examples, reference
 - [Process list](docs/en/processes.md) – dev servers and watchers with their output in a pane of their own
 - [Editor](docs/en/editor.md) – the Editor tab: files and folders, splits, find/replace, search in files, encodings, hot exit, large files, agents
+- [PDF tools](docs/en/pdf-tools.md) – convert, compress, protect, compare and OCR PDFs, also in batches
 - [Time](docs/en/time.md) – the Time tab: alarms, timers, calendar (recurrence, iCal), stopwatches, world clocks, birthdays, notifications and sounds, time tracking
 - [The Local AI tab](docs/en/local-ai.md) – chats, models, prompts and knowledge in one tab, memory meter, keys, windows
 - [Chats with local models](docs/en/chat.md) – Ollama and OpenAI-compatible servers, models, tools and approvals, security

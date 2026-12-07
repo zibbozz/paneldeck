@@ -67,6 +67,7 @@ Die Anleitungen liegen in [`docs/de/`](docs/de/) (Englisch: [`docs/en/`](docs/en
 - [Abfragesprache](docs/de/query-language.md) – Tickets suchen, Beispiele, Referenz
 - [Prozessliste](docs/de/processes.md) – Entwicklungsserver und Watcher mit ihrer Ausgabe in einem eigenen Bereich
 - [Editor](docs/de/editor.md) – der Editor-Reiter: Dateien und Ordner, Teilungen, Suchen/Ersetzen, Suche in Dateien, Kodierungen, Hot Exit, große Dateien, Agenten
+- [PDF-Werkzeuge](docs/de/pdf-tools.md) – PDFs umwandeln, komprimieren, schützen, vergleichen und Text erkennen, auch im Stapel
 - [Zeit](docs/de/time.md) – der Reiter „Zeit“: Wecker, Timer, Kalender (Wiederholungen, iCal), Stoppuhren, Weltuhren, Geburtstage, Benachrichtigungen und Klänge, Zeiterfassung
 - [Der Reiter Local AI](docs/de/local-ai.md) – Chats, Modelle, Prompts und Wissen in einem Reiter, Speicheranzeige, Tasten, Fenster
 - [Chats mit lokalen Modellen](docs/de/chat.md) – Ollama und OpenAI-kompatible Server, Modelle, Werkzeuge und Freigaben, Sicherheit

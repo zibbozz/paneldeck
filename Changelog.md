@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **PDF tools** (#524, part 1): window *PDF tools* (editor → *File* → *PDF tools …*) with a searchable tool list, file list (several files = batch), options, output and a report per file. The work runs in a separate helper process: a damaged or hostile PDF can only make that one job fail, and *Cancel* stops it.
+  - *Convert*: images (JPG, PNG, BMP, WebP) → PDF (one PDF or one per image; page = image size or paper size A3/A4/A5/Letter/Legal with margin and orientation; JPEG is embedded unchanged, EXIF rotation is applied); text/Markdown → PDF (headings, lists, task lists, code, quotes, tables, links, page numbers; searchable, fonts embedded as a subset); PDF → text (.txt) and PDF → Markdown (.md, headings by font size, lists, paragraphs – a heuristic); PDF → images (PNG/JPEG, dpi, page range; needs PDFium); extract embedded images (JPEG unchanged, otherwise PNG).
+  - *Compress*: lossless (clean up, compress streams, merge duplicate objects) or *Screen* / *Standard* / *Print* (images above 96/150/300 dpi at their placed size are scaled down and stored as JPEG). If the result is not smaller, the original stays and no file is written.
+  - *Protect*: AES-256 with an open password and/or an owner password and permissions (print, copy, modify, annotate, fill forms, assemble, accessibility – only a hint, readers may ignore them). *Unlock* only with a known password; a permissions-only lock needs the owner password.
+  - *Compare* two PDFs: text differences as a `.diff` file with the changed pages; optionally visual differences per page as images (needs PDFium).
+  - *Text recognition (OCR)*: searchable PDF with an invisible text layer and optionally a `.txt`/`.md`; pages that already have text are skipped unless *Also recognize pages that have text* is on. Engine: Tesseract if it is installed (languages e.g. `deu+eng`); Paneldeck does not download anything for it.
+  - *Tool chain*: compress → OCR → protect in one run with one output file (protect always last).
+  - Output next to the source or in a target folder, with a suffix; existing files and the source are never overwritten unless *Overwrite existing files* is ticked (new names like `name (2).pdf` otherwise). Passwords are only kept for the running job and are never saved or logged.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1013,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

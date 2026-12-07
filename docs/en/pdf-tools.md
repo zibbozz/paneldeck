@@ -1,0 +1,55 @@
+[← README](../../README.md) · **English** · [Deutsch](../de/pdf-tools.md)
+
+# PDF tools
+
+The window **PDF tools** converts, compresses, protects, compares and recognizes PDFs – one file or many at once. Open it from the Editor tab: *File → PDF tools …*. *(Since 3.11.0.)*
+
+On the left is the tool list with a search field. On the right: the files, the options of the tool, the output and **Start**. Below, a line per file shows the result, the files written (click = show in folder) and notes.
+
+Several files are a **batch**: every file is processed on its own, a failing file does not stop the others, and the report says which ones failed and why.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| Images → PDF | JPG, PNG, BMP, WebP into one PDF (or one per image). Page = image size (from the file's dpi, otherwise the dpi you set) or a paper size (A3, A4, A5, Letter, Legal) with margin and orientation (automatic, portrait, landscape). JPEG is embedded unchanged; other images are stored lossless, transparency is kept. The EXIF rotation of photos is applied. |
+| Text/Markdown → PDF | `.md` as Markdown (headings, bold/italic/code, lists and task lists, code blocks, quotes, tables, rules, links – only `http`, `https` and `mailto` become clickable), other files as plain text (a form feed starts a new page). Paper size, landscape, margin, font size, page numbers. The text is searchable; the fonts (Ubuntu Light, Hack) are embedded as a subset. Characters the fonts lack are shown as `?` and counted in the report. |
+| PDF → text | The text layer as `.txt`, optionally with a separator line per page and for a page range. Scans have no text layer – use OCR first. |
+| PDF → Markdown | Like PDF → text, plus a heuristic: larger font sizes become headings (up to four levels), bullets and numbers become lists, hyphenated words at line ends are joined. |
+| PDF → images | Every page (or a page range) as PNG or JPEG at 72–600 dpi. Very large pages get a lower resolution so an image stays below 120 megapixels. Needs PDFium. |
+| Extract images | Embedded images as files: JPEG and JPEG 2000 unchanged, everything else as PNG. Images Paneldeck cannot decode (e.g. CCITT, JBIG2) are counted as skipped. |
+| Compress | *Lossless*: remove unused objects, compress streams, merge identical streams. *Screen* (96 dpi), *Standard* (150 dpi), *Print* (300 dpi): additionally, colour and grey images that have more pixels than needed for their size on the page are scaled down and stored as JPEG – only when that makes them smaller. If the whole file does not get smaller, nothing is written and the report says so. |
+| Protect | AES-256 (PDF 2.0 / Acrobat X and later). *Open password*: needed to open the file. *Owner password*: needed to change the permissions; without it a random one is used. Without an open password the file opens freely and only the permissions apply – they are only a hint, many readers ignore them. An already protected file cannot be protected again: unlock it first. |
+| Unlock | Removes the protection when you know a password. A file that only has permissions (opens without a password) needs the **owner password**. |
+| Compare | Exactly two PDFs. *Text*: a `.diff` file (unified format, with a marker line per page) and the changed pages in the report. *Visual*: per changed page an image with the differences – red = only in the first file, green = only in the second, orange = changed (needs PDFium). |
+| Text recognition (OCR) | Adds an invisible text layer so the PDF becomes searchable and copyable; optionally also a `.txt` or `.md` with the recognized text. Pages that already have text are skipped unless *Also recognize pages that have text* is on. Scanned pages (one image covering the page) are read directly; other pages need PDFium to be rendered. |
+| Tool chain | Compress → OCR → protect in one run, one output file. Protect always comes last. |
+
+## Output
+
+- **Next to the source** (default) or in a **target folder**.
+- A **suffix** is added to the file name (default per tool, e.g. `-compressed`). Converted files keep the name with the new extension (`report.md` → `report.pdf`); pages and images get `-p1`, `-p2` …
+- Paneldeck **never overwrites** an existing file or the source: it picks `name (2).pdf` instead. Only with *Overwrite existing files (including the source!)* ticked does it replace files – the file is written to a temporary file first and then swapped in.
+
+## Passwords
+
+- The field *Password of the input* opens protected PDFs for any tool (compress, convert, OCR …). A result made from a password-protected PDF is **no longer protected** – the report says so; use the tool chain with *Protect* to protect it again.
+- A file that only has permissions (opens without a password) is not changed by compress, OCR or the chain unless you enter the owner password.
+- Passwords live only in the input fields and in the running job. The fields are cleared when the job starts; Paneldeck never saves or logs a password, and it is not on the command line of the helper process.
+
+## OCR engine
+
+- **Tesseract** is used when it is installed (found in `PATH`, `C:\Program Files\Tesseract-OCR`, `%LOCALAPPDATA%\Programs\Tesseract-OCR`, `/usr/bin`, `/opt/homebrew/bin` …). Languages are Tesseract's codes joined by `+` (e.g. `deu+eng`); the language data must be installed with Tesseract.
+- The built-in engine *ocrs* is not part of this version yet – choosing it gives a clear error. Paneldeck does not download anything for OCR.
+
+## PDFium
+
+*PDF → images*, the visual comparison and OCR of pages that are not plain scans render pages with PDFium (the same library as the PDF view). It is looked for next to `paneldeck.exe`. Without it these tools report an error per file; the other tools work without it.
+
+## Safety
+
+PDFs from elsewhere are treated as hostile input:
+
+- The work runs in a separate helper process (`paneldeck --pdf-tools-worker`, internal). If a file makes it crash or hang, only that job fails; *Cancel* and closing the window end it.
+- Limits: files up to 512 MiB, up to 10,000 pages, decompressed streams up to 256 MiB, images up to 120 megapixels, text output up to 32 MiB, nested forms up to 8 levels.
+- JavaScript, form actions and embedded files in a PDF are never run or opened.

@@ -44,6 +44,7 @@ mod chat_agent_mode;
 mod chat_agent_ui;
 mod chat_ui;
 mod cleanup_ui;
+mod pdf_tools_ui;
 mod claude_status;
 mod data;
 mod dialogs;
@@ -1098,6 +1099,8 @@ pub struct App {
     backups_cache: Option<Vec<crate::backup::BackupInfo>>,
     /// Fenster „Aufräumen …“ bzw. Ergebnis eines beim Start ausgeführten Aufräumens (#307).
     cleanup: Option<cleanup_ui::CleanupUi>,
+    /// Fenster „PDF-Werkzeuge“ (#524).
+    pdf_tools: Option<pdf_tools_ui::PdfToolsUi>,
     backups_dirty: bool,
     confirm_restore: Option<PathBuf>,
     restore_error: Option<String>,
@@ -1548,6 +1551,7 @@ impl App {
             backup_msg: None,
             backups_cache: None,
             cleanup: cleanup_report.map(cleanup_ui::CleanupUi::with_report),
+            pdf_tools: None,
             backups_dirty: true,
             confirm_restore: None,
             restore_error: None,
@@ -5353,6 +5357,7 @@ impl eframe::App for App {
             self.restore_dialog(ctx);
         }
         self.cleanup_ui(ctx);
+        self.pdf_tools_ui(ctx);
         self.update_frame(ctx);
         // Tutorial (#143) zuletzt: liest die in diesem Bild gemeldeten Ziele und zeichnet über allem.
         self.tut_frame(ctx, &mut actions);
