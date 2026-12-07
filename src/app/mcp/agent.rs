@@ -51,7 +51,7 @@ impl App {
         let root = self.entries.get(&chat).map(|e| self.chat_root(crate::app::models_ui::chat_folder(&e.meta.cwd, &self.chat_home_default()).trim(), e.meta.project)).filter(|c| !c.is_empty()).map(std::path::PathBuf::from);
         // Zusatzordner des Chats (#508): nur vom Nutzer gesetzt; `paths::root` prüft sie wie den Home-Ordner.
         let extra_dirs = self.entries.get(&chat).filter(|e| e.is_chat()).map(|e| e.meta.extra_dirs.iter().map(std::path::PathBuf::from).collect()).unwrap_or_default();
-        AgentEnv { root, extra_dirs, data_dir: Some(self.dir.clone()), backup_dir: Some(self.backup_dir_path()), settings: self.settings.agent_tools.clone(), max_bytes: 0, images: None, background: self.mcp.bg.any(chat), knowledge: self.knowledge_tool_mode(chat), knowledge_agent: self.knowledge_for_agent(chat) }
+        AgentEnv { root, extra_dirs, data_dir: Some(self.dir.clone()), backup_dir: Some(self.backup_dir_path()), program_dir: crate::llm::llamacpp::program::exe_dir(), settings: self.settings.agent_tools.clone(), max_bytes: 0, images: None, background: self.mcp.bg.any(chat), knowledge: self.knowledge_tool_mode(chat), knowledge_agent: self.knowledge_for_agent(chat) }
     }
 
     /// Agenten-Werkzeug des Chats `chat` ausführen (nach Prüfung und Freigabe in `ChatState::tool_step`). `max_bytes` =

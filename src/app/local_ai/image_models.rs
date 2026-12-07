@@ -162,6 +162,12 @@ impl App {
                 "Paneldeck lädt keine Pickle-Dateien (.ckpt, .pt, .pth, .bin): Sie können beim Laden Code ausführen. Nimm die .safetensors- oder .gguf-Fassung des Modells.",
                 "Paneldeck does not load pickle files (.ckpt, .pt, .pth, .bin): they can run code while loading. Use the .safetensors or .gguf version of the model.",
             )).small().color(meta));
+            if f.root == 0 && f.category == Category::Embedding {
+                ui.label(RichText::new(lang.t(
+                    "Solange sie im Ordner embeddings liegt, bekommt sd-server diesen Ordner gar nicht – Embeddings per Name sind dann aus.",
+                    "As long as it lies in the embeddings folder, sd-server does not get this folder at all – embeddings by name are off then.",
+                )).small().color(style::ui().warning));
+            }
             return;
         }
         ui.add_space(S2);

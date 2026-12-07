@@ -444,6 +444,14 @@ pub fn blocked(real: &Path, comps: &[String], access: Access, env: &AgentEnv) ->
     if let Some(why) = windows_blocked(real, env) {
         return Some(why);
     }
+    if access == Access::Write {
+        if let Some(why) = program_blocked(real, env) {
+            return Some(why);
+        }
+        if let Some(why) = wsl_drive_paths(real).iter().find_map(|w| program_blocked(w, env)) {
+            return Some(format!("{why} (reached through WSL)"));
+        }
+    }
     // Projektordner in WSL (#392): dieselben Geheimnis-Ordner im Linux-Home (`/home/<u>/.ssh`, `/root/.aws` …) und –
     // über die Laufwerks-Einhängepunkte (`/mnt/c/…`, `/c/…`) – dieselben Windows-Ordner wie direkt.
     if let Some(why) = wsl_blocked(real) {
@@ -463,6 +471,37 @@ pub fn blocked(real: &Path, comps: &[String], access: Access, env: &AgentEnv) ->
     }
     if access == Access::Write && comps.iter().any(|c| c.eq_ignore_ascii_case(".git")) {
         return Some("writing inside .git is not allowed (git operations go through run_command with the user's approval)".into());
+    }
+    None
+}
+
+/// Komponentenordner neben `paneldeck.exe`, aus denen Paneldeck Programme startet oder Bibliotheken lädt.
+const PROGRAM_COMPONENTS: &[&str] = &["sdcpp", "llamacpp", "langpack", "cuda"];
+
+/// Schreiben, Verschieben und Löschen im Programmordner (Review 3.10.0; Lesen bleibt erlaubt): gesperrt sind der Ordner
+/// selbst, alles direkt darin (Programmdateien, DLLs, `*.local`-Umleitung, neue Dateien), die Komponentenordner samt
+/// Inhalt und die Ordner darüber als Ganzes (Verschieben nähme den Programmordner mit) – sonst könnte ein Agent z. B.
+/// `sd-server.exe` ersetzen, das Paneldeck später startet. Gezielt statt des ganzen Ordners: Liegt `paneldeck.exe` unter
+/// `target\release` eines Projekts oder lose in einem Ordner neben Projekten, bleiben deren Unterordner beschreibbar.
+fn program_blocked(real: &Path, env: &AgentEnv) -> Option<String> {
+    let d = env.program_dir.as_ref().filter(|d| !d.as_os_str().is_empty())?;
+    let p = norm_win(real);
+    let canon = std::fs::canonicalize(d).unwrap_or_else(|_| d.clone());
+    for dir in [norm_win(&canon), norm_win(d)] {
+        if dir.is_empty() {
+            continue;
+        }
+        if under_norm(&dir, &p) {
+            return Some("this is or contains Paneldeck's program folder (with the programs Paneldeck starts)".into());
+        }
+        if !under_norm(&p, &dir) {
+            continue;
+        }
+        let rest: Vec<String> = p[dir.len()..].split(SEP).filter(|s| !s.is_empty()).map(str::to_lowercase).collect();
+        let component = rest.first().is_some_and(|f| PROGRAM_COMPONENTS.contains(&f.as_str()) || f.ends_with(".local"));
+        if rest.len() <= 1 || component {
+            return Some("this is Paneldeck's program folder (with the programs Paneldeck starts)".into());
+        }
     }
     None
 }
@@ -855,6 +894,28 @@ pub(crate) mod tests {
         assert_eq!(resolve(&root, &env, &outside_abs.to_string_lossy(), Access::Read).unwrap_err().0, "outside_project");
         assert_eq!(resolve(&root, &env, "~/x", Access::Read).unwrap_err().0, "bad_path");
         assert_eq!(resolve(&root, &env, "a\0b", Access::Read).unwrap_err().0, "bad_path");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_program_folder_is_write_protected_but_readable() {
+        // Review 3.10.0: ein Agent darf `sd-server.exe` & Co. nicht ersetzen, die Paneldeck später startet
+        let (d, env) = tmp_root("progdir");
+        let prog = d.join("target").join("release");
+        std::fs::create_dir_all(prog.join("sdcpp").join("cpu")).unwrap();
+        std::fs::create_dir_all(prog.join("notes")).unwrap();
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        let env = AgentEnv { program_dir: Some(prog.clone()), ..env };
+        let root = root(&env).unwrap();
+        for bad in ["target/release/sdcpp/cpu/sd-server.exe", "target/release/SDCPP/new.dll", "target/release/llamacpp/x", "target/release/langpack/a", "target/release/cuda/cudart64_12.dll", "target/release/version.dll", "target/release/paneldeck.exe", "target/release/paneldeck.exe.local/x.dll", "target/release", "target"] {
+            let e = resolve(&root, &env, bad, Access::Write).unwrap_err();
+            assert_eq!(e.0, "blocked", "{bad}");
+            assert!(e.1.contains("program folder"), "{bad}: {}", e.1);
+        }
+        assert!(resolve(&root, &env, "target/release/sdcpp/cpu/sd-server.exe", Access::Read).is_ok(), "Lesen bleibt");
+        assert!(resolve(&root, &env, "target/release/notes/a.md", Access::Write).is_ok(), "andere Unterordner bleiben beschreibbar");
+        assert!(resolve(&root, &env, "src/main.rs", Access::Write).is_ok(), "das Projekt bleibt beschreibbar");
+        assert!(resolve(&root, &env, "target/debug/x", Access::Write).is_ok());
         let _ = std::fs::remove_dir_all(&d);
     }
 

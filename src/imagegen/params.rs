@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 /// Größte Kantenlänge (sd-server prüft selbst noch einmal).
 pub const MAX_SIDE: u32 = 4096;
@@ -176,6 +177,8 @@ pub enum ParamError {
     Repeats,
     Loras,
     LoraStrength(String),
+    /// Datei, die Paneldeck nie lädt (Pickle-Endung oder Gerätepfad; Review 3.10.0); Wert = Feld.
+    RefusedFile(&'static str),
 }
 
 impl ParamError {
@@ -195,6 +198,7 @@ impl ParamError {
             ParamError::NoUpscaler => "upscaler",
             ParamError::Repeats => "upscale_repeats",
             ParamError::Loras | ParamError::LoraStrength(_) => "loras",
+            ParamError::RefusedFile(f) => *f,
         }
     }
 
@@ -223,6 +227,9 @@ impl ParamError {
             (ParamError::Loras, Lang::En) => format!("At most {MAX_LORAS} LoRAs."),
             (ParamError::LoraStrength(n), Lang::De) => format!("Stärke der LoRA „{n}“: −4 bis 4."),
             (ParamError::LoraStrength(n), Lang::En) => format!("Strength of the LoRA “{n}”: −4 to 4."),
+            (ParamError::RefusedFile(_), _) => lang
+                .t("Diese Datei lädt Paneldeck nicht (Pickle-Format .ckpt/.pt/.pth/.bin oder Gerätepfad).", "Paneldeck does not load this file (pickle format .ckpt/.pt/.pth/.bin or a device path).")
+                .into(),
         }
     }
 }
@@ -244,6 +251,8 @@ impl GenParams {
             }
             if self.upscaler.trim().is_empty() {
                 e.push(ParamError::NoUpscaler);
+            } else if refused_file(&self.upscaler) {
+                e.push(ParamError::RefusedFile("upscaler"));
             }
             if !(1..=4).contains(&self.upscale_repeats) {
                 e.push(ParamError::Repeats);
@@ -252,6 +261,11 @@ impl GenParams {
         }
         if self.model.trim().is_empty() {
             e.push(ParamError::NoModel);
+        } else if refused_file(&self.model) {
+            e.push(ParamError::RefusedFile("model"));
+        }
+        if refused_file(&self.vae) {
+            e.push(ParamError::RefusedFile("vae"));
         }
         if self.prompt.trim().is_empty() {
             e.push(ParamError::NoPrompt);
@@ -292,6 +306,9 @@ impl GenParams {
             if !l.strength.is_finite() || !(-4.0..=4.0).contains(&l.strength) {
                 e.push(ParamError::LoraStrength(lora_name(&l.rel)));
             }
+        }
+        if self.loras.iter().any(|l| !lora_rel_ok(&l.rel)) {
+            e.push(ParamError::RefusedFile("loras"));
         }
         e
     }
@@ -337,8 +354,8 @@ impl GenParams {
             sample["guidance"]["distilled_guidance"] = json!(r3(g));
         }
         let mut r = json!({
-            "prompt": self.prompt,
-            "negative_prompt": self.negative,
+            "prompt": without_lora_tags(&self.prompt),
+            "negative_prompt": without_lora_tags(&self.negative),
             "width": self.width,
             "height": self.height,
             "seed": seed,
@@ -430,6 +447,70 @@ pub fn lora_name(rel: &str) -> String {
 
 pub fn file_name(p: &str) -> String {
     p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+}
+
+/// Netz- oder Gerätepfad (`\\server\…`, `//server/…`, `\\?\…`, `\\.\…`): schon die Frage „gibt es die Datei?“ kann einen
+/// fremden Rechner erreichen (SMB, unter Windows mit Anmeldung über das Benutzerkonto).
+pub fn is_remote_path(p: &str) -> bool {
+    let t = p.trim().replace('/', "\\");
+    t.starts_with(r"\\")
+}
+
+/// Gerätepfad (`\\?\…`, `\\.\…`, auch mit `/` geschrieben): nie für Dateien, die Paneldeck an sd-server/sd-cli gibt.
+pub fn is_device_path(p: &str) -> bool {
+    let t = p.trim().replace('/', "\\");
+    t.starts_with(r"\\?\") || t.starts_with(r"\\.\")
+}
+
+/// Datei, die Paneldeck nie an sd-server/sd-cli gibt (Review 3.10.0): Pickle-Endung (`.ckpt`, `.pt`, `.pth`, `.bin`;
+/// Groß-/Kleinschreibung egal) oder Gerätepfad. Leer = keine Datei.
+pub fn refused_file(p: &str) -> bool {
+    let t = p.trim();
+    !t.is_empty() && (super::meta::is_pickle(Path::new(t)) || is_device_path(t))
+}
+
+/// LoRA-Kennung (relativ zum LoRA-Ordner, `/`-getrennt): kein absoluter Pfad, kein Laufwerk, kein `..`, keine
+/// Pickle-Datei.
+fn lora_rel_ok(rel: &str) -> bool {
+    let r = rel.trim();
+    !r.is_empty()
+        && !r.starts_with(['/', '\\'])
+        && !r.contains(':')
+        && r.split(['/', '\\']).all(|s| !s.is_empty() && s != "..")
+        && !super::meta::is_pickle(Path::new(r))
+}
+
+/// Darf diese Modelldatei geladen werden, ohne das Netz zu berühren? Lokale Pfade ja; ein Netzpfad nur, wenn er in einem
+/// Modellordner liegt, den der Nutzer selbst eingetragen hat (`roots`), und kein `..` enthält. Ohne Dateizugriff.
+pub fn remote_allowed(p: &str, roots: &[PathBuf]) -> bool {
+    if !is_remote_path(p) {
+        return true;
+    }
+    if is_device_path(p) || p.split(['/', '\\']).any(|s| s.trim() == "..") {
+        return false;
+    }
+    let n = crate::launch::norm_path(p);
+    roots.iter().map(|r| crate::launch::norm_path(&r.to_string_lossy())).any(|r| !r.is_empty() && n.strip_prefix(&r).is_some_and(|x| x.starts_with('\\')))
+}
+
+/// `<lora:…>`- und `<lyco:…>`-Angaben (Groß-/Kleinschreibung egal) aus dem Text entfernen, der an sd-server geht
+/// (Review 3.10.0): sd-server wertet sie sonst selbst aus und lädt die Datei über ihren Namen – an Paneldecks Prüfung
+/// vorbei, auch eine Pickle-Datei. LoRAs wählt man in Paneldecks LoRA-Liste. Unvollständige Angaben (ohne `>`) bleiben.
+pub fn without_lora_tags(s: &str) -> String {
+    // ASCII-Kleinschreibung ändert keine Byte-Positionen
+    let lower = s.to_ascii_lowercase();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let hit = ["<lora:", "<lyco:"].iter().filter_map(|t| lower[i..].find(t)).min();
+        let Some(j) = hit else { break };
+        let start = i + j;
+        let Some(k) = lower[start..].find('>') else { break };
+        out.push_str(&s[i..start]);
+        i = start + k + 1;
+    }
+    out.push_str(&s[i..]);
+    out
 }
 
 /// Auf drei Stellen gerundet als f64 (f32 wäre in JSON 0.800000011920929 statt 0.8).
@@ -700,6 +781,44 @@ mod tests {
         let f = GenParams::for_family("m", super::super::meta::Family::Sdxl);
         assert_eq!((f.width, f.height, f.steps), (1024, 1024, 25));
         assert_eq!(GenParams::for_family("m", super::super::meta::Family::Flux).guidance, Some(3.5));
+    }
+
+    #[test]
+    fn pickle_files_device_paths_and_bad_lora_ids_are_refused() {
+        // Review 3.10.0: Pickle-Endungen (Groß-/Kleinschreibung egal) und Gerätepfade nie, auch nicht über ein Bild
+        let f = |p: GenParams| p.validate().iter().map(ParamError::field).collect::<Vec<_>>();
+        assert_eq!(f(GenParams { model: r"D:\m\old.CKPT".into(), ..base() }), vec!["model"]);
+        assert_eq!(f(GenParams { model: r"\\?\D:\m\x.safetensors".into(), ..base() }), vec!["model"]);
+        assert_eq!(f(GenParams { model: "//./pipe/x.gguf".into(), ..base() }), vec!["model"]);
+        assert_eq!(f(GenParams { vae: r"C:\v\vae.pt".into(), ..base() }), vec!["vae"]);
+        assert_eq!(f(GenParams { mode: Mode::Upscale, init_image: "i.png".into(), upscaler: r"C:\u\4x.Pth".into(), ..Default::default() }), vec!["upscaler"]);
+        for rel in ["x.ckpt", "../x.safetensors", "a/../../x.safetensors", "/abs/x.safetensors", r"\\host\s\x.safetensors", "C:x.safetensors", ""] {
+            assert_eq!(f(GenParams { loras: vec![LoraRef { rel: rel.into(), strength: 1.0 }], ..base() }), vec!["loras"], "{rel}");
+        }
+        assert!(GenParams { vae: r"C:\v\vae.safetensors".into(), loras: vec![LoraRef { rel: "sub/x.safetensors".into(), strength: 1.0 }, LoraRef { rel: "detail".into(), strength: 1.0 }], ..base() }.validate().is_empty());
+        assert_ne!(ParamError::RefusedFile("vae").text(Lang::De), ParamError::RefusedFile("vae").text(Lang::En));
+        // Netzpfade nur in einem eingetragenen Modellordner, nie mit `..`
+        let roots = vec![PathBuf::from(r"\\nas\models"), PathBuf::from(r"D:\models")];
+        assert!(remote_allowed(r"D:\anything\x.safetensors", &roots), "lokal immer");
+        assert!(remote_allowed(r"\\NAS\Models\checkpoints\x.safetensors", &roots));
+        assert!(!remote_allowed(r"\\nas\models-evil\x.safetensors", &roots));
+        assert!(!remote_allowed(r"\\attacker\share\x.safetensors", &roots));
+        assert!(!remote_allowed("//attacker/share/x.safetensors", &roots));
+        assert!(!remote_allowed(r"\\nas\models\..\..\attacker\x.safetensors", &roots));
+        assert!(is_remote_path(r"\\host\s") && is_remote_path("//host/s") && !is_remote_path(r"C:\x") && !is_remote_path("/home/x"));
+    }
+
+    #[test]
+    fn lora_tags_never_reach_sd_server() {
+        // Review 3.10.0: sd-server würde `<lora:…>` selbst laden (auch Pickle-Dateien, auch mit `..` im Namen)
+        assert_eq!(without_lora_tags("a cat <lora:evil:1> sitting <LyCo:../x:0.5>, <LORA:y>"), "a cat  sitting , ");
+        assert_eq!(without_lora_tags("äö <lora:x:1>ü"), "äö ü");
+        assert_eq!(without_lora_tags("open <lora:x"), "open <lora:x", "ohne > wertet sd-server nichts aus");
+        assert_eq!(without_lora_tags("no tags"), "no tags");
+        let p = GenParams { prompt: "a cat <lora:old:0.8>".into(), negative: "blurry <lora:bad:1>".into(), ..base() };
+        let r = p.request(1, None, None, 0);
+        assert_eq!((r["prompt"].as_str(), r["negative_prompt"].as_str()), (Some("a cat "), Some("blurry ")));
+        assert_eq!(p.prompt, "a cat <lora:old:0.8>", "der eigene Text bleibt unverändert");
     }
 
     #[test]

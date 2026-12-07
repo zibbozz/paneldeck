@@ -660,14 +660,20 @@ pub struct SessionMeta {
 
 /// Höchstzahl der Zusatzordner eines Chats (#508).
 pub const MAX_CHAT_EXTRA_DIRS: usize = 20;
+/// Längster Pfad eines Zusatzordners in Zeichen (längere Einträge fallen weg).
+pub const MAX_EXTRA_DIR_LEN: usize = 1024;
 
 /// Zusatzordner bereinigen (#508): ohne Rand, ohne leere und doppelte Einträge (Groß-/Kleinschreibung und Trenner am
 /// Ende egal), höchstens [`MAX_CHAT_EXTRA_DIRS`].
 pub fn clean_extra_dirs(list: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for d in list.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
+    // Review 3.10.0: überlange Einträge verwerfen; sobald die Liste voll ist, nichts mehr prüfen
+    for d in list.iter().map(|d| d.trim()).filter(|d| !d.is_empty() && d.chars().count() <= MAX_EXTRA_DIR_LEN) {
+        if out.len() >= MAX_CHAT_EXTRA_DIRS {
+            break;
+        }
         let key = crate::claude_opts::path_key(d);
-        if !out.iter().any(|o| crate::claude_opts::path_key(o) == key) && out.len() < MAX_CHAT_EXTRA_DIRS {
+        if !out.iter().any(|o| crate::claude_opts::path_key(o) == key) {
             out.push(d.to_string());
         }
     }
@@ -2261,6 +2267,11 @@ mod kind_tests {
         assert_eq!(m.extra_dirs, [r"D:\lib", r"E:\x"], "ohne Rand, ohne Nicht-Texte, leere und doppelte");
         let many: Vec<String> = (0..30).map(|i| format!(r"C:\d{i}")).collect();
         assert_eq!(clean_extra_dirs(&many).len(), MAX_CHAT_EXTRA_DIRS);
+        // Review 3.10.0: überlange Pfade fallen weg
+        let long = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN));
+        assert_eq!(clean_extra_dirs(&[long, r"D:\ok".into()]), [r"D:\ok"]);
+        let edge = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN - 3));
+        assert_eq!(clean_extra_dirs(std::slice::from_ref(&edge)), [edge]);
     }
 
     /// #422: eigener Startbefehl der Sitzung – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen

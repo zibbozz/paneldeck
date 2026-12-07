@@ -468,7 +468,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, lang.t("Parameter übernehmen", "Take parameters"), true).on_hover_text(lang.t("Alle Werte in die Ansicht „Bilder“ übernehmen", "Copy all values into the “Images” view")).clicked() {
                     if let Some(p) = self.img.gallery_params(&id) {
-                        self.img_take(p, None, None);
+                        self.img_take(p, None, None, true);
                     }
                 }
                 let file = path.to_string_lossy().to_string();
@@ -490,7 +490,7 @@ impl App {
                             self.local_ai.view = View::Images;
                             self.local_ai.detail = false;
                         } else if let Some(p) = self.img.gallery_params(&id) {
-                            self.img_take(p, Some(m), Some(file.clone()));
+                            self.img_take(p, Some(m), Some(file.clone()), true);
                         }
                     }
                 }
@@ -664,7 +664,8 @@ impl App {
     fn gal_new_seed(&mut self, id: &str) {
         let lang = self.settings.language;
         let Some(parsed) = self.img.gallery_params(id) else { return };
-        let (mut p, _) = adopt(&self.img.found, parsed, "");
+        let own = self.img_own_dirs();
+        let (mut p, _) = adopt(&self.img.found, parsed, "", &own);
         p.seed = -1;
         let notice = if p.model.is_empty() && p.mode != Mode::Upscale {
             (lang.t("Das Modell dieses Bildes wurde nicht gefunden.", "The model of this image was not found.").to_string(), true)

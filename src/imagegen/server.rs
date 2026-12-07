@@ -44,7 +44,9 @@ pub struct Spec {
     pub vae: Option<PathBuf>,
     /// Modellordner in Suchreihenfolge (der eigene zuerst, dann die vom Nutzer hinzugefügten): `--model-dir` je Ordner;
     /// sd-server findet darin LoRAs (Kennung ohne Vorsilbe nur im eigenen `loras`). Eingebettete Texte und
-    /// Hochskalierer kommen aus dem eigenen Ordner (`--embd-dir`, `--hires-upscalers-dir`).
+    /// Hochskalierer kommen aus dem eigenen Ordner (`--embd-dir`, `--hires-upscalers-dir`) – nur, solange darin keine
+    /// Pickle-Datei liegt ([`dir_has_pickle`]). Anfragen nennen LoRAs nur mit den Kennungen, die Paneldeck aus geprüften
+    /// Dateien bildet, und der Prompt geht ohne `<lora:…>`-Angaben hinaus ([`super::params::without_lora_tags`]).
     pub roots: Vec<PathBuf>,
     /// Eigener Pfad zu sd-server (leer = Komponente, dann PATH).
     pub program: String,
@@ -70,6 +72,31 @@ impl Spec {
     pub fn model_name(&self) -> String {
         self.model.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
+}
+
+/// Liegt in `dir` (oder darunter, höchstens 4 Ebenen, ohne Verknüpfungen) eine Pickle-Datei? Bei sehr vielen Einträgen
+/// gilt der Ordner vorsichtshalber als belastet.
+pub fn dir_has_pickle(dir: &Path) -> bool {
+    fn walk(d: &Path, depth: usize, seen: &mut usize) -> bool {
+        let Ok(rd) = std::fs::read_dir(d) else { return false };
+        for e in rd.flatten() {
+            *seen += 1;
+            if *seen > 5000 {
+                return true;
+            }
+            let p = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+            if m.is_dir() && !m.file_type().is_symlink() {
+                if depth < 4 && walk(&p, depth + 1, seen) {
+                    return true;
+                }
+            } else if super::meta::is_pickle(&p) {
+                return true;
+            }
+        }
+        false
+    }
+    walk(dir, 0, &mut 0)
 }
 
 /// Startargumente (ohne Programm). `key_file` enthält den Schlüssel; `cpu_only` = `--backend cpu`.
@@ -102,7 +129,14 @@ pub fn build_args(spec: &Spec, port: u16, work_dir: &Path, key_file: &Path, cpu_
     }
     if let Some(own) = spec.roots.first() {
         use super::layout::Category;
-        a.extend(["--embd-dir".into(), s(&own.join(Category::Embedding.dir())), "--hires-upscalers-dir".into(), s(&own.join(Category::Upscale.dir()))]);
+        // Review 3.10.0: sd-server lädt Embeddings über ihren Namen im Prompt, auch `.pt`/`.ckpt` – an Paneldecks Prüfung
+        // vorbei. Einen Ordner mit Pickle-Dateien bekommt er darum gar nicht (Hinweis im Protokoll und unter Modelle).
+        for (flag, cat) in [("--embd-dir", Category::Embedding), ("--hires-upscalers-dir", Category::Upscale)] {
+            let d = own.join(cat.dir());
+            if !dir_has_pickle(&d) {
+                a.extend([flag.into(), s(&d)]);
+            }
+        }
     }
     if cpu_only {
         a.extend(["--backend".into(), "cpu".into()]);
@@ -656,6 +690,12 @@ impl Manager {
             return fail(format!("{} {e}", lang.t("Schlüsseldatei nicht geschrieben:", "Key file not written:")));
         }
         let args = build_args(&spec, port, &wd, &key_file, prog.cpu_only);
+        if spec.roots.first().is_some() && !args.iter().any(|a| a == "--embd-dir") {
+            say2(
+                lang.t("Embeddings sind aus: Im Ordner embeddings liegt eine Pickle-Datei (.pt, .ckpt …).", "Embeddings are off: the embeddings folder holds a pickle file (.pt, .ckpt …)."),
+                lang.t("Embeddings sind aus (Pickle-Datei im Ordner embeddings).", "Embeddings are off (pickle file in the embeddings folder)."),
+            );
+        }
         match lang {
             Lang::De => say2(&format!("starte sd-server mit {} Argumenten (Port {port})", args.len()), &format!("starte sd-server mit {} Argumenten", args.len())),
             Lang::En => say2(&format!("starting sd-server with {} arguments (port {port})", args.len()), &format!("starting sd-server with {} arguments", args.len())),
@@ -804,5 +844,28 @@ mod tests {
         assert_eq!(m[m.iter().position(|x| x == "--max-vram").unwrap() + 1], "8");
         assert!(scrubbed_env("hf_token") && scrubbed_env("SD_MODEL") && scrubbed_env("LLAMA_ARG_X") && !scrubbed_env("PATH"));
         assert_eq!(random_key().len(), 32);
+    }
+
+    #[test]
+    fn folders_with_pickle_files_are_not_given_to_sd_server() {
+        // Review 3.10.0: sd-server lädt Embeddings per Name aus dem Prompt (auch `.pt`) – so ein Ordner bleibt draußen
+        let root = std::env::temp_dir().join(format!("paneldeck-test-sd-embd-{}", std::process::id()));
+        let emb = root.join(super::super::layout::Category::Embedding.dir());
+        let up = root.join(super::super::layout::Category::Upscale.dir());
+        std::fs::create_dir_all(emb.join("sub")).unwrap();
+        std::fs::create_dir_all(&up).unwrap();
+        std::fs::write(emb.join("good.safetensors"), b"x").unwrap();
+        std::fs::write(up.join("4x.safetensors"), b"x").unwrap();
+        let spec = Spec { model: root.join("checkpoints/m.safetensors"), vae: None, roots: vec![root.clone()], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None, offload_to_cpu: false, max_vram_gb: None };
+        let has = |a: &[String], f: &str| a.iter().any(|x| x == f);
+        let a = build_args(&spec, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(has(&a, "--embd-dir") && has(&a, "--hires-upscalers-dir"));
+        std::fs::write(emb.join("sub").join("bad.PT"), b"pickle").unwrap();
+        std::fs::write(up.join("old.pth"), b"pickle").unwrap();
+        assert!(dir_has_pickle(&emb) && dir_has_pickle(&up) && !dir_has_pickle(&root.join("missing")));
+        let a = build_args(&spec, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(!has(&a, "--embd-dir") && !has(&a, "--hires-upscalers-dir"), "{a:?}");
+        assert!(has(&a, "--model-dir"), "LoRAs bleiben (Anfragen nennen nur geprüfte Kennungen)");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

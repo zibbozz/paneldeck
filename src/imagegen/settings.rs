@@ -26,6 +26,8 @@ pub const IDLE_DEFAULT: u32 = 10;
 pub const IDLE_MAX: u32 = 60;
 /// Höchstens so viele weitere Modellordner.
 pub const MAX_EXTRA_DIRS: usize = 16;
+/// Längster Ordnerpfad in Zeichen (längere Einträge fallen weg).
+pub const MAX_DIR_LEN: usize = 1024;
 
 /// Build-Wahl für stable-diffusion.cpp (#482: Standard CPU, klein → groß). CUDA gibt es nur unter Windows; ein fehlender
 /// Build fällt mit Hinweis auf CPU zurück ([`super::program::Note`]).
@@ -165,6 +167,12 @@ impl ImageGenSettings {
         if let Some(n) = self.idle_minutes.as_mut() {
             *n = (*n).min(IDLE_MAX);
         }
+        // Review 3.10.0: überlange Pfade verwerfen und erst kürzen, dann Duplikate prüfen (die Prüfung ist quadratisch)
+        if self.models_dir.chars().count() > MAX_DIR_LEN {
+            self.models_dir.clear();
+        }
+        self.extra_dirs.retain(|d| d.chars().count() <= MAX_DIR_LEN);
+        self.extra_dirs.truncate(MAX_EXTRA_DIRS * 4);
         let norm = |s: &str| crate::launch::norm_path(s.trim());
         let main = norm(&self.models_dir);
         let mut seen: Vec<String> = Vec::new();
@@ -226,6 +234,14 @@ mod tests {
             assert_eq!(s.extra_dirs, vec![r"D:\a".to_string(), r"D:\b".to_string()], "doppelt ohne Groß-/Kleinschreibung");
         }
         assert!(s.memory_check, "nur ein echtes false schaltet aus");
+        // Review 3.10.0: überlange Pfade fallen weg, viele Einträge werden erst gekürzt, dann geprüft
+        let long = format!("D:\\{}", "x".repeat(MAX_DIR_LEN));
+        let many: Vec<String> = (0..10_000).map(|i| format!("D:\\d{i}")).collect();
+        let s = ImageGenSettings::from_value(&json!({"models_dir": long, "extra_dirs": [long, "D:\\ok"]}));
+        assert_eq!((s.models_dir.as_str(), s.extra_dirs.clone()), ("", vec![r"D:\ok".to_string()]));
+        let s = ImageGenSettings::from_value(&json!({"extra_dirs": many}));
+        assert_eq!(s.extra_dirs.len(), MAX_EXTRA_DIRS);
+        assert_eq!(s.extra_dirs[0], r"D:\d0");
         assert_eq!(ImageGenSettings::from_value(&json!({"idle_minutes": 0})).idle(), None, "0 = nie entladen");
         assert_eq!(ImageGenSettings::from_value(&json!({"build": "rocm"})).build, Build::Cpu, "Unbekanntes = CPU");
         assert_eq!(ImageGenSettings::from_value(&json!("x")), d);

@@ -25,6 +25,8 @@ use std::sync::{Arc, Mutex};
 pub(crate) const QUEUE_COLUMN: f32 = 1100.0;
 /// Modellordner neu durchsuchen, wenn die Ansicht nach so langer Zeit wieder gezeigt wird.
 const RESCAN_AFTER: Duration = Duration::from_secs(30);
+/// Größtes hineingezogenes Bild (wird im UI-Thread gelesen).
+pub(crate) const MAX_DROP_BYTES: u64 = 64 * 1024 * 1024;
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
@@ -199,27 +201,64 @@ fn lora_for(found: &Found, name: &str) -> Option<String> {
     found.of(Category::Lora).filter(|f| f.usable()).find(|f| params::lora_name(&f.rel).eq_ignore_ascii_case(name)).map(|f| f.rel.clone())
 }
 
+/// Hineingezogene Datei lesen (Review 3.10.0: im UI-Thread, darum die Größe vorher prüfen): `None` = größer als `max`;
+/// nicht lesbar = leer.
+fn read_limited(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(path) else { return Some(Vec::new()) };
+    if f.metadata().map(|m| m.len()).unwrap_or(0) > max {
+        return None;
+    }
+    let mut buf = Vec::new();
+    // auch wenn die Datei währenddessen wächst: nie mehr als `max` + 1 Byte
+    match f.take(max + 1).read_to_end(&mut buf) {
+        Ok(_) if buf.len() as u64 > max => None,
+        Ok(_) => Some(buf),
+        Err(_) => Some(Vec::new()),
+    }
+}
+
+/// Liegt `p` als vollständiger, lokaler Pfad (kein Netz-/Gerätepfad, kein `..`) in einem der Ordner `own`? Ohne
+/// Dateizugriff.
+fn own_file(p: &str, own: &[PathBuf]) -> bool {
+    let t = p.trim();
+    if t.is_empty() || !Path::new(t).is_absolute() || params::is_remote_path(t) || t.split(['/', '\\']).any(|s| s == "..") {
+        return false;
+    }
+    let n = crate::launch::norm_path(t);
+    own.iter().map(|d| crate::launch::norm_path(&d.to_string_lossy())).any(|d| !d.is_empty() && n.strip_prefix(&d).is_some_and(|r| r.starts_with('\\')))
+}
+
 /// Übernommene Parameter (Galerie, hineingezogenes Bild, A1111) auf die Dateien dieses Rechners abbilden: Modell nach
-/// Namen, LoRAs nach Namen; was fehlt, bleibt leer bzw. fällt weg (mit Hinweis).
-pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str) -> (GenParams, Vec<String>) {
+/// Namen, LoRAs nach Namen; was fehlt, bleibt leer bzw. fällt weg (mit Hinweis). `own` = Ordner, aus denen Eingabebild
+/// und Maske übernommen werden dürfen (Galerie und Arbeitsordner bei eigenen Bildern; leer bei hineingezogenen).
+///
+/// Pfade aus den Parametern werden nie direkt benutzt (Review 3.10.0): Ein fremdes Bild kann beliebige Pfade enthalten –
+/// Pickle-Dateien oder Netzpfade, bei denen schon die Frage „gibt es die Datei?“ einen fremden Rechner erreicht. Modell,
+/// VAE und Hochskalierer kommen nur aus den gefundenen, benutzbaren Dateien (`found`): zuerst genau dieser Pfad (eigene
+/// Bilder der Galerie), sonst über den Dateinamen.
+pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str, own: &[PathBuf]) -> (GenParams, Vec<String>) {
     let mut p = parsed.params;
     let mut missing = Vec::new();
-    // Volle Pfade (ältere Bilder, Galerie) gelten, wenn die Datei hier liegt; Dateinamen (seit 3.10.0) werden über die
-    // bekannten Modellordner aufgelöst.
-    let model_ok = !p.model.is_empty() && Path::new(&p.model).is_absolute() && Path::new(&p.model).is_file();
-    if !model_ok {
-        let mut want = parsed.model_name.clone().unwrap_or_default();
-        if want.is_empty() {
-            want = params::file_name(&p.model);
-        }
-        let hit = found.checkpoints().into_iter().find(|f| !want.is_empty() && (f.name().eq_ignore_ascii_case(&want) || file_name(&f.path.to_string_lossy()).eq_ignore_ascii_case(&want)));
-        match hit {
-            Some(f) => p.model = f.path.to_string_lossy().to_string(),
-            None => {
-                if !want.is_empty() {
-                    missing.push(want);
+    let same = |f: &scan::ModelFile, v: &str| crate::launch::norm_path(&f.path.to_string_lossy()) == crate::launch::norm_path(v);
+    let checkpoints = found.checkpoints();
+    let exact = checkpoints.iter().find(|f| !p.model.trim().is_empty() && same(f, &p.model)).map(|f| f.path.to_string_lossy().to_string());
+    match exact {
+        Some(m) => p.model = m,
+        None => {
+            let mut want = parsed.model_name.clone().unwrap_or_default();
+            if want.is_empty() {
+                want = params::file_name(&p.model);
+            }
+            let hit = checkpoints.iter().find(|f| !want.is_empty() && (f.name().eq_ignore_ascii_case(&want) || file_name(&f.path.to_string_lossy()).eq_ignore_ascii_case(&want)));
+            match hit {
+                Some(f) => p.model = f.path.to_string_lossy().to_string(),
+                None => {
+                    if !want.is_empty() {
+                        missing.push(want);
+                    }
+                    p.model = keep_model.to_string();
                 }
-                p.model = keep_model.to_string();
             }
         }
     }
@@ -234,17 +273,21 @@ pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str) -> 
         p.loras = list;
     }
     let known = |cat: Category, v: &str| -> String {
-        if v.is_empty() || (Path::new(v).is_absolute() && Path::new(v).is_file()) {
-            return v.to_string();
+        if v.trim().is_empty() {
+            return String::new();
+        }
+        let usable = || found.of(cat).filter(|f| f.usable());
+        if let Some(f) = usable().find(|f| same(f, v)) {
+            return f.path.to_string_lossy().to_string();
         }
         let n = params::file_name(v);
-        found.of(cat).filter(|f| f.usable()).find(|f| params::file_name(&f.rel).eq_ignore_ascii_case(&n)).map(|f| f.path.to_string_lossy().to_string()).unwrap_or_default()
+        usable().find(|f| params::file_name(&f.rel).eq_ignore_ascii_case(&n)).map(|f| f.path.to_string_lossy().to_string()).unwrap_or_default()
     };
     p.vae = known(Category::Vae, &p.vae);
     p.upscaler = known(Category::Upscale, &p.upscaler);
-    // Eingabebild und Maske liegen nur als Dateiname im PNG: ohne vollen Pfad nicht übernehmen.
+    // Eingabebild und Maske: nur aus den eigenen Ordnern (im PNG steht ohnehin nur der Dateiname).
     for f in [&mut p.init_image, &mut p.mask_image] {
-        if !Path::new(f.as_str()).is_absolute() {
+        if !own_file(f, own) {
             f.clear();
         }
     }
@@ -386,7 +429,8 @@ impl App {
         let have = !self.img.form.model.is_empty() && self.img.found.checkpoints().iter().any(|f| f.path.to_string_lossy() == self.img.form.model);
         if !have && self.img.form.mode != Mode::Upscale {
             if let Some(first) = self.img.found.checkpoints().first().map(|f| f.path.to_string_lossy().to_string()) {
-                if self.img.form.model.is_empty() || !Path::new(&self.img.form.model).is_file() {
+                // kein Dateizugriff auf Netzpfade (Review 3.10.0; ein Modell aus einem eingetragenen Netzordner ist in `found`)
+                if self.img.form.model.is_empty() || params::is_remote_path(&self.img.form.model) || !Path::new(&self.img.form.model).is_file() {
                     self.img_pick_model(first);
                 }
             }
@@ -452,11 +496,18 @@ impl App {
         }
     }
 
-    /// Parameter übernehmen (Galerie, Drag & Drop) und zur Ansicht „Bilder“ wechseln.
-    pub(in crate::app) fn img_take(&mut self, parsed: params::Parsed, mode: Option<Mode>, init: Option<String>) {
+    /// Eigene Ordner für Eingabebild und Maske übernommener Parameter: Galerie und Arbeitsordner (gemalte Masken).
+    pub(in crate::app) fn img_own_dirs(&self) -> Vec<PathBuf> {
+        vec![self.dir.join(crate::imagegen::gallery::DIR), self.dir.join(runner::WORK_DIR)]
+    }
+
+    /// Parameter übernehmen (Galerie, Drag & Drop) und zur Ansicht „Bilder“ wechseln. `own` = aus der eigenen Galerie
+    /// (dann dürfen Eingabebild und Maske aus Galerie und Arbeitsordner bleiben), sonst ein hineingezogenes Bild.
+    pub(in crate::app) fn img_take(&mut self, parsed: params::Parsed, mode: Option<Mode>, init: Option<String>, own: bool) {
         let lang = self.settings.language;
         let keep = self.img.form.model.clone();
-        let (mut p, missing) = adopt(&self.img.found, parsed, &keep);
+        let dirs = if own { self.img_own_dirs() } else { Vec::new() };
+        let (mut p, missing) = adopt(&self.img.found, parsed, &keep, &dirs);
         if let Some(m) = mode {
             p.mode = m;
         }
@@ -486,9 +537,16 @@ impl App {
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         let Some(path) = files.into_iter().find(|p| crate::chat::images::is_image_name(&p.to_string_lossy())) else { return };
         let lang = self.settings.language;
-        let bytes = std::fs::read(&path).unwrap_or_default();
+        let Some(bytes) = read_limited(&path, MAX_DROP_BYTES) else {
+            let t = match lang {
+                Lang::De => format!("Das Bild ist zu groß (höchstens {} MB).", MAX_DROP_BYTES / (1024 * 1024)),
+                Lang::En => format!("The image is too large (at most {} MB).", MAX_DROP_BYTES / (1024 * 1024)),
+            };
+            self.img.notice = Some((t, true));
+            return;
+        };
         match crate::imagegen::gallery::params_from_png(&bytes) {
-            Some(parsed) => self.img_take(parsed, None, None),
+            Some(parsed) => self.img_take(parsed, None, None, false),
             None => {
                 self.img.form.mode = Mode::Img2img;
                 self.img.form.init_image = path.to_string_lossy().to_string();
@@ -1434,16 +1492,63 @@ mod tests {
         let mk = |p: &Path, cat: Category, rel: &str| ModelFile { path: p.to_path_buf(), category: cat, root: 0, rel: rel.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(p), refused: None };
         let found = Found { files: vec![mk(&ck, Category::Checkpoint, "dreamshaper.safetensors"), mk(&dir.join("detail.safetensors"), Category::Lora, "sub/detail.safetensors")], missing_roots: vec![] };
         let parsed = params::Parsed { params: GenParams { prompt: "a cat".into(), model: "C:\\elsewhere\\x.safetensors".into(), mode: Mode::Upscale, ..Default::default() }, seed: Some(42), model_name: Some("dreamshaper".into()), lora_names: vec![("detail".into(), 0.6), ("gone".into(), 1.0)] };
-        let (p, missing) = adopt(&found, parsed, "keep");
+        let (p, missing) = adopt(&found, parsed, "keep", &[]);
         assert_eq!(p.model, ck.to_string_lossy());
         assert_eq!(p.loras, vec![LoraRef { rel: "sub/detail.safetensors".into(), strength: 0.6 }]);
         assert_eq!(p.seed, 42);
         assert_eq!(p.mode, Mode::Txt2img, "Hochskalieren wird nicht übernommen");
         assert_eq!(missing, vec!["gone".to_string()]);
         let parsed = params::Parsed { params: GenParams::default(), seed: None, model_name: Some("unknown".into()), lora_names: vec![] };
-        let (p, missing) = adopt(&found, parsed, "keep");
+        let (p, missing) = adopt(&found, parsed, "keep", &[]);
         assert_eq!((p.model.as_str(), missing), ("keep", vec!["unknown".to_string()]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn foreign_paths_from_an_image_are_never_used_directly() {
+        // Review 3.10.0: Pfade aus einem Bild (auch vorhandene Dateien, Pickle-Dateien, Netzpfade) nur über `found`
+        let dir = std::env::temp_dir().join(format!("paneldeck-test-img-foreign-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let own = dir.join("checkpoints").join("own.safetensors");
+        let outside = dir.join("outside.ckpt");
+        let _ = std::fs::write(&outside, b"pickle");
+        let mk = |p: &Path, cat: Category, rel: &str| ModelFile { path: p.to_path_buf(), category: cat, root: 0, rel: rel.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(p), refused: crate::imagegen::meta::is_pickle(p).then_some(scan::Refused::Pickle) };
+        let vae = dir.join("vae").join("good.safetensors");
+        let found = Found {
+            files: vec![mk(&own, Category::Checkpoint, "own.safetensors"), mk(&vae, Category::Vae, "good.safetensors"), mk(&dir.join("vae").join("bad.pt"), Category::Vae, "bad.pt")],
+            missing_roots: vec![],
+        };
+        let gallery = dir.join("gallery");
+        let take = |gp: GenParams, own_dirs: &[PathBuf]| adopt(&found, params::Parsed { params: gp, seed: None, model_name: None, lora_names: vec![] }, "keep", own_dirs).0;
+        // vorhandene Datei außerhalb der Modellordner (Pickle) und Netzpfade: nie übernommen
+        let p = take(GenParams { model: outside.to_string_lossy().into(), vae: r"\\attacker\share\bad.pt".into(), upscaler: r"\\attacker\share\4x.safetensors".into(), ..Default::default() }, &[]);
+        assert_eq!((p.model.as_str(), p.vae.as_str(), p.upscaler.as_str()), ("keep", "", ""));
+        // Netzpfad mit dem Namen einer gefundenen Datei: die gefundene Datei, nicht der Netzpfad
+        let p = take(GenParams { model: r"\\attacker\share\own.safetensors".into(), vae: "//attacker/share/good.safetensors".into(), ..Default::default() }, &[]);
+        assert_eq!((p.model, p.vae), (own.to_string_lossy().to_string(), vae.to_string_lossy().to_string()));
+        // genau der Pfad einer gefundenen Datei (eigene Galerie)
+        assert_eq!(take(GenParams { model: own.to_string_lossy().into(), ..Default::default() }, &[]).model, own.to_string_lossy());
+        // Eingabebild und Maske: aus einem fremden Bild nie, aus der eigenen Galerie nur aus den eigenen Ordnern
+        let inside = gallery.join("2026-12").join("a.png").to_string_lossy().to_string();
+        let p = take(GenParams { init_image: inside.clone(), mask_image: inside.clone(), ..Default::default() }, &[]);
+        assert_eq!((p.init_image.as_str(), p.mask_image.as_str()), ("", ""), "hineingezogenes Bild");
+        let own_dirs = vec![gallery.clone()];
+        assert_eq!(take(GenParams { init_image: inside.clone(), ..Default::default() }, &own_dirs).init_image, inside, "eigene Galerie");
+        let escape = format!("{}{}..{}x.png", gallery.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+        for bad in [r"\\attacker\share\in.png".to_string(), "//attacker/share/in.png".into(), dir.join("in.png").to_string_lossy().to_string(), escape, "in.png".into()] {
+            assert_eq!(take(GenParams { init_image: bad.clone(), mask_image: bad.clone(), ..Default::default() }, &own_dirs).init_image, "", "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dropped_files_are_read_only_up_to_the_limit() {
+        let f = std::env::temp_dir().join(format!("paneldeck-test-img-drop-{}.png", std::process::id()));
+        std::fs::write(&f, vec![7u8; 100]).unwrap();
+        assert_eq!(read_limited(&f, 100).map(|b| b.len()), Some(100));
+        assert_eq!(read_limited(&f, 99), None, "zu groß");
+        assert_eq!(read_limited(&f.with_extension("missing"), 10), Some(Vec::new()), "nicht lesbar = leer");
+        let _ = std::fs::remove_file(&f);
     }
 
     #[test]

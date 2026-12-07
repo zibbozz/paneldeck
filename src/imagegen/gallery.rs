@@ -152,10 +152,22 @@ pub fn params_from_png(png: &[u8]) -> Option<Parsed> {
     texts.iter().find(|(k, _)| k == super::png::KEY_PARAMETERS).map(|(_, t)| super::params::parse_infotext(t))
 }
 
+/// Sicherer Dateiname eines Bildes relativ zum Galerieordner (Review 3.10.0): `JJJJ-MM/name.png` – nicht absolut, kein
+/// Laufwerk (`:`), kein `\`, kein `..`/`.`, keine leeren Abschnitte, keine Steuerzeichen. Sonst könnte eine veränderte
+/// `gallery.db` „Papierkorb leeren“ eine beliebige Datei löschen lassen.
+pub fn safe_file(f: &str) -> bool {
+    !f.is_empty() && f.len() <= 512 && !f.contains(['\\', ':']) && !f.chars().any(char::is_control) && f.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
 fn row_image(r: &rusqlite::Row) -> rusqlite::Result<Image> {
+    let file: String = r.get(1)?;
+    if !safe_file(&file) {
+        // Zeile überspringen (Abfragen lassen fehlerhafte Zeilen aus, `get` liefert `None`)
+        return Err(rusqlite::Error::InvalidColumnType(1, "file".into(), rusqlite::types::Type::Text));
+    }
     Ok(Image {
         id: r.get(0)?,
-        file: r.get(1)?,
+        file,
         created: r.get::<_, i64>(2)?.max(0) as u64,
         model: r.get(3)?,
         prompt: r.get(4)?,
@@ -405,7 +417,8 @@ impl Gallery {
     pub fn missing_files(&self) -> Vec<String> {
         let Ok(mut st) = self.conn.prepare("SELECT id, file FROM images") else { return Vec::new() };
         let rows: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect()).unwrap_or_default();
-        rows.into_iter().filter(|(_, f)| !f.split('/').fold(self.dir.clone(), |p, s| p.join(s)).is_file()).map(|(id, _)| id).collect()
+        // unsichere Namen gelten ohne Dateizugriff als fehlend (Vergessen entfernt nur die Zeile)
+        rows.into_iter().filter(|(_, f)| !safe_file(f) || !f.split('/').fold(self.dir.clone(), |p, s| p.join(s)).is_file()).map(|(id, _)| id).collect()
     }
 
     /// Zeilen ohne Datei entfernen.
@@ -559,6 +572,29 @@ mod tests {
         assert_eq!(g.recall_params(r"C:\m\sd15.safetensors").map(|p| p.steps), Some(34));
         assert!(g.recall_params("other").is_none());
         assert_eq!(clean_tag(&"x".repeat(100)).map(|t| t.len()), Some(MAX_TAG));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rows_with_unsafe_file_names_are_skipped_and_never_deleted() {
+        // Review 3.10.0: veränderte gallery.db mit `../..` oder absolutem Pfad – „Papierkorb leeren“ löscht nichts außerhalb
+        let d = temp("unsafe");
+        let g = Gallery::open(&d).unwrap();
+        let victim = d.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let png = super::super::png::tests::tiny_png();
+        let img = g.add(&png, &p("x"), 1, "m", &Origin::User, 1, 1_765_000_000).unwrap();
+        let abs = victim.to_string_lossy().replace('\\', "/");
+        for bad in ["../victim.txt".to_string(), "2026-12/../../victim.txt".into(), abs, r"..\victim.txt".into(), "C:x.png".into(), "2026-12//a.png".into(), String::new()] {
+            assert!(!safe_file(&bad), "{bad}");
+            g.conn.execute("UPDATE images SET file = ?1, deleted_at = 1 WHERE id = ?2", params![bad, img.id]).unwrap();
+            assert!(g.get(&img.id).is_none(), "{bad}");
+            assert!(g.search(&Query { trash: true, ..Default::default() }).is_empty(), "{bad}");
+            assert_eq!(g.empty_trash(1_765_000_000, None).unwrap(), 0, "{bad}");
+            assert!(victim.exists(), "{bad}");
+            assert_eq!(g.missing_files(), vec![img.id.clone()], "gilt ohne Dateizugriff als fehlend: {bad}");
+        }
+        assert!(safe_file("2026-12/20261207-120000-42.png") && safe_file(&img.file));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

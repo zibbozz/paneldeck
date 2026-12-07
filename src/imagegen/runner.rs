@@ -121,6 +121,17 @@ fn size_of(p: &Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
 
+/// Schutz in der Tiefe (Review 3.10.0): Modell, VAE bzw. Hochskalierer auf einem Netzpfad nur aus einem eingetragenen
+/// Modellordner – sonst erreichte schon der Start (Größe, Laden) einen fremden Rechner. Geprüft vor jedem Dateizugriff.
+fn remote_refused(files: &[&str], cfg: &Config, lang: Lang) -> Option<State> {
+    let roots = cfg.roots();
+    let bad = files.iter().find(|f| !f.trim().is_empty() && !super::params::remote_allowed(f, &roots))?;
+    Some(State::Failed(match lang {
+        Lang::De => format!("„{bad}“ liegt auf einem Netzpfad außerhalb der Modellordner und wird nicht geladen."),
+        Lang::En => format!("“{bad}” is on a network path outside the model folders and is not loaded."),
+    }))
+}
+
 impl Runner {
     pub fn new(servers: &'static server::Manager) -> Runner {
         Runner {
@@ -373,6 +384,9 @@ impl Runner {
         if p.mode == Mode::Upscale {
             return self.upscale(job, &p, cfg, gallery, flag, lang);
         }
+        if let Some(s) = remote_refused(&[&p.model, &p.vae], cfg, lang) {
+            return s;
+        }
         let mut spec = self.spec_for(&p, cfg);
         match self.check_memory(job, &spec, cfg, flag) {
             Err(s) => return s,
@@ -513,6 +527,9 @@ impl Runner {
     }
 
     fn upscale(&'static self, job: &Job, p: &GenParams, cfg: &Config, gallery: &Gallery, flag: &AtomicBool, lang: Lang) -> State {
+        if let Some(s) = remote_refused(&[&p.upscaler], cfg, lang) {
+            return s;
+        }
         let prog = match super::program::resolve_system(&cfg.settings.program, cfg.settings.build, false) {
             Ok(p) => p,
             Err(e) => return State::Failed(e.text(lang)),
@@ -548,6 +565,27 @@ impl Runner {
             }
             Err(super::cli::CliError::Cancelled) => State::Cancelled,
             Err(e) => State::Failed(e.text(lang)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_model_paths_only_from_model_folders() {
+        // Review 3.10.0: kein Netzpfad außerhalb der eingetragenen Modellordner (kein SMB-Zugriff beim Start)
+        let settings = ImageGenSettings { models_dir: if cfg!(windows) { r"D:\models".into() } else { "/models".into() }, extra_dirs: vec![r"\\nas\models".into()], ..Default::default() };
+        let cfg = Config { settings, data_dir: PathBuf::from("data") };
+        assert!(remote_refused(&["", r"C:\local\v.safetensors", "/local/v.safetensors"], &cfg, Lang::En).is_none(), "lokal immer");
+        if cfg!(windows) {
+            // ein eingetragener Netz-Modellordner gilt (unter Linux/macOS ist `\\nas\…` kein vollständiger Pfad)
+            assert!(remote_refused(&[r"\\nas\models\checkpoints\a.safetensors"], &cfg, Lang::En).is_none());
+        }
+        match remote_refused(&["", r"\\attacker\share\vae.safetensors"], &cfg, Lang::De) {
+            Some(State::Failed(t)) => assert!(t.contains(r"\\attacker\share"), "{t}"),
+            other => panic!("{other:?}"),
         }
     }
 }
