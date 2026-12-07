@@ -562,6 +562,9 @@ const MOVE_SCAN_MAX: usize = 5000;
 fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
     let rel = match paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)) {
         Ok(r) => r.rel,
+        // Gesperrt (`.ssh`, `.gnupg` …): der Aufruf scheitert beim Ausführen an derselben Prüfung – keine Freigabe-Frage
+        // für etwas, das nie gelesen wird (3.10.0, TESTPLAN 143: auch mit absolutem Pfad in einem Zusatzordner).
+        Err((code, _)) if code == "blocked" => return false,
         Err(_) => p.trim().replace('\\', "/"),
     };
     paths::is_sensitive(&rel, &env.settings.sensitive)
@@ -572,7 +575,9 @@ fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
 fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     let Ok(root) = paths::root(env) else { return false };
     let Ok(r) = paths::resolve(&root, env, p, paths::Access::Read) else { return false };
-    if !r.is_dir {
+    // Der Projektordner oder ein Zusatzordner selbst lässt sich nicht verschieben (`bad_args` in `move_file`) – also
+    // keine Freigabe-Frage vorher (3.10.0, TESTPLAN 143).
+    if !r.is_dir || r.is_base() {
         return false;
     }
     // WSL-Projektordner (Review 3.2.0): kein Durchlaufen über 9P (langsam, Verknüpfungen unzuverlässig) – ein Ordner gilt
@@ -1231,6 +1236,21 @@ mod tests {
         assert!(sensitive_call(&read, &env));
         let ok = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/a.txt")}) };
         assert!(!sensitive_call(&ok, &env));
+        // Gesperrte Datei: keine Freigabe-Frage, der Aufruf endet mit `blocked`.
+        std::fs::create_dir_all(x.join("keys").join(".ssh")).unwrap();
+        std::fs::write(x.join("keys").join(".ssh").join("id_rsa"), "k\n").unwrap();
+        let key = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/keys/.ssh/id_rsa")}) };
+        assert!(!sensitive_call(&key, &env), "gesperrt → keine Frage");
+        assert_eq!(paths::resolve(&paths::root(&env).unwrap(), &env, &format!("{shown}/keys/.ssh/id_rsa"), paths::Access::Read).unwrap_err().0, "blocked");
+        // Den Zusatzordner selbst verschieben: keine Frage (obwohl er `.env` enthält), `move_file` lehnt mit `bad_args` ab.
+        let mv = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": shown.clone(), "destination": format!("{shown}/weg")}) };
+        assert!(!sensitive_call(&mv, &env), "Zusatzordner selbst → keine Frage");
+        assert_eq!(files::move_file(&mv.arguments, &env).unwrap_err().0, "bad_args");
+        // Ein Unterordner mit `.env` fragt weiter.
+        std::fs::create_dir_all(x.join("sub")).unwrap();
+        std::fs::write(x.join("sub").join(".env"), "A=1\n").unwrap();
+        let sub = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": format!("{shown}/sub"), "destination": format!("{shown}/sub2")}) };
+        assert!(sensitive_call(&sub, &env));
         for p in [&d, &x, &other] {
             let _ = std::fs::remove_dir_all(p);
         }
