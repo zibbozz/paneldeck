@@ -565,9 +565,10 @@ const MOVE_SCAN_MAX: usize = 5000;
 fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
     let rel = match paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)) {
         Ok(r) => r.rel,
-        // Gesperrt (`.ssh`, `.gnupg` …): der Aufruf scheitert beim Ausführen an derselben Prüfung – keine Freigabe-Frage
-        // für etwas, das nie gelesen wird (3.10.0, TESTPLAN 143: auch mit absolutem Pfad in einem Zusatzordner).
-        Err((code, _)) if code == "blocked" => return false,
+        // Gesperrt (`.ssh`, `.gnupg` …) oder außerhalb des Projektordners und der Zusatzordner: der Aufruf scheitert beim
+        // Ausführen an derselben Prüfung mit seinem Fehlercode – keine Freigabe-Frage für etwas, das nie gelesen oder
+        // geschrieben wird (3.10.0, TESTPLAN 143: auch mit absolutem Pfad in einem Zusatzordner; #519: `outside_project`).
+        Err((code, _)) if code == "blocked" || code == "outside_project" => return false,
         Err(_) => p.trim().replace('\\', "/"),
     };
     paths::is_sensitive(&rel, &env.settings.sensitive)
@@ -1255,6 +1256,37 @@ mod tests {
         let sub = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": format!("{shown}/sub"), "destination": format!("{shown}/sub2")}) };
         assert!(sensitive_call(&sub, &env));
         for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
+    /// #519: Ein Pfad außerhalb des Projektordners (und der Zusatzordner) fragt nicht, auch wenn sein Name sensibel aussieht –
+    /// der Aufruf scheitert gleich mit `outside_project`. Erlaubte sensible Dateien fragen weiter.
+    #[test]
+    fn outside_paths_get_no_approval_question() {
+        let (d, env) = paths::tests::tmp_root("sens-outside");
+        let (_, other) = paths::tests::tmp_extra("sens-outside");
+        std::fs::write(d.join(".env"), "A=1\n").unwrap();
+        std::fs::write(other.join(".env"), "B=2\n").unwrap();
+        std::fs::write(other.join("credentials"), "x\n").unwrap();
+        let other_name = other.file_name().unwrap().to_string_lossy().to_string();
+        let call = |name: &str, p: String| ToolCall { id: "o".into(), name: name.into(), arguments: json!({"path": p, "content": "x"}) };
+        for p in [other.join(".env").to_string_lossy().to_string(), format!("../{other_name}/credentials"), other.join("id_rsa").to_string_lossy().to_string()] {
+            for tool in ["read_file", "write_file"] {
+                let c = call(tool, p.clone());
+                assert!(!sensitive_call(&c, &env), "{tool} {p}: keine Frage");
+                let code = if tool == "read_file" { files::read_file(&c.arguments, &env).unwrap_err().0 } else { files::write_file(&c.arguments, &env).unwrap_err().0 };
+                assert_eq!(code, "outside_project", "{tool} {p}");
+            }
+        }
+        // verschieben nach außerhalb: keine Frage, scheitert ebenso
+        let mv = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": other.join(".env").to_string_lossy(), "destination": "x.env"}) };
+        assert!(!sensitive_call(&mv, &env));
+        // erlaubte sensible Datei im Projektordner: fragt weiter
+        assert!(sensitive_call(&call("read_file", ".env".into()), &env));
+        assert!(sensitive_call(&call("write_file", "secrets/credentials".into()), &env));
+        assert_eq!(std::fs::read_to_string(other.join(".env")).unwrap(), "B=2\n", "nichts geschrieben");
+        for p in [&d, &other] {
             let _ = std::fs::remove_dir_all(p);
         }
     }
