@@ -90,8 +90,10 @@ impl App {
                     meta.push(fm.as_str().to_string());
                 }
                 meta.push(crate::llm::llamacpp::memory::gb(f.size, lang));
-                let status = if let Some(r) = &f.refused {
-                    Some((r.text(lang), style::ui().error))
+                // In der Zeile nur das kurze Wort (die volle Begründung ragte links aus der Liste über den Namen, Klicktest
+                // 3.10.0); die Erklärung steht in der Detailspalte.
+                let status = if f.refused.is_some() {
+                    Some((lang.t("abgelehnt", "refused"), style::ui().error))
                 } else if is_loaded(&f.path) {
                     Some((lang.t("geladen", "loaded"), style::ui().success))
                 } else {
