@@ -23,6 +23,23 @@ rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Wissensdatenbank (#458): Textebene und Bilder aus PDFs, reines Rust (MIT). Laeuft in einem eigenen Prozess (panic = abort).
 pdf-extract = "0.12"
 lopdf = { version = "0.42", default-features = false }
+# PDF im Editor (#523): Ansicht und Bearbeiten über PDFium (gepinnter Build aus bblanchon/pdfium-binaries, zur Laufzeit
+# per absolutem Pfad geladen und per SHA-256 geprüft, `src/pdf/engine.rs`). MIT OR Apache-2.0.
+pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_latest", "thread_safe", "image_025"] }
+# Digitale Signatur (#524, `src/pdf_tools/sign.rs`): PAdES B-B und Prüfen, BSD-2-Clause. Ohne Standard-Features: kein
+# Zeitstempel/LTV (Netz), kein tokio/reqwest – nur `verify` und `visual` (sichtbarer Signaturkasten).
+underskrift = { version = "0.1.4", default-features = false, features = ["verify", "visual"] }
+# Schlüssel aus .pfx/.p12 und Zertifikate lesen (alle schon über underskrift im Baum, gleiche Versionen; MIT/Apache-2.0).
+p12 = "0.6"
+rsa = { version = "0.9", features = ["sha2"] }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+pkcs8 = "0.10"
+sha2 = "0.10"
+x509-cert = "0.2"
+der = { version = "0.7", features = ["alloc", "oid"] }
+const-oid = { version = "0.9", features = ["db"] }
+base64 = "0.22"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # Kalender (#164): IANA-Name der Rechner-Zeitzone für den iCal-Export (TZID); steckt über chrono ohnehin im Baum.
 iana-time-zone = "0.1"
@@ -58,6 +75,10 @@ update-test-feed = []
 # Nur für den Smoke-Test des Tutorials (#143, tools/smoke-mcp.ps1 -TutorialExe): Zustand und Befehle über Dateien im Ordner
 # PANELDECK_TUTORIAL_TEST (src/app/tutorial/hook.rs). Nie im Release (tools/release.sh prüft das).
 tutorial-test = []
+
+[dev-dependencies]
+# Tests der digitalen Signatur (#524): selbst signierte Test-Zertifikate erzeugen.
+x509-cert = { version = "0.2", features = ["builder"] }
 
 [build-dependencies]
 embed-resource = "3"

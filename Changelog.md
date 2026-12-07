@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **PDF tools: redact** (#524): redaction really removes content. Areas come from rectangles, text selection, search terms, regular expressions or ready-made patterns (e-mail, IBAN, phone, date, German tax ID, with checksum checks). Every page with a redaction is re-created as an image (300 dpi, 150–600; very large pages with automatically lower resolution) with the black boxes burnt into the pixels, optionally with an invisible OCR text layer that leaves out redacted words. All other pages stay text/vector but are cleaned: hidden layers, unused resources, marked-content properties (ActualText/Alt) and JPEG metadata (EXIF/XMP/IPTC/comments) are removed, form fields are flattened. The result is always a completely new file `<name>-redacted.pdf` (never an incremental save, the original stays untouched): no document info or XMP metadata, annotations, form fields, signatures, attachments, JavaScript/actions, structure tree, layers, page labels or older revisions, new file ID; bookmarks only from a checklist. Before writing, a self-check scans the result (raw file, every decoded stream, all strings, text operators and extracted page text) for the redacted terms and for forbidden structures – on any finding outside pages kept as text nothing is written; terms still visible on other pages are reported as warnings. Anything that cannot be cleaned safely (inline images, unknown filters, JPEG 2000, unclear layer expressions) is rasterised as well.
+- **PDF tools: digital signature** (#524): PAdES B-B signatures without a timestamp, fully offline, with a key from a `.pfx`/`.p12` file (all platforms) or from the Windows certificate store including smart cards (the private key stays in Windows; the PIN prompt comes from Windows or the card driver). Visible box (name, date, reason, location, optional image) at a chosen position or in an existing empty signature field, or invisible. The signature is appended to a copy `<name>-signed.pdf`; the original is not changed. Verifying signatures only reads the file: integrity of the signed range, CMS signature and the certificate chain against the system root certificates plus an own trust list – revocation is not checked (offline).
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1007,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

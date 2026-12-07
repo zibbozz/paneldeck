@@ -53,6 +53,10 @@ mod layout;
 mod links;
 // Smart-Modus des Editors (#367): Language-Server-Client, Server-Suche, vertrauenswürdige Ordner.
 mod lsp;
+// PDF-Werkzeuge (#524) ohne egui: Schwärzen und digitale Signatur (Teil 2). Die Oberfläche/der Helferprozess binden sie
+// an; bis dahin werden Teile nur in Tests benutzt.
+#[cfg_attr(not(test), allow(dead_code))]
+mod pdf_tools;
 // Wissensdatenbank (#458): Bücher und Dokumente durchsuchbar für Chats und Agenten (ohne egui).
 mod knowledge;
 mod llm;

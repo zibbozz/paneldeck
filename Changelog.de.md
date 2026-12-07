@@ -7,6 +7,13 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **PDF-Werkzeuge: Schwärzen** (#524): Schwärzen entfernt den Inhalt wirklich. Flächen kommen aus Rechtecken, Textauswahl, Suchbegriffen, regulären Ausdrücken oder fertigen Mustern (E-Mail, IBAN, Telefon, Datum, Steuer-ID, mit Prüfziffern). Jede Seite mit Schwärzung wird als Bild neu erzeugt (300 dpi, 150–600; sehr große Seiten automatisch mit geringerer Auflösung), die schwarzen Flächen werden in die Bildpunkte gebrannt, optional mit unsichtbarer OCR-Textebene ohne die geschwärzten Wörter. Alle anderen Seiten bleiben Text/Vektor, werden aber bereinigt: versteckte Ebenen, ungenutzte Ressourcen, Eigenschaften von markiertem Inhalt (ActualText/Alt) und JPEG-Metadaten (EXIF/XMP/IPTC/Kommentare) fallen weg, Formularfelder werden flach. Das Ergebnis ist immer eine komplett neue Datei `<name>-geschwärzt.pdf` (nie inkrementell, das Original bleibt unberührt): ohne Dokumentinfo und XMP-Metadaten, Anmerkungen, Formularfelder, Signaturen, Anhänge, JavaScript/Aktionen, Strukturbaum, Ebenen, Seitenbeschriftungen und alte Stände, mit neuer Datei-ID; Lesezeichen nur nach Prüfliste. Vor dem Schreiben durchsucht eine Selbstprüfung das Ergebnis (Rohdatei, jeden dekodierten Strom, alle Strings, Textoperatoren und extrahierten Seitentext) nach den geschwärzten Begriffen und nach verbotenen Strukturen – bei einem Fund außerhalb der als Text übernommenen Seiten wird nichts geschrieben; Begriffe, die auf anderen Seiten noch sichtbar stehen, kommen als Warnung. Was sich nicht sicher bereinigen lässt (Inline-Bilder, unbekannte Filter, JPEG 2000, unklare Ebenen-Ausdrücke), wird ebenfalls gerastert.
+- **PDF-Werkzeuge: Digitale Signatur** (#524): PAdES-B-B-Signaturen ohne Zeitstempel, komplett offline, mit Schlüssel aus einer `.pfx`/`.p12`-Datei (alle Plattformen) oder aus dem Windows-Zertifikatsspeicher inklusive Smartcards (der private Schlüssel bleibt in Windows; nach der PIN fragt Windows bzw. der Kartentreiber). Sichtbarer Kasten (Name, Datum, Grund, Ort, optional Bild) an gewählter Stelle oder in einem vorhandenen leeren Signaturfeld, oder unsichtbar. Die Signatur wird an eine Kopie `<name>-signiert.pdf` angehängt; das Original bleibt unverändert. Das Prüfen von Signaturen liest nur: Unversehrtheit des signierten Bereichs, CMS-Signatur und Zertifikatskette gegen die Stammzertifikate des Systems plus eine eigene Vertrauensliste – der Sperrstatus wird nicht geprüft (offline).
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1007,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
