@@ -137,7 +137,7 @@ fn busy_text(lang: Lang) -> &'static str {
 
 /// Download and install in the background (from the release of the running version).
 pub fn start(lang: Lang, ctx: &eframe::egui::Context) {
-    job().run(lang, ctx, busy_text(lang), lang.t("CUDA-Paket für Bilder nicht installiert", "CUDA pack for images not installed"), move |cancel, progress| {
+    job().run(ctx, busy_text(lang), lang.t("CUDA-Paket für Bilder nicht installiert", "CUDA pack for images not installed"), move |cancel, progress| {
         let root = program::install_root().ok_or("no program folder")?;
         let t = http::system_transport().map_err(|e| e.text(lang))?;
         let v = Version::current();

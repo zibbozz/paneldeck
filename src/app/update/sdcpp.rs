@@ -50,14 +50,18 @@ pub struct Pins {
     pub assets: Vec<PinnedAsset>,
 }
 
-/// Plattform-Kennung wie in `other_assets[].platform`.
+/// Plattform-Kennung wie in `other_assets[].platform`. Das Release von stable-diffusion.cpp hat nur Builds für Windows x64,
+/// Linux x86_64 und macOS arm64 (Apple Silicon): auf anderen Prozessoren (Intel-Mac, Linux arm64) gibt es keinen Pin und
+/// damit keinen Knopf.
 pub fn platform() -> &'static str {
-    if cfg!(windows) {
+    if cfg!(all(windows, target_arch = "x86_64")) {
         "windows"
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         "macos"
-    } else {
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         "linux"
+    } else {
+        "unsupported"
     }
 }
 
@@ -299,7 +303,7 @@ impl Job {
 
     /// `work` im Hintergrund ausführen (Ergebnis = Erfolgsmeldung bzw. Fehler, dem `fail` vorangestellt wird). Nicht während
     /// einer Update-Installation (das Setup ersetzt dieselben Ordner).
-    pub(super) fn run(&'static self, lang: Lang, ctx: &eframe::egui::Context, busy: &'static str, fail: &'static str, work: impl FnOnce(&AtomicBool, &mut dyn FnMut(u64, Option<u64>)) -> Result<String, String> + Send + 'static) {
+    pub(super) fn run(&'static self, ctx: &eframe::egui::Context, busy: &'static str, fail: &'static str, work: impl FnOnce(&AtomicBool, &mut dyn FnMut(u64, Option<u64>)) -> Result<String, String> + Send + 'static) {
         {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if *s == JobState::Running {
@@ -381,7 +385,7 @@ fn busy_text(lang: Lang) -> &'static str {
 
 /// Download und Installation im Hintergrund starten.
 pub fn start(lang: Lang, ctx: &eframe::egui::Context) {
-    job().run(lang, ctx, busy_text(lang), lang.t("stable-diffusion.cpp nicht installiert", "stable-diffusion.cpp not installed"), move |cancel, progress| {
+    job().run(ctx, busy_text(lang), lang.t("stable-diffusion.cpp nicht installiert", "stable-diffusion.cpp not installed"), move |cancel, progress| {
         let pins = pins()?;
         let root = program::install_root().ok_or("no program folder")?;
         let t = http::system_transport().map_err(|e| e.text(lang))?;
@@ -448,7 +452,9 @@ mod tests {
                 assert!(a.size > 1 << 20 && a.size <= MAX_ASSET);
             }
         }
-        assert!(pins().is_ok());
+        // Intel-Mac, Linux arm64: kein Build im Release, also kein Knopf
+        assert_eq!(pins().is_ok(), platform() != "unsupported");
+        assert!(parse_pins(PINS, "unsupported").is_err());
         // nichts anderes als das Release von leejet, nur mit Prüfsumme
         let good = r#"{"build":"master-1-abc","variants":[{"name":"cpu","asset":"a.zip","url":"https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1-abc/a.zip","size":10,"sha256":"7f19e922fc5d0648b80db506397c6652e36d4eb1bef9564dc43fa270799d0827"},{"name":"vulkan","asset":"b.zip","url":"https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1-abc/b.zip","size":10,"sha256":"7f19e922fc5d0648b80db506397c6652e36d4eb1bef9564dc43fa270799d0827"}]}"#;
         assert!(parse_pins(good, "windows").is_ok());

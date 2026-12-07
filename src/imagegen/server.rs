@@ -487,7 +487,14 @@ impl Manager {
         if on {
             self.hold.fetch_add(1, Ordering::SeqCst);
         } else {
-            let _ = self.hold.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |h| h.checked_sub(1));
+            // nie unter 0 (ohne fetch_update, das neuere Toolchains als veraltet melden)
+            let mut h = self.hold.load(Ordering::SeqCst);
+            while h > 0 {
+                match self.hold.compare_exchange(h, h - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(now) => h = now,
+                }
+            }
         }
     }
 
