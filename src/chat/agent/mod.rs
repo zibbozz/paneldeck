@@ -865,12 +865,8 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["500 lines per call; when the result has `next_offset`, call again with offset = next_offset for the rest", "Copy text for edit_file without the line-number prefix", "Sensitive files (.env, keys, credentials) need the user's approval each time"],
         examples: &[(r#"{"path": "src/main.rs"}"#, "the first 500 lines"), (r#"{"path": "src/main.rs", "offset": 501, "limit": 200}"#, "the next 200 lines")],
     },
-    ToolDoc {
-        name: "list_dir",
-        purpose: "Lists a folder of the project: subfolders end in /, files have their size",
-        usage: &["Start here when you do not know the layout of the project", "Extra folders of the chat (if any, listed under Your access) are reached with absolute paths; all file and search tools work there too"],
-        examples: &[(r#"{"path": "src"}"#, "the src folder")],
-    },
+    // Zusatzordner (#508) nennt der Prompt nur, wenn der Chat welche hat (`master_prompt::extra_dirs_note`).
+    ToolDoc { name: "list_dir", purpose: "Lists a folder of the project: subfolders end in /, files have their size", usage: &["Start here when you do not know the layout of the project"], examples: &[(r#"{"path": "src"}"#, "the src folder")] },
     ToolDoc {
         name: "glob",
         purpose: "Finds files by name pattern",

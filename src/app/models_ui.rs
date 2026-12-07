@@ -1077,10 +1077,13 @@ pub(super) fn extra_dir_issue(path: &str) -> Option<(&'static str, &'static str)
     if p.is_empty() {
         return None;
     }
+    if p.starts_with('~') {
+        return Some(("Bitte einen vollständigen Pfad angeben.", "Please give a full path."));
+    }
     if p.starts_with("\\\\") || p.starts_with("//") || (cfg!(windows) && crate::wsl::looks_linux(p)) {
         return Some(("Netz- und WSL-Ordner gehen als weitere Ordner nicht.", "Network and WSL folders are not supported as extra folders."));
     }
-    if p.starts_with('~') || !std::path::Path::new(p).is_absolute() {
+    if !std::path::Path::new(p).is_absolute() {
         return Some(("Bitte einen vollständigen Pfad angeben.", "Please give a full path."));
     }
     let path = std::path::Path::new(p);
@@ -1090,7 +1093,12 @@ pub(super) fn extra_dir_issue(path: &str) -> Option<(&'static str, &'static str)
     if !path.is_dir() {
         return Some(("Ordner nicht gefunden – die Werkzeuge erreichen ihn erst, wenn es ihn gibt.", "Folder not found – the tools only reach it once it exists."));
     }
-    None
+    // Dieselbe Prüfung wie bei den Werkzeugen (echtes Ziel, gesperrte Ordner wie `.ssh`, `AppData`, `.git`).
+    match crate::chat::agent::paths::extra_root(path, &crate::chat::agent::AgentEnv::default()) {
+        Err(why) if why.contains("drive root") => Some(("Ein Laufwerks-Stammordner ist als weiterer Ordner nicht erlaubt.", "A drive root is not allowed as an extra folder.")),
+        Err(why) if why.starts_with("off-limits") => Some(("Gesperrter Ordner (z. B. .ssh, AppData, .git) – die Werkzeuge dürfen dort nicht hinein.", "Off-limits folder (e.g. .ssh, AppData, .git) – the tools may not go there.")),
+        _ => None,
+    }
 }
 
 /// Liste „Weitere Ordner“ (#508) mit + und − (Dialog „Neuer Chat“ und Einstellungen des Chats). Ein Laufwerks-Stammordner
@@ -1963,12 +1971,20 @@ mod tests {
     fn dialog_ui_has_extra_folders_with_hints() {
         let drive = if cfg!(windows) { "C:\\" } else { "/" };
         assert!(extra_dir_issue(drive).is_some_and(|(_, en)| en.contains("drive root")));
-        assert!(extra_dir_issue(r"\server\share\x").is_some_and(|(_, en)| en.contains("Network and WSL")));
+        assert!(extra_dir_issue(r"\\server\share\x").is_some_and(|(_, en)| en.contains("Network and WSL")));
         assert!(extra_dir_issue("//wsl.localhost/Ubuntu/home").is_some_and(|(_, en)| en.contains("Network and WSL")));
         assert!(extra_dir_issue("rel/dir").is_some_and(|(_, en)| en.contains("full path")));
         assert!(extra_dir_issue("~/x").is_some_and(|(_, en)| en.contains("full path")));
         let missing = std::env::temp_dir().join(format!("pd-508-missing-{}", std::process::id())).to_string_lossy().to_string();
         assert!(extra_dir_issue(&missing).is_some_and(|(_, en)| en.contains("not found")));
+        let secret = std::env::temp_dir().join(format!("pd-508-blocked-{}", std::process::id()));
+        std::fs::create_dir_all(secret.join(".ssh")).unwrap();
+        std::fs::create_dir_all(secret.join("r/.git")).unwrap();
+        for p in [secret.join(".ssh"), secret.join("r/.git")] {
+            assert!(extra_dir_issue(&p.to_string_lossy()).is_some_and(|(_, en)| en.contains("Off-limits")), "{p:?}");
+        }
+        assert_eq!(extra_dir_issue(&secret.join("r").to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&secret);
         assert_eq!(extra_dir_issue(&std::env::temp_dir().to_string_lossy()), None);
         assert_eq!(extra_dir_issue("  "), None);
         for lang in [Lang::En, Lang::De] {

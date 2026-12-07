@@ -234,7 +234,11 @@ pub fn extra_root(dir: &Path, env: &AgentEnv) -> Result<Root, String> {
     if let Some(why) = blocked(&canon, &[], Access::Read, env) {
         return Err(format!("off-limits: {why}"));
     }
-    let shown = if cfg!(windows) { display(&canon).replace('\\', "/") } else { display(&canon) };
+    // Ein Zusatzordner in `.git` hebelte die Schreibsperre dort aus (die prüft nur Abschnitte unterhalb des Ordners).
+    if canon.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().eq_ignore_ascii_case(".git"))) {
+        return Err("off-limits: a folder inside .git is not allowed (git operations go through run_command)".into());
+    }
+    let shown =if cfg!(windows) { display(&canon).replace('\\', "/") } else { display(&canon) };
     Ok(Root { canon, linux: None, shown: shown.trim_end_matches('/').to_string(), extras: Vec::new(), unusable: Vec::new() })
 }
 
@@ -1092,6 +1096,9 @@ pub(crate) mod tests {
         assert!(extra_root(&drive, &env).unwrap_err().contains("drive root"));
         assert!(extra_root(&x.join("missing"), &env).unwrap_err().contains("not accessible"));
         assert!(extra_root(&x.join(".ssh"), &env).unwrap_err().contains("off-limits"));
+        std::fs::create_dir_all(x.join("repo/.git/hooks")).unwrap();
+        assert!(extra_root(&x.join("repo/.git/hooks"), &env).unwrap_err().contains(".git"), "Schreibsperre in .git nicht aushebeln");
+        assert!(extra_root(&x.join("repo"), &env).is_ok());
         assert!(extra_root(&other.join("f.txt"), &env).unwrap_err().contains("not a folder"));
         assert!(extra_root(Path::new("rel/dir"), &env).unwrap_err().contains("absolute"));
         assert!(extra_root(Path::new(r"\\server\share\x"), &env).unwrap_err().contains("network"));

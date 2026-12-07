@@ -807,11 +807,12 @@ fn extra_dirs_note(defs: &[ToolDef], policy: &ToolPolicy, compact: bool) -> Stri
         })
         .collect();
     if compact {
-        format!("- Extra folders (absolute paths): {}.
-", list.join(", "))
+        format!("- Extra folders (absolute paths; run_command: cd there first): {}.\n", list.join(", "))
     } else {
-        format!("- Extra folders of this chat, with the same rights and rules as the project folder (reach them with absolute paths): {}.
-", list.join(", "))
+        format!(
+            "- Extra folders of this chat, with the same rights and rules as the project folder (reach them with absolute paths; run_command starts in the project folder, so cd into an extra folder first): {}.\n",
+            list.join(", ")
+        )
     }
 }
 
@@ -1939,6 +1940,27 @@ mod tests {
     fn all_checked(mut p: ToolPolicy) -> ToolPolicy {
         p.cfg.enabled_tools = crate::chat::tools::CHAT_DEFAULT_OFF.iter().map(|s| s.to_string()).collect();
         p.with_access_switches(crate::access::SW_CREATE | crate::access::SW_DELETE).with_editor_switches(crate::editor_svc::settings::DOCS_OPEN | 7 | crate::editor_svc::settings::FORMAT)
+    }
+
+    /// #508: Der Prompt nennt die Zusatzordner des Chats so, wie das Modell sie übergibt (absolut, mit `/`), unbrauchbare
+    /// mit Grund – in beiden Fassungen; ohne Zusatzordner oder ohne Datei-Werkzeuge steht nichts da.
+    #[test]
+    fn prompt_names_the_extra_folders() {
+        let x = std::env::temp_dir().join(format!("pd-prompt-extra-{}", std::process::id()));
+        std::fs::create_dir_all(&x).unwrap();
+        let missing = x.join("missing");
+        let mut env = agent_env();
+        env.extra_dirs = vec![x.clone(), missing.clone()];
+        let shown = agent::paths::extra_root(&x, &env).unwrap().shown;
+        let pol = ToolPolicy::new(LlmModel { level: McpLevel::Control, level_chosen: true, ..LlmModel::named("m") }, None, false).with_agent(env);
+        for (text, intro) in [(render(&pol, "qwen3:8b"), "- Extra folders of this chat, with the same rights"), (render_compact(&pol, "qwen3:8b"), "- Extra folders (absolute paths; run_command: cd there first): ")] {
+            let line = text.lines().find(|l| l.starts_with(intro)).unwrap_or_else(|| panic!("{text}"));
+            assert!(line.contains(&shown) && line.contains(&format!("{} (not accessible", missing.display())) && line.contains("; unusable)"), "{line}");
+            assert!(text.contains(&format!("{line}\n")) && !line.ends_with('\r'), "Zeile endet mit LF, ohne CR");
+        }
+        let plain = render(&policy(McpLevel::Control, false), "qwen3:8b");
+        assert!(!plain.contains("- Extra folders"), "ohne Zusatzordner nichts");
+        let _ = std::fs::remove_dir_all(&x);
     }
 
     #[test]

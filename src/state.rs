@@ -2251,13 +2251,13 @@ mod kind_tests {
         assert!(!serde_json::to_string(&old).unwrap().contains("extra_dirs"), "leer wird nicht geschrieben");
         let m = SessionMeta { id: 2, extra_dirs: vec![r"D:\lib".into(), "/srv/x".into()], ..SessionMeta::default() };
         let s = serde_json::to_string(&m).unwrap();
-        assert!(s.contains(r#""extra_dirs":["D:\lib","/srv/x"]"#), "{s}");
+        assert!(s.contains(r#""extra_dirs":["D:\\lib","/srv/x"]"#), "{s}");
         assert_eq!(serde_json::from_str::<SessionMeta>(&s).unwrap().extra_dirs, m.extra_dirs);
-        for bad in [r#"{"id":3,"extra_dirs":"D:\lib"}"#, r#"{"id":3,"extra_dirs":7}"#, r#"{"id":3,"extra_dirs":null}"#, r#"{"id":3,"extra_dirs":{"a":1}}"#] {
+        for bad in [r#"{"id":3,"extra_dirs":"D:\\lib"}"#, r#"{"id":3,"extra_dirs":7}"#, r#"{"id":3,"extra_dirs":null}"#, r#"{"id":3,"extra_dirs":{"a":1}}"#] {
             let m: SessionMeta = serde_json::from_str(bad).unwrap();
             assert!(m.id == 3 && m.extra_dirs.is_empty(), "{bad}");
         }
-        let m: SessionMeta = serde_json::from_str(r#"{"id":4,"extra_dirs":[" D:\lib ", 5, "", "d:/LIB/", "E:\x"]}"#).unwrap();
+        let m: SessionMeta = serde_json::from_str(r#"{"id":4,"extra_dirs":[" D:\\lib ", 5, "", "d:/LIB/", "E:\\x"]}"#).unwrap();
         assert_eq!(m.extra_dirs, [r"D:\lib", r"E:\x"], "ohne Rand, ohne Nicht-Texte, leere und doppelte");
         let many: Vec<String> = (0..30).map(|i| format!(r"C:\d{i}")).collect();
         assert_eq!(clean_extra_dirs(&many).len(), MAX_CHAT_EXTRA_DIRS);
