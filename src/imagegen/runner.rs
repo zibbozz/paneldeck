@@ -300,17 +300,20 @@ impl Runner {
             build: cfg.settings.build,
             force_cpu: false,
             idle: cfg.settings.idle(),
+            offload_to_cpu: p.offload_to_cpu,
+            max_vram_gb: p.max_vram_gb,
         }
     }
 
     /// Speicher prüfen; `Err` = Auftrag endet (abgebrochen).
-    fn check_memory(&self, job: &Job, spec: &Spec, cfg: &Config, flag: &AtomicBool) -> Result<(), State> {
+    /// `Ok(true)` = mit „Speicher sparen“ (`--offload-to-cpu`) erzeugen, auf Wunsch des Nutzers im Band.
+    fn check_memory(&self, job: &Job, spec: &Spec, cfg: &Config, flag: &AtomicBool) -> Result<bool, State> {
         if !cfg.settings.memory_check {
-            return Ok(());
+            return Ok(false);
         }
         let loaded = self.servers.loaded_spec();
         if loaded.as_ref().is_some_and(|l| l.same_server(spec)) {
-            return Ok(()); // schon geladen: der Speicher ist belegt
+            return Ok(false); // schon geladen: der Speicher ist belegt
         }
         let p = &job.params;
         let lora_root = cfg.settings.models_root(&cfg.data_dir).join(super::layout::Category::Lora.dir());
@@ -324,7 +327,7 @@ impl Runner {
         });
         let llm = self.llm.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let free = (self.free.lock().unwrap_or_else(|e| e.into_inner()).clone())(build);
-        let Decision::Conflict(c) = memory::decide(need, free, released.unwrap_or(Need::default()), &llm.loaded()) else { return Ok(()) };
+        let Decision::Conflict(c) = memory::decide(need, free, released.unwrap_or(Need::default()), &llm.loaded()) else { return Ok(false) };
         self.q().update_running(job.id, |j| j.state = State::NeedsDecision(c.clone()));
         self.cv.notify_all();
         let choice = loop {
@@ -344,7 +347,8 @@ impl Runner {
         self.q().update_running(job.id, |j| j.state = State::Running);
         match choice {
             Choice::Cancel => Err(State::Cancelled),
-            Choice::GenerateAnyway => Ok(()),
+            Choice::GenerateAnyway => Ok(false),
+            Choice::GenerateSavingMemory => Ok(true),
             Choice::UnloadLlmTemporarily => {
                 llm.unload(&c.llms);
                 let mut u = self.unloaded.lock().unwrap_or_else(|e| e.into_inner());
@@ -353,7 +357,7 @@ impl Runner {
                         u.push(l);
                     }
                 }
-                Ok(())
+                Ok(false)
             }
         }
     }
@@ -369,9 +373,15 @@ impl Runner {
         if p.mode == Mode::Upscale {
             return self.upscale(job, &p, cfg, gallery, flag, lang);
         }
-        let spec = self.spec_for(&p, cfg);
-        if let Err(s) = self.check_memory(job, &spec, cfg, flag) {
-            return s;
+        let mut spec = self.spec_for(&p, cfg);
+        match self.check_memory(job, &spec, cfg, flag) {
+            Err(s) => return s,
+            Ok(true) => {
+                // Wahl im Speicher-Band: nur für diesen Auftrag, steht danach auch im Bild
+                p.offload_to_cpu = true;
+                spec = self.spec_for(&p, cfg);
+            }
+            Ok(false) => {}
         }
         self.set_progress(job.id, |pr| {
             pr.stage = "loading".into();

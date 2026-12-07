@@ -29,10 +29,15 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - Stil-Bibliothek `image-styles.json` mit Import und Export (eigenes JSON und A1111-`styles.csv`); Anfragetext für *Prompt mit lokalem LLM verbessern*.
 - Datenformat: `settings.json` → `image_gen` (`program`, `build`, `idle_minutes`, `models_dir`, `extra_dirs`, `memory_check`, `reload_llm`, `backup_gallery`; alles optional, geschrieben wird nur, was vom Standard abweicht). Neue Dateien im Datenordner: `gallery.db`, `gallery\`, `image-styles.json`, `models\`, `imagegen-work\`.
 - Optionale Komponente stable-diffusion.cpp `master-1195-f036d77` (MIT, CPU- und Vulkan-Build) im Full-Installer (standardmäßig angehakt, abwählbar; ihre Lizenzseite erscheint nur, wenn sie angehakt ist) und im Full-ZIP (`paneldeck-<version>/sdcpp/`); Lite-Installer und kleines ZIP bleiben ohne, und ein stilles Update nimmt nur eine schon installierte Komponente mit. Mit SHA-256 gepinnt in `tools/sdcpp.json`, gebaut mit `tools/sdcpp.py`, vor dem Release wie llama.cpp mit Microsoft Defender geprüft; `SHA256SUMS.txt` nennt ihre Inhalts-Prüfsumme (`# paneldeck-sdcpp-content-sha256`); Lizenzen aller Bestandteile in `THIRD_PARTY.md` und `THIRD_PARTY_LICENSES.txt`. Das CUDA-Paket enthält stable-diffusion.cpp noch nicht (ein eigener CUDA-Build samt Laufzeit-DLLs gehört nach `sdcpp\cuda12`).
+- Bildgenerierung, Extras: *Speicher sparen* je Auftrag (standardmäßig aus: `--offload-to-cpu`, optional `--max-vram <GB>` für sd-server; auch als *Mit Speicher sparen erzeugen* im Speicher-Band; ein anderer Wert lädt das Modell neu; beide Optionen stammen aus der Doku von stable-diffusion.cpp ab master-1199, beim gepinnten Build mit `--help` prüfen); Sampler- und Scheduler-Listen kommen vom laufenden sd-server (`capabilities`), die feste Liste bleibt als Rückfall; Galerie-Knöpfe *Neuer Seed* (gleiche Parameter, zufälliger Seed, sofort eingereiht), *Als Eingabebild* und *Ohne Metadaten exportieren …*; Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Einstellungen → Modelle → Bilderzeugung, standardmäßig aus; `settings.json` → `image_gen.notify_done`); neue Auftragsfelder `offload_to_cpu` und `max_vram_gb` (nur geschrieben, wenn gesetzt).
 
 ### Changed
 
 - Vollsicherung: `gallery.db` wird immer gesichert (wie `paneldeck.db`), die Bilder der Galerie nur mit *Galerie sichern* (`image_gen.backup_gallery`, Standard aus). `models\` und `imagegen-work\` werden nie gesichert und von einer Wiederherstellung nicht angefasst; eine Sicherung ohne Galerie-Bilder lässt die vorhandenen stehen.
+
+### Security
+
+- Bild-Metadaten ohne lokale Pfade: Die Textblöcke in erzeugten PNG-Dateien (`paneldeck`, A1111-`parameters`) enthalten für Modell, VAE, LoRAs, Eingabebild und Maske jetzt nur noch Dateinamen statt voller Pfade (kein Benutzername und kein Ordner deines Rechners verlässt mit einem weitergegebenen Bild den Rechner). Beim Übernehmen der Parameter aus einem Bild werden die Dateien in den bekannten Modellordnern wieder über den Namen gefunden; ältere Bilder mit vollen Pfaden funktionieren weiter. Neuer Knopf *Ohne Metadaten exportieren …* in der Galerie.
 
 ## [3.9.0] - 2026-12-06
 

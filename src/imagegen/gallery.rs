@@ -132,9 +132,10 @@ pub fn clean_tag(t: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// JSON-Block `paneldeck` eines Bildes.
+/// JSON-Block `paneldeck` eines Bildes (Entscheidung 12: nur Dateinamen, keine lokalen Pfade; das Übernehmen löst sie über
+/// die bekannten Modellordner wieder auf, ältere Bilder mit vollen Pfaden lesen weiter).
 pub fn meta_json(p: &GenParams, seed: i64, model_name: &str, origin: &Origin, created: u64) -> String {
-    json!({"version": META_VERSION, "app": format!("Paneldeck {}", env!("CARGO_PKG_VERSION")), "params": p, "seed": seed, "model": model_name, "origin": origin.as_str(), "created": created}).to_string()
+    json!({"version": META_VERSION, "app": format!("Paneldeck {}", env!("CARGO_PKG_VERSION")), "params": p.anonymized(), "seed": seed, "model": model_name, "origin": origin.as_str(), "created": created}).to_string()
 }
 
 /// Parameter aus einer PNG-Datei (hineingezogenes Bild): erst der eigene JSON-Block, sonst der A1111-Infotext.
@@ -444,6 +445,36 @@ mod tests {
 
     fn p(prompt: &str) -> GenParams {
         GenParams { model: "C:/m/sd15.safetensors".into(), prompt: prompt.into(), negative: "blurry".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn written_pngs_carry_no_local_paths_and_can_be_stripped() {
+        let d = temp("nopath");
+        let g = Gallery::open(&d).unwrap();
+        let png = super::super::png::tests::tiny_png();
+        let params = GenParams {
+            model: r"C:\Users\someone\models\checkpoints\sd15.safetensors".into(),
+            vae: r"C:\Users\someone\models\vae\v.safetensors".into(),
+            loras: vec![super::super::params::LoraRef { rel: "sub/ink.safetensors".into(), strength: 0.5 }],
+            ..p("a cat <lora:x:1>")
+        };
+        let img = g.add(&png, &params, 7, "sd15.safetensors", &Origin::User, 1, 1_765_000_000).unwrap();
+        let bytes = std::fs::read(g.path_of(&img)).unwrap();
+        let texts = super::super::png::texts(&bytes);
+        assert_eq!(texts.len(), 2);
+        for (k, t) in &texts {
+            assert!(!t.contains('\') && !t.contains("someone") && !t.contains("C:"), "{k}: {t}");
+        }
+        assert!(!texts.iter().any(|(k, t)| k == "paneldeck" && t.contains("sub/")), "auch keine Unterordner");
+        // Übernehmen klappt mit Dateinamen
+        let parsed = params_from_png(&bytes).unwrap();
+        assert_eq!(parsed.params.model, "sd15.safetensors");
+        assert_eq!(parsed.lora_names, vec![("ink".to_string(), 0.5)]);
+        // die Datenbank behält die vollen Werte (lokal)
+        assert!(g.params_of(&img.id).unwrap().model.contains("someone"));
+        let bare = super::super::png::without_texts(&bytes).unwrap();
+        assert!(super::super::png::texts(&bare).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

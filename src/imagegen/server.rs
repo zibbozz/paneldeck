@@ -53,13 +53,17 @@ pub struct Spec {
     pub force_cpu: bool,
     /// Leerlauf bis zum Entladen (`None` = nie).
     pub idle: Option<Duration>,
+    /// Speicher sparen: `--offload-to-cpu` (Standard aus).
+    pub offload_to_cpu: bool,
+    /// Speicher sparen: `--max-vram <GB>` (Standard aus).
+    pub max_vram_gb: Option<u32>,
 }
 
 impl Spec {
     /// Gleicher Server = gleiches Modell, VAE, Programm und Build (Leerlauf und Ordner ändern ihn nicht).
     pub fn same_server(&self, o: &Spec) -> bool {
         let n = |p: &Path| crate::launch::norm_path(&p.display().to_string());
-        n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p)))
+        n(&self.model) == n(&o.model) && self.vae.as_deref().map(n) == o.vae.as_deref().map(n) && self.program.trim() == o.program.trim() && self.build.effective() == o.build.effective() && self.force_cpu == o.force_cpu && self.offload_to_cpu == o.offload_to_cpu && self.max_vram_gb == o.max_vram_gb && self.roots.iter().map(|p| n(p)).eq(o.roots.iter().map(|p| n(p)))
     }
 
     /// Anzeigename (Dateiname des Modells).
@@ -102,6 +106,13 @@ pub fn build_args(spec: &Spec, port: u16, work_dir: &Path, key_file: &Path, cpu_
     }
     if cpu_only {
         a.extend(["--backend".into(), "cpu".into()]);
+    }
+    // Optionen laut Doku von stable-diffusion.cpp (master-1199 und neuer; beim gepinnten master-1195 bitte mit `--help` prüfen).
+    if spec.offload_to_cpu {
+        a.push("--offload-to-cpu".into());
+    }
+    if let Some(g) = spec.max_vram_gb {
+        a.extend(["--max-vram".into(), g.to_string()]);
     }
     a
 }
@@ -505,6 +516,11 @@ impl Manager {
         self.lock().entries.iter().map(Status::of).collect()
     }
 
+    /// Fähigkeiten (`capabilities`) eines bereiten Servers – für Sampler und Scheduler in der Auswahl; `None`, solange keiner läuft.
+    pub fn live_caps(&self) -> Option<Arc<serde_json::Value>> {
+        self.lock().entries.iter().find(|e| e.phase == Phase::Ready).and_then(|e| e.caps.clone())
+    }
+
     pub fn status_no(&self, no: u64) -> Option<Status> {
         self.lock().entries.iter().find(|e| e.no == no).map(Status::of)
     }
@@ -734,7 +750,7 @@ mod tests {
     #[test]
     fn arguments_start_the_server_safely() {
         let root = PathBuf::from("/data/models");
-        let spec = Spec { model: root.join("checkpoints/sd15.safetensors"), vae: Some(root.join("vae/v.safetensors")), roots: vec![root.clone(), PathBuf::from("/webui/models")], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None };
+        let spec = Spec { model: root.join("checkpoints/sd15.safetensors"), vae: Some(root.join("vae/v.safetensors")), roots: vec![root.clone(), PathBuf::from("/webui/models")], program: String::new(), build: Build::Cpu, force_cpu: false, idle: None, offload_to_cpu: false, max_vram_gb: None };
         let a = build_args(&spec, 7861, Path::new("/data/imagegen-work"), Path::new("/data/imagegen-work/keys/k"), true);
         let pos = |f: &str| a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f} fehlt"));
         assert_eq!(a[pos("--listen-ip") + 1], "127.0.0.1");
@@ -755,6 +771,12 @@ mod tests {
         assert!(spec.same_server(&Spec { idle: Some(Duration::from_secs(1)), ..spec.clone() }));
         assert!(!spec.same_server(&Spec { vae: None, ..spec.clone() }));
         assert!(!spec.same_server(&Spec { force_cpu: true, ..spec.clone() }));
+        assert!(!spec.same_server(&Spec { offload_to_cpu: true, ..spec.clone() }));
+        assert!(!spec.same_server(&Spec { max_vram_gb: Some(8), ..spec.clone() }));
+        assert!(!b.contains(&"--offload-to-cpu".to_string()) && !b.contains(&"--max-vram".to_string()), "Standard aus");
+        let m = build_args(&Spec { offload_to_cpu: true, max_vram_gb: Some(8), ..spec.clone() }, 7861, Path::new("/w"), Path::new("/w/k"), false);
+        assert!(m.contains(&"--offload-to-cpu".to_string()));
+        assert_eq!(m[m.iter().position(|x| x == "--max-vram").unwrap() + 1], "8");
         assert!(scrubbed_env("hf_token") && scrubbed_env("SD_MODEL") && scrubbed_env("LLAMA_ARG_X") && !scrubbed_env("PATH"));
         assert_eq!(random_key().len(), 32);
     }

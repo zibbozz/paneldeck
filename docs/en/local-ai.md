@@ -67,7 +67,7 @@ Since 3.10.0 Paneldeck generates images with [stable-diffusion.cpp](https://gith
 
 - A grid of all generated images with search (prompt, model, tag), **★ Favourites**, a tag filter and the **Recycle bin**. ☆ on a tile toggles the favourite.
 - Click selects, **Ctrl+click** adds or removes, **Shift+click** selects a range. From two selected images an **action bar** appears: *Compare* (exactly two – side by side or with a slider), *★ Favourite*, *Move to recycle bin*, *Clear selection*.
-- On the right the chosen image: prompt, negative prompt, model, seed, size, values, origin, **tags**, **Take parameters**, **To img2img**, **To inpainting**, **Upscale**, *Open file*, *Show in folder*, *Move to recycle bin*. In the recycle bin: *Restore* and *Delete for good*.
+- On the right the chosen image: prompt, negative prompt, model, seed, size, values, origin, **tags**, **Take parameters**, **New seed**, **As input image**, **To img2img**, **To inpainting**, **Upscale**, *Open file*, *Show in folder*, *Export without metadata …* (copy without the PNG text blocks; the blocks hold only file names, no local paths), *Move to recycle bin*. In the recycle bin: *Restore* and *Delete for good*.
 - **Clean up …** moves non-favourites older than N days to the recycle bin (after a question); **Empty recycle bin …** deletes the files for good (after a question).
 - The files are PNGs in `paneldeck-data\gallery\YYYY-MM\` with all parameters inside (A1111 text block `parameters` and JSON). The full backup always contains `gallery.db`, the images only if *Include gallery images in the full backup* is on.
 
