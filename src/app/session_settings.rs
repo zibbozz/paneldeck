@@ -284,6 +284,8 @@ pub(super) struct FormValues {
     pub(super) copts: ClaudeOpts,
     /// Eigener Startbefehl (#422; nur ohne Claude angeboten).
     pub(super) startup: String,
+    /// Zusatzordner eines Chats (#508; nur bei Chats angeboten).
+    pub(super) extra_dirs: Vec<String>,
 }
 
 impl FormValues {
@@ -301,6 +303,7 @@ impl FormValues {
             resume_mode: meta.resume_mode(),
             copts: meta.claude_opts_eff().0,
             startup: meta.startup.clone(),
+            extra_dirs: meta.extra_dirs.clone(),
         }
     }
 }
@@ -480,6 +483,10 @@ impl SessionForm {
         }
         if v.notes != o.notes {
             meta.notes = v.notes.clone();
+        }
+        // Zusatzordner (#508): wirken beim nächsten Werkzeugaufruf, kein Neu laden.
+        if self.chat && v.extra_dirs != o.extra_dirs {
+            meta.extra_dirs = state::clean_extra_dirs(&v.extra_dirs);
         }
         if !self.chat {
             let (old_shell, old_cwd) = (meta.shell_id.clone(), meta.cwd.clone());
@@ -677,6 +684,10 @@ pub(super) fn session_form_ui(ctx: &egui::Context, f: &mut SessionForm, shells: 
                     super::opts_tabs::notes_edit(ui, SALT, &mut f.v.notes, super::dialogs::FIELD_W);
                     ui.end_row();
                     if f.chat {
+                        // Zusatzordner des Chats (#508, wie `--add-dir`).
+                        ui.label(lang.t("Weitere Ordner", "Extra folders")).on_hover_text(super::models_ui::extra_dirs_hover(lang));
+                        super::models_ui::extra_dirs_editor(ui, &format!("sset_extra_dirs_{}", f.id), &mut f.v.extra_dirs, lang);
+                        ui.end_row();
                         return;
                     }
                     ui.separator();

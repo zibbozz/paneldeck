@@ -604,7 +604,7 @@ pub fn cap_report(text: &str) -> String {
     format!("{}\n[report truncated]", &t[..end])
 }
 
-/// Geänderte Dateien eines Verlaufs (aus `edit_file`, `write_file`, `move_file`, `delete_file` mit Ergebnis ok).
+/// Geänderte Dateien eines Verlaufs (aus `edit_file`, `multi_edit`, `write_file`, `move_file`, `delete_file` mit Ergebnis ok).
 pub fn files_changed(msgs: &[super::ChatMsg]) -> Vec<String> {
     use super::{Role, ToolStatus};
     let ok: std::collections::HashSet<&str> = msgs.iter().filter(|m| m.role == Role::Tool && m.status == Some(ToolStatus::Ok)).filter_map(|m| m.tool_call_id.as_deref()).collect();
@@ -614,7 +614,7 @@ pub fn files_changed(msgs: &[super::ChatMsg]) -> Vec<String> {
             continue;
         }
         let keys: &[&str] = match c.name.as_str() {
-            "edit_file" | "write_file" | "delete_file" => &["path"],
+            "edit_file" | "multi_edit" | "write_file" | "delete_file" => &["path"],
             "move_file" => &["source", "destination"],
             _ => continue,
         };
@@ -632,7 +632,7 @@ pub fn files_changed(msgs: &[super::ChatMsg]) -> Vec<String> {
 // ---------- Schleifen-Schutz ----------
 
 /// Schreibende Werkzeuge: danach zählt ein `git_status` neu (vorherige fallen aus dem Fenster).
-const WRITE_TOOLS: &[&str] = &["edit_file", "write_file", "move_file", "delete_file", "run_command"];
+const WRITE_TOOLS: &[&str] = &["edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command"];
 /// Werkzeuge, die der Schleifen-Schutz nie zählt (Warten auf Ausgabe ist kein Kreisen).
 const LOOP_EXEMPT: &[&str] = &["command_output", "wait_for_status", "command_status"];
 

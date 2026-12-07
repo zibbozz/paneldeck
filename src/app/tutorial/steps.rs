@@ -1405,6 +1405,19 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        id: "chat.local_ai_folders",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiNewChat),
+        title: tx("Weitere Ordner und multi_edit", "Extra folders and multi_edit"),
+        body: tx(
+            "Neu: Unter „Weitere Ordner“ gibst du einem Chat zusätzliche Ordner (wie --add-dir) – im Dialog „Neuer Chat“ oder später in den „Einstellungen …“ des Chats. Die Datei-Werkzeuge dürfen dort dasselbe wie im Home-Ordner, mit denselben Sperren und Freigaben; Laufwerks-Stammordner gehen nicht. Außerdem ändert „multi_edit“ mehrere Stellen einer Datei mit einer Freigabe und einem Diff – ganz oder gar nicht.",
+            "New: under “Extra folders” you give a chat more folders (like --add-dir) – in the “New chat” dialog or later in the chat's “Settings …”. The file tools may do the same there as in the home folder, with the same blocks and approvals; drive roots are not allowed. Also, “multi_edit” changes several places in a file with one approval and one diff – all or nothing.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.local_ai_meter",
         since: "3.9.0",
         spot: Some(Spot::LocalAiMeter),
