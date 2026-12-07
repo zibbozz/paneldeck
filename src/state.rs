@@ -342,6 +342,16 @@ pub struct Settings {
     /// das Feld, gelten die Standards; Unlesbares ergibt je Wert den Standard.
     #[serde(skip_serializing_if = "crate::chat::agent_mode::AgentSettings::is_default")]
     pub chat_agent: crate::chat::agent_mode::AgentSettings,
+    /// Gedächtnis über Chats hinweg (seit 3.11.0, #510): `enabled` (Standard aus), `agent_write` (Agenten dürfen Notizen
+    /// anlegen, Standard aus), `confirm` (jede Notiz bestätigen, Standard an). Fehlt das Feld, gelten die Standards;
+    /// Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::memory::MemorySettings::is_default")]
+    pub chat_memory: crate::chat::memory::MemorySettings,
+    /// Hooks vor und nach Werkzeugaufrufen lokaler Chats (seit 3.11.0, #511): `enabled` (Hauptschalter, Standard aus) und
+    /// `hooks` (`event` `pre_tool_use`/`post_tool_use`, `matcher`, `command`, `timeout_secs`, `enabled`). Nur der Nutzer
+    /// legt sie an. Unlesbare Einträge fallen weg.
+    #[serde(skip_serializing_if = "crate::chat::hooks::HookSettings::is_default")]
+    pub chat_hooks: crate::chat::hooks::HookSettings,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -526,6 +536,8 @@ impl Default for Settings {
             chat_compact: Default::default(),
             chat_user_name: String::new(),
             chat_agent: Default::default(),
+            chat_memory: Default::default(),
+            chat_hooks: Default::default(),
             editor: Default::default(),
 
             tutorial_whats_new: false,

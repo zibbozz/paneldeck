@@ -51,7 +51,16 @@ impl App {
         let root = self.entries.get(&chat).map(|e| self.chat_root(crate::app::models_ui::chat_folder(&e.meta.cwd, &self.chat_home_default()).trim(), e.meta.project)).filter(|c| !c.is_empty()).map(std::path::PathBuf::from);
         // Zusatzordner des Chats (#508): nur vom Nutzer gesetzt; `paths::root` prüft sie wie den Home-Ordner.
         let extra_dirs = self.entries.get(&chat).filter(|e| e.is_chat()).map(|e| e.meta.extra_dirs.iter().map(std::path::PathBuf::from).collect()).unwrap_or_default();
-        AgentEnv { root, extra_dirs, data_dir: Some(self.dir.clone()), backup_dir: Some(self.backup_dir_path()), program_dir: crate::llm::llamacpp::program::exe_dir(), settings: self.settings.agent_tools.clone(), max_bytes: 0, images: None, background: self.mcp.bg.any(chat), knowledge: self.knowledge_tool_mode(chat), knowledge_agent: self.knowledge_for_agent(chat) }
+        // Gedächtnis (#510): je Ordner des Chats eine Datei im Datenordner; nur mit dem Schalter und einem Ordner.
+        let mem = &self.settings.chat_memory;
+        let memory = root.as_ref().filter(|_| mem.enabled).map(|r| {
+            let folder = r.to_string_lossy().into_owned();
+            let blocked = self.entries.get(&chat).and_then(|e| e.chat.as_ref()).is_some_and(|c| c.file.memory_blocked);
+            crate::chat::memory::MemoryEnv { file: crate::chat::memory::file_for(&self.dir, &folder), folder, write: mem.agent_write, confirm: mem.confirm, blocked }
+        });
+        // Hooks des Nutzers (#511): nur mit Hauptschalter, nur die eingeschalteten.
+        let hooks = crate::chat::hooks::HookEnv { hooks: self.settings.chat_hooks.active(), chat };
+        AgentEnv { root, extra_dirs, data_dir: Some(self.dir.clone()), backup_dir: Some(self.backup_dir_path()), program_dir: crate::llm::llamacpp::program::exe_dir(), settings: self.settings.agent_tools.clone(), max_bytes: 0, images: None, background: self.mcp.bg.any(chat), knowledge: self.knowledge_tool_mode(chat), knowledge_agent: self.knowledge_for_agent(chat), memory, hooks }
     }
 
     /// Agenten-Werkzeug des Chats `chat` ausführen (nach Prüfung und Freigabe in `ChatState::tool_step`). `max_bytes` =

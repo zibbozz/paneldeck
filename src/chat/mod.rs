@@ -19,6 +19,8 @@
 //! * [`ask`]: `ask_user` (#356) – Fragen mit Auswahl an den Nutzer (Prüfung der Argumente, Zustand des Formulars).
 //! * [`more_tools`]: Werkzeuge nachladen (#393) – die Kurzfassung des Prompts nennt nur den Kern, `more_tools` den Rest.
 //! * [`agent_mode`]: Agentenmodus (#328) – Schalter *Chat | Agent*, Schleifen-Schutz, Grenzen, Subagenten, Statistik.
+//! * [`memory`]: Gedächtnis über Chats hinweg (#510) – Notizen je Ordner im Datenordner, `save_memory`.
+//! * [`hooks`]: Hooks vor und nach Werkzeugaufrufen (#511) – Befehle des Nutzers, JSON über stdin, Zeitgrenze.
 
 pub mod agent;
 pub mod agent_mode;
@@ -32,7 +34,9 @@ pub mod compact;
 pub mod bg_commands;
 pub mod context;
 pub mod driver;
+pub mod hooks;
 pub mod images;
+pub mod memory;
 
 pub mod llm_backend;
 pub mod logic;

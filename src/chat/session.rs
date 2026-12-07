@@ -40,11 +40,13 @@ pub struct PendingCall {
     rx: Option<Receiver<ToolResult>>,
     /// Prüfung mit Plattenzugriff (sensible Dateien, Vorschau; `agent::file_check`) – im Hintergrund, je Aufruf einmal.
     files: FileState,
+    /// Hooks „vorher“ des Nutzers (#511) – im Hintergrund, je Aufruf einmal, vor der Freigabe-Frage.
+    hook: HookState,
 }
 
 impl PendingCall {
     fn new(call: ToolCall, state: CallState) -> Self {
-        PendingCall { call, state, rx: None, files: FileState::None }
+        PendingCall { call, state, rx: None, files: FileState::None, hook: HookState::None }
     }
 
     /// Ergebnis-Kanal eines laufenden Aufrufs (#328: gleichzeitig gestartete Subagenten).
@@ -60,6 +62,15 @@ enum FileState {
     None,
     Pending(Receiver<super::agent::FileCheck>),
     Done(super::agent::FileCheck),
+}
+
+/// Stand der Hooks „vorher“ eines Aufrufs (#511).
+#[derive(Default)]
+enum HookState {
+    #[default]
+    None,
+    Pending(Receiver<super::hooks::PreOutcome>),
+    Done(super::hooks::PreOutcome),
 }
 
 /// Entscheidung des Nutzers zu einem schreibenden Aufruf.
@@ -500,7 +511,48 @@ impl ChatState {
     /// Ein Werkzeug läuft gerade im Hub.
     pub fn tool_running(&self) -> bool {
         // Auch eine Prüfung im Hintergrund (Review 3.2.0): die App zeichnet dann regelmäßig neu und holt sie ab.
-        self.calls.iter().any(|c| c.state == CallState::Running || matches!(c.files, FileState::Pending(_)))
+        self.calls.iter().any(|c| c.state == CallState::Running || matches!(c.files, FileState::Pending(_)) || matches!(c.hook, HookState::Pending(_)))
+    }
+
+    /// Hooks „vorher“ des ersten Aufrufs (#511): starten (im Hintergrund, in Tests sofort) bzw. abholen. `None` = läuft
+    /// noch; `Some(None)` = weiter; `Some(Some(Meldung))` = blockiert. Endet der Faden ohne Ergebnis, gilt der Aufruf als
+    /// blockiert (restriktiv).
+    fn first_pre_hook(&mut self, policy: &ToolPolicy) -> Option<Option<String>> {
+        use super::hooks::{HookEvent, PreOutcome};
+        let inline = self.file_checks_inline;
+        let p = self.calls.first_mut()?;
+        if matches!(p.hook, HookState::None) {
+            if !policy.agent.hooks.wants(HookEvent::PreToolUse, &p.call.name) {
+                p.hook = HookState::Done(PreOutcome::Pass);
+            } else {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let (env, name, args, roots) = (policy.agent.hooks.clone(), p.call.name.clone(), tools::exec_args(&p.call), policy.agent.hook_roots());
+                let job = move || super::hooks::run_pre(&env, &name, &args, &roots);
+                if inline {
+                    let _ = tx.send(job());
+                } else if std::thread::Builder::new().name("chat-pre-hook".into()).spawn(move || {
+                    let _ = tx.send(job());
+                }).is_err() {
+                    p.hook = HookState::Done(PreOutcome::Block("The user's hooks could not run, so the call was not run.".into()));
+                    return Some(Some("The user's hooks could not run, so the call was not run.".into()));
+                }
+                p.hook = HookState::Pending(rx);
+            }
+        }
+        let got = match &p.hook {
+            HookState::Done(o) => o.clone(),
+            HookState::Pending(rx) => match rx.try_recv() {
+                Ok(o) => o,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => PreOutcome::Block("The user's hook ended without a result, so the call was not run.".into()),
+            },
+            HookState::None => return None,
+        };
+        p.hook = HookState::Done(got.clone());
+        Some(match got {
+            PreOutcome::Pass => None,
+            PreOutcome::Block(m) => Some(m),
+        })
     }
 
     /// Vorschau der Freigabe-Zeile des wartenden Aufrufs aus der Prüfung im Hintergrund (`agent::file_check`).
@@ -569,6 +621,8 @@ impl ChatState {
         // Die To-do-Liste gehört zum Gespräch (#338), ebenso der Plan (#358).
         self.file.todos.clear();
         self.file.plan = None;
+        // Die sensible Datei ist mit dem Verlauf weg (#510): wieder Notizen erlaubt.
+        self.file.memory_blocked = false;
         self.planning.round = None;
         // Eine angehaltene Runde endet ganz: ihre wartenden Aufrufe dürfen danach nie (ohne Sperre, ohne Klick) laufen.
         self.calls.clear();
@@ -1224,6 +1278,24 @@ impl ChatState {
                 self.pause_context();
                 return ToolStep::Idle;
             }
+            // Hooks „vorher“ des Nutzers (#511): nach allen Prüfungen, vor der Freigabe-Frage. Ein Hook kann nur blockieren –
+            // freigegeben wird weiter nach den Regeln unten (nie durch einen Hook).
+            if !approved {
+                match self.first_pre_hook(policy) {
+                    None => return ToolStep::Idle,
+                    Some(None) => {}
+                    Some(Some(msg)) => {
+                        self.steps += 1;
+                        let call = self.calls[0].call.clone();
+                        self.finish_first(ToolStatus::Denied, tools::error_json("hook_blocked", &msg));
+                        if self.note_outcome(&call, true) {
+                            self.stop_loop(&call.name);
+                            return ToolStep::Idle;
+                        }
+                        continue;
+                    }
+                }
+            }
             if !approved {
                 self.steps += 1;
                 if plan_round.is_some() && !plan::budget_free(&self.calls[0].call.name) {
@@ -1246,6 +1318,10 @@ impl ChatState {
                     return ToolStep::Idle;
                 }
                 continue;
+            }
+            // Eine sensible Datei (#510): dieser Chat schreibt danach nichts mehr ins Gedächtnis.
+            if sensitive == Some(true) && !self.file.memory_blocked {
+                self.file.memory_blocked = true;
             }
             self.calls[0].state = CallState::Running;
             self.touch();

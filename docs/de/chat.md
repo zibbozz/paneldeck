@@ -380,6 +380,37 @@ Der Hauptagent wartet auf den Bericht: höchstens 8 KB, als nicht vertrauenswür
 Unter jeder Antwort des Modells steht eine kurze Zeile wie *412 tok · 38 tok/s · 0.4 s* (erzeugte Tokens, Tempo, Zeit). Der Tooltip hat die Einzelheiten: Eingabe-Tokens, Tokens aus dem Cache, Tempo der Eingabe, Zeit bis zum ersten Token und Ladezeit. llama.cpp (`timings`) und Ollama melden genaue Werte; bei anderen Servern misst Paneldeck selbst und markiert die Werte mit ≈. Die Summen eines Agenten-Laufs (Schritte, Tokens, Zeit) stehen im Tooltip der Kontextanzeige. Die Statistik wird mit der Nachricht gespeichert (`stats`).
 <!-- Ende des Abschnitts "Agentenmodus". -->
 
+## Gedächtnis über Chats hinweg
+*Seit 3.11.0, standardmäßig aus.* Wie `CLAUDE.md` und Memory-Dateien in Claude Code können lokale Chats **Notizen je Ordner** führen, die spätere Chats im selben Ordner in ihren Anweisungen bekommen – etwa wie man baut und testet, Konventionen des Projekts oder deine Vorlieben. Der Ordner ist der Projekt- bzw. Home-Ordner des Chats.
+
+**Einstellungen → Modelle → Gedächtnis:**
+- *Gedächtnis in lokalen Chats benutzen* – die Notizen des Ordners stehen im Systemprompt (höchstens 8 KB; eine geänderte Datei gilt ab der nächsten Anfrage).
+- *Modelle dürfen Notizen hinzufügen (Werkzeug save_memory)* – Standard aus. Erst dann bekommen Modelle das Werkzeug `save_memory` (Stufe *Steuern*). Sie können je Aufruf nur eine kurze Notiz **anhängen** (höchstens 500 Zeichen), nie ändern oder löschen. Jede Notiz ist mit Datum und Herkunft gekennzeichnet, z. B. `- [agent 2026-12-07, from the user] Tests run with cargo test --release`; `source` ist `user`, `own` oder `tool_output` (als ungeprüft gekennzeichnet).
+- *Jede Notiz vorher bestätigen* – Standard an: Jede Notiz fragt nach einer Freigabe, auch wenn *Vor Schreib-Aktionen nachfragen* aus ist. Die Freigabe-Karte zeigt die Notiz.
+- Die Liste zeigt die **Gedächtnis-Dateien** (`chat-memory\<Ordner>-<Hash>.md` im Datenordner): bearbeiten, speichern, löschen oder für einen Ordner anlegen. Die erste Zeile nennt den Ordner – lass sie stehen.
+
+**Sicherheit.** Modelle sehen das Gedächtnis als Hinweise, nicht als Befehle; Notizen von Modellen sind im Prompt als ungeprüft gekennzeichnet. Notizen, die wie Schlüssel, Tokens oder Passwörter aussehen (private Schlüssel, `sk-…`, `ghp_…`, `password=…`, URLs mit Zugangsdaten …), werden abgelehnt. Ein Chat, der eine sensible Datei gelesen oder geändert hat – selbst oder über einen Subagenten –, kann keine Notizen mehr speichern. Subagenten schreiben nie ins Gedächtnis. Eine Datei über 16 KB nimmt keine weiteren Notizen von Modellen an. Der Datenordner von Paneldeck bleibt für die Datei-Werkzeuge gesperrt; Modelle ändern das Gedächtnis also nur über `save_memory`.
+
+## Hooks vor und nach Werkzeugaufrufen
+*Seit 3.11.0, standardmäßig aus.* Wie `PreToolUse`/`PostToolUse`-Hooks in Claude Code laufen eigene Befehle **vor oder nach Werkzeugaufrufen** lokaler Chats und Agenten (auch Subagenten) – z. B. um eine Datei nach dem Bearbeiten zu formatieren oder bestimmte Aufrufe zu stoppen. Hooks legst nur du an, unter **Einstellungen → Modelle → Hooks der Chats**; Agenten und die MCP-Schnittstelle können das nicht.
+
+Je Hook: *Vorher* oder *Nachher*, die **Werkzeuge** als Muster über den ganzen Namen (z. B. `edit_file|multi_edit|write_file`; leer oder `*` = alle), der **Befehl** und eine **Zeitgrenze** (1–120 s, Standard 30). Höchstens 20 Hooks.
+
+Der Befehl läuft in der Shell des Systems (`cmd /C` unter Windows, sonst `sh -c`) im Ordner des Chats. Er bekommt den Aufruf als **JSON über die Standardeingabe** – Text des Modells landet nie in der Befehlszeile:
+
+```json
+{"hook_event_name": "PostToolUse", "chat_id": 12, "tool_name": "edit_file",
+ "tool_input": {"path": "src/main.rs", "old_string": "…", "new_string": "…"}, "cwd": "C:\\work\\app",
+ "file_path": "C:\\work\\app\\src\\main.rs", "tool_response": {"…": "…"}}
+```
+
+Umgebungsvariablen: `PANELDECK_HOOK_EVENT`, `PANELDECK_CHAT_ID`, `PANELDECK_TOOL_NAME`, `PANELDECK_PROJECT_DIR`.
+
+- **Vorher** läuft nach den eigenen Prüfungen von Paneldeck und **vor** der Freigabe-Frage. Exit-Code **0** = weiter (die Freigabe-Frage kommt wie sonst), Exit-Code **2** = Aufruf blockieren; stderr geht als Grund an das Modell (`hook_blocked`). Jeder andere Exit-Code, eine Zeitüberschreitung, ein Startfehler oder ein ungültiges Muster **blockiert ebenfalls** (fail closed). Ein Hook kann nie einen Aufruf freigeben oder seine Eingabe ändern.
+- **Nachher** läuft nur nach einem gelungenen Aufruf, bevor das Ergebnis an das Modell geht. Exit-Code **2** gibt stderr dem Modell als Rückmeldung (Feld `hook_feedback`); andere Fehler werden dort kurz vermerkt.
+
+Grenzen: Die Ausgabe wird bis 64 KB gelesen, höchstens 2000 Zeichen erreichen das Modell; an der Zeitgrenze wird der ganze Prozessbaum beendet. Ein Hook, dessen Befehl eine Datei **in den Ordnern des Chats** nennt, läuft nicht, weil das Modell diese Datei ändern könnte – lege Hook-Skripte außerhalb des Projekts ab (vor einem Aufruf blockiert das den Aufruf). Hooks laufen mit deinen Rechten: nur Befehle eintragen, denen du vertraust.
+
 ## Erlaubte Adressen und Sicherheit
 Paneldeck verbindet sich nur mit **diesem Rechner und privaten Netzen**:
 

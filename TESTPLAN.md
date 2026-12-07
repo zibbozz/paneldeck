@@ -2204,3 +2204,36 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und **Schein-Benutzerordner
 - [ ] **multi_edit:** Modell bitten, in `a.txt` zwei Stellen in einem Aufruf zu ändern → **eine** Freigabe mit **einem** Diff beider Änderungen; nach Freigabe beide geändert. Eine Änderung mit falschem `old_string` → Fehler „Edit 2 of 2 (edits[1]) failed …“, Datei unverändert, Vorschau zeigt den Fehler statt eines Diffs.
 - [ ] **multi_edit – Schalter und Sonderfälle:** *Einstellungen → Modelle → Server & Modelle* → Liste *Agenten-Werkzeuge* hat **kein** Häkchen `multi_edit`; `edit_file` abhaken → `multi_edit` fehlt auch (Modell bekommt `not_available`/kennt es nicht). Datei mit CRLF und BOM → bleiben erhalten. `.env` mit multi_edit → Freigabe „sensible Datei“ (auch mit *Im Projektordner ohne Nachfrage*). *Immer für diesen Chat* bei multi_edit gilt wie bei edit_file.
 - [ ] **Agentenmodus/Plan-Modus:** Im Plan-Modus wird multi_edit abgelehnt (`plan_mode`); im Agentenmodus erscheint die geänderte Datei in der Liste der geänderten Dateien; Explore-Subagent bekommt multi_edit nicht.
+
+## 144 · Lokale Chats: Gedächtnis über Chats hinweg (#510, 3.11.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Benutzerordner (wie Abschnitt 140), ein Server mit einem Modell mit Werkzeugen (Stufe Steuern). Temp-Projektordner `Proj` mit `.env` (Inhalt `API_KEY=abc`).
+
+- [ ] **Standard aus:** Neuer Datenordner → *Einstellungen → Modelle → Gedächtnis*: alle Schalter aus bzw. *Jede Notiz vorher bestätigen* an (ausgegraut); `settings.json` enthält kein `chat_memory`. Ein Chat bekommt kein `save_memory` (Werkzeugliste/`read_chat`), Systemprompt ohne „Memory from earlier chats“.
+- [ ] **Datei anlegen und bearbeiten:** *Für Ordner anlegen:* Pfad von `Proj` → *Anlegen* → Datei erscheint in der Liste (Ordner, Größe) und im Editor; erste Zeile `<!-- Paneldeck chat memory for: … -->`. Zeile `- Tests: cargo test` ergänzen, *Speichern* → „Gespeichert …“; Datei liegt in `paneldeck-data\chat-memory\Proj-<hash>.md`.
+- [ ] **Im Prompt:** *Gedächtnis in lokalen Chats benutzen* an → neuer Chat in `Proj`: Modell fragen „Wie laufen die Tests?“ → nennt `cargo test`; Systemprompt (Kontext-Anzeige) hat den Abschnitt „Memory from earlier chats“ mit `<memory>…</memory>`. Chat in anderem Ordner → kein Abschnitt. Datei während eines offenen Chats ändern → nächste Anfrage hat den neuen Stand.
+- [ ] **Notizen von Modellen:** *Modelle dürfen Notizen hinzufügen* an → Modell bitten „Merke dir: Build mit cargo build --release“ → Freigabe-Karte „Das Modell möchte sich etwas … merken“, Kopf `save_memory → “…”`; *Erlauben* → Zeile `- [agent <Datum>, from the user] …` am Ende der Datei; Liste zeigt „1 von Modellen“. *Ablehnen* → nichts geschrieben. Gleiche Notiz zweimal → „already in memory“.
+- [ ] **Bestätigung immer:** *Vor Schreib-Aktionen nachfragen* des Modells aus, *Jede Notiz vorher bestätigen* an → `save_memory` fragt trotzdem; *Immer erlauben* gibt es dafür nicht. *Jede Notiz vorher bestätigen* aus → Warnhinweis auf der Seite, Notiz ohne Frage.
+- [ ] **Geheimnisse:** Modell bitten, `sk-abcdefghijklmnopqrstuvwxyz123456` oder `password=hunter22` zu merken → Fehler `looks_secret`, nichts geschrieben.
+- [ ] **Sensible Datei sperrt:** Im Chat `.env` lesen lassen (Freigabe) → danach `save_memory` → Fehler „This chat has read a sensitive file …“; Neustart des Programms → bleibt gesperrt (`memory_blocked: true` in `chats/<id>.json`). Agentenmodus: ein Subagent liest `.env` → auch der Hauptagent kann nicht mehr speichern.
+- [ ] **Subagenten:** Agentenmodus → Explore-/General-Subagent hat kein `save_memory` (Werkzeugliste im Verlauf des Subagenten).
+- [ ] **Datenordner gesperrt:** Modell bitten, `chat-memory\…md` mit `write_file`/`edit_file` zu ändern → `blocked`.
+- [ ] **Löschen:** *Löschen* → Knopf wird zu „Wirklich löschen“ → zweiter Klick löscht; Liste leer.
+- [ ] **Suche/Tutorial:** Einstellungs-Suche „memory“/„Gedächtnis“ findet die Seite (riskant markiert); *Was ist neu* ab 3.10.0 zeigt den Schritt „Gedächtnis über Chats hinweg“ mit Rahmen um die Seite.
+- [ ] **Ältere Daten:** Datenordner von 3.10.0 lädt unverändert; `"chat_memory": {"enabled": "ja"}` in `settings.json` → Standardwerte, kein Fehler.
+
+## 145 · Lokale Chats: Hooks vor und nach Werkzeugaufrufen (#511, 3.11.0)
+
+Vorbereitung wie 144. Hook-Skripte in einem Temp-Ordner **außerhalb** von `Proj`, z. B. `C:\Temp\hooks\block.cmd` (`@echo nein 1>&2` + `@exit /b 2`), `log.cmd` (`@more > C:\Temp\hooks\last.json`), `fail.cmd` (`@exit /b 1`), `slow.cmd` (`@ping -n 30 127.0.0.1 >nul`).
+
+- [ ] **Standard aus:** *Einstellungen → Modelle → Hooks der Chats*: *Hooks ausführen* aus, keine Hooks; `settings.json` ohne `chat_hooks`. Hooks mit Hauptschalter aus laufen nie.
+- [ ] **Editor:** *+ Hook hinzufügen* → Zeile mit Häkchen, *Vorher/Nachher*, Werkzeuge, Zeitgrenze (1–120), *Entfernen*, Befehl; leerer Befehl → rot „Kein Befehl …“; Muster `edit_file|(` → rot „Ungültiges Muster …“; 21. Hook nicht möglich (Hover „Höchstens 20 Hooks“). Warnhinweis „Hooks laufen mit deinen Rechten …“.
+- [ ] **Vorher blockiert:** Hook *Vorher*, Werkzeuge `write_file`, Befehl `C:\Temp\hooks\block.cmd` → Modell bitten, eine Datei zu schreiben → **keine** Freigabe-Frage, Ergebnis `hook_blocked` mit „nein“; Datei nicht angelegt. Mit `read_file` (passt nicht) → läuft normal.
+- [ ] **Vorher lässt durch, Freigabe bleibt:** Befehl `C:\Temp\hooks\log.cmd` → `write_file` → Freigabe-Frage kommt wie sonst (Hook gibt nichts frei); `last.json` enthält `hook_event_name: PreToolUse`, `tool_name`, `tool_input`, `cwd`, `file_path`; Ablehnen → Datei nicht geschrieben.
+- [ ] **Fail closed:** `fail.cmd` → Aufruf blockiert („exit code 1“); `slow.cmd` mit Zeitgrenze 2 s → nach ~2 s blockiert („time limit“), kein `ping.exe` bleibt im Task-Manager; Befehl `nichtda.exe` → blockiert.
+- [ ] **Nachher:** Hook *Nachher*, Werkzeuge `edit_file|write_file`, Befehl `log.cmd` → nach `write_file` enthält `last.json` auch `tool_response`; mit `block.cmd` (*Nachher*) → Ergebnis an das Modell hat `hook_feedback` mit „nein“, die Datei ist trotzdem geschrieben. Nach einem abgelehnten Aufruf läuft *Nachher* nicht.
+- [ ] **Keine Skripte im Projekt:** Skript nach `Proj\fmt.cmd` kopieren, Hook *Vorher* mit diesem Pfad → Aufruf blockiert mit „points into the chat's folder“; als *Nachher* → Hinweis in `hook_feedback`, Skript läuft nicht.
+- [ ] **Subagenten/Agentenmodus:** Hook *Vorher* mit `block.cmd` für `read_file` → auch ein Explore-Subagent wird blockiert.
+- [ ] **Nur der Nutzer:** über MCP (`get_capabilities`, `find_tool "hook"`) gibt es kein Werkzeug, Hooks der Chats anzulegen oder zu ändern; Modelle in Chats ebenso nicht.
+- [ ] **Suche/Tutorial:** Einstellungs-Suche „hooks“ findet *Hooks der Chats* (und weiter *Claude → Hooks*); *Was ist neu* ab 3.10.0 zeigt den Schritt „Hooks der Chats“.
+- [ ] **Ältere Daten:** `chat_hooks.hooks` mit einem Eintrag ohne `command` oder mit `event: "x"` → Eintrag fällt weg, die übrigen bleiben; `timeout_secs: 9999` → 120.

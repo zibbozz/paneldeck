@@ -40,6 +40,8 @@ mod chat_images;
 mod chat_images_ui;
 mod chat_ask_ui;
 mod agent_prompt_ui;
+mod chat_hooks_ui;
+mod chat_memory_ui;
 mod chat_agent_mode;
 mod chat_agent_ui;
 mod chat_ui;

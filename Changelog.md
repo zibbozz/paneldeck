@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Memory across chats** for local chats (#510), like `CLAUDE.md`/memory files in Claude Code: notes per folder (the chat's project or home folder) that later chats in the same folder get in their instructions – e.g. build and test commands, conventions, your preferences. New page *Settings → Models → Memory*: switch it on, see, edit and delete the memory files, or create one for a folder. Optionally, models may add notes with the new tool `save_memory` (*Models may add notes*, default off): they can only append, each of their notes is marked with date and source (`[agent 2026-12-07, from the user]`), and with *Confirm each note first* (default on) every note asks for approval even when *Ask before write actions* is off. Notes that look like keys, tokens or passwords are refused; subagents never write. Models see the memory as hints, not as orders (notes from models are marked as unverified). Off by default.
+- **Hooks before and after tool calls** of local chats and agents (#511), like `PreToolUse`/`PostToolUse` in Claude Code – e.g. format a file after an edit. New page *Settings → Models → Hooks in chats*: per hook *Before* or *After*, the tools (pattern such as `edit_file|write_file`, empty = all), the command and a time limit (1–120 s, default 30). The command runs in the system shell in the chat's folder and gets the call as JSON on standard input (`hook_event_name`, `chat_id`, `tool_name`, `tool_input`, `cwd`, `file_path`; after the call also `tool_response`). *Before*: exit code 0 = go on, exit code 2 = block the call (stderr goes to the model as the reason). *After*: exit code 2 gives stderr to the model as feedback (`hook_feedback`). Only you create hooks – never agents or the MCP interface. Off by default.
+- Data format (all optional, only non-default values are written): `settings.json` → `chat_memory` (`enabled`, `agent_write`, `confirm`) and `chat_hooks` (`enabled`, `hooks` with `event` = `pre_tool_use`/`post_tool_use`, `matcher`, `command`, `timeout_secs`, `enabled`); new folder `chat-memory\` in the data folder (one Markdown file per folder, the first line names the folder); `chats/<id>.json` → `memory_blocked` (only written when `true`).
+
+### Security
+
+- Memory (#510): a chat that has read or changed a sensitive file (passwords, keys …) – itself or through one of its subagents – can no longer save notes (as long as its history is kept), so such content cannot reach memory. Paneldeck's data folder (and with it the memory files) stays blocked for the agent file tools; models change memory only through `save_memory`.
+- Hooks (#511) never replace or get around an approval: a *Before* hook can only block, the approval question comes afterwards as usual. A *Before* hook that fails, times out (the whole process tree is ended), cannot start or has an invalid tool pattern blocks the call (fail closed). Text from the model never goes into the command line (only JSON on stdin; environment variables carry only fixed values: `PANELDECK_HOOK_EVENT`, `PANELDECK_CHAT_ID`, `PANELDECK_TOOL_NAME`, `PANELDECK_PROJECT_DIR`). Output is read up to 64 KB, at most 2000 characters reach the model. A hook whose command names a file inside the chat's folders does not run (the model could change that file); before a call, this blocks the call.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1013,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

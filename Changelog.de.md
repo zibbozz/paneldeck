@@ -7,6 +7,19 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Gedächtnis über Chats hinweg** für lokale Chats (#510), wie `CLAUDE.md`/Memory-Dateien in Claude Code: Notizen je Ordner (Projekt- oder Home-Ordner des Chats), die spätere Chats im selben Ordner in ihren Anweisungen bekommen – z. B. Befehle zum Bauen und Testen, Konventionen, deine Vorlieben. Neue Seite *Einstellungen → Modelle → Gedächtnis*: einschalten, Gedächtnis-Dateien ansehen, bearbeiten und löschen oder für einen Ordner anlegen. Auf Wunsch dürfen Modelle mit dem neuen Werkzeug `save_memory` Notizen hinzufügen (*Modelle dürfen Notizen hinzufügen*, Standard aus): Sie können nur anhängen, jede ihrer Notizen ist mit Datum und Herkunft gekennzeichnet (`[agent 2026-12-07, from the user]`), und mit *Jede Notiz vorher bestätigen* (Standard an) fragt jede Notiz nach einer Freigabe, auch wenn *Vor Schreib-Aktionen nachfragen* aus ist. Notizen, die wie Schlüssel, Tokens oder Passwörter aussehen, werden abgelehnt; Subagenten schreiben nie. Modelle sehen das Gedächtnis als Hinweise, nicht als Befehle (Notizen von Modellen sind als ungeprüft gekennzeichnet). Standardmäßig aus.
+- **Hooks vor und nach Werkzeugaufrufen** lokaler Chats und Agenten (#511), wie `PreToolUse`/`PostToolUse` in Claude Code – z. B. eine Datei nach dem Bearbeiten formatieren. Neue Seite *Einstellungen → Modelle → Hooks der Chats*: je Hook *Vorher* oder *Nachher*, die Werkzeuge (Muster wie `edit_file|write_file`, leer = alle), der Befehl und eine Zeitgrenze (1–120 s, Standard 30). Der Befehl läuft in der Shell des Systems im Ordner des Chats und bekommt den Aufruf als JSON über die Standardeingabe (`hook_event_name`, `chat_id`, `tool_name`, `tool_input`, `cwd`, `file_path`; nach dem Aufruf auch `tool_response`). *Vorher*: Exit-Code 0 = weiter, Exit-Code 2 = Aufruf blockieren (stderr geht als Grund an das Modell). *Nachher*: Exit-Code 2 gibt stderr dem Modell als Rückmeldung (`hook_feedback`). Hooks legst nur du an – nie Agenten oder die MCP-Schnittstelle. Standardmäßig aus.
+- Datenformat (alles optional, geschrieben wird nur, was vom Standard abweicht): `settings.json` → `chat_memory` (`enabled`, `agent_write`, `confirm`) und `chat_hooks` (`enabled`, `hooks` mit `event` = `pre_tool_use`/`post_tool_use`, `matcher`, `command`, `timeout_secs`, `enabled`); neuer Ordner `chat-memory\` im Datenordner (eine Markdown-Datei je Ordner, die erste Zeile nennt den Ordner); `chats/<id>.json` → `memory_blocked` (nur geschrieben, wenn `true`).
+
+### Security
+
+- Gedächtnis (#510): Ein Chat, der eine sensible Datei (Passwörter, Schlüssel …) gelesen oder geändert hat – selbst oder über einen seiner Subagenten –, kann keine Notizen mehr speichern (solange sein Verlauf besteht), damit solcher Inhalt nicht ins Gedächtnis gelangt. Der Datenordner von Paneldeck (und damit die Gedächtnis-Dateien) bleibt für die Datei-Werkzeuge der Agenten gesperrt; Modelle ändern das Gedächtnis nur über `save_memory`.
+- Hooks (#511) ersetzen oder umgehen nie eine Freigabe: Ein Hook *Vorher* kann nur blockieren, die Freigabe-Frage kommt danach wie sonst. Ein Hook *Vorher*, der fehlschlägt, die Zeitgrenze überschreitet (der ganze Prozessbaum wird beendet), nicht startet oder ein ungültiges Werkzeug-Muster hat, blockiert den Aufruf (fail closed). Text des Modells landet nie in der Befehlszeile (nur JSON über stdin; Umgebungsvariablen tragen nur feste Werte: `PANELDECK_HOOK_EVENT`, `PANELDECK_CHAT_ID`, `PANELDECK_TOOL_NAME`, `PANELDECK_PROJECT_DIR`). Die Ausgabe wird bis 64 KB gelesen, höchstens 2000 Zeichen erreichen das Modell. Ein Hook, dessen Befehl eine Datei in den Ordnern des Chats nennt, läuft nicht (das Modell könnte diese Datei ändern); vor einem Aufruf blockiert das den Aufruf.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1013,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

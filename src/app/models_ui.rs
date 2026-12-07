@@ -1405,6 +1405,29 @@ impl super::App {
         self.models_page_done(&ctx, changed);
     }
 
+    /// Einstellungen → Modelle → Gedächtnis (#510).
+    pub(super) fn models_memory_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        let lang = cx.lang;
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+        let dir = self.dir.clone();
+        super::settings_items::block(ui, cx, "chat_memory", false, |ui| {
+            changed = super::chat_memory_ui::memory_section(ui, lang, &mut self.settings.chat_memory, &dir);
+        });
+        self.models_page_done(&ctx, changed);
+    }
+
+    /// Einstellungen → Modelle → Hooks der Chats (#511).
+    pub(super) fn models_hooks_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        let lang = cx.lang;
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+        super::settings_items::block(ui, cx, "chat_hooks", false, |ui| {
+            changed = super::chat_hooks_ui::hooks_section(ui, lang, &mut self.settings.chat_hooks);
+        });
+        self.models_page_done(&ctx, changed);
+    }
+
     fn models_page_done(&mut self, ctx: &egui::Context, changed: bool) {
         if changed {
             self.models_ui.dirty_since.get_or_insert_with(std::time::Instant::now);

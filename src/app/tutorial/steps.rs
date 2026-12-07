@@ -1589,6 +1589,34 @@ const CHAT: &[Step] = &[
         done: None,
         need: None,
     },
+    Step {
+        // Gedächtnis über Chats hinweg (#510, 3.11.0): Einstellungen → Modelle → Gedächtnis.
+        id: "chat.memory",
+        since: "3.11.0",
+        spot: Some(Spot::ModelsMemory),
+        title: tx("Gedächtnis über Chats hinweg", "Memory across chats"),
+        body: tx(
+            "Neu: Lokale Chats können sich Dinge je Ordner merken – etwa wie man baut und testet oder was du bevorzugst. Die Notizen liegen als Markdown im Datenordner; hier siehst, bearbeitest und löschst du sie. Schalte das Gedächtnis ein und erlaube Modellen auf Wunsch, Notizen hinzuzufügen – jede fragst du vorher ab. Standardmäßig ist alles aus.",
+            "New: local chats can remember things per folder – such as how to build and test, or what you prefer. The notes are Markdown files in the data folder; here you see, edit and delete them. Switch memory on and, if you like, let models add notes – you confirm each one first. Everything is off by default.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsMemory)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Hooks vor und nach Werkzeugaufrufen (#511, 3.11.0): Einstellungen → Modelle → Hooks der Chats.
+        id: "chat.hooks",
+        since: "3.11.0",
+        spot: Some(Spot::ModelsHooks),
+        title: tx("Hooks der Chats", "Hooks in chats"),
+        body: tx(
+            "Neu: Eigene Befehle laufen vor oder nach Werkzeugaufrufen lokaler Chats – z. B. formatiert ein Hook „Nachher“ eine Datei nach dem Bearbeiten. Der Befehl bekommt den Aufruf als JSON über die Standardeingabe; ein Hook „Vorher“ kann einen Aufruf mit Exit-Code 2 blockieren, aber nie etwas freigeben. Standardmäßig aus.",
+            "New: your own commands run before or after tool calls of local chats – for example an “After” hook formats a file after an edit. The command gets the call as JSON on standard input; a “Before” hook can block a call with exit code 2, but never approve anything. Off by default.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsHooks)],
+        done: None,
+        need: None,
+    },
 ];
 
 use super::super::time_ui::Sub as TimeSub;

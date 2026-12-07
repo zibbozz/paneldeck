@@ -428,7 +428,8 @@ impl ToolPolicy {
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
-        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        // `save_memory` (#510) nur, wenn der Nutzer Notizen von Agenten erlaubt hat (`agent::listed`).
+        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name) && agent::listed(d, &self.agent)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`. Die
         // Werkzeuge der Wissensdatenbank (#458) kommen über [`ToolPolicy::checked`] (nur Hauptagent, Explore und Plan).
         if let Some(role) = self.agent_role {
@@ -606,6 +607,9 @@ impl ToolPolicy {
             Some(s) => agent::is_local(call) && s,
             None => agent::must_ask(call, &self.agent),
         };
+        // Notizen ins Gedächtnis (#510): mit „Jede Notiz bestätigen“ (Standard an) immer fragen – auch ohne „Vor
+        // Schreib-Aktionen nachfragen“.
+        let must = must || (call.name == super::memory::TOOL && self.agent.memory.as_ref().is_none_or(|m| m.confirm));
         if ask && must {
             return true;
         }
