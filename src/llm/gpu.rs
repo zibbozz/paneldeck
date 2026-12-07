@@ -96,12 +96,11 @@ pub const PACK_BUILD_DIR: &str = "cuda";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Component {
     LlamaCpp,
-    // stable-diffusion.cpp (#483) is not part of the CUDA pack in 3.10.0 (decision of the release tooling, see `sdcpp_note`
-    // in `tools/cudapack.json`): its CUDA runtime archive (`cudart-sd-bin-win-cu12-x64.zip`) is not checked against the
-    // shared CUDA 12.4 runtime yet, the pack would grow from about 750 MB towards the 2 GiB limit, and `crate::imagegen`
-    // does not yet put the shared `cuda\` folder on the PATH of sd-server nor check the driver. When it comes: `SdCpp`
-    // here, in `Component::ALL` and `dir`, a component in `tools/cudapack.json`, and the PATH/driver part in
-    // `imagegen::program`/`imagegen::server`; `plan`/`runtime_dir` already handle a second component.
+    // stable-diffusion.cpp (#483) is not a component of this pack: since 3.10.0 it has its own release asset, the CUDA pack
+    // for images `paneldeck-<v>-cuda-pack-sd.zip` (decision 13: each pack stays below the 2 GiB limit of a GitHub asset),
+    // with its own CUDA 12.8 runtime next to the build in `sdcpp\cuda\` and the info file `cuda-pack-sd.json`
+    // (`tools/sdcpp.py cuda-build`, `crate::app::update::cuda_pack_sd`). `imagegen::program` checks the driver for it
+    // ([`driver_needs`] knows CUDA 12.8) and uses the shared `cuda\` folder only for own builds without runtime DLLs.
 }
 
 impl Component {
@@ -295,6 +294,8 @@ impl std::fmt::Display for DriverVersion {
 pub fn driver_needs(major: u32, version: &str) -> (DriverVersion, DriverVersion) {
     match (major, version) {
         (12, "12.4") => (DriverVersion::new(527, 41), DriverVersion::new(551, 61)),
+        // CUDA pack for images (#483): stable-diffusion.cpp is built with CUDA 12.8
+        (12, "12.8") => (DriverVersion::new(527, 41), DriverVersion::new(572, 61)),
         (12, _) => (DriverVersion::new(527, 41), DriverVersion::new(527, 41)),
         (13, _) => (DriverVersion::new(580, 0), DriverVersion::new(580, 0)),
         // unknown major: only that a driver is there
@@ -537,7 +538,9 @@ mod tests {
         assert!(DriverStatus::Missing.text(Lang::En, 12).contains("nvcuda.dll"));
         assert!(DriverStatus::TooOld { have: DriverVersion::new(526, 50), need: min }.text(Lang::En, 12).contains("too old for CUDA 12"));
         // the known needs
-        assert_eq!(driver_needs(12, "12.8"), (DriverVersion::new(527, 41), DriverVersion::new(527, 41)));
+        assert_eq!(driver_needs(12, "12.6"), (DriverVersion::new(527, 41), DriverVersion::new(527, 41)));
+        // CUDA pack for images (#483): CUDA 12.8 of stable-diffusion.cpp
+        assert_eq!(driver_needs(12, "12.8"), (DriverVersion::new(527, 41), DriverVersion::new(572, 61)));
         assert_eq!(driver_needs(13, "13.5").0, DriverVersion::new(580, 0));
     }
 }

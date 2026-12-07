@@ -255,6 +255,8 @@ pub struct Manager {
     cv: Condvar,
     work_dir: Mutex<Option<PathBuf>>,
     resolver: Mutex<Resolver>,
+    /// Keine neuen Server starten (Tausch der Komponente bzw. des CUDA-Pakets für Bilder läuft); zählt.
+    hold: std::sync::atomic::AtomicU32,
 }
 
 pub fn manager() -> &'static Manager {
@@ -284,6 +286,10 @@ pub fn spawn_hidden(prog: &Path, args: &[String], work_dir: &Path) -> std::io::R
         }
     }
     cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+    // eigener CUDA-Build ohne Laufzeit-DLLs: der gemeinsame Ordner `cuda\` des CUDA-Pakets (#482, #483)
+    if let Some(p) = crate::llm::llamacpp::program::path_with(program::runtime_path(prog).as_deref()) {
+        cmd.env("PATH", p);
+    }
     crate::platform::process::hide_window(&mut cmd);
     crate::platform::process::die_with_parent(&mut cmd);
     let job = crate::platform::process::SessionJob::new();
@@ -339,7 +345,7 @@ fn random_key() -> String {
 
 impl Manager {
     pub fn new() -> Manager {
-        Manager { inner: Mutex::new(Inner { entries: Vec::new(), next_no: 1, reasons: Vec::new() }), cv: Condvar::new(), work_dir: Mutex::new(None), resolver: Mutex::new(Arc::new(program::resolve_system)) }
+        Manager { inner: Mutex::new(Inner { entries: Vec::new(), next_no: 1, reasons: Vec::new() }), cv: Condvar::new(), work_dir: Mutex::new(None), resolver: Mutex::new(Arc::new(program::resolve_system)), hold: std::sync::atomic::AtomicU32::new(0) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -373,6 +379,9 @@ impl Manager {
                         e.spec.idle = spec.idle;
                     }
                     no
+                }
+                None if self.hold.load(Ordering::SeqCst) > 0 => {
+                    return Err(lang.t("stable-diffusion.cpp wird gerade installiert – bitte gleich noch einmal versuchen.", "stable-diffusion.cpp is being installed right now – please try again in a moment.").into());
                 }
                 None => {
                     // ein Bildmodell gleichzeitig
@@ -471,6 +480,22 @@ impl Manager {
     pub fn unload_now(&self, why: StopReason) -> usize {
         let nos: Vec<u64> = self.lock().entries.iter().filter(|e| e.phase.active()).map(|e| e.no).collect();
         nos.into_iter().filter(|n| self.stop(*n, why)).count()
+    }
+
+    /// Für den Tausch von `sdcpp\` (#483): keine neuen Server starten (`true`, zählt) bzw. wieder erlauben (`false`).
+    pub fn hold_starts(&self, on: bool) {
+        if on {
+            self.hold.fetch_add(1, Ordering::SeqCst);
+        } else {
+            // nie unter 0 (ohne fetch_update, das neuere Toolchains als veraltet melden)
+            let mut h = self.hold.load(Ordering::SeqCst);
+            while h > 0 {
+                match self.hold.compare_exchange(h, h - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(now) => h = now,
+                }
+            }
+        }
     }
 
     /// Paneldeck schließt: alle beenden.

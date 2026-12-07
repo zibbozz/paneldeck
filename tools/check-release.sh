@@ -4,7 +4,7 @@
 # Prüft ein veröffentlichtes GitHub-Release gegen das, was es sein soll – nach `release.sh --publish` (ruft es selbst auf)
 # und nach jeder Veröffentlichung von Hand:
 #   Titel = Zeile aus tools/titles.txt („Paneldeck <version> – <Untertitel>“), kein Entwurf, Pre-release nur bei „-“ in der
-#   Version, alle Dateien für Windows, Linux und macOS da (ab 3.6.0 ohne Ausnahme; ab 3.9.0 mit dem CUDA-Paket), SHA256SUMS.txt nennt jede Datei,
+#   Version, alle Dateien für Windows, Linux und macOS da (ab 3.6.0 ohne Ausnahme; ab 3.9.0 mit dem CUDA-Paket, ab 3.10.0 mit dem CUDA-Paket für Bilder), SHA256SUMS.txt nennt jede Datei,
 #   ab 3.10.0 enthält das Full-Paket stable-diffusion.cpp (#483; Nachweis: Zeile „# paneldeck-sdcpp-content-sha256 <hex>“ in
 #   SHA256SUMS.txt, die release.sh nur nach der Gegenprobe des Inhalts-Hashes am Full-ZIP schreibt),
 #   der Text beginnt mit dem englischen Changelog-Abschnitt (### Added/Changed/Fixed …) und enthält den deutschen.
@@ -39,6 +39,8 @@ need=(
 )
 # ab 3.9.0 das CUDA-Paket (#482) als eigene Windows-Datei (ältere Releases haben keins)
 if [ "$(printf '%s\n' 3.9.0 "${V%%-*}" | sort -V | head -1)" = 3.9.0 ]; then need+=("paneldeck-$V-cuda-pack.zip"); fi
+# ab 3.10.0 das CUDA-Paket für Bilder (#483, stable-diffusion.cpp) als eigene Windows-Datei
+if [ "$(printf '%s\n' 3.10.0 "${V%%-*}" | sort -V | head -1)" = 3.10.0 ]; then need+=("paneldeck-$V-cuda-pack-sd.zip"); fi
 for f in "${need[@]}"; do grep -qxF "$f" <<<"$assets" || bad "Datei fehlt im Release: $f"; done
 
 if grep -qxF SHA256SUMS.txt <<<"$assets"; then

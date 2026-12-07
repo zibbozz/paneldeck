@@ -69,6 +69,8 @@ pub fn is_full_name(name: &str) -> bool {
 /// Kennungen der Komponenten für den Schalter `/WITH=` der Installer (`installer/paneldeck.nsi`).
 pub const WITH_LLAMACPP: &str = "llamacpp";
 pub const WITH_LANGPACK: &str = "langpack";
+/// stable-diffusion.cpp (#483): nur im Full-Installer.
+pub const WITH_SDCPP: &str = "sdcpp";
 
 /// macOS-ZIP des Releases (#150): enthält `Paneldeck.app/` (Universal-Binary, ad-hoc signiert).
 pub fn macos_zip_name(v: &Version) -> String {
@@ -304,6 +306,18 @@ pub fn choose(offer: &Offer, flavor: Option<Flavor>, llama: bool, pack: bool) ->
     Some(Choice { asset, max, setup_with, llama_from_zip: !installed && llama, pack_from_zip: !installed && pack })
 }
 
+/// Wie [`choose`]; ist stable-diffusion.cpp installiert (`sd`) und fällt die Wahl auf den Full-Installer, kommt `/WITH=sdcpp`
+/// dazu: das Setup frischt die Komponente mit auf (#483; das Setup nimmt eine installierte zwar ohnehin mit, der Schalter
+/// macht es ausdrücklich). Der Lite-Installer und die ZIPs fassen `sdcpp\` nicht an – dafür gibt es
+/// „stable-diffusion.cpp aktualisieren“ (`super::sdcpp`).
+pub fn choose_with_sd(offer: &Offer, flavor: Option<Flavor>, llama: bool, pack: bool, sd: bool) -> Option<Choice> {
+    let mut c = choose(offer, flavor, llama, pack)?;
+    if sd && flavor == Some(Flavor::Installed) && c.setup_with.contains(&WITH_LANGPACK) {
+        c.setup_with.push(WITH_SDCPP);
+    }
+    Some(c)
+}
+
 /// Große Variante des Releases für diese Installationsart (genauer Name, Adresse dieses Repositorys, höchstens [`MAX_FULL`]).
 pub fn full_asset(rel: &Release, flavor: Option<Flavor>) -> Option<Asset> {
     let name = match flavor? {
@@ -531,8 +545,14 @@ pub(super) mod tests {
         let c = choose(&o, Some(Flavor::Installed), true, true).unwrap();
         assert_eq!((c.asset.name.as_str(), c.setup_with.clone()), ("Paneldeck-Setup-2.2.0-full.exe", vec![WITH_LLAMACPP, WITH_LANGPACK]));
         assert!(!c.llama_from_zip && !c.pack_from_zip);
+        // stable-diffusion.cpp installiert (#483): mit dem Full-Installer ausdrücklich /WITH=sdcpp, der Lite-Installer hat es nicht
+        let c = choose_with_sd(&o, Some(Flavor::Installed), true, true, true).unwrap();
+        assert_eq!(c.setup_with, vec![WITH_LLAMACPP, WITH_LANGPACK, WITH_SDCPP]);
+        assert_eq!(choose_with_sd(&o, Some(Flavor::Installed), true, false, true).unwrap().setup_with, vec![WITH_LLAMACPP]);
+        assert_eq!(choose_with_sd(&o, Some(Flavor::Installed), false, true, false).unwrap().setup_with, vec![WITH_LANGPACK], "nicht installiert: nicht mit");
         // Portabel
         let o = offer_for(Flavor::Portable, both);
+        assert!(choose_with_sd(&o, Some(Flavor::Portable), true, true, true).unwrap().setup_with.is_empty(), "portabel: keine Setup-Schalter");
         let c = choose(&o, Some(Flavor::Portable), false, false).unwrap();
         assert_eq!((c.asset.name.as_str(), c.llama_from_zip, c.pack_from_zip), ("paneldeck-2.2.0-windows-x64.zip", false, false));
         let c = choose(&o, Some(Flavor::Portable), true, false).unwrap();
