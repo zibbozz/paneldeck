@@ -1060,7 +1060,7 @@ pub(super) fn approval(ui: &mut Ui, id: Id, call_id: &str, name: &str, args: &se
                 "Das Modell möchte eine sensible Datei verschieben (z. B. mit Passwörtern oder Schlüsseln) – unter einem anderen Namen wäre sie danach ohne Nachfrage lesbar:",
                 "The model wants to move a sensitive file (e.g. with passwords or keys) – under another name it could then be read without asking:",
             ),
-            "edit_file" | "write_file" if sensitive => lang.t("Das Modell möchte eine sensible Datei ändern (z. B. mit Passwörtern oder Schlüsseln):", "The model wants to change a sensitive file (e.g. with passwords or keys):"),
+            "edit_file" | "multi_edit" | "write_file" if sensitive => lang.t("Das Modell möchte eine sensible Datei ändern (z. B. mit Passwörtern oder Schlüsseln):", "The model wants to change a sensitive file (e.g. with passwords or keys):"),
             "read_file" => lang.t("Das Modell möchte eine sensible Datei lesen (z. B. mit Passwörtern oder Schlüsseln):", "The model wants to read a sensitive file (e.g. with passwords or keys):"),
             "web_fetch" | "web_search" => lang.t("Das Modell möchte auf das Internet zugreifen:", "The model wants to access the internet:"),
             "run_command" => lang.t("Das Modell möchte einen Befehl im Terminal des Chats ausführen:", "The model wants to run a command in the chat's terminal:"),

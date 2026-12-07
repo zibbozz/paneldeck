@@ -4,6 +4,9 @@
 //!   (Symlinks, Junctions); das echte Ziel muss im kanonischen Projektordner liegen. Beim Öffnen wird noch einmal
 //!   geprüft (Windows: der endgültige Pfad des Handles, sonst Gerät und Inode), damit ein zwischendurch ausgetauschter
 //!   Ordner nicht hinausführt.
+//! * Zusatzordner des Chats (#508, wie `--add-dir`): dieselben Regeln wie im Projekt- bzw. Home-Ordner. Relative Pfade
+//!   gelten weiter nur zum Projektordner; ein absoluter Pfad darf auch in einem Zusatzordner liegen (das echte Ziel
+//!   entscheidet). Netz- und WSL-Pfade sowie Laufwerks-Stammordner taugen nicht als Zusatzordner.
 //! * Abgelehnt: UNC- und Gerätepfade (`\\server\share`, `\\?\…`, `\\.\…`, `CON`, `NUL` …), alternative Datenströme
 //!   (`datei:strom`), laufwerksrelative Pfade (`C:datei`, `\datei`), Abschnitte mit Punkt oder Leerzeichen am Ende,
 //!   `~` (wird nicht aufgelöst) und ein Laufwerks-Stammordner als Projektordner.
@@ -23,23 +26,59 @@ pub enum Access {
     Write,
 }
 
-/// Kanonischer Projektordner eines Chats.
-#[derive(Clone, Debug)]
+/// Kanonischer Projektordner eines Chats (bzw. einer seiner Zusatzordner, #508).
+#[derive(Clone, Debug, Default)]
 pub struct Root {
     pub canon: PathBuf,
     /// WSL-Projektordner (Review 3.2.0): (Distribution, echter Pfad auf der Linux-Seite mit aufgelösten Verknüpfungen).
     pub linux: Option<(String, String)>,
+    /// So nennt das Modell Pfade in diesem Ordner: leer für den Projektordner (Pfade relativ zu ihm), für einen
+    /// Zusatzordner sein absoluter Pfad mit `/` (ohne `/` am Ende), z. B. `D:/work/lib`.
+    pub shown: String,
+    /// Geprüfte, nutzbare Zusatzordner des Chats (#508; nur am Projektordner, nie verschachtelt).
+    pub extras: Vec<Root>,
+    /// Zusatzordner, die gerade nicht nutzbar sind: (Pfad wie eingetragen, Grund, englisch).
+    pub unusable: Vec<(String, String)>,
 }
 
-/// Ein geprüfter Pfad im Projektordner.
+impl Root {
+    /// Pfad `sub` (relativ zu diesem Ordner, `.` = er selbst) so, wie ihn das Modell sieht und wieder übergeben kann.
+    pub fn show(&self, sub: &str) -> String {
+        match (self.shown.is_empty(), sub == "." || sub.is_empty()) {
+            (true, true) => ".".to_string(),
+            (true, false) => sub.to_string(),
+            (false, true) => self.shown.clone(),
+            (false, false) => format!("{}/{sub}", self.shown),
+        }
+    }
+
+    /// Derselbe Ordner ohne Zusatzordner (für [`Resolved::base`]).
+    fn bare(&self) -> Root {
+        Root { canon: self.canon.clone(), linux: self.linux.clone(), shown: self.shown.clone(), extras: Vec::new(), unusable: Vec::new() }
+    }
+}
+
+/// Ein geprüfter Pfad im Projektordner oder in einem Zusatzordner (#508).
 #[derive(Clone, Debug)]
 pub struct Resolved {
     /// Kanonischer Pfad (vorhandener Teil kanonisiert, der Rest angehängt).
     pub path: PathBuf,
-    /// Relativ zum Projektordner, mit `/` getrennt (`.` = der Projektordner selbst).
+    /// So sieht ihn das Modell: im Projektordner relativ zu ihm, mit `/` getrennt (`.` = der Projektordner selbst); in
+    /// einem Zusatzordner absolut mit `/` (`D:/work/lib/src/a.rs`).
     pub rel: String,
+    /// Relativ zu seinem Ordner ([`Resolved::base`]), mit `/` getrennt (`.` = der Ordner selbst).
+    pub sub: String,
+    /// Der Ordner, in dem er liegt (Projektordner oder Zusatzordner); gegen ihn prüfen Öffnen und Schreiben.
+    pub base: Root,
     pub exists: bool,
     pub is_dir: bool,
+}
+
+impl Resolved {
+    /// Ist das der Projektordner oder ein Zusatzordner selbst?
+    pub fn is_base(&self) -> bool {
+        self.sub == "."
+    }
 }
 
 /// Standardliste sensibler Dateien (Lesen nur mit Freigabe). Muster ohne `/` gelten für den Dateinamen, mit `/` für
@@ -154,7 +193,49 @@ pub fn root(env: &AgentEnv) -> Result<Root, ToolErr> {
             Some((d, real))
         }
     };
-    Ok(Root { canon, linux })
+    let mut extras: Vec<Root> = Vec::new();
+    let mut unusable = Vec::new();
+    for x in env.extra_dirs.iter().filter(|x| !x.as_os_str().is_empty()) {
+        match extra_root(x, env) {
+            // Doppelte (auch der Projektordner selbst) zählen einmal.
+            Ok(e) if e.canon == canon || extras.iter().any(|o| o.canon == e.canon) => {}
+            Ok(e) => extras.push(e),
+            Err(why) => unusable.push((x.to_string_lossy().into_owned(), why)),
+        }
+    }
+    Ok(Root { canon, linux, shown: String::new(), extras, unusable })
+}
+
+/// Zusatzordner eines Chats prüfen (#508): dieselben Regeln wie für den Projektordner (vorhanden, kein
+/// Laufwerks-Stammordner, nicht gesperrt), dazu nur lokale Ordner – keine Netz-, Geräte- oder WSL-Pfade (die erreicht das
+/// Modell nicht über absolute Pfade, und WSL bräuchte die Prüfung auf der Linux-Seite). `Err` = Grund (englisch).
+pub fn extra_root(dir: &Path, env: &AgentEnv) -> Result<Root, String> {
+    let s = dir.to_string_lossy();
+    let t = s.trim();
+    if t.is_empty() {
+        return Err("no folder given".into());
+    }
+    if t.starts_with("\\\\") || t.starts_with("//") || crate::wsl::is_wsl_unc(t) || (cfg!(windows) && crate::wsl::looks_linux(t)) {
+        return Err("network and WSL folders are not supported as extra folders".into());
+    }
+    if !Path::new(t).is_absolute() {
+        return Err("not an absolute path".into());
+    }
+    let canon = std::fs::canonicalize(t).map_err(|e| format!("not accessible ({e})"))?;
+    if !canon.is_dir() {
+        return Err("not a folder".into());
+    }
+    if canon.parent().is_none() {
+        return Err("a drive root is not allowed".into());
+    }
+    if crate::wsl::is_wsl_unc(&canon.to_string_lossy()) || display(&canon).starts_with("UNC\\") {
+        return Err("network and WSL folders are not supported as extra folders".into());
+    }
+    if let Some(why) = blocked(&canon, &[], Access::Read, env) {
+        return Err(format!("off-limits: {why}"));
+    }
+    let shown = if cfg!(windows) { display(&canon).replace('\\', "/") } else { display(&canon) };
+    Ok(Root { canon, linux: None, shown: shown.trim_end_matches('/').to_string(), extras: Vec::new(), unusable: Vec::new() })
 }
 
 /// Sind Einhängepunkt und Home der Distribution dieses WSL-Pfads bekannt? Sonst `busy` (und die Abfrage läuft an).
@@ -220,7 +301,8 @@ pub fn lexical_problem(input: &str) -> Option<String> {
     None
 }
 
-/// Pfad prüfen und auflösen. `input` ist relativ zum Projektordner oder absolut (dann muss er darin liegen).
+/// Pfad prüfen und auflösen. `input` ist relativ zum Projektordner oder absolut (dann muss er im Projektordner oder –
+/// #508 – in einem Zusatzordner aus `root.extras` liegen; das echte Ziel entscheidet, Verknüpfungen hinaus scheitern).
 pub fn resolve(root: &Root, env: &AgentEnv, input: &str, access: Access) -> Result<Resolved, ToolErr> {
     let trimmed = input.trim();
     let trimmed = if trimmed.is_empty() { "." } else { trimmed };
@@ -249,7 +331,16 @@ pub fn resolve(root: &Root, env: &AgentEnv, input: &str, access: Access) -> Resu
         return Err(err("blocked", format!("“{}” goes through the symbolic link {}; links are not followed in WSL project folders.", crate::mcp::short(trimmed, 200), display(&link))));
     }
     let (real, exists, existing, rest) = real_path(&cand).map_err(|e| err("bad_path", format!("Cannot resolve “{}”: {e}.", crate::mcp::short(trimmed, 200))))?;
-    let Ok(rel_path) = real.strip_prefix(&root.canon) else { return Err(outside(trimmed, root)) };
+    // Ordner des Ziels: der Projektordner; ein absoluter Pfad darf auch in einem Zusatzordner liegen (#508). Relative
+    // Pfade – auch mit `..` oder über eine Verknüpfung – gelten nur im Projektordner.
+    let base = if real.strip_prefix(&root.canon).is_ok() {
+        root
+    } else if p.is_absolute() {
+        root.extras.iter().find(|e| real.strip_prefix(&e.canon).is_ok()).ok_or_else(|| outside(trimmed, root))?
+    } else {
+        return Err(outside(trimmed, root));
+    };
+    let Ok(rel_path) = real.strip_prefix(&base.canon) else { return Err(outside(trimmed, root)) };
     let comps: Vec<String> = rel_path.components().filter_map(|c| if let Component::Normal(n) = c { Some(n.to_string_lossy().into_owned()) } else { None }).collect();
     if let Some(why) = blocked(&real, &comps, access, env) {
         return Err(err("blocked", format!("Access to “{}” is not allowed: {why}.", crate::mcp::short(trimmed, 200))));
@@ -257,7 +348,7 @@ pub fn resolve(root: &Root, env: &AgentEnv, input: &str, access: Access) -> Resu
     // WSL (Review 3.2.0, sicherer Fall): Zeigt Windows über 9P eine Linux-Verknüpfung nicht als solche, löste der Server
     // sie beim Öffnen trotzdem auf. Darum den vorhandenen Teil des Ziels auf der Linux-Seite auflösen: Er muss im echten
     // Projektordner liegen, und die Sperren gelten auch für den echten Pfad. Nicht prüfbar = kein Zugriff.
-    if let Some((d, root_real)) = &root.linux {
+    if let Some((d, root_real)) = &base.linux {
         let Some((_, linux_existing)) = crate::wsl::unc_to_linux(&existing.to_string_lossy()) else { return Err(outside(trimmed, root)) };
         let real_existing = crate::wsl::real_linux_path(d, &linux_existing).ok_or_else(wsl_unverified)?;
         let full = linux_join(&real_existing, &rest);
@@ -269,12 +360,20 @@ pub fn resolve(root: &Root, env: &AgentEnv, input: &str, access: Access) -> Resu
         }
     }
     let is_dir = exists && real.is_dir();
-    let rel = if comps.is_empty() { ".".to_string() } else { comps.join("/") };
-    Ok(Resolved { path: real, rel, exists, is_dir })
+    let sub = if comps.is_empty() { ".".to_string() } else { comps.join("/") };
+    Ok(Resolved { path: real, rel: base.show(&sub), sub, base: base.bare(), exists, is_dir })
 }
 
 fn outside(input: &str, root: &Root) -> ToolErr {
-    err("outside_project", format!("“{}” is outside the project folder {}. Only paths inside it are allowed; use a path relative to it, e.g. src/main.rs.", crate::mcp::short(input, 200), display(&root.canon)))
+    let input = crate::mcp::short(input, 200);
+    if root.extras.is_empty() {
+        return err("outside_project", format!("“{input}” is outside the project folder {}. Only paths inside it are allowed; use a path relative to it, e.g. src/main.rs.", display(&root.canon)));
+    }
+    let extras = root.extras.iter().map(|e| e.shown.as_str()).collect::<Vec<_>>().join(", ");
+    err(
+        "outside_project",
+        format!("“{input}” is outside the project folder {} and the chat's extra folders ({extras}). Only paths inside them are allowed; use a path relative to the project folder, e.g. src/main.rs, or an absolute path inside an extra folder.", display(&root.canon)),
+    )
 }
 
 /// Pfad für Meldungen (ohne `\\?\`).
@@ -606,10 +705,10 @@ pub fn final_path(f: &std::fs::File) -> Option<PathBuf> {
     }
 }
 
-/// Datei zum Lesen öffnen und prüfen.
-pub fn open_read(root: &Root, r: &Resolved) -> Result<std::fs::File, ToolErr> {
+/// Datei zum Lesen öffnen und prüfen (gegen ihren Ordner, Projekt- oder Zusatzordner).
+pub fn open_read(r: &Resolved) -> Result<std::fs::File, ToolErr> {
     let f = std::fs::File::open(&r.path).map_err(|e| io_err(&r.rel, &e))?;
-    verify_open(&f, root, &r.path)?;
+    verify_open(&f, &r.base, &r.path)?;
     Ok(f)
 }
 
@@ -623,9 +722,10 @@ pub fn io_err(rel: &str, e: &std::io::Error) -> ToolErr {
 }
 
 /// Vorschläge für einen nicht gefundenen Pfad: ähnliche Namen im (vorhandenen) Elternordner und gleichnamige Dateien in
-/// den ersten Ebenen des Projekts. Höchstens drei, relativ zum Projektordner.
-pub fn suggestions(root: &Root, r: &Resolved) -> Vec<String> {
-    let want = r.rel.rsplit('/').next().unwrap_or("").to_lowercase();
+/// den ersten Ebenen seines Ordners. Höchstens drei, so geschrieben, wie das Modell sie übergeben kann.
+pub fn suggestions(r: &Resolved) -> Vec<String> {
+    let root = &r.base;
+    let want = r.sub.rsplit('/').next().unwrap_or("").to_lowercase();
     if want.is_empty() {
         return Vec::new();
     }
@@ -641,7 +741,7 @@ pub fn suggestions(root: &Root, r: &Resolved) -> Vec<String> {
     let rel_of = |p: &Path| -> Option<String> {
         let rp = p.strip_prefix(&root.canon).ok()?;
         let parts: Vec<String> = rp.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-        Some(parts.join("/"))
+        Some(root.show(&parts.join("/")))
     };
     if let Some(d) = dir.filter(|d| d.starts_with(&root.canon))
         && let Ok(rd) = std::fs::read_dir(&d)
@@ -705,10 +805,11 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 /// Meldung „nicht gefunden“ mit Vorschlägen.
-pub fn not_found(root: &Root, r: &Resolved, what: &str, example: &str) -> ToolErr {
-    let s = suggestions(root, r);
+pub fn not_found(r: &Resolved, what: &str, example: &str) -> ToolErr {
+    let s = suggestions(r);
     let hint = if s.is_empty() { format!("Use list_dir or glob to find the right path. Example: {example}") } else { format!("Did you mean {}?", s.join(", ")) };
-    err("not_found", format!("{what} “{}” does not exist in the project folder. {hint}", r.rel))
+    let place = if r.base.shown.is_empty() { "the project folder".to_string() } else { format!("the extra folder {}", r.base.shown) };
+    err("not_found", format!("{what} “{}” does not exist in {place}. {hint}", r.rel))
 }
 
 #[cfg(test)]
@@ -906,6 +1007,105 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&outside);
     }
 
+    /// Zwei Temp-Ordner für die Zusatzordner-Tests (#508): (Zusatzordner, nicht eingetragener Nachbar).
+    pub fn tmp_extra(name: &str) -> (PathBuf, PathBuf) {
+        let x = std::env::temp_dir().join(format!("pd-agent-{name}-extra-{}", std::process::id()));
+        let other = std::env::temp_dir().join(format!("pd-agent-{name}-other-{}", std::process::id()));
+        for p in [&x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+            std::fs::create_dir_all(p).unwrap();
+        }
+        (x, other)
+    }
+
+    /// #508: Zusatzordner haben dieselben Regeln wie der Projektordner – absolut erreichbar, `..` und Verknüpfungen
+    /// hinaus abgelehnt, relative Pfade nur im Projektordner, gesperrte Ordner gesperrt, sensible Dateien sensibel.
+    #[test]
+    fn extra_folders_follow_the_rules_of_the_project_folder() {
+        let (d, mut env) = tmp_root("extra");
+        let (x, other) = tmp_extra("extra");
+        std::fs::create_dir_all(x.join("src")).unwrap();
+        std::fs::write(x.join("src/lib.rs"), "pub fn f() {}").unwrap();
+        std::fs::create_dir_all(x.join("keys/.ssh")).unwrap();
+        std::fs::write(x.join(".env"), "T=1").unwrap();
+        std::fs::write(other.join("o.txt"), "x").unwrap();
+        env.extra_dirs = vec![x.clone()];
+        let root = root(&env).unwrap();
+        assert_eq!(root.extras.len(), 1, "{root:?}");
+        assert!(root.unusable.is_empty());
+        let shown = root.extras[0].shown.clone();
+        assert!(!shown.ends_with('/') && (cfg!(unix) || !shown.contains('\\')), "{shown}");
+        // drinnen: absolut erreichbar; das Modell sieht den absoluten Pfad mit `/` und kann ihn wieder übergeben
+        let r = resolve(&root, &env, &x.join("src").join("lib.rs").to_string_lossy(), Access::Read).unwrap();
+        assert!(r.exists && r.rel == format!("{shown}/src/lib.rs") && r.sub == "src/lib.rs" && r.base.shown == shown, "{r:?}");
+        assert_eq!(resolve(&root, &env, &r.rel, Access::Read).unwrap().path, r.path);
+        assert!(resolve(&root, &env, &shown, Access::Read).unwrap().is_base());
+        assert!(open_read(&r).is_ok(), "geöffnete Datei liegt im Zusatzordner");
+        let w = resolve(&root, &env, &format!("{shown}/new/a.txt"), Access::Write).unwrap();
+        assert!(!w.exists && w.sub == "new/a.txt" && w.rel == format!("{shown}/new/a.txt"));
+        // nicht gefunden: Vorschläge im Zusatzordner, absolut geschrieben
+        let miss = resolve(&root, &env, &format!("{shown}/src/lb.rs"), Access::Read).unwrap();
+        assert_eq!(suggestions(&miss), [format!("{shown}/src/lib.rs")]);
+        assert!(not_found(&miss, "File", "{}").1.contains("extra folder"));
+        // relative Pfade bleiben im Projektordner – auch mit `..` hinüber in den Zusatzordner
+        let xname = x.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(resolve(&root, &env, &format!("../{xname}/src/lib.rs"), Access::Read).unwrap_err().0, "outside_project");
+        // `..` aus dem Zusatzordner hinaus und nicht eingetragene Ordner: abgelehnt, die Meldung nennt die Zusatzordner
+        let oname = other.file_name().unwrap().to_string_lossy().into_owned();
+        let e = resolve(&root, &env, &format!("{shown}/../{oname}/o.txt"), Access::Read).unwrap_err();
+        assert_eq!(e.0, "outside_project");
+        assert!(e.1.contains("relative") && e.1.contains(&shown), "{}", e.1);
+        assert_eq!(resolve(&root, &env, &other.join("o.txt").to_string_lossy(), Access::Read).unwrap_err().0, "outside_project");
+        // gesperrt wie im Projektordner (auch der Datenordner von Paneldeck in einem Zusatzordner)
+        assert_eq!(resolve(&root, &env, &format!("{shown}/keys/.ssh/id_rsa"), Access::Read).unwrap_err().0, "blocked");
+        std::fs::create_dir_all(x.join("pd-data")).unwrap();
+        let mut env2 = env.clone();
+        env2.data_dir = Some(x.join("pd-data"));
+        assert_eq!(resolve(&root, &env2, &format!("{shown}/pd-data/ipc.json"), Access::Read).unwrap_err().0, "blocked");
+        // sensible Dateien: dieselben Muster greifen (der Pfad ist absolut, Muster mit `/` gelten als `**/…`)
+        let pats: Vec<String> = DEFAULT_SENSITIVE.iter().map(|s| s.to_string()).collect();
+        let s = resolve(&root, &env, &format!("{shown}/.env"), Access::Read).unwrap();
+        assert!(is_sensitive(&s.rel, &pats) && !is_sensitive(&r.rel, &pats));
+        // Verknüpfung im Zusatzordner nach draußen: abgelehnt
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&other, x.join("link")).is_ok();
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(x.join("link")).arg(&other).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert_eq!(resolve(&root, &env, &format!("{shown}/link/o.txt"), Access::Read).unwrap_err().0, "outside_project");
+            assert_eq!(resolve(&root, &env, &format!("{shown}/link/new.txt"), Access::Write).unwrap_err().0, "outside_project");
+        }
+        for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
+    /// #508: Unbrauchbare Zusatzordner (Laufwerks-Stammordner, fehlt, gesperrt, Netz, relativ, Datei) fallen mit Grund
+    /// weg; doppelte und der Projektordner selbst zählen nicht; der Projektordner bleibt nutzbar.
+    #[test]
+    fn unusable_extra_folders_are_skipped_with_a_reason() {
+        let (d, mut env) = tmp_root("extra-bad");
+        let (x, other) = tmp_extra("extra-bad");
+        std::fs::create_dir_all(x.join(".ssh")).unwrap();
+        std::fs::write(other.join("f.txt"), "x").unwrap();
+        let drive = PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" });
+        assert!(extra_root(&drive, &env).unwrap_err().contains("drive root"));
+        assert!(extra_root(&x.join("missing"), &env).unwrap_err().contains("not accessible"));
+        assert!(extra_root(&x.join(".ssh"), &env).unwrap_err().contains("off-limits"));
+        assert!(extra_root(&other.join("f.txt"), &env).unwrap_err().contains("not a folder"));
+        assert!(extra_root(Path::new("rel/dir"), &env).unwrap_err().contains("absolute"));
+        assert!(extra_root(Path::new(r"\\server\share\x"), &env).unwrap_err().contains("network"));
+        assert!(extra_root(Path::new("//wsl.localhost/Ubuntu/home"), &env).unwrap_err().contains("WSL"));
+        env.extra_dirs = vec![drive.clone(), x.join("missing"), x.join(".ssh"), other.clone(), other.clone(), d.clone()];
+        let root = root(&env).unwrap();
+        assert_eq!(root.extras.len(), 1, "nur other, einmal: {root:?}");
+        assert_eq!(root.unusable.len(), 3, "{:?}", root.unusable);
+        assert!(resolve(&root, &env, &drive.join("Windows").to_string_lossy(), Access::Read).is_err());
+        for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
     #[test]
     fn data_folder_git_and_secret_folders_are_blocked() {
         let (d, mut env) = tmp_root("blocked");
@@ -971,10 +1171,10 @@ pub(crate) mod tests {
         std::fs::write(d.join("src/deep/util.rs"), "").unwrap();
         let root = root(&env).unwrap();
         let r = resolve(&root, &env, "src/mian.rs", Access::Read).unwrap();
-        assert_eq!(suggestions(&root, &r), ["src/main.rs"]);
+        assert_eq!(suggestions(&r), ["src/main.rs"]);
         let r = resolve(&root, &env, "util.rs", Access::Read).unwrap();
-        assert_eq!(suggestions(&root, &r), ["src/deep/util.rs"]);
-        let e = not_found(&root, &resolve(&root, &env, "src/mian.rs", Access::Read).unwrap(), "File", "{}");
+        assert_eq!(suggestions(&r), ["src/deep/util.rs"]);
+        let e = not_found(&resolve(&root, &env, "src/mian.rs", Access::Read).unwrap(), "File", "{}");
         assert!(e.1.contains("Did you mean src/main.rs?"), "{}", e.1);
         assert_eq!(edit_distance("kitten", "sitting"), 3);
         let _ = std::fs::remove_dir_all(&d);
@@ -986,9 +1186,9 @@ pub(crate) mod tests {
         std::fs::write(d.join("a.txt"), "x").unwrap();
         let root = root(&env).unwrap();
         let r = resolve(&root, &env, "a.txt", Access::Read).unwrap();
-        assert!(open_read(&root, &r).is_ok());
-        let other = Root { canon: std::fs::canonicalize(std::env::temp_dir()).unwrap().join("pd-agent-not-here"), linux: None };
-        assert!(open_read(&other, &r).is_err(), "geöffnete Datei außerhalb des (anderen) Projektordners");
+        assert!(open_read(&r).is_ok());
+        let other = Root { canon: std::fs::canonicalize(std::env::temp_dir()).unwrap().join("pd-agent-not-here"), ..Root::default() };
+        assert!(open_read(&Resolved { base: other, ..r }).is_err(), "geöffnete Datei außerhalb des (anderen) Projektordners");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

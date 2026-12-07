@@ -2132,7 +2132,7 @@ c.close()
   [IO.File]::WriteAllText("$agDir\.env", "TOKEN=needle-secret`n", (New-Object Text.UTF8Encoding $false))
   [IO.File]::WriteAllText("$proj\outside.txt", "outside-content`n", (New-Object Text.UTF8Encoding $false))
   $tl = @((Rpc 'tools/list').result.tools | ForEach-Object name)
-  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'update_todos'))
+  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'multi_edit' -or $tl -contains 'update_todos'))
   $AG = (Tool 'create_session' @{ kind = 'chat'; server = 'Fake'; model = 'fake-model'; name = 'Smoke-Agent'; cwd = "$agDir" }).data.id
   $agentStep = {
     param($text, $tool, $timeout = 40)

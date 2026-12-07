@@ -15,22 +15,25 @@ const LOG_MAX: usize = 100;
 /// Größter Diff, der gelesen wird (das Ergebnis wird danach auf den Platz im Kontext gekürzt).
 const MAX_DIFF: usize = 256 * 1024;
 
-fn repo(env: &AgentEnv) -> Result<std::path::PathBuf, ToolErr> {
-    let root = paths::root(env)?;
-    match gitops::git(&root.canon, &["rev-parse", "--is-inside-work-tree"]) {
-        Ok(o) if o.trim() == "true" => Ok(root.canon),
-        Ok(_) => Err(err("not_a_repository", "The project folder is not inside a git work tree.")),
+fn repo(dir: std::path::PathBuf, extra: bool) -> Result<std::path::PathBuf, ToolErr> {
+    let what = if extra { "The extra folder" } else { "The project folder" };
+    match gitops::git(&dir, &["rev-parse", "--is-inside-work-tree"]) {
+        Ok(o) if o.trim() == "true" => Ok(dir),
+        Ok(_) => Err(err("not_a_repository", format!("{what} is not inside a git work tree."))),
         Err(e) if e.contains("not found") || e.contains("nicht gefunden") => Err(err("git_missing", "git is not installed or not on PATH.")),
-        Err(_) => Err(err("not_a_repository", "The project folder is not a git repository (no .git found). git_status, git_diff and git_log only work in a repository.")),
+        Err(_) => Err(err("not_a_repository", format!("{what} is not a git repository (no .git found). git_status, git_diff and git_log only work in a repository."))),
     }
 }
 
-/// Optionaler Pfad (Datei oder Ordner im Projekt) als Pfadangabe für git, relativ zum Projektordner.
-fn rel_path(env: &AgentEnv, args: &Value) -> Result<Option<String>, ToolErr> {
-    let Some(p) = str_arg(args, "path").map(str::trim).filter(|p| !p.is_empty() && *p != ".") else { return Ok(None) };
+/// Ordner, in dem git läuft, und der optionale Pfad (Datei oder Ordner) als Pfadangabe für git, relativ zu ihm: der
+/// Projektordner – oder (#508) der Zusatzordner, in dem `path` liegt.
+fn target(env: &AgentEnv, args: &Value) -> Result<(std::path::PathBuf, Option<String>), ToolErr> {
     let root = paths::root(env)?;
+    let Some(p) = str_arg(args, "path").map(str::trim).filter(|p| !p.is_empty() && *p != ".") else { return Ok((repo(root.canon, false)?, None)) };
     let r = paths::resolve(&root, env, p, Access::Read)?;
-    Ok(if r.rel == "." { None } else { Some(r.rel) })
+    let extra = !r.base.shown.is_empty();
+    let dir = repo(r.base.canon.clone(), extra)?;
+    Ok((dir, if r.is_base() { None } else { Some(r.sub) }))
 }
 
 /// Git-Referenz (Commit, Zweig, `HEAD~2` …): nur unkritische Zeichen, nie mit `-` am Anfang (keine Option).
@@ -49,8 +52,7 @@ fn git_err(e: String) -> ToolErr {
 
 /// `git_status`.
 pub fn status(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
-    let dir = repo(env)?;
-    let path = rel_path(env, args)?;
+    let (dir, path) = target(env, args)?;
     let mut a = vec!["status", "--porcelain=v1", "-z", "-b", "-uall", gitops::IGNORE_SUBMODULES];
     if let Some(p) = &path {
         a.push("--");
@@ -146,9 +148,8 @@ fn drop_sensitive(diff: &str, patterns: &[String]) -> (String, Vec<String>) {
 
 /// `git_diff`.
 pub fn diff(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolErr> {
-    let dir = repo(env)?;
+    let (dir, path) = target(env, args)?;
     let mut fixes = Vec::new();
-    let path = rel_path(env, args)?;
     let staged = args.get("staged").and_then(Value::as_bool).unwrap_or(false);
     let commit = str_arg(args, "commit").map(str::trim).filter(|c| !c.is_empty());
     if let Some(c) = commit {
@@ -215,9 +216,8 @@ pub fn diff(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolEr
 
 /// `git_log`.
 pub fn log(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolErr> {
-    let dir = repo(env)?;
+    let (dir, path) = target(env, args)?;
     let mut fixes = Vec::new();
-    let path = rel_path(env, args)?;
     let n = match int_arg(args, "max_count") {
         Some(n) if n > LOG_MAX as i64 => {
             fixes.push(format!("max_count {n} → {LOG_MAX} (maximum)"));

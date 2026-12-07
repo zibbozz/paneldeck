@@ -83,7 +83,7 @@ pub struct ToolPolicy {
 }
 
 /// Werkzeuge, die „Im Projektordner ohne Nachfrage“ (#328) nicht mehr fragen.
-pub const AUTO_EDIT_TOOLS: &[&str] = &["edit_file", "write_file", "move_file"];
+pub const AUTO_EDIT_TOOLS: &[&str] = &["edit_file", "multi_edit", "write_file", "move_file"];
 
 /// Werkzeuge, die Chats nie bekommen – weder in der Werkzeug-Liste noch über `more_tools` noch beim Aufruf (#393: die eine
 /// Stelle dafür; `ToolPolicy::allowed` und `ToolPolicy::check`).
@@ -151,6 +151,8 @@ pub fn default_off(name: &str) -> bool {
 /// Werkzeug aus [`CHAT_DEFAULT_OFF`] nur, wenn es in `enabled_tools` steht; alle anderen, solange sie nicht abgewählt sind.
 /// Sagt nichts über Stufe, Modus oder Schalter (die prüft [`ToolPolicy`]).
 pub fn tool_checked(cfg: &LlmModel, name: &str) -> bool {
+    // Werkzeuge ohne eigenen Schalter folgen dem eines anderen (`multi_edit` → `edit_file`, #509).
+    let name = crate::chat::agent::switch_of(name);
     if cfg.disabled_tools.iter().any(|t| t == name) {
         return false;
     }
@@ -160,6 +162,7 @@ pub fn tool_checked(cfg: &LlmModel, name: &str) -> bool {
 /// Häkchen eines Werkzeugs setzen (Liste in *Einstellungen → Modelle → Server & Modelle*): bei Standard-aus-Werkzeugen über `enabled_tools`,
 /// sonst über `disabled_tools`. Anhaken nimmt das Werkzeug immer auch aus `disabled_tools`.
 pub fn set_tool_checked(cfg: &mut LlmModel, name: &str, on: bool) {
+    let name = crate::chat::agent::switch_of(name);
     if on {
         cfg.disabled_tools.retain(|t| t != name);
         if default_off(name) && !cfg.enabled_tools.iter().any(|t| t == name) {
@@ -1908,7 +1911,7 @@ mod tests {
         let n = names(&read);
         for t in [
             "send_text", "send_keys", "create_session", "close_session", "rename_session", "add_todo", "set_todo_done", "editor_open", "editor_edit", "editor_save",
-            "run_command", "edit_file", "write_file", "move_file", "delete_file", "read_file", "list_dir", "grep", "command_status", "command_output", "stop_command", "web_search",
+            "run_command", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "read_file", "list_dir", "grep", "command_status", "command_output", "stop_command", "web_search",
         ] {
             assert!(n.contains(&t.to_string()), "{t} fehlt: {n:?}");
             assert!(!read.ready(t), "{t}: läuft gerade nicht");

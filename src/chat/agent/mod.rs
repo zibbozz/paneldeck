@@ -4,7 +4,8 @@
 //! * [`defs`]: Namen (snake_case, über `read_chat` öffentliche API), Stufe (Lesen/Steuern), Freigaberegel, Schema.
 //! * Freigaben ([`Approval`]): Lesen, Suchen, Git und To-dos frei; sensible Dateien nur mit Freigabe (unabhängig von
 //!   „Vor Schreib-Aktionen nachfragen“); Schreiben, Verschieben, Löschen, Befehle und Web mit Freigabe.
-//! * Pfade: [`paths`] (nur im Projektordner des Chats, kanonisiert, beim Öffnen erneut geprüft).
+//! * Pfade: [`paths`] (nur im Projektordner des Chats und seinen Zusatzordnern (#508), kanonisiert, beim Öffnen erneut
+//!   geprüft).
 //! * Ausführung: [`execute`] (blockiert; der Hub ruft es in einem Hintergrund-Thread auf). `run_command` ohne
 //!   `session` (im Terminal des Chats) und `update_todos` führt die App selbst aus.
 //! * [`TOOL_DOCS`]: Zweck, Hinweise und Beispiele je Werkzeug für den Abschnitt „Tools“ des Master-Prompts
@@ -171,6 +172,9 @@ impl<'de> Deserialize<'de> for AgentToolSettings {
 pub struct AgentEnv {
     /// Projektordner (Arbeitsordner) des Chats; `None` = keiner (dann keine Datei-, Such- und Git-Werkzeuge).
     pub root: Option<PathBuf>,
+    /// Zusatzordner des Chats (#508, wie `--add-dir`; nur vom Nutzer gesetzt): dieselben Rechte und Sperren wie im
+    /// Projektordner, erreichbar über absolute Pfade. Geprüft von `paths::root` (Unbrauchbares fällt weg).
+    pub extra_dirs: Vec<PathBuf>,
     /// Datenordner von Paneldeck (gesperrt).
     pub data_dir: Option<PathBuf>,
     /// Ordner der Datenbank-Sicherungen (gesperrt wie der Datenordner, auch wenn er woanders liegt – die Sicherungen
@@ -246,9 +250,18 @@ fn schema(props: Value, required: &[&str]) -> Value {
 
 /// Namen aller Agenten-Werkzeuge (Reihenfolge wie in [`defs`]).
 pub const NAMES: &[&str] = &[
-    "read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "ask_user", "web_fetch", "web_search", "edit_file", "write_file", "move_file", "delete_file", "run_command", "command_status",
-    "command_output", "stop_command",
+    "read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "ask_user", "web_fetch", "web_search", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command",
+    "command_status", "command_output", "stop_command",
 ];
+
+/// Werkzeuge ohne eigenen Schalter (Häkchen je Modell): sie folgen dem Schalter eines anderen Werkzeugs. `multi_edit`
+/// (#509) ist an, sobald `edit_file` an ist.
+pub fn switch_of(name: &str) -> &str {
+    match name {
+        "multi_edit" => "edit_file",
+        n => n,
+    }
+}
 
 /// Alle Agenten-Werkzeuge. `run_command` gibt es auch als Paneldeck-Werkzeug (mit `session`); im Chat ersetzt diese
 /// Fassung es (ohne `session` im Terminal des Chats, mit `session` wie bisher).
@@ -388,6 +401,24 @@ pub fn defs() -> Vec<AgentDef> {
             schema: schema(
                 json!({"path": path("File relative to the project folder"), "old_string": {"type": "string", "description": "Exact text to replace"}, "new_string": {"type": "string", "description": "Replacement (may be empty)"}, "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)"}}),
                 &["path", "old_string", "new_string"],
+            ),
+        },
+        AgentDef {
+            name: "multi_edit",
+            level: Control,
+            approval: Approval::Ask,
+            needs: Needs::Root,
+            description: "Several exact replacements in one file at once: each edit works on the result of the one before (rules as edit_file). All or nothing – if one edit fails, nothing is written and the error names it. The user approves one diff.",
+            schema: schema(
+                json!({
+                    "path": path("File relative to the project folder"),
+                    "edits": {"type": "array", "description": "Edits in order, each on the result of the previous", "items": {"type": "object", "properties": {
+                        "old_string": {"type": "string", "description": "Exact text to replace"},
+                        "new_string": {"type": "string", "description": "Replacement (may be empty)"},
+                        "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)"}
+                    }, "required": ["old_string", "new_string"]}}
+                }),
+                &["path", "edits"],
             ),
         },
         AgentDef {
@@ -546,7 +577,7 @@ fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     }
     // WSL-Projektordner (Review 3.2.0): kein Durchlaufen über 9P (langsam, Verknüpfungen unzuverlässig) – ein Ordner gilt
     // dort immer als sensibel, die Verschiebung fragt also immer.
-    if paths::is_wsl_root(&root) {
+    if paths::is_wsl_root(&r.base) {
         return true;
     }
     let dest_rel = dest.and_then(|d| paths::resolve(&root, env, d, paths::Access::Read).ok()).map(|d| d.rel);
@@ -554,7 +585,7 @@ fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     let mut hit = false;
     let mut n = 0usize;
     let prefix = format!("{}/", r.rel);
-    let st = search::walk(&root, &r, &search::WalkOpts { include_ignored: true, max_depth: usize::MAX }, &mut |it| {
+    let st = search::walk(&r, &search::WalkOpts { include_ignored: true, max_depth: usize::MAX }, &mut |it| {
         n += 1;
         let moved = dest_rel.as_ref().map(|d| format!("{d}/{}", it.rel.strip_prefix(&prefix).unwrap_or(it.rel)));
         if paths::is_sensitive(it.rel, pats) || moved.is_some_and(|m| paths::is_sensitive(&m, pats)) || n > MOVE_SCAN_MAX {
@@ -566,14 +597,14 @@ fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     hit || st.stopped
 }
 
-/// Berührt dieser Aufruf eine sensible Datei? `read_file`, `edit_file`, `write_file`: der Pfad; `move_file`: Quelle
+/// Berührt dieser Aufruf eine sensible Datei? `read_file`, `edit_file`, `multi_edit`, `write_file`: der Pfad; `move_file`: Quelle
 /// oder Ziel – und bei einem Ordner jede Datei darin (alter oder neuer Pfad). Solche Aufrufe fragen immer, auch ohne
 /// „Vor Schreib-Aktionen nachfragen“ und ohne „Immer für diesen Chat“: sonst ließe sich eine sensible Datei unter einem
 /// harmlosen Namen ohne Freigabe lesen oder ihr Inhalt über Fehlermeldungen von `edit_file` erraten.
 pub fn sensitive_call(call: &ToolCall, env: &AgentEnv) -> bool {
     let a = &call.arguments;
     match call.name.as_str() {
-        "read_file" | "edit_file" | "write_file" => path_of(call).is_some_and(|p| sensitive_path(p, env)),
+        "read_file" | "edit_file" | "multi_edit" | "write_file" => path_of(call).is_some_and(|p| sensitive_path(p, env)),
         "move_file" => {
             let (src, dst) = (str_arg(a, "source").map(str::trim).filter(|s| !s.is_empty()), str_arg(a, "destination").map(str::trim).filter(|s| !s.is_empty()));
             src.is_some_and(|s| sensitive_path(s, env)) || dst.is_some_and(|d| sensitive_path(d, env)) || src.is_some_and(|s| folder_has_sensitive(s, dst, env))
@@ -610,7 +641,7 @@ pub fn asks_with(d: &AgentDef, call: &ToolCall, sensitive: bool) -> bool {
 /// Die läuft dann im Hintergrund ([`file_check`], Review 3.2.0: nie in der UI-Schleife – Kanonisieren, WSL über 9P,
 /// Ordner durchlaufen).
 pub fn needs_file_check(call: &ToolCall) -> bool {
-    is_local(call) && matches!(call.name.as_str(), "read_file" | "edit_file" | "write_file" | "move_file")
+    is_local(call) && matches!(call.name.as_str(), "read_file" | "edit_file" | "multi_edit" | "write_file" | "move_file")
 }
 
 /// Ergebnis der Prüfung im Hintergrund: sensibel? und die Vorschau für die Freigabe-Zeile.
@@ -794,6 +825,7 @@ pub fn execute(name: &str, args: &Value, env: &AgentEnv) -> Result<Value, ToolEr
         "git_diff" => with(git::diff(args, env)),
         "git_log" => with(git::log(args, env)),
         "edit_file" => files::edit_file(args, env),
+        "multi_edit" => files::multi_edit(args, env),
         "write_file" => files::write_file(args, env),
         "move_file" => files::move_file(args, env),
         "delete_file" => files::delete_file(args, env),
@@ -833,7 +865,12 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["500 lines per call; when the result has `next_offset`, call again with offset = next_offset for the rest", "Copy text for edit_file without the line-number prefix", "Sensitive files (.env, keys, credentials) need the user's approval each time"],
         examples: &[(r#"{"path": "src/main.rs"}"#, "the first 500 lines"), (r#"{"path": "src/main.rs", "offset": 501, "limit": 200}"#, "the next 200 lines")],
     },
-    ToolDoc { name: "list_dir", purpose: "Lists a folder of the project: subfolders end in /, files have their size", usage: &["Start here when you do not know the layout of the project"], examples: &[(r#"{"path": "src"}"#, "the src folder")] },
+    ToolDoc {
+        name: "list_dir",
+        purpose: "Lists a folder of the project: subfolders end in /, files have their size",
+        usage: &["Start here when you do not know the layout of the project", "Extra folders of the chat (if any, listed under Your access) are reached with absolute paths; all file and search tools work there too"],
+        examples: &[(r#"{"path": "src"}"#, "the src folder")],
+    },
     ToolDoc {
         name: "glob",
         purpose: "Finds files by name pattern",
@@ -886,6 +923,16 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         purpose: "Replaces an exact text in a file of the project",
         usage: &["Read the file first; old_string must occur exactly once – add surrounding lines to make it unique, or set replace_all", "Trailing spaces and CRLF/LF differences are tolerated; the user approves a diff"],
         examples: &[(r#"{"path": "src/main.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"}"#, "change one line")],
+    },
+    ToolDoc {
+        name: "multi_edit",
+        purpose: "Makes several exact replacements in one file in one step, with one approval and one diff",
+        usage: &[
+            "Edits apply in order, each to the text the edit before left; the rules of each edit are those of edit_file",
+            "All or nothing: if one edit does not match exactly once (or matches several times without replace_all), nothing is written and the error names that edit – fix it and send all edits again",
+            "Prefer it over several edit_file calls on the same file",
+        ],
+        examples: &[(r#"{"path": "src/main.rs", "edits": [{"old_string": "let x = 1;", "new_string": "let x = 2;"}, {"old_string": "x + 1", "new_string": "x + 2", "replace_all": true}]}"#, "two changes in one file")],
     },
     ToolDoc { name: "write_file", purpose: "Creates a file or replaces all of it (folders are created)", usage: &["Send the complete content; prefer edit_file for small changes", "The user approves a diff"], examples: &[(r##"{"path": "notes/plan.md", "content": "# Plan\n"}"##, "create a file")] },
     ToolDoc { name: "move_file", purpose: "Moves or renames a file or folder inside the project", usage: &["The destination must not exist"], examples: &[(r#"{"source": "old.rs", "destination": "src/new.rs"}"#, "move and rename")] },
@@ -955,6 +1002,7 @@ pub fn compact(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         "web_fetch" => ("Fetch a web page.", &[]),
         "web_search" => ("Search the web.", &[]),
         "edit_file" => ("Replace exact text in a file.", &[]),
+        "multi_edit" => ("Several replacements in one file.", &[]),
         "write_file" => ("Create or overwrite a file.", &[]),
         "move_file" => ("Move or rename a file or folder.", &[]),
         "delete_file" => ("Move a file to the recycle bin.", &[]),
@@ -1152,6 +1200,44 @@ mod tests {
         }
         let off = AgentEnv { settings: AgentToolSettings { web_fetch: false, ..AgentToolSettings::default() }, ..AgentEnv::default() };
         assert!(offered(&def("web_fetch").unwrap(), &off).is_err());
+    }
+
+    /// #509: `multi_edit` hat keinen eigenen Schalter (folgt `edit_file`), dieselbe Stufe und Freigabe wie `edit_file`,
+    /// und sensible Dateien fragen wie dort; im Projektordner ohne Nachfrage gilt es auch.
+    #[test]
+    fn multi_edit_follows_edit_file() {
+        let (m, e) = (def("multi_edit").unwrap(), def("edit_file").unwrap());
+        assert_eq!((m.level, m.approval, m.needs), (e.level, e.approval, e.needs));
+        assert_eq!((switch_of("multi_edit"), switch_of("edit_file"), switch_of("grep")), ("edit_file", "edit_file", "grep"));
+        assert!(crate::chat::tools::AUTO_EDIT_TOOLS.contains(&"multi_edit"));
+        let mut cfg = crate::llm::config::LlmModel::named("m");
+        crate::chat::tools::set_tool_checked(&mut cfg, "edit_file", false);
+        assert!(!crate::chat::tools::tool_checked(&cfg, "multi_edit"), "edit_file aus → multi_edit aus");
+        crate::chat::tools::set_tool_checked(&mut cfg, "multi_edit", true);
+        assert!(crate::chat::tools::tool_checked(&cfg, "edit_file") && cfg.disabled_tools.is_empty(), "ein Schalter für beide");
+        let (d, env) = paths::tests::tmp_root("multi-sensitive");
+        std::fs::write(d.join(".env"), "A=1\n").unwrap();
+        let call = |p: &str| ToolCall { id: "m".into(), name: "multi_edit".into(), arguments: json!({"path": p, "edits": [{"old_string": "A", "new_string": "B"}]}) };
+        assert!(sensitive_call(&call(".env"), &env) && !sensitive_call(&call("a.txt"), &env));
+        assert!(needs_file_check(&call("a.txt")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #508: sensible Dateien in einem Zusatzordner fragen wie im Projektordner.
+    #[test]
+    fn sensitive_files_in_extra_folders_ask_too() {
+        let (d, mut env) = paths::tests::tmp_root("sens-extra");
+        let (x, other) = paths::tests::tmp_extra("sens-extra");
+        std::fs::write(x.join(".env"), "A=1\n").unwrap();
+        env.extra_dirs = vec![x.clone()];
+        let shown = paths::root(&env).unwrap().extras[0].shown.clone();
+        let read = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/.env")}) };
+        assert!(sensitive_call(&read, &env));
+        let ok = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/a.txt")}) };
+        assert!(!sensitive_call(&ok, &env));
+        for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
     }
 
     #[test]
