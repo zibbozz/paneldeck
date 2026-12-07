@@ -86,7 +86,8 @@ pages! {
     GeneralIntegration = "general.integration", General,
         if cfg!(windows) { "Windows-Integration" } else { "Desktop-Integration" },
         if cfg!(windows) { "Windows integration" } else { "Desktop integration" },
-        ["fenster", "window", "explorer", "autostart", "kontextmenü", "context menu"];
+        ["fenster", "window", "explorer", "autostart"];
+    GeneralContextMenu = "general.context_menu", General, "Kontextmenü", "Context menu", ["rechtsklick", "right-click", "explorer", "finder", "kontextmenü", "context menu"];
     AppearanceTheme = "appearance.theme", Appearance, "Theme", "Theme", ["darstellung", "appearance", "farben", "colors"];
     AppearanceFonts = "appearance.fonts", Appearance, "Schrift & Skalierung", "Fonts & scaling", ["darstellung", "appearance", "font", "zoom"];
     AppearanceTransparency = "appearance.transparency", Appearance, "Transparenz & Animation", "Transparency & animation", ["darstellung", "appearance"];

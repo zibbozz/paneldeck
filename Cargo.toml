@@ -1,8 +1,9 @@
-# Workspace (#368): das Programm selbst und der eigene Language Server `paneldeck-ls` (kommt ins Sprachpaket).
+# Workspace (#368): das Programm selbst und der eigene Language Server `paneldeck-ls` (kommt ins Sprachpaket); dazu
+# `paneldeck-shell` (#525): die DLL für das erste Windows-11-Kontextmenü.
 # `default-members`: `cargo build/test --release` bauen und testen beide.
 [workspace]
-members = [".", "crates/paneldeck-ls"]
-default-members = [".", "crates/paneldeck-ls"]
+members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell"]
+default-members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell"]
 
 [package]
 name = "paneldeck"

@@ -9,6 +9,7 @@ mod calc;
 mod calendar;
 mod chat;
 mod cleanup;
+mod ctxmenu;
 mod claude_input;
 mod claude_opts;
 mod datafile;
@@ -235,8 +236,8 @@ fn main() -> eframe::Result<()> {
         mcp::unregister_if_ours();
         // Autostart-Werte `Paneldeck (…)` von Instanzen mit Profil/Datenordner (den Standardwert löscht der Installer).
         integration::remove_instance_autostarts();
-        // Explorer-Eintrag „In Paneldeck-Editor öffnen“ (#54), wenn er auf diese .exe zeigt.
-        integration::remove_edit_context_if_ours();
+        // Kontextmenü (#525; auch die alten Einträge bis 3.10), wenn es auf diese .exe zeigt.
+        integration::ctx_remove_if_ours();
         std::process::exit(if ok { 0 } else { 1 });
     }
     // Sprache für Hilfe und Meldungen: --lang > settings.json des Datenordners > Englisch.
@@ -284,10 +285,11 @@ fn main() -> eframe::Result<()> {
     install_panic_hook();
     // "paneldeck.exe.old" (Update über eine laufende Instanz) wird erst nach dem ersten gezeichneten Frame gelöscht –
     // siehe `app::update::install::remove_old_exe`.
-    let cmd = match (&cli.open, &cli.edit) {
-        (Some(p), _) => hooks::IpcCmd::Open { path: p.clone(), claude: cli.claude, origin: None },
-        (None, Some(f)) => hooks::IpcCmd::Edit { path: f.clone(), origin: None },
-        (None, None) => hooks::IpcCmd::Show,
+    let cmd = match (&cli.open, &cli.edit, &cli.ctx) {
+        (Some(p), ..) => hooks::IpcCmd::Open { path: p.clone(), claude: cli.claude, origin: None },
+        (None, Some(f), _) => hooks::IpcCmd::Edit { path: f.clone(), origin: None },
+        (None, None, Some((call, paths))) => hooks::IpcCmd::Ctx { call: call.clone(), paths: paths.clone(), origin: None },
+        (None, None, None) => hooks::IpcCmd::Show,
     };
     // `--reset-settings` nur, wenn keine Instanz mit diesem Datenordner läuft (sie würde die Datei wieder schreiben).
     if cli.reset_settings {

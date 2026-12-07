@@ -7,6 +7,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Context menu reworked** (#525): one group **Paneldeck ▸** in the right-click menu of folders and files instead of separate entries. Every entry can be switched on or off on its own on the new settings page *General → Context menu*; an entry only appears when it fits the selection (folder or file, file type, number of files), an empty group is hidden. Folders: *Open terminal here* (optionally as a submenu with the terminal profiles), *Start Claude here*, *Local chat in this folder*, *Open folder in the editor*, *Add as project*. Files: *Open in Paneldeck*, *Compare two files*, *Use as input image (img2img)*, *Hand to a chat*. The subgroup *PDF ▸* is prepared and can be switched on once the PDF tools are included. All new entries are off.
+- Linux: the same group for **Dolphin** (submenu), **Nemo**, **Nautilus** (scripts folder *Paneldeck*, or a nautilus-python extension if installed) and **Thunar** (merged into `uca.xml` with a backup; actions of the user stay untouched).
+- macOS (experimental until tested on a Mac): one Finder Quick Action per switched-on entry in `~/Library/Services`.
+- Command line: `--ctx <action> <path…>` runs an entry of the context menu. Single calls of the same action within 300 ms are combined (Explorer starts one process per selected file).
+
+### Changed
+
+- Update from 3.10 or older: the previous entries (*Open in Paneldeck*, *Start with Claude in Paneldeck*, *Open in Paneldeck editor*) stay on and move into the group on the first start (*Open terminal here*, *Start Claude here*, *Open in Paneldeck*); the old keys are removed. The installer writes the new group; once Paneldeck manages the menu, the installer leaves it alone. The switches moved from *General → Windows integration* (or *Desktop integration*) and *Editor* to the new page.
+- Uninstalling removes the whole group (including the old entries); the cleanup dialog backs up and removes all keys of the group.
+
+### Security
+
+- Agents (MCP) cannot change the context menu: there is no tool for it, only the settings page (a click of the user) writes it. A menu of another Paneldeck instance is never changed when starting.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1018,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

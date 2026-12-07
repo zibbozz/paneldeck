@@ -7,6 +7,24 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Kontextmenü überarbeitet** (#525): eine Gruppe **Paneldeck ▸** im Rechtsklickmenü von Ordnern und Dateien statt einzelner Einträge. Jeder Eintrag lässt sich auf der neuen Einstellungsseite *Allgemein → Kontextmenü* einzeln ein- und ausschalten; ein Eintrag erscheint nur, wenn er zur Auswahl passt (Ordner oder Datei, Dateiart, Anzahl), eine leere Gruppe ist verborgen. Ordner: *Terminal hier öffnen* (auf Wunsch als Untermenü mit den Terminal-Profilen), *Claude hier starten*, *Lokaler Chat in diesem Ordner*, *Ordner im Editor öffnen*, *Als Projekt hinzufügen*. Dateien: *In Paneldeck öffnen*, *Zwei Dateien vergleichen*, *Als Eingabebild (img2img)*, *An einen Chat übergeben*. Die Untergruppe *PDF ▸* ist vorbereitet und lässt sich einschalten, sobald die PDF-Werkzeuge enthalten sind. Alle neuen Einträge sind aus.
+- Linux: dieselbe Gruppe für **Dolphin** (Untermenü), **Nemo**, **Nautilus** (Skriptordner *Paneldeck* bzw. eine nautilus-python-Erweiterung, wenn installiert) und **Thunar** (in `uca.xml` eingefügt, mit Sicherung; Aktionen des Nutzers bleiben unberührt).
+- macOS (experimentell, bis es auf einem Mac getestet ist): je eingeschaltetem Eintrag eine Finder-Schnellaktion in `~/Library/Services`.
+- Kommandozeile: `--ctx <aktion> <pfad…>` führt einen Eintrag des Kontextmenüs aus. Einzelaufrufe derselben Aktion innerhalb von 300 ms werden zusammengefasst (der Explorer startet je markierter Datei einen Prozess).
+
+### Changed
+
+- Update von 3.10 oder älter: Die bisherigen Einträge („In Paneldeck öffnen“, „Mit Claude in Paneldeck starten“, „In Paneldeck-Editor öffnen“) bleiben an und wandern beim ersten Start in die Gruppe („Terminal hier öffnen“, „Claude hier starten“, „In Paneldeck öffnen“); die alten Schlüssel werden entfernt. Der Installer schreibt die neue Gruppe; verwaltet Paneldeck das Menü schon, lässt der Installer es in Ruhe. Die Schalter sind von *Allgemein → Windows-Integration* (bzw. *Desktop-Integration*) und *Editor* auf die neue Seite umgezogen.
+- Die Deinstallation entfernt die ganze Gruppe (auch die alten Einträge); der Aufräum-Dialog sichert und entfernt alle Schlüssel der Gruppe.
+
+### Security
+
+- Agenten (MCP) können das Kontextmenü nicht ändern: Es gibt kein Werkzeug dafür, geschrieben wird nur über die Einstellungsseite (Klick des Nutzers). Ein Menü einer anderen Paneldeck-Instanz wird beim Start nie verändert.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1018,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

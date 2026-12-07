@@ -219,28 +219,6 @@ impl App {
         }
     }
 
-    /// Ordner-Kontextmenü entfernen (Zurücksetzen).
-    pub(super) fn reset_context_menu(&mut self) {
-        let exe = self.exe.clone();
-        let shown = state::lang();
-        state::set_lang(state::persisted_lang(self.settings.language));
-        let r = crate::integration::set_context(false, &exe);
-        state::set_lang(shown);
-        match r {
-            Ok(()) => self.win_context = crate::integration::Status::Off,
-            Err(e) => self.hooks_msg = e,
-        }
-    }
-
-    /// Eintrag „In Paneldeck-Editor öffnen“ entfernen (Zurücksetzen).
-    pub(super) fn reset_edit_context(&mut self) {
-        let exe = self.exe.clone();
-        match crate::integration::set_edit_context(false, &exe) {
-            Ok(()) => self.editor_svc.edit_context = crate::integration::Status::Off,
-            Err(e) => self.hooks_msg = e,
-        }
-    }
-
     /// Globale Hooks entfernen (Zurücksetzen).
     pub(super) fn reset_hooks_global(&mut self) {
         self.hooks_msg = match hooks::global_settings_path().map(|p| hooks::uninstall_global(&p)) {
@@ -509,6 +487,7 @@ impl App {
             Page::GeneralNotifications => self.page_notifications(ui, cx),
             Page::GeneralWindow => self.page_window(ui, cx),
             Page::GeneralIntegration => self.page_integration(ui, cx),
+            Page::GeneralContextMenu => self.page_context_menu(ui, cx),
             Page::AppearanceTheme => self.page_theme(ui, cx),
             Page::AppearanceFonts => self.page_fonts(ui, cx),
             Page::AppearanceTransparency => self.page_transparency(ui, cx),
@@ -666,9 +645,8 @@ impl App {
         let lang = cx.lang;
         if !self.win_probed {
             self.win_autostart = crate::integration::autostart_status();
-            self.win_context = crate::integration::context_status();
-            self.editor_svc.edit_context = crate::integration::edit_context_status();
             self.win_probed = true;
+            self.ctx_probed = false;
         }
         if cx.plain() {
             ui.horizontal_wrapped(|ui| {
@@ -709,30 +687,8 @@ impl App {
             }
             other_hint(ui, lang, &self.win_autostart, lang.t("Der Autostart-Eintrag", "The autostart entry"));
         });
-        if cfg!(target_os = "macos") {
-            // macOS (#150): Finder-Integration schreibt Paneldeck nicht – Hinweis auf die Anleitung (Schnellaktion).
-            note(ui, cx, lang.t("Finder: „In Paneldeck öffnen“ lässt sich als Schnellaktion selbst anlegen – Anleitung in docs/de/macos.md.", "Finder: “Open in Paneldeck” can be added as a Quick Action yourself – see docs/en/macos.md."));
-        } else {
-            srow(ui, cx, "context_menu", |ui| {
-                let mut v = self.win_context.is_mine();
-                if style::toggle(ui, &mut v).changed() {
-                    // Die Menütexte landen in der Registry: in der gespeicherten Sprache, nicht in der von `--lang`.
-                    let shown = state::lang();
-                    state::set_lang(state::persisted_lang(self.settings.language));
-                    let r = crate::integration::set_context(v, &exe);
-                    state::set_lang(shown);
-                    match r {
-                        Ok(()) => self.win_context = if v { crate::integration::Status::Mine } else { crate::integration::Status::Off },
-                        Err(e) => err = Some(e),
-                    }
-                }
-                other_hint(ui, lang, &self.win_context, lang.t("Das Kontextmenü", "The context menu"));
-            });
-        }
-        // „In Paneldeck-Editor öffnen“ für alle Dateien (#54, nur Windows, Standard aus).
-        if let Some(e) = self.edit_context_row(ui, cx, &exe) {
-            err = Some(e);
-        }
+        // Kontextmenü (#525): eigene Seite.
+        super::settings_items::link(ui, cx, lang.t("Rechtsklick-Einträge im Dateimanager:", "Right-click entries in the file manager:"), Page::GeneralContextMenu);
         if let Some(e) = err {
             self.hooks_msg = e;
         }

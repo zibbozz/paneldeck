@@ -1,0 +1,242 @@
+//! Kontextmenü im Hub (#525): Aufrufe sammeln (`--ctx`, 300 ms je Aktion), Einträge ausführen, Einstellungsseite
+//! „Kontextmenü“, Übernahme beim ersten Start mit 3.11.0.
+//!
+//! Agenten ändern das Kontextmenü nie: Es gibt kein MCP-Werkzeug dafür; geschrieben wird nur von hier (Klick des Nutzers)
+//! und beim Start (Übernahme/Nachziehen eines Menüs, das schon dieser Instanz gehört).
+
+use super::settings_items::{self as items, block, note, srow_hint, RowCx};
+use super::*;
+use crate::ctxmenu::{self, Call, Sub, Target};
+use crate::platform::process::PeerChain;
+use std::time::Instant;
+
+impl App {
+    /// Profile für das Untermenü „Terminal hier öffnen ▸“.
+    pub(super) fn ctx_profiles(&self) -> Vec<ctxmenu::ProfileItem> {
+        self.settings.profiles.iter().map(|p| (p.id, p.name.clone())).collect()
+    }
+
+    /// Beim Start: Zustand des Systems übernehmen (erster Start mit 3.11.0) bzw. ein eigenes Menü nachziehen.
+    pub(super) fn ctx_startup(&mut self) {
+        let lang = state::persisted_lang(self.settings.language);
+        let profiles = self.ctx_profiles();
+        match crate::integration::ctx_startup(&mut self.settings.context_menu, &profiles, lang) {
+            Ok(true) => state::save_json(&self.dir.join("settings.json"), &self.settings),
+            Ok(false) => {}
+            Err(e) => self.hooks_msg = e,
+        }
+    }
+
+    /// Einstellung schreiben und speichern (nur auf Klick des Nutzers).
+    fn ctx_write(&mut self) -> Result<(), String> {
+        let lang = state::persisted_lang(self.settings.language);
+        let profiles = self.ctx_profiles();
+        let r = crate::integration::ctx_apply(&self.settings.context_menu, &profiles, lang);
+        state::save_json(&self.dir.join("settings.json"), &self.settings);
+        self.ctx_status = if r.is_ok() && self.settings.context_menu.any_on() { crate::integration::Status::Mine } else { crate::integration::ctx_status() };
+        r
+    }
+
+    /// Zurücksetzen (Einstellungen): alle Einträge aus, das Menü wird entfernt.
+    pub(super) fn reset_context_menu(&mut self) {
+        let keep = ctxmenu::Settings { adopted: true, ..Default::default() };
+        let old = std::mem::replace(&mut self.settings.context_menu, keep);
+        // Unbekannte Einträge einer neueren Version bleiben erhalten.
+        self.settings.context_menu.on = old.on.into_iter().filter(|id| ctxmenu::entry(id).is_none()).collect();
+        if let Err(e) = self.ctx_write() {
+            self.hooks_msg = e;
+        }
+    }
+
+    /// Zurücksetzen: Profil-Untermenü aus.
+    pub(super) fn reset_ctx_profile_submenu(&mut self) {
+        self.settings.context_menu.profile_submenu = false;
+        if let Err(e) = self.ctx_write() {
+            self.hooks_msg = e;
+        }
+    }
+
+    /// Zurücksetzen: Windows-11-Menü aus.
+    pub(super) fn reset_ctx_win11(&mut self) {
+        self.settings.context_menu.win11 = false;
+        if let Err(e) = self.ctx_write() {
+            self.hooks_msg = e;
+        }
+    }
+
+    /// Aufruf vom zweiten Start (`--ctx`) bzw. vom Programmstart: sammeln.
+    pub(super) fn ctx_push(&mut self, ctx: &egui::Context, call: Call, paths: Vec<String>, origin: Option<PeerChain>, window: std::time::Duration) {
+        self.ctx_collect.push(call, paths, origin, Instant::now(), window);
+        ctx.request_repaint_after(window);
+    }
+
+    /// Pro Frame: fällige Aufrufe ausführen.
+    pub(super) fn ctx_poll(&mut self, ctx: &egui::Context) {
+        if self.ctx_collect.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        for (call, paths, origin) in self.ctx_collect.take_due(now) {
+            self.ctx_run(ctx, call, paths, origin);
+        }
+        if let Some(d) = self.ctx_collect.next_due(now) {
+            ctx.request_repaint_after(d);
+        }
+    }
+
+    fn ctx_run(&mut self, ctx: &egui::Context, call: Call, paths: Vec<String>, origin: Option<PeerChain>) {
+        let lang = self.settings.language;
+        let (from, orphan) = self.open_origin(origin.as_ref());
+        // Linux-Pfade (#392) in der Sitzung des Aufrufs bzw. der WSL-Standard-Distribution.
+        let paths: Vec<String> = paths.into_iter().map(|p| self.cli_path(&p, from).unwrap_or(p)).collect();
+        let e = call.entry();
+        // WSL-Pfade nicht prüfen (kann die WSL-VM starten): sie gelten als das, was der Eintrag erwartet.
+        let is_dir = |p: &str| if crate::wsl::is_wsl_unc(p) { e.target == Target::Folder } else { std::path::Path::new(p).is_dir() };
+        if let Err(msg) = ctxmenu::check(&call, &paths, &is_dir, lang) {
+            self.notify_text(format!("{} {}", e.label(lang), msg));
+            return;
+        }
+        let first = paths[0].clone();
+        match e.id {
+            "terminal" | "claude" => {
+                let claude = e.id == "claude";
+                if orphan && claude {
+                    self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
+                    return;
+                }
+                let id = self.open_folder(ctx, &first, claude, from, call.profile);
+                if from.is_some() && taint::on_create(&mut self.entries, from, id) {
+                    self.save_state();
+                }
+            }
+            "open" => {
+                for p in paths {
+                    self.editor_open_from_ipc(p);
+                }
+            }
+            "chat" => {
+                self.set_mode(titlebar::Mode::LocalAi);
+                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, Some(first), None));
+            }
+            "to_chat" => {
+                let home = std::path::Path::new(&first).parent().map(|d| d.to_string_lossy().to_string());
+                let mut d = models_ui::NewChatDlg::new(&self.settings, home, None);
+                let list: String = paths.iter().map(|p| format!("- {p}\n")).collect();
+                d.draft = Some(format!("{}\n{list}", lang.t("Dateien:", "Files:")));
+                self.set_mode(titlebar::Mode::LocalAi);
+                self.new_chat = Some(d);
+            }
+            "editor_folder" => {
+                self.set_mode(titlebar::Mode::Editor);
+                self.editor_ctx_root(ctx, first.into());
+            }
+            "compare" => {
+                self.set_mode(titlebar::Mode::Editor);
+                self.editor_ctx_compare(ctx, first.into(), paths[1].clone().into());
+            }
+            "project" => {
+                let name = std::path::Path::new(&first).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                self.text_prompt = Some(TextPrompt { kind: PromptKind::NewProject, id: 0, tags_for: None, text: name, folder: first, picker: None });
+            }
+            "img2img" => {
+                self.set_mode(titlebar::Mode::LocalAi);
+                self.img_set_input(std::path::Path::new(&first));
+            }
+            _ => {
+                // PDF ▸ (#524): erst mit den PDF-Werkzeugen.
+                self.notify_text(format!("{}: {}", e.label(lang), lang.t("Die PDF-Werkzeuge sind in dieser Version noch nicht enthalten.", "The PDF tools are not part of this version yet.")));
+            }
+        }
+    }
+
+    /// Einstellungsseite „Kontextmenü“.
+    pub(super) fn page_context_menu(&mut self, ui: &mut Ui, cx: &RowCx) {
+        let lang = cx.lang;
+        if !self.ctx_probed {
+            self.ctx_status = crate::integration::ctx_status();
+            self.ctx_win11 = ctxmenu::win11::state(&self.exe);
+            self.ctx_probed = true;
+        }
+        if cx.plain() {
+            let where_ = if cfg!(windows) {
+                lang.t(
+                    "Rechtsklick auf Ordner und Dateien im Explorer: eine Gruppe „Paneldeck ▸“ (Windows 11: unter „Weitere Optionen anzeigen“). Nur für dich, ohne Administratorrechte. Einträge erscheinen nur, wenn sie zur Auswahl passen.",
+                    "Right-click folders and files in Explorer: one group “Paneldeck ▸” (Windows 11: under “Show more options”). Current user only, no admin rights. Entries only appear when they fit the selection.",
+                )
+            } else if cfg!(target_os = "macos") {
+                lang.t(
+                    "Finder-Schnellaktionen in ~/Library/Services (Rechtsklick → Schnellaktionen bzw. Dienste). Experimentell, bis es auf einem Mac getestet ist.",
+                    "Finder Quick Actions in ~/Library/Services (right-click → Quick Actions or Services). Experimental until tested on a Mac.",
+                )
+            } else {
+                lang.t(
+                    "Dolphin, Nemo, Nautilus (Skripte bzw. nautilus-python) und Thunar: Dateien im Benutzerordner. Ausschalten entfernt sie wieder.",
+                    "Dolphin, Nemo, Nautilus (scripts or nautilus-python) and Thunar: files in your home folder. Turning entries off removes them again.",
+                )
+            };
+            note(ui, cx, where_);
+            if let Some(cmd) = self.ctx_status.other() {
+                let t = match lang {
+                    state::Lang::De => format!("Das Kontextmenü zeigt auf ein anderes Paneldeck:\n{cmd}\nEinschalten eines Eintrags übernimmt es für diese Instanz."),
+                    state::Lang::En => format!("The context menu points to another Paneldeck:\n{cmd}\nTurning an entry on takes it over for this instance."),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(items::GUTTER);
+                    ui.label(RichText::new(t).small().color(crate::style::ui().warning));
+                });
+            }
+            ui.add_space(S1);
+        }
+        let mut changed = false;
+        block(ui, cx, "context_menu", true, |ui| {
+            for (title, pick) in [
+                (lang.t("Ordner", "Folders"), (|e: &ctxmenu::Entry| e.target == Target::Folder) as fn(&ctxmenu::Entry) -> bool),
+                (lang.t("Dateien", "Files"), |e: &ctxmenu::Entry| e.target == Target::Files && e.sub == Sub::Main),
+                (lang.t("PDF ▸", "PDF ▸"), |e: &ctxmenu::Entry| e.sub == Sub::Pdf),
+            ] {
+                ui.label(RichText::new(title).strong());
+                for e in ctxmenu::ENTRIES.iter().filter(|e| pick(e)) {
+                    ui.horizontal(|ui| {
+                        let mut v = self.settings.context_menu.is_on(e.id);
+                        let ok = ctxmenu::available(e);
+                        let r = ui.add_enabled_ui(ok, |ui| style::toggle(ui, &mut v)).inner;
+                        if r.changed() {
+                            self.settings.context_menu.set(e.id, v);
+                            changed = true;
+                        }
+                        ui.label(e.label(lang));
+                        let hint = if ok { e.hint(lang) } else { lang.t("Kommt mit den PDF-Werkzeugen.", "Comes with the PDF tools.") };
+                        ui.label(RichText::new(hint).small().color(style::dim(ui)));
+                    });
+                }
+                ui.add_space(S1);
+            }
+        });
+        srow_hint(ui, cx, "ctx_profile_submenu", None, |ui| {
+            if style::toggle(ui, &mut self.settings.context_menu.profile_submenu).changed() {
+                changed = true;
+            }
+        });
+        if cfg!(windows) {
+            let (hint, ok) = match &self.ctx_win11 {
+                ctxmenu::win11::State::Unsupported => (lang.t("Nur unter Windows 11.", "Windows 11 only."), false),
+                ctxmenu::win11::State::Missing => (lang.t("Das Paket für das Windows-11-Menü ist in dieser Version noch nicht enthalten; es gilt das klassische Menü.", "The package for the Windows 11 menu is not part of this version yet; the classic menu applies."), false),
+                _ => ("", true),
+            };
+            srow_hint(ui, cx, "ctx_win11", Some(hint).filter(|h| !h.is_empty()), |ui| {
+                let r = ui.add_enabled_ui(ok, |ui| style::toggle(ui, &mut self.settings.context_menu.win11)).inner;
+                if r.changed() {
+                    changed = true;
+                }
+            });
+        }
+        if changed {
+            if let Err(e) = self.ctx_write() {
+                self.hooks_msg = e;
+            }
+        }
+        if !self.hooks_msg.is_empty() && cx.plain() {
+            ui.colored_label(Color32::LIGHT_RED, &self.hooks_msg);
+        }
+    }
+}

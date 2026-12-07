@@ -322,7 +322,8 @@ impl App {
                             let id = self.alloc_project_id();
                             let color = hub_color(id);
                             // Neue Projekte beginnen für Agenten gesperrt (#386).
-                            self.projects.push(Project { id, name: text, color, agent_access: crate::access::AgentAccess::LOCKED, ..Project::default() });
+                            // Ordner aus dem Kontextmenü „Als Projekt hinzufügen“ (#525) wird der Standardordner.
+                            self.projects.push(Project { id, name: text, color, folder: p.folder.clone(), agent_access: crate::access::AgentAccess::LOCKED, ..Project::default() });
                             actions.push(Action::SwitchProject(id));
                         }
                     }

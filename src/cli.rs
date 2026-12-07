@@ -1,6 +1,6 @@
 //! Kommandozeilenargumente (handgeschrieben, ohne zusätzliche Crate).
 //!
-//! Start: `--open <ordner> [--claude]`, `--tray`, `--no-tray`, `--data-dir <ordner>`, `--profile <name>`,
+//! Start: `--open <ordner> [--claude]`, `--edit <datei>`, `--ctx <aktion> <pfade…>` (Kontextmenü, #525), `--tray`, `--no-tray`, `--data-dir <ordner>`, `--profile <name>`,
 //! `--backup-dir <ordner>`, `--lang en|de`, `--reset-settings`, `--no-update-check`, `--version`, `--help`/`-h`/`-?`.
 //! Agenten-Brücke: `mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]`.
 //! `--hook` wird vorher in `main` behandelt (eigene Argumente von Claude Code) und kommt hier nicht an;
@@ -16,6 +16,8 @@ pub struct Cli {
     pub claude: bool,
     /// `--edit <datei>` (#54, 3.0.0): Datei im Editor-Reiter öffnen, bereits absolut.
     pub edit: Option<String>,
+    /// `--ctx <aktion> <pfade…>` (#525, 3.11.0): Eintrag des Kontextmenüs mit den markierten Pfaden (bereits absolut).
+    pub ctx: Option<(crate::ctxmenu::Call, Vec<String>)>,
     pub tray: bool,
     /// Unterbefehl `mcp` (stdio-Brücke für Agenten).
     pub mcp: bool,
@@ -52,6 +54,10 @@ pub enum CliError {
     ToolsWithoutMcp,
     /// `--tools` mit unbekanntem Profil oder Werkzeug (leer = leere Liste).
     BadTools(String),
+    /// `--ctx` mit unbekannter Aktion.
+    BadCtx(String),
+    /// `--ctx` ohne Pfad oder zusammen mit `--open`/`--claude`/`--edit`.
+    CtxUsage,
 }
 
 impl CliError {
@@ -72,6 +78,14 @@ impl CliError {
             CliError::Unexpected(a) => format!("{} {}", l.t("Unerwartetes Argument:", "Unexpected argument:"), a),
             CliError::NotWithMcp(o) => format!("{} {}", l.t("Mit mcp sind nur --data-dir, --profile, --lang, --tools und --help erlaubt, nicht:", "With mcp only --data-dir, --profile, --lang, --tools and --help are allowed, not:"), o),
             CliError::EditWithOpen => l.t("--edit geht nicht zusammen mit --open, --claude oder einem Ordner.", "--edit cannot be combined with --open, --claude or a folder.").to_string(),
+            CliError::BadCtx(v) => format!(
+                "{} {} – {} {}",
+                l.t("Unbekannte Aktion für --ctx:", "Unknown action for --ctx:"),
+                l.q(v),
+                l.t("erlaubt sind", "allowed are"),
+                crate::ctxmenu::ENTRIES.iter().map(|e| e.id).collect::<Vec<_>>().join(", ")
+            ),
+            CliError::CtxUsage => l.t("--ctx braucht mindestens einen Pfad und geht nicht zusammen mit --open, --claude oder --edit.", "--ctx needs at least one path and cannot be combined with --open, --claude or --edit.").to_string(),
             CliError::ToolsWithoutMcp => l.t("--tools gibt es nur mit mcp (paneldeck.exe mcp --tools core).", "--tools only applies with mcp (paneldeck.exe mcp --tools core).").to_string(),
             CliError::BadTools(v) => {
                 let what = if v.is_empty() { l.t("Leere Werkzeugliste für --tools", "Empty tool list for --tools").to_string() } else { format!("{} {}", l.t("Unbekanntes Profil oder Werkzeug für --tools:", "Unknown profile or tool for --tools:"), l.q(v)) };
@@ -248,7 +262,7 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
             Some((o, v)) if o.starts_with("--") => (o.to_string(), Some(v.to_string())),
             _ => (raw.clone(), None),
         };
-        let takes_value = matches!(opt.as_str(), "--open" | "--edit" | "--data-dir" | "--backup-dir" | "--profile" | "--lang" | "--tools");
+        let takes_value = matches!(opt.as_str(), "--open" | "--edit" | "--data-dir" | "--backup-dir" | "--profile" | "--lang" | "--tools" | "--ctx");
         if inline.is_some() && !takes_value {
             return Err(CliError::Unknown(raw));
         }
@@ -317,6 +331,15 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
                 let f = crate::mcp::profiles::ToolFilter::parse(&v).map_err(CliError::BadTools)?;
                 c.tools = (!f.is_full()).then(|| f.spec().to_string());
             }
+            // Kontextmenü (#525): Aktion, danach nur noch Pfade (Explorer übergibt je Aufruf einen, Windows 11 und Linux alle).
+            "--ctx" => {
+                if c.ctx.is_some() || c.mcp {
+                    return Err(CliError::Unexpected(raw));
+                }
+                let v = value(&mut rest)?;
+                let call = crate::ctxmenu::Call::parse(&v).ok_or(CliError::BadCtx(v))?;
+                c.ctx = Some((call, Vec::new()));
+            }
             "--claude" => c.claude = true,
             "--tray" => c.tray = true,
             "--no-tray" => c.no_tray = true,
@@ -326,6 +349,17 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
             "--help" | "-h" | "-?" | "/?" => c.help = true,
             "--uninstall-hooks" => c.uninstall_hooks = true,
             o if o.starts_with('-') => return Err(CliError::Unknown(raw)),
+            _ if c.ctx.is_some() => {
+                // Pfade des Kontextmenüs: relativ zum Ordner dieses Aufrufs; eine Laufwerkswurzel `"C:\"` wie bei --open.
+                let (v, more) = split_quoted(&raw);
+                for m in more.into_iter().rev() {
+                    rest.push_front(m);
+                }
+                let p = if crate::wsl::looks_linux(v.trim()) { v } else { abs(&v).display().to_string() };
+                if let Some((_, paths)) = c.ctx.as_mut() {
+                    paths.push(p);
+                }
+            }
             _ => {
                 if positional || open_opt || c.mcp {
                     return Err(CliError::Unexpected(raw));
@@ -347,6 +381,11 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
     }
     if c.edit.is_some() && (c.open.is_some() || c.claude) {
         return Err(CliError::EditWithOpen);
+    }
+    if let Some((_, paths)) = &c.ctx
+        && (paths.is_empty() || c.open.is_some() || c.claude || c.edit.is_some())
+    {
+        return Err(CliError::CtxUsage);
     }
     Ok(c)
 }
@@ -469,6 +508,23 @@ mod tests {
     }
 
     #[cfg(windows)] // Windows-Pfade (Laufwerksbuchstaben, `\`)
+    #[test]
+    fn context_menu_calls() {
+        let c = p(&["--ctx", "compare", "a.txt", "C:\\x\\b.txt"]).unwrap();
+        let (call, paths) = c.ctx.unwrap();
+        assert_eq!(call.action, "compare");
+        assert_eq!(paths, ["C:\\cwd\\a.txt", "C:\\x\\b.txt"]);
+        let (call, paths) = p(&["--profile", "w", "--ctx=terminal:4", "C:\\\" --tray"]).unwrap().ctx.unwrap();
+        assert_eq!((call.profile, paths), (Some(4), vec!["C:\\".to_string()]));
+        assert!(matches!(p(&["--ctx", "rm", "x"]), Err(CliError::BadCtx(_))));
+        assert!(matches!(p(&["--ctx", "compare"]), Err(CliError::CtxUsage)));
+        assert!(matches!(p(&["--ctx", "compare", "a", "--open", "b"]), Err(CliError::CtxUsage)));
+        assert!(matches!(p(&["--ctx", "compare", "a", "--edit", "b"]), Err(CliError::CtxUsage)));
+        assert!(matches!(p(&["--ctx", "compare", "a", "--ctx", "open", "b"]), Err(CliError::Unexpected(_))));
+        assert!(p(&["mcp", "--ctx", "compare", "a"]).is_err());
+        assert!(CliError::BadCtx("x".into()).message(Lang::En).contains("pdf_merge"));
+    }
+
     #[test]
     fn positional_folder_means_open() {
         assert_eq!(p(&["C:\\Dev\\app"]).unwrap().open.as_deref(), Some("C:\\Dev\\app"));

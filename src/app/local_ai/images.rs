@@ -531,6 +531,15 @@ impl App {
         self.local_ai.detail = false;
     }
 
+    /// Kontextmenü „Als Eingabebild (img2img)“ (#525): Bild als Eingabe, Ansicht „Bilder“.
+    pub(in crate::app) fn img_set_input(&mut self, path: &Path) {
+        self.img.form.mode = Mode::Img2img;
+        self.img.form.init_image = path.to_string_lossy().to_string();
+        self.img.form.mask_image.clear();
+        self.local_ai.view = View::Images;
+        self.local_ai.detail = false;
+    }
+
     /// Hineingezogene Bilder (Ansichten Bilder und Galerie): Parameter aus dem PNG übernehmen – eigene Bilder und
     /// A1111-Bilder; ohne Parameter wird das Bild Eingabe für img2img.
     pub(in crate::app) fn img_drop(&mut self, ctx: &egui::Context) {

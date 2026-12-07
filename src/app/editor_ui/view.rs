@@ -548,6 +548,16 @@ impl super::super::App {
     }
 
     /// Befehl aus dem Bild ausführen.
+    /// Kontextmenü (#525): Ordner als Wurzel des Editors.
+    pub(in crate::app) fn editor_ctx_root(&mut self, ctx: &egui::Context, p: PathBuf) {
+        self.editor_cmd(ctx, Cmd::SetRoot(p));
+    }
+
+    /// Kontextmenü (#525): zwei Dateien vergleichen.
+    pub(in crate::app) fn editor_ctx_compare(&mut self, ctx: &egui::Context, a: PathBuf, b: PathBuf) {
+        self.editor_cmd(ctx, Cmd::ComparePaths(a, b));
+    }
+
     pub(super) fn editor_cmd(&mut self, ctx: &egui::Context, c: Cmd) {
         let lang = self.settings.language;
         let prefs = self.editor_prefs();

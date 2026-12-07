@@ -165,12 +165,14 @@ LangString NAME_Desktop ${LANG_ENGLISH} "Desktop shortcut"
 LangString NAME_Desktop ${LANG_GERMAN} "Desktop-Verknüpfung"
 LangString NAME_Auto ${LANG_ENGLISH} "Start with Windows (minimized in the tray)"
 LangString NAME_Auto ${LANG_GERMAN} "Mit Windows starten (minimiert im Tray)"
-LangString NAME_Ctx ${LANG_ENGLISH} "Explorer context menu 'Open in Paneldeck'"
-LangString NAME_Ctx ${LANG_GERMAN} "Explorer-Kontextmenü „In Paneldeck öffnen“"
-LangString STR_CtxOpen ${LANG_ENGLISH} "Open in Paneldeck"
-LangString STR_CtxOpen ${LANG_GERMAN} "In Paneldeck öffnen"
-LangString STR_CtxClaude ${LANG_ENGLISH} "Start with Claude in Paneldeck"
-LangString STR_CtxClaude ${LANG_GERMAN} "Mit Claude in Paneldeck starten"
+LangString NAME_Ctx ${LANG_ENGLISH} "Explorer context menu 'Paneldeck'"
+LangString NAME_Ctx ${LANG_GERMAN} "Explorer-Kontextmenü „Paneldeck“"
+; Einträge der Gruppe „Paneldeck ▸“ (#525) – wie ctxmenu::ENTRIES (terminal, claude); Paneldeck schreibt sie beim
+; ersten Start in der gespeicherten Sprache neu.
+LangString STR_CtxOpen ${LANG_ENGLISH} "Open terminal here"
+LangString STR_CtxOpen ${LANG_GERMAN} "Terminal hier öffnen"
+LangString STR_CtxClaude ${LANG_ENGLISH} "Start Claude here"
+LangString STR_CtxClaude ${LANG_GERMAN} "Claude hier starten"
 LangString STR_Uninst ${LANG_ENGLISH} "Uninstall Paneldeck"
 LangString STR_Uninst ${LANG_GERMAN} "Paneldeck deinstallieren"
 LangString NAME_Pack ${LANG_ENGLISH} "Language pack (language servers, formatters, linters)"
@@ -698,19 +700,54 @@ Section /o "$(NAME_Auto)" SecAutostart
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Paneldeck" '"$INSTDIR\paneldeck.exe" --tray'
 SectionEnd
 
+; Kontextmenü (#525, seit 3.11.0): eine Gruppe „Paneldeck ▸“ (Aufbau wie ctxmenu::windows::plan). Ordner-Gruppe mit
+; „Terminal hier öffnen“ und „Claude hier starten“ – wie bisher die beiden Einträge.
+!macro PD_CTX_GROUP KEY PH
+  WriteRegStr HKCU "${KEY}" "MUIVerb" "Paneldeck"
+  WriteRegStr HKCU "${KEY}" "Icon" '"$INSTDIR\paneldeck.exe"'
+  WriteRegStr HKCU "${KEY}" "SubCommands" ""
+  WriteRegStr HKCU "${KEY}" "PaneldeckCommand" '"$INSTDIR\paneldeck.exe"'
+  WriteRegStr HKCU "${KEY}" "PaneldeckLayout" "1"
+  WriteRegStr HKCU "${KEY}\shell\01terminal" "MUIVerb" "$(STR_CtxOpen)"
+  WriteRegStr HKCU "${KEY}\shell\01terminal\command" "" '"$INSTDIR\paneldeck.exe" --open "${PH}"'
+  WriteRegStr HKCU "${KEY}\shell\02claude" "MUIVerb" "$(STR_CtxClaude)"
+  WriteRegStr HKCU "${KEY}\shell\02claude\command" "" '"$INSTDIR\paneldeck.exe" --claude --open "${PH}"'
+!macroend
+
+; $0 = "1", wenn Paneldeck das Menü schon im neuen Aufbau verwaltet (Wert PaneldeckCommand an einer der Gruppen) – dann
+; gelten die Einstellungen in Paneldeck und der Installer ändert nichts.
+!macro PD_CTX_MANAGED
+  StrCpy $0 "0"
+  ClearErrors
+  ReadRegStr $1 HKCU "Software\Classes\Directory\shell\Paneldeck" "PaneldeckCommand"
+  ${IfNot} ${Errors}
+    StrCpy $0 "1"
+  ${EndIf}
+  ClearErrors
+  ReadRegStr $1 HKCU "Software\Classes\Directory\Background\shell\Paneldeck" "PaneldeckCommand"
+  ${IfNot} ${Errors}
+    StrCpy $0 "1"
+  ${EndIf}
+  ClearErrors
+  ReadRegStr $1 HKCU "Software\Classes\*\shell\Paneldeck" "PaneldeckCommand"
+  ${IfNot} ${Errors}
+    StrCpy $0 "1"
+  ${EndIf}
+  ClearErrors
+!macroend
+
 Section "$(NAME_Ctx)" SecContext
-  WriteRegStr HKCU "Software\Classes\Directory\shell\Paneldeck" "" "$(STR_CtxOpen)"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\Paneldeck" "Icon" '"$INSTDIR\paneldeck.exe"'
-  WriteRegStr HKCU "Software\Classes\Directory\shell\Paneldeck\command" "" '"$INSTDIR\paneldeck.exe" --open "%1"'
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Paneldeck" "" "$(STR_CtxOpen)"
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Paneldeck" "Icon" '"$INSTDIR\paneldeck.exe"'
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Paneldeck\command" "" '"$INSTDIR\paneldeck.exe" --open "%V"'
-  WriteRegStr HKCU "Software\Classes\Directory\shell\PaneldeckClaude" "" "$(STR_CtxClaude)"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\PaneldeckClaude" "Icon" '"$INSTDIR\paneldeck.exe"'
-  WriteRegStr HKCU "Software\Classes\Directory\shell\PaneldeckClaude\command" "" '"$INSTDIR\paneldeck.exe" --claude --open "%1"'
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\PaneldeckClaude" "" "$(STR_CtxClaude)"
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\PaneldeckClaude" "Icon" '"$INSTDIR\paneldeck.exe"'
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\PaneldeckClaude\command" "" '"$INSTDIR\paneldeck.exe" --claude --open "%V"'
+  !insertmacro PD_CTX_MANAGED
+  ${If} $0 != "1"
+    ; Update von 3.10 und älter: flache Einträge ersetzen. Der Editor-Eintrag (*\shell\PaneldeckEdit) bleibt – Paneldeck
+    ; übernimmt ihn beim ersten Start in die Gruppe („In Paneldeck öffnen“) und entfernt ihn dann.
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\Paneldeck"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\Paneldeck"
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\PaneldeckClaude"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\PaneldeckClaude"
+    !insertmacro PD_CTX_GROUP "Software\Classes\Directory\shell\Paneldeck" "%1"
+    !insertmacro PD_CTX_GROUP "Software\Classes\Directory\Background\shell\Paneldeck" "%V"
+  ${EndIf}
 SectionEnd
 
 LangString DESC_Main ${LANG_GERMAN} "Das Programm selbst."
@@ -719,8 +756,8 @@ LangString DESC_Desktop ${LANG_GERMAN} "Verknüpfung auf dem Desktop."
 LangString DESC_Desktop ${LANG_ENGLISH} "Shortcut on the desktop."
 LangString DESC_Auto ${LANG_GERMAN} "Paneldeck startet mit Windows minimiert im Tray."
 LangString DESC_Auto ${LANG_ENGLISH} "Paneldeck starts with Windows, minimized in the tray."
-LangString DESC_Ctx ${LANG_GERMAN} "Rechtsklick auf Ordner: In Paneldeck öffnen / Mit Claude starten."
-LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: Open in Paneldeck / Start with Claude."
+LangString DESC_Ctx ${LANG_GERMAN} "Rechtsklick auf Ordner: Gruppe „Paneldeck“ mit „Terminal hier öffnen“ / „Claude hier starten“. Weitere Einträge: Einstellungen → Allgemein → Kontextmenü."
+LangString DESC_Ctx ${LANG_ENGLISH} "Right-click a folder: group 'Paneldeck' with 'Open terminal here' / 'Start Claude here'. More entries: Settings → General → Context menu."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} $(DESC_Main)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} $(DESC_Desktop)
@@ -754,10 +791,14 @@ Function .onInit
     ${IfNot} ${FileExists} "$DESKTOP\Paneldeck.lnk"
       !insertmacro UnselectSection ${SecDesktop}
     ${EndIf}
-    ClearErrors
-    ReadRegStr $0 HKCU "Software\Classes\Directory\shell\Paneldeck\command" ""
-    ${If} ${Errors}
-      !insertmacro UnselectSection ${SecContext}
+    ; Kontextmenü (#525): bis 3.10 flacher Eintrag (…\Paneldeck\command), seit 3.11.0 Gruppe mit PaneldeckCommand.
+    !insertmacro PD_CTX_MANAGED
+    ${If} $0 != "1"
+      ClearErrors
+      ReadRegStr $0 HKCU "Software\Classes\Directory\shell\Paneldeck\command" ""
+      ${If} ${Errors}
+        !insertmacro UnselectSection ${SecContext}
+      ${EndIf}
     ${EndIf}
 !ifdef LANGPACK
     ; Full: Sprachpaket ist standardmäßig angehakt; bei einem stillen Update über eine Installation ohne Paket bleibt es weg,
@@ -912,8 +953,10 @@ Section "un.$(NAME_UnMain)" SecUnMain
   DeleteRegKey HKCU "Software\Classes\Directory\shell\PaneldeckClaude"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\Paneldeck"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\PaneldeckClaude"
-  ; Explorer-Eintrag "In Paneldeck-Editor oeffnen" fuer alle Dateien (#54, nur wenn eingeschaltet)
+  ; Explorer-Eintrag "In Paneldeck-Editor oeffnen" fuer alle Dateien (#54, bis 3.10)
   DeleteRegKey HKCU "Software\Classes\*\shell\PaneldeckEdit"
+  ; Datei-Gruppe "Paneldeck" (#525); die Eintraege fuer das Windows-11-Menue liegen unter Software\Paneldeck\ShellMenu
+  DeleteRegKey HKCU "Software\Classes\*\shell\Paneldeck"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck"
   DeleteRegKey HKCU "Software\Paneldeck"
 SectionEnd

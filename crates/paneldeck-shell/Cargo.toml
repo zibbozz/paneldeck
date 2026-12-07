@@ -1,0 +1,13 @@
+[package]
+name = "paneldeck-shell"
+version = "3.5.2"
+edition = "2024"
+license = "MIT"
+description = "Paneldeck's entry in the first Windows 11 context menu (IExplorerCommand, loaded by Explorer through a sparse package)"
+publish = false
+
+[lib]
+# cdylib: paneldeck_shell.dll für das Sparse-Paket; rlib: Tests und die reine Logik.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]

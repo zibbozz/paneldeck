@@ -17,6 +17,7 @@ Optionen mit Wert lassen sich auch als `--option=wert` schreiben (`--profile=arb
 | `--open <ordner>` | Neue Sitzung in `<ordner>` öffnen (eine Datei öffnet ihren Ordner) |
 | `--claude` | Mit `--open`: Claude Code in der neuen Sitzung starten |
 | `--edit <datei>` | `<datei>` in einem neuen Tab des [Editor-Reiters](editor.md) öffnen (seit 3.0.0) |
+| `--ctx <aktion> <pfad…>` | Eintrag des Kontextmenüs mit diesen Pfaden ausführen (seit 3.11.0) |
 | `--tray` | Minimiert im Tray starten |
 | `--no-tray` | Kein Tray-Symbol für diesen Start |
 | `--data-dir <ordner>` | `<ordner>` als Datenordner verwenden |
@@ -47,9 +48,14 @@ Zusammen mit `--open`: Die neue Sitzung startet Claude Code (Claude-Modus nötig
 Die Sitzung nutzt deine Standard-[Claude-Startoptionen](claude-code.md#startoptionen). In einem Paneldeck-Terminal eingegeben, wendet `--open … --claude` deine Standards für zusätzliche Ordner, erlaubte Werkzeuge, eine MCP-Konfiguration oder `--safe-mode` nie an, und die neue Sitzung wird nur mit einer [Agenten-Kette](agent-interface.md#sicherheit) markiert, wenn dieses Terminal eine hat.
 
 ### --edit \<datei\>
-*(Seit 3.0.0.)* Öffnet `<datei>` im laufenden Paneldeck (oder nach dem Start) in einem neuen Tab des [Editor-Reiters](editor.md); eine schon offene Datei wird stattdessen nach vorn geholt, nicht doppelt geöffnet. Ein relativer Pfad gilt ab dem aktuellen Ordner des Aufrufers; ein Linux-Pfad (`/home/ich/x`) aus einer WSL-Sitzung öffnet die Datei dieser Distribution (sonst die der Standard-Distribution). `--edit` geht nicht zusammen mit `--open`, `--claude` oder einem Ordner ohne Option (Exit-Code 2), nur mit den Instanz-Optionen (`--profile`, `--data-dir`, `--lang` …). Der Explorer-Eintrag *In Paneldeck-Editor öffnen* nutzt das (standardmäßig aus, siehe [Windows-Integration](windows-integration.md#in-paneldeck-editor-öffnen)). Eine so geöffnete Datei zählt nie als Aktion eines Agenten, auch wenn der Befehl in einem Paneldeck-Terminal getippt wird.
+*(Seit 3.0.0.)* Öffnet `<datei>` im laufenden Paneldeck (oder nach dem Start) in einem neuen Tab des [Editor-Reiters](editor.md); eine schon offene Datei wird stattdessen nach vorn geholt, nicht doppelt geöffnet. Ein relativer Pfad gilt ab dem aktuellen Ordner des Aufrufers; ein Linux-Pfad (`/home/ich/x`) aus einer WSL-Sitzung öffnet die Datei dieser Distribution (sonst die der Standard-Distribution). `--edit` geht nicht zusammen mit `--open`, `--claude` oder einem Ordner ohne Option (Exit-Code 2), nur mit den Instanz-Optionen (`--profile`, `--data-dir`, `--lang` …). Der Kontextmenü-Eintrag *In Paneldeck öffnen* nutzt das (siehe [Windows-Integration](windows-integration.md#explorer-kontextmenü)). Eine so geöffnete Datei zählt nie als Aktion eines Agenten, auch wenn der Befehl in einem Paneldeck-Terminal getippt wird.
 
     paneldeck.exe --edit "C:\Dev\meine-app\README.md"
+
+### --ctx \<aktion\> \<pfad…\>
+*(Seit 3.11.0.)* Führt einen Eintrag des Kontextmenüs im laufenden Paneldeck (oder nach dem Start) mit allen folgenden Pfaden aus: `chat`, `editor_folder`, `project`, `compare`, `img2img`, `to_chat`, `terminal:<Profil-ID>` (und die PDF-Einträge `pdf_merge`, `pdf_compress`, `images_to_pdf`, `pdf_to_images`, `pdf_tools`, die bis zu den PDF-Werkzeugen nur einen Hinweis zeigen). Aufrufe derselben Aktion innerhalb von 300 ms fasst Paneldeck zu einem zusammen (der Explorer startet je markierter Datei einen Prozess) und prüft Art und Anzahl der Pfade (z. B. genau zwei Dateien bei `compare`). Relative Pfade gelten ab dem aktuellen Ordner des Aufrufers. `--ctx` braucht mindestens einen Pfad und geht nicht zusammen mit `--open`, `--claude` oder `--edit` (Exit-Code 2). Die Einträge beschreibt [Windows-Integration](windows-integration.md#explorer-kontextmenü).
+
+    paneldeck.exe --ctx compare "C:\Dev\a.txt" "C:\Dev\b.txt"
 
 ### --tray
 Startet minimiert im Tray (so startet *Mit Windows starten*). Läuft Paneldeck schon, wird es stattdessen angezeigt.
@@ -131,7 +137,7 @@ Der Datenordner wird in dieser Reihenfolge gewählt (der erste Treffer gilt):
 ## Profile und mehrere Instanzen
 - **Pro Datenordner läuft nur ein Paneldeck** (Instanzsperre). Ein zweiter Start mit demselben Ordner übergibt an das laufende (und holt dessen Fenster nach vorn).
 - Profile und andere Datenordner laufen **nebeneinander**: Jedes hat eine eigene Instanz, eigene Einstellungen, Sitzungen und Datenbank.
-- Integrationen folgen der Instanz: Autostart, Explorer-Kontextmenü und MCP-Registrierung einer Profil-Instanz tragen ihr `--profile`/`--data-dir` (siehe [Windows-Integration](windows-integration.md) und [Agenten-Schnittstelle](agent-interface.md#instanzen-mit-eigenem-datenordner-oder-profil)).
+- Integrationen folgen der Instanz: Autostart, Kontextmenü und MCP-Registrierung einer Profil-Instanz tragen ihr `--profile`/`--data-dir` (siehe [Windows-Integration](windows-integration.md) und [Agenten-Schnittstelle](agent-interface.md#instanzen-mit-eigenem-datenordner-oder-profil)).
 - Ein weiteres *Fenster* (Strg+Klick auf einen Reiter) ist keine neue Instanz: Es gehört zum selben Prozess und Datenordner (siehe [Mehrere Fenster](windows.md)).
 
 ## Was an eine laufende Instanz übergeben wird

@@ -373,6 +373,11 @@ pub struct Settings {
     /// Sprachmodell danach wieder laden, Galerie sichern. Fehlt = Standard; Unlesbares je Wert der Standard.
     #[serde(deserialize_with = "crate::imagegen::settings::ImageGenSettings::lenient", skip_serializing_if = "crate::imagegen::settings::ImageGenSettings::is_default")]
     pub image_gen: crate::imagegen::settings::ImageGenSettings,
+    /// Kontextmenü im Dateimanager (seit 3.11.0, #525, `ctxmenu::Settings`): `adopted` (Zustand des Systems schon
+    /// übernommen), `on` (eingeschaltete Einträge), `profile_submenu`, `win11`. Fehlt = beim nächsten Start vom System
+    /// übernehmen (bisherige Einträge an, alles Neue aus); Unlesbares ebenso.
+    #[serde(deserialize_with = "crate::ctxmenu::Settings::lenient")]
+    pub context_menu: crate::ctxmenu::Settings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -534,6 +539,7 @@ impl Default for Settings {
             data_backup: Default::default(),
             knowledge: Default::default(),
             image_gen: Default::default(),
+            context_menu: Default::default(),
         }
     }
 }
