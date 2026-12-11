@@ -136,6 +136,9 @@ pub struct EditorSettings {
     pub smart: crate::lsp::SmartSettings,
     /// KI-Inline-Vervollständigung (#397, 3.5.0; standardmäßig aus).
     pub ai: super::ai::AiSettings,
+    /// PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer), PDF-JavaScript (Standard aus).
+    #[serde(default)]
+    pub pdf: crate::pdf::PdfSettings,
 }
 
 impl Default for EditorSettings {
@@ -166,6 +169,7 @@ impl Default for EditorSettings {
             agent_selections: false,
             smart: crate::lsp::SmartSettings::default(),
             ai: super::ai::AiSettings::default(),
+            pdf: crate::pdf::PdfSettings::default(),
         }
     }
 }
@@ -249,6 +253,7 @@ impl EditorSettings {
             agent_selections: flag("agent_selections"),
             smart: crate::lsp::SmartSettings::from_value(o.get("smart")),
             ai: super::ai::AiSettings::from_value(o.get("ai")),
+            pdf: crate::pdf::PdfSettings::from_value(o.get("pdf")),
         }
     }
 
@@ -363,6 +368,7 @@ mod tests {
                 "multi_cursor",
                 "multi_cursor_alt_click",
                 "multi_cursor_middle",
+                "pdf",
                 "search_exclude",
                 "search_include_ignored",
                 "smart"

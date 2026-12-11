@@ -44,7 +44,7 @@ pub(crate) enum EngineState {
 pub(crate) struct Tex {
     pub tex: TextureHandle,
     pub width: u32,
-    pub gen: u64,
+    pub rev: u64,
 }
 
 /// Werkzeug der Werkzeugleiste.
@@ -167,7 +167,7 @@ pub(crate) struct PdfTab {
     /// Kennung für PDFium (eindeutig je Reiter).
     pub id: u64,
     /// Stand: steigt mit jeder Änderung (PDFium lädt neu, alte Bilder werden ersetzt).
-    pub gen: u64,
+    pub rev: u64,
     pub bytes: Arc<Vec<u8>>,
     saved: Arc<Vec<u8>>,
     pub doc: Option<lopdf::Document>,
@@ -291,7 +291,7 @@ impl PdfTab {
         let mut t = PdfTab {
             path,
             id: next_id(),
-            gen: 1,
+            rev: 1,
             saved: bytes.clone(),
             bytes,
             doc: None,
@@ -391,7 +391,7 @@ impl PdfTab {
         if let Some(f) = &mut self.find {
             f.stale = true;
         }
-        let r = engine::send(engine::Req::Open { doc: self.id, gen: self.gen, bytes: self.bytes.clone(), password: self.password.clone() }, &self.tx);
+        let r = engine::send(engine::Req::Open { doc: self.id, rev: self.rev, bytes: self.bytes.clone(), password: self.password.clone() }, &self.tx);
         self.engine = match r {
             Ok(()) => match self.engine {
                 EngineState::Ready(n) => EngineState::Ready(n),
@@ -460,7 +460,7 @@ impl PdfTab {
 
     fn set_bytes(&mut self, b: Arc<Vec<u8>>) {
         self.bytes = b;
-        self.gen += 1;
+        self.rev += 1;
         self.refresh();
         self.sel = None;
         self.reopen();
@@ -516,7 +516,7 @@ impl PdfTab {
         self.saved = b.clone();
         self.bytes = b;
         self.history.clear();
-        self.gen += 1;
+        self.rev += 1;
         self.parse();
         if !self.need_password {
             self.reopen();
@@ -530,7 +530,7 @@ impl PdfTab {
         while let Ok(r) = self.rx.try_recv() {
             changed = true;
             match r {
-                engine::Resp::Opened { gen, result, .. } if gen == self.gen => match result {
+                engine::Resp::Opened { rev, result, .. } if rev == self.rev => match result {
                     Ok(n) => {
                         self.engine = EngineState::Ready(n);
                         if self.sizes.len() != n {
@@ -545,9 +545,9 @@ impl PdfTab {
                     }
                     Err(e) => self.engine = EngineState::Failed(e.to_string()),
                 },
-                engine::Resp::Rendered { gen, page, thumb, width, height, rgba, .. } => {
+                engine::Resp::Rendered { rev, page, thumb, width, height, rgba, .. } => {
                     self.pending.remove(&(page, thumb));
-                    if gen != self.gen || width == 0 || height == 0 {
+                    if rev != self.rev || width == 0 || height == 0 {
                         continue;
                     }
                     if self.doc.is_none()
@@ -557,11 +557,11 @@ impl PdfTab {
                     }
                     let img = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
                     let tex = ctx.load_texture(format!("pdf-{}-{page}-{thumb}", self.id), img, egui::TextureOptions::LINEAR);
-                    self.tex.insert((page, thumb), Tex { tex, width, gen });
+                    self.tex.insert((page, thumb), Tex { tex, width, rev });
                 }
-                engine::Resp::Text { gen, page, chars, .. } => {
+                engine::Resp::Text { rev, page, chars, .. } => {
                     self.chars_pending.remove(&page);
-                    if gen == self.gen {
+                    if rev == self.rev {
                         self.chars.insert(page, chars);
                         if let Some(f) = &mut self.find {
                             f.stale = true;
@@ -585,10 +585,10 @@ impl PdfTab {
             return;
         }
         let width = width.div_ceil(32) * 32;
-        if self.tex.get(&(page, thumb)).is_some_and(|t| t.gen == self.gen && t.width == width) {
+        if self.tex.get(&(page, thumb)).is_some_and(|t| t.rev == self.rev && t.width == width) {
             return;
         }
-        if engine::send(engine::Req::Render { doc: self.id, gen: self.gen, page, width, annots: true, thumb }, &self.tx).is_ok() {
+        if engine::send(engine::Req::Render { doc: self.id, rev: self.rev, page, width, annots: true, thumb }, &self.tx).is_ok() {
             self.pending.insert((page, thumb));
         }
     }
@@ -598,7 +598,7 @@ impl PdfTab {
         if !matches!(self.engine, EngineState::Ready(_)) || self.chars.contains_key(&page) || self.chars_pending.contains(&page) || self.chars_pending.len() > 64 {
             return;
         }
-        if engine::send(engine::Req::Text { doc: self.id, gen: self.gen, page }, &self.tx).is_ok() {
+        if engine::send(engine::Req::Text { doc: self.id, rev: self.rev, page }, &self.tx).is_ok() {
             self.chars_pending.insert(page);
         }
     }

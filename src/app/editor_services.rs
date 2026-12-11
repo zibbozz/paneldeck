@@ -302,6 +302,12 @@ impl App {
         srow(ui, cx, "menu_bar", |ui| {
             style::toggle(ui, &mut self.settings.editor.menu_bar);
         });
+        // PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer).
+        let pdf_top = ui.cursor().min.y;
+        srow(ui, cx, "pdf_author", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.settings.editor.pdf.author).desired_width(200.0).char_limit(200));
+        });
+        super::tutorial::spot_since(ui, Spot::EditorPdf, pdf_top);
         // Mehrere Cursor (#394): alles standardmäßig aus, Mausgesten mit eigenen Schaltern.
         let (next, all, soft) = (self.binding_text("ed_next_occurrence"), self.binding_text("ed_all_occurrences"), self.binding_text("ed_soft_undo"));
         let k = |s: &str| if s.is_empty() { lang.t("(kein Kürzel)", "(no shortcut)").to_string() } else { crate::keys::pretty(s, lang == crate::state::Lang::De) };
@@ -866,6 +872,7 @@ impl App {
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
             smart_emmet: e.smart.emmet,
+            pdf: e.pdf.clone(),
         }
     }
 

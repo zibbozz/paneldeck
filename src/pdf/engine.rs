@@ -71,13 +71,15 @@ pub fn pin() -> Option<Pin> {
     parse_pin(PINS, platform())
 }
 
-/// Ordner, in dem die Bibliothek liegt: neben `paneldeck.exe` (Windows, Linux-Pakete), unter macOS in
-/// `Contents/Frameworks` des Programmpakets (Rückfall: neben dem Programm).
+/// Ordner, in dem die Bibliothek liegt: neben `paneldeck.exe` (Windows, Linux-Tarball), unter Linux-Paketen in
+/// `../lib/paneldeck`, unter macOS in `Contents/Resources/pdfium` des Programmpakets (Rückfall: neben dem Programm).
 pub fn library_dirs() -> Vec<PathBuf> {
     let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return Vec::new() };
     let mut v = Vec::new();
     if cfg!(target_os = "macos") {
-        v.push(exe_dir.join("../Frameworks"));
+        // Bündel: Contents/Resources/pdfium (nicht Frameworks: codesign --deep würde die Bibliothek neu signieren und
+        // damit ihren SHA-256 ändern; tools/package-macos.sh)
+        v.push(exe_dir.join("../Resources/pdfium"));
     }
     if cfg!(target_os = "linux") {
         // Paket: /usr/lib/paneldeck/, AppImage: usr/lib/paneldeck neben usr/bin
@@ -121,23 +123,23 @@ impl std::fmt::Display for EngineError {
     }
 }
 
-/// Ein Auftrag an den Thread. `doc` ist eine Kennung des Aufrufers, `gen` der Stand (jede Änderung lädt neu).
+/// Ein Auftrag an den Thread. `doc` ist eine Kennung des Aufrufers, `rev` der Stand (jede Änderung lädt neu).
 pub enum Req {
-    Open { doc: u64, gen: u64, bytes: Arc<Vec<u8>>, password: Option<String> },
+    Open { doc: u64, rev: u64, bytes: Arc<Vec<u8>>, password: Option<String> },
     Close { doc: u64 },
     /// Seite rendern, `width` Pixel breit (Höhe folgt dem Seitenverhältnis); `annots`: Anmerkungen/Formulare zeichnen.
-    Render { doc: u64, gen: u64, page: usize, width: u32, annots: bool, thumb: bool },
+    Render { doc: u64, rev: u64, page: usize, width: u32, annots: bool, thumb: bool },
     /// Text mit Zeichenrechtecken.
-    Text { doc: u64, gen: u64, page: usize },
+    Text { doc: u64, rev: u64, page: usize },
 }
 
 /// Antworten.
 #[derive(Debug)]
 pub enum Resp {
-    Opened { doc: u64, gen: u64, result: Result<usize, EngineError> },
-    Rendered { doc: u64, gen: u64, page: usize, thumb: bool, width: u32, height: u32, rgba: Vec<u8> },
-    Text { doc: u64, gen: u64, page: usize, chars: Vec<TChar> },
-    Failed { doc: u64, gen: u64, page: usize, error: EngineError },
+    Opened { doc: u64, rev: u64, result: Result<usize, EngineError> },
+    Rendered { doc: u64, rev: u64, page: usize, thumb: bool, width: u32, height: u32, rgba: Vec<u8> },
+    Text { doc: u64, rev: u64, page: usize, chars: Vec<TChar> },
+    Failed { doc: u64, rev: u64, page: usize, error: EngineError },
 }
 
 struct Job {
@@ -271,46 +273,46 @@ fn worker(path: PathBuf, rx: Receiver<Job>, ready: Sender<Result<(), String>>) {
                 Req::Close { doc } => {
                     docs.remove(&doc);
                 }
-                Req::Open { doc, gen, bytes, password } => {
+                Req::Open { doc, rev, bytes, password } => {
                     docs.remove(&doc);
                     let r = pdfium.load_pdf_from_byte_vec(bytes.as_ref().clone(), password.as_deref());
                     let result = match r {
                         Ok(d) => {
                             let n = d.pages().len().max(0) as usize;
-                            docs.insert(doc, (gen, d));
+                            docs.insert(doc, (rev, d));
                             Ok(n)
                         }
                         Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => Err(EngineError::Password),
                         Err(e) => Err(EngineError::Format(e.to_string())),
                     };
-                    let _ = reply.send(Resp::Opened { doc, gen, result });
+                    let _ = reply.send(Resp::Opened { doc, rev, result });
                 }
-                Req::Text { doc, gen, page } => {
+                Req::Text { doc, rev, page } => {
                     let Some((g, d)) = docs.get(&doc) else {
-                        let _ = reply.send(Resp::Failed { doc, gen, page, error: EngineError::Gone });
+                        let _ = reply.send(Resp::Failed { doc, rev, page, error: EngineError::Gone });
                         continue;
                     };
-                    if *g != gen {
+                    if *g != rev {
                         continue;
                     }
                     let chars = page_chars(d, page);
                     let _ = reply.send(match chars {
-                        Ok(chars) => Resp::Text { doc, gen, page, chars },
-                        Err(e) => Resp::Failed { doc, gen, page, error: EngineError::Format(e) },
+                        Ok(chars) => Resp::Text { doc, rev, page, chars },
+                        Err(e) => Resp::Failed { doc, rev, page, error: EngineError::Format(e) },
                     });
                 }
-                Req::Render { doc, gen, page, width, annots, thumb } => {
+                Req::Render { doc, rev, page, width, annots, thumb } => {
                     let Some((g, d)) = docs.get(&doc) else {
-                        let _ = reply.send(Resp::Failed { doc, gen, page, error: EngineError::Gone });
+                        let _ = reply.send(Resp::Failed { doc, rev, page, error: EngineError::Gone });
                         continue;
                     };
-                    if *g != gen {
+                    if *g != rev {
                         continue;
                     }
                     let r = render(d, page, width, annots);
                     let _ = reply.send(match r {
-                        Ok((w, h, rgba)) => Resp::Rendered { doc, gen, page, thumb, width: w, height: h, rgba },
-                        Err(e) => Resp::Failed { doc, gen, page, error: EngineError::Format(e) },
+                        Ok((w, h, rgba)) => Resp::Rendered { doc, rev, page, thumb, width: w, height: h, rgba },
+                        Err(e) => Resp::Failed { doc, rev, page, error: EngineError::Format(e) },
                     });
                     // Rest zurück in die Warteschlange (neue Aufträge kommen dazu)
                     pending.extend(iter.by_ref());
@@ -377,7 +379,7 @@ pub fn read_text_blocking(bytes: Arc<Vec<u8>>, password: Option<String>, pages: 
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let doc = u64::MAX - NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, rx) = reply_channel();
-    send(Req::Open { doc, gen: 1, bytes, password }, &tx)?;
+    send(Req::Open { doc, rev: 1, bytes, password }, &tx)?;
     let deadline = std::time::Instant::now() + timeout;
     let left = || deadline.saturating_duration_since(std::time::Instant::now());
     let n = match rx.recv_timeout(left()) {
@@ -389,7 +391,7 @@ pub fn read_text_blocking(bytes: Arc<Vec<u8>>, password: Option<String>, pages: 
     };
     let range = pages.start.min(n)..pages.end.min(n);
     for p in range.clone() {
-        send(Req::Text { doc, gen: 1, page: p }, &tx)?;
+        send(Req::Text { doc, rev: 1, page: p }, &tx)?;
     }
     let mut out: Vec<(usize, String)> = Vec::new();
     while out.len() < range.len() {

@@ -511,9 +511,9 @@ fn pdfium_renders_and_extracts_text() {
     let t = engine::read_text_blocking(bytes.clone(), None, 0..2, std::time::Duration::from_secs(20)).unwrap();
     assert!(t[1].1.contains("MARKER-2"), "{t:?}");
     let (tx, rx) = engine::reply_channel();
-    engine::send(engine::Req::Open { doc: 1, gen: 1, bytes, password: None }, &tx).unwrap();
+    engine::send(engine::Req::Open { doc: 1, rev: 1, bytes, password: None }, &tx).unwrap();
     let _ = rx.recv().unwrap();
-    engine::send(engine::Req::Render { doc: 1, gen: 1, page: 0, width: 200, annots: true, thumb: false }, &tx).unwrap();
+    engine::send(engine::Req::Render { doc: 1, rev: 1, page: 0, width: 200, annots: true, thumb: false }, &tx).unwrap();
     match rx.recv().unwrap() {
         engine::Resp::Rendered { width, height, rgba, .. } => {
             assert_eq!(width, 200);

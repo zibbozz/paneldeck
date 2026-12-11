@@ -384,7 +384,7 @@ pub fn load(bytes: &[u8], password: Option<&str>) -> Result<Document, PdfError> 
         return Err(PdfError::TooLarge);
     }
     let r = match password {
-        Some(p) => Document::load_mem_with_password(bytes, p),
+        Some(p) => Document::load_mem_with_options(bytes, lopdf::LoadOptions::with_password(p)),
         None => Document::load_mem(bytes),
     };
     match r {

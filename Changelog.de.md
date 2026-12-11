@@ -7,6 +7,25 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **PDF ansehen und bearbeiten im Editor** (#523): PDF-Dateien (am Inhalt erkannt) öffnen in einem eigenen Reiter mit fortlaufenden Seiten, Miniaturen, Inhaltsverzeichnis, Liste der Felder und Anmerkungen, Zoom (Seitenbreite, ganze Seite, Strg+Mausrad), Textauswahl mit Kopieren und Suche (Strg+F). Zoom und Position werden je Datei gemerkt (`pdf-view.json` im Datenordner).
+  - **Formulare:** Text-, Kontrollkästchen-, Options-, Dropdown-, Listen- und Datumsfelder ausfüllen; neue Felder anlegen (Text ein-/mehrzeilig, Kontrollkästchen, Optionsgruppe, Dropdown, Liste, Datum, Signaturfeld). Ausgefüllte und neue Felder bekommen ein eigenes Erscheinungsbild (Helvetica für Latin-1).
+  - **Anmerkungen:** Notiz, Freitext, Hervorheben, Unterstreichen, Durchstreichen, Wellenlinie, Rechteck, Kreis, Linie, Pfeil, Freihand, Stempel, Link; auswählen und löschen. Autor aus *Einstellungen → Editor* (Standard leer).
+  - **Seiten:** drehen, verschieben, löschen, aus einem anderen PDF einfügen, eine Seite als neues PDF speichern (Kontextmenü der Miniaturen).
+  - **Unterschriftsbild:** zeichnen, Bild laden (heller Hintergrund wird durchsichtig) oder tippen; mehrere werden im Datenordner gespeichert (`pdf-signatures/`) und sind für Agenten nie lesbar.
+  - Rückgängig/Wiederholen über Schnappschüsse (bis 200 MB je Reiter, die ältesten Schritte fallen mit Hinweis weg).
+  - Speichern (Strg+S, *Speichern unter*) schreibt immer die ganze Datei atomar neu – nie inkrementell, gelöschte Seiten, Anmerkungen und alte Werte sind also wirklich weg. Signierte PDFs zeigen eine Hinweisleiste; Änderungen werden nur als neue Datei gespeichert, das Original bleibt unverändert. Beenden mit ungespeicherten PDFs fragt vorher.
+  - Passwortgeschützte PDFs fragen nach dem Passwort; es bleibt nur im Speicher und geht nie an Agenten. Verschlüsselte PDFs lassen sich vorerst nur ansehen.
+  - Die PDF-Engine PDFium (V8-Build `chromium/8193` von pdfium-binaries) liegt dem Installer, dem portablen ZIP (auch beim Selbst-Update), den Linux-Paketen und der macOS-App bei; ihre Lizenztexte stehen in `licenses/LICENSE-PDFium.txt`.
+
+### Security
+
+- PDFs gelten als feindliche Eingabe (#523): PDF-JavaScript läuft nie, Dokument- und Seitenaktionen werden nie ausgeführt, eingebettete Dateien und `Launch`-Links nie gestartet. Web-Links zeigen ihr Ziel und öffnen erst nach Klick auf *Öffnen*; Links im Dokument springen direkt. Größen-, Tiefen- und Mengengrenzen schützen vor übergroßen oder zyklischen Dateien.
+- Die PDF-Engine (PDFium) wird nur per absolutem Pfad aus dem Programmordner geladen und nur, wenn ihr SHA-256 zum in Paneldeck eingebauten Hash passt (`tools/pdfium.json`); sonst meldet der Reiter, dass PDFium fehlt.
+
 ## [3.10.0] - WIP
 
 ### Added
@@ -1000,6 +1019,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

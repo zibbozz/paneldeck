@@ -794,6 +794,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.pdf",
+        since: "3.11.0",
+        spot: Some(Spot::EditorPdf),
+        title: tx("PDFs ansehen und bearbeiten", "View and edit PDFs"),
+        body: tx(
+            "PDF-Dateien öffnen im Editor in einem eigenen Reiter: Seiten, Miniaturen, Inhaltsverzeichnis, Suche (Strg+F). Formulare ausfüllen und Felder anlegen, Anmerkungen setzen, Seiten drehen, verschieben, löschen und einfügen, eine Unterschrift zeichnen, tippen oder als Bild laden. Strg+S schreibt immer die ganze Datei neu; signierte PDFs werden nur als neue Datei gespeichert. Hier steht der Name, der in neuen Anmerkungen steht (Standard leer).",
+            "PDF files open in the editor in their own tab: pages, thumbnails, outline, search (Ctrl+F). Fill in forms and create fields, add annotations, rotate, move, delete and insert pages, draw, type or load a signature as an image. Ctrl+S always rewrites the whole file; signed PDFs are saved only as a new file. Here you set the name written into new annotations (empty by default).",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorGeneral)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.ai",
         since: "3.5.0",
         spot: Some(Spot::EditorStatus),

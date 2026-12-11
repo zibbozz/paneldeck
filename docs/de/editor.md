@@ -251,6 +251,19 @@ Paneldeck bemerkt, wenn ein anderes Programm eine offene Datei ändert (z. B. Cl
 
 ![Suche in Dateien mit den Treffern nach Dateien gruppiert](../images/de/editor-search.png)
 
+## PDF-Dateien
+*Seit 3.11.0.* Eine Datei, deren Inhalt wie ein PDF beginnt (`%PDF-` in den ersten 1 024 Bytes, egal welche Endung), öffnet in einem eigenen PDF-Reiter statt als Text:
+- **Ansehen:** Seiten untereinander, Zoom (*Strg++*, *Strg+−*, *Seitenbreite*, *Ganze Seite*), eine Seitenleiste mit **Seiten** (Miniaturen), **Inhaltsverzeichnis**, **Formularfeldern** und **Anmerkungen**, Suche mit **Strg+F** (*Groß-/Kleinschreibung*), Text markieren und kopieren. Scrollstand und Zoom merkt sich Paneldeck je Datei.
+- **Formulare:** Textfelder, Kontrollkästchen, Optionsfelder und Listen ausfüllen (*Formularfelder hervorheben* markiert sie); das Werkzeug *Feld* legt neue Felder an (Text, Kontrollkästchen, Liste, Unterschriftsfeld). Schreibgeschützte Felder und schon signierte Unterschriftsfelder bleiben unberührt.
+- **Anmerkungen:** Notiz, Freitext, Hervorheben, Unterstreichen, Durchstreichen, Wellenlinie, Rechteck, Ellipse, Linie, Pfeil, Freihand, Stempel und Link, jeweils mit Farbe und dem Autor aus *Einstellungen → Editor → Allgemein → PDF: Autor von Anmerkungen* (Standard leer = ohne Namen). Links eines PDFs öffnen sich nie von selbst: Ein Klick zeigt erst das Ziel; öffnen lassen sich nur `http`, `https` und `mailto` (nach Rückfrage), Dateiziele werden nur kopiert.
+- **Seiten:** drehen, verschieben, löschen und Seiten aus einem anderen PDF einfügen (Rechtsklick auf eine Miniatur).
+- **Unterschrift als Bild:** zeichnen, tippen oder ein Bild laden und auf die Seite setzen. Das ist ein Bild einer Unterschrift, **keine** digitale Signatur; deine Unterschriften liegen in `pdf-signatures` im Datenordner.
+- **Rückgängig/Wiederholen** für jede Änderung (bis 200 MB Schritte je Reiter).
+- **Speichern:** *Strg+S* schreibt immer die **ganze Datei neu** – nie inkrementell, damit gelöschte Seiten, Anmerkungen oder Feldwerte nicht in einer älteren Fassung versteckt bleiben. Ein **signiertes** PDF wird nie überschrieben: Speichern fragt nach einer neuen Datei (`<name>-bearbeitet.pdf`). Automatisches Speichern und Hot Exit lassen PDFs aus; beim Beenden fragt Paneldeck nach ungespeicherten PDF-Reitern.
+- **Passwörter:** Ein geschütztes PDF fragt nach seinem Passwort; es bleibt nur im Speicher. Verschlüsselte PDFs lassen sich ansehen, aber noch nicht bearbeiten.
+- **Sicherheit:** PDFs gelten als feindliche Eingabe – PDF-JavaScript läuft nie, Aktionen und eingebettete Dateien werden nie gestartet, es gelten Größen- und Rekursionsgrenzen. Die Seiten zeichnet die PDF-Engine [PDFium](../../THIRD_PARTY.md), die Paneldeck mitbringt und nur lädt, wenn ihr SHA-256 zum in Paneldeck eingebauten Wert passt; sonst steht im Reiter *Seiten können nicht angezeigt werden: PDFium fehlt oder passt nicht zum Pin*, und die Struktur (Felder, Anmerkungen) bleibt nutzbar.
+- Agenten können PDF-Reiter noch nicht lesen oder ändern. Umwandeln, Komprimieren, Schützen, OCR, Vergleichen, Schwärzen und digitales Signieren kommen später mit den PDF-Werkzeugen.
+
 ## Große Dateien
 Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien ab*) öffnen im Modus für große Dateien: Der Editor bleibt auch bei mehreren hundert Megabyte flüssig, aber **Minimap, Zeilenumbruch und Syntaxfarben sind aus** (die [waagerechte Bildlaufleiste](#bearbeiten) bleibt), und eine Infoleiste sagt das. Die Suche in Dateien überspringt sie; Agenten können sie lesen, aber nicht bearbeiten.
 
@@ -277,6 +290,7 @@ Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien
 | Kontextzeilen | 3 | unveränderte Zeilen um jede Änderung im Vergleich |
 | Leerraum ignorieren | aus | Vorgabe für neue Vergleiche |
 | KI-Vervollständigung | aus | siehe [KI-Inline-Vervollständigung](#ki-inline-vervollständigung) (Seite *Editor → KI-Vervollständigung*) |
+| PDF: Autor von Anmerkungen | leer (seit 3.11.0) | Name in neuen [PDF-Anmerkungen](#pdf-dateien) |
 | Emmet mit Tab | aus (seit 3.5.1) | Tab expandiert im Smart-Modus eine [Emmet-Abkürzung](#smart-modus) (braucht das Sprachpaket) |
 | **Agenten** | alle aus | siehe [Agenten](#agenten) |
 

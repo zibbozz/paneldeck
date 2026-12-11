@@ -41,8 +41,8 @@ PLATFORMS = {
     "windows-x64": ("pdfium-v8-win-x64.tgz", "bin/pdfium.dll", "pdfium.dll"),
     "linux-x64": ("pdfium-v8-linux-x64.tgz", "lib/libpdfium.so", "libpdfium.so"),
     "linux-arm64": ("pdfium-v8-linux-arm64.tgz", "lib/libpdfium.so", "libpdfium.so"),
-    "macos-arm64": ("pdfium-v8-mac-arm64.tgz", "lib/libpdfium.dylib", "libpdfium.dylib"),
-    "macos-x64": ("pdfium-v8-mac-x64.tgz", "lib/libpdfium.dylib", "libpdfium.dylib"),
+    "macos-arm64": ("pdfium-v8-mac-arm64.tgz", "lib/libpdfium.dylib", "libpdfium-arm64.dylib"),   # je Architektur: das Universal-Bündel trägt beide
+    "macos-x64": ("pdfium-v8-mac-x64.tgz", "lib/libpdfium.dylib", "libpdfium-x86_64.dylib"),   # je Architektur: das Universal-Bündel trägt beide
 }
 
 
@@ -108,6 +108,23 @@ def member(data, name):
     sys.exit(f"{name} fehlt im Archiv")
 
 
+def license_text(data):
+    """LICENSE-PDFium.txt: die Lizenz von pdfium-binaries und alle Lizenztexte aus licenses/ des Archivs (PDFium und die
+    eingebauten Bibliotheken) in einer Datei, jede mit Überschrift."""
+    parts = [("pdfium-binaries (LICENSE)", member(data, "LICENSE"))]
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+        for m in sorted(t.getmembers(), key=lambda m: m.name):
+            n = m.name[2:] if m.name.startswith("./") else m.name
+            if m.isreg() and n.startswith("licenses/") and "/" not in n[len("licenses/"):] and m.size <= 1 << 20:
+                parts.append((n, t.extractfile(m).read()))
+    if len(parts) < 2:
+        sys.exit("licenses/ fehlt im Archiv")
+    out = []
+    for name, body in parts:
+        out.append(f"===== {name} =====\n".encode() + body.rstrip() + b"\n\n")
+    return b"".join(out)
+
+
 def fetch(platforms, update):
     conf = load()
     for pf in platforms or [a["platform"] for a in conf["archives"]]:
@@ -153,8 +170,7 @@ def stage(pf, out):
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / conf["files"][pf]["file"]).write_bytes(lib)
-    lic = member(data, "LICENSE")
-    (out / "LICENSE-PDFium.txt").write_bytes(lic)
+    (out / "LICENSE-PDFium.txt").write_bytes(license_text(data))
     print(f"{pf}: {conf['files'][pf]['file']} und LICENSE-PDFium.txt nach {out}")
 
 

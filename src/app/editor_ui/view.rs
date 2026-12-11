@@ -227,6 +227,8 @@ impl super::super::App {
         }
         let g = self.ed.panes.focused;
         let doc = self.ed.active_file_doc();
+        // PDF-Reiter (#523): Suchen, Gehe zu und Formatieren macht der Reiter selbst bzw. gibt es dort nicht.
+        let is_pdf = doc.is_some_and(|d| self.ed.docs.get(&d).is_some_and(|e| e.pdf.is_some()));
         let diff = self.ed.active_diff();
         let binds: Vec<(&str, Option<(Modifiers, Key)>)> = vec![
             ("split_r", self.binding("split_r")),
@@ -444,7 +446,7 @@ impl super::super::App {
                 }
             }
             // Formatieren nur in Datei-Reitern, nicht im Vergleich (#385).
-            if doc.is_some() && diff.is_none() {
+            if doc.is_some() && diff.is_none() && !is_pdf {
                 for (op, b) in &fmt_binds {
                     if let Some((m, k)) = b
                         && super::super::consume_key_exact(i, *m, *k, false)
@@ -508,7 +510,7 @@ impl super::super::App {
                     }
                 }
             }
-            if doc.is_some() && diff.is_none() {
+            if doc.is_some() && diff.is_none() && !is_pdf {
                 if take(ctrl, Key::F) {
                     self.ed.find.open(false);
                 }
@@ -606,6 +608,9 @@ impl super::super::App {
                     self.ed.want_focus = true;
                 }
             }
+            // PDF-Reiter (#523): eigenes Speichern (ganze Datei, signiert nur als neue Datei).
+            Cmd::Save(id) if self.pdf_doc(id) => self.pdf_cmd_save(id, false),
+            Cmd::SaveAs(id) if self.pdf_doc(id) => self.pdf_cmd_save(id, true),
             Cmd::Save(id) => {
                 let untitled = self.ed.docs.get(&id).is_some_and(|d| d.path.is_none());
                 if untitled {
@@ -1632,6 +1637,19 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     // Datei erst jetzt lesen (zuerst sichtbar).
     if let Some(d) = ed.docs.get_mut(&doc_id) {
         d.ensure_loaded(cx.prefs);
+    }
+    // PDF-Reiter (#523)
+    if let Some(t) = ed.docs.get_mut(&doc_id).and_then(|d| d.pdf.as_deref_mut()) {
+        let dir = crate::paths::get().path.clone();
+        let pcx = super::pdf_view::PdfCx { lang: cx.lang, author: &cx.prefs.pdf.author, focused, dir: &dir, id: Id::new(("pdf-tab", g, doc_id)) };
+        let out = super::pdf_view::show(ui, body, t, &pcx);
+        if out.clicked {
+            ed.panes.focused = g;
+        }
+        if focused && ed.panes.groups.len() > 1 {
+            ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+        }
+        return;
     }
     // Hinweisleisten
     for bar_kind in info_bars(ed.docs.get(&doc_id), cx.prefs) {

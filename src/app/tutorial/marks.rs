@@ -129,6 +129,8 @@ spots! {
     EditorProjectServers = "settings.editor.project_servers",
     // Schalter „Emmet mit Tab“ (#444, 3.5.1)
     EditorEmmet = "settings.editor.emmet",
+    // PDF im Editor (#523, 3.11.0): Zeile „PDF: Autor von Anmerkungen“
+    EditorPdf = "settings.editor.pdf_author",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
     // Reiter „Local AI“ (#482, 3.9.0)

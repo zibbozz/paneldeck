@@ -251,6 +251,19 @@ Paneldeck notices when an open file is changed by another program (for example b
 
 ![Find in files with the matches grouped by file](../images/editor-search.png)
 
+## PDF files
+*Since 3.11.0.* A file whose content starts like a PDF (`%PDF-` in the first 1 024 bytes, whatever its extension) opens in its own PDF tab instead of as text:
+- **Viewing:** pages one below the other, zoom (*Ctrl++*, *Ctrl+−*, *Fit width*, *Fit page*), a sidebar with **pages** (thumbnails), **outline**, **form fields** and **annotations**, search with **Ctrl+F** (*Match case*), text selection and copying. Scroll position and zoom are remembered per file.
+- **Forms:** fill text fields, check boxes, radio buttons and lists (*Highlight form fields* marks them); the *Field* tool creates new fields (text, check box, list, signature field). Read-only fields and already signed signature fields stay untouched.
+- **Annotations:** note, free text, highlight, underline, strike-out, squiggly, rectangle, ellipse, line, arrow, freehand, stamp and link, each with colour and the author from *Settings → Editor → General → PDF: annotation author* (empty by default = no name). Links of a PDF never open by themselves: a click shows the target first; only `http`, `https` and `mailto` can be opened (after asking), file targets are only copied.
+- **Pages:** rotate, move, delete, and insert pages from another PDF (right-click a thumbnail).
+- **Signature image:** draw, type or load an image and place it on the page. It is a picture of a signature, **not** a digital signature; your signatures are kept in `pdf-signatures` in the data folder.
+- **Undo/redo** for every change (up to 200 MB of steps per tab).
+- **Saving:** *Ctrl+S* always writes the **whole file anew** – never an incremental update, so deleted pages, annotations or field values cannot hide in an older revision. A **signed** PDF is never overwritten: saving asks for a new file (`<name>-edited.pdf`). Autosave and hot exit skip PDFs; on quit you are asked about unsaved PDF tabs.
+- **Passwords:** a protected PDF asks for its password; it stays in memory only. Encrypted PDFs can be viewed but not edited yet.
+- **Security:** PDFs are treated as hostile input – PDF JavaScript never runs, actions and embedded files are never started, size and recursion limits apply. The pages are drawn by the PDF engine [PDFium](../../THIRD_PARTY.md), which ships with Paneldeck and is only loaded if its SHA-256 matches the value built into Paneldeck; otherwise the tab says *Pages cannot be shown: PDFium is missing or does not match the pin* and the structure (fields, annotations) stays usable.
+- Agents cannot read or change PDF tabs yet. Converting, compressing, protecting, OCR, comparing, redacting and digital signing come later with the PDF tools.
+
 ## Large files
 Files from **20 MB** (*Settings → Editor → General → Large files from*) open in large-file mode: the editor stays smooth with files of several hundred megabytes, but **minimap, word wrap and syntax colours are off** (the [horizontal scrollbar](#editing) stays), and an info bar says so. Search in files skips them; agents can read but not edit them.
 
@@ -277,6 +290,7 @@ Files from **20 MB** (*Settings → Editor → General → Large files from*) op
 | Context lines | 3 | unchanged lines around each change in a comparison |
 | Ignore whitespace | off | default for new comparisons |
 | AI completion | off | see [AI inline completion](#ai-inline-completion) (page *Editor → AI completion*) |
+| PDF: annotation author | empty (since 3.11.0) | name in new [PDF annotations](#pdf-files) |
 | Emmet with Tab | off (since 3.5.1) | Tab expands an [Emmet abbreviation](#smart-mode) in Smart mode (needs the language pack) |
 | **Agents** | all off | see [Agents](#agents) |
 

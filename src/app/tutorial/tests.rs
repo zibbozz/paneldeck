@@ -172,7 +172,7 @@ enum Home {
 fn home(s: Spot) -> Home {
     use Spot::*;
     match s {
-        TabEditor => Home::Settings(Page::EditorGeneral),
+        TabEditor | EditorPdf => Home::Settings(Page::EditorGeneral),
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
@@ -311,6 +311,15 @@ fn the_extra_folders_step_names_the_dialog_row_and_multi_edit() {
         }
     }
     assert!(steps::whats_new_steps("3.9.0", "3.10.0").iter().any(|s| s.id == "chat.local_ai_folders"));
+}
+
+/// #523: Der PDF-Schritt ist neu in 3.11.0 und zeigt auf die Einstellung „PDF: Autor von Anmerkungen“.
+#[test]
+fn the_pdf_step_is_new_in_3_11_and_points_to_the_author_setting() {
+    let s = step("editor.pdf");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::EditorPdf)));
+    assert!(s.body.de.contains("Strg+S") && s.body.en.contains("Ctrl+S"));
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "editor.pdf"));
 }
 
 /// #393: Der Schritt zur Stufe eines Modells erklärt die Werkzeugliste mit genau dem Kennzeichen, das die Liste in
