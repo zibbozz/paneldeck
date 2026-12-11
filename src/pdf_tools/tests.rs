@@ -415,7 +415,7 @@ fn protect_and_unlock_with_aes256() {
     assert!(!enc.windows(11).any(|w| w == b"GeheimTitel"), "title must be encrypted");
     assert!(enc.windows(5).any(|w| w == b"AESV3"));
     // ohne Passwort: Fehler, mit beiden Passwörtern lesbar
-    assert!(load_pdf(&enc, None).unwrap_err().0.to_lowercase().contains("pass"));
+    assert!(load_pdf(&enc, None).err().unwrap().0.to_lowercase().contains("pass"));
     assert!(load_pdf(&enc, Some(&Password::new("falsch"))).is_err());
     for pw in ["öffnen", "besitzer"] {
         let l = load_pdf(&enc, Some(&Password::new(pw))).unwrap();
@@ -688,4 +688,151 @@ fn worker_events_roundtrip() {
     let ev = vec![Event::Progress { file: 0, files: 2, text: "x".into() }, Event::Done { ok: 1, failed: 1 }];
     let s: String = ev.iter().map(|e| serde_json::to_string(e).unwrap() + "\n").collect();
     assert_eq!(super::worker::parse_events(std::io::Cursor::new(s)), ev);
+}
+
+// ------------------------------------------------------------ ocrs-Modelle
+
+#[test]
+fn ocr_model_urls_and_pins() {
+    use super::ocr_models::{allowed_url, MODELS, REVISION};
+    for m in MODELS {
+        assert!(allowed_url(m.url), "{}", m.url);
+        assert!(m.url.contains(REVISION));
+        assert_eq!(m.sha256.len(), 64);
+        assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+    assert!(allowed_url("https://us.aws.cdn.hf.co/xet-bridge-us/abc"));
+    for bad in ["http://huggingface.co/x", "https://huggingface.co.evil.com/x", "https://evilhf.co/x", "https://.hf.co/x", "https://user@huggingface.co/x", "https://huggingface.co:444/x", "https://github.com/x", "file:///c:/x"] {
+        assert!(!allowed_url(bad), "{bad}");
+    }
+}
+
+#[test]
+fn ocr_model_install_checks_size_and_hash() {
+    use super::ocr_models::{install, read_verified, ModelFile};
+    let d = tmp("ocrmodels");
+    let data = b"modell-daten".to_vec();
+    let sha: &'static str = Box::leak(crate::app::update::sha256::hex(&crate::app::update::sha256::digest(&data)).into_boxed_str());
+    let m = ModelFile { name: "m.rten", url: "https://huggingface.co/x", sha256: sha, size: data.len() as u64 };
+    // richtige Daten in zwei Blöcken
+    let p = install(&d, &m, &mut |url, sink| {
+        assert_eq!(url, "https://huggingface.co/x");
+        sink(&data[..4])?;
+        sink(&data[4..])
+    })
+    .unwrap();
+    assert_eq!(std::fs::read(&p).unwrap(), data);
+    assert_eq!(read_verified(&d, &m).unwrap(), data);
+    // verändert → wird nicht geladen
+    std::fs::write(&p, b"modell-datex").unwrap();
+    assert!(read_verified(&d, &m).is_err());
+    std::fs::remove_file(&p).unwrap();
+    // falsche Prüfsumme, zu groß, zu klein, Netzfehler → nichts bleibt liegen
+    for body in [b"modell-datex".to_vec(), b"modell-daten-mehr".to_vec(), b"modell".to_vec()] {
+        assert!(install(&d, &m, &mut |_, sink| sink(&body)).is_err());
+    }
+    assert!(install(&d, &m, &mut |_, _| Err("offline".into())).is_err());
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "no partial files");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn ocr_engine_choice_without_models() {
+    let d = tmp("ocrnone");
+    assert!(!super::ocr_models::present(&d));
+    assert_eq!(super::ocr_models::missing(&d).len(), 2);
+    let o = OcrOpts { engine: ocr::EngineChoice::Ocrs, models_dir: Some(d.clone()), ..Default::default() };
+    let e = ocr::engine(&o).err().unwrap();
+    assert!(e.0.contains("ocrs"), "{}", e.0);
+    // Datei mit falscher Größe zählt als fehlend
+    std::fs::write(d.join("text-detection.rten"), b"x").unwrap();
+    assert_eq!(super::ocr_models::missing(&d).len(), 2);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// Echte ocrs-Modelle: läuft nur, wenn `PANELDECK_OCRS_MODELS` auf einen Ordner mit beiden Dateien zeigt (sonst übersprungen –
+/// Unit-Tests laden nie etwas herunter).
+#[test]
+fn ocrs_recognizes_rendered_text_with_real_models() {
+    let Some(dir) = std::env::var_os("PANELDECK_OCRS_MODELS").map(PathBuf::from) else {
+        eprintln!("skipped: PANELDECK_OCRS_MODELS not set");
+        return;
+    };
+    if !super::ocr_models::present(&dir) {
+        eprintln!("skipped: models missing in {}", dir.display());
+        return;
+    }
+    let mut eng = ocr::Ocrs::load(&dir).unwrap();
+    // Text mit der eingebauten Schrift zeichnen (ohne PDFium): Glyphen über ttf-parser rastern
+    let img = render_text_image("HELLO WORLD 2026", 48.0);
+    let lines = eng.recognize(&image::DynamicImage::ImageLuma8(img)).unwrap();
+    let text: String = lines.iter().map(|l| l.text()).collect::<Vec<_>>().join(" ");
+    assert!(text.to_uppercase().contains("HELLO"), "{text:?}");
+    let w = &lines[0].words[0];
+    assert!(w.left >= 0.0 && w.top >= 0.0 && w.width > 10.0 && w.height > 5.0, "{w:?}");
+}
+
+/// Graubild mit schwarzem Text (einfacher Rasterer für Tests: Umrisse über Abtastung).
+fn render_text_image(text: &str, px: f32) -> image::GrayImage {
+    let face = ttf_parser::Face::parse(epaint_default_fonts::HACK_REGULAR, 0).unwrap();
+    let scale = px / face.units_per_em() as f32;
+    let adv = face.glyph_hor_advance(face.glyph_index('M').unwrap()).unwrap() as f32 * scale;
+    let (w, h) = ((adv * text.chars().count() as f32 + 2.0 * px) as u32, (px * 2.5) as u32);
+    let mut img = image::GrayImage::from_pixel(w, h, image::Luma([255]));
+    struct Path(Vec<Vec<(f32, f32)>>);
+    impl ttf_parser::OutlineBuilder for Path {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.push(vec![(x, y)]);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.last_mut().unwrap().push((x, y));
+        }
+        fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+            let (x0, y0) = *self.0.last().unwrap().last().unwrap();
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                let u = 1.0 - t;
+                self.0.last_mut().unwrap().push((u * u * x0 + 2.0 * u * t * x1 + t * t * x, u * u * y0 + 2.0 * u * t * y1 + t * t * y));
+            }
+        }
+        fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+            let (x0, y0) = *self.0.last().unwrap().last().unwrap();
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                let u = 1.0 - t;
+                let p = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+                self.0.last_mut().unwrap().push((p(x0, x1, x2, x), p(y0, y1, y2, y)));
+            }
+        }
+        fn close(&mut self) {}
+    }
+    let base = px * 1.6;
+    for (i, c) in text.chars().enumerate() {
+        let Some(g) = face.glyph_index(c) else { continue };
+        let mut path = Path(Vec::new());
+        if face.outline_glyph(g, &mut path).is_none() {
+            continue;
+        }
+        let ox = px + i as f32 * adv;
+        // Gerade-ungerade-Regel je Bildpunkt
+        for y in 0..h {
+            let fy = (base - (y as f32 + 0.5)) / scale;
+            for x in (ox as u32).saturating_sub(1)..((ox + adv) as u32 + 1).min(w) {
+                let fx = (x as f32 + 0.5 - ox) / scale;
+                let mut inside = false;
+                for poly in &path.0 {
+                    for k in 0..poly.len() {
+                        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+                        if (a.1 > fy) != (b.1 > fy) && fx < a.0 + (fy - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+                            inside = !inside;
+                        }
+                    }
+                }
+                if inside {
+                    img.put_pixel(x, y, image::Luma([0]));
+                }
+            }
+        }
+    }
+    img
 }

@@ -54,17 +54,6 @@ impl Tool {
             _ => true,
         }
     }
-
-    /// Braucht PDFium (Rendern)?
-    pub fn needs_renderer(&self) -> bool {
-        match self {
-            Tool::PdfToImages { .. } => true,
-            Tool::Compare { opts } => opts.visual,
-            Tool::Ocr { .. } => true,
-            Tool::Chain { steps } => steps.iter().any(|s| matches!(s, Step::Ocr { .. })),
-            _ => false,
-        }
-    }
 }
 
 /// Ein Auftrag.
@@ -319,7 +308,9 @@ fn ocr_doc(job: &Job, bytes: &[u8], doc: &mut lopdf::Document, opts: &OcrOpts) -
         None => None,
     };
     let r = rdoc.as_mut().map(|d| d as &mut dyn render::PageRenderer);
-    ocr::ocr_document(doc, opts, engine.as_mut(), r, &mut |_, _| {})
+    let mut res = ocr::ocr_document(doc, opts, engine.as_mut(), r, &mut |_, _| {})?;
+    res.notes.insert(0, format!("{}: {}", tr("Texterkennung", "Text recognition"), engine.name()));
+    Ok(res)
 }
 
 fn images_combined(job: &Job, opts: &ImagesOpts) -> Outcome {

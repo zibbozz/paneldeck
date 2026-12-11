@@ -31,6 +31,7 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | pdf-extract, lopdf (mit adobe-cmap-parser, cff-parser, type1-encoding-parser, postscript, euclid, nom, pom, rangemap, unicode-normalization und den RustCrypto-Crates aes, cbc, ecb, md-5, sha2 für verschlüsselte PDFs) | Text und Bilder aus PDFs für die Wissensdatenbank (#458) | MIT (die Hilfs-Crates: MIT oder Apache-2.0; tinyvec auch Zlib) |
 | subsetter (mit rustc-hash) | PDF-Werkzeuge (#524): nur die benutzten Glyphen der eingebetteten Schriften in erzeugte PDFs schreiben | MIT oder Apache-2.0 |
 | pdfium-render | PDF-Seiten mit PDFium zeichnen (PDF-Ansicht #523, PDF-Werkzeuge #524: PDF → Bilder, optischer Vergleich, OCR) | MIT oder Apache-2.0 |
+| ocrs, rten (mit rten-base, rten-gemm, rten-imageproc, rten-model-file, rten-onnx, rten-parallel, rten-sequence, rten-shape-inference, rten-simd, rten-tensor, rten-vecmath, flatbuffers, rayon, typeid) | Eingebaute Texterkennung (OCR) der PDF-Werkzeuge (#524) | MIT oder Apache-2.0 |
 | epaint_default_fonts | Schriften Ubuntu-Light und Hack für Text/Markdown → PDF und die OCR-Textebene (#524, dieselben Dateien wie die Standardschriften von egui) | MIT oder Apache-2.0 (die Schriften: siehe unten) |
 | chrono-tz (mit phf) | Weltuhren im Reiter „Zeit“: Zeitzonen aus der IANA-Datenbank | MIT oder Apache-2.0 |
 | rodio, cpal, hound | Klänge im Reiter „Zeit“ (nur Windows): Wiedergabe über WASAPI, WAV lesen | MIT oder Apache-2.0 (hound, cpal: Apache-2.0) |
@@ -53,6 +54,13 @@ Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zli
 Die PDF-Werkzeuge (#524) betten Ubuntu-Light und Hack als Teilmenge in PDFs ein, die sie erzeugen (Text/Markdown → PDF, OCR-Textebene); beide Lizenzen erlauben das Einbetten in Dokumente.
 
 Die Lizenztexte der eingebetteten Schriften liegen unter `assets/fonts/`.
+
+## Herunterladbare Modelle (nur nach Klick)
+| Bestandteil | Verwendung | Lizenz |
+|---|---|---|
+| ocrs-Modelle `text-detection.rten` und `text-recognition.rten` (Robert Knight, huggingface.co/robertknight/ocrs, Stand `df0edd1`; trainiert auf HierText) | Texterkennung der PDF-Werkzeuge (#524), Ablage `<Modellordner>\ocr\` | CC-BY-SA 4.0 |
+
+Paneldeck liefert die Modelle nicht mit; sie werden erst nach Klick in den PDF-Werkzeugen geladen und vor jeder Nutzung per SHA-256 geprüft (Adressen, Größen und Prüfsummen in `src/pdf_tools/ocr_models.rs`).
 
 ## Mitgelieferte Programmdateien
 | Bestandteil | Verwendung | Lizenz |

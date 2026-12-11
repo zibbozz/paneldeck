@@ -110,7 +110,7 @@ impl Layout {
         for sp in spans {
             let sz = if sp.style.code { size * 0.92 } else { size };
             let mut word = String::new();
-            let mut flush = |word: &mut String, out: &mut Vec<Piece>, pending: &mut bool| {
+            let flush = |word: &mut String, out: &mut Vec<Piece>, pending: &mut bool| {
                 if !word.is_empty() {
                     let w = self.measure(word, &sp.style, sz);
                     out.push(Piece { text: std::mem::take(word), style: sp.style.clone(), size: sz, w, space_before: *pending });

@@ -39,8 +39,9 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 
 ## OCR engine
 
+- **ocrs** (built in, pure Rust) needs two model files (about 12 MB together, licence CC-BY-SA 4.0). Paneldeck downloads them only when you click *Download models* in the OCR options – from `huggingface.co/robertknight/ocrs` at a fixed revision – checks size and SHA-256, and stores them in the models folder under `ocr` (default `paneldeck-data\models\ocr`). They are checked again before every use; a changed file is never loaded. ocrs recognizes Latin script (English works best).
 - **Tesseract** is used when it is installed (found in `PATH`, `C:\Program Files\Tesseract-OCR`, `%LOCALAPPDATA%\Programs\Tesseract-OCR`, `/usr/bin`, `/opt/homebrew/bin` …). Languages are Tesseract's codes joined by `+` (e.g. `deu+eng`); the language data must be installed with Tesseract.
-- The built-in engine *ocrs* is not part of this version yet – choosing it gives a clear error. Paneldeck does not download anything for OCR.
+- *Automatic* uses ocrs when its models are there, otherwise Tesseract. Without either, OCR reports an error per file. Nothing is downloaded without a click.
 
 ## PDFium
 

@@ -36,6 +36,8 @@ pub struct Line {
     pub text: String,
     pub size: f64,
     pub y: f64,
+    /// Linker Rand der Zeile (für spätere Einrückungs-Erkennung).
+    #[allow(dead_code)]
     pub x: f64,
 }
 
@@ -244,7 +246,7 @@ pub fn markdown_from_lines(pages: &[(usize, Vec<Line>)], page_breaks: bool) -> S
 fn list_item(t: &str) -> Option<String> {
     let mut ch = t.chars();
     let first = ch.next()?;
-    if matches!(first, '•' | '◦' | '▪' | '‣' | '–' | '-' | '*' | '·' | '' | '■' | '□') {
+    if matches!(first, '•' | '◦' | '▪' | '‣' | '–' | '-' | '*' | '·' | '\u{f0b7}' | '■' | '□') {
         let rest = ch.as_str().trim_start();
         if !rest.is_empty() && (t.chars().nth(1).is_some_and(char::is_whitespace) || first != '-') {
             return Some(format!("- {}", escape(rest)));

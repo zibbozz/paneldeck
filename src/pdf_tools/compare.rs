@@ -58,7 +58,10 @@ pub fn joined(pages: &[String]) -> String {
 
 /// Ergebnis des Textvergleichs.
 pub struct TextDiff {
+    /// Texte mit Seitenmarken (für den Vergleichs-Reiter des Editors beim Zusammenführen).
+    #[allow(dead_code)]
     pub a: String,
+    #[allow(dead_code)]
     pub b: String,
     /// Unified-Diff (leer = gleich).
     pub unified: String,

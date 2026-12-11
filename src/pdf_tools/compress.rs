@@ -247,7 +247,7 @@ fn recode_image(doc: &mut Document, id: ObjectId, placed: Option<(f32, f32)>, dp
     let img = if target != (w, h) { img.resize_exact(target.0, target.1, image::imageops::FilterType::Triangle) } else { img };
     let gray = space == Some(Space::Gray);
     let mut buf = std::io::Cursor::new(Vec::new());
-    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
     let ok = if gray { enc.encode_image(&img.to_luma8()).is_ok() } else { enc.encode_image(&img.to_rgb8()).is_ok() };
     if !ok {
         return false;

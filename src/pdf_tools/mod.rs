@@ -22,6 +22,7 @@ pub mod font;
 pub mod job;
 pub mod markdown;
 pub mod ocr;
+pub mod ocr_models;
 pub mod protect;
 pub mod render;
 pub mod streams;
@@ -373,18 +374,6 @@ pub fn human_size(n: u64) -> String {
         format!("{n} B")
     };
     if de { s.replace('.', ",") } else { s }
-}
-
-/// PDF-Textstring lesen (UTF-16BE mit BOM, sonst PDFDocEncoding ≈ Latin-1).
-pub fn pdf_string(b: &[u8]) -> String {
-    if b.starts_with(&[0xfe, 0xff]) {
-        let u: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        String::from_utf16_lossy(&u)
-    } else if b.starts_with(&[0xef, 0xbb, 0xbf]) {
-        String::from_utf8_lossy(&b[3..]).into_owned()
-    } else {
-        b.iter().map(|&c| c as char).collect()
-    }
 }
 
 /// Textstring für PDF-Wörterbücher (ASCII direkt, sonst UTF-16BE mit BOM).

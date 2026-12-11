@@ -30,6 +30,10 @@ pdfium-render = { version = "0.9", default-features = false, features = ["pdfium
 # steckt über eframe (`default_fonts`) ohnehin im Baum; `subsetter` (MIT OR Apache-2.0) bettet nur die benutzten Glyphen ein.
 epaint_default_fonts = "0.33"
 subsetter = { version = "0.2", default-features = false }
+# Eingebaute OCR der PDF-Werkzeuge (#524): ocrs + rten (MIT OR Apache-2.0), reines Rust. Die Modelle (CC-BY-SA 4.0)
+# lädt die App nur nach Klick, gepinnt in `src/pdf_tools/ocr_models.rs`. `rten_format` liest die `.rten`-Dateien.
+ocrs = "=0.14.0"
+rten = { version = "=0.28.0", default-features = false, features = ["rten_format"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # Kalender (#164): IANA-Name der Rechner-Zeitzone für den iCal-Export (TZID); steckt über chrono ohnehin im Baum.
 iana-time-zone = "0.1"

@@ -3,8 +3,9 @@
 //!
 //! **Engines** über eine Schnittstelle ([`OcrEngine`]):
 //! - **Tesseract**, wenn im System installiert (Suchpfad bzw. Standardordner unter Windows) – wird nie geladen.
-//! - **ocrs** (reines Rust) mit mitgelieferten Modellen: kommt beim Zusammenführen dazu (Modelle sind noch nicht
-//!   gepinnt, siehe `handoff-524a.md`); bis dahin meldet [`EngineChoice::Ocrs`] „nicht verfügbar“.
+//! - **ocrs** (reines Rust, eingebaut): braucht zwei Modelle (zusammen ≈ 12 MB), die nur nach Klick geladen werden
+//!   ([`super::ocr_models`], gepinnt per Adresse, Größe und SHA-256). *Automatisch* nimmt ocrs, wenn die Modelle da
+//!   sind, sonst Tesseract.
 //!
 //! **Seitenbild:** Ist eine Seite ein reiner Scan (ein Bild, kein Text), wird das eingebettete Bild direkt erkannt
 //! (ohne PDFium, Koordinaten über die Bildmatrix). Sonst rendert PDFium die Seite (300 dpi).
@@ -50,7 +51,7 @@ pub trait OcrEngine {
 /// Engine-Wahl.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum EngineChoice {
-    /// Tesseract, wenn installiert, sonst ocrs.
+    /// ocrs, wenn die Modelle da sind, sonst Tesseract.
     Auto,
     Ocrs,
     Tesseract,
@@ -77,11 +78,13 @@ pub struct OcrOpts {
     /// Seitenbereich, leer = alle.
     pub pages: String,
     pub text_out: TextOut,
+    /// Ordner der ocrs-Modelle (`<Modellordner>/ocr`); `None` = ocrs nicht verfügbar.
+    pub models_dir: Option<PathBuf>,
 }
 
 impl Default for OcrOpts {
     fn default() -> Self {
-        OcrOpts { engine: EngineChoice::Auto, languages: "deu+eng".into(), force: false, dpi: 300, pages: String::new(), text_out: TextOut::None }
+        OcrOpts { engine: EngineChoice::Auto, languages: "deu+eng".into(), force: false, dpi: 300, pages: String::new(), text_out: TextOut::None, models_dir: None }
     }
 }
 
@@ -217,18 +220,81 @@ pub fn parse_tsv(tsv: &str) -> Vec<OcrLine> {
 /// Engine nach Wahl bereitstellen.
 pub fn engine(o: &OcrOpts) -> Result<Box<dyn OcrEngine>> {
     let tess = || find_tesseract().map(|exe| Box::new(Tesseract { exe, languages: o.languages.clone() }) as Box<dyn OcrEngine>);
+    let models = o.models_dir.as_deref().filter(|d| super::ocr_models::present(d));
     match o.engine {
         EngineChoice::Tesseract => tess().ok_or_else(|| ToolError(tr("Tesseract ist nicht installiert", "Tesseract is not installed"))),
-        EngineChoice::Ocrs => Err(ToolError(tr(
-            "Die eingebaute Texterkennung (ocrs) ist in diesem Build noch nicht enthalten – bitte Tesseract installieren",
-            "The built-in text recognition (ocrs) is not included in this build yet – please install Tesseract",
-        ))),
-        EngineChoice::Auto => tess().ok_or_else(|| {
-            ToolError(tr(
-                "Keine Texterkennung verfügbar: Tesseract ist nicht installiert, ocrs fehlt in diesem Build",
-                "No text recognition available: Tesseract is not installed, ocrs is missing in this build",
-            ))
-        }),
+        EngineChoice::Ocrs => match models {
+            Some(d) => Ok(Box::new(Ocrs::load(d)?)),
+            None => Err(ToolError(tr(
+                "Die Modelle der eingebauten Texterkennung (ocrs) fehlen – im Fenster „PDF-Werkzeuge“ unter OCR laden",
+                "The models of the built-in text recognition (ocrs) are missing – download them under OCR in the “PDF tools” window",
+            ))),
+        },
+        EngineChoice::Auto => match models {
+            Some(d) => Ok(Box::new(Ocrs::load(d)?)),
+            None => tess().ok_or_else(|| {
+                ToolError(tr(
+                    "Keine Texterkennung verfügbar: die ocrs-Modelle fehlen und Tesseract ist nicht installiert",
+                    "No text recognition available: the ocrs models are missing and Tesseract is not installed",
+                ))
+            }),
+        },
+    }
+}
+
+// ---------------------------------------------------------------- ocrs
+
+/// Eingebaute Engine ocrs (Modelle aus [`super::ocr_models`], vor dem Laden geprüft).
+pub struct Ocrs {
+    engine: ocrs::OcrEngine,
+}
+
+impl Ocrs {
+    pub fn load(dir: &Path) -> Result<Ocrs> {
+        let load = |m: &super::ocr_models::ModelFile| -> Result<rten::Model> {
+            let data = super::ocr_models::read_verified(dir, m)?;
+            rten::Model::load(data).map_err(|e| ToolError(format!("{} ({}): {e}", tr("OCR-Modell nicht lesbar", "OCR model not readable"), m.name)))
+        };
+        let params = ocrs::OcrEngineParams {
+            detection_model: Some(load(&super::ocr_models::DETECTION)?),
+            recognition_model: Some(load(&super::ocr_models::RECOGNITION)?),
+            ..Default::default()
+        };
+        let engine = ocrs::OcrEngine::new(params).map_err(|e| ToolError(format!("ocrs: {e}")))?;
+        Ok(Ocrs { engine })
+    }
+}
+
+impl OcrEngine for Ocrs {
+    fn name(&self) -> String {
+        "ocrs".into()
+    }
+
+    fn recognize(&mut self, img: &image::DynamicImage) -> Result<Vec<OcrLine>> {
+        use ocrs::TextItem;
+        let rgb = img.to_rgb8();
+        let src = ocrs::ImageSource::from_bytes(rgb.as_raw(), rgb.dimensions()).map_err(|e| ToolError(format!("ocrs: {e}")))?;
+        let input = self.engine.prepare_input(src).map_err(|e| ToolError(format!("ocrs: {e}")))?;
+        let words = self.engine.detect_words(&input).map_err(|e| ToolError(format!("ocrs: {e}")))?;
+        let lines = self.engine.find_text_lines(&input, &words);
+        let texts = self.engine.recognize_text(&input, &lines).map_err(|e| ToolError(format!("ocrs: {e}")))?;
+        let mut out = Vec::new();
+        for line in texts.into_iter().flatten() {
+            let mut l = OcrLine::default();
+            for w in line.words() {
+                let text = w.to_string();
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                let r = w.bounding_rect();
+                l.words.push(Word { text: text.to_string(), left: r.left() as f32, top: r.top() as f32, width: r.width().max(1) as f32, height: r.height().max(1) as f32 });
+            }
+            if !l.words.is_empty() {
+                out.push(l);
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -433,7 +499,3 @@ pub fn text_output(text: &[(usize, Vec<String>)], md: bool) -> String {
     s
 }
 
-/// Ist eine Datei ein ausführbares Tesseract (für die Anzeige im Dialog)?
-pub fn tesseract_label(p: &Path) -> String {
-    p.display().to_string()
-}

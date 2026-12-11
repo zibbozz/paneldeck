@@ -21,8 +21,12 @@ use crate::pdf_tools::worker::{self, Running};
 use crate::pdf_tools::{wipe, OutputOpts, Password};
 use crate::state::Lang;
 use crate::style;
-use egui::{Id, RichText};
+use eframe::egui::{self, Id, RichText};
+use crate::pdf_tools::ocr_models;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Die Werkzeuge der Liste.
@@ -87,7 +91,7 @@ impl ToolKind {
             ToolKind::Protect => lang.t("AES-256. Die Rechte sind nur ein Hinweis – PDF-Reader können sie ignorieren.", "AES-256. The permissions are only a hint – PDF readers may ignore them."),
             ToolKind::Unlock => lang.t("Nur mit bekanntem Passwort. Eine reine Rechte-Sperre braucht das Besitzer-Passwort.", "Only with a known password. A permissions-only lock needs the owner password."),
             ToolKind::Compare => lang.t("Genau zwei PDFs: Text-Unterschiede als .diff, optisch als Differenzbilder (braucht PDFium).", "Exactly two PDFs: text differences as .diff, visual differences as images (needs PDFium)."),
-            ToolKind::Ocr => lang.t("Durchsuchbares PDF mit unsichtbarer Textebene. Engine: Tesseract, wenn installiert.", "Searchable PDF with an invisible text layer. Engine: Tesseract if installed."),
+            ToolKind::Ocr => lang.t("Durchsuchbares PDF mit unsichtbarer Textebene. Engine: eingebautes ocrs (Modelle nach Klick) oder Tesseract.", "Searchable PDF with an invisible text layer. Engine: built-in ocrs (models on click) or Tesseract."),
             ToolKind::Chain => lang.t("Mehrere Schritte nacheinander, eine Ausgabedatei. Schützen kommt immer zuletzt.", "Several steps in a row, one output file. Protect always comes last."),
         }
     }
@@ -153,6 +157,27 @@ pub(crate) struct PdfToolsUi {
     log: Vec<LogLine>,
     error: Option<String>,
     done: Option<(usize, usize)>,
+    /// Ordner der ocrs-Modelle (`<Modellordner>/ocr`), jedes Bild aus den Einstellungen.
+    models_dir: PathBuf,
+    /// Zwischengespeichert: Modelle da? / Pfad von Tesseract (nicht jedes Bild auf der Platte suchen).
+    models_ok: Option<bool>,
+    tesseract: Option<Option<PathBuf>>,
+    download: Option<ModelDownload>,
+    download_msg: Option<(bool, String)>,
+}
+
+/// Laufender Download der ocrs-Modelle (nur nach Klick).
+struct ModelDownload {
+    done: Arc<AtomicU64>,
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<(), String>>,
+}
+
+impl Drop for ModelDownload {
+    /// Fenster zu: Download abbrechen (die Teildatei löscht `ocr_models::install`).
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl PdfToolsUi {
@@ -187,6 +212,11 @@ impl PdfToolsUi {
             log: Vec::new(),
             error: None,
             done: None,
+            models_dir: PathBuf::new(),
+            models_ok: None,
+            tesseract: None,
+            download: None,
+            download_msg: None,
         }
     }
 
@@ -195,6 +225,46 @@ impl PdfToolsUi {
         wipe(&mut self.user_pw2);
         wipe(&mut self.owner_pw);
         wipe(&mut self.input_pw);
+    }
+
+    fn ocr_opts(&self) -> OcrOpts {
+        OcrOpts { models_dir: Some(self.models_dir.clone()), ..self.ocr.clone() }
+    }
+
+    /// ocrs-Modelle laden (Hintergrund-Thread): Adressen nur Hugging Face, Größe und SHA-256 fest.
+    fn start_download(&mut self, ctx: &egui::Context) {
+        let dir = self.models_dir.clone();
+        let done = Arc::new(AtomicU64::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d2, c2, ctx) = (done.clone(), cancel.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = (|| -> Result<(), String> {
+                let t = super::update::http::system_transport().map_err(|e| e.text(crate::state::lang()))?;
+                let mut base = 0u64;
+                for m in ocr_models::missing(&dir) {
+                    let b0 = base;
+                    let mut fetch = |url: &str, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>| -> Result<(), String> {
+                        super::update::http::fetch_from(t.as_ref(), url, "application/octet-stream", m.size, ocr_models::allowed_url, &c2, &mut |n, _| {
+                            d2.store(b0 + n, Ordering::Relaxed);
+                            ctx.request_repaint();
+                        }, sink)
+                        .map(|_| ())
+                        .map_err(|e| match e {
+                            super::update::http::FetchError::Blocked(u) => format!("{} ({u})", crate::state::t("Adresse nicht erlaubt – nur Hugging Face über HTTPS", "Address not allowed – only Hugging Face over HTTPS")),
+                            e => e.text(crate::state::lang()),
+                        })
+                    };
+                    ocr_models::install(&dir, &m, &mut fetch).map_err(|e| e.0)?;
+                    base += m.size;
+                }
+                Ok(())
+            })();
+            let _ = tx.send(r);
+            ctx.request_repaint();
+        });
+        self.download_msg = None;
+        self.download = Some(ModelDownload { done, cancel, rx });
     }
 
     /// Auftrag aus den Eingaben; `Err` = Grund, warum Start nicht geht.
@@ -235,14 +305,14 @@ impl PdfToolsUi {
                 }
                 Tool::Compare { opts: self.compare.clone() }
             }
-            ToolKind::Ocr => Tool::Ocr { opts: self.ocr.clone() },
+            ToolKind::Ocr => Tool::Ocr { opts: self.ocr_opts() },
             ToolKind::Chain => {
                 let mut steps = Vec::new();
                 if let Some(level) = self.chain_compress {
                     steps.push(Step::Compress { level });
                 }
                 if self.chain_ocr {
-                    steps.push(Step::Ocr { opts: self.ocr.clone() });
+                    steps.push(Step::Ocr { opts: self.ocr_opts() });
                 }
                 if self.chain_protect {
                     steps.push(Step::Protect { opts: protect()? });
@@ -282,6 +352,25 @@ impl App {
     pub(super) fn pdf_tools_ui(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.pdf_tools.take() else { return };
         let lang = self.settings.language;
+        let models = ocr_models::dir(&self.settings.image_gen.models_root(&self.dir));
+        if models != p.models_dir {
+            p.models_dir = models;
+            p.models_ok = None;
+        }
+        // Download der ocrs-Modelle
+        if let Some(d) = &p.download
+            && let Ok(r) = d.rx.try_recv()
+        {
+            p.download = None;
+            p.models_ok = None;
+            p.download_msg = Some(match r {
+                Ok(()) => (true, lang.t("ocrs-Modelle geladen und geprüft.", "ocrs models downloaded and verified.").to_string()),
+                Err(e) => (false, e),
+            });
+        }
+        if p.download.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         // Meldungen des Helferprozesses abholen
         if let Some(r) = p.running.as_mut() {
             for e in r.poll() {
@@ -557,7 +646,9 @@ fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
                 }
             });
         }
-        ToolKind::Ocr => ocr_ui(ui, &mut p.ocr, lang),
+        ToolKind::Ocr => {
+            ocr_ui(ui, p, lang);
+        }
         ToolKind::Chain => {
             let mut on = p.chain_compress.is_some();
             ui.checkbox(&mut on, lang.t("1. Komprimieren", "1. Compress"));
@@ -570,7 +661,7 @@ fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
             }
             ui.checkbox(&mut p.chain_ocr, lang.t("2. Texterkennung (OCR)", "2. Text recognition (OCR)"));
             if p.chain_ocr {
-                ui.indent("chain_ocr", |ui| ocr_ui(ui, &mut p.ocr, lang));
+                ui.indent("chain_ocr", |ui| ocr_ui(ui, p, lang));
             }
             ui.checkbox(&mut p.chain_protect, lang.t("3. Schützen (zuletzt)", "3. Protect (last)"));
             if p.chain_protect {
@@ -599,14 +690,56 @@ fn level_ui(ui: &mut egui::Ui, level: &mut Level, lang: Lang) {
     });
 }
 
-fn ocr_ui(ui: &mut egui::Ui, o: &mut OcrOpts, lang: Lang) {
-    let tess = crate::pdf_tools::ocr::find_tesseract();
+fn ocr_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
+    let tess = p.tesseract.get_or_insert_with(crate::pdf_tools::ocr::find_tesseract).clone();
+    let models_ok = *p.models_ok.get_or_insert_with(|| ocr_models::present(&p.models_dir));
     ui.horizontal(|ui| {
         ui.label("Engine");
-        ui.radio_value(&mut o.engine, EngineChoice::Auto, lang.t("Automatisch", "Automatic"));
-        ui.radio_value(&mut o.engine, EngineChoice::Tesseract, "Tesseract");
-        ui.radio_value(&mut o.engine, EngineChoice::Ocrs, "ocrs");
+        ui.radio_value(&mut p.ocr.engine, EngineChoice::Auto, lang.t("Automatisch", "Automatic"))
+            .on_hover_text(lang.t("ocrs, wenn die Modelle da sind, sonst Tesseract", "ocrs if the models are there, otherwise Tesseract"));
+        ui.radio_value(&mut p.ocr.engine, EngineChoice::Ocrs, lang.t("ocrs (eingebaut)", "ocrs (built in)"));
+        ui.radio_value(&mut p.ocr.engine, EngineChoice::Tesseract, "Tesseract");
     });
+    // ocrs-Modelle: Status, Laden nur nach Klick (Größe vorher sichtbar)
+    let mut start = false;
+    let mut cancel = false;
+    ui.horizontal_wrapped(|ui| {
+        if models_ok {
+            ui.label(RichText::new(lang.t("ocrs: Modelle vorhanden.", "ocrs: models present.")).small().color(style::dim(ui)));
+        } else if let Some(d) = &p.download {
+            ui.spinner();
+            let n = d.done.load(Ordering::Relaxed);
+            ui.label(RichText::new(format!("{} {} / {}", lang.t("Lade ocrs-Modelle …", "Downloading ocrs models …"), crate::pdf_tools::human_size(n), crate::pdf_tools::human_size(ocr_models::total_size()))).small());
+            if ui.small_button(lang.t("Abbrechen", "Cancel")).clicked() {
+                cancel = true;
+            }
+        } else {
+            ui.label(RichText::new(lang.t("ocrs: Modelle fehlen.", "ocrs: models missing.")).small().color(style::dim(ui)));
+            let label = format!("{} ({})", lang.t("Modelle laden", "Download models"), crate::pdf_tools::human_size(ocr_models::total_size()));
+            if ui
+                .small_button(label)
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    lang.t("Zwei Dateien von huggingface.co/robertknight/ocrs (Lizenz CC-BY-SA 4.0), geprüft per SHA-256.", "Two files from huggingface.co/robertknight/ocrs (licence CC-BY-SA 4.0), checked with SHA-256."),
+                    ocr_models::dir(&p.models_dir).display()
+                ))
+                .clicked()
+            {
+                start = true;
+            }
+        }
+    });
+    if let Some((ok, msg)) = &p.download_msg {
+        let c = if *ok { style::dim(ui) } else { style::ui().warning };
+        ui.label(RichText::new(msg).small().color(c));
+    }
+    if start {
+        p.start_download(ui.ctx());
+    }
+    if cancel && let Some(d) = &p.download {
+        d.cancel.store(true, Ordering::Relaxed);
+    }
+    let o = &mut p.ocr;
     let status = match &tess {
         Some(p) => format!("Tesseract: {}", p.display()),
         None => lang.t("Tesseract ist nicht installiert.", "Tesseract is not installed.").to_string(),

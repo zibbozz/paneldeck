@@ -39,8 +39,9 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 
 ## OCR-Engine
 
+- **ocrs** (eingebaut, reines Rust) braucht zwei Modelldateien (zusammen etwa 12 MB, Lizenz CC-BY-SA 4.0). Paneldeck lädt sie erst nach Klick auf *Modelle laden* in den OCR-Optionen – von `huggingface.co/robertknight/ocrs` in einem festen Stand –, prüft Größe und SHA-256 und legt sie im Modellordner unter `ocr` ab (Standard `paneldeck-data\models\ocr`). Vor jeder Nutzung werden sie erneut geprüft; eine veränderte Datei wird nie geladen. ocrs erkennt lateinische Schrift (Englisch am besten).
 - **Tesseract** wird verwendet, wenn es installiert ist (gesucht in `PATH`, `C:\Program Files\Tesseract-OCR`, `%LOCALAPPDATA%\Programs\Tesseract-OCR`, `/usr/bin`, `/opt/homebrew/bin` …). Sprachen sind die Kürzel von Tesseract, mit `+` verbunden (z. B. `deu+eng`); die Sprachdaten müssen mit Tesseract installiert sein.
-- Die eingebaute Engine *ocrs* gehört noch nicht zu dieser Version – wer sie wählt, bekommt eine klare Fehlermeldung. Paneldeck lädt für OCR nichts herunter.
+- *Automatisch* nimmt ocrs, wenn die Modelle da sind, sonst Tesseract. Ohne beides meldet OCR je Datei einen Fehler. Ohne Klick wird nichts heruntergeladen.
 
 ## PDFium
 
