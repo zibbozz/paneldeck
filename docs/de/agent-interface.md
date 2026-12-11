@@ -52,6 +52,7 @@ Ein Werkzeug oberhalb der aktuellen Stufe liefert `forbidden`. Die Stufe wird im
 | `list_processes`, `read_process_output` | Lesen | Die [Prozessliste](#prozessliste): Einträge mit Status, erkannten lokalen Adressen und Fehlerzahl; die Ausgabe eines Eintrags |
 | `start_process`, `stop_process`, `restart_process` | Steuern | Einen Eintrag oder eine Gruppe der Prozessliste starten, stoppen (Strg+C, nach 5 s der ganze Baum) und neu starten |
 | `load_model` | Steuern | Ein hinzugefügtes llama.cpp-Modell laden (ab 3.4.0) |
+| `pdf_tool` | Steuern | Ein [PDF-Werkzeug](#pdf-werkzeuge) auf Dateien anwenden; Ergebnisse sind immer neue Dateien (ab 3.11.0) |
 | `list_knowledge_bases`, `search_knowledge`, `read_knowledge` | Lesen | Die [Wissensdatenbank](#wissensdatenbank): Datenbanken mit Dokumenten, hybride Suche, ein Abschnitt mit Nachbarn (ab 3.8.0) |
 | `editor_list`, `editor_read` | Lesen | Die im [Editor-Reiter](#editor) offenen Dokumente und ihre Zeilen, auch ungespeicherte Änderungen (seit 3.0.0) |
 | `editor_diff` | Lesen | Ein offenes Dokument mit seiner gespeicherten Datei, git HEAD/Index oder einem anderen offenen Dokument vergleichen: Unified Diff und geänderte Blöcke (seit 3.2.0; wie `editor_read` ohne Schalter; für Chats standardmäßig aus, siehe [Werkzeuge in kleinen Kontexten](chat.md#werkzeuge-in-kleinen-kontexten)) |
@@ -284,6 +285,15 @@ Seit 3.2.0 können Agenten mit dem [Reiter „Zeit“](time.md) arbeiten. Alle e
 - **`create_stopwatch`** (Steuern): optional `name`, `start` (Standard `true`) → `stopwatch`.
 - **`control_stopwatch`** (Steuern): `stopwatch` (Kennung) und `action` (`start`, `stop`, `lap`, `reset`) und/oder `name` → `stopwatch`. `lap` bei angehaltener Stoppuhr ergibt `not_running`.
 - Fehler: `bad_args` (unlesbare Uhrzeit, Wochentag, Dauer, Klang, Bereich, `limit` oder `offset`), `not_found` (unbekannte Kennung oder Vorlage), `not_running`, `db_unavailable`, `db_error`. Stoppen oder Zurücksetzen durch Agenten fragt nie nach der [Zeiterfassung](time.md#zeiterfassung-an-tickets).
+
+## PDF-Werkzeuge
+
+**`pdf_tool`** (Steuern, Bereich *Allgemein*, ab 3.11.0) startet eines der [PDF-Werkzeuge](pdf-tools.md) im Helferprozess und wartet auf das Ergebnis. Parameter: `tool` – `images_to_pdf`, `text_to_pdf`, `pdf_to_text`, `pdf_to_markdown`, `pdf_to_images`, `extract_images`, `compress`, `compare` oder `ocr` –, `files` (1–50 absolute Pfade mit zum Werkzeug passender Endung; `compare` genau zwei PDFs) und je nach Werkzeug `pages`, `dpi`, `format`, `quality`, `combine`, `markdown`, `page_separators`, `level` (`lossless`, `screen`, `standard`, `print`), `compare_text`, `compare_visual`, `engine` (`auto`, `ocrs`, `tesseract`), `languages`, `force`, `text_out` (`none`, `txt`, `md`) und `timeout_seconds` (10–3600, Standard 600; danach wird der Helfer beendet und der Aufruf liefert `timeout`). Die Antwort hat `ok`, `failed` und `files` mit `input`, `ok`, `outputs`, `message` und `notes` je Datei (dazu `error`, wenn der Helfer scheiterte).
+
+- Ergebnisse sind immer **neue Dateien** neben der Quelle mit dem Anhang des Werkzeugs (`-komprimiert`/`-compressed`, `-ocr`; Umwandlungen bekommen die neue Endung, Seiten `-p1` …); ein vorhandener Name bekommt ` (2)`. Nichts wird überschrieben, einen Zielordner gibt es nicht.
+- **Nie** `protect`, `unlock`, `redact` oder `sign` (`forbidden`), und ein `password` wird nie angenommen (`forbidden`) – passwortgeschützte PDFs scheitern je Datei.
+- Dateien im Datenordner von Paneldeck: `forbidden`; in einem gesperrten Projekt: `project_locked`; in einem Projekt, das du nur lesen darfst: `forbidden` / `project_level`. Eine fehlende Datei: `not_found`. Geprüft werden die Pfade wie angegeben und nach dem Auflösen von Verknüpfungen.
+- Für Chats mit lokalen Modellen ist das Werkzeug standardmäßig aus (je Modell anhakbar). PDF-Inhalte und Meldungen sind nicht vertrauenswürdig.
 
 ## Wissensdatenbank
 Seit 3.8.0 können Agenten die [Wissensdatenbank](knowledge-base.md) durchsuchen – nur lesend. Sie muss in Paneldeck eingeschaltet sein; sonst liefert jedes Werkzeug `knowledge_off`. Über MCP lässt sich nichts importieren, ändern oder löschen.

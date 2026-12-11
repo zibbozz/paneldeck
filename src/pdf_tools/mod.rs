@@ -15,6 +15,8 @@
 //! - Passwörter stehen nur in [`Password`]: `Debug` zeigt `***`, beim Verwerfen wird der Speicher überschrieben; sie
 //!   landen nie in Berichten, Protokollen oder Dateien.
 
+pub mod agent;
+pub mod chains;
 pub mod compare;
 pub mod compress;
 pub mod convert;

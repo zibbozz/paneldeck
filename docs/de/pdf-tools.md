@@ -2,7 +2,7 @@
 
 # PDF-Werkzeuge
 
-Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht und erkennt Text in PDFs – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: *Datei → PDF-Werkzeuge …*. *(Seit 3.11.0.)*
+Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht und erkennt Text in PDFs – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). *(Seit 3.11.0.)*
 
 Links steht die Werkzeugliste mit Suchfeld. Rechts: die Dateien, die Optionen des Werkzeugs, die Ausgabe und **Start**. Darunter zeigt eine Zeile je Datei das Ergebnis, die geschriebenen Dateien (Klick = im Ordner zeigen) und Hinweise.
 
@@ -23,7 +23,7 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 | Entsperren | Entfernt den Schutz, wenn du ein Passwort kennst. Eine Datei mit reiner Rechte-Sperre (öffnet ohne Passwort) braucht das **Besitzer-Passwort**. |
 | Vergleichen | Genau zwei PDFs. *Text*: eine `.diff`-Datei (Unified-Format, mit einer Markierungszeile je Seite) und die geänderten Seiten im Bericht. *Optisch*: je geänderter Seite ein Bild mit den Unterschieden – rot = nur in der ersten Datei, grün = nur in der zweiten, orange = geändert (braucht PDFium). |
 | Texterkennung (OCR) | Fügt eine unsichtbare Textebene hinzu, damit das PDF durchsuchbar und kopierbar wird; wahlweise zusätzlich eine `.txt` oder `.md` mit dem erkannten Text. Seiten mit Text werden übersprungen, außer *Auch Seiten mit Text neu erkennen* ist an. Gescannte Seiten (ein Bild über die Seite) werden direkt gelesen; andere Seiten muss PDFium erst zeichnen. |
-| Werkzeugkette | Komprimieren → OCR → Schützen in einem Lauf, eine Ausgabedatei. Schützen kommt immer zuletzt. |
+| Werkzeugkette | Komprimieren → OCR → Schützen in einem Lauf, eine Ausgabedatei. Schützen kommt immer zuletzt. Die gewählten Schritte und Optionen lassen sich als **Vorlage** speichern (Name + *Als Vorlage speichern*; *Laden …* und *Löschen* an derselben Stelle). Vorlagen liegen in `pdf-chains.json` im Datenordner; **Passwörter werden nie gespeichert** – beim *Schützen* merkt sich eine Vorlage nur die Rechte, die Passwörter werden bei jedem Lauf abgefragt. |
 
 ## Ausgabe
 
@@ -52,5 +52,17 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 PDFs von außen gelten als feindliche Eingabe:
 
 - Die Arbeit läuft in einem eigenen Helferprozess (`paneldeck --pdf-tools-worker`, intern). Lässt eine Datei ihn abstürzen oder hängen, scheitert nur dieser Auftrag; *Abbrechen* und Schließen des Fensters beenden ihn.
+- Der Helfer hat eine **Speichergrenze**: der halbe Arbeitsspeicher, mindestens 2 GB, höchstens 8 GB (Windows: ein Job-Objekt, das den Helfer auch beendet, wenn Paneldeck endet; Linux: `RLIMIT_DATA`; macOS: nur die Grenzen unten). Braucht eine Datei mehr, scheitert sie mit „Der Helferprozess wurde unerwartet beendet“.
 - Grenzen: Dateien bis 512 MiB, bis 10 000 Seiten, entpackte Ströme bis 256 MiB, Bilder bis 120 Megapixel, Textausgabe bis 32 MiB, verschachtelte Formulare bis 8 Ebenen.
 - JavaScript, Formular-Aktionen und eingebettete Dateien eines PDFs werden nie ausgeführt oder geöffnet.
+
+## Agenten (MCP)
+
+Mit der Stufe **Steuern** (Bereich *Allgemein*) können Agenten die PDF-Werkzeuge über das MCP-Werkzeug `pdf_tool` starten: Bilder/Text → PDF, PDF → Text/Markdown/Bilder, Bilder herausziehen, Komprimieren, Vergleichen und OCR – auf bis zu 50 Dateien je Aufruf; der Aufruf wartet auf das Ergebnis (`timeout_seconds`, Standard 600). Die Regeln:
+
+- Ergebnisse sind immer **neue Dateien** neben der Quelle (mit dem Anhang des Werkzeugs bzw. `name (2).pdf`, wenn der Name schon existiert); nichts wird überschrieben, einen Zielordner gibt es nicht.
+- **Nie** Schützen, Entsperren, Schwärzen oder Signieren und **nie Passwörter** – passwortgeschützte PDFs scheitern.
+- Nur Dateien mit zum Werkzeug passender Endung (Bilder, `.txt`/`.md`/… oder `.pdf`). Dateien im Datenordner von Paneldeck, in gesperrten Projekten und in Projekten, die der Agent nur lesen darf, werden abgelehnt.
+- Jeder Aufruf steht im Aufrufprotokoll (*Einstellungen → Agenten*). Für Chats mit lokalen Modellen ist das Werkzeug standardmäßig aus und je Modell anhakbar.
+
+Siehe [Agenten-Schnittstelle](agent-interface.md#pdf-werkzeuge).

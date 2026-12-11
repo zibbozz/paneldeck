@@ -2623,6 +2623,37 @@ c.close()
     Skip 'Konsolen-Host und DLL-Suche' 'keine conpty.dll/OpenConsole.exe neben der .exe (tools\fetch-conpty.ps1)'
   }
 
+  Write-Host "== PDF-Werkzeuge (#524): pdf_tool (Stufe Steuern, nur neue Dateien)" -ForegroundColor Cyan
+  Set-Level 'Read' -Empty
+  Check 'pdf_tool: fehlt in tools/list bei Lesen' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -notcontains 'pdf_tool')
+  Set-Level 'Control' -Empty
+  Check 'pdf_tool: in tools/list bei Steuern' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'pdf_tool')
+  $pdfDir = New-Item -ItemType Directory -Force "$work\pdf"
+  $md = "$pdfDir
+otiz.md"
+  [IO.File]::WriteAllText($md, "# Titel Smoke`n`nAbsatz mit **fett** und einem [Link](https://example.org).`n`n- eins`n- zwei`n", (New-Object Text.UTF8Encoding $false))
+  $r = Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @($md) } 120000
+  $out = if ($r.data) { @($r.data.files)[0].outputs } else { @() }
+  Check 'pdf_tool text_to_pdf: neue Datei notiz.pdf' (-not $r.err -and $r.data.ok -eq 1 -and @($out).Count -eq 1 -and (Test-Path -LiteralPath @($out)[0]) -and @($out)[0] -like '*notiz.pdf') $r.text
+  $pdf = "$pdfDir
+otiz.pdf"
+  $r = Tool 'pdf_tool' @{ tool = 'pdf_to_text'; files = @($pdf) } 120000
+  $txt = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool pdf_to_text: Text mit Titel' (-not $r.err -and $txt -and (Test-Path -LiteralPath $txt) -and ([IO.File]::ReadAllText($txt) -match 'Titel Smoke')) $r.text
+  $r = Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @($md) } 120000
+  $out2 = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool: zweiter Lauf ueberschreibt nicht (notiz (2).pdf)' (-not $r.err -and $out2 -like '*notiz (2).pdf' -and (Test-Path -LiteralPath $pdf)) $r.text
+  foreach ($t in 'protect', 'unlock', 'redact', 'sign') {
+    Check "pdf_tool: $t -> forbidden" ((Code (Tool 'pdf_tool' @{ tool = $t; files = @($pdf) })) -eq 'forbidden')
+  }
+  Check 'pdf_tool: Passwort-Argument abgelehnt' (@('forbidden', 'bad_args') -contains (Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @($pdf); password = 'geheim' })))
+  Check 'pdf_tool: text_to_pdf auf ipc.json -> bad_args (Endung)' ((Code (Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @("$data\ipc.json") })) -eq 'bad_args')
+  Copy-Item -LiteralPath $pdf "$data\smoke-x.pdf" -Force
+  Check 'pdf_tool: PDF im Datenordner -> forbidden' ((Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @("$data\smoke-x.pdf") })) -eq 'forbidden')
+  Remove-Item -LiteralPath "$data\smoke-x.pdf" -Force -ErrorAction SilentlyContinue
+  Check 'pdf_tool: fehlende Datei -> not_found' ((Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @("$pdfDir\fehlt.pdf") })) -eq 'not_found')
+  Check 'pdf_tool: compare mit einer Datei -> bad_args' ((Code (Tool 'pdf_tool' @{ tool = 'compare'; files = @($pdf) })) -eq 'bad_args')
+
   Write-Host "== Aufraeumen (#307): cleanup_sizes und vorgemerkter Lauf im Test-Datenordner" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)

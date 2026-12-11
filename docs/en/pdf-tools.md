@@ -2,7 +2,7 @@
 
 # PDF tools
 
-The window **PDF tools** converts, compresses, protects, compares and recognizes PDFs – one file or many at once. Open it from the Editor tab: *File → PDF tools …*. *(Since 3.11.0.)*
+The window **PDF tools** converts, compresses, protects, compares and recognizes PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). *(Since 3.11.0.)*
 
 On the left is the tool list with a search field. On the right: the files, the options of the tool, the output and **Start**. Below, a line per file shows the result, the files written (click = show in folder) and notes.
 
@@ -23,7 +23,7 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 | Unlock | Removes the protection when you know a password. A file that only has permissions (opens without a password) needs the **owner password**. |
 | Compare | Exactly two PDFs. *Text*: a `.diff` file (unified format, with a marker line per page) and the changed pages in the report. *Visual*: per changed page an image with the differences – red = only in the first file, green = only in the second, orange = changed (needs PDFium). |
 | Text recognition (OCR) | Adds an invisible text layer so the PDF becomes searchable and copyable; optionally also a `.txt` or `.md` with the recognized text. Pages that already have text are skipped unless *Also recognize pages that have text* is on. Scanned pages (one image covering the page) are read directly; other pages need PDFium to be rendered. |
-| Tool chain | Compress → OCR → protect in one run, one output file. Protect always comes last. |
+| Tool chain | Compress → OCR → protect in one run, one output file. Protect always comes last. Save the chosen steps and options as a **template** (name + *Save as template*; *Load …* and *Delete* in the same place). Templates are stored in `pdf-chains.json` in the data folder; **passwords are never saved** – for *Protect* a template keeps only the permissions, the passwords are asked for every run. |
 
 ## Output
 
@@ -52,5 +52,17 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 PDFs from elsewhere are treated as hostile input:
 
 - The work runs in a separate helper process (`paneldeck --pdf-tools-worker`, internal). If a file makes it crash or hang, only that job fails; *Cancel* and closing the window end it.
+- The helper has a **memory limit**: half the RAM, at least 2 GB and at most 8 GB (Windows: a job object that also ends the helper when Paneldeck ends; Linux: `RLIMIT_DATA`; macOS: only the limits below). A file that needs more fails with "The helper process stopped unexpectedly".
 - Limits: files up to 512 MiB, up to 10,000 pages, decompressed streams up to 256 MiB, images up to 120 megapixels, text output up to 32 MiB, nested forms up to 8 levels.
 - JavaScript, form actions and embedded files in a PDF are never run or opened.
+
+## Agents (MCP)
+
+With the level **Control** (area *General*) agents can run the PDF tools with the MCP tool `pdf_tool`: images/text → PDF, PDF → text/Markdown/images, extract images, compress, compare and OCR – on up to 50 files per call; the call waits for the result (`timeout_seconds`, default 600). The rules:
+
+- Results are always **new files** next to the source (with the tool's suffix, or `name (2).pdf` if the name exists); nothing is overwritten and there is no target folder.
+- **Never** protect, unlock, redact or sign, and **never passwords** – password-protected PDFs fail.
+- Only files whose extension fits the tool (images, `.txt`/`.md`/… or `.pdf`). Files in Paneldeck's data folder, in locked projects and in projects the agent may only read are refused.
+- Every call is in the call log (*Settings → Agents*). For chats with local models the tool is off by default and can be ticked per model.
+
+See the [agent interface](agent-interface.md#pdf-tools).

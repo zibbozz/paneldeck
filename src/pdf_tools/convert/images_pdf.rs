@@ -139,10 +139,11 @@ pub fn orientation_matrix(o: Orientation) -> [i32; 6] {
         Orientation::Rotate90 => [0, -1, 1, 0, 0, 1],
         // 270° im Uhrzeigersinn: (u, v) → (1 − v, u)
         Orientation::Rotate270 => [0, 1, -1, 0, 1, 0],
-        // Spiegeln an der Diagonale oben rechts–unten links: (u, v) → (v, u)
-        Orientation::Rotate90FlipH => [0, 1, 1, 0, 0, 0],
+        // EXIF 5 (90° + waagrecht spiegeln = Transponieren, Bildpunkt (x, y) → (y, x)):
         // Spiegeln an der Diagonale oben links–unten rechts: (u, v) → (1 − v, 1 − u)
-        Orientation::Rotate270FlipH => [0, -1, -1, 0, 1, 1],
+        Orientation::Rotate90FlipH => [0, -1, -1, 0, 1, 1],
+        // EXIF 7 (270° + waagrecht spiegeln): Spiegeln an der Diagonale oben rechts–unten links: (u, v) → (v, u)
+        Orientation::Rotate270FlipH => [0, 1, 1, 0, 0, 0],
     }
 }
 

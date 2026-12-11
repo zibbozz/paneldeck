@@ -534,7 +534,12 @@ fn ocr_adds_invisible_searchable_text_to_scans() {
     assert_eq!(seen.last(), Some(&(2, 2)));
     let text = text_of(&r.pdf);
     assert!(text.contains("Gescannter") && text.contains("Größentext"), "{text:?}");
-    assert!(r.pdf.windows(4).any(|w| w == b"3 Tr"), "invisible render mode");
+    // Inhaltsströme sind komprimiert → entpackt prüfen
+    let lo = load_pdf(&r.pdf, None).unwrap();
+    for (_, pid) in lo.doc.get_pages() {
+        let c = lo.doc.get_page_content(pid).unwrap();
+        assert!(c.windows(4).any(|w| w == b"3 Tr"), "invisible render mode");
+    }
     assert!(ocr::text_output(&r.text, false).contains("Gescannter Größentext"));
     // zweiter Lauf: Seiten haben jetzt Text → übersprungen (ohne „neu erkennen“)
     let mut l = load_pdf(&r.pdf, None).unwrap();
@@ -835,4 +840,123 @@ fn render_text_image(text: &str, px: f32) -> image::GrayImage {
         }
     }
     img
+}
+
+// ------------------------------------------------------------ Vorlagen der Werkzeugketten
+
+#[test]
+fn chain_templates_roundtrip_without_passwords_or_paths() {
+    use super::chains::{self, ChainTemplate};
+    let d = tmp("chains");
+    assert!(chains::load(&d).is_empty(), "keine Datei = keine Vorlagen");
+    let ocr = OcrOpts { models_dir: Some(PathBuf::from("C:/geheim/models/ocr")), languages: "deu".into(), ..Default::default() };
+    let rights = Rights { print: false, ..Default::default() };
+    let mut list = Vec::new();
+    chains::upsert(&mut list, ChainTemplate::new("  Scan\u{7}archiv ", Some(Level::Screen), Some(ocr), Some(rights.clone()))).unwrap();
+    assert_eq!(list[0].name, "Scanarchiv");
+    assert_eq!(list[0].ocr.as_ref().unwrap().models_dir, None, "kein Rechnerpfad in der Vorlage");
+    // gleicher Name (andere Schreibweise) ersetzt
+    chains::upsert(&mut list, ChainTemplate::new("scanarchiv", Some(Level::Print), None, None)).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].compress, Some(Level::Print));
+    assert_eq!(chains::upsert(&mut list, ChainTemplate::new("leer", None, None, None)), Err("empty"));
+    assert_eq!(chains::upsert(&mut list, ChainTemplate::new("  ", Some(Level::Print), None, None)), Err("name"));
+    chains::upsert(&mut list, ChainTemplate::new("Schutz", None, None, Some(rights.clone()))).unwrap();
+    chains::save(&d, &list).unwrap();
+    let raw = std::fs::read_to_string(chains::path(&d)).unwrap();
+    assert!(!raw.to_lowercase().contains("password") && !raw.contains("geheim"), "{raw}");
+    let back = chains::load(&d);
+    assert_eq!(back, list);
+    assert_eq!(back[1].protect, Some(rights));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn helper_memory_limit_is_half_the_ram_within_bounds() {
+    use super::worker::memory_limit;
+    const G: u64 = 1 << 30;
+    assert_eq!(memory_limit(None), 4 * G);
+    assert_eq!(memory_limit(Some(2 * G)), 2 * G, "mindestens 2 GiB");
+    assert_eq!(memory_limit(Some(12 * G)), 6 * G);
+    assert_eq!(memory_limit(Some(128 * G)), 8 * G, "höchstens 8 GiB");
+}
+
+// ------------------------------------------------------------ MCP `pdf_tool`
+
+#[test]
+fn agent_plan_builds_safe_jobs_and_refuses_the_rest() {
+    use super::agent::{self, plan};
+    use serde_json::json;
+    let abs = if cfg!(windows) { "C:\\daten\\a.pdf" } else { "/daten/a.pdf" };
+    let abs2 = if cfg!(windows) { "C:\\daten\\b.pdf" } else { "/daten/b.pdf" };
+    let code = |v: serde_json::Value| plan(&v, None).unwrap_err().0;
+    for t in agent::REFUSED {
+        assert_eq!(code(json!({"tool": t, "files": [abs]})), "forbidden", "{t}");
+    }
+    assert_eq!(code(json!({"tool": "compress", "files": [abs], "password": "x"})), "forbidden", "nie Passwörter");
+    assert_eq!(code(json!({"tool": "explode", "files": [abs]})), "bad_args");
+    assert_eq!(code(json!({"tool": "compress", "files": []})), "bad_args");
+    assert_eq!(code(json!({"tool": "compress", "files": ["a.pdf"]})), "bad_args", "relativer Pfad");
+    assert_eq!(code(json!({"tool": "compress", "files": [abs, abs]})), "bad_args", "doppelt");
+    let ipc = if cfg!(windows) { "C:\\daten\\ipc.json" } else { "/daten/ipc.json" };
+    assert_eq!(code(json!({"tool": "text_to_pdf", "files": [ipc]})), "bad_args", "nur passende Endungen");
+    assert_eq!(code(json!({"tool": "compare", "files": [abs]})), "bad_args");
+    assert_eq!(code(json!({"tool": "compare", "files": [abs, abs2], "compare_text": false})), "bad_args");
+    assert_eq!(code(json!({"tool": "pdf_to_images", "files": [abs], "dpi": 5000})), "bad_args");
+    assert_eq!(code(json!({"tool": "pdf_to_text", "files": [abs], "pages": "5-1"})), "bad_args");
+    assert_eq!(code(json!({"tool": "compress", "files": [abs], "level": "ultra"})), "bad_args");
+    let too_many: Vec<String> = (0..=agent::MAX_FILES).map(|i| abs.replace("a.pdf", &format!("{i}.pdf"))).collect();
+    assert_eq!(code(json!({"tool": "compress", "files": too_many})), "bad_args");
+    // Gültig: neue Datei mit Anhang, nie überschreiben, kein Zielordner, kein Passwort
+    let p = plan(&json!({"tool": "compress", "files": [abs], "level": "screen"}), None).unwrap();
+    assert_eq!(p.job.tool, Tool::Compress { level: Level::Screen });
+    assert!(!p.job.output.overwrite && p.job.output.dir.is_none() && !p.job.output.suffix.is_empty() && p.job.password.is_none());
+    assert_eq!(p.timeout, std::time::Duration::from_secs(agent::DEFAULT_TIMEOUT));
+    let models = PathBuf::from("/m/ocr");
+    let p = plan(&json!({"tool": "ocr", "files": [abs], "engine": "tesseract", "text_out": "md", "timeout_seconds": 60}), Some(models.clone())).unwrap();
+    let Tool::Ocr { opts } = &p.job.tool else { panic!() };
+    assert_eq!((opts.engine, opts.text_out, opts.models_dir.clone()), (ocr::EngineChoice::Tesseract, ocr::TextOut::Md, Some(models)));
+    assert_eq!(p.timeout.as_secs(), 60);
+    assert!(p.job.tool.allowed_for_agent());
+    let p = plan(&json!({"tool": "compare", "files": [abs, abs2], "compare_visual": true}), None).unwrap();
+    assert!(matches!(&p.job.tool, Tool::Compare { opts } if opts.text && opts.visual));
+    let img = if cfg!(windows) { "C:\\daten\\foto.JPG" } else { "/daten/foto.JPG" };
+    assert!(matches!(plan(&json!({"tool": "images_to_pdf", "files": [img]}), None).unwrap().job.tool, Tool::ImagesToPdf { combine: true, .. }));
+}
+
+#[test]
+fn agent_inputs_are_checked_on_disk_and_by_the_hub() {
+    use super::agent::{check_inputs, plan};
+    use serde_json::json;
+    let d = tmp("agent");
+    let pdf = d.join("a.pdf");
+    std::fs::write(&pdf, simple_pdf(&["x"], "t")).unwrap();
+    let job = |f: &std::path::Path| plan(&json!({"tool": "compress", "files": [f.to_string_lossy()]}), None).unwrap().job;
+    let open = |_: &std::path::Path| -> Option<(String, String)> { None };
+    assert!(check_inputs(&job(&pdf), &open).is_ok());
+    assert_eq!(check_inputs(&job(&d.join("fehlt.pdf")), &open).unwrap_err().0, "not_found");
+    std::fs::create_dir_all(d.join("ordner.pdf")).unwrap();
+    assert_eq!(check_inputs(&job(&d.join("ordner.pdf")), &open).unwrap_err().0, "bad_args");
+    let deny = |p: &std::path::Path| -> Option<(String, String)> { p.to_string_lossy().contains("pd-pdftools-agent").then(|| ("project_locked".to_string(), "x".to_string())) };
+    assert_eq!(check_inputs(&job(&pdf), &deny).unwrap_err().0, "project_locked");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn agent_reply_lists_files_and_errors() {
+    use super::agent::reply;
+    let ev = vec![
+        Event::Progress { file: 0, files: 2, text: "a".into() },
+        Event::File(job::FileReport { input: PathBuf::from("a.pdf"), ok: true, outputs: vec![PathBuf::from("a-c.pdf")], message: "ok".into(), notes: vec!["n".into()] }),
+        Event::File(job::FileReport { input: PathBuf::from("b.pdf"), ok: false, outputs: vec![], message: "kaputt".into(), notes: vec![] }),
+        Event::Done { ok: 1, failed: 1 },
+    ];
+    let v = reply(&ev);
+    assert_eq!((v["ok"].as_u64(), v["failed"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(v["files"][0]["outputs"][0], "a-c.pdf");
+    assert_eq!(v["files"][1]["message"], "kaputt");
+    assert!(v.get("error").is_none());
+    let v = reply(&[Event::Error { message: "abgestürzt".into() }]);
+    assert_eq!(v["error"], "abgestürzt");
+    assert_eq!(v["ok"], 0);
 }

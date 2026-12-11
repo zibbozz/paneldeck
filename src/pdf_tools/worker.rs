@@ -19,6 +19,12 @@ pub const TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 /// Größte Zeile einer Meldung.
 const MAX_LINE: usize = 1 << 20;
 
+/// Speichergrenze des Helfers aus dem Arbeitsspeicher des Rechners: die Hälfte, mindestens 2 GiB, höchstens 8 GiB
+/// (unbekannt: 4 GiB). Windows: Job Object, Linux: `RLIMIT_DATA` (`platform::process::MemoryLimit`).
+pub fn memory_limit(total_ram: Option<u64>) -> u64 {
+    total_ram.map(|t| t / 2).unwrap_or(4 << 30).clamp(2 << 30, 8 << 30)
+}
+
 /// Einstieg des Helferprozesses. Exit-Code 0 = Auftrag gelaufen (einzelne Dateien können fehlgeschlagen sein).
 pub fn run_child() -> i32 {
     let mut buf = String::new();
@@ -53,6 +59,8 @@ pub struct Running {
     rx: Receiver<Event>,
     started: Instant,
     finished: bool,
+    /// Speichergrenze (Windows: Job Object; schließt beim Verwerfen und beendet dabei einen noch laufenden Helfer).
+    _limit: Option<crate::platform::process::MemoryLimit>,
 }
 
 /// Auftrag im Helferprozess starten (`exe` = dieses Programm).
@@ -66,7 +74,12 @@ pub fn spawn_with(exe: &std::path::Path, job: &Job) -> Result<Running, String> {
     let mut cmd = std::process::Command::new(exe);
     cmd.arg(CHILD_FLAG).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     crate::platform::process::hide_window(&mut cmd);
+    let limit = memory_limit(crate::llm::llamacpp::memory::total_ram());
+    crate::platform::process::limit_memory_before_spawn(&mut cmd, limit);
+    crate::platform::process::die_with_parent(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("PDF tools: {e}"))?;
+    // Grenze setzen, bevor der Helfer seinen Auftrag bekommt (bis dahin wartet er nur auf stdin).
+    let limit = crate::platform::process::limit_memory(&child, limit);
     let mut json = serde_json::to_string(job).map_err(|e| e.to_string())?;
     let w = child.stdin.take().map(|mut s| s.write_all(json.as_bytes()));
     super::wipe(&mut json);
@@ -92,7 +105,7 @@ pub fn spawn_with(exe: &std::path::Path, job: &Job) -> Result<Running, String> {
             }
         }
     });
-    Ok(Running { child, rx, started: Instant::now(), finished: false })
+    Ok(Running { child, rx, started: Instant::now(), finished: false, _limit: limit })
 }
 
 impl Running {
@@ -115,7 +128,7 @@ impl Running {
                     if !self.finished {
                         self.finished = true;
                         let _ = self.child.wait();
-                        out.push(Event::Error { message: crate::state::t("Der Helferprozess wurde unerwartet beendet (beschädigtes PDF?)", "The helper process stopped unexpectedly (damaged PDF?)").to_string() });
+                        out.push(Event::Error { message: crate::state::t("Der Helferprozess wurde unerwartet beendet (beschädigtes PDF oder Speichergrenze erreicht?)", "The helper process stopped unexpectedly (damaged PDF or memory limit reached?)").to_string() });
                     }
                     break;
                 }

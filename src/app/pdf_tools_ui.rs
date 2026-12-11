@@ -22,6 +22,7 @@ use crate::pdf_tools::{wipe, OutputOpts, Password};
 use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, Id, RichText};
+use crate::pdf_tools::chains::{self, ChainTemplate};
 use crate::pdf_tools::ocr_models;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -164,6 +165,12 @@ pub(crate) struct PdfToolsUi {
     tesseract: Option<Option<PathBuf>>,
     download: Option<ModelDownload>,
     download_msg: Option<(bool, String)>,
+    /// Datenordner (Vorlagen der Werkzeugketten, `pdf-chains.json`).
+    data_dir: PathBuf,
+    /// Vorlagen der Werkzeugketten (beim ersten Zeigen geladen).
+    chains: Option<Vec<ChainTemplate>>,
+    chain_name: String,
+    chain_msg: Option<(bool, String)>,
 }
 
 /// Laufender Download der ocrs-Modelle (nur nach Klick).
@@ -217,6 +224,10 @@ impl PdfToolsUi {
             tesseract: None,
             download: None,
             download_msg: None,
+            data_dir: PathBuf::new(),
+            chains: None,
+            chain_name: String::new(),
+            chain_msg: None,
         }
     }
 
@@ -352,6 +363,10 @@ impl App {
     pub(super) fn pdf_tools_ui(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.pdf_tools.take() else { return };
         let lang = self.settings.language;
+        if p.data_dir != self.dir {
+            p.data_dir = self.dir.clone();
+            p.chains = None;
+        }
         let models = ocr_models::dir(&self.settings.image_gen.models_root(&self.dir));
         if models != p.models_dir {
             p.models_dir = models;
@@ -650,6 +665,8 @@ fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
             ocr_ui(ui, p, lang);
         }
         ToolKind::Chain => {
+            chain_templates_ui(ui, p, lang);
+            ui.add_space(4.0);
             let mut on = p.chain_compress.is_some();
             ui.checkbox(&mut on, lang.t("1. Komprimieren", "1. Compress"));
             if on {
@@ -672,6 +689,82 @@ fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
     if p.tool.needs_password_input() {
         let label = if p.tool == ToolKind::Unlock { lang.t("Passwort (Öffnen- oder Besitzer-):", "Password (open or owner):") } else { lang.t("Passwort der Eingabe (falls geschützt):", "Password of the input (if protected):") };
         password_field(ui, label, &mut p.input_pw);
+    }
+}
+
+/// Vorlagen der Werkzeugkette: laden, unter einem Namen speichern, löschen (ohne Passwörter).
+fn chain_templates_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
+    let dir = p.data_dir.clone();
+    let list = p.chains.get_or_insert_with(|| chains::load(&dir));
+    let mut load = None;
+    ui.horizontal(|ui| {
+        ui.label(lang.t("Vorlage", "Template"));
+        egui::ComboBox::from_id_salt("pdf_chain_tpl").selected_text(lang.t("Laden …", "Load …")).show_ui(ui, |ui| {
+            if list.is_empty() {
+                ui.label(RichText::new(lang.t("Noch keine Vorlagen", "No templates yet")).small().color(style::dim(ui)));
+            }
+            for (i, t) in list.iter().enumerate() {
+                if ui.selectable_label(false, &t.name).clicked() {
+                    load = Some(i);
+                }
+            }
+        });
+    });
+    let name = chains::clean_name(&p.chain_name);
+    let exists = list.iter().position(|t| !name.is_empty() && t.name.to_lowercase() == name.to_lowercase());
+    let (mut save, mut delete) = (false, false);
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut p.chain_name).hint_text(lang.t("Name der Vorlage", "Template name")).desired_width(160.0));
+        let label = if exists.is_some() { lang.t("Vorlage ersetzen", "Replace template") } else { lang.t("Als Vorlage speichern", "Save as template") };
+        if ui
+            .add_enabled(!name.is_empty(), egui::Button::new(label))
+            .on_hover_text(lang.t("Speichert Schritte und Optionen im Datenordner (pdf-chains.json). Passwörter werden nie gespeichert.", "Saves steps and options in the data folder (pdf-chains.json). Passwords are never saved."))
+            .clicked()
+        {
+            save = true;
+        }
+        if exists.is_some() && ui.button(lang.t("Löschen", "Delete")).clicked() {
+            delete = true;
+        }
+    });
+    if let Some(i) = load {
+        let t = list[i].clone();
+        p.chain_compress = t.compress;
+        p.chain_ocr = t.ocr.is_some();
+        if let Some(o) = t.ocr {
+            p.ocr = o;
+        }
+        p.chain_protect = t.protect.is_some();
+        if let Some(r) = t.protect {
+            p.rights = r;
+        }
+        p.chain_name = t.name;
+        p.chain_msg = None;
+    }
+    if save || delete {
+        let mut next = list.clone();
+        let r = if delete {
+            next.retain(|t| t.name.to_lowercase() != name.to_lowercase());
+            Ok(())
+        } else {
+            let t = ChainTemplate::new(&name, p.chain_compress, p.chain_ocr.then(|| p.ocr.clone()), p.chain_protect.then(|| p.rights.clone()));
+            chains::upsert(&mut next, t).map_err(|why| match why {
+                "empty" => lang.t("Mindestens einen Schritt wählen", "Choose at least one step").to_string(),
+                "full" => format!("{} {}", lang.t("Höchstens", "At most"), chains::MAX_TEMPLATES),
+                _ => lang.t("Name fehlt", "Name missing").to_string(),
+            })
+        };
+        p.chain_msg = Some(match r.and_then(|()| chains::save(&dir, &next).map_err(|e| e.to_string())) {
+            Ok(()) => {
+                *list = next;
+                (true, if delete { lang.t("Vorlage gelöscht.", "Template deleted.") } else { lang.t("Vorlage gespeichert (ohne Passwörter).", "Template saved (without passwords).") }.to_string())
+            }
+            Err(e) => (false, e),
+        });
+    }
+    if let Some((ok, msg)) = &p.chain_msg {
+        let c = if *ok { style::dim(ui) } else { style::ui().warning };
+        ui.label(RichText::new(msg).small().color(c));
     }
 }
 

@@ -452,7 +452,24 @@ fn link_at(chars: &[char], open: usize) -> Option<(String, String, usize)> {
     if chars.get(close + 1) != Some(&'(') {
         return None;
     }
-    let end = (close + 2..chars.len()).find(|&k| chars[k] == ')')?;
+    // Klammern im Ziel ausbalancieren (CommonMark): `[x](a(b)c)` endet erst an der äußeren `)`.
+    let mut paren = 0usize;
+    let mut end = None;
+    let mut k = close + 2;
+    while k < chars.len() {
+        match chars[k] {
+            '\\' => k += 1,
+            '(' => paren += 1,
+            ')' if paren == 0 => {
+                end = Some(k);
+                break;
+            }
+            ')' => paren -= 1,
+            _ => {}
+        }
+        k += 1;
+    }
+    let end = end?;
     let text: String = chars[open + 1..close].iter().collect();
     let inner: String = chars[close + 2..end].iter().collect();
     let url = inner.split_whitespace().next().unwrap_or("").trim_matches(['<', '>']).to_string();

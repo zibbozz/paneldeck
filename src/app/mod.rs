@@ -495,6 +495,8 @@ enum Action {
     SaveActions(SaPaletteCmd),
     OpenTemplates,
     OpenCosts,
+    /// Fenster „PDF-Werkzeuge“ (#524), optional mit vorgewähltem Werkzeug (Befehls-Palette).
+    PdfTools(Option<pdf_tools_ui::ToolKind>),
     TemplateStart(usize),
     /// Vorlage starten, mit Ziel (Ordner, Bereich; #244).
     TemplateStartAt(usize, tpl_lib::TplAt),
@@ -4807,6 +4809,10 @@ impl App {
                 self.templates_open = true;
             }
             Action::OpenCosts => self.cost_open = true,
+            Action::PdfTools(tool) => {
+                self.want_focus = None;
+                self.pdf_tools_open(tool, Vec::new());
+            }
             Action::TemplateDeleteAsk(i) => {
                 if let Some(t) = self.templates.get(i) {
                     self.confirm_close = Some(closing::CloseAsk::new(closing::CloseTarget::DeleteTemplate(i, t.name.clone())));
