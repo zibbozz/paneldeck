@@ -747,9 +747,11 @@ mod tests {
         assert!(t.fields[0].value.is_empty());
         t.redo(crate::state::Lang::En);
         assert_eq!(t.fields[0].value, vec!["Ann".to_string()]);
-        let info = t.info_json();
-        assert_eq!(info["fields"][0]["name"], "name");
-        assert_eq!(info["pages"], 2);
+        let st = t.agent_state();
+        assert_eq!(st.fields[0].name, "name");
+        assert_eq!(st.pages.len(), 2);
+        assert!(st.editable && !st.encrypted && !st.need_password && !st.broken);
+        assert!(t.text_job().is_some(), "ohne Passwortabfrage gibt es einen Text-Lauf");
     }
 
     #[test]
