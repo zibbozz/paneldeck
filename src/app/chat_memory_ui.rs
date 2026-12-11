@@ -254,7 +254,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = egui::Context::default();
         let mut s = MemorySettings::default();
-        let mut frame = |s: &mut MemorySettings| {
+        let frame = |s: &mut MemorySettings| {
             let mut changed = false;
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| changed = memory_section(ui, Lang::En, s, &dir));
