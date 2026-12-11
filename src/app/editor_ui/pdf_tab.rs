@@ -674,46 +674,29 @@ impl PdfTab {
         self.view_dirty = true;
     }
 
-    /// Für Agenten (Stufe Lesen): Felder, Anmerkungen, Seiten – ohne Passwort und ohne Unterschriftsbilder.
-    pub fn info_json(&self) -> serde_json::Value {
-        use serde_json::json;
-        let fields: Vec<serde_json::Value> = self
-            .fields
-            .iter()
-            .take(2000)
-            .map(|f| {
-                json!({
-                    "name": f.name, "type": if f.date { "date" } else { f.kind.id() }, "value": f.value,
-                    "options": f.options.iter().map(|o| o.0.clone()).collect::<Vec<_>>(),
-                    "page": f.widgets.first().and_then(|w| w.page).map(|p| p + 1),
-                    "read_only": f.read_only() || f.signed, "required": f.required(), "multiline": f.multiline(),
-                    "multi_select": f.multi_select(), "max_len": f.max_len, "tooltip": f.tooltip,
-                })
-            })
-            .collect();
-        let annots: Vec<serde_json::Value> = self
-            .annots
-            .iter()
-            .take(2000)
-            .map(|a| json!({"page": a.page + 1, "type": a.subtype, "rect": a.rect, "author": a.author, "contents": a.contents.chars().take(2000).collect::<String>()}))
-            .collect();
-        json!({
-            "path": self.path.to_string_lossy(), "pages": self.page_count(),
-            "page_sizes": self.sizes.iter().take(500).map(|s| [s.0.round(), s.1.round()]).collect::<Vec<_>>(),
-            "fields": fields, "annotations": annots,
-            "outline": self.outline.iter().take(500).map(|o| json!({"title": o.title, "depth": o.depth})).collect::<Vec<_>>(),
-            "signed": self.signed > 0, "encrypted": self.blocked == Some(Blocked::Encrypted),
-            "editable": self.editable(), "dirty": self.dirty(), "password_needed": self.need_password,
-        })
+    /// Für Agenten (#523, `pdf_*`): Seiten, Felder, Anmerkungen, Lesezeichen und Zustand – ohne Passwort.
+    pub fn agent_state(&self) -> crate::editor_svc::pdf_tools::PdfState {
+        crate::editor_svc::pdf_tools::PdfState {
+            pages: self.pages.clone(),
+            fields: self.fields.clone(),
+            annots: self.annots.clone(),
+            outline: self.outline.clone(),
+            signed: self.signed > 0,
+            encrypted: self.blocked == Some(Blocked::Encrypted),
+            need_password: self.need_password,
+            broken: matches!(self.blocked, Some(Blocked::Parse(_))),
+            editable: self.editable(),
+        }
     }
 
-    /// Text von Seiten (für Agenten, mit Frist). Seiten ab 1.
-    pub fn read_text(&self, from: usize, to: usize) -> Result<Vec<(usize, String)>, String> {
+    /// Lauf, der den Text von Seiten liest (für Agenten, im Hilfsthread, mit Frist). Das Passwort bleibt im Lauf und
+    /// geht nie an den Agenten. `None`, solange das Passwort fehlt.
+    pub fn text_job(&self) -> Option<crate::editor_svc::pdf_tools::TextJob> {
         if self.need_password {
-            return Err("password_needed".into());
+            return None;
         }
-        let r = engine::read_text_blocking(self.bytes.clone(), self.password.clone(), from.saturating_sub(1)..to, std::time::Duration::from_secs(20)).map_err(|e| e.to_string())?;
-        Ok(r.into_iter().map(|(p, t)| (p + 1, t)).collect())
+        let (bytes, password) = (self.bytes.clone(), self.password.clone());
+        Some(Box::new(move |pages: std::ops::Range<usize>| engine::read_text_blocking(bytes, password, pages, std::time::Duration::from_secs(20)).map_err(|e| e.to_string())))
     }
 }
 

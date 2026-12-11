@@ -1638,7 +1638,12 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     if let Some(d) = ed.docs.get_mut(&doc_id) {
         d.ensure_loaded(cx.prefs);
     }
-    // PDF-Reiter (#523)
+    // PDF-Reiter (#523); Änderungen eines Agenten (`pdf_fill`, `pdf_annotate`) mit derselben Hinweisleiste wie bei Text.
+    if ed.docs.get(&doc_id).is_some_and(|d| d.pdf.is_some() && d.agent_edited && !d.agent_note_dismissed) {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
+        info_bar(ui, r, doc_id, InfoKind::Agent, cx.lang, cmds);
+        body.min.y += INFO_H;
+    }
     if let Some(t) = ed.docs.get_mut(&doc_id).and_then(|d| d.pdf.as_deref_mut()) {
         let dir = crate::paths::get().path.clone();
         let pcx = super::pdf_view::PdfCx { lang: cx.lang, author: &cx.prefs.pdf.author, focused, dir: &dir, id: Id::new(("pdf-tab", g, doc_id)) };

@@ -465,9 +465,11 @@ fn strings_roundtrip() {
 fn settings_are_lenient() {
     let s = PdfSettings::from_value(Some(&serde_json::json!({"author": "  Ann\u{7} ", "javascript": "yes"})));
     assert_eq!(s.author, "Ann");
-    assert!(!s.javascript, "nur ausdrückliches true");
     assert_eq!(PdfSettings::from_value(None), PdfSettings::default());
-    assert!(PdfSettings::from_value(Some(&serde_json::json!({"javascript": true}))).javascript);
+    // Kein JavaScript-Schalter (Entscheidung 3.11.0): ein alter Schlüssel ändert nichts und wird nicht geschrieben.
+    let s = PdfSettings::from_value(Some(&serde_json::json!({"javascript": true})));
+    assert_eq!(s, PdfSettings::default());
+    assert!(!serde_json::to_string(&s).unwrap().contains("javascript"));
 }
 
 #[test]

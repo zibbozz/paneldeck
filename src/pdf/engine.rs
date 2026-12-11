@@ -8,7 +8,7 @@
 //!   der Hash nicht, wird nichts geladen.
 //! - JavaScript läuft nie: `FPDF_InitLibrary` ohne V8-Konfiguration (V8 bleibt uninitialisiert, PDFium nimmt dann den
 //!   JS-Stummel), das Formular-Umfeld hat keine JS-Plattform, und Dokument-/Seitenaktionen (`FORM_DoDocumentOpenAction`
-//!   usw.) werden nie aufgerufen. Die Einstellung „PDF-JavaScript“ ist vorbereitet, schaltet in diesem Stand aber nichts frei.
+//!   usw.) werden nie aufgerufen. Es gibt keinen Schalter dafür (Entscheidung des Nutzers für 3.11.0).
 //! - Ein Absturz in PDFium beendet das Programm (Entscheidung B: Ansicht/Bearbeiten im Hub; Werkzeuge, Stapel, OCR und
 //!   Schwärzen laufen in einem Helferprozess – #524). Größen sind begrenzt ([`MAX_RENDER_PIXELS`], [`super::MAX_FILE_BYTES`]).
 

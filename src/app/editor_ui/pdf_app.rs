@@ -18,6 +18,7 @@ impl super::super::App {
         let t = d.pdf.as_deref_mut().ok_or_else(|| "no PDF".to_string())?;
         t.save_to(&path, lang)?;
         d.path = Some(path.clone());
+        d.agent_edited = false;
         super::persist::push_recent(&mut self.ed.recent_files, &path.to_string_lossy());
         Ok(())
     }
@@ -82,6 +83,29 @@ impl super::super::App {
             }
         }
         Some(self.pdf_write(id, target))
+    }
+
+    /// Zustand eines offenen PDFs für Agenten (#523; lädt den Reiter bei Bedarf). `None` = kein PDF.
+    pub(crate) fn editor_pdf_state(&mut self, id: u64) -> Option<crate::editor_svc::pdf_tools::PdfState> {
+        self.editor_ensure_loaded(id);
+        self.ed.docs.get(&id)?.pdf.as_deref().map(|t| t.agent_state())
+    }
+
+    /// Änderung eines Agenten an einem PDF (#523): ein Rückgängig-Schritt, ungespeichert, als „vom Agenten“ markiert
+    /// (Hinweisleiste wie bei Text). Scheitert sie, bleibt der alte Stand.
+    pub(crate) fn editor_pdf_apply(&mut self, id: u64, label: &str, edit: crate::editor_svc::pdf_tools::PdfEdit) -> Result<serde_json::Value, crate::pdf::PdfError> {
+        let d = self.ed.docs.get_mut(&id).ok_or_else(|| crate::pdf::PdfError::NotFound("document".into()))?;
+        let t = d.pdf.as_deref_mut().ok_or_else(|| crate::pdf::PdfError::NotFound("pdf".into()))?;
+        let v = t.apply(label, edit)?;
+        t.hint = Some(label.to_string());
+        d.agent_edited = true;
+        d.agent_note_dismissed = false;
+        Ok(v)
+    }
+
+    /// Text-Lauf eines offenen PDFs für `pdf_read` (#523).
+    pub(crate) fn editor_pdf_text_job(&mut self, id: u64) -> Option<crate::editor_svc::pdf_tools::TextJob> {
+        self.ed.docs.get(&id)?.pdf.as_deref()?.text_job()
     }
 
     /// Beenden mit ungespeicherten PDFs: Schließen anhalten und für diese Reiter fragen (Speichern/Verwerfen); danach

@@ -54,7 +54,8 @@ def cache_dir():
     c = os.environ.get("PANELDECK_PDFIUM_CACHE")
     if c:
         return pathlib.Path(c)
-    if os.name == "nt":
+    # Build-Rechner des Projekts; sonst (z. B. Windows-Runner von GitHub Actions ohne Laufwerk E:) der Cache im Profil.
+    if os.name == "nt" and pathlib.Path(r"E:\paneldeck-test").is_dir():
         return pathlib.Path(r"E:\paneldeck-test\pdfium-cache")
     return pathlib.Path.home() / ".cache" / "paneldeck-pdfium"
 

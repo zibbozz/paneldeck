@@ -19,6 +19,7 @@ pub mod ai;
 pub mod find;
 pub mod format_job;
 pub mod git_base;
+pub mod pdf_tools;
 pub mod settings;
 pub mod tools;
 pub mod watch;

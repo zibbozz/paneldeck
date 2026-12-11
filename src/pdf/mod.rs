@@ -66,23 +66,22 @@ pub const UNDO_BUDGET_BYTES: usize = 200 * 1024 * 1024;
 pub struct PdfSettings {
     /// Autor neuer Anmerkungen (`/T`). Standard leer (Entscheidung C).
     pub author: String,
-    /// PDF-JavaScript (V8) erlauben. Standard aus (Entscheidung B). Solange aus, wird V8 nie initialisiert.
-    pub javascript: bool,
+    // Kein Schalter für PDF-JavaScript: Entscheidung des Nutzers (2026-12-11) – in 3.11.0 läuft JavaScript in PDFs nie,
+    // V8 wird nie initialisiert (ersetzt „Standard aus, schaltbar“ aus Runde B).
 }
 
 impl Default for PdfSettings {
     fn default() -> Self {
-        PdfSettings { author: String::new(), javascript: false }
+        PdfSettings { author: String::new() }
     }
 }
 
 impl PdfSettings {
-    /// Tolerant lesen: falscher Typ = Standard, JavaScript nur bei ausdrücklichem `true`.
+    /// Tolerant lesen: falscher Typ = Standard; unbekannte Schlüssel werden ignoriert.
     pub fn from_value(v: Option<&Value>) -> PdfSettings {
         let Some(o) = v.and_then(Value::as_object) else { return PdfSettings::default() };
         PdfSettings {
             author: o.get("author").and_then(Value::as_str).map(|s| s.trim().chars().filter(|c| !c.is_control()).take(200).collect()).unwrap_or_default(),
-            javascript: o.get("javascript").and_then(Value::as_bool) == Some(true),
         }
     }
 }

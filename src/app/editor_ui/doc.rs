@@ -38,6 +38,8 @@ pub(crate) struct DocInfo {
     pub disk_deleted: bool,
     /// Schon gelesen (sonst stehen Kodierung/Zeilen noch nicht fest).
     pub loaded: bool,
+    /// PDF (#523): geladen als PDF-Reiter, oder noch nicht geladen mit Endung `.pdf`.
+    pub pdf: bool,
 }
 
 /// Anzeige der Statusleiste.
@@ -549,7 +551,7 @@ impl DocEntry {
                 let eol = if d.load_info().eol_stats.is_mixed() && !d.is_dirty() { "mixed" } else if d.eol() == core::LineEnding::CrLf { "crlf" } else { "lf" };
                 (d.encoding().id().to_string(), eol.to_string(), d.len_lines(), d.len_bytes())
             }
-            None => (String::new(), String::new(), 0, 0),
+            None => (String::new(), String::new(), 0, self.pdf.as_ref().map(|p| p.bytes.len()).unwrap_or(0)),
         };
         let read_only = self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| m.permissions().readonly());
         DocInfo {
@@ -569,7 +571,8 @@ impl DocEntry {
             read_only,
             disk_changed: self.disk_conflict,
             disk_deleted: self.disk_deleted,
-            loaded: self.doc.is_some(),
+            loaded: self.doc.is_some() || self.pdf.is_some(),
+            pdf: self.pdf.is_some() || (self.doc.is_none() && self.load_error.is_none() && self.path.as_deref().is_some_and(crate::pdf::has_pdf_extension)),
         }
     }
 
