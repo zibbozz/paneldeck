@@ -11,8 +11,16 @@
 //!   Gruppe ist verborgen.
 //! * Ein Klick startet `paneldeck.exe` mit **allen** markierten Pfaden in einem Aufruf ([`Item::invocations`]).
 //!
-//! Stand 3.11.0: die reine Logik (getestet). Die COM-Hülle (`DllGetClassObject`, `IClassFactory`, `IExplorerCommand`,
-//! `IEnumExplorerCommand`) und die Registrierung des Pakets folgen – siehe Übergabenotiz zu #525.
+//! Die COM-Hülle (`DllGetClassObject`, `IClassFactory`, `IExplorerCommand`, `IEnumExplorerCommand`) steht in `com`
+//! (nur Windows); hier die reine, getestete Logik.
+
+// Der MSVC-Linker möchte `DllGetClassObject`/`DllCanUnloadNow` als PRIVATE (LNK4104, ohne .def-Datei); harmlos.
+#![allow(linker_messages)]
+
+#[cfg(windows)]
+mod com;
+#[cfg(windows)]
+pub use com::{DllCanUnloadNow, DllGetClassObject};
 
 /// CLSID des Befehls (muss mit `paneldeck::ctxmenu::win11::CLSID` und dem Paket-Manifest übereinstimmen).
 pub const CLSID: &str = "B7D3F0A2-5C61-4E8B-A1D9-7F2E64C3B905";
@@ -43,6 +51,13 @@ pub struct Item {
     pub group: String,
     /// Alle Pfade in einem Aufruf (sonst ein Aufruf je Pfad, z. B. `--edit`).
     pub multi: bool,
+}
+
+/// Knoten unter „Paneldeck ▸“: ein Eintrag oder eine Untergruppe (PDF, Profile) mit ihren Einträgen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Node {
+    Leaf(Item),
+    Group(String, Vec<Item>),
 }
 
 /// Alle Einträge und der Befehl (`"<exe>" <instanz…>`).
@@ -88,6 +103,25 @@ impl Spec {
     /// Sichtbare Einträge für diese Auswahl (Reihenfolge wie in der Registry).
     pub fn visible<'a>(&'a self, paths: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<&'a Item> {
         self.items.iter().filter(|i| i.fits(paths, is_dir)).collect()
+    }
+
+    /// Aufbau des Menüs: Einträge und Untergruppen in der Reihenfolge ihres ersten Auftretens.
+    pub fn tree(&self) -> Vec<Node> {
+        let mut out: Vec<Node> = Vec::new();
+        for i in &self.items {
+            if i.group.is_empty() {
+                out.push(Node::Leaf(i.clone()));
+                continue;
+            }
+            match out.iter_mut().find_map(|n| match n {
+                Node::Group(g, v) if *g == i.group => Some(v),
+                _ => None,
+            }) {
+                Some(v) => v.push(i.clone()),
+                None => out.push(Node::Group(i.group.clone(), vec![i.clone()])),
+            }
+        }
+        out
     }
 
     /// Untergruppen in Reihenfolge ihres ersten Eintrags.
@@ -200,6 +234,8 @@ mod tests {
         let c = &s.items[1];
         assert_eq!(c.invocations(&s.command, &[r"C:\a b.txt".into(), r"C:\x\".into()]), [r#""C:\P\paneldeck.exe" --ctx compare "C:\a b.txt" "C:\x\\""#]);
         assert_eq!(s.items[0].invocations(&s.command, &[r"C:\A".into(), r"C:\B".into()]).len(), 2, "ein Aufruf je Pfad");
+        let t = s.tree();
+        assert!(matches!(&t[..], [Node::Leaf(a), Node::Leaf(b), Node::Group(g, v)] if a.label == "Open terminal here" && b.label == "Compare" && g == "PDF" && v.len() == 1));
         // unbekannte Version = kein Menü
         let none = Spec::read(&|n| (n == "Version").then(|| "2".to_string()), &[]);
         assert!(none.is_none());

@@ -42,7 +42,17 @@ Starts Paneldeck minimized in the tray after login (`"<exe>" --tray`, Run value 
 
 All entries are **off by default** except the ones you had before 3.11.0 (see below). The commands are `"<exe>" [instance options] <call> "<path>"`. Explorer starts one process per selected file; Paneldeck collects the calls of the same entry within 300 ms (2.5 s right after its own start) and runs them once with all paths. Only Paneldeck checks the type and count again – a wrong call shows a notice.
 
-The keys are `HKCU\Software\Classes\Directory\shell\Paneldeck`, `…\Directory\Background\shell\Paneldeck` and `…\*\shell\Paneldeck` (cascade with `MUIVerb`, `SubCommands`, `AppliesTo` for the file types, `MultiSelectModel`; the value `PaneldeckCommand` names the instance that wrote it). On Windows 11 the group is under *Show more options* (Shift+F10); a group in the first menu needs a package with its own signature (planned, not part of this version).
+The keys are `HKCU\Software\Classes\Directory\shell\Paneldeck`, `…\Directory\Background\shell\Paneldeck` and `…\*\shell\Paneldeck` (cascade with `MUIVerb`, `SubCommands`, `AppliesTo` for the file types, `MultiSelectModel`; the value `PaneldeckCommand` names the instance that wrote it). On Windows 11 the group is under *Show more options* (Shift+F10).
+
+### Windows 11: in the first menu (experimental)
+The switch *In the first Windows 11 menu* (off by default, Windows 11 only) puts the same group **directly into the first right-click menu**. Windows only allows that for an `IExplorerCommand` from a package with a trusted signature. Paneldeck does it without paid certificates:
+
+- Installer and portable ZIP contain `paneldeck_shell.dll` (a small library without egui, it only reads the entries and starts `paneldeck.exe`) and the **unsigned** sparse package `paneldeck-shell.msix` (manifest and logo only; the program folder is its external location). Without these two files (own build) the switch is greyed out.
+- Switching on: Paneldeck copies the package into the data folder (`shell\`), creates an RSA key **on this computer**, makes a certificate `CN=Paneldeck Local Shell` (code signing only), signs the package and **deletes the private key right away** (also on errors). Only the public certificate goes to *Trusted People* of your user (`shell\paneldeck-shell.cer` stays as a copy). Then `Add-AppxPackage -Path … -ExternalLocation <program folder>` registers the package for your user only.
+- If Windows rejects a certificate that only your user trusts (`0x800B01…`), Windows asks once for administrator rights (UAC) and `certutil -addstore TrustedPeople` trusts it on the computer; *No* switches the option off again.
+- The DLL reads the entries from `HKCU\Software\Paneldeck\ShellMenu` every time the menu opens (written by Paneldeck from the same switches as the classic menu) and starts Paneldeck with **all** selected paths in one call. It runs in a COM surrogate process (`dllhost.exe`), not in Explorer.
+- Switching off, *Reset* and uninstalling remove the package and the certificate of your user. A certificate on the computer (after the UAC question) stays – without its private key nothing can be signed with it; remove it with `certlm.msc` if you like.
+- The classic group under *Show more options* stays in any case.
 
 *Open terminal here* on a WSL folder (`\\wsl.localhost\<distro>\…`) opens a WSL session of that distribution in the matching Linux path (see [WSL start folders](terminals.md#wsl-start-folders)).
 

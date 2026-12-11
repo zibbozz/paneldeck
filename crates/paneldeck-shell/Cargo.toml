@@ -11,3 +11,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# COM-Hülle (IExplorerCommand); `windows` 0.62 (MIT/Apache-2.0) steckt schon im Baum.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# `#[implement]` braucht `windows_core` unter eigenem Namen (ebenfalls schon im Baum).
+windows-core = "0.62"

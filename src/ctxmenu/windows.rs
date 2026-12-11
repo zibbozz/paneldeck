@@ -198,8 +198,10 @@ pub fn in_sync(store: &dyn Store, ops: &[RegOp]) -> bool {
             _ => {}
         }
     }
-    // Keine fremden bzw. veralteten Unterschlüssel unter den geschriebenen `shell`-Schlüsseln.
-    let mut shells: Vec<String> = written.iter().filter_map(|k| k.rfind(r"\shell\").map(|i| k[..i + 6].to_string())).collect();
+    // Keine fremden bzw. veralteten Unterschlüssel unter den geschriebenen `shell`-Schlüsseln innerhalb der eigenen Gruppen
+    // (das `shell` darüber, z. B. `*\shell`, gehört allen Programmen).
+    let ours = |sh: &str| GROUPS.iter().any(|(g, _, _)| sh.to_lowercase().starts_with(&format!("{}\\", g.to_lowercase())));
+    let mut shells: Vec<String> = written.iter().filter_map(|k| k.rfind(r"\shell\").map(|i| k[..i + 6].to_string())).filter(|sh| ours(sh)).collect();
     shells.sort();
     shells.dedup();
     for sh in shells {

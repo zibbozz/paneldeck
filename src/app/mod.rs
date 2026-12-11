@@ -1187,6 +1187,8 @@ pub struct App {
     ctx_status: crate::integration::Status,
     ctx_probed: bool,
     ctx_win11: crate::ctxmenu::win11::State,
+    /// Laufende Registrierung bzw. Entfernung des Windows-11-Pakets (#525): Ergebnis = neuer Zustand oder Fehler.
+    ctx_win11_job: Option<std::sync::mpsc::Receiver<Result<crate::ctxmenu::win11::State, String>>>,
     ctx_collect: crate::ctxmenu::Collector,
     composer_open: bool,
     composer_text: String,
@@ -1623,6 +1625,7 @@ impl App {
             ctx_status: crate::integration::Status::Off,
             ctx_probed: false,
             ctx_win11: crate::ctxmenu::win11::State::Unsupported,
+            ctx_win11_job: None,
             ctx_collect: Default::default(),
             composer_open: false,
             composer_text: saved.composer_draft.clone(),

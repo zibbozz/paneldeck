@@ -3274,6 +3274,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paneldeck-shell"
+version = "3.5.2"
+dependencies = [
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "pango"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -19,6 +19,8 @@ pub mod linux;
 pub mod macos;
 pub mod windows;
 pub mod win11;
+#[cfg(windows)]
+pub mod win11_pkg;
 
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};

@@ -657,11 +657,11 @@ mod tests {
         assert!(nav.key(NavKey::Right, None));
         assert_eq!(nav.page, Page::GeneralStart);
         // ↓ über einen zugeklappten Bereich: Markierung auf dem Bereich, Seite bleibt
-        for _ in 0..4 {
+        for _ in 0..5 {
             nav.key(NavKey::Down, None);
         }
         assert_eq!(nav.cursor, Node::Group(Group::Appearance));
-        assert_eq!(nav.page, Page::GeneralIntegration);
+        assert_eq!(nav.page, Page::GeneralContextMenu);
         // Tastenkürzel ist ein Blatt ohne Bereich
         assert!(nav.visible(None).contains(&Node::Page(Page::Shortcuts)));
         assert!(!nav.visible(None).contains(&Node::Group(Group::Shortcuts)));

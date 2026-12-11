@@ -195,7 +195,7 @@ pub fn remove(ctx: &Ctx, item: Item, r: &mut ItemReport) {
             let mut ops = ctxwin::remove_plan();
             ops.push(RegOp::DeleteTree { key: crate::ctxmenu::win11::SPEC_KEY.into() });
             match registry::apply(&ops) {
-                Ok(()) => r.entries += st.context_keys.len().max(1),
+                Ok(()) => r.entries += st.context_keys.len().max(1) as u64,
                 Err(e) => r.errors.push(e),
             }
         }

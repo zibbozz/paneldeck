@@ -56,11 +56,61 @@ impl App {
         }
     }
 
-    /// Zurücksetzen: Windows-11-Menü aus.
+    /// Zurücksetzen: Windows-11-Menü aus (und das Paket entfernen, falls registriert).
     pub(super) fn reset_ctx_win11(&mut self) {
         self.settings.context_menu.win11 = false;
         if let Err(e) = self.ctx_write() {
             self.hooks_msg = e;
+        }
+        if matches!(self.ctx_win11, ctxmenu::win11::State::On(_)) {
+            self.ctx_win11_start(false);
+        }
+    }
+
+    /// Windows-11-Paket registrieren bzw. entfernen (#525) – im Hintergrund, weil PowerShell und eine mögliche
+    /// UAC-Abfrage dauern. Nur auf Klick des Nutzers.
+    fn ctx_win11_start(&mut self, on: bool) {
+        if self.ctx_win11_job.is_some() {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (exe, dir) = (self.exe.clone(), self.dir.clone());
+            std::thread::spawn(move || {
+                let r = if on {
+                    ctxmenu::win11_pkg::register(&exe, &dir, true).map(ctxmenu::win11::State::On)
+                } else {
+                    ctxmenu::win11_pkg::unregister(Some(&dir)).map(|()| ctxmenu::win11::state(&exe))
+                };
+                let _ = tx.send(r);
+            });
+            self.ctx_win11_job = Some(rx);
+        }
+        #[cfg(not(windows))]
+        let _ = on;
+    }
+
+    /// Ergebnis der Registrierung abholen; schlägt sie fehl, wird der Schalter wieder ausgeschaltet.
+    fn ctx_win11_poll(&mut self) {
+        let Some(rx) = &self.ctx_win11_job else { return };
+        let r = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("abgebrochen / aborted".into()),
+        };
+        self.ctx_win11_job = None;
+        match r {
+            Ok(st) => self.ctx_win11 = st,
+            Err(e) => {
+                if self.settings.context_menu.win11 {
+                    self.settings.context_menu.win11 = false;
+                    let _ = self.ctx_write();
+                }
+                self.ctx_win11 = ctxmenu::win11::state(&self.exe);
+                let lang = self.settings.language;
+                self.hooks_msg = format!("{} {e}", lang.t("Windows-11-Menü:", "Windows 11 menu:"));
+            }
         }
     }
 
@@ -72,6 +122,10 @@ impl App {
 
     /// Pro Frame: fällige Aufrufe ausführen.
     pub(super) fn ctx_poll(&mut self, ctx: &egui::Context) {
+        if self.ctx_win11_job.is_some() {
+            self.ctx_win11_poll();
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         if self.ctx_collect.is_empty() {
             return;
         }
@@ -217,22 +271,45 @@ impl App {
                 changed = true;
             }
         });
+        let mut win11_to: Option<bool> = None;
         if cfg!(windows) {
+            let busy = self.ctx_win11_job.is_some();
+            let on_text;
             let (hint, ok) = match &self.ctx_win11 {
                 ctxmenu::win11::State::Unsupported => (lang.t("Nur unter Windows 11.", "Windows 11 only."), false),
-                ctxmenu::win11::State::Missing => (lang.t("Das Paket für das Windows-11-Menü ist in dieser Version noch nicht enthalten; es gilt das klassische Menü.", "The package for the Windows 11 menu is not part of this version yet; the classic menu applies."), false),
-                _ => ("", true),
+                ctxmenu::win11::State::Missing => (lang.t("Das Paket für das Windows-11-Menü fehlt im Programmordner (portable Version ohne Paket oder eigener Build); es gilt das klassische Menü.", "The package for the Windows 11 menu is missing from the program folder (portable version without the package or own build); the classic menu applies."), false),
+                _ if busy => (lang.t("Wird eingerichtet … (Windows fragt eventuell nach Administratorrechten)", "Setting up … (Windows may ask for administrator rights)"), false),
+                ctxmenu::win11::State::On(v) => {
+                    on_text = match lang {
+                        state::Lang::De => format!("Paket {v} registriert. Ausschalten entfernt es wieder."),
+                        state::Lang::En => format!("Package {v} registered. Turning this off removes it again."),
+                    };
+                    (on_text.as_str(), true)
+                }
+                ctxmenu::win11::State::Off => (
+                    lang.t(
+                        "Einschalten signiert das Paket auf diesem Rechner mit einem eigenen Zertifikat (privater Schlüssel wird sofort gelöscht) und registriert es nur für dich. Experimentell.",
+                        "Turning this on signs the package on this computer with its own certificate (the private key is deleted right away) and registers it for you only. Experimental.",
+                    ),
+                    true,
+                ),
             };
             srow_hint(ui, cx, "ctx_win11", Some(hint).filter(|h| !h.is_empty()), |ui| {
                 let r = ui.add_enabled_ui(ok, |ui| style::toggle(ui, &mut self.settings.context_menu.win11)).inner;
                 if r.changed() {
                     changed = true;
+                    win11_to = Some(self.settings.context_menu.win11);
                 }
             });
         }
         if changed {
             if let Err(e) = self.ctx_write() {
                 self.hooks_msg = e;
+            } else if win11_to.is_some() {
+                self.hooks_msg.clear();
+            }
+            if let Some(on) = win11_to {
+                self.ctx_win11_start(on);
             }
         }
         if !self.hooks_msg.is_empty() && cx.plain() {

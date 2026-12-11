@@ -42,7 +42,17 @@ Startet Paneldeck nach der Anmeldung minimiert im Tray (`"<exe>" --tray`, Run-We
 
 Alle Einträge sind **standardmäßig aus**, außer denen, die du vor 3.11.0 schon hattest (siehe unten). Die Befehle sind `"<exe>" [Instanz-Optionen] <aufruf> "<pfad>"`. Der Explorer startet je markierter Datei einen Prozess; Paneldeck sammelt die Aufrufe desselben Eintrags 300 ms lang (direkt nach dem eigenen Start 2,5 s) und führt sie einmal mit allen Pfaden aus. Art und Anzahl prüft Paneldeck noch einmal – ein falscher Aufruf zeigt einen Hinweis.
 
-Die Schlüssel sind `HKCU\Software\Classes\Directory\shell\Paneldeck`, `…\Directory\Background\shell\Paneldeck` und `…\*\shell\Paneldeck` (Kaskade mit `MUIVerb`, `SubCommands`, `AppliesTo` für die Dateiarten, `MultiSelectModel`; der Wert `PaneldeckCommand` nennt die Instanz, die sie geschrieben hat). Unter Windows 11 steht die Gruppe unter *Weitere Optionen anzeigen* (Umschalt+F10); eine Gruppe im ersten Menü braucht ein Paket mit eigener Signatur (geplant, in dieser Version noch nicht enthalten).
+Die Schlüssel sind `HKCU\Software\Classes\Directory\shell\Paneldeck`, `…\Directory\Background\shell\Paneldeck` und `…\*\shell\Paneldeck` (Kaskade mit `MUIVerb`, `SubCommands`, `AppliesTo` für die Dateiarten, `MultiSelectModel`; der Wert `PaneldeckCommand` nennt die Instanz, die sie geschrieben hat). Unter Windows 11 steht die Gruppe unter *Weitere Optionen anzeigen* (Umschalt+F10).
+
+### Windows 11: im ersten Menü (experimentell)
+Der Schalter *Im ersten Windows-11-Menü* (Standard aus, nur Windows 11) setzt dieselbe Gruppe **direkt ins erste Rechtsklickmenü**. Windows erlaubt das nur für einen `IExplorerCommand` aus einem Paket mit vertrauenswürdiger Signatur. Paneldeck macht das ohne kostenpflichtige Zertifikate:
+
+- Installer und portables ZIP enthalten `paneldeck_shell.dll` (eine kleine Bibliothek ohne egui, sie liest nur die Einträge und startet `paneldeck.exe`) und das **unsignierte** Sparse-Paket `paneldeck-shell.msix` (nur Manifest und Logo; der Programmordner ist sein externer Ort). Fehlen die beiden Dateien (eigener Build), ist der Schalter ausgegraut.
+- Einschalten: Paneldeck kopiert das Paket in den Datenordner (`shell\`), erzeugt **auf diesem Rechner** einen RSA-Schlüssel, stellt ein Zertifikat `CN=Paneldeck Local Shell` (nur Codesignatur) aus, signiert das Paket und **löscht den privaten Schlüssel sofort** (auch bei Fehlern). Nur das öffentliche Zertifikat kommt unter *Vertrauenswürdige Personen* deines Benutzers (`shell\paneldeck-shell.cer` bleibt als Kopie). Dann registriert `Add-AppxPackage -Path … -ExternalLocation <Programmordner>` das Paket nur für deinen Benutzer.
+- Lehnt Windows ein Zertifikat ab, dem nur dein Benutzer vertraut (`0x800B01…`), fragt Windows einmal nach Administratorrechten (UAC), und `certutil -addstore TrustedPeople` vertraut ihm auf dem Rechner; *Nein* schaltet die Option wieder aus.
+- Die DLL liest die Einträge bei jedem Öffnen des Menüs aus `HKCU\Software\Paneldeck\ShellMenu` (von Paneldeck aus denselben Schaltern wie das klassische Menü geschrieben) und startet Paneldeck mit **allen** markierten Pfaden in einem Aufruf. Sie läuft in einem COM-Surrogat-Prozess (`dllhost.exe`), nicht im Explorer.
+- Ausschalten, *Zurücksetzen* und Deinstallieren entfernen das Paket und das Zertifikat deines Benutzers. Ein Zertifikat auf dem Rechner (nach der UAC-Abfrage) bleibt – ohne privaten Schlüssel lässt sich damit nichts signieren; bei Bedarf mit `certlm.msc` entfernen.
+- Die klassische Gruppe unter *Weitere Optionen anzeigen* bleibt in jedem Fall.
 
 *Terminal hier öffnen* auf einem WSL-Ordner (`\\wsl.localhost\<Distro>\…`) öffnet eine WSL-Sitzung dieser Distribution im passenden Linux-Pfad (siehe [WSL-Startordner](terminals.md#wsl-startordner)).
 

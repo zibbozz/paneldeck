@@ -181,6 +181,7 @@ fn nautilus_script(e: &Entry, e_args: &[String], exe: &Path, args: &[String]) ->
 }
 
 /// Gibt es `nautilus-python` (dann Erweiterung statt Skripte)? Bekannte Orte der Bibliothek (Nautilus 43+ und älter).
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 pub fn nautilus_python_installed() -> bool {
     ["/usr/lib/nautilus/extensions-4/libnautilus-python.so", "/usr/lib64/nautilus/extensions-4/libnautilus-python.so", "/usr/lib/x86_64-linux-gnu/nautilus/extensions-4/libnautilus-python.so", "/usr/lib/aarch64-linux-gnu/nautilus/extensions-4/libnautilus-python.so", "/usr/lib/nautilus/extensions-3.0/libnautilus-python.so", "/usr/lib64/nautilus/extensions-3.0/libnautilus-python.so", "/usr/lib/x86_64-linux-gnu/nautilus/extensions-3.0/libnautilus-python.so"]
         .iter()
@@ -522,7 +523,8 @@ mod tests {
     }
 
     fn get(ops: &[FileOp], p: &str) -> Option<String> {
-        ops.iter().find(|o| o.path == Path::new(p)).and_then(|o| o.content.clone())
+        // die letzte Operation für den Pfad zählt (Altes wird zuerst entfernt, z. B. `paneldeck-claude-here.nemo_action`)
+        ops.iter().rev().find(|o| o.path == Path::new(p)).and_then(|o| o.content.clone())
     }
 
     #[test]

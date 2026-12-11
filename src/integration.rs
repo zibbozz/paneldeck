@@ -250,6 +250,10 @@ mod sys {
         if ctxmenu::windows::points_to(&System, exe) {
             let _ = System.apply(&ctxmenu::windows::remove_plan());
             let _ = System.apply(&[RegOp::DeleteTree { key: ctxmenu::win11::SPEC_KEY.into() }]);
+            // Windows-11-Paket (#525) gehört zu diesem Menü.
+            if ctxmenu::win11::registered_in(&System).is_some() {
+                let _ = ctxmenu::win11_pkg::unregister(None);
+            }
         }
     }
 }

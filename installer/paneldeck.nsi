@@ -45,6 +45,9 @@ ${StrStr}
 !endif
 ; Eigener Sprachserver paneldeck-ls (#368, Grundpaket seit 3.5.0: neben paneldeck.exe, in Lite und Full): -DLS_EXE=<pfad>.
 ; Ohne -DLS_EXE (Probe-Installer, alte Aufrufe) fehlt er; release.sh übergibt ihn immer.
+; Windows-11-Kontextmenü (#525): -DSHELL_DIR=<ordner mit paneldeck_shell.dll und paneldeck-shell.msix> (unsigniert, von
+; tools/build-shell-package.ps1). Die Dateien tun nichts, bis der Nutzer „Im ersten Windows-11-Menü“ einschaltet (dann signiert
+; und registriert Paneldeck das Paket nur für ihn). Ohne -DSHELL_DIR fehlen sie (nur das klassische Menü).
 
 ; Programmdatei ersetzen, auch wenn Paneldeck läuft: die laufende paneldeck.exe, eine geladene conpty.dll bzw. laufende
 ; OpenConsole.exe (je Terminal eine) lassen sich nicht überschreiben, aber umbenennen. Die bisherige wird zu NAME.old;
@@ -324,6 +327,11 @@ Section "$(NAME_Main)" SecMain
 !ifdef LS_EXE
   ; paneldeck-ls läuft ggf. als Sprachserver: wie die übrigen Programmdateien per Umbenennen ersetzen
   !insertmacro InstallBusyFile "${LS_EXE}" "paneldeck-ls.exe"
+!endif
+!ifdef SHELL_DIR
+  ; Die DLL kann im COM-Surrogat (dllhost.exe) geladen sein: umbenennen statt überschreiben
+  !insertmacro InstallBusyFile "${SHELL_DIR}\paneldeck_shell.dll" "paneldeck_shell.dll"
+  File "${SHELL_DIR}\paneldeck-shell.msix"
 !endif
   !insertmacro InstallBusyFile "${EXE}" "paneldeck.exe"
   File "..\README.md"
@@ -871,6 +879,10 @@ Section "un.$(NAME_UnMain)" SecUnMain
   Delete /REBOOTOK "$INSTDIR\OpenConsole.exe.old*"
   Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe"
   Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe.old*"
+  ; Windows-11-Kontextmenü (#525): das Paket hat --uninstall-hooks oben schon abgemeldet
+  Delete /REBOOTOK "$INSTDIR\paneldeck_shell.dll"
+  Delete /REBOOTOK "$INSTDIR\paneldeck_shell.dll.old*"
+  Delete "$INSTDIR\paneldeck-shell.msix"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\README.de.md"
   Delete "$INSTDIR\Changelog.md"

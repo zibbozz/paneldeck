@@ -14,7 +14,7 @@
 //! Standard aus (Schalter in den Einstellungen bzw. im Installer); das klassische Menü bleibt als Rückfall.
 
 use super::{Entry, ProfileItem, Settings, Sub, Target, GROUP_TITLE, PDF_TITLE};
-use crate::platform::registry::RegOp;
+use crate::platform::registry::{RegOp, Store};
 use crate::state::Lang;
 use std::path::Path;
 
@@ -92,68 +92,12 @@ pub fn package_version(v: &str) -> String {
     parts.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(".")
 }
 
+/// Vorlage des Paket-Manifests (auch für `tools/build-shell-package.ps1`, das das Paket beim Release baut).
+const MANIFEST_TEMPLATE: &str = include_str!("../../installer/shell/AppxManifest.xml.in");
+
 /// `AppxManifest.xml` des Sparse-Pakets (Programmordner als externer Ort).
 pub fn manifest(version: &str) -> String {
-    let v = package_version(version);
-    let verb = |ty: &str| format!("            <desktop5:ItemType Type=\"{ty}\">\n              <desktop5:Verb Id=\"Paneldeck\" Clsid=\"{CLSID}\" />\n            </desktop5:ItemType>\n");
-    format!(
-        r#"<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
-  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
-  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
-  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
-  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
-  <Identity Name="{PACKAGE_NAME}" Publisher="{PUBLISHER}" Version="{v}" ProcessorArchitecture="x64" />
-  <Properties>
-    <DisplayName>Paneldeck context menu</DisplayName>
-    <PublisherDisplayName>Paneldeck</PublisherDisplayName>
-    <Logo>paneldeck-shell.png</Logo>
-    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
-  </Properties>
-  <Resources>
-    <Resource Language="en-us" />
-  </Resources>
-  <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
-  </Dependencies>
-  <Capabilities>
-    <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
-  </Capabilities>
-  <Applications>
-    <Application Id="{APP_ID}" Executable="paneldeck.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements AppListEntry="none" DisplayName="Paneldeck" Description="Paneldeck context menu" BackgroundColor="transparent" Square150x150Logo="paneldeck-shell.png" Square44x44Logo="paneldeck-shell.png" />
-      <Extensions>
-        <desktop4:Extension Category="windows.fileExplorerContextMenus">
-          <desktop4:FileExplorerContextMenus>
-{}{}{}          </desktop4:FileExplorerContextMenus>
-        </desktop4:Extension>
-        <com:Extension Category="windows.comServer">
-          <com:ComServer>
-            <com:SurrogateServer DisplayName="Paneldeck context menu">
-              <com:Class Id="{CLSID}" Path="{DLL}" ThreadingModel="STA" />
-            </com:SurrogateServer>
-          </com:ComServer>
-        </com:Extension>
-      </Extensions>
-    </Application>
-  </Applications>
-</Package>
-"#,
-        verb("Directory"),
-        verb("Directory\\Background"),
-        verb("*")
-    )
-}
-
-/// Identitäts-Manifest der DLL (Ressource `RT_MANIFEST` 2): ohne passende Angaben lädt Explorer die Erweiterung nicht.
-pub fn dll_identity_manifest() -> String {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<assembly manifestVersion=\"1.0\" xmlns=\"urn:schemas-microsoft-com:asm.v1\">\n  <assemblyIdentity version=\"1.0.0.0\" name=\"Paneldeck.ShellMenu\" />\n  <msix xmlns=\"urn:schemas-microsoft-com:msix.v1\" publisher=\"{PUBLISHER}\" packageName=\"{PACKAGE_NAME}\" applicationId=\"{APP_ID}\" />\n</assembly>\n"
-    )
+    MANIFEST_TEMPLATE.replace("@VERSION@", &package_version(version))
 }
 
 /// Zustand des Windows-11-Menüs (für die Einstellungen).
@@ -161,7 +105,7 @@ pub fn dll_identity_manifest() -> String {
 pub enum State {
     /// Kein Windows 11 (bzw. älter als 10.0.22000): es gibt nur das klassische Menü.
     Unsupported,
-    /// DLL oder Paket fehlen im Programmordner (portables ZIP, Entwickler-Build).
+    /// DLL oder Paket fehlen im Programmordner (portables ZIP ohne Paket, Entwickler-Build).
     Missing,
     /// Nicht registriert.
     Off,
@@ -169,12 +113,30 @@ pub enum State {
     On(String),
 }
 
-/// Zustand aus Windows-Build (`None` = unbekannt), DLL und Paket im Programmordner. Die Registrierung selbst
-/// (Signieren auf dem Zielrechner, `PackageManager`) ist in diesem Stand noch nicht eingebaut – siehe `handoff-525`.
-pub fn state_of(build: Option<u32>, dll: bool, package: bool) -> State {
+/// Paketliste von Windows für den angemeldeten Benutzer (nur lesen): je registriertem Paket ein Unterschlüssel
+/// `<Name>_<Version>_<Architektur>__<Herausgeber-ID>`.
+pub const REPO_KEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+
+/// Version des registrierten Pakets (höchste, falls mehrere), sonst `None`.
+pub fn registered_in(store: &dyn Store) -> Option<String> {
+    let prefix = format!("{}_", PACKAGE_NAME.to_lowercase());
+    store
+        .subkeys(REPO_KEY)
+        .into_iter()
+        .filter(|k| k.to_lowercase().starts_with(&prefix))
+        .filter_map(|k| k.split('_').nth(1).map(str::to_string))
+        .max_by_key(|v| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+}
+
+/// Zustand aus Windows-Build (`None` = unbekannt), DLL und Paket im Programmordner und der Registrierung.
+/// Ein registriertes Paket gilt auch ohne Dateien als „an“ (damit es sich wieder ausschalten lässt).
+pub fn state_of(build: Option<u32>, dll: bool, package: bool, registered: Option<String>) -> State {
     match build {
         Some(b) if b >= 22000 => {}
         _ => return State::Unsupported,
+    }
+    if let Some(v) = registered {
+        return State::On(v);
     }
     if !dll || !package {
         return State::Missing;
@@ -186,7 +148,75 @@ pub fn state_of(build: Option<u32>, dll: bool, package: bool) -> State {
 pub fn state(exe: &Path) -> State {
     let build = crate::platform::registry::get_str_machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", Some("CurrentBuildNumber")).and_then(|b| b.trim().parse().ok());
     let dir = exe.parent().unwrap_or(Path::new("."));
-    state_of(if cfg!(windows) { build } else { None }, dir.join(DLL).is_file(), dir.join(PACKAGE_FILE).is_file())
+    let registered = registered_in(&crate::platform::registry::System);
+    state_of(if cfg!(windows) { build } else { None }, dir.join(DLL).is_file(), dir.join(PACKAGE_FILE).is_file(), registered)
+}
+
+/// Hat Windows die Installation abgelehnt, weil es dem Zertifikat nicht vertraut? (Dann hilft nur
+/// `LocalMachine\TrustedPeople`, mit Administratorrechten.) `CERT_E_UNTRUSTEDROOT`, `CERT_E_CHAINING`,
+/// `TRUST_E_NOSIGNATURE`, `CERT_E_UNTRUSTEDCA`, `0x800B0100`–`0x800B0112` allgemein.
+pub fn needs_machine_trust(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("0x800b01") || e.contains("0x800b0109") || e.contains("untrusted root") || e.contains("nicht vertrauenswürdig")
+}
+
+/// PowerShell-Zeichenkette in einfachen Anführungszeichen (`'` verdoppelt; nichts wird ersetzt).
+pub fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// PowerShell: Paket mit externem Ort (Programmordner) für den angemeldeten Benutzer registrieren.
+pub fn add_command(msix: &Path, external: &Path) -> String {
+    format!(
+        "$ErrorActionPreference='Stop'; Add-AppxPackage -Path {} -ExternalLocation {}",
+        ps_quote(&msix.to_string_lossy()),
+        ps_quote(&external.to_string_lossy())
+    )
+}
+
+/// PowerShell: alle Registrierungen des Pakets für den angemeldeten Benutzer entfernen (fehlt es, kein Fehler).
+pub fn remove_command() -> String {
+    format!("$ErrorActionPreference='Stop'; Get-AppxPackage -Name {} | Remove-AppxPackage", ps_quote(PACKAGE_NAME))
+}
+
+/// Allgemeiner Name (CN) des Zertifikats, mit dem das Paket auf dem Zielrechner signiert wird (= [`PUBLISHER`]).
+pub const CERT_CN: &str = "Paneldeck Local Shell";
+
+/// DER-Kodierung: Tag, Länge (kurz bzw. lang), Inhalt.
+pub fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    let n = content.len();
+    if n < 0x80 {
+        out.push(n as u8);
+    } else {
+        let bytes: Vec<u8> = n.to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
+        out.push(0x80 | bytes.len() as u8);
+        out.extend(bytes);
+    }
+    out.extend_from_slice(content);
+    out
+}
+
+/// X.500-Name `CN=Paneldeck Local Shell` (Herausgeber im Manifest muss genau so lauten).
+pub fn subject_der() -> Vec<u8> {
+    let cn_oid = der(0x06, &[0x55, 0x04, 0x03]);
+    let value = der(0x0c, CERT_CN.as_bytes());
+    der(0x30, &der(0x31, &der(0x30, &[cn_oid, value].concat())))
+}
+
+/// Erweiterte Schlüsselverwendung: nur Codesignatur (1.3.6.1.5.5.7.3.3).
+pub fn eku_code_signing_der() -> Vec<u8> {
+    der(0x30, &der(0x06, &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03]))
+}
+
+/// Schlüsselverwendung: nur digitale Signatur.
+pub fn key_usage_der() -> Vec<u8> {
+    der(0x03, &[0x07, 0x80])
+}
+
+/// Basiseinschränkungen: keine Zertifizierungsstelle.
+pub fn basic_constraints_der() -> Vec<u8> {
+    der(0x30, &[])
 }
 
 #[cfg(test)]
@@ -222,10 +252,44 @@ mod tests {
 
     #[test]
     fn state_needs_windows_11_and_the_files() {
-        assert_eq!(state_of(None, true, true), State::Unsupported);
-        assert_eq!(state_of(Some(19045), true, true), State::Unsupported);
-        assert_eq!(state_of(Some(22631), true, false), State::Missing);
-        assert_eq!(state_of(Some(26200), true, true), State::Off);
+        assert_eq!(state_of(None, true, true, None), State::Unsupported);
+        assert_eq!(state_of(Some(19045), true, true, Some("3.11.0.0".into())), State::Unsupported);
+        assert_eq!(state_of(Some(22631), true, false, None), State::Missing);
+        assert_eq!(state_of(Some(26200), true, true, None), State::Off);
+        assert_eq!(state_of(Some(26200), false, false, Some("3.11.0.0".into())), State::On("3.11.0.0".into()), "ausschaltbar auch ohne Dateien");
+    }
+
+    #[test]
+    fn registration_is_read_from_the_package_repository() {
+        let mut m = Mem::default();
+        assert_eq!(registered_in(&m), None);
+        let set = |k: &str| RegOp::SetStr { key: format!(r"{REPO_KEY}\{k}"), name: Some("x".into()), value: "1".into() };
+        m.apply(&[set("Microsoft.Foo_1.0.0.0_x64__abc"), set("Paneldeck.ShellMenu_3.9.0.0_x64__1a2b3c"), set("paneldeck.shellmenu_3.11.0.0_x64__1a2b3c"), set("Paneldeck.ShellMenuX_9.0.0.0_x64__z")])
+            .unwrap();
+        assert_eq!(registered_in(&m).as_deref(), Some("3.11.0.0"), "höchste Version, Groß-/Kleinschreibung egal, kein Präfix-Treffer");
+    }
+
+    #[test]
+    fn powershell_commands_quote_paths() {
+        let c = add_command(Path::new(r"C:\Users\O'Neil\AppData\shell\paneldeck-shell.msix"), Path::new(r"C:\P q"));
+        assert_eq!(c, r"$ErrorActionPreference='Stop'; Add-AppxPackage -Path 'C:\Users\O''Neil\AppData\shell\paneldeck-shell.msix' -ExternalLocation 'C:\P q'");
+        assert!(remove_command().ends_with("Get-AppxPackage -Name 'Paneldeck.ShellMenu' | Remove-AppxPackage"));
+        assert!(needs_machine_trust("Deployment failed with HRESULT: 0x800B0109, A certificate chain processed, but terminated in a root certificate which is not trusted"));
+        assert!(!needs_machine_trust("Deployment failed with HRESULT: 0x80073CF3"));
+    }
+
+    #[test]
+    fn certificate_parts_are_valid_der() {
+        assert_eq!(der(0x04, &[1, 2]), [0x04, 2, 1, 2]);
+        let long = der(0x04, &[0u8; 300]);
+        assert_eq!(&long[..4], &[0x04, 0x82, 0x01, 0x2c]);
+        let s = subject_der();
+        assert_eq!((s[0], s[1] as usize), (0x30, s.len() - 2));
+        assert!(s.windows(CERT_CN.len()).any(|w| w == CERT_CN.as_bytes()));
+        assert_eq!(PUBLISHER, format!("CN={CERT_CN}"));
+        assert_eq!(eku_code_signing_der(), [0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03]);
+        assert_eq!(key_usage_der(), [0x03, 0x02, 0x07, 0x80]);
+        assert_eq!(basic_constraints_der(), [0x30, 0x00]);
     }
 
     #[test]
@@ -235,9 +299,9 @@ mod tests {
         let m = manifest("3.11.0");
         assert!(m.contains(r#"<Identity Name="Paneldeck.ShellMenu" Publisher="CN=Paneldeck Local Shell" Version="3.11.0.0""#));
         assert!(m.contains("<uap10:AllowExternalContent>true</uap10:AllowExternalContent>"));
+        assert!(m.contains(&format!("<Application Id=\"{APP_ID}\"")) && !m.contains("@VERSION@"));
         assert_eq!(m.matches(&format!("Clsid=\"{CLSID}\"")).count(), 3);
         assert!(m.contains(r#"Type="Directory\Background""#) && m.contains(&format!(r#"<com:Class Id="{CLSID}" Path="paneldeck_shell.dll""#)));
-        assert!(dll_identity_manifest().contains(r#"publisher="CN=Paneldeck Local Shell" packageName="Paneldeck.ShellMenu" applicationId="Paneldeck""#));
         // Die DLL muss dieselbe CLSID haben.
         let dll = include_str!("../../crates/paneldeck-shell/src/lib.rs");
         assert!(dll.contains(&CLSID.to_lowercase().replace('-', "_")) || dll.contains(CLSID), "CLSID in paneldeck-shell");

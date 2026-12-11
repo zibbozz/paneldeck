@@ -178,7 +178,6 @@ pub(super) fn on_page(p: Page) -> impl Iterator<Item = &'static Item> {
 fn build() -> Vec<Item> {
     use Page::*;
     let win = cfg!(windows);
-    let mac = cfg!(target_os = "macos");
     let mut v = vec![
         // ---- Allgemein › Sprache & Start
         it(GeneralStart, "language", ("Sprache", "Language"), NO, &["deutsch", "english", "englisch", "german", "language"], Def::None),
