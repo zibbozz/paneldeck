@@ -37,6 +37,9 @@ pub(super) enum Cmd {
     /// Markdown-Ansicht (#526): Modus des Dokuments wählen bzw. als HTML exportieren.
     MdMode(u64, super::md_view::MdMode),
     MdExportHtml(u64),
+    /// Sprachauswahl an einem Codeblock der Markdown-Ansicht: Sprache im Zaun ersetzen (`nth` = der wievielte Block mit
+    /// gleicher Infozeile und gleichem Inhalt).
+    MdFenceLang { doc: u64, info: String, code: String, nth: usize, lang: String },
     OpenFileDialog,
     OpenFolderDialog,
     SetRoot(PathBuf),
@@ -590,7 +593,12 @@ impl super::super::App {
                 self.ed.want_focus = m != super::md_view::MdMode::View;
             }
             Cmd::MdExportHtml(id) => {
-                if let Some(h) = self.ed.md_export_html(id, &prefs.views, lang) {
+                if let Some(h) = self.ed.md_export_html(id, &prefs.views, lang, ctx) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::MdFenceLang { doc, info, code, nth, lang: l } => {
+                if let Some(h) = self.ed.md_set_fence_lang(doc, &info, &code, nth, &l, lang) {
                     self.ed.set_hint(h);
                 }
             }
@@ -1455,6 +1463,7 @@ fn drop_alt_text(i: &mut egui::InputState, k: Key) {
 pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme::Theme, prefs: &super::EditorPrefs, lang: Lang, cmds: &mut Vec<Cmd>) {
     // Fertige Formatier-Läufe übernehmen (#381) – vor dem Zeichnen, damit das Bild den neuen Text zeigt.
     ed.poll_formats(lang);
+    ed.poll_md_exports();
     super::format::dialogs(ctx, ed, lang, cmds);
     // Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54).
     if std::mem::take(&mut ed.blur)
@@ -1561,7 +1570,7 @@ fn md_show(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, doc_id: u64, text
         let d = ed.docs.get(&doc_id)?;
         let document = d.doc.as_ref()?;
         let base = d.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
-        let mcx = super::md_view::MdCx { lang: cx.lang, id: Id::new(("md_view", g)), base: base.as_deref(), views: &cx.prefs.views, memory: cx.prefs.views.image_memory_bytes() };
+        let mcx = super::md_view::MdCx { lang: cx.lang, doc: doc_id, id: Id::new(("md_view", g)), base: base.as_deref(), views: &cx.prefs.views, memory: cx.prefs.views.image_memory_bytes() };
         super::md_view::show(ui, rect, &mut st, document.revision(), document.len_bytes(), || document.text(), text_top, &mcx, cmds)
     };
     ed.md.insert(doc_id, st);

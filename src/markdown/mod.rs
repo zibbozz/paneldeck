@@ -15,12 +15,13 @@ mod format;
 pub mod gfm;
 pub mod html;
 mod parse;
+pub mod pictures;
 mod render;
 
 pub use field::{FieldMode, FieldOpts, FieldOutput, rich_text_field, rich_text_field_ex};
 pub use format::{Format, Words, apply_format, apply_format_with};
 pub use parse::{Align, AlertKind, Block, Doc, Footnote, Inline, ListItem, inline_text, is_safe_url, parse, parse_plain, slug, unique_slugs};
-pub use render::{ImageSlot, RenderExt, RenderOpts, RenderOutput, is_local_link, render, render_ext};
+pub use render::{ImageSlot, PicSlot, RenderExt, RenderOpts, RenderOutput, is_local_link, render, render_ext};
 
 /// Beispieltext mit allen unterstützten Elementen (für Handtests).
 pub const SAMPLE_MARKDOWN: &str = "\

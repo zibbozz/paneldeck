@@ -59,6 +59,7 @@ code,pre{font-family:ui-monospace,Consolas,'Cascadia Mono',monospace;font-size:.
 code{background:var(--code);padding:.15em .35em;border-radius:5px}
 pre{background:var(--code);padding:12px 14px;border-radius:6px;overflow:auto}
 pre code{background:none;padding:0}
+.chip{display:inline-block;width:.75em;height:.75em;margin-left:.35em;border-radius:50%;vertical-align:middle;border:1px solid #8886}
 blockquote{margin:0;padding:0 1em;color:var(--dim);border-left:.25em solid var(--line)}
 table{border-collapse:collapse;display:block;overflow:auto}
 th,td{border:1px solid var(--line);padding:6px 12px}
@@ -74,6 +75,7 @@ ul.tasks{list-style:none;padding-left:1.2em}
 .ph{display:inline-block;border:1px dashed var(--line);padding:4px 8px;color:var(--dim)}
 .raw{color:var(--dim)}
 .math-d,.mermaid{text-align:center;margin:1em 0;overflow:auto}
+.mermaid svg{background:#fff;border-radius:6px;padding:8px;max-width:100%;height:auto}
 .fn{font-size:.9em;color:var(--dim)}
 ";
 
@@ -242,7 +244,11 @@ impl W<'_> {
             Inline::Bold(c) => self.wrap("strong", c),
             Inline::Italic(c) => self.wrap("em", c),
             Inline::Strike(c) => self.wrap("del", c),
-            Inline::Code(c) => self.o.push_str(&format!("<code>{}</code>", esc(c))),
+            Inline::Code(c) => match super::gfm::color_chip(c) {
+                // Farb-Chip wie bei GitHub.
+                Some([r, g, b]) => self.o.push_str(&format!("<code>{}<span class=\"chip\" style=\"background:rgb({r},{g},{b})\"></span></code>", esc(c))),
+                None => self.o.push_str(&format!("<code>{}</code>", esc(c))),
+            },
             Inline::TicketRef(t) => self.o.push_str(&esc(t)),
             Inline::SoftBreak => self.o.push('\n'),
             Inline::HardBreak => self.o.push_str("<br>\n"),
@@ -326,7 +332,11 @@ pub fn link_href(url: &str) -> Option<String> {
 pub fn svg_is_inert(svg: &str) -> bool {
     let l = svg.to_ascii_lowercase();
     l.trim_start().starts_with("<svg")
-        && !["<script", "<foreignobject", "javascript:", "<iframe", "<object", "<embed", "@import", "url(http", "href=\"http", "href='http", "<style"].iter().any(|x| l.contains(x))
+        && !["<script", "<foreignobject", "javascript:", "<iframe", "<object", "<embed", "@import", "href=\"http", "href='http"].iter().any(|x| l.contains(x))
+        // `url(…)` nur als Verweis im selben SVG (Verläufe, Markierungen), nie auf Dateien oder Adressen
+        && l.match_indices("url(").all(|(i, _)| l[i + 4..].trim_start_matches(['\'', '"', ' ']).starts_with('#'))
+        // `href` nur auf eigene Elemente oder eingebettete Bilder
+        && l.match_indices("href=").all(|(i, _)| l[i + 5..].trim_start_matches(['\'', '"']).starts_with(['#']) || l[i + 5..].trim_start_matches(['\'', '"']).starts_with("data:image/"))
         && !l.split(|c: char| c.is_whitespace()).any(|w| w.starts_with("on") && w.contains('='))
 }
 
@@ -495,5 +505,8 @@ mod tests {
         assert!(!svg_is_inert("<svg onload=\"x\"></svg>"));
         assert!(!svg_is_inert("<svg><image href=\"http://x\"/></svg>"));
         assert!(!svg_is_inert("<div></div>"));
+        assert!(svg_is_inert("<svg><style>.a{fill:url(#g)}</style><path class=\"a\"/></svg>"), "Stile ohne Nachladen sind erlaubt");
+        assert!(!svg_is_inert("<svg><style>.a{fill:url(file:///c:/x.png)}</style></svg>"));
+        assert!(!svg_is_inert("<svg><image href=\"C:/x.png\"/></svg>"));
     }
 }

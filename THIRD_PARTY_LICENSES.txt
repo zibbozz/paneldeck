@@ -17,8 +17,10 @@ Pakete und ihre Lizenz-Ausdrücke:
   aho-corasick 1.1.5 - Unlicense OR MIT
   alacritty_terminal 0.26.0 - Apache-2.0
   anyhow 1.0.104 - MIT OR Apache-2.0
+  approx 0.5.1 - Apache-2.0
   arboard 3.7.0 - MIT OR Apache-2.0
   arc-swap 1.9.5 - MIT OR Apache-2.0
+  arraydeque 0.5.1 - MIT/Apache-2.0
   arrayref 0.3.9 - BSD-2-Clause
   arrayvec 0.7.8 - MIT OR Apache-2.0
   as-raw-xcb-connection 1.0.1 - MIT OR Apache-2.0
@@ -50,6 +52,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   block2 0.6.2 - MIT
   blocking 1.7.0 - Apache-2.0 OR MIT
   bstr 1.14.0 - MIT OR Apache-2.0
+  by_address 1.2.1 - MIT OR Apache-2.0
   bytemuck 1.25.2 - Zlib OR Apache-2.0 OR MIT
   bytemuck_derive 1.12.1 - Zlib OR Apache-2.0 OR MIT
   byteorder-lite 0.1.0 - Unlicense OR MIT
@@ -84,6 +87,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   core-graphics 0.23.2 - MIT OR Apache-2.0
   core-graphics-types 0.1.3 - MIT OR Apache-2.0
   core_detect 1.0.0 - MIT/Apache-2.0
+  core_maths 0.1.1 - MIT
   cpal 0.16.0 - Apache-2.0
   cpubits 0.1.1 - MIT OR Apache-2.0
   cpufeatures 0.2.17 - MIT OR Apache-2.0
@@ -96,6 +100,8 @@ Pakete und ihre Lizenz-Ausdrücke:
   crossbeam-utils 0.8.23 - MIT OR Apache-2.0
   crypto-common 0.1.7 - MIT OR Apache-2.0
   crypto-common 0.2.2 - MIT OR Apache-2.0
+  cssparser 0.38.0 - MPL-2.0
+  cssparser-macros 0.7.1 - MPL-2.0
   ctutils 0.4.8 - Apache-2.0 OR MIT
   cursor-icon 1.2.0 - MIT OR Apache-2.0 OR Zlib
   dasp_sample 0.11.0 - MIT OR Apache-2.0
@@ -109,6 +115,10 @@ Pakete und ihre Lizenz-Ausdrücke:
   document-features 0.2.12 - MIT OR Apache-2.0
   downcast-rs 1.2.1 - MIT/Apache-2.0
   dpi 0.1.2 - Apache-2.0 AND MIT
+  dtoa 1.0.11 - MIT OR Apache-2.0
+  dtoa-short 0.3.5 - MPL-2.0
+  dugong 0.12.3 - MIT OR Apache-2.0
+  dugong-graphlib 0.12.3 - MIT OR Apache-2.0
   ecb 0.1.2 - MIT
   ecolor 0.33.3 - MIT OR Apache-2.0
   eframe 0.33.3 - MIT OR Apache-2.0
@@ -137,6 +147,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   fallible-iterator 0.3.0 - MIT/Apache-2.0
   fallible-streaming-iterator 0.1.9 - MIT/Apache-2.0
   fancy-regex 0.16.2 - MIT
+  fancy-regex 0.20.2 - MIT
   fastrand 2.5.0 - Apache-2.0 OR MIT
   fax 0.2.7 - MIT
   fdeflate 0.3.7 - MIT OR Apache-2.0
@@ -151,11 +162,12 @@ Pakete und ihre Lizenz-Ausdrücke:
   foldhash 0.2.0 - Zlib
   font-types 0.12.7 - MIT OR Apache-2.0
   fontconfig-parser 0.5.9 - MIT
+  fontdb 0.23.0 - MIT
   fontdb 0.24.0 - MIT
   foreign-types 0.5.0 - MIT/Apache-2.0
   foreign-types-macros 0.2.4 - MIT/Apache-2.0
   foreign-types-shared 0.3.1 - MIT/Apache-2.0
-  form_urlencoded 1.2.2 - MIT OR Apache-2.0
+  form_urlencoded 1.2.3 - MIT OR Apache-2.0
   futures-channel 0.3.34 - MIT OR Apache-2.0
   futures-core 0.3.34 - MIT OR Apache-2.0
   futures-io 0.3.34 - MIT OR Apache-2.0
@@ -177,6 +189,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   glutin_egl_sys 0.7.1 - Apache-2.0
   glutin_glx_sys 0.6.1 - Apache-2.0
   glutin_wgl_sys 0.6.1 - Apache-2.0
+  granit-parser 2.2.0 - MIT OR Apache-2.0
   half 2.7.1 - MIT OR Apache-2.0
   harfrust 0.15.0 - MIT
   hashbrown 0.16.1 - MIT OR Apache-2.0
@@ -188,6 +201,8 @@ Pakete und ihre Lizenz-Ausdrücke:
   hmac 0.13.0 - MIT OR Apache-2.0
   home 0.5.12 - MIT OR Apache-2.0
   hound 3.5.1 - Apache-2.0
+  html5ever 0.40.1 - MIT OR Apache-2.0
+  htmlize 1.1.0 - MIT OR Apache-2.0
   hybrid-array 0.4.15 - MIT OR Apache-2.0
   iana-time-zone 0.1.65 - MIT OR Apache-2.0
   icu_collections 2.4.0 - Unicode-3.0
@@ -208,6 +223,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   inout 0.2.6 - MIT OR Apache-2.0
   itoa 1.0.18 - MIT OR Apache-2.0
   jobserver 0.1.35 - MIT OR Apache-2.0
+  json5 1.3.8 - MIT
   kamadak-exif 0.6.2 - BSD-2-Clause
   keyboard-types 0.7.0 - MIT OR Apache-2.0
   khronos_api 3.1.0 - Apache-2.0
@@ -228,11 +244,38 @@ Pakete und ihre Lizenz-Ausdrücke:
   log 0.4.35 - MIT OR Apache-2.0
   lopdf 0.42.0 - MIT
   lsp-server 0.7.9 - MIT OR Apache-2.0
+  manatee 0.12.3 - MIT OR Apache-2.0
+  markup5ever 0.40.0 - MIT OR Apache-2.0
   md-5 0.10.6 - MIT OR Apache-2.0
   memchr 2.8.3 - Unlicense OR MIT
   memchr-n 0.1.10 - MIT OR Apache-2.0
   memmap2 0.9.12 - MIT OR Apache-2.0
   memoffset 0.9.1 - MIT
+  merman 0.12.3 - MIT OR Apache-2.0
+  merman-analysis 0.12.3 - MIT OR Apache-2.0
+  merman-ascii 0.12.3 - MIT OR Apache-2.0
+  merman-ascii-core 0.12.3 - MIT OR Apache-2.0
+  merman-ascii-graph 0.12.3 - MIT OR Apache-2.0
+  merman-ascii-sequence 0.12.3 - MIT OR Apache-2.0
+  merman-ascii-structured 0.12.3 - MIT OR Apache-2.0
+  merman-core 0.12.3 - MIT OR Apache-2.0
+  merman-core-flow 0.12.3 - MIT OR Apache-2.0
+  merman-core-graph 0.12.3 - MIT OR Apache-2.0
+  merman-core-preprocess 0.12.3 - MIT OR Apache-2.0
+  merman-core-sequence 0.12.3 - MIT OR Apache-2.0
+  merman-core-structured 0.12.3 - MIT OR Apache-2.0
+  merman-editor-core 0.12.3 - MIT OR Apache-2.0
+  merman-markup 0.12.3 - MIT OR Apache-2.0
+  merman-model 0.12.3 - MIT OR Apache-2.0
+  merman-render 0.12.3 - MIT OR Apache-2.0
+  merman-render-charts 0.12.3 - MIT OR Apache-2.0
+  merman-render-core 0.12.3 - MIT OR Apache-2.0
+  merman-render-flow 0.12.3 - MIT OR Apache-2.0
+  merman-render-graph 0.12.3 - MIT OR Apache-2.0
+  merman-render-sequence 0.12.3 - MIT OR Apache-2.0
+  merman-render-structured 0.12.3 - MIT OR Apache-2.0
+  merman-theme-contract 0.12.3 - MIT OR Apache-2.0
+  merman-unicode-linebreak 0.12.3 - Apache-2.0
   miniz_oxide 0.8.9 - MIT OR Zlib OR Apache-2.0
   miniz_oxide 0.9.1 - MIT OR Zlib OR Apache-2.0
   miow 0.6.1 - MIT OR Apache-2.0
@@ -243,6 +286,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   multiversion_no_op 1.0.0 - Apache-2.0 OR MIT
   mutate_once 0.1.2 - BSD-2-Clause
   naga 27.0.3 - MIT OR Apache-2.0
+  new_debug_unreachable 1.0.6 - MIT
   nix 0.28.0 - MIT
   nohash-hasher 0.2.0 - Apache-2.0 OR MIT
   nom 8.0.0 - MIT
@@ -272,17 +316,25 @@ Pakete und ihre Lizenz-Ausdrücke:
   openssl-probe 0.2.2 - MIT OR Apache-2.0
   ordered-stream 0.2.0 - MIT OR Apache-2.0
   owned_ttf_parser 0.25.1 - Apache-2.0
+  palette 0.7.7 - MIT OR Apache-2.0
+  palette_derive 0.7.7 - MIT OR Apache-2.0
+  palette_math 0.7.7 - MIT OR Apache-2.0
   parking 2.2.1 - Apache-2.0 OR MIT
   parking_lot 0.12.5 - MIT OR Apache-2.0
   parking_lot_core 0.9.12 - MIT OR Apache-2.0
+  pastey 0.1.1 - MIT OR Apache-2.0
   pastey 0.2.3 - MIT OR Apache-2.0
   pdf-extract 0.12.1 - MIT
   percent-encoding 2.3.2 - MIT OR Apache-2.0
   phf 0.12.1 - MIT
   phf 0.13.1 - MIT
   phf 0.14.0 - MIT
+  phf_codegen 0.13.1 - MIT
   phf_codegen 0.14.0 - MIT
+  phf_generator 0.13.1 - MIT
   phf_generator 0.14.0 - MIT
+  phf_macros 0.13.1 - MIT
+  phf_macros 0.14.0 - MIT
   phf_shared 0.12.1 - MIT
   phf_shared 0.13.1 - MIT
   phf_shared 0.14.0 - MIT
@@ -299,21 +351,34 @@ Pakete und ihre Lizenz-Ausdrücke:
   portable-pty 0.9.0 - MIT
   postscript 0.14.1 - Apache-2.0/MIT
   potential_utf 0.1.6 - Unicode-3.0
+  precomputed-hash 0.1.1 - MIT
   proc-macro-crate 3.5.0 - MIT OR Apache-2.0
   proc-macro2 1.0.107 - MIT OR Apache-2.0
   profiling 1.0.18 - MIT OR Apache-2.0
+  pulldown-cmark 0.13.6 - MIT
   pxfm 0.1.30 - BSD-3-Clause OR Apache-2.0
   qoi 0.4.1 - MIT/Apache-2.0
   quick-error 2.0.1 - MIT/Apache-2.0
   quick-xml 0.41.0 - MIT
+  quick-xml 0.42.0 - MIT
   quote 1.0.47 - MIT OR Apache-2.0
   rand 0.10.4 - MIT OR Apache-2.0
   rand_core 0.10.1 - MIT OR Apache-2.0
   rangemap 1.9.0 - MIT/Apache-2.0
+  ratex-font 0.1.16 - MIT
+  ratex-font-loader 0.1.16 - MIT
+  ratex-katex-fonts 0.1.16 - MIT
+  ratex-layout 0.1.16 - MIT
+  ratex-lexer 0.1.16 - MIT
+  ratex-parser 0.1.16 - MIT
+  ratex-svg 0.1.16 - MIT
+  ratex-types 0.1.16 - MIT
+  ratex-unicode-font 0.1.16 - MIT
   raw-window-handle 0.6.2 - MIT OR Apache-2.0 OR Zlib
   read-fonts 0.46.0 - MIT OR Apache-2.0
   regex 1.13.1 - MIT OR Apache-2.0
   regex-automata 0.4.18 - MIT OR Apache-2.0
+  regex-lite 0.1.9 - MIT OR Apache-2.0
   regex-syntax 0.8.11 - MIT OR Apache-2.0
   renderdoc-sys 1.1.0 - MIT OR Apache-2.0
   resvg 0.50.0 - Apache-2.0 OR MIT
@@ -322,6 +387,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   ring 0.17.14 - Apache-2.0 AND ISC
   rodio 0.21.1 - MIT OR Apache-2.0
   ropey 1.6.1 - MIT
+  roughr-merman 0.12.8 - MIT
   roxmltree 0.21.3 - MIT OR Apache-2.0
   rusqlite 0.42.0 - MIT
   rustc-hash 1.1.0 - Apache-2.0/MIT
@@ -335,6 +401,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   rustls-pki-types 1.16.0 - MIT OR Apache-2.0
   rustls-webpki 0.103.17 - ISC
   rustversion 1.0.23 - MIT OR Apache-2.0
+  ryu-js 1.0.4 - Apache-2.0 OR BSL-1.0
   same-file 1.0.6 - Unlicense/MIT
   scoped-tls 1.0.1 - MIT/Apache-2.0
   scopeguard 1.2.0 - MIT OR Apache-2.0
@@ -342,10 +409,11 @@ Pakete und ihre Lizenz-Ausdrücke:
   security-framework 3.7.0 - MIT OR Apache-2.0
   security-framework-sys 2.17.0 - MIT OR Apache-2.0
   semver 1.0.28 - MIT OR Apache-2.0
-  serde 1.0.229 - MIT OR Apache-2.0
-  serde_core 1.0.229 - MIT OR Apache-2.0
-  serde_derive 1.0.229 - MIT OR Apache-2.0
-  serde_json 1.0.154 - MIT OR Apache-2.0
+  serde 1.0.230 - MIT OR Apache-2.0
+  serde_core 1.0.230 - MIT OR Apache-2.0
+  serde_derive 1.0.230 - MIT OR Apache-2.0
+  serde_json 1.0.157 - MIT OR Apache-2.0
+  serde_path_to_error 0.1.20 - MIT OR Apache-2.0
   serde_repr 0.1.21 - MIT OR Apache-2.0
   serde_spanned 1.1.2 - MIT OR Apache-2.0
   serial2 0.2.39 - BSD-2-Clause OR Apache-2.0
@@ -373,6 +441,8 @@ Pakete und ihre Lizenz-Ausdrücke:
   static_assertions 1.1.0 - MIT OR Apache-2.0
   str_indices 0.4.4 - MIT OR Apache-2.0
   strict-num 0.1.1 - MIT
+  string_cache 0.11.0 - MIT OR Apache-2.0
+  string_cache_codegen 0.11.2 - MIT OR Apache-2.0
   stringprep 0.1.5 - MIT/Apache-2.0
   subtle 2.6.1 - BSD-3-Clause
   svgtypes 0.16.2 - Apache-2.0 OR MIT
@@ -384,9 +454,12 @@ Pakete und ihre Lizenz-Ausdrücke:
   syn 3.0.9 - MIT OR Apache-2.0
   synstructure 0.14.0 - MIT
   syntect 5.3.0 - MIT
+  sys-locale 0.3.2 - MIT OR Apache-2.0
+  system-fonts 0.1.2 - MIT OR Apache-2.0
   target-features 0.1.6 - MIT OR Apache-2.0
   task-local 0.1.1 - MIT OR Apache-2.0
   tauri-winrt-notification 0.8.1 - MIT OR Apache-2.0
+  tendril 0.5.1 - MIT OR Apache-2.0
   thiserror 1.0.69 - MIT OR Apache-2.0
   thiserror 2.0.21 - MIT OR Apache-2.0
   thiserror-impl 1.0.69 - MIT OR Apache-2.0
@@ -411,17 +484,20 @@ Pakete und ihre Lizenz-Ausdrücke:
   type1-encoding-parser 0.1.1 - MIT
   typed-arena 2.0.2 - MIT
   typenum 1.20.1 - MIT OR Apache-2.0
+  ucd-trie 0.1.8 - MIT OR Apache-2.0
+  unicase 2.10.0 - MIT OR Apache-2.0
   unicode-bidi 0.3.18 - MIT OR Apache-2.0
+  unicode-general-category 1.1.0 - Apache-2.0
   unicode-ident 1.0.27 - (MIT OR Apache-2.0) AND Unicode-3.0
   unicode-normalization 0.1.26 - (MIT OR Apache-2.0) AND Unicode-3.0
   unicode-properties 0.1.5 - (MIT OR Apache-2.0) AND Unicode-3.0
   unicode-script 0.5.9 - MIT OR Apache-2.0
-  unicode-segmentation 1.13.3 - MIT OR Apache-2.0
+  unicode-segmentation 1.14.0 - MIT OR Apache-2.0
   unicode-vo 0.1.0 - MIT/Apache-2.0
   unicode-width 0.2.3 - MIT OR Apache-2.0
   untrusted 0.9.0 - ISC
   ureq 2.12.1 - MIT OR Apache-2.0
-  url 2.5.8 - MIT OR Apache-2.0
+  url 2.5.9 - MIT OR Apache-2.0
   usvg 0.50.0 - Apache-2.0 OR MIT
   utf8_iter 1.1.0 - Apache-2.0 OR MIT
   utf_types 1.0.0 - Apache-2.0 OR MIT
@@ -444,6 +520,7 @@ Pakete und ihre Lizenz-Ausdrücke:
   wayland-scanner 0.31.11 - MIT
   wayland-sys 0.31.11 - MIT
   web-time 1.1.0 - MIT OR Apache-2.0
+  web_atoms 0.3.0 - MIT OR Apache-2.0
   webbrowser 1.2.6 - MIT OR Apache-2.0
   webpki-roots 0.26.11 - CDLA-Permissive-2.0
   webpki-roots 1.0.12 - CDLA-Permissive-2.0
@@ -4012,7 +4089,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 2 – gilt für: ab_glyph 0.2.32, ab_glyph_rasterizer 0.1.10, anyhow 1.0.104, arboard 3.7.0, async-trait 0.1.92, fdeflate 0.3.7, fearless_simd 1.3.0, fearless_simd_macros 0.1.0, finl_unicode 1.5.1, half 2.7.1, image 0.25.10, image-webp 0.2.4, itoa 1.0.18, libc 0.2.191, litrs 1.0.1, lsp-server 0.7.9, miniz_oxide 0.8.9, miniz_oxide 0.9.1, naga 27.0.3, owned_ttf_parser 0.25.1, pastey 0.2.3, pin-project-lite 0.2.17, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, resvg 0.50.0, rustc-hash 2.1.3, rustversion 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_repr 0.1.21, simdutf8 0.1.5, syn 2.0.119, syn 3.0.9, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, unicode-ident 1.0.27, usvg 0.50.0, vte 0.15.0, wgpu 27.0.1, wgpu-core 27.0.3, wgpu-core-deps-windows-linux-android 27.0.0, wgpu-hal 27.0.4, wgpu-types 27.0.1
+Text 2 – gilt für: ab_glyph 0.2.32, ab_glyph_rasterizer 0.1.10, anyhow 1.0.104, arboard 3.7.0, async-trait 0.1.92, dtoa 1.0.11, fdeflate 0.3.7, fearless_simd 1.3.0, fearless_simd_macros 0.1.0, finl_unicode 1.5.1, half 2.7.1, image 0.25.10, image-webp 0.2.4, itoa 1.0.18, libc 0.2.191, litrs 1.0.1, lsp-server 0.7.9, miniz_oxide 0.8.9, miniz_oxide 0.9.1, naga 27.0.3, owned_ttf_parser 0.25.1, pastey 0.1.1, pastey 0.2.3, pin-project-lite 0.2.17, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, resvg 0.50.0, rustc-hash 2.1.3, rustversion 1.0.23, ryu-js 1.0.4, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_repr 0.1.21, simdutf8 0.1.5, syn 2.0.119, syn 3.0.9, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, unicode-ident 1.0.27, usvg 0.50.0, vte 0.15.0, wgpu 27.0.1, wgpu-core 27.0.3, wgpu-core-deps-windows-linux-android 27.0.0, wgpu-hal 27.0.4, wgpu-types 27.0.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -4419,7 +4496,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 5 – gilt für: adler2 2.0.1, anyhow 1.0.104, async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, async-trait 0.1.92, atomic-waker 1.1.2, blocking 1.7.0, concurrent-queue 2.5.0, displaydoc 0.2.7, emojis 0.9.1, endi 1.1.1, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, finl_unicode 1.5.1, futures-lite 2.6.1, glow 0.16.0, home 0.5.12, itoa 1.0.18, lazy_static 1.5.1, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, lsp-server 0.7.9, once_cell 1.21.4, ordered-stream 0.2.0, parking 2.2.1, pastey 0.2.3, pin-project-lite 0.2.17, piper 0.2.5, polling 3.11.0, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, rodio 0.21.1, rustc-hash 1.1.0, rustc-hash 2.1.3, rustix 0.38.44, rustix 1.1.6, rustix-openpty 0.2.0, rustversion 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_repr 0.1.21, siphasher 1.0.4, smol_str 0.2.2, syn 2.0.119, syn 3.0.9, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, tinyvec 1.13.3, unicode-ident 1.0.27, winnow 1.0.4, x11-dl 2.21.0, zmij 1.0.23, zvariant_utils 4.2.0
+Text 5 – gilt für: adler2 2.0.1, anyhow 1.0.104, async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, async-trait 0.1.92, atomic-waker 1.1.2, blocking 1.7.0, concurrent-queue 2.5.0, displaydoc 0.2.7, dtoa 1.0.11, emojis 0.9.1, endi 1.1.1, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, finl_unicode 1.5.1, futures-lite 2.6.1, glow 0.16.0, home 0.5.12, itoa 1.0.18, lazy_static 1.5.1, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, lsp-server 0.7.9, once_cell 1.21.4, ordered-stream 0.2.0, parking 2.2.1, pastey 0.1.1, pastey 0.2.3, pin-project-lite 0.2.17, piper 0.2.5, polling 3.11.0, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, rodio 0.21.1, rustc-hash 1.1.0, rustc-hash 2.1.3, rustix 0.38.44, rustix 1.1.6, rustix-openpty 0.2.0, rustversion 1.0.23, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_repr 0.1.21, siphasher 1.0.4, smol_str 0.2.2, syn 2.0.119, syn 3.0.9, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, tinyvec 1.13.3, unicode-ident 1.0.27, winnow 1.0.4, x11-dl 2.21.0, zmij 1.0.23, zvariant_utils 4.2.0
 ------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any
@@ -4448,7 +4525,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 6 – gilt für: aes 0.8.4, aes 0.9.4, ahash 0.8.12, arc-swap 1.9.5, arrayvec 0.7.8, as-raw-xcb-connection 1.0.1, async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, atomic-waker 1.1.2, autocfg 1.5.1, base64 0.22.1, base64 0.23.1, bit-set 0.8.0, bit-vec 0.8.0, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.1, block-padding 0.3.3, block-padding 0.4.2, blocking 1.7.0, bstr 1.14.0, bytemuck 1.25.2, bytemuck_derive 1.12.1, cbc 0.1.2, cbc 0.2.1, cc 1.11.0, cff-parser 0.2.0, cfg-if 1.0.5, cgl 0.3.2, chacha20 0.10.2, cipher 0.4.4, cipher 0.5.2, cmov 0.5.4, codespan-reporting 0.12.0, concurrent-queue 2.5.0, const-oid 0.10.3, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, core_detect 1.0.0, cpal 0.16.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, ctutils 0.4.8, data-url 0.3.2, digest 0.10.7, digest 0.11.3, displaydoc 0.2.7, document-features 0.2.12, downcast-rs 1.2.1, ecolor 0.33.3, eframe 0.33.3, egui 0.33.3, egui-wgpu 0.33.3, egui-winit 0.33.3, egui_glow 0.33.3, emath 0.33.3, emojis 0.9.1, encoding_rs 0.8.44, epaint 0.33.3, epaint_default_fonts 0.33.3, equivalent 1.0.3, errno 0.3.14, euclid 0.20.14, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, find-msvc-tools 0.1.15, flate2 1.1.10, fnv 1.0.7, form_urlencoded 1.2.2, futures-lite 2.6.1, gethostname 1.1.0, gif 0.14.2, gl_generator 0.14.0, glow 0.16.0, hashbrown 0.16.1, hashbrown 0.17.1, hashlink 0.12.2, hkdf 0.13.0, hmac 0.13.0, hound 3.5.1, hybrid-array 0.4.15, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, inout 0.2.6, jobserver 0.1.35, keyboard-types 0.7.0, khronos_api 3.1.0, kurbo 0.13.1, lazy_static 1.5.1, linked-hash-map 0.5.6, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, lock_api 0.4.14, log 0.4.35, md-5 0.10.6, miow 0.6.1, muda 0.17.2, multiversion 0.8.1, multiversion-macros 0.8.1, multiversion_no_op 1.0.0, nohash-hasher 0.2.0, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, pkg-config 0.3.34, png 0.17.16, png 0.18.1, polling 3.11.0, pollster 0.4.0, polycool 0.4.0, qoi 0.4.1, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, renderdoc-sys 1.1.0, roxmltree 0.21.3, rustc-hash 1.1.0, rustc_version 0.4.1, rustix 0.38.44, rustix 1.1.6, rustix-openpty 0.2.0, rustls 0.23.46, rustls-native-certs 0.8.5, scoped-tls 1.0.1, scopeguard 1.2.0, secret-service 5.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, sha2 0.10.9, sha2 0.11.1, shared_library 0.1.9, shell-words 1.1.1, signal-hook 0.4.6, signal-hook-registry 1.4.8, similar 2.7.0, simplecss 0.2.2, siphasher 1.0.4, smallvec 1.16.4, smol_str 0.2.2, stable_deref_trait 1.2.1, static_assertions 1.1.0, svgtypes 0.16.2, target-features 0.1.6, tinyvec 1.13.3, tray-icon 0.21.3, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.13.3, unicode-vo 0.1.0, unicode-width 0.2.3, ureq 2.12.1, url 2.5.8, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, vcpkg 0.2.15, version_check 0.9.5, weezl 0.1.12, x11rb 0.13.2, x11rb-protocol 0.13.2, yaml-rust 0.4.5, zeroize 1.9.2, zune-core 0.5.3, zune-jpeg 0.5.15
+Text 6 – gilt für: aes 0.8.4, aes 0.9.4, ahash 0.8.12, approx 0.5.1, arc-swap 1.9.5, arrayvec 0.7.8, as-raw-xcb-connection 1.0.1, async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, atomic-waker 1.1.2, autocfg 1.5.1, base64 0.22.1, base64 0.23.1, bit-set 0.8.0, bit-vec 0.8.0, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.1, block-padding 0.3.3, block-padding 0.4.2, blocking 1.7.0, bstr 1.14.0, by_address 1.2.1, bytemuck 1.25.2, bytemuck_derive 1.12.1, cbc 0.1.2, cbc 0.2.1, cc 1.11.0, cff-parser 0.2.0, cfg-if 1.0.5, cgl 0.3.2, chacha20 0.10.2, cipher 0.4.4, cipher 0.5.2, cmov 0.5.4, codespan-reporting 0.12.0, concurrent-queue 2.5.0, const-oid 0.10.3, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, core_detect 1.0.0, cpal 0.16.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, ctutils 0.4.8, data-url 0.3.2, digest 0.10.7, digest 0.11.3, displaydoc 0.2.7, document-features 0.2.12, downcast-rs 1.2.1, dugong 0.12.3, dugong-graphlib 0.12.3, ecolor 0.33.3, eframe 0.33.3, egui 0.33.3, egui-wgpu 0.33.3, egui-winit 0.33.3, egui_glow 0.33.3, emath 0.33.3, emojis 0.9.1, encoding_rs 0.8.44, epaint 0.33.3, epaint_default_fonts 0.33.3, equivalent 1.0.3, errno 0.3.14, euclid 0.20.14, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, find-msvc-tools 0.1.15, flate2 1.1.10, fnv 1.0.7, form_urlencoded 1.2.3, futures-lite 2.6.1, gethostname 1.1.0, gif 0.14.2, gl_generator 0.14.0, glow 0.16.0, hashbrown 0.16.1, hashbrown 0.17.1, hashlink 0.12.2, hkdf 0.13.0, hmac 0.13.0, hound 3.5.1, html5ever 0.40.1, htmlize 1.1.0, hybrid-array 0.4.15, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, inout 0.2.6, jobserver 0.1.35, keyboard-types 0.7.0, khronos_api 3.1.0, kurbo 0.13.1, lazy_static 1.5.1, linked-hash-map 0.5.6, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, lock_api 0.4.14, log 0.4.35, manatee 0.12.3, markup5ever 0.40.0, md-5 0.10.6, merman 0.12.3, merman-analysis 0.12.3, merman-ascii 0.12.3, merman-ascii-core 0.12.3, merman-ascii-graph 0.12.3, merman-ascii-sequence 0.12.3, merman-ascii-structured 0.12.3, merman-core 0.12.3, merman-core-flow 0.12.3, merman-core-graph 0.12.3, merman-core-preprocess 0.12.3, merman-core-sequence 0.12.3, merman-core-structured 0.12.3, merman-editor-core 0.12.3, merman-markup 0.12.3, merman-model 0.12.3, merman-render 0.12.3, merman-render-charts 0.12.3, merman-render-core 0.12.3, merman-render-flow 0.12.3, merman-render-graph 0.12.3, merman-render-sequence 0.12.3, merman-render-structured 0.12.3, merman-theme-contract 0.12.3, merman-unicode-linebreak 0.12.3, miow 0.6.1, muda 0.17.2, multiversion 0.8.1, multiversion-macros 0.8.1, multiversion_no_op 1.0.0, nohash-hasher 0.2.0, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.0, palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, pkg-config 0.3.34, png 0.17.16, png 0.18.1, polling 3.11.0, pollster 0.4.0, polycool 0.4.0, qoi 0.4.1, regex 1.13.1, regex-automata 0.4.18, regex-lite 0.1.9, regex-syntax 0.8.11, renderdoc-sys 1.1.0, roxmltree 0.21.3, rustc-hash 1.1.0, rustc_version 0.4.1, rustix 0.38.44, rustix 1.1.6, rustix-openpty 0.2.0, rustls 0.23.46, rustls-native-certs 0.8.5, scoped-tls 1.0.1, scopeguard 1.2.0, secret-service 5.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, sha2 0.10.9, sha2 0.11.1, shared_library 0.1.9, shell-words 1.1.1, signal-hook 0.4.6, signal-hook-registry 1.4.8, similar 2.7.0, simplecss 0.2.2, siphasher 1.0.4, smallvec 1.16.4, smol_str 0.2.2, stable_deref_trait 1.2.1, static_assertions 1.1.0, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, sys-locale 0.3.2, system-fonts 0.1.2, target-features 0.1.6, tendril 0.5.1, tinyvec 1.13.3, tray-icon 0.21.3, ttf-parser 0.25.1, ucd-trie 0.1.8, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, unicode-width 0.2.3, ureq 2.12.1, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, vcpkg 0.2.15, version_check 0.9.5, web_atoms 0.3.0, weezl 0.1.12, x11rb 0.13.2, x11rb-protocol 0.13.2, yaml-rust 0.4.5, zeroize 1.9.2, zune-core 0.5.3, zune-jpeg 0.5.15
 ------------------------------------------------------------------------------
 
 Apache License
@@ -4758,7 +4835,7 @@ You may use this code under the terms of either license.
 
 
 ------------------------------------------------------------------------------
-Text 11 – gilt für: aho-corasick 1.1.5, byteorder-lite 0.1.0, globset 0.4.21, ignore 0.4.34, memchr 2.8.3, walkdir 2.5.0
+Text 11 – gilt für: aho-corasick 1.1.5, byteorder-lite 0.1.0, globset 0.4.21, ignore 0.4.34, memchr 2.8.3, ucd-trie 0.1.8, walkdir 2.5.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5080,7 +5157,34 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 16 – gilt für: arrayref 0.3.9
+Text 16 – gilt für: arraydeque 0.5.1
+------------------------------------------------------------------------------
+
+The MIT License (MIT)
+
+Copyright (c) 2018 Andy Lok <andylokandy@hotmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 17 – gilt für: arrayref 0.3.9
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 David Roundy <roundyd@physics.oregonstate.edu>
@@ -5112,7 +5216,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 17 – gilt für: arrayvec 0.7.8
+Text 18 – gilt für: arrayvec 0.7.8
 ------------------------------------------------------------------------------
 
 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
@@ -5143,7 +5247,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 18 – gilt für: as-raw-xcb-connection 1.0.1
+Text 19 – gilt für: as-raw-xcb-connection 1.0.1
 ------------------------------------------------------------------------------
 
 Copyright 2019 as-raw-xcb-connection Contributers
@@ -5174,7 +5278,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 19 – gilt für: async-broadcast 0.7.2
+Text 20 – gilt für: async-broadcast 0.7.2
 ------------------------------------------------------------------------------
 
 Apache License
@@ -5370,7 +5474,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 20 – gilt für: async-broadcast 0.7.2
+Text 21 – gilt für: async-broadcast 0.7.2
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5397,7 +5501,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 21 – gilt für: atomic-waker 1.1.2, futures-lite 2.6.1
+Text 22 – gilt für: atomic-waker 1.1.2, futures-lite 2.6.1
 ------------------------------------------------------------------------------
 
 ===============================================================================
@@ -5448,7 +5552,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 22 – gilt für: autocfg 1.5.1
+Text 23 – gilt für: autocfg 1.5.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 Josh Stone
@@ -5479,7 +5583,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 23 – gilt für: base64 0.22.1
+Text 24 – gilt für: base64 0.22.1
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5506,7 +5610,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 24 – gilt für: base64 0.23.1
+Text 25 – gilt für: base64 0.23.1
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5533,7 +5637,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 25 – gilt für: bincode 1.3.3
+Text 26 – gilt für: bincode 1.3.3
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5560,7 +5664,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 26 – gilt für: bit-set 0.8.0, bit-vec 0.8.0
+Text 27 – gilt für: bit-set 0.8.0, bit-vec 0.8.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2023 The Rust Project Developers
@@ -5591,7 +5695,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 27 – gilt für: bit_field 0.10.4, crc32fast 1.5.4, dpi 0.1.2, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1, hex 0.4.3, quick-error 2.0.1, stringprep 0.1.5, winapi 0.3.9, winit 0.30.13
+Text 28 – gilt für: bit_field 0.10.4, crc32fast 1.5.4, dpi 0.1.2, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1, hex 0.4.3, quick-error 2.0.1, stringprep 0.1.5, unicode-general-category 1.1.0, winapi 0.3.9, winit 0.30.13
 ------------------------------------------------------------------------------
 
 Apache License
@@ -5798,7 +5902,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 28 – gilt für: bit_field 0.10.4
+Text 29 – gilt für: bit_field 0.10.4
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5825,7 +5929,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 29 – gilt für: bitflags 1.3.2, bitflags 2.13.2, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11
+Text 30 – gilt für: bitflags 1.3.2, bitflags 2.13.2, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.1, regex-automata 0.4.18, regex-lite 0.1.9, regex-syntax 0.8.11
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 The Rust Project Developers
@@ -5856,7 +5960,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 30 – gilt für: block-buffer 0.10.4, block-padding 0.3.3
+Text 31 – gilt für: block-buffer 0.10.4, block-padding 0.3.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2019 The RustCrypto Project Developers
@@ -5887,7 +5991,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 31 – gilt für: block-buffer 0.12.1, block-padding 0.4.2
+Text 32 – gilt für: block-buffer 0.12.1, block-padding 0.4.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -5918,7 +6022,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 32 – gilt für: bstr 1.14.0
+Text 33 – gilt für: bstr 1.14.0
 ------------------------------------------------------------------------------
 
 This project is licensed under either of
@@ -5932,7 +6036,7 @@ at your option.
 
 
 ------------------------------------------------------------------------------
-Text 33 – gilt für: bstr 1.14.0
+Text 34 – gilt für: bstr 1.14.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -5959,7 +6063,38 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 34 – gilt für: bytemuck 1.25.2, bytemuck_derive 1.12.1
+Text 35 – gilt für: by_address 1.2.1
+------------------------------------------------------------------------------
+
+Copyright (c) 2017 Matt Brubeck
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 36 – gilt für: bytemuck 1.25.2, bytemuck_derive 1.12.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -5974,7 +6109,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ------------------------------------------------------------------------------
-Text 35 – gilt für: bytemuck 1.25.2, bytemuck_derive 1.12.1, tinyvec 1.13.3
+Text 37 – gilt für: bytemuck 1.25.2, bytemuck_derive 1.12.1, tinyvec 1.13.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019 Daniel "Lokathor" Gee.
@@ -5991,7 +6126,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 
 ------------------------------------------------------------------------------
-Text 36 – gilt für: calloop 0.13.0, calloop 0.14.5, smithay-client-toolkit 0.19.2, smithay-client-toolkit 0.20.0
+Text 38 – gilt für: calloop 0.13.0, calloop 0.14.5, smithay-client-toolkit 0.19.2, smithay-client-toolkit 0.20.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 Victor Berger
@@ -6016,7 +6151,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 37 – gilt für: calloop-wayland-source 0.3.0, calloop-wayland-source 0.4.1, cursor-icon 1.2.0, wayland-csd-frame 0.3.0
+Text 39 – gilt für: calloop-wayland-source 0.3.0, calloop-wayland-source 0.4.1, cursor-icon 1.2.0, wayland-csd-frame 0.3.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2023 Kirill Chibisov
@@ -6041,7 +6176,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 38 – gilt für: caseless 0.2.2
+Text 40 – gilt für: caseless 0.2.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Simon Sapin
@@ -6069,7 +6204,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 39 – gilt für: cbc 0.1.2, cbc 0.2.1
+Text 41 – gilt für: cbc 0.1.2, cbc 0.2.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2022 RustCrypto Developers
@@ -6101,7 +6236,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 40 – gilt für: cc 1.11.0, cfg-if 1.0.5, find-msvc-tools 0.1.15, jobserver 0.1.35, miow 0.6.1, openssl-probe 0.2.2, pkg-config 0.3.34, scoped-tls 1.0.1
+Text 42 – gilt für: cc 1.11.0, cfg-if 1.0.5, find-msvc-tools 0.1.15, jobserver 0.1.35, miow 0.6.1, openssl-probe 0.2.2, pkg-config 0.3.34, scoped-tls 1.0.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 Alex Crichton
@@ -6132,7 +6267,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 41 – gilt für: cff-parser 0.2.0, svgtypes 0.16.2, ttf-parser 0.25.1
+Text 43 – gilt für: cff-parser 0.2.0, svgtypes 0.16.2, ttf-parser 0.25.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 Yevhenii Reizner
@@ -6157,7 +6292,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 42 – gilt für: cfg_aliases 0.1.1, cfg_aliases 0.2.2
+Text 44 – gilt für: cfg_aliases 0.1.1, cfg_aliases 0.2.2
 ------------------------------------------------------------------------------
 
 MIT License
@@ -6172,7 +6307,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ------------------------------------------------------------------------------
-Text 43 – gilt für: cfg_aliases 0.1.1, cfg_aliases 0.2.2
+Text 45 – gilt für: cfg_aliases 0.1.1, cfg_aliases 0.2.2
 ------------------------------------------------------------------------------
 
 # 3rd Party Notices
@@ -6204,7 +6339,7 @@ The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::tar
 
 
 ------------------------------------------------------------------------------
-Text 44 – gilt für: cgl 0.3.2, core-graphics 0.23.2, euclid 0.20.14, euclid 0.22.14, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3
+Text 46 – gilt für: cgl 0.3.2, core-graphics 0.23.2, euclid 0.20.14, euclid 0.22.14, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3
 ------------------------------------------------------------------------------
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
@@ -6215,7 +6350,7 @@ copied, modified, or distributed except according to those terms.
 
 
 ------------------------------------------------------------------------------
-Text 45 – gilt für: cgl 0.3.2, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, euclid 0.20.14, euclid 0.22.14
+Text 47 – gilt für: cgl 0.3.2, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, euclid 0.20.14, euclid 0.22.14, string_cache 0.11.0, string_cache_codegen 0.11.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2012-2013 Mozilla Foundation
@@ -6246,7 +6381,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 46 – gilt für: chacha20 0.10.2
+Text 48 – gilt für: chacha20 0.10.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019-2026 The RustCrypto Project Developers
@@ -6277,7 +6412,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 47 – gilt für: chrono 0.4.45
+Text 49 – gilt für: chrono 0.4.45
 ------------------------------------------------------------------------------
 
 Rust-chrono is dual-licensed under The MIT License [1] and
@@ -6522,7 +6657,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 48 – gilt für: chrono-tz 0.10.4
+Text 50 – gilt für: chrono-tz 0.10.4
 ------------------------------------------------------------------------------
 
 Chrono-TZ is dual-licensed under the MIT License and Apache 2.0 Licence.
@@ -6756,7 +6891,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 49 – gilt für: cipher 0.4.4
+Text 51 – gilt für: cipher 0.4.4
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2020 RustCrypto Developers
@@ -6787,7 +6922,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 50 – gilt für: cipher 0.5.2
+Text 52 – gilt für: cipher 0.5.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2025 RustCrypto Developers
@@ -6818,7 +6953,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 51 – gilt für: clipboard-win 5.4.3, error-code 3.4.0
+Text 53 – gilt für: clipboard-win 5.4.3, error-code 3.4.0, ryu-js 1.0.4
 ------------------------------------------------------------------------------
 
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -6847,7 +6982,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 52 – gilt für: cmov 0.5.4, hybrid-array 0.4.15
+Text 54 – gilt für: cmov 0.5.4, hybrid-array 0.4.15
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -6878,7 +7013,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 53 – gilt für: color_quant 1.1.0
+Text 55 – gilt für: color_quant 1.1.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -6905,7 +7040,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 54 – gilt für: comrak 1.4.0
+Text 56 – gilt für: comrak 1.4.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017–2025, Comrak contributors
@@ -7114,7 +7249,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 55 – gilt für: const-oid 0.10.3, cpufeatures 0.3.1
+Text 57 – gilt für: const-oid 0.10.3, cpufeatures 0.3.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -7145,7 +7280,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 56 – gilt für: core_detect 1.0.0
+Text 58 – gilt für: core_detect 1.0.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017-2020 The Rust Project Developers
@@ -7176,7 +7311,34 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 57 – gilt für: cpubits 0.1.1
+Text 59 – gilt für: core_maths 0.1.1
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2024 Robert Bastian
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 60 – gilt für: cpubits 0.1.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2023-2026 The RustCrypto Project Developers
@@ -7207,7 +7369,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 58 – gilt für: cpufeatures 0.2.17
+Text 61 – gilt für: cpufeatures 0.2.17
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020-2025 The RustCrypto Project Developers
@@ -7238,7 +7400,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 59 – gilt für: crc32fast 1.5.4
+Text 62 – gilt für: crc32fast 1.5.4
 ------------------------------------------------------------------------------
 
 MIT License
@@ -7265,7 +7427,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 60 – gilt für: crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23
+Text 63 – gilt für: crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -7298,7 +7460,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 61 – gilt für: crossbeam-channel 0.5.17
+Text 64 – gilt für: crossbeam-channel 0.5.17
 ------------------------------------------------------------------------------
 
 ===============================================================================
@@ -7897,7 +8059,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 62 – gilt für: crypto-common 0.1.7
+Text 65 – gilt für: crypto-common 0.1.7
 ------------------------------------------------------------------------------
 
 Copyright (c) 2021 RustCrypto Developers
@@ -7928,7 +8090,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 63 – gilt für: crypto-common 0.2.2
+Text 66 – gilt für: crypto-common 0.2.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2021-2026 RustCrypto Developers
@@ -7959,7 +8121,386 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 64 – gilt für: ctutils 0.4.8
+Text 67 – gilt für: cssparser 0.38.0, cssparser-macros 0.7.1, dtoa-short 0.3.5
+------------------------------------------------------------------------------
+
+Mozilla Public License Version 2.0
+==================================
+
+1. Definitions
+--------------
+
+1.1. "Contributor"
+    means each individual or legal entity that creates, contributes to
+    the creation of, or owns Covered Software.
+
+1.2. "Contributor Version"
+    means the combination of the Contributions of others (if any) used
+    by a Contributor and that particular Contributor's Contribution.
+
+1.3. "Contribution"
+    means Covered Software of a particular Contributor.
+
+1.4. "Covered Software"
+    means Source Code Form to which the initial Contributor has attached
+    the notice in Exhibit A, the Executable Form of such Source Code
+    Form, and Modifications of such Source Code Form, in each case
+    including portions thereof.
+
+1.5. "Incompatible With Secondary Licenses"
+    means
+
+    (a) that the initial Contributor has attached the notice described
+        in Exhibit B to the Covered Software; or
+
+    (b) that the Covered Software was made available under the terms of
+        version 1.1 or earlier of the License, but not also under the
+        terms of a Secondary License.
+
+1.6. "Executable Form"
+    means any form of the work other than Source Code Form.
+
+1.7. "Larger Work"
+    means a work that combines Covered Software with other material, in 
+    a separate file or files, that is not Covered Software.
+
+1.8. "License"
+    means this document.
+
+1.9. "Licensable"
+    means having the right to grant, to the maximum extent possible,
+    whether at the time of the initial grant or subsequently, any and
+    all of the rights conveyed by this License.
+
+1.10. "Modifications"
+    means any of the following:
+
+    (a) any file in Source Code Form that results from an addition to,
+        deletion from, or modification of the contents of Covered
+        Software; or
+
+    (b) any new file in Source Code Form that contains any Covered
+        Software.
+
+1.11. "Patent Claims" of a Contributor
+    means any patent claim(s), including without limitation, method,
+    process, and apparatus claims, in any patent Licensable by such
+    Contributor that would be infringed, but for the grant of the
+    License, by the making, using, selling, offering for sale, having
+    made, import, or transfer of either its Contributions or its
+    Contributor Version.
+
+1.12. "Secondary License"
+    means either the GNU General Public License, Version 2.0, the GNU
+    Lesser General Public License, Version 2.1, the GNU Affero General
+    Public License, Version 3.0, or any later versions of those
+    licenses.
+
+1.13. "Source Code Form"
+    means the form of the work preferred for making modifications.
+
+1.14. "You" (or "Your")
+    means an individual or a legal entity exercising rights under this
+    License. For legal entities, "You" includes any entity that
+    controls, is controlled by, or is under common control with You. For
+    purposes of this definition, "control" means (a) the power, direct
+    or indirect, to cause the direction or management of such entity,
+    whether by contract or otherwise, or (b) ownership of more than
+    fifty percent (50%) of the outstanding shares or beneficial
+    ownership of such entity.
+
+2. License Grants and Conditions
+--------------------------------
+
+2.1. Grants
+
+Each Contributor hereby grants You a world-wide, royalty-free,
+non-exclusive license:
+
+(a) under intellectual property rights (other than patent or trademark)
+    Licensable by such Contributor to use, reproduce, make available,
+    modify, display, perform, distribute, and otherwise exploit its
+    Contributions, either on an unmodified basis, with Modifications, or
+    as part of a Larger Work; and
+
+(b) under Patent Claims of such Contributor to make, use, sell, offer
+    for sale, have made, import, and otherwise transfer either its
+    Contributions or its Contributor Version.
+
+2.2. Effective Date
+
+The licenses granted in Section 2.1 with respect to any Contribution
+become effective for each Contribution on the date the Contributor first
+distributes such Contribution.
+
+2.3. Limitations on Grant Scope
+
+The licenses granted in this Section 2 are the only rights granted under
+this License. No additional rights or licenses will be implied from the
+distribution or licensing of Covered Software under this License.
+Notwithstanding Section 2.1(b) above, no patent license is granted by a
+Contributor:
+
+(a) for any code that a Contributor has removed from Covered Software;
+    or
+
+(b) for infringements caused by: (i) Your and any other third party's
+    modifications of Covered Software, or (ii) the combination of its
+    Contributions with other software (except as part of its Contributor
+    Version); or
+
+(c) under Patent Claims infringed by Covered Software in the absence of
+    its Contributions.
+
+This License does not grant any rights in the trademarks, service marks,
+or logos of any Contributor (except as may be necessary to comply with
+the notice requirements in Section 3.4).
+
+2.4. Subsequent Licenses
+
+No Contributor makes additional grants as a result of Your choice to
+distribute the Covered Software under a subsequent version of this
+License (see Section 10.2) or under the terms of a Secondary License (if
+permitted under the terms of Section 3.3).
+
+2.5. Representation
+
+Each Contributor represents that the Contributor believes its
+Contributions are its original creation(s) or it has sufficient rights
+to grant the rights to its Contributions conveyed by this License.
+
+2.6. Fair Use
+
+This License is not intended to limit any rights You have under
+applicable copyright doctrines of fair use, fair dealing, or other
+equivalents.
+
+2.7. Conditions
+
+Sections 3.1, 3.2, 3.3, and 3.4 are conditions of the licenses granted
+in Section 2.1.
+
+3. Responsibilities
+-------------------
+
+3.1. Distribution of Source Form
+
+All distribution of Covered Software in Source Code Form, including any
+Modifications that You create or to which You contribute, must be under
+the terms of this License. You must inform recipients that the Source
+Code Form of the Covered Software is governed by the terms of this
+License, and how they can obtain a copy of this License. You may not
+attempt to alter or restrict the recipients' rights in the Source Code
+Form.
+
+3.2. Distribution of Executable Form
+
+If You distribute Covered Software in Executable Form then:
+
+(a) such Covered Software must also be made available in Source Code
+    Form, as described in Section 3.1, and You must inform recipients of
+    the Executable Form how they can obtain a copy of such Source Code
+    Form by reasonable means in a timely manner, at a charge no more
+    than the cost of distribution to the recipient; and
+
+(b) You may distribute such Executable Form under the terms of this
+    License, or sublicense it under different terms, provided that the
+    license for the Executable Form does not attempt to limit or alter
+    the recipients' rights in the Source Code Form under this License.
+
+3.3. Distribution of a Larger Work
+
+You may create and distribute a Larger Work under terms of Your choice,
+provided that You also comply with the requirements of this License for
+the Covered Software. If the Larger Work is a combination of Covered
+Software with a work governed by one or more Secondary Licenses, and the
+Covered Software is not Incompatible With Secondary Licenses, this
+License permits You to additionally distribute such Covered Software
+under the terms of such Secondary License(s), so that the recipient of
+the Larger Work may, at their option, further distribute the Covered
+Software under the terms of either this License or such Secondary
+License(s).
+
+3.4. Notices
+
+You may not remove or alter the substance of any license notices
+(including copyright notices, patent notices, disclaimers of warranty,
+or limitations of liability) contained within the Source Code Form of
+the Covered Software, except that You may alter any license notices to
+the extent required to remedy known factual inaccuracies.
+
+3.5. Application of Additional Terms
+
+You may choose to offer, and to charge a fee for, warranty, support,
+indemnity or liability obligations to one or more recipients of Covered
+Software. However, You may do so only on Your own behalf, and not on
+behalf of any Contributor. You must make it absolutely clear that any
+such warranty, support, indemnity, or liability obligation is offered by
+You alone, and You hereby agree to indemnify every Contributor for any
+liability incurred by such Contributor as a result of warranty, support,
+indemnity or liability terms You offer. You may include additional
+disclaimers of warranty and limitations of liability specific to any
+jurisdiction.
+
+4. Inability to Comply Due to Statute or Regulation
+---------------------------------------------------
+
+If it is impossible for You to comply with any of the terms of this
+License with respect to some or all of the Covered Software due to
+statute, judicial order, or regulation then You must: (a) comply with
+the terms of this License to the maximum extent possible; and (b)
+describe the limitations and the code they affect. Such description must
+be placed in a text file included with all distributions of the Covered
+Software under this License. Except to the extent prohibited by statute
+or regulation, such description must be sufficiently detailed for a
+recipient of ordinary skill to be able to understand it.
+
+5. Termination
+--------------
+
+5.1. The rights granted under this License will terminate automatically
+if You fail to comply with any of its terms. However, if You become
+compliant, then the rights granted under this License from a particular
+Contributor are reinstated (a) provisionally, unless and until such
+Contributor explicitly and finally terminates Your grants, and (b) on an
+ongoing basis, if such Contributor fails to notify You of the
+non-compliance by some reasonable means prior to 60 days after You have
+come back into compliance. Moreover, Your grants from a particular
+Contributor are reinstated on an ongoing basis if such Contributor
+notifies You of the non-compliance by some reasonable means, this is the
+first time You have received notice of non-compliance with this License
+from such Contributor, and You become compliant prior to 30 days after
+Your receipt of the notice.
+
+5.2. If You initiate litigation against any entity by asserting a patent
+infringement claim (excluding declaratory judgment actions,
+counter-claims, and cross-claims) alleging that a Contributor Version
+directly or indirectly infringes any patent, then the rights granted to
+You by any and all Contributors for the Covered Software under Section
+2.1 of this License shall terminate.
+
+5.3. In the event of termination under Sections 5.1 or 5.2 above, all
+end user license agreements (excluding distributors and resellers) which
+have been validly granted by You or Your distributors under this License
+prior to termination shall survive termination.
+
+************************************************************************
+*                                                                      *
+*  6. Disclaimer of Warranty                                           *
+*  -------------------------                                           *
+*                                                                      *
+*  Covered Software is provided under this License on an "as is"       *
+*  basis, without warranty of any kind, either expressed, implied, or  *
+*  statutory, including, without limitation, warranties that the       *
+*  Covered Software is free of defects, merchantable, fit for a        *
+*  particular purpose or non-infringing. The entire risk as to the     *
+*  quality and performance of the Covered Software is with You.        *
+*  Should any Covered Software prove defective in any respect, You     *
+*  (not any Contributor) assume the cost of any necessary servicing,   *
+*  repair, or correction. This disclaimer of warranty constitutes an   *
+*  essential part of this License. No use of any Covered Software is   *
+*  authorized under this License except under this disclaimer.         *
+*                                                                      *
+************************************************************************
+
+************************************************************************
+*                                                                      *
+*  7. Limitation of Liability                                          *
+*  --------------------------                                          *
+*                                                                      *
+*  Under no circumstances and under no legal theory, whether tort      *
+*  (including negligence), contract, or otherwise, shall any           *
+*  Contributor, or anyone who distributes Covered Software as          *
+*  permitted above, be liable to You for any direct, indirect,         *
+*  special, incidental, or consequential damages of any character      *
+*  including, without limitation, damages for lost profits, loss of    *
+*  goodwill, work stoppage, computer failure or malfunction, or any    *
+*  and all other commercial damages or losses, even if such party      *
+*  shall have been informed of the possibility of such damages. This   *
+*  limitation of liability shall not apply to liability for death or   *
+*  personal injury resulting from such party's negligence to the       *
+*  extent applicable law prohibits such limitation. Some               *
+*  jurisdictions do not allow the exclusion or limitation of           *
+*  incidental or consequential damages, so this exclusion and          *
+*  limitation may not apply to You.                                    *
+*                                                                      *
+************************************************************************
+
+8. Litigation
+-------------
+
+Any litigation relating to this License may be brought only in the
+courts of a jurisdiction where the defendant maintains its principal
+place of business and such litigation shall be governed by laws of that
+jurisdiction, without reference to its conflict-of-law provisions.
+Nothing in this Section shall prevent a party's ability to bring
+cross-claims or counter-claims.
+
+9. Miscellaneous
+----------------
+
+This License represents the complete agreement concerning the subject
+matter hereof. If any provision of this License is held to be
+unenforceable, such provision shall be reformed only to the extent
+necessary to make it enforceable. Any law or regulation which provides
+that the language of a contract shall be construed against the drafter
+shall not be used to construe this License against a Contributor.
+
+10. Versions of the License
+---------------------------
+
+10.1. New Versions
+
+Mozilla Foundation is the license steward. Except as provided in Section
+10.3, no one other than the license steward has the right to modify or
+publish new versions of this License. Each version will be given a
+distinguishing version number.
+
+10.2. Effect of New Versions
+
+You may distribute the Covered Software under the terms of the version
+of the License under which You originally received the Covered Software,
+or under the terms of any subsequent version published by the license
+steward.
+
+10.3. Modified Versions
+
+If you create software not governed by this License, and you want to
+create a new license for such software, you may create and use a
+modified version of this License if you rename the license and remove
+any references to the name of the license steward (except to note that
+such modified license differs from this License).
+
+10.4. Distributing Source Code Form that is Incompatible With Secondary
+Licenses
+
+If You choose to distribute Source Code Form that is Incompatible With
+Secondary Licenses under the terms of this version of the License, the
+notice described in Exhibit B of this License must be attached.
+
+Exhibit A - Source Code Form License Notice
+-------------------------------------------
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+If it is not possible or desirable to put the notice in a particular
+file, then You may include the notice in a location (such as a LICENSE
+file in a relevant directory) where a recipient would be likely to look
+for such a notice.
+
+You may add additional accurate notices of copyright ownership.
+
+Exhibit B - "Incompatible With Secondary Licenses" Notice
+---------------------------------------------------------
+
+  This Source Code Form is "Incompatible With Secondary Licenses", as
+  defined by the Mozilla Public License, v. 2.0.
+
+
+------------------------------------------------------------------------------
+Text 68 – gilt für: ctutils 0.4.8
 ------------------------------------------------------------------------------
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -7990,7 +8531,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 65 – gilt für: cursor-icon 1.2.0
+Text 69 – gilt für: cursor-icon 1.2.0
 ------------------------------------------------------------------------------
 
 Apache License
@@ -8197,7 +8738,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 66 – gilt für: cursor-icon 1.2.0
+Text 70 – gilt für: cursor-icon 1.2.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2023 Kirill Chibisov
@@ -8214,7 +8755,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 
 ------------------------------------------------------------------------------
-Text 67 – gilt für: data-url 0.3.2, idna 1.1.0, percent-encoding 2.3.2, url 2.5.8
+Text 71 – gilt für: data-url 0.3.2, idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
 ------------------------------------------------------------------------------
 
 Copyright (c) 2013-2025 The rust-url developers
@@ -8245,7 +8786,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 68 – gilt für: digest 0.10.7, hmac 0.13.0
+Text 72 – gilt für: digest 0.10.7, hmac 0.13.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Artyom Pavlov
@@ -8276,7 +8817,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 69 – gilt für: digest 0.11.3
+Text 73 – gilt für: digest 0.11.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017-2025 RustCrypto Developers
@@ -8308,7 +8849,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 70 – gilt für: dlib 0.5.3
+Text 74 – gilt für: dlib 0.5.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 Victor Berger
@@ -8333,7 +8874,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 71 – gilt für: document-features 0.2.12
+Text 75 – gilt für: document-features 0.2.12
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>
@@ -8358,7 +8899,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 72 – gilt für: downcast-rs 1.2.1
+Text 76 – gilt für: downcast-rs 1.2.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020 Ashish Myles and contributors
@@ -8389,7 +8930,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 73 – gilt für: dpi 0.1.2
+Text 77 – gilt für: dpi 0.1.2
 ------------------------------------------------------------------------------
 
 rust-lang/libm as a whole is available for use under the MIT license:
@@ -8446,7 +8987,34 @@ have been licensed under extremely permissive terms.
 
 
 ------------------------------------------------------------------------------
-Text 74 – gilt für: ecb 0.1.2
+Text 78 – gilt für: dugong 0.12.3, dugong-graphlib 0.12.3, manatee 0.12.3, merman 0.12.3, merman-analysis 0.12.3, merman-ascii 0.12.3, merman-ascii-core 0.12.3, merman-ascii-graph 0.12.3, merman-ascii-sequence 0.12.3, merman-ascii-structured 0.12.3, merman-core 0.12.3, merman-core-flow 0.12.3, merman-core-graph 0.12.3, merman-core-preprocess 0.12.3, merman-core-sequence 0.12.3, merman-core-structured 0.12.3, merman-editor-core 0.12.3, merman-markup 0.12.3, merman-model 0.12.3, merman-render 0.12.3, merman-render-charts 0.12.3, merman-render-core 0.12.3, merman-render-flow 0.12.3, merman-render-graph 0.12.3, merman-render-sequence 0.12.3, merman-render-structured 0.12.3, merman-theme-contract 0.12.3
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 merman contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 79 – gilt für: ecb 0.1.2
 ------------------------------------------------------------------------------
 
 MIT License
@@ -8473,7 +9041,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 75 – gilt für: ecolor 0.33.3, eframe 0.33.3, egui 0.33.3, egui-wgpu 0.33.3, egui-winit 0.33.3, egui_glow 0.33.3, emath 0.33.3, epaint 0.33.3, epaint_default_fonts 0.33.3
+Text 80 – gilt für: ecolor 0.33.3, eframe 0.33.3, egui 0.33.3, egui-wgpu 0.33.3, egui-winit 0.33.3, egui_glow 0.33.3, emath 0.33.3, epaint 0.33.3, epaint_default_fonts 0.33.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2021 Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
@@ -8504,7 +9072,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 76 – gilt für: embed-resource 3.0.12
+Text 81 – gilt für: embed-resource 3.0.12
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -8531,7 +9099,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 77 – gilt für: emojis 0.9.1, finl_unicode 1.5.1, unicode-ident 1.0.27, unicode-normalization 0.1.26
+Text 82 – gilt für: emojis 0.9.1, finl_unicode 1.5.1, unicode-ident 1.0.27, unicode-normalization 0.1.26
 ------------------------------------------------------------------------------
 
 UNICODE LICENSE V3
@@ -8576,7 +9144,7 @@ authorization of the copyright holder.
 
 
 ------------------------------------------------------------------------------
-Text 78 – gilt für: encoding_rs 0.8.44
+Text 83 – gilt für: encoding_rs 0.8.44
 ------------------------------------------------------------------------------
 
 encoding_rs is copyright Mozilla Foundation.
@@ -8599,7 +9167,7 @@ designated (see the individual files for PD/CC0-dedicated sections).
 
 
 ------------------------------------------------------------------------------
-Text 79 – gilt für: encoding_rs 0.8.44, multiversion_no_op 1.0.0, utf8_iter 1.1.0, utf_types 1.0.0
+Text 84 – gilt für: encoding_rs 0.8.44, multiversion_no_op 1.0.0, utf8_iter 1.1.0, utf_types 1.0.0
 ------------------------------------------------------------------------------
 
 Copyright Mozilla Foundation
@@ -8630,7 +9198,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 80 – gilt für: encoding_rs 0.8.44
+Text 85 – gilt für: encoding_rs 0.8.44
 ------------------------------------------------------------------------------
 
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
@@ -8662,7 +9230,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 81 – gilt für: entities 1.0.1
+Text 86 – gilt für: entities 1.0.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 Philip Jackson
@@ -8686,7 +9254,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 82 – gilt für: enumflags2 0.7.12
+Text 87 – gilt für: enumflags2 0.7.12
 ------------------------------------------------------------------------------
 
 Apache License
@@ -8760,7 +9328,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 83 – gilt für: enumflags2 0.7.12
+Text 88 – gilt für: enumflags2 0.7.12
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
@@ -8791,7 +9359,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 84 – gilt für: enumflags2_derive 0.7.12
+Text 89 – gilt für: enumflags2_derive 0.7.12
 ------------------------------------------------------------------------------
 
 Apache License
@@ -8865,7 +9433,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 85 – gilt für: enumflags2_derive 0.7.12
+Text 90 – gilt für: enumflags2_derive 0.7.12
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Maik Klein
@@ -8896,7 +9464,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 86 – gilt für: epaint_default_fonts 0.33.3
+Text 91 – gilt für: epaint_default_fonts 0.33.3
 ------------------------------------------------------------------------------
 
 This Font Software is licensed under the SIL Open Font License,
@@ -8994,7 +9562,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 87 – gilt für: epaint_default_fonts 0.33.3
+Text 92 – gilt für: epaint_default_fonts 0.33.3
 ------------------------------------------------------------------------------
 
 -------------------------------
@@ -9096,7 +9664,7 @@ DEALINGS IN THE FONT SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 88 – gilt für: equivalent 1.0.3
+Text 93 – gilt für: equivalent 1.0.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016--2023
@@ -9127,7 +9695,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 89 – gilt für: errno 0.3.14
+Text 94 – gilt für: errno 0.3.14
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 Chris Wong
@@ -9158,7 +9726,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 90 – gilt für: exr 1.74.3
+Text 95 – gilt für: exr 1.74.3
 ------------------------------------------------------------------------------
 
 # Licenses
@@ -9197,7 +9765,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 
 ------------------------------------------------------------------------------
-Text 91 – gilt für: fallible-iterator 0.3.0
+Text 96 – gilt für: fallible-iterator 0.3.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 The rust-openssl-verify Developers
@@ -9222,7 +9790,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 92 – gilt für: fallible-streaming-iterator 0.1.9
+Text 97 – gilt für: fallible-streaming-iterator 0.1.9
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 The fallible-streaming-iterator Developers
@@ -9247,7 +9815,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 93 – gilt für: fancy-regex 0.16.2
+Text 98 – gilt für: fancy-regex 0.16.2, fancy-regex 0.20.2
 ------------------------------------------------------------------------------
 
 The MIT License
@@ -9274,7 +9842,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 94 – gilt für: fax 0.2.7
+Text 99 – gilt für: fax 0.2.7
 ------------------------------------------------------------------------------
 
 Copyright © 2021 The pdf-rs contributers.
@@ -9287,7 +9855,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 
 
 ------------------------------------------------------------------------------
-Text 95 – gilt für: fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.4, simdutf8 0.1.5, str_indices 0.4.4
+Text 100 – gilt für: fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.4, simdutf8 0.1.5, str_indices 0.4.4
 ------------------------------------------------------------------------------
 
 MIT License
@@ -9318,7 +9886,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 96 – gilt für: fearless_simd 1.3.0, kurbo 0.13.1, polycool 0.4.0
+Text 101 – gilt für: fearless_simd 1.3.0, kurbo 0.13.1, polycool 0.4.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 Raph Levien
@@ -9349,7 +9917,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 97 – gilt für: fearless_simd_macros 0.1.0
+Text 102 – gilt für: fearless_simd_macros 0.1.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2026 The Fearless SIMD authors
@@ -9380,7 +9948,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 98 – gilt für: filedescriptor 0.8.3, portable-pty 0.9.0
+Text 103 – gilt für: filedescriptor 0.8.3, portable-pty 0.9.0
 ------------------------------------------------------------------------------
 
 MIT License
@@ -9407,7 +9975,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 99 – gilt für: flate2 1.1.10
+Text 104 – gilt für: flate2 1.1.10
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014-2026 Alex Crichton
@@ -9438,7 +10006,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 100 – gilt für: float-cmp 0.9.0
+Text 105 – gilt für: float-cmp 0.9.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014-2020 Optimal Computing (NZ) Ltd
@@ -9463,7 +10031,7 @@ IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 101 – gilt für: fnv 1.0.7
+Text 106 – gilt für: fnv 1.0.7
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Contributors
@@ -9494,7 +10062,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 102 – gilt für: foldhash 0.2.0
+Text 107 – gilt für: foldhash 0.2.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2024 Orson Peters
@@ -9519,7 +10087,7 @@ the following restrictions:
 
 
 ------------------------------------------------------------------------------
-Text 103 – gilt für: font-types 0.12.7, read-fonts 0.46.0, skrifa 0.49.0
+Text 108 – gilt für: font-types 0.12.7, read-fonts 0.46.0, skrifa 0.49.0
 ------------------------------------------------------------------------------
 
 Apache License
@@ -9592,7 +10160,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 104 – gilt für: font-types 0.12.7, read-fonts 0.46.0, skrifa 0.49.0
+Text 109 – gilt für: font-types 0.12.7, read-fonts 0.46.0, skrifa 0.49.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019 Fontations Developers
@@ -9623,7 +10191,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 105 – gilt für: fontconfig-parser 0.5.9
+Text 110 – gilt für: fontconfig-parser 0.5.9
 ------------------------------------------------------------------------------
 
 MIT License
@@ -9650,7 +10218,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 106 – gilt für: fontdb 0.24.0
+Text 111 – gilt für: fontdb 0.23.0, fontdb 0.24.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -9677,7 +10245,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 107 – gilt für: foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1
+Text 112 – gilt für: foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 The foreign-types Developers
@@ -9702,7 +10270,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 108 – gilt für: form_urlencoded 1.2.2
+Text 113 – gilt für: form_urlencoded 1.2.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2013-2016 The rust-url developers
@@ -9733,7 +10301,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 109 – gilt für: futures-channel 0.3.34, futures-core 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-task 0.3.34, futures-util 0.3.34
+Text 114 – gilt für: futures-channel 0.3.34, futures-core 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-task 0.3.34, futures-util 0.3.34
 ------------------------------------------------------------------------------
 
 Apache License
@@ -9941,7 +10509,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 110 – gilt für: futures-channel 0.3.34, futures-core 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-task 0.3.34, futures-util 0.3.34
+Text 115 – gilt für: futures-channel 0.3.34, futures-core 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-task 0.3.34, futures-util 0.3.34
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 Alex Crichton
@@ -9973,7 +10541,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 111 – gilt für: generic-array 0.14.7
+Text 116 – gilt für: generic-array 0.14.7
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -10000,7 +10568,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 112 – gilt für: getrandom 0.2.17, getrandom 0.3.4, getrandom 0.4.3, str_indices 0.4.4
+Text 117 – gilt für: getrandom 0.2.17, getrandom 0.3.4, getrandom 0.4.3, str_indices 0.4.4
 ------------------------------------------------------------------------------
 
 Apache License
@@ -10207,7 +10775,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 113 – gilt für: getrandom 0.2.17
+Text 118 – gilt für: getrandom 0.2.17
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2024 The rust-random Project Developers
@@ -10239,7 +10807,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 114 – gilt für: getrandom 0.3.4
+Text 119 – gilt für: getrandom 0.3.4
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2025 The rust-random Project Developers
@@ -10271,7 +10839,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 115 – gilt für: getrandom 0.4.3
+Text 120 – gilt für: getrandom 0.4.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -10303,7 +10871,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 116 – gilt für: gif 0.14.2
+Text 121 – gilt für: gif 0.14.2
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -10330,7 +10898,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 117 – gilt für: glow 0.16.0
+Text 122 – gilt für: glow 0.16.0
 ------------------------------------------------------------------------------
 
 This software is provided 'as-is', without any express or implied
@@ -10351,7 +10919,7 @@ freely, subject to the following restrictions:
 
 
 ------------------------------------------------------------------------------
-Text 118 – gilt für: glutin 0.32.3, glutin_egl_sys 0.7.1, glutin_glx_sys 0.6.1, glutin_wgl_sys 0.6.1
+Text 123 – gilt für: glutin 0.32.3, glutin_egl_sys 0.7.1, glutin_glx_sys 0.6.1, glutin_wgl_sys 0.6.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -10558,7 +11126,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 119 – gilt für: glutin-winit 0.5.0
+Text 124 – gilt für: glutin-winit 0.5.0
 ------------------------------------------------------------------------------
 
 Copyright © 2022 Kirill Chibisov
@@ -10583,7 +11151,28 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 120 – gilt für: harfrust 0.15.0
+Text 125 – gilt für: granit-parser 2.2.0
+------------------------------------------------------------------------------
+
+Inherited license notices:
+
+Code up to and including commit `da52a68615f2ecdd6b7e4567019f280c433c1521` is licensed by Chen Yuheng under either of:
+  - [Apache License, Version 2.0](.licenses/ChenYuheng-Apache) (http://www.apache.org/licenses/LICENSE-2.0)
+  - [MIT License](.licenses/ChenYuheng-MIT) (http://opensource.org/licenses/MIT)
+
+Code modifications starting with commit `1d71a23b151dcc12b289d0f06d8207dd9c764216` (included) are licensed by Ethiraric under either of:
+  - [Apache License, Version 2.0](.licenses/Ethiraric-Apache) (http://www.apache.org/licenses/LICENSE-2.0)
+  - [MIT License](.licenses/Ethiraric-MIT) (http://opensource.org/licenses/MIT)
+
+granit-parser modification notice:
+
+Modifications after commit `825edf857426d034954523fed19599635cbb5043` are Copyright (c) 2026 Bourumir Wyngs and licensed under MIT OR Apache-2.0.
+
+Redistributions of this Work must include all inherited and new license notices, including the notices for Chen Yuheng, Ethiraric, and Bourumir Wyngs.
+
+
+------------------------------------------------------------------------------
+Text 126 – gilt für: harfrust 0.15.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -10611,7 +11200,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 121 – gilt für: hashbrown 0.16.1, hashbrown 0.17.1
+Text 127 – gilt für: hashbrown 0.16.1, hashbrown 0.17.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 Amanieu d'Antras
@@ -10642,7 +11231,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 122 – gilt für: hashlink 0.12.2
+Text 128 – gilt für: hashlink 0.12.2
 ------------------------------------------------------------------------------
 
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
@@ -10674,7 +11263,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 123 – gilt für: hex 0.4.3
+Text 129 – gilt für: hex 0.4.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2013-2014 The Rust Project Developers.
@@ -10700,7 +11289,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 124 – gilt für: hexf-parse 0.2.1
+Text 130 – gilt für: hexf-parse 0.2.1
 ------------------------------------------------------------------------------
 
 hexf-parse: CC0 1.0 Universal (Public Domain Dedication). Es gibt keine Namensnennungspflicht.
@@ -10708,7 +11297,7 @@ Volltext: https://creativecommons.org/publicdomain/zero/1.0/legalcode
 
 
 ------------------------------------------------------------------------------
-Text 125 – gilt für: hkdf 0.13.0
+Text 131 – gilt für: hkdf 0.13.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015-2018 Vlad Filippov
@@ -10740,7 +11329,65 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 126 – gilt für: iana-time-zone 0.1.65
+Text 132 – gilt für: html5ever 0.40.1, markup5ever 0.40.0, web_atoms 0.3.0
+------------------------------------------------------------------------------
+
+Copyright (c) 2014 The html5ever Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 133 – gilt für: htmlize 1.1.0
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2019 Daniel Parks
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 134 – gilt für: iana-time-zone 0.1.65
 ------------------------------------------------------------------------------
 
 Apache License
@@ -10947,7 +11594,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 127 – gilt für: iana-time-zone 0.1.65
+Text 135 – gilt für: iana-time-zone 0.1.65
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020 Andrew D. Straw
@@ -10978,7 +11625,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 128 – gilt für: icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, icu_properties 2.4.0, icu_properties_data 2.4.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7
+Text 136 – gilt für: icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, icu_properties 2.4.0, icu_properties_data 2.4.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7
 ------------------------------------------------------------------------------
 
 UNICODE LICENSE V3
@@ -11030,7 +11677,7 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 
 ------------------------------------------------------------------------------
-Text 129 – gilt für: idna_adapter 1.2.2
+Text 137 – gilt für: idna_adapter 1.2.2
 ------------------------------------------------------------------------------
 
 Copyright (c) The rust-url developers
@@ -11061,7 +11708,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 130 – gilt für: imagesize 0.15.0
+Text 138 – gilt für: imagesize 0.15.0
 ------------------------------------------------------------------------------
 
 MIT License
@@ -11088,7 +11735,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 131 – gilt für: indexmap 2.14.2
+Text 139 – gilt für: indexmap 2.14.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016--2017
@@ -11119,7 +11766,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 132 – gilt für: inout 0.1.4
+Text 140 – gilt für: inout 0.1.4
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022 The RustCrypto Project Developers
@@ -11151,7 +11798,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 133 – gilt für: inout 0.2.6
+Text 141 – gilt für: inout 0.2.6
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022-2025 The RustCrypto Project Developers
@@ -11183,7 +11830,34 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 134 – gilt für: kamadak-exif 0.6.2
+Text 142 – gilt für: json5 1.3.8
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2025 Callum Oakley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 143 – gilt für: kamadak-exif 0.6.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2023 KAMADA Ken'ichi.
@@ -11212,7 +11886,7 @@ SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 135 – gilt für: keyboard-types 0.7.0
+Text 144 – gilt für: keyboard-types 0.7.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Pyfisch
@@ -11237,7 +11911,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 136 – gilt für: lebe 0.5.3
+Text 145 – gilt für: lebe 0.5.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022 Contributors to the lebe Project. All rights reserved.
@@ -11269,7 +11943,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 137 – gilt für: libc 0.2.191
+Text 146 – gilt für: libc 0.2.191
 ------------------------------------------------------------------------------
 
 Copyright (c) The Rust Project Developers
@@ -11300,7 +11974,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 138 – gilt für: libloading 0.8.9
+Text 147 – gilt für: libloading 0.8.9
 ------------------------------------------------------------------------------
 
 Copyright © 2015, Simonas Kazlauskas
@@ -11318,7 +11992,7 @@ THIS SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 139 – gilt für: libm 0.2.16
+Text 148 – gilt für: libm 0.2.16
 ------------------------------------------------------------------------------
 
 rust-lang/libm as a whole is available for use under the MIT license:
@@ -11582,7 +12256,7 @@ Copyright notices are retained in src/* files where relevant.
 
 
 ------------------------------------------------------------------------------
-Text 140 – gilt für: libsqlite3-sys 0.40.0, rusqlite 0.42.0
+Text 149 – gilt für: libsqlite3-sys 0.40.0, rusqlite 0.42.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 The rusqlite developers
@@ -11607,7 +12281,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 141 – gilt für: linked-hash-map 0.5.6, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3
+Text 150 – gilt für: linked-hash-map 0.5.6, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 The Rust Project Developers
@@ -11638,7 +12312,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 142 – gilt für: linux-raw-sys 0.12.1, linux-raw-sys 0.4.15
+Text 151 – gilt für: linux-raw-sys 0.12.1, linux-raw-sys 0.4.15
 ------------------------------------------------------------------------------
 
 Short version for non-lawyers:
@@ -11673,7 +12347,7 @@ at your option.
 
 
 ------------------------------------------------------------------------------
-Text 143 – gilt für: litrs 1.0.1
+Text 152 – gilt für: litrs 1.0.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020 Project Developers
@@ -11704,7 +12378,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 144 – gilt für: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, rustc_version 0.4.1
+Text 153 – gilt für: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, rustc_version 0.4.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 The Rust Project Developers
@@ -11735,7 +12409,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 145 – gilt für: lopdf 0.42.0, pom 1.1.0
+Text 154 – gilt für: lopdf 0.42.0, pom 1.1.0
 ------------------------------------------------------------------------------
 
 MIT License
@@ -11762,7 +12436,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 146 – gilt für: lucide-static (Lucide-Icons, Schrift assets/fonts/lucide.ttf.deflate) 1.66.0
+Text 155 – gilt für: lucide-static (Lucide-Icons, Schrift assets/fonts/lucide.ttf.deflate) 1.66.0
 ------------------------------------------------------------------------------
 
 ISC License
@@ -11811,7 +12485,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 147 – gilt für: md-5 0.10.6, sha2 0.10.9
+Text 156 – gilt für: md-5 0.10.6, sha2 0.10.9
 ------------------------------------------------------------------------------
 
 Copyright (c) 2006-2009 Graydon Hoare
@@ -11844,7 +12518,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 148 – gilt für: memchr-n 0.1.10
+Text 157 – gilt für: memchr-n 0.1.10
 ------------------------------------------------------------------------------
 
 Apache License
@@ -12051,7 +12725,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 149 – gilt für: memchr-n 0.1.10
+Text 158 – gilt für: memchr-n 0.1.10
 ------------------------------------------------------------------------------
 
 MIT License
@@ -12078,7 +12752,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 150 – gilt für: memmap2 0.9.12
+Text 159 – gilt für: memmap2 0.9.12
 ------------------------------------------------------------------------------
 
 Apache License
@@ -12285,7 +12959,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 151 – gilt für: memmap2 0.9.12
+Text 160 – gilt für: memmap2 0.9.12
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020 Yevhenii Reizner
@@ -12317,7 +12991,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 152 – gilt für: memoffset 0.9.1
+Text 161 – gilt für: memoffset 0.9.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Gilad Naaman
@@ -12342,7 +13016,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 153 – gilt für: miniz_oxide 0.8.9, miniz_oxide 0.9.1
+Text 162 – gilt für: miniz_oxide 0.8.9, miniz_oxide 0.9.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -12373,7 +13047,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 154 – gilt für: miniz_oxide 0.8.9, miniz_oxide 0.9.1
+Text 163 – gilt für: miniz_oxide 0.8.9, miniz_oxide 0.9.1
 ------------------------------------------------------------------------------
 
 Copyright 2013-2014 RAD Game Tools and Valve Software
@@ -12393,7 +13067,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 
 ------------------------------------------------------------------------------
-Text 155 – gilt für: moxcms 0.8.1, pxfm 0.1.30
+Text 164 – gilt für: moxcms 0.8.1, pxfm 0.1.30
 ------------------------------------------------------------------------------
 
 Apache License
@@ -12600,7 +13274,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 156 – gilt für: moxcms 0.8.1, pxfm 0.1.30
+Text 165 – gilt für: moxcms 0.8.1, pxfm 0.1.30
 ------------------------------------------------------------------------------
 
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
@@ -12632,7 +13306,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 157 – gilt für: muda 0.17.2, tray-icon 0.21.3
+Text 166 – gilt für: muda 0.17.2, tray-icon 0.21.3
 ------------------------------------------------------------------------------
 
 MIT License
@@ -12659,7 +13333,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 158 – gilt für: multiversion 0.8.1, multiversion-macros 0.8.1
+Text 167 – gilt für: multiversion 0.8.1, multiversion-macros 0.8.1
 ------------------------------------------------------------------------------
 
 Copyright 2019 Caleb Zulawski
@@ -12672,7 +13346,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ------------------------------------------------------------------------------
-Text 159 – gilt für: multiversion_no_op 1.0.0
+Text 168 – gilt für: multiversion_no_op 1.0.0
 ------------------------------------------------------------------------------
 
 Copyright Mozilla Foundation
@@ -12693,7 +13367,7 @@ limitations under the Licenses.
 
 
 ------------------------------------------------------------------------------
-Text 160 – gilt für: mutate_once 0.1.2
+Text 169 – gilt für: mutate_once 0.1.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019 KAMADA Ken'ichi.
@@ -12722,7 +13396,7 @@ SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 161 – gilt für: naga 27.0.3, wgpu 27.0.1, wgpu-core 27.0.3, wgpu-core-deps-windows-linux-android 27.0.0, wgpu-hal 27.0.4, wgpu-types 27.0.1
+Text 170 – gilt für: naga 27.0.3, wgpu 27.0.1, wgpu-core 27.0.3, wgpu-core-deps-windows-linux-android 27.0.0, wgpu-hal 27.0.4, wgpu-types 27.0.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -12749,7 +13423,38 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 162 – gilt für: nix 0.28.0
+Text 171 – gilt für: new_debug_unreachable 1.0.6
+------------------------------------------------------------------------------
+
+Copyright (c) 2015 Jonathan Reem
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 172 – gilt für: nix 0.28.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -12776,7 +13481,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 163 – gilt für: nohash-hasher 0.2.0
+Text 173 – gilt für: nohash-hasher 0.2.0
 ------------------------------------------------------------------------------
 
 Copyright 2018 Parity Technologies (UK) Ltd.
@@ -12800,7 +13505,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 164 – gilt für: nom 8.0.0
+Text 174 – gilt für: nom 8.0.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014-2019 Geoffroy Couprie
@@ -12826,7 +13531,34 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 165 – gilt für: parking 2.2.1
+Text 175 – gilt für: palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7
+------------------------------------------------------------------------------
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Erik Hedvall
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 176 – gilt für: parking 2.2.1
 ------------------------------------------------------------------------------
 
 ===============================================================================
@@ -12841,7 +13573,7 @@ copied, modified, or distributed except according to those terms.
 
 
 ------------------------------------------------------------------------------
-Text 166 – gilt für: phf 0.12.1, phf 0.13.1, phf 0.14.0, phf_codegen 0.14.0, phf_generator 0.14.0, phf_shared 0.12.1, phf_shared 0.13.1, phf_shared 0.14.0
+Text 177 – gilt für: phf 0.12.1, phf 0.13.1, phf 0.14.0, phf_codegen 0.13.1, phf_codegen 0.14.0, phf_generator 0.13.1, phf_generator 0.14.0, phf_macros 0.13.1, phf_macros 0.14.0, phf_shared 0.12.1, phf_shared 0.13.1, phf_shared 0.14.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -12867,7 +13599,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 167 – gilt für: pico-args 0.5.0
+Text 178 – gilt für: pico-args 0.5.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019 Yevhenii Reizner
@@ -12892,7 +13624,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 168 – gilt für: png 0.17.16, png 0.18.1
+Text 179 – gilt für: png 0.17.16, png 0.18.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 nwin
@@ -12923,7 +13655,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 169 – gilt für: pollster 0.4.0
+Text 180 – gilt für: pollster 0.4.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020-2021 Joshua Barretto
@@ -12954,7 +13686,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 170 – gilt für: postscript 0.14.1
+Text 181 – gilt für: postscript 0.14.1
 ------------------------------------------------------------------------------
 
 # License
@@ -13009,7 +13741,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 171 – gilt für: profiling 1.0.18
+Text 182 – gilt für: precomputed-hash 0.1.1
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2017 Emilio Cobos Álvarez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 183 – gilt für: profiling 1.0.18
 ------------------------------------------------------------------------------
 
 MIT License
@@ -13036,7 +13795,34 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 172 – gilt für: qoi 0.4.1
+Text 184 – gilt für: pulldown-cmark 0.13.6
+------------------------------------------------------------------------------
+
+The MIT License
+
+Copyright 2015 Google Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 185 – gilt für: qoi 0.4.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022 Ivan Smirnov
@@ -13067,7 +13853,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 173 – gilt für: quick-error 2.0.1
+Text 186 – gilt für: quick-error 2.0.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 The quick-error Developers
@@ -13092,7 +13878,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 174 – gilt für: quick-xml 0.41.0
+Text 187 – gilt für: quick-xml 0.41.0, quick-xml 0.42.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -13121,7 +13907,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 175 – gilt für: rand 0.10.4
+Text 188 – gilt für: rand 0.10.4
 ------------------------------------------------------------------------------
 
 Copyrights in the Rand project are retained by their contributors. No
@@ -13139,7 +13925,7 @@ published under these same licenses.
 
 
 ------------------------------------------------------------------------------
-Text 176 – gilt für: rand 0.10.4
+Text 189 – gilt für: rand 0.10.4
 ------------------------------------------------------------------------------
 
 Apache License
@@ -13321,7 +14107,7 @@ END OF TERMS AND CONDITIONS
 
 
 ------------------------------------------------------------------------------
-Text 177 – gilt für: rand 0.10.4
+Text 190 – gilt für: rand 0.10.4
 ------------------------------------------------------------------------------
 
 Copyright 2018 Developers of the Rand project
@@ -13353,7 +14139,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 178 – gilt für: rand_core 0.10.1
+Text 191 – gilt für: rand_core 0.10.1
 ------------------------------------------------------------------------------
 
 Copyrights in the Rand project are retained by their contributors. No
@@ -13368,7 +14154,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 
 
 ------------------------------------------------------------------------------
-Text 179 – gilt für: rand_core 0.10.1
+Text 192 – gilt für: rand_core 0.10.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -13561,7 +14347,7 @@ APPENDIX: How to apply the Apache License to your work.
 
 
 ------------------------------------------------------------------------------
-Text 180 – gilt für: rand_core 0.10.1
+Text 193 – gilt für: rand_core 0.10.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2026 The Rand Project Developers
@@ -13592,7 +14378,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 181 – gilt für: rangemap 1.9.0
+Text 194 – gilt für: rangemap 1.9.0
 ------------------------------------------------------------------------------
 
 Apache License
@@ -13788,7 +14574,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 182 – gilt für: rangemap 1.9.0
+Text 195 – gilt für: rangemap 1.9.0
 ------------------------------------------------------------------------------
 
 Copyright 2019 Jeffrey Parsons
@@ -13801,7 +14587,98 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ------------------------------------------------------------------------------
-Text 183 – gilt für: raw-window-handle 0.6.2
+Text 196 – gilt für: ratex-font 0.1.16, ratex-font-loader 0.1.16, ratex-katex-fonts 0.1.16, ratex-layout 0.1.16, ratex-lexer 0.1.16, ratex-parser 0.1.16, ratex-svg 0.1.16, ratex-types 0.1.16, ratex-unicode-font 0.1.16
+------------------------------------------------------------------------------
+
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 197 – gilt für: raw-window-handle 0.6.2
 ------------------------------------------------------------------------------
 
 MIT License
@@ -13828,7 +14705,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 184 – gilt für: raw-window-handle 0.6.2
+Text 198 – gilt für: raw-window-handle 0.6.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2020 Osspial
@@ -13845,7 +14722,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 
 ------------------------------------------------------------------------------
-Text 185 – gilt für: renderdoc-sys 1.1.0
+Text 199 – gilt für: renderdoc-sys 1.1.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022 Eyal Kalderon
@@ -13876,7 +14753,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 186 – gilt für: resvg 0.50.0, usvg 0.50.0
+Text 200 – gilt für: resvg 0.50.0, usvg 0.50.0
 ------------------------------------------------------------------------------
 
 Copyright 2017 the Resvg Authors
@@ -13907,7 +14784,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 187 – gilt für: rfd 0.17.2
+Text 201 – gilt für: rfd 0.17.2
 ------------------------------------------------------------------------------
 
 MIT License
@@ -13934,7 +14811,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 188 – gilt für: rgb 0.8.53
+Text 202 – gilt für: rgb 0.8.53
 ------------------------------------------------------------------------------
 
 MIT License
@@ -13961,7 +14838,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 189 – gilt für: ring 0.17.14
+Text 203 – gilt für: ring 0.17.14
 ------------------------------------------------------------------------------
 
 *ring* uses an "ISC" license, like BoringSSL used to use, for new code
@@ -13976,7 +14853,7 @@ for the license to code that was sourced from the once_cell project.
 
 
 ------------------------------------------------------------------------------
-Text 190 – gilt für: ring 0.17.14
+Text 204 – gilt für: ring 0.17.14
 ------------------------------------------------------------------------------
 
 Apache License
@@ -14253,7 +15130,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 191 – gilt für: ring 0.17.14
+Text 205 – gilt für: ring 0.17.14
 ------------------------------------------------------------------------------
 
 Copyright 2015-2025 Brian Smith.
@@ -14272,7 +15149,7 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 192 – gilt für: rodio 0.21.1
+Text 206 – gilt für: rodio 0.21.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -14479,7 +15356,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 193 – gilt für: ropey 1.6.1
+Text 207 – gilt für: ropey 1.6.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Nathan Vegdahl
@@ -14504,7 +15381,35 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 194 – gilt für: roxmltree 0.21.3
+Text 208 – gilt für: roughr-merman 0.12.8
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2022 Orhan Balci
+Copyright (c) 2019 Preet Shihn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 209 – gilt für: roxmltree 0.21.3
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -14531,7 +15436,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 195 – gilt für: rustix 0.38.44, rustix 1.1.6
+Text 210 – gilt für: rustix 0.38.44, rustix 1.1.6
 ------------------------------------------------------------------------------
 
 Short version for non-lawyers:
@@ -14566,7 +15471,7 @@ at your option.
 
 
 ------------------------------------------------------------------------------
-Text 196 – gilt für: rustix-openpty 0.2.0
+Text 211 – gilt für: rustix-openpty 0.2.0
 ------------------------------------------------------------------------------
 
 Short version for non-lawyers:
@@ -14601,7 +15506,7 @@ at your option.
 
 
 ------------------------------------------------------------------------------
-Text 197 – gilt für: rustls 0.23.46, rustls-native-certs 0.8.5
+Text 212 – gilt für: rustls 0.23.46, rustls-native-certs 0.8.5
 ------------------------------------------------------------------------------
 
 ISC License (ISC)
@@ -14622,7 +15527,7 @@ THIS SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 198 – gilt für: rustls 0.23.46, rustls-native-certs 0.8.5
+Text 213 – gilt für: rustls 0.23.46, rustls-native-certs 0.8.5
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -14653,7 +15558,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 199 – gilt für: rustls-native-certs 0.8.5
+Text 214 – gilt für: rustls-native-certs 0.8.5
 ------------------------------------------------------------------------------
 
 Rustls is distributed under the following three licenses:
@@ -14668,7 +15573,7 @@ of these licenses, at your option.
 
 
 ------------------------------------------------------------------------------
-Text 200 – gilt für: rustls-pki-types 1.16.0
+Text 215 – gilt für: rustls-pki-types 1.16.0
 ------------------------------------------------------------------------------
 
 Apache License
@@ -14875,7 +15780,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 201 – gilt für: rustls-pki-types 1.16.0
+Text 216 – gilt für: rustls-pki-types 1.16.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
@@ -14906,7 +15811,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 202 – gilt für: rustls-webpki 0.103.17
+Text 217 – gilt für: rustls-webpki 0.103.17
 ------------------------------------------------------------------------------
 
 Except as otherwise noted, this project is licensed under the following
@@ -14931,7 +15836,7 @@ third-party/chromium/LICENSE.
 
 
 ------------------------------------------------------------------------------
-Text 203 – gilt für: same-file 1.0.6, winapi-util 0.1.11
+Text 218 – gilt für: same-file 1.0.6, winapi-util 0.1.11
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -14958,7 +15863,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 204 – gilt für: scopeguard 1.2.0
+Text 219 – gilt für: scopeguard 1.2.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
@@ -14989,7 +15894,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 205 – gilt für: secret-service 5.2.0
+Text 220 – gilt für: secret-service 5.2.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2025 secret-service Developers
@@ -15020,7 +15925,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 206 – gilt für: security-framework 3.7.0, security-framework-sys 2.17.0
+Text 221 – gilt für: security-framework 3.7.0, security-framework-sys 2.17.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -15046,7 +15951,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 207 – gilt für: serde_spanned 1.1.2, toml 1.2.0+spec-1.1.0, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.18+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
+Text 222 – gilt für: serde_spanned 1.1.2, toml 1.2.0+spec-1.1.0, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.18+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 ------------------------------------------------------------------------------
 
 Apache License
@@ -15253,7 +16158,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 208 – gilt für: serde_spanned 1.1.2, toml 1.2.0+spec-1.1.0, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.18+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
+Text 223 – gilt für: serde_spanned 1.1.2, toml 1.2.0+spec-1.1.0, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.18+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 ------------------------------------------------------------------------------
 
 Copyright (c) Individual contributors
@@ -15278,7 +16183,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 209 – gilt für: serial2 0.2.39
+Text 224 – gilt für: serial2 0.2.39
 ------------------------------------------------------------------------------
 
 Copyright 2021, Maarten de Vries <maarten@de-vri.es>
@@ -15297,7 +16202,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 210 – gilt für: serial2 0.2.39
+Text 225 – gilt für: serial2 0.2.39
 ------------------------------------------------------------------------------
 
 BSD 2-Clause License
@@ -15327,7 +16232,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 211 – gilt für: sha2 0.11.1
+Text 226 – gilt für: sha2 0.11.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -15361,7 +16266,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 212 – gilt für: shared_library 0.1.9
+Text 227 – gilt für: shared_library 0.1.9
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Pierre Krieger
@@ -15392,7 +16297,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 213 – gilt für: shell-words 1.1.1
+Text 228 – gilt für: shell-words 1.1.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 Tomasz Miąsko
@@ -15423,7 +16328,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 214 – gilt für: shlex 2.0.1
+Text 229 – gilt für: shlex 2.0.1
 ------------------------------------------------------------------------------
 
 Copyright 2015 Nicholas Allegra (comex).
@@ -15442,7 +16347,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 215 – gilt für: shlex 2.0.1
+Text 230 – gilt für: shlex 2.0.1
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -15469,7 +16374,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 216 – gilt für: signal-hook 0.4.6, signal-hook-registry 1.4.8
+Text 231 – gilt für: signal-hook 0.4.6, signal-hook-registry 1.4.8
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 tokio-jsonrpc developers
@@ -15500,7 +16405,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 217 – gilt für: simd-adler32 0.3.10
+Text 232 – gilt für: simd-adler32 0.3.10
 ------------------------------------------------------------------------------
 
 MIT License
@@ -15527,7 +16432,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 218 – gilt für: simplecss 0.2.2, unicode-vo 0.1.0
+Text 233 – gilt für: simplecss 0.2.2, unicode-vo 0.1.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -15554,7 +16459,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 219 – gilt für: siphasher 1.0.4
+Text 234 – gilt für: siphasher 1.0.4
 ------------------------------------------------------------------------------
 
 Copyright 2012-2016 The Rust Project Developers.
@@ -15567,7 +16472,7 @@ option.
 
 
 ------------------------------------------------------------------------------
-Text 220 – gilt für: slab 0.4.12
+Text 235 – gilt für: slab 0.4.12
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019 Carl Lerche
@@ -15598,7 +16503,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 221 – gilt für: slotmap 1.1.1
+Text 236 – gilt für: slotmap 1.1.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>
@@ -15623,7 +16528,7 @@ the following restrictions:
 
 
 ------------------------------------------------------------------------------
-Text 222 – gilt für: smallvec 1.16.4
+Text 237 – gilt für: smallvec 1.16.4
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 The Servo Project Developers
@@ -15654,7 +16559,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 223 – gilt für: smithay-clipboard 0.7.3
+Text 238 – gilt für: smithay-clipboard 0.7.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 Lucas Timmins & Victor Berger
@@ -15679,7 +16584,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 224 – gilt für: stable_deref_trait 1.2.1
+Text 239 – gilt für: stable_deref_trait 1.2.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Robert Grosse
@@ -15710,7 +16615,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 225 – gilt für: static_assertions 1.1.0
+Text 240 – gilt für: static_assertions 1.1.0
 ------------------------------------------------------------------------------
 
 MIT License
@@ -15737,7 +16642,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 226 – gilt für: strict-num 0.1.1
+Text 241 – gilt für: strict-num 0.1.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022 Yevhenii Reizner
@@ -15762,7 +16667,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 227 – gilt für: stringprep 0.1.5
+Text 242 – gilt für: stringprep 0.1.5
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 The rust-stringprep Developers
@@ -15787,7 +16692,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 228 – gilt für: subtle 2.6.1
+Text 243 – gilt für: subtle 2.6.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
@@ -15822,7 +16727,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 229 – gilt für: synstructure 0.14.0
+Text 244 – gilt für: synstructure 0.14.0
 ------------------------------------------------------------------------------
 
 Copyright 2016 Nika Layzell
@@ -15835,7 +16740,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ------------------------------------------------------------------------------
-Text 230 – gilt für: syntect 5.3.0
+Text 245 – gilt für: syntect 5.3.0
 ------------------------------------------------------------------------------
 
 MIT License
@@ -15862,7 +16767,61 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 231 – gilt für: target-features 0.1.6
+Text 246 – gilt für: sys-locale 0.3.2
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2021 1Password
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 247 – gilt für: system-fonts 0.1.2
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Jehyung
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 248 – gilt für: target-features 0.1.6
 ------------------------------------------------------------------------------
 
 Copyright 2022 Caleb Zulawski
@@ -15875,7 +16834,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ------------------------------------------------------------------------------
-Text 232 – gilt für: task-local 0.1.1
+Text 249 – gilt für: task-local 0.1.1
 ------------------------------------------------------------------------------
 
 This project is licensed under either of
@@ -15887,7 +16846,7 @@ at your option.
 
 
 ------------------------------------------------------------------------------
-Text 233 – gilt für: task-local 0.1.1
+Text 250 – gilt für: task-local 0.1.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -15910,7 +16869,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 234 – gilt für: task-local 0.1.1
+Text 251 – gilt für: task-local 0.1.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -15937,7 +16896,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 235 – gilt für: tauri-winrt-notification 0.8.1
+Text 252 – gilt für: tauri-winrt-notification 0.8.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -15964,7 +16923,38 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 236 – gilt für: tiff 0.11.3
+Text 253 – gilt für: tendril 0.5.1
+------------------------------------------------------------------------------
+
+Copyright (c) 2015 Keegan McAllister
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 254 – gilt für: tiff 0.11.3
 ------------------------------------------------------------------------------
 
 MIT License
@@ -15991,7 +16981,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 237 – gilt für: tiny-skia 0.12.0, tiny-skia-path 0.12.0
+Text 255 – gilt für: tiny-skia 0.12.0, tiny-skia-path 0.12.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2011 Google Inc. All rights reserved.
@@ -16027,7 +17017,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 238 – gilt für: tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36
+Text 256 – gilt für: tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019 Tokio Contributors
@@ -16058,7 +17048,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 239 – gilt für: two-face 0.5.2+bat-0.26.1
+Text 257 – gilt für: two-face 0.5.2+bat-0.26.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -16265,7 +17255,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 240 – gilt für: two-face 0.5.2+bat-0.26.1
+Text 258 – gilt für: two-face 0.5.2+bat-0.26.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -16292,7 +17282,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 241 – gilt für: type-map 0.5.1
+Text 259 – gilt für: type-map 0.5.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -16703,7 +17693,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 242 – gilt für: type-map 0.5.1
+Text 260 – gilt für: type-map 0.5.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022 Jacob Brown
@@ -16788,7 +17778,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 243 – gilt für: typed-arena 2.0.2
+Text 261 – gilt für: typed-arena 2.0.2
 ------------------------------------------------------------------------------
 
 MIT License
@@ -16815,14 +17805,14 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 244 – gilt für: typenum 1.20.1
+Text 262 – gilt für: typenum 1.20.1
 ------------------------------------------------------------------------------
 
 MIT OR Apache-2.0
 
 
 ------------------------------------------------------------------------------
-Text 245 – gilt für: typenum 1.20.1
+Text 263 – gilt für: typenum 1.20.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -17029,7 +18019,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 246 – gilt für: typenum 1.20.1
+Text 264 – gilt für: typenum 1.20.1
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -17056,7 +18046,32 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 247 – gilt für: unicode-bidi 0.3.18
+Text 265 – gilt für: unicase 2.10.0
+------------------------------------------------------------------------------
+
+Copyright (c) 2014-2026 Sean McArthur
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+------------------------------------------------------------------------------
+Text 266 – gilt für: unicode-bidi 0.3.18
 ------------------------------------------------------------------------------
 
 This project is copyright 2015, The Servo Project Developers (given in the
@@ -17070,7 +18085,7 @@ according to those terms.
 
 
 ------------------------------------------------------------------------------
-Text 248 – gilt für: unicode-properties 0.1.5
+Text 267 – gilt für: unicode-properties 0.1.5
 ------------------------------------------------------------------------------
 
 UNICODE LICENSE V3
@@ -17115,7 +18130,7 @@ authorization of the copyright holder.
 
 
 ------------------------------------------------------------------------------
-Text 249 – gilt für: unicode-script 0.5.9
+Text 268 – gilt für: unicode-script 0.5.9
 ------------------------------------------------------------------------------
 
 Apache License
@@ -17322,7 +18337,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 250 – gilt für: unicode-script 0.5.9
+Text 269 – gilt für: unicode-script 0.5.9
 ------------------------------------------------------------------------------
 
 MIT License
@@ -17355,7 +18370,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 251 – gilt für: untrusted 0.9.0
+Text 270 – gilt für: untrusted 0.9.0
 ------------------------------------------------------------------------------
 
 // Copyright 2015-2016 Brian Smith.
@@ -17374,7 +18389,7 @@ Text 251 – gilt für: untrusted 0.9.0
 
 
 ------------------------------------------------------------------------------
-Text 252 – gilt für: ureq 2.12.1
+Text 271 – gilt für: ureq 2.12.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -17401,7 +18416,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 253 – gilt für: utf8_iter 1.1.0
+Text 272 – gilt für: utf8_iter 1.1.0
 ------------------------------------------------------------------------------
 
 Copyright Mozilla Foundation
@@ -17449,7 +18464,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 
 
 ------------------------------------------------------------------------------
-Text 254 – gilt für: utf_types 1.0.0
+Text 273 – gilt für: utf_types 1.0.0
 ------------------------------------------------------------------------------
 
 Copyright Mozilla Foundation
@@ -17475,7 +18490,7 @@ the individual files for PD/CC0-dedicated sections).
 
 
 ------------------------------------------------------------------------------
-Text 255 – gilt für: uuid 1.29.3
+Text 274 – gilt für: uuid 1.29.3
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 The Rust Project Developers
@@ -17507,7 +18522,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 256 – gilt für: vcpkg 0.2.15
+Text 275 – gilt für: vcpkg 0.2.15
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 Jim McGrath
@@ -17538,7 +18553,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 257 – gilt für: version_check 0.9.5
+Text 276 – gilt für: version_check 0.9.5
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -17563,7 +18578,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 258 – gilt für: vswhom 0.1.0, vswhom-sys 0.1.3
+Text 277 – gilt für: vswhom 0.1.0, vswhom-sys 0.1.3
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -17590,7 +18605,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 259 – gilt für: vte 0.15.0
+Text 278 – gilt für: vte 0.15.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016 Joe Wilm
@@ -17621,7 +18636,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 260 – gilt für: wayland-backend 0.3.17, wayland-client 0.31.15, wayland-cursor 0.31.14, wayland-protocols 0.32.13, wayland-protocols-experimental 20250721.0.1, wayland-protocols-misc 0.3.12, wayland-protocols-plasma 0.3.12, wayland-protocols-wlr 0.3.12, wayland-scanner 0.31.11, wayland-sys 0.31.11
+Text 279 – gilt für: wayland-backend 0.3.17, wayland-client 0.31.15, wayland-cursor 0.31.14, wayland-protocols 0.32.13, wayland-protocols-experimental 20250721.0.1, wayland-protocols-misc 0.3.12, wayland-protocols-plasma 0.3.12, wayland-protocols-wlr 0.3.12, wayland-scanner 0.31.11, wayland-sys 0.31.11
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 Elinor Berger
@@ -17646,7 +18661,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 261 – gilt für: web-time 1.1.0
+Text 280 – gilt für: web-time 1.1.0
 ------------------------------------------------------------------------------
 
 Apache License
@@ -17853,7 +18868,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 262 – gilt für: web-time 1.1.0
+Text 281 – gilt für: web-time 1.1.0
 ------------------------------------------------------------------------------
 
 MIT License
@@ -17880,7 +18895,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 263 – gilt für: webbrowser 1.2.6
+Text 282 – gilt für: webbrowser 1.2.6
 ------------------------------------------------------------------------------
 
 Apache License
@@ -18076,7 +19091,7 @@ limitations under the License.
 
 
 ------------------------------------------------------------------------------
-Text 264 – gilt für: webbrowser 1.2.6
+Text 283 – gilt für: webbrowser 1.2.6
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -18109,7 +19124,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 265 – gilt für: webpki-roots 0.26.11, webpki-roots 1.0.12
+Text 284 – gilt für: webpki-roots 0.26.11, webpki-roots 1.0.12
 ------------------------------------------------------------------------------
 
 # Community Data License Agreement - Permissive - Version 2.0
@@ -18176,7 +19191,7 @@ insights.
 
 
 ------------------------------------------------------------------------------
-Text 266 – gilt für: weezl 0.1.12
+Text 285 – gilt für: weezl 0.1.12
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -18203,7 +19218,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 267 – gilt für: winapi 0.3.9
+Text 286 – gilt für: winapi 0.3.9
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015-2018 The winapi-rs Developers
@@ -18228,7 +19243,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 268 – gilt für: windows 0.54.0, windows 0.62.2, windows-collections 0.3.2, windows-core 0.54.0, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.1.2, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
+Text 287 – gilt für: windows 0.54.0, windows 0.62.2, windows-collections 0.3.2, windows-core 0.54.0, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.1.2, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
 ------------------------------------------------------------------------------
 
 MIT License
@@ -18255,7 +19270,7 @@ MIT License
 
 
 ------------------------------------------------------------------------------
-Text 269 – gilt für: winreg 0.10.1, winreg 0.56.0
+Text 288 – gilt für: winreg 0.10.1, winreg 0.56.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2015 Igor Shaula
@@ -18280,7 +19295,7 @@ THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 270 – gilt für: x11rb 0.13.2, x11rb-protocol 0.13.2
+Text 289 – gilt für: x11rb 0.13.2, x11rb-protocol 0.13.2
 ------------------------------------------------------------------------------
 
 Copyright 2019 x11rb Contributers
@@ -18311,7 +19326,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 271 – gilt für: xcursor 0.3.11
+Text 290 – gilt für: xcursor 0.3.11
 ------------------------------------------------------------------------------
 
 MIT License
@@ -18338,7 +19353,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 272 – gilt für: xkbcommon-dl 0.4.2
+Text 291 – gilt für: xkbcommon-dl 0.4.2
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -18365,7 +19380,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 273 – gilt für: xkeysym 0.2.1
+Text 292 – gilt für: xkeysym 0.2.1
 ------------------------------------------------------------------------------
 
 Apache License
@@ -18572,7 +19587,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 274 – gilt für: xkeysym 0.2.1
+Text 293 – gilt für: xkeysym 0.2.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022-2023 John Nunley
@@ -18597,7 +19612,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 275 – gilt für: xkeysym 0.2.1
+Text 294 – gilt für: xkeysym 0.2.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2022-2023 John Nunley
@@ -18614,7 +19629,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 
 ------------------------------------------------------------------------------
-Text 276 – gilt für: xml-rs 0.8.29
+Text 295 – gilt für: xml-rs 0.8.29
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -18641,7 +19656,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 277 – gilt für: xmlwriter 0.1.0
+Text 296 – gilt für: xmlwriter 0.1.0
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -18668,7 +19683,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 278 – gilt für: yaml-rust 0.4.5
+Text 297 – gilt für: yaml-rust 0.4.5
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -18695,7 +19710,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 279 – gilt für: zbus 5.19.0, zbus_macros 5.19.0, zbus_names 4.3.5, zvariant 5.15.1, zvariant_derive 5.15.1
+Text 298 – gilt für: zbus 5.19.0, zbus_macros 5.19.0, zbus_names 4.3.5, zvariant 5.15.1, zvariant_derive 5.15.1
 ------------------------------------------------------------------------------
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -18726,7 +19741,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 280 – gilt für: zcheapstr 1.3.0
+Text 299 – gilt für: zcheapstr 1.3.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
@@ -18757,7 +19772,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 281 – gilt für: zerocopy 0.8.63, zerocopy-derive 0.8.63
+Text 300 – gilt für: zerocopy 0.8.63, zerocopy-derive 0.8.63
 ------------------------------------------------------------------------------
 
 Apache License
@@ -18964,7 +19979,7 @@ Apache License
 
 
 ------------------------------------------------------------------------------
-Text 282 – gilt für: zerocopy 0.8.63, zerocopy-derive 0.8.63
+Text 301 – gilt für: zerocopy 0.8.63, zerocopy-derive 0.8.63
 ------------------------------------------------------------------------------
 
 Copyright 2019 The Fuchsia Authors.
@@ -18994,7 +20009,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------
-Text 283 – gilt für: zerocopy 0.8.63, zerocopy-derive 0.8.63
+Text 302 – gilt für: zerocopy 0.8.63, zerocopy-derive 0.8.63
 ------------------------------------------------------------------------------
 
 Copyright 2023 The Fuchsia Authors
@@ -19025,7 +20040,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 284 – gilt für: zeroize 1.9.2
+Text 303 – gilt für: zeroize 1.9.2
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -19056,7 +20071,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 285 – gilt für: zlib-rs 0.6.8
+Text 304 – gilt für: zlib-rs 0.6.8
 ------------------------------------------------------------------------------
 
 (C) 2024 Trifecta Tech Foundation 
@@ -19081,7 +20096,7 @@ freely, subject to the following restrictions:
 
 
 ------------------------------------------------------------------------------
-Text 286 – gilt für: zune-core 0.5.3, zune-jpeg 0.5.15
+Text 305 – gilt für: zune-core 0.5.3, zune-jpeg 0.5.15
 ------------------------------------------------------------------------------
 
 MIT License
@@ -19108,7 +20123,7 @@ SOFTWARE.
 
 
 ------------------------------------------------------------------------------
-Text 287 – gilt für: zune-core 0.5.3, zune-jpeg 0.5.15
+Text 306 – gilt für: zune-core 0.5.3, zune-jpeg 0.5.15
 ------------------------------------------------------------------------------
 
 zlib License

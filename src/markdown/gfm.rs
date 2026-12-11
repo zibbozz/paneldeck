@@ -383,6 +383,58 @@ fn merge_text(v: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
+/// Farb-Chip wie bei GitHub: Inline-Code, der nur eine Farbe ist (`#rgb`, `#rrggbb`, `rgb(r, g, b)`, `hsl(h, s%, l%)`).
+pub fn color_chip(code: &str) -> Option<[u8; 3]> {
+    let s = code.trim();
+    if let Some(h) = s.strip_prefix('#') {
+        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let v = |i: usize, n: usize| u8::from_str_radix(&h[i..i + n], 16).ok();
+        return match h.len() {
+            3 => Some([v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17]),
+            6 => Some([v(0, 2)?, v(2, 2)?, v(4, 2)?]),
+            _ => None,
+        };
+    }
+    let lower = s.to_ascii_lowercase();
+    let (hsl, rest) = if let Some(r) = lower.strip_prefix("rgb(") {
+        (false, r)
+    } else if let Some(r) = lower.strip_prefix("hsl(") {
+        (true, r)
+    } else {
+        return None;
+    };
+    let parts: Vec<&str> = rest.strip_suffix(')')?.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    if !hsl {
+        return Some([parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?]);
+    }
+    let h: f32 = parts[0].trim_end_matches("deg").parse().ok()?;
+    let sat: f32 = parts[1].strip_suffix('%')?.trim().parse().ok()?;
+    let l: f32 = parts[2].strip_suffix('%')?.trim().parse().ok()?;
+    if !h.is_finite() || !(0.0..=100.0).contains(&sat) || !(0.0..=100.0).contains(&l) {
+        return None;
+    }
+    let (sat, l) = (sat / 100.0, l / 100.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * sat;
+    let hp = h.rem_euclid(360.0) / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let to = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Some([to(r), to(g), to(b)])
+}
+
 /// Tickets wie `PAN-12` in Text-Stücken erkennen (Nachbearbeitung für Chat und Ticket-Feld; nicht in Code und Links).
 pub fn mark_ticket_refs(doc: &mut Doc, known_prefix: &dyn Fn(&str) -> bool) {
     fn inl(v: &mut Vec<Inline>, kp: &dyn Fn(&str) -> bool) {
@@ -464,6 +516,19 @@ fn split_refs(t: &str, kp: &dyn Fn(&str) -> bool, out: &mut Vec<Inline>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn color_chips_like_github() {
+        use super::color_chip;
+        assert_eq!(color_chip("#fff"), Some([255, 255, 255]));
+        assert_eq!(color_chip("#0969DA"), Some([9, 105, 218]));
+        assert_eq!(color_chip("rgb(9, 105, 218)"), Some([9, 105, 218]));
+        assert_eq!(color_chip("hsl(0, 100%, 50%)"), Some([255, 0, 0]));
+        assert_eq!(color_chip("hsl(120deg, 100%, 25%)"), Some([0, 128, 0]));
+        for no in ["#ff", "#ggg", "#12345", "rgb(1,2)", "rgb(300,0,0)", "hsl(0, 200%, 50%)", "red", "let x = #fff"] {
+            assert_eq!(color_chip(no), None, "{no}");
+        }
+    }
+
     use super::*;
 
     fn p(s: &str) -> Doc {

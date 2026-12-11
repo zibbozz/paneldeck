@@ -20,6 +20,8 @@ EXTRA_MAP = {
     "glrs-Apache.txt": "gl_generator khronos_api",
     "clipboardwin-BSL.txt": "clipboard-win",
     "hexf-CC0.txt": "hexf-parse",
+    # KaTeX-Schriften (OFL-1.1) aus dem Crate-Archiv von ratex-katex-fonts (fonts/OFL.txt), Formeln der Markdown-Ansicht (#526).
+    "katex-fonts-OFL.txt": "ratex-katex-fonts",
 }
 EXTRA_BY_PKG = {pkg: files.split() for files, pkgs in EXTRA_MAP.items() for pkg in pkgs.split()}
 # In die Programmdatei eingebettete Bestandteile, die keine Crates sind (Name, Version, Lizenz, Dateien in tools/license-extra/).

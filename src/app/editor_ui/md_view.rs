@@ -11,7 +11,7 @@
 use super::view::Cmd;
 pub(super) use crate::editor_svc::views::MdMode;
 use crate::editor_svc::views::ViewSettings;
-use crate::markdown::{self, Doc, ImageSlot, RenderExt, RenderOpts};
+use crate::markdown::{self, Doc, ImageSlot, PicSlot, RenderExt, RenderOpts};
 use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, Align2, FontId, Id, Rect, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
@@ -30,6 +30,19 @@ const BG_PARSE_BYTES: usize = 128 << 10;
 const IMG_MAX_SIDE: u32 = 2048;
 /// So viele Bilder bleiben je Dokument als Textur.
 const IMG_CACHE: usize = 64;
+/// So viele Formeln/Diagramme bleiben je Dokument als Textur.
+const PIC_CACHE: usize = 1200;
+/// Längste Seite eines gezeichneten Diagramms (Pixel).
+const PIC_MAX_SIDE: u32 = 4096;
+
+/// Gezeichnete Formel bzw. gezeichnetes Diagramm: RGBA, Größe in Punkten, Tiefe unter der Grundlinie.
+type PicResult = Result<(u32, u32, Vec<u8>, Vec2, f32), String>;
+
+enum Pic {
+    Loading(Receiver<PicResult>),
+    Ready(TextureHandle, Vec2, f32, u64),
+    Failed(String),
+}
 
 enum Img {
     Loading(Receiver<Result<(u32, u32, Vec<u8>), String>>),
@@ -57,12 +70,16 @@ pub(super) struct MdState {
     /// Web-Link, der auf Bestätigung wartet.
     ask_url: Option<String>,
     images: HashMap<PathBuf, Img>,
+    /// Formeln und Diagramme (Schlüssel: Art, Quelltext, Größe, Farbe, Pixeldichte).
+    pics: HashMap<u64, Pic>,
     tick: u64,
 }
 
 /// Eingaben des Aufrufers.
 pub(super) struct MdCx<'a> {
     pub lang: Lang,
+    /// Kennung des Dokuments (für die Sprachauswahl der Codeblöcke).
+    pub doc: u64,
     pub id: Id,
     /// Ordner der Datei (für relative Bilder und Links).
     pub base: Option<&'a Path>,
@@ -176,10 +193,16 @@ pub(super) fn offset_to_line(lines: &[(usize, usize)], tops: &[f32], content_h: 
     Some((a as f32 + (next_line - a as f32) * k - 1.0).max(0.0))
 }
 
-/// Erweiterung der Darstellung: Bilder, gefärbte Codeblöcke.
+/// Erweiterung der Darstellung: Bilder, Formeln, Diagramme, gefärbte Codeblöcke mit Sprachauswahl.
 struct Ext<'a> {
     images: &'a mut HashMap<PathBuf, Img>,
+    pics: &'a mut HashMap<u64, Pic>,
     tick: &'a mut u64,
+    /// Codeblöcke dieses Durchlaufs (Infozeile, Code) – für die Sprachauswahl (der wievielte gleiche Block).
+    code_seen: Vec<(String, u64)>,
+    doc: u64,
+    lang: Lang,
+    cmds: &'a mut Vec<Cmd>,
     base: Option<&'a Path>,
     memory: u64,
     ctx: egui::Context,
@@ -233,10 +256,132 @@ impl RenderExt for Ext<'_> {
         }
     }
 
+    fn math(&mut self, ui: &Ui, tex: &str, display: bool, size: f32, color: egui::Color32) -> Option<PicSlot> {
+        let ppp = ui.ctx().pixels_per_point();
+        let key = pic_key(&("math", tex, display, size.to_bits(), color.to_array(), ppp.to_bits()));
+        let (t, d) = (tex.to_string(), display);
+        let rgb = [color.r(), color.g(), color.b()];
+        Some(self.pic(ui, key, format!("md_math_{key:x}"), move || {
+            let m = markdown::pictures::math_svg(&t, d, size, Some(rgb))?;
+            let (w, h, rgba) = raster(&m.svg, ppp, false)?;
+            Ok((w, h, rgba, Vec2::new(m.width, m.height), m.depth))
+        }))
+    }
+
+    fn mermaid(&mut self, ui: &Ui, src: &str) -> Option<PicSlot> {
+        let ppp = ui.ctx().pixels_per_point();
+        let key = pic_key(&("mermaid", src, ppp.to_bits()));
+        let s = src.to_string();
+        Some(self.pic(ui, key, format!("md_mermaid_{key:x}"), move || {
+            let svg = markdown::pictures::mermaid_svg_timeout(&s)?;
+            let (w, h, rgba) = raster(&svg, ppp, true)?;
+            Ok((w, h, rgba, Vec2::new(w as f32, h as f32) / ppp, 0.0))
+        }))
+    }
+
     fn code_block(&mut self, ui: &mut Ui, info: &str, code: &str) -> bool {
+        // Der wievielte Block mit gleicher Infozeile und gleichem Inhalt (für das Zurückschreiben der Sprache)?
+        let h = pic_key(&(info, code));
+        let nth = self.code_seen.iter().filter(|(i, c)| i == info && *c == h).count();
+        self.code_seen.push((info.to_string(), h));
+        let current = super::smart_md::fence_word(info).unwrap_or_default();
+        let lang = self.lang;
+        ui.horizontal(|ui| {
+            ui.add_space((ui.available_width() - 150.0).max(0.0));
+            let label = if current.is_empty() { lang.t("Sprache …", "Language …").to_string() } else { current.clone() };
+            egui::ComboBox::from_id_salt(("md_fence_lang", self.doc, h, nth)).selected_text(egui::RichText::new(label).small()).width(140.0).height(320.0).show_ui(ui, |ui| {
+                let mut pick = None;
+                if ui.selectable_label(current.is_empty(), lang.t("(keine)", "(none)")).clicked() {
+                    pick = Some(String::new());
+                }
+                for l in crate::editor::syntax::languages::LANGUAGES.iter().filter(|l| l.id != "plaintext") {
+                    if ui.selectable_label(current == l.id, l.name).on_hover_text(l.id).clicked() {
+                        pick = Some(l.id.to_string());
+                    }
+                }
+                if let Some(p) = pick
+                    && p != current
+                {
+                    self.cmds.push(Cmd::MdFenceLang { doc: self.doc, info: info.to_string(), code: code.to_string(), nth, lang: p });
+                }
+            })
+            .response
+            .on_hover_text(lang.t("Sprache des Codeblocks (ändert den Quelltext)", "Language of the code block (changes the source)"))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        });
         super::smart_md::code_block(ui, info, code);
         true
     }
+}
+
+impl Ext<'_> {
+    /// Formel/Diagramm aus dem Speicher holen bzw. im Hintergrund zeichnen lassen.
+    fn pic(&mut self, ui: &Ui, key: u64, name: String, work: impl FnOnce() -> PicResult + Send + 'static) -> PicSlot {
+        *self.tick += 1;
+        let tick = *self.tick;
+        if !self.pics.contains_key(&key) {
+            if self.pics.len() >= PIC_CACHE
+                && let Some(old) = self.pics.iter().filter_map(|(k, v)| if let Pic::Ready(_, _, _, t) = v { Some((*k, *t)) } else { None }).min_by_key(|(_, t)| *t).map(|(k, _)| k)
+            {
+                self.pics.remove(&old);
+            }
+            let (tx, rx) = channel();
+            let c = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("?".into()));
+                let _ = tx.send(r);
+                c.request_repaint();
+            });
+            self.pics.insert(key, Pic::Loading(rx));
+        }
+        let entry = self.pics.get_mut(&key).expect("eben eingetragen");
+        if let Pic::Loading(rx) = entry {
+            match rx.try_recv() {
+                Ok(Ok((w, h, rgba, size, depth))) => {
+                    let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                    let tex = ui.ctx().load_texture(name, img, TextureOptions::LINEAR);
+                    *entry = Pic::Ready(tex, size, depth, tick);
+                }
+                Ok(Err(e)) => *entry = Pic::Failed(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return PicSlot::Loading,
+                Err(_) => *entry = Pic::Failed("?".into()),
+            }
+        }
+        match entry {
+            Pic::Ready(tex, size, depth, t) => {
+                *t = tick;
+                PicSlot::Ready { tex: tex.id(), size: *size, depth: *depth }
+            }
+            Pic::Failed(e) => PicSlot::Failed(e.clone()),
+            Pic::Loading(_) => PicSlot::Loading,
+        }
+    }
+}
+
+/// Schlüssel für den Speicher der Formeln/Diagramme.
+fn pic_key(v: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+/// SVG in Pixel der Anzeige zeichnen (`ppp` = Pixel je Punkt); `card`: auf weißen Grund (Diagramme sind für hellen Grund
+/// gestaltet und sollen auch im dunklen Thema lesbar sein).
+fn raster(svg: &str, ppp: f32, card: bool) -> Result<(u32, u32, Vec<u8>), String> {
+    let lang = crate::state::lang();
+    let doc = crate::imageview::svg::parse_str(svg).map_err(|e| e.text(lang))?;
+    let (w, h, mut rgba, _) = doc.render(ppp.max(0.5), PIC_MAX_SIDE, 256 << 20).map_err(|e| e.text(lang))?;
+    if card {
+        for p in rgba.chunks_exact_mut(4) {
+            let a = u32::from(p[3]);
+            for c in &mut p[..3] {
+                *c = ((u32::from(*c) * a + 255 * (255 - a)) / 255) as u8;
+            }
+            p[3] = 255;
+        }
+    }
+    Ok((w, h, rgba))
 }
 
 /// Zu großes Dokument für die Ansicht?
@@ -295,7 +440,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, st: &mut MdState, revision: u64, byt
             ui.set_max_width((area.width() - 36.0).clamp(80.0, 920.0));
             let start = ui.cursor().top();
             let ropts = RenderOpts { local_links: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
-            let mut ext = Ext { images: &mut st.images, tick: &mut st.tick, base: cx.base, memory: cx.memory, ctx: ui.ctx().clone() };
+            let mut ext = Ext { images: &mut st.images, pics: &mut st.pics, tick: &mut st.tick, code_seen: Vec::new(), doc: cx.doc, lang, cmds: &mut *cmds, base: cx.base, memory: cx.memory, ctx: ui.ctx().clone() };
             let o = markdown::render_ext(ui, &doc, &ropts, &mut ext);
             st.tops = o.block_tops.iter().map(|t| t - start).collect();
             st.anchors = o.anchors.iter().map(|(a, t)| (a.clone(), t - start)).collect();
@@ -366,9 +511,10 @@ impl super::EditorUi {
         }
     }
 
-    /// *Als HTML exportieren …*: Speichern-Dialog, dann die Seite schreiben. Liefert den Hinweis für die Statusleiste
-    /// (`None` = abgebrochen).
-    pub(super) fn md_export_html(&mut self, doc: u64, views: &ViewSettings, lang: Lang) -> Option<String> {
+    /// *Als HTML exportieren …*: Speichern-Dialog, dann die Seite im Hintergrund schreiben (Formeln und Diagramme zu
+    /// zeichnen kann dauern). Liefert einen Hinweis für die Statusleiste (`None` = abgebrochen); das Ergebnis meldet
+    /// [`Self::poll_md_exports`].
+    pub(super) fn md_export_html(&mut self, doc: u64, views: &ViewSettings, lang: Lang, ctx: &egui::Context) -> Option<String> {
         let d = self.docs.get(&doc)?;
         let text = d.text()?;
         let path = d.path.clone();
@@ -379,13 +525,70 @@ impl super::EditorUi {
             return Some(lang.t("Die Markdown-Datei selbst wird nicht überschrieben.", "The Markdown file itself is not overwritten.").to_string());
         }
         let opts = markdown::gfm::GfmOpts { emoji: views.md_emoji, math: views.md_math, mermaid: views.md_mermaid };
-        let parsed = markdown::gfm::parse(&text, &opts);
         let base = dir.filter(|p| !crate::pathfmt::is_remote(&p.to_string_lossy()));
-        let html = markdown::html::export(&parsed, &markdown::html::HtmlOpts { title: stem, base: base.as_deref(), svg: None });
-        Some(match crate::state::write_atomic(&target, html.as_bytes()) {
-            Ok(()) => format!("{}: {}", lang.t("Als HTML exportiert", "Exported as HTML"), target.display()),
-            Err(e) => format!("{}: {e}", lang.t("Export fehlgeschlagen", "Export failed")),
-        })
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let parsed = markdown::gfm::parse(&text, &opts);
+            let svg = |k: markdown::html::SvgKind, src: &str| export_svg(k, src);
+            let html = markdown::html::export(&parsed, &markdown::html::HtmlOpts { title: stem, base: base.as_deref(), svg: Some(&svg) });
+            let msg = match crate::state::write_atomic(&target, html.as_bytes()) {
+                Ok(()) => format!("{}: {}", lang.t("Als HTML exportiert", "Exported as HTML"), target.display()),
+                Err(e) => format!("{}: {e}", lang.t("Export fehlgeschlagen", "Export failed")),
+            };
+            let _ = tx.send(msg);
+            c.request_repaint();
+        });
+        self.md_exports.push(rx);
+        Some(lang.t("HTML wird erzeugt …", "Creating HTML …").to_string())
+    }
+
+    /// Sprachauswahl am Codeblock: die Sprache im Zaun des Quelltexts ersetzen (ein Rückgängig-Schritt). Liefert einen
+    /// Hinweis, wenn das nicht geht.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn md_set_fence_lang(&mut self, doc: u64, info: &str, code: &str, nth: usize, new_lang: &str, lang: Lang) -> Option<String> {
+        let d = self.docs.get_mut(&doc)?;
+        let text = d.text()?;
+        let Some((r, new)) = super::md_fence::set_fence_lang(&text, info, code, nth, new_lang) else {
+            return Some(lang.t("Der Codeblock wurde im Text nicht gefunden.", "The code block was not found in the text.").to_string());
+        };
+        let a = text[..r.start].chars().count();
+        let b = a + text[r].chars().count();
+        d.apply_user_edit(crate::editor::TextEdit::new(a..b, new));
+        None
+    }
+
+    /// Fertige HTML-Exporte melden (jedes Bild).
+    pub(super) fn poll_md_exports(&mut self) {
+        if self.md_exports.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        self.md_exports.retain(|rx| match rx.try_recv() {
+            Ok(m) => {
+                done.push(m);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        for m in done {
+            self.set_hint(m);
+        }
+    }
+}
+
+/// Formel/Diagramm für den HTML-Export als SVG (Formeln in `currentColor`, im Fließtext auf die Grundlinie gesetzt).
+/// `None` = Quelltext zeigen (Fehler oder Zeitgrenze).
+pub(super) fn export_svg(kind: markdown::html::SvgKind, src: &str) -> Option<String> {
+    use markdown::html::SvgKind as K;
+    match kind {
+        K::MathDisplay => markdown::pictures::math_svg(src, true, 18.0, None).ok().map(|m| m.svg),
+        K::MathInline => {
+            let m = markdown::pictures::math_svg(src, false, 16.0, None).ok()?;
+            Some(m.svg.replacen("<svg", &format!("<svg style=\"vertical-align:-{:.1}px\"", m.depth), 1))
+        }
+        K::Mermaid => markdown::pictures::mermaid_svg_timeout(src).ok(),
     }
 }
 

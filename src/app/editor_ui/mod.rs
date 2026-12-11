@@ -33,6 +33,7 @@ mod hscroll_tests;
 mod select_tests;
 mod menu;
 mod marks;
+mod md_fence;
 mod md_view;
 mod panes;
 mod persist;
@@ -313,11 +314,13 @@ pub(crate) struct EditorUi {
     pub(super) diffs: BTreeMap<u64, diff_tab::DiffTab>,
     next_diff: u64,
     /// Bild-Reiter (#522), Kennung (= `Tab::doc`) → Zustand.
-    pub(super) images: BTreeMap<u64, image_tab::ImageTab>,
+    images: BTreeMap<u64, image_tab::ImageTab>,
     /// Markdown-Ansicht (#526) je Dokument: Modus, gelesener Stand, Bilder, Bildlauf.
-    pub(super) md: HashMap<u64, md_view::MdState>,
+    md: HashMap<u64, md_view::MdState>,
     /// Gemerkter Modus der Markdown-Ansicht je Datei (Pfad, `text`/`view`/`split`), neueste zuletzt.
     pub(super) md_modes: Vec<(String, String)>,
+    /// Laufende HTML-Exporte der Markdown-Ansicht (Meldung für die Statusleiste, wenn fertig).
+    pub(super) md_exports: Vec<std::sync::mpsc::Receiver<String>>,
     /// Offenes Fenster einer Änderungsmarke.
     pub(super) mark_popup: Option<marks::MarkPopup>,
     /// Smart-Modus (#367): Language Server, Vertrauen, Diagnosen, Vervollständigen.

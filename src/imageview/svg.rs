@@ -71,6 +71,16 @@ pub fn system_fonts() -> Arc<resvg::usvg::fontdb::Database> {
     }))
 }
 
+/// SVG-Text lesen, den Paneldeck selbst erzeugt hat (Formeln, Mermaid-Diagramme der Markdown-Ansicht, #526) – dieselben
+/// Regeln wie für Dateien: keine Dateien, keine URLs.
+pub fn parse_str(svg: &str) -> Result<SvgDoc, Error> {
+    if svg.len() > MAX_SVG_BYTES {
+        return Err(Error::TooBig { need: svg.len() as u64, limit: MAX_SVG_BYTES as u64 });
+    }
+    let tree = resvg::usvg::Tree::from_str(svg, &options()).map_err(|e| Error::Broken(e.to_string()))?;
+    Ok(SvgDoc { tree })
+}
+
 /// SVG aus Bytes lesen (kein Zeichnen).
 pub fn open(bytes: &[u8], memory: u64) -> Result<Loaded, Error> {
     if bytes.len() > MAX_SVG_BYTES {

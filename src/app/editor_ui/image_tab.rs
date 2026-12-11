@@ -128,11 +128,6 @@ impl ImageTab {
         self.loaded.as_ref().map(|l| (l.format.name(), l.info.w, l.info.h))
     }
 
-    /// Fehlertext, falls das Laden gescheitert ist.
-    pub fn error_text(&self, lang: Lang) -> Option<String> {
-        self.error.as_ref().map(|e| e.text(lang))
-    }
-
     fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
         let m = std::fs::metadata(path).ok()?;
         Some((m.len(), m.modified().ok()))

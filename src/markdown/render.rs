@@ -37,6 +37,17 @@ pub enum ImageSlot {
     Placeholder(String),
 }
 
+/// Gezeichnete Formel bzw. gezeichnetes Diagramm ([`RenderExt::math`], [`RenderExt::mermaid`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PicSlot {
+    /// Textur, Größe in Punkten und Abstand der Grundlinie vom unteren Rand (Formeln im Fließtext; sonst 0).
+    Ready { tex: egui::TextureId, size: Vec2, depth: f32 },
+    /// Wird noch gezeichnet.
+    Loading,
+    /// Fehler – der Quelltext wird mit dieser Meldung gezeigt.
+    Failed(String),
+}
+
 /// Erweiterungen der Darstellung (#526, Markdown-Ansicht im Editor): Bilder, Formeln, Diagramme und gefärbte Codeblöcke.
 /// Ohne Erweiterung (Chat, Tickets) bleibt alles wie bisher: Bilder als Text, Formeln und Diagramme als Quelltext.
 pub trait RenderExt {
@@ -44,12 +55,12 @@ pub trait RenderExt {
     fn image(&mut self, _ui: &Ui, url: &str) -> ImageSlot {
         ImageSlot::Placeholder(url.to_string())
     }
-    /// Formel als Bild (Textur, Größe in Punkten, Abstand der Grundlinie vom unteren Rand); `None` = als Quelltext zeigen.
-    fn math(&mut self, _ui: &Ui, _tex: &str, _display: bool, _size: f32, _color: Color32) -> Option<Result<(egui::TextureId, Vec2), String>> {
+    /// Formel als Bild (`display` = abgesetzt, sonst im Fließtext); `None` = als Quelltext zeigen.
+    fn math(&mut self, _ui: &Ui, _tex: &str, _display: bool, _size: f32, _color: Color32) -> Option<PicSlot> {
         None
     }
-    /// Mermaid-Diagramm als Bild; `None` = als Quelltext zeigen, `Some(Err)` = Fehler mit Quelltext.
-    fn mermaid(&mut self, _ui: &Ui, _src: &str) -> Option<Result<(egui::TextureId, Vec2), String>> {
+    /// Mermaid-Diagramm als Bild; `None` = als Quelltext zeigen.
+    fn mermaid(&mut self, _ui: &Ui, _src: &str) -> Option<PicSlot> {
         None
     }
     /// Codeblock selbst zeichnen (z. B. mit den Farben des Editors); `false` = Standard-Darstellung.
@@ -127,7 +138,12 @@ struct Laid {
     /// Nur die fetten Läufe sichtbar, zum Nachzeichnen.
     bold: Option<Arc<Galley>>,
     links: Vec<(Range<usize>, Target)>,
+    /// Formeln im Fließtext: Zeichenposition des Platzhalters, Textur, Größe, Tiefe unter der Grundlinie.
+    pics: Vec<(usize, egui::TextureId, Vec2, f32)>,
 }
+
+/// Gezeichnete Formeln im Fließtext (Quelltext → Textur, Größe, Tiefe), vor dem Umbrechen geholt.
+type InlinePics = std::collections::HashMap<String, (egui::TextureId, Vec2, f32)>;
 
 struct Run {
     text: String,
@@ -155,6 +171,10 @@ struct Builder<'a> {
     links: Vec<(Range<usize>, Target)>,
     /// Zeichenposition im zusammengesetzten Text.
     pos: usize,
+    inline_pics: &'a InlinePics,
+    pics: Vec<(usize, egui::TextureId, Vec2, f32)>,
+    /// Breite eines `x` in der Textgröße (für den Platzhalter einer Formel).
+    x_width: f32,
 }
 
 impl Builder<'_> {
@@ -197,7 +217,14 @@ impl Builder<'_> {
                         f.color = self.look.color;
                     }
                     f.background = self.look.code_bg;
-                    self.push(c, f, false);
+                    self.push(c, f.clone(), false);
+                    // Farb-Chip wie bei GitHub (`#0969da`, `rgb(…)`, `hsl(…)`): ein Kästchen in der Farbe hinter dem Code.
+                    if let Some([r, g, b]) = super::gfm::color_chip(c) {
+                        f.color = Color32::TRANSPARENT;
+                        self.push("\u{a0}", f.clone(), false);
+                        f.background = Color32::from_rgb(r, g, b);
+                        self.push("\u{a0}\u{a0}", f, false);
+                    }
                 }
                 Inline::SoftBreak => {
                     let f = self.plain(St::PLAIN);
@@ -208,8 +235,22 @@ impl Builder<'_> {
                     self.push("\n", f, false);
                 }
                 Inline::Strike(c) => self.walk(c, St { strike: true, ..st }),
+                Inline::Math(tex) if self.inline_pics.contains_key(tex) => {
+                    // Gezeichnete Formel: Platzhalter „xx“ (unsichtbar) mit der Breite der Formel und genug Zeilenhöhe;
+                    // das Bild malt `paint_laid` an die Stelle des Platzhalters.
+                    let (tid, size, depth) = self.inline_pics[tex];
+                    let mut f = self.plain(St::PLAIN);
+                    f.color = Color32::TRANSPARENT;
+                    f.underline = Stroke::NONE;
+                    f.strikethrough = Stroke::NONE;
+                    f.extra_letter_spacing = (size.x - 2.0 * self.x_width).max(0.0);
+                    let above = (size.y - depth).max(0.0);
+                    f.line_height = Some((above + self.size * 0.3 + (depth - self.size * 0.2).max(0.0)).max(self.size * 1.3));
+                    self.pics.push((self.pos, tid, size, depth));
+                    self.push("xx", f, false);
+                }
                 Inline::Math(tex) => {
-                    // Formeln im Text: als Quelltext (kursiv, Code-Hintergrund); gezeichnete Formeln stehen als eigener Block.
+                    // Formeln im Text ohne Bild: als Quelltext (kursiv, Code-Hintergrund).
                     let mut f = self.plain(St { italic: true, bold: false, ..st });
                     f.font_id = FontId::new(self.size * 0.93, FontFamily::Monospace);
                     f.background = self.look.code_bg;
@@ -274,8 +315,10 @@ impl Builder<'_> {
 }
 
 /// Umbricht Inline-Elemente auf `wrap` Breite (unendlich = nicht umbrechen).
-fn layout(ui: &Ui, look: &Look, opts: &RenderOpts, inl: &[Inline], size: f32, bold_all: bool, wrap: f32, break_anywhere: bool) -> Laid {
-    let mut b = Builder { look, size, opts, runs: Vec::new(), links: Vec::new(), pos: 0 };
+#[allow(clippy::too_many_arguments)]
+fn layout(ui: &Ui, look: &Look, opts: &RenderOpts, inl: &[Inline], size: f32, bold_all: bool, wrap: f32, break_anywhere: bool, pics: &InlinePics) -> Laid {
+    let x_width = if pics.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.glyph_width(&FontId::new(size, FontFamily::Proportional), 'x')) };
+    let mut b = Builder { look, size, opts, runs: Vec::new(), links: Vec::new(), pos: 0, inline_pics: pics, pics: Vec::new(), x_width };
     b.walk(inl, St { bold: bold_all, ..St::PLAIN });
     if b.runs.is_empty() {
         // leere Zeile soll trotzdem Höhe haben
@@ -304,13 +347,55 @@ fn layout(ui: &Ui, look: &Look, opts: &RenderOpts, inl: &[Inline], size: f32, bo
     } else {
         None
     };
-    Laid { galley: ui.painter().layout_job(job), bold, links: b.links }
+    Laid { galley: ui.painter().layout_job(job), bold, links: b.links, pics: b.pics }
+}
+
+/// Formeln im Fließtext über die Erweiterung zeichnen lassen (nur fertige; laufende zeigen solange den Quelltext).
+fn inline_pics(ui: &Ui, cx: &mut Cx, inl: &[Inline], size: f32) -> InlinePics {
+    fn walk(ui: &Ui, cx: &mut Cx, inl: &[Inline], size: f32, out: &mut InlinePics) {
+        for i in inl {
+            match i {
+                Inline::Math(tex) if !out.contains_key(tex) => {
+                    if let Some(PicSlot::Ready { tex: tid, size: s, depth }) = cx.ext.math(ui, tex, false, size, cx.look.color) {
+                        out.insert(tex.clone(), (tid, s, depth));
+                    }
+                }
+                Inline::Bold(c) | Inline::Italic(c) | Inline::Strike(c) => walk(ui, cx, c, size, out),
+                Inline::Link { text, .. } => walk(ui, cx, text, size, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = InlinePics::new();
+    walk(ui, cx, inl, size, &mut out);
+    out
+}
+
+/// Glyph an Zeichenposition `ci`: Lage relativ zum Galley und Grundlinie der Zeile.
+fn glyph_place(g: &Galley, ci: usize) -> Option<(f32, f32)> {
+    let mut idx = 0usize;
+    for pr in &g.rows {
+        let n = pr.row.glyphs.len();
+        if ci < idx + n {
+            let gl = &pr.row.glyphs[ci - idx];
+            let baseline = pr.pos.y + pr.row.size.y - (gl.font_height - gl.font_ascent);
+            return Some((pr.pos.x + gl.pos.x, baseline));
+        }
+        idx += n + usize::from(pr.row.ends_with_newline);
+    }
+    None
 }
 
 fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32) {
     ui.painter().galley(pos, l.galley.clone(), color);
     if let Some(b) = &l.bold {
         ui.painter().galley(pos + Vec2::new(0.6, 0.0), b.clone(), color);
+    }
+    for (ci, tid, size, depth) in &l.pics {
+        if let Some((x, baseline)) = glyph_place(&l.galley, *ci) {
+            let r = Rect::from_min_size(pos + Vec2::new(x, baseline - (size.y - depth)), *size);
+            ui.painter().image(*tid, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
     }
 }
 
@@ -419,7 +504,8 @@ fn blocks(ui: &mut Ui, cx: &mut Cx, list: &[Block]) {
 }
 
 fn inline_block(ui: &mut Ui, cx: &mut Cx, inl: &[Inline], size: f32, bold_all: bool) {
-    let laid = layout(ui, &cx.look, cx.opts, inl, size, bold_all, ui.available_width(), false);
+    let pics = inline_pics(ui, cx, inl, size);
+    let laid = layout(ui, &cx.look, cx.opts, inl, size, bold_all, ui.available_width(), false, &pics);
     let sense = if laid.links.is_empty() { Sense::hover() } else { Sense::click() };
     let (rect, resp) = ui.allocate_exact_size(laid.galley.size(), sense);
     let resp = crate::afford::Clickable::no_pointer(resp); // Hand nur über dem Verweis selbst (handle_target)
@@ -470,16 +556,29 @@ fn image_row(ui: &mut Ui, cx: &mut Cx, inl: &[Inline]) {
 }
 
 /// Bild einer Formel oder eines Diagramms (zentriert), sonst der Quelltext als Codeblock mit Fehlertext.
-fn picture_block(ui: &mut Ui, cx: &mut Cx, r: Option<Result<(egui::TextureId, Vec2), String>>, label: &str, src: &str) {
+fn picture_block(ui: &mut Ui, cx: &mut Cx, r: Option<PicSlot>, label: &str, src: &str) {
     match r {
-        Some(Ok((tex, size))) => {
+        Some(PicSlot::Ready { tex, size, .. }) => {
             let max_w = ui.available_width().max(16.0);
             let s = if size.x > max_w { size * (max_w / size.x) } else { size };
             ui.vertical_centered(|ui| {
-                ui.add(egui::Image::new((tex, s)));
+                let resp = ui.add(egui::Image::new((tex, s)).sense(Sense::click()));
+                // Quelltext im Kontextmenü kopieren
+                resp.context_menu(|ui| {
+                    if ui.button(crate::state::t("Quelltext kopieren", "Copy source")).clicked() {
+                        ui.ctx().copy_text(src.to_string());
+                        ui.close();
+                    }
+                });
             });
         }
-        Some(Err(e)) => {
+        Some(PicSlot::Loading) => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(cx.look.size));
+                ui.label(egui::RichText::new(crate::state::t("Wird gezeichnet …", "Drawing …")).size(cx.look.size * 0.85).color(dim(ui)));
+            });
+        }
+        Some(PicSlot::Failed(e)) => {
             ui.label(egui::RichText::new(e).size(cx.look.size * 0.85).color(crate::style::ui().warning));
             code_block(ui, cx, label, src);
         }
@@ -680,10 +779,17 @@ fn table(ui: &mut Ui, cx: &mut Cx, align: &[TAlign], header: &[Vec<Inline>], row
     let mut all: Vec<(&[Vec<Inline>], bool)> = vec![(header, true)];
     all.extend(rows.iter().map(|r| (r.as_slice(), false)));
     let cell = |row: &[Vec<Inline>], c: usize| -> Vec<Inline> { row.get(c).cloned().unwrap_or_default() };
+    // Formeln in Zellen
+    let mut pics = InlinePics::new();
+    for (r, _) in &all {
+        for c in r.iter() {
+            pics.extend(inline_pics(ui, cx, c, size));
+        }
+    }
     // natürliche Breiten (ohne Umbruch)
     let mut laid: Vec<Vec<Laid>> = all
         .iter()
-        .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, f32::INFINITY, false)).collect())
+        .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, f32::INFINITY, false, &pics)).collect())
         .collect();
     let col_nat: Vec<f32> = (0..cols).map(|c| laid.iter().map(|r| r[c].galley.size().x).fold(0.0, f32::max) + 2.0 * padx).map(|w| w.max(28.0)).collect();
     let total: f32 = col_nat.iter().sum();
@@ -700,7 +806,7 @@ fn table(ui: &mut Ui, cx: &mut Cx, align: &[TAlign], header: &[Vec<Inline>], row
         }
         laid = all
             .iter()
-            .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, (widths[c] - 2.0 * padx).max(8.0), true)).collect())
+            .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, (widths[c] - 2.0 * padx).max(8.0), true, &pics)).collect())
             .collect();
     }
     let row_h: Vec<f32> = laid.iter().map(|r| r.iter().map(|l| l.galley.size().y).fold(0.0, f32::max) + 2.0 * pady).collect();
@@ -878,7 +984,7 @@ mod tests {
             let look = Look::from_ui(ui);
             let opts = RenderOpts::default();
             let Block::Paragraph(inl) = &doc.blocks[0] else { panic!() };
-            let laid = layout(ui, &look, &opts, inl, 14.0, false, 160.0, false);
+            let laid = layout(ui, &look, &opts, inl, 14.0, false, 160.0, false, &InlinePics::new());
             assert!(laid.galley.rows.len() > 1, "soll umbrechen");
             let text = laid.galley.text().to_string();
             assert!(laid.bold.is_some());
@@ -905,7 +1011,7 @@ mod tests {
         frame(|ui| {
             let look = Look::from_ui(ui);
             let Block::Paragraph(inl) = &doc.blocks[0] else { panic!() };
-            let laid = layout(ui, &look, &RenderOpts::default(), inl, 14.0, false, 600.0, false);
+            let laid = layout(ui, &look, &RenderOpts::default(), inl, 14.0, false, 600.0, false, &InlinePics::new());
             let urls: Vec<_> = laid.links.iter().map(|(_, t)| t.clone()).collect();
             assert_eq!(urls, vec![Target::Url("https://ok.org".into()), Target::Url("mailto:a@b.c".into())]);
         });

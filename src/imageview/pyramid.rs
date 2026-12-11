@@ -40,14 +40,6 @@ impl Pyramid {
         Pyramid { levels }
     }
 
-    pub fn width(&self) -> u32 {
-        self.levels[0].w
-    }
-
-    pub fn height(&self) -> u32 {
-        self.levels[0].h
-    }
-
     /// Stufe für diesen Maßstab (Bildschirmpixel je Bildpixel): die gröbste, die noch mindestens so fein aufgelöst ist
     /// wie der Bildschirm.
     pub fn level_for_scale(&self, scale: f32) -> usize {

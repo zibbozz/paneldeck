@@ -27,6 +27,14 @@ kamadak-exif = "0.6"
 # Markdown-Ansicht im Editor (#526): CommonMark + GitHub-Erweiterungen mit Quellpositionen (BSD-2-Clause); ohne CLI und
 # ohne syntect-Anbindung (Farben macht der Editor), Emoji-Kürzel über `shortcodes`.
 comrak = { version = "1", default-features = false, features = ["shortcodes"] }
+# Formeln in der Markdown-Ansicht (#526): RaTeX (KaTeX-kompatibel, MIT; KaTeX-Schriften OFL-1.1 eingebettet), SVG mit
+# Glyphen als Pfade; mit mhchem (`\ce`, `\pu`) wie bei GitHub.
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+# Mermaid-Diagramme (#526): merman (MIT/Apache-2.0) als SVG, Layout dagre und cytoscape, ohne ELK (EPL-2.0).
+merman = { version = "0.12.3", default-features = false, features = ["all-diagrams", "svg", "layout-dagre", "layout-cytoscape"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Wissensdatenbank (#458): Textebene und Bilder aus PDFs, reines Rust (MIT). Laeuft in einem eigenen Prozess (panic = abort).
 pdf-extract = "0.12"
