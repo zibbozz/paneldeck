@@ -57,7 +57,7 @@ pub fn open(bytes: &[u8], format: Format, page: usize, memory: u64) -> Result<Lo
 }
 
 fn loaded_still(format: Format, w: u32, h: u32, rgba: Vec<u8>, color: String, pages: Vec<Page>, page: usize) -> Loaded {
-    Loaded { format, info: Info { w, h, color, ..Default::default() }, pages, page, content: Content::Still(Pyramid::build(w, h, rgba)) }
+    Loaded { format, info: Info { w, h, color, ..Default::default() }, pages, page, content: Content::Still(Arc::new(Pyramid::build(w, h, rgba))) }
 }
 
 /// Einzelbild mit dem Dekoder der `image`-Crate (EXIF-Ausrichtung wird angewendet).

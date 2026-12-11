@@ -15,7 +15,6 @@
 //! [`crate::lsp::SmartSettings`]); der Modus `smart` in `default_mode`/`language_modes`.
 //! Ab 3.5.0 (#397): `ai` (KI-Inline-Vervollständigung, standardmäßig aus; siehe [`super::ai::AiSettings`]).
 //! Ab 3.11.0 (#522, #526): `views` (Bildansicht und Markdown-Ansicht; siehe [`super::views::ViewSettings`]).
-//! Ab 3.11.0 (#522, #526): `views` (Bildansicht und Markdown-Ansicht; siehe [`super::views::ViewSettings`]).
 
 use crate::editor::syntax::{Mode, UserMap};
 use serde::{Deserialize, Serialize};

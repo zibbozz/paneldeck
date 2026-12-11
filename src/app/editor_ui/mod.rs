@@ -33,6 +33,7 @@ mod hscroll_tests;
 mod select_tests;
 mod menu;
 mod marks;
+mod md_view;
 mod panes;
 mod persist;
 pub(crate) mod smart;
@@ -313,6 +314,10 @@ pub(crate) struct EditorUi {
     next_diff: u64,
     /// Bild-Reiter (#522), Kennung (= `Tab::doc`) → Zustand.
     pub(super) images: BTreeMap<u64, image_tab::ImageTab>,
+    /// Markdown-Ansicht (#526) je Dokument: Modus, gelesener Stand, Bilder, Bildlauf.
+    pub(super) md: HashMap<u64, md_view::MdState>,
+    /// Gemerkter Modus der Markdown-Ansicht je Datei (Pfad, `text`/`view`/`split`), neueste zuletzt.
+    pub(super) md_modes: Vec<(String, String)>,
     /// Offenes Fenster einer Änderungsmarke.
     pub(super) mark_popup: Option<marks::MarkPopup>,
     /// Smart-Modus (#367): Language Server, Vertrauen, Diagnosen, Vervollständigen.
@@ -360,6 +365,7 @@ impl EditorUi {
         self.wrap = s.wrap;
         self.minimap = s.minimap;
         self.next_untitled = s.next_untitled.max(1);
+        self.md_modes = s.md_modes.into_iter().filter(|(p, m)| !p.is_empty() && md_view::MdMode::from_id(m).is_some()).collect();
         let (store, entries) = doc::hot_entries(dir);
         for d in s.docs {
             let id = d.key.max(1);
@@ -379,6 +385,9 @@ impl EditorUi {
             entry.syntax.lang = d.language.filter(|l| crate::editor::syntax::languages::is_known(l));
             entry.syntax.mode = d.mode.as_deref().and_then(crate::editor::syntax::Mode::from_id);
             entry.syntax.mode_unknown = d.mode.filter(|m| crate::editor::syntax::Mode::from_id(m).is_none() && !m.trim().is_empty() && m.len() <= 40);
+            if let Some(m) = d.md_mode.as_deref().and_then(md_view::MdMode::from_id) {
+                self.md.entry(id).or_default().mode = Some(m);
+            }
             self.docs.insert(id, entry);
             self.next_doc = self.next_doc.max(id + 1);
         }
@@ -431,7 +440,7 @@ impl EditorUi {
         let mut docs = Vec::new();
         for (id, d) in self.docs.iter() {
             let hot = d.store_hot(dir, &format!("doc{id}"), crate::state::Lang::En);
-            docs.push(persist::SavedDoc { key: *id, path: d.path.as_ref().map(|p| p.to_string_lossy().to_string()), untitled: d.untitled, hot, language: d.syntax.lang.clone(), mode: d.syntax.mode.map(|m| m.id().to_string()).or_else(|| d.syntax.mode_unknown.clone()) });
+            docs.push(persist::SavedDoc { key: *id, path: d.path.as_ref().map(|p| p.to_string_lossy().to_string()), untitled: d.untitled, hot, language: d.syntax.lang.clone(), mode: d.syntax.mode.map(|m| m.id().to_string()).or_else(|| d.syntax.mode_unknown.clone()), md_mode: self.md.get(id).and_then(|m| m.mode).map(|m| m.id().to_string()) });
         }
         let groups = self
             .panes
@@ -470,6 +479,7 @@ impl EditorUi {
             minimap: self.minimap,
             next_untitled: self.next_untitled,
             diffs: self.diffs.iter().filter_map(|(id, d)| d.to_saved(*id)).collect(),
+            md_modes: self.md_modes.clone(),
         };
         persist::save(dir, &s);
         doc::prune_hot(dir, &self.docs.values().filter_map(|d| d.hot_key()).collect::<Vec<_>>());
@@ -645,6 +655,7 @@ impl EditorUi {
     pub(super) fn release_doc(&mut self, doc: u64, dir: &Path) {
         if !self.panes.shows(doc) {
             self.images.remove(&doc);
+            self.md.remove(&doc);
             self.cancel_format(doc);
             self.fmt.notes.remove(&doc);
             self.fmt.ask.retain(|a| a.doc != doc);
@@ -1202,6 +1213,12 @@ impl super::App {
         let wsl = crate::wsl::is_wsl_unc(&path.to_string_lossy());
         if !wsl && !path.is_file() {
             return Err(lang.t("Datei nicht gefunden", "File not found").to_string());
+        }
+        // Bilder (#522): in der Bildansicht (nur lokale Dateien; ohne Zeilenangabe).
+        if !wsl && line.is_none() && self.settings.editor.views.image_view && imageview::sniff_path(path).is_some() {
+            let id = self.ed.open_image_path(path, false);
+            self.set_mode(super::titlebar::Mode::Editor);
+            return Ok(id);
         }
         let id = self.ed.open_path(path, false);
         let prefs = self.editor_prefs();

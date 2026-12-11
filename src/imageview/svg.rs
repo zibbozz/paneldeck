@@ -56,10 +56,19 @@ fn options() -> resvg::usvg::Options<'static> {
     // Nur eingebettete data:-Bilder; Dateipfade und URLs werden nie aufgelöst.
     o.image_href_resolver = resvg::usvg::ImageHrefResolver { resolve_data: resvg::usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _| None) };
     o.resources_dir = None;
-    // Systemschriften für Text im SVG (offline).
-    let db = Arc::make_mut(&mut o.fontdb);
-    db.load_system_fonts();
+    // Systemschriften für Text im SVG (offline); einmal je Programmlauf gelesen.
+    o.fontdb = system_fonts();
     o
+}
+
+/// Systemschriften (einmal gelesen, danach geteilt – das Einlesen dauert einige hundert Millisekunden).
+pub fn system_fonts() -> Arc<resvg::usvg::fontdb::Database> {
+    static DB: std::sync::OnceLock<Arc<resvg::usvg::fontdb::Database>> = std::sync::OnceLock::new();
+    Arc::clone(DB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        Arc::new(db)
+    }))
 }
 
 /// SVG aus Bytes lesen (kein Zeichnen).

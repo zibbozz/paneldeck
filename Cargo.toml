@@ -6,7 +6,7 @@ default-members = [".", "crates/paneldeck-ls"]
 
 [package]
 name = "paneldeck"
-version = "3.5.2"
+version = "3.10.0"
 edition = "2024"
 
 [dependencies]
@@ -22,8 +22,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # Bildansicht im Editor (#522): weitere Rasterformate (Features von image, alle reines Rust), mehrseitiges TIFF, SVG (resvg, ohne Skripte und Netz),
 # EXIF-Angaben (kamadak-exif).
 tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 kamadak-exif = "0.6"
+# Markdown-Ansicht im Editor (#526): CommonMark + GitHub-Erweiterungen mit Quellpositionen (BSD-2-Clause); ohne CLI und
+# ohne syntect-Anbindung (Farben macht der Editor), Emoji-Kürzel über `shortcodes`.
+comrak = { version = "1", default-features = false, features = ["shortcodes"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Wissensdatenbank (#458): Textebene und Bilder aus PDFs, reines Rust (MIT). Laeuft in einem eigenen Prozess (panic = abort).
 pdf-extract = "0.12"

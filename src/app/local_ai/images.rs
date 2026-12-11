@@ -794,7 +794,8 @@ impl App {
                 if ui.small_button("🎲").on_hover_text(lang.t("Zufälliger Seed bei jedem Auftrag", "Random seed for every job")).clicked() {
                     self.img.form.seed = -1;
                 }
-                let last = runner::runner().view().done.iter().rev().find(|j| j.state == State::Done && j.origin.is_user()).map(|j| j.params.seed);
+                // `done` ist neueste zuerst (queue::push_done), also ohne rev().
+                let last = runner::runner().view().done.iter().find(|j| j.state == State::Done && j.origin.is_user()).map(|j| j.params.seed);
                 if ui.add_enabled(last.is_some(), egui::Button::new(lang.t("Fixieren", "Fix")).small()).on_hover_text(lang.t("Seed des letzten Bildes übernehmen", "Keep the seed of the last image")).clicked() {
                     if let Some(s) = last {
                         self.img.form.seed = s.max(0);
@@ -1159,7 +1160,7 @@ impl App {
         // Kein laufender Auftrag: das Bild des gewählten bzw. neuesten fertigen Auftrags.
         let job = match self.img.shown_job {
             Some(id) => v.done.iter().find(|j| j.id == id).cloned(),
-            None => v.done.iter().rev().find(|j| j.origin.is_user()).cloned(),
+            None => v.done.iter().find(|j| j.origin.is_user()).cloned(), // neueste zuerst
         };
         let Some(job) = job else {
             empty_state(ui, "images", lang.t("Noch keine Bilder", "No images yet"), lang.t(
@@ -1279,7 +1280,7 @@ impl App {
         if !v.done.is_empty() {
             ui.add_space(S2);
             ui.label(RichText::new(lang.t("Fertig", "Finished")).small().strong().color(meta));
-            for j in v.done.iter().rev().take(20) {
+            for j in v.done.iter().take(20) {
                 let (w, c) = state_word(&j.state, lang);
                 let sel = self.img.shown_job == Some(j.id);
                 let r = ui.horizontal(|ui| {

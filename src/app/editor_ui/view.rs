@@ -34,6 +34,9 @@ pub(super) enum Cmd {
     OpenPath(PathBuf, bool),
     /// Datei als Text öffnen, auch wenn sie ein Bild ist (Bildansicht, #522).
     OpenAsText(PathBuf),
+    /// Markdown-Ansicht (#526): Modus des Dokuments wählen bzw. als HTML exportieren.
+    MdMode(u64, super::md_view::MdMode),
+    MdExportHtml(u64),
     OpenFileDialog,
     OpenFolderDialog,
     SetRoot(PathBuf),
@@ -574,13 +577,22 @@ impl super::super::App {
             }
             Cmd::OpenFileDialog => {
                 let start = self.ed.root.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                if let Some(p) = crate::platform::notify::pick_file(&start) {
+                if let Some(p) = crate::platform::notify::pick_editor_file(&start) {
                     let image_view = self.settings.editor.views.image_view;
                     self.ed.open_any(&p, false, image_view);
                 }
             }
             Cmd::OpenAsText(p) => {
                 self.ed.open_path(&p, false);
+            }
+            Cmd::MdMode(id, m) => {
+                self.ed.set_md_mode(id, m);
+                self.ed.want_focus = m != super::md_view::MdMode::View;
+            }
+            Cmd::MdExportHtml(id) => {
+                if let Some(h) = self.ed.md_export_html(id, &prefs.views, lang) {
+                    self.ed.set_hint(h);
+                }
             }
             Cmd::OpenFolderDialog => {
                 let start = self.ed.root.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
@@ -1541,6 +1553,24 @@ struct GroupCx<'a> {
     lang: Lang,
 }
 
+/// Markdown-Ansicht eines Dokuments zeichnen (#526). Liefert die Quellzeile, zu der der Text scrollen soll.
+#[allow(clippy::too_many_arguments)]
+fn md_show(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, doc_id: u64, text_top: Option<f32>, cx: &GroupCx, cmds: &mut Vec<Cmd>) -> Option<f32> {
+    let mut st = ed.md.remove(&doc_id).unwrap_or_default();
+    let out = {
+        let d = ed.docs.get(&doc_id)?;
+        let document = d.doc.as_ref()?;
+        let base = d.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let mcx = super::md_view::MdCx { lang: cx.lang, id: Id::new(("md_view", g)), base: base.as_deref(), views: &cx.prefs.views, memory: cx.prefs.views.image_memory_bytes() };
+        super::md_view::show(ui, rect, &mut st, document.revision(), document.len_bytes(), || document.text(), text_top, &mcx, cmds)
+    };
+    ed.md.insert(doc_id, st);
+    if out.clicked {
+        ed.panes.focused = g;
+    }
+    out.top_line
+}
+
 fn show_node(ui: &mut Ui, node: &mut Node, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, cmds: &mut Vec<Cmd>) {
     match node {
         Node::Leaf(g) => show_group(ui, *g, rect, ed, cx, cmds),
@@ -1720,6 +1750,33 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         }
         body.min.y += h;
     }
+    // Markdown-Ansicht (#526): Umschalter über Markdown-Dateien; die Ansicht allein oder rechts neben dem Text.
+    let mut md_right: Option<Rect> = None;
+    let md_lang = ed.docs.get_mut(&doc_id).filter(|d| d.doc.is_some()).and_then(|d| d.language(cx.prefs));
+    if super::md_view::is_markdown(md_lang.as_deref()) && body.height() > super::md_view::BAR_H + 10.0 {
+        let mode = ed.md_mode(doc_id, &cx.prefs.views);
+        let mbar = Rect::from_min_size(body.min, Vec2::new(body.width(), super::md_view::BAR_H));
+        if let Some(m) = super::md_view::mode_bar(ui, mbar, mode, doc_id, cx.lang, cmds) {
+            cmds.push(Cmd::MdMode(doc_id, m));
+        }
+        body.min.y += super::md_view::BAR_H;
+        match mode {
+            super::md_view::MdMode::Text => {}
+            super::md_view::MdMode::View => {
+                md_show(ui, g, body, ed, doc_id, None, cx, cmds);
+                if focused && ed.panes.groups.len() > 1 {
+                    ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+                }
+                return;
+            }
+            super::md_view::MdMode::Split => {
+                let mid = body.center().x.round();
+                md_right = Some(Rect::from_min_max(Pos2::new(mid + 1.0, body.top()), body.max));
+                body.max.x = mid;
+                ui.painter().line_segment([Pos2::new(mid + 0.5, body.top()), Pos2::new(mid + 0.5, body.bottom())], Stroke::new(1.0_f32, style::ui().border));
+            }
+        }
+    }
     if body.height() < 10.0 {
         return;
     }
@@ -1759,6 +1816,16 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link, occurrences: occurrences.as_deref().map(Vec::as_slice), swatches: swatches.as_deref().map(Vec::as_slice) };
     let tcx_link_shown = tcx.link.is_some();
     let out = text::show(ui, body, d, view, &tcx);
+    // Geteilte Markdown-Ansicht (#526): läuft mit dem Text mit; scrollt der Nutzer die Ansicht, folgt der Text.
+    if let Some(r) = md_right {
+        let top = ed.panes.groups.get(&g).and_then(|grp| grp.tabs.get(idx)).map(|t| t.view.top_f32());
+        if let Some(l) = md_show(ui, g, r, ed, doc_id, top.or(Some(0.0)), cx, cmds)
+            && let Some(t) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx))
+        {
+            t.view.set_top(l);
+            ui.ctx().request_repaint();
+        }
+    }
     // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
     if let Some(at) = out.bulb_click {
         cmds.push(Cmd::QuickFix(g, Some(at)));

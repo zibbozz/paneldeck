@@ -34,6 +34,9 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | symphonia (symphonia-core, -metadata, -bundle-mp3) | MP3 lesen für eigene Klangdateien im Reiter „Zeit“ (nur Windows) | MPL-2.0 |
 | syntect (mit fancy-regex, yaml-rust, bincode, flate2) | Syntaxfarben im Editor (Sublime-Grammatiken, reines Rust ohne Oniguruma) | MIT (Abhängigkeiten: MIT oder Apache-2.0) |
 | two-face | Grammatiken des Projekts bat für syntect (eingebettet) | MIT oder Apache-2.0; die einzelnen Grammatiken: siehe unten |
+| image (weitere Formate: GIF, ICO, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR), tiff | Bildansicht im Editor (#522) | MIT oder Apache-2.0 (tiff: MIT) |
+| resvg, usvg (mit tiny-skia, fontdb, rustybuzz) | SVG in der Bildansicht des Editors (#522) | Apache-2.0 oder MIT |
+| kamadak-exif | Ausrichtung und Aufnahmedaten von Fotos in der Bildansicht (#522) | BSD-2-Clause |
 
 **Grammatiken der Syntaxfarben:** Die Grammatiken aus bat (über two-face) stehen unter ihren eigenen Lizenzen (überwiegend MIT, dazu die freie Lizenz von Sublime HQ, BSD, Apache-2.0, Unlicense); die Texte der Lizenzen, die eine Nennung verlangen, stehen in `THIRD_PARTY_LICENSES.txt` (Quelle: `tools/license-extra/two-face-syntaxes.md`, erzeugt aus den Angaben von two-face und per Test aktuell gehalten). Die Grammatiken für AutoIt, Inno Setup, Visual Basic und PowerShell (`src/editor/syntax/grammars/`) sind eigene Arbeit von Paneldeck (MIT).
 

@@ -21,3 +21,4 @@
 3.5.0|Paneldeck 3.5.0 – Smart editing with language servers, optional language pack and AI inline completion
 3.5.1|Paneldeck 3.5.1 – Data folder backup before every update
 3.5.2|Paneldeck 3.5.2 – Full data backups, restore and smarter editing
+3.10.0|Paneldeck 3.10.0 – Local image generation

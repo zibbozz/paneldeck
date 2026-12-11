@@ -251,6 +251,26 @@ Paneldeck notices when an open file is changed by another program (for example b
 
 ![Find in files with the matches grouped by file](../images/editor-search.png)
 
+## Image view
+*(Since 3.11.0.)* Image files open in an **image tab** that only shows the image – nothing is edited and nothing is saved.
+- **Zoom:** mouse wheel or pinch (around the mouse pointer), `+`/`-`, **Fit** (`0`), **100 %** (`1`); a double-click switches between *Fit* and 100 %. **Pan** by dragging or with the arrow keys. **Rotate the view** in 90° steps with ↺/↻ or `R`/`Shift+R` – the file stays as it is.
+- **Formats** (detected by content, the extension is only a hint): PNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR and SVG. Not supported: AVIF, HEIC, PSD, camera RAW. An unknown or broken file shows an error with **Open as text**.
+- **Animations** (GIF, APNG, animated WebP): play/pause (`Space`), previous/next frame, speed 0.25×–4×. **Multi-page TIFF** and the **sizes of an ICO** are listed in a side bar.
+- **HDR/OpenEXR:** an **exposure** slider (−8 to +8 EV) changes only the view.
+- **SVG** is redrawn sharply at every zoom. Only embedded `data:` images are shown – an SVG never loads files or URLs and never runs scripts. **Open as text** opens the SVG in a text tab.
+- **Large images** are loaded in the background and drawn from preview levels and tiles. An image larger than the **memory limit** (*Settings → Editor → Memory limit for images*, 0 = automatic: the smaller of 1 GB and a quarter of the RAM) does not open; the message says how much it would need.
+- **Info** shows size, format, colour type, file size, EXIF data and image AI parameters from PNG text blocks (A1111 `parameters`, ComfyUI `prompt`/`workflow`, Paneldeck's own block) with *Copy*. The **GPS position** appears only after a click on *Show location* and is never passed to agents.
+- The tab reloads when the file changes on disk (**Reload** does it by hand); image tabs come back after a restart. With the switch **Image view** off (*Settings → Editor*), images open as text like before 3.11.0.
+- The editor's **Open file …** dialog groups its filters: *All files* first, then *Images*, *Documents*, *Markdown* and *Data*.
+
+## Markdown view
+Above every Markdown file (`.md`, `.markdown` …) there is a switch **Text | View | Split** (since 3.11.0). *View* shows the rendered page, *Split* shows text and view side by side: scrolling the text moves the view and the other way round. The mode is remembered per file; new files start with *Settings → Editor → Markdown view* (default *Text*). Files over 4 MB are only shown as text.
+- **GitHub Markdown**: tables, task lists, ~~strikethrough~~, footnotes, alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), autolinks (also bare `www.` addresses), anchors at headings and emoji shortcodes such as `:tada:` (switch *Emoji shortcodes in Markdown*). Code blocks use the editor's syntax colours and have *Copy*.
+- **Formulas** (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`) and **Mermaid** blocks are recognised (switches *Math in Markdown*, *Mermaid diagrams in Markdown*) and shown as source for now. Amounts such as `$5` stay text. At most 1000 formulas and 200 diagrams per file.
+- **Images**: local files (relative to the Markdown file) are shown scaled down and load in the background. Images from the internet are **never** loaded – a placeholder shows the address; network (UNC) and WSL paths are never loaded automatically either.
+- **Links**: `#anchor` jumps within the view, relative links (`docs/setup.md`) open the file in the editor, web links open in the browser only after a confirmation. HTML in the source is shown as text and never executed.
+- **Export as HTML …** (in the switch bar) writes a single page that works without internet: local images are embedded (at most 10 MB per image, 50 MB per page), there is no JavaScript and a strict Content-Security-Policy (`default-src 'none'`); the page follows the light or dark scheme of the browser.
+
 ## Large files
 Files from **20 MB** (*Settings → Editor → General → Large files from*) open in large-file mode: the editor stays smooth with files of several hundred megabytes, but **minimap, word wrap and syntax colours are off** (the [horizontal scrollbar](#editing) stays), and an info bar says so. Search in files skips them; agents can read but not edit them.
 
@@ -261,6 +281,10 @@ Files from **20 MB** (*Settings → Editor → General → Large files from*) op
 |---|---|---|
 | Font | the terminal font | font of the editor (built-in Cascadia Mono / Hack or any installed monospace font) |
 | Large files from | 20 MB | threshold of the large-file mode |
+| Image view | on (since 3.11.0) | images open in the [image view](#image-view); off = as text |
+| Memory limit for images | 0 = automatic | largest image the [image view](#image-view) opens |
+| Markdown view | Text | how Markdown files open: *Text*, *View* or *Split* ([Markdown view](#markdown-view)); the choice above a file is remembered per file |
+| Emoji shortcodes / Math / Mermaid diagrams in Markdown | on | what the [Markdown view](#markdown-view) recognises |
 | Autosave / Delay | off / 1 s | save existing files automatically after the last change |
 | Include ignored | off | default of the search switch |
 | Exclude patterns | – | one per line, gitignore syntax |
@@ -295,6 +319,7 @@ Agents (Claude Code and others via the [agent interface](agent-interface.md#edit
   - **Agents see the selections** *(since 3.3.0)* – `editor_read` also returns your cursors and selections (`selections`); from level *Read only*.
 - Agents never take the keyboard focus: a file an agent opens or shows is not focused, so what you are typing never lands in it by accident.
 - These rules apply to text mode and to the later hex mode alike.
+- **Images** *(since 3.11.0)*: with *Agents may open files* an agent can open an image file for you to look at (`editor_open`; screenshots, generated images). It opens in the [image view](#image-view) – the agent gets format and size, never EXIF or GPS data, and cannot edit it. `as_text: true` opens e.g. an SVG as text.
 
 ## Not yet
 Language servers (*Smart* mode: *Go to symbol*, formatting, diagnostics) are available since 3.3.0; AI inline completion and the language pack come with 3.5.0, running files and projects with 3.7.0, a hex mode with 3.8.0.

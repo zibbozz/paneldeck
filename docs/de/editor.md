@@ -251,6 +251,26 @@ Paneldeck bemerkt, wenn ein anderes Programm eine offene Datei ändert (z. B. Cl
 
 ![Suche in Dateien mit den Treffern nach Dateien gruppiert](../images/de/editor-search.png)
 
+## Bildansicht
+*(Ab 3.11.0.)* Bilddateien öffnen in einem **Bild-Reiter**, der das Bild nur zeigt – es wird nichts bearbeitet und nichts gespeichert.
+- **Zoomen:** Mausrad oder Zwei-Finger-Geste (um den Mauszeiger), `+`/`-`, **Einpassen** (`0`), **100 %** (`1`); ein Doppelklick wechselt zwischen *Einpassen* und 100 %. **Verschieben** durch Ziehen oder mit den Pfeiltasten. **Ansicht drehen** in 90°-Schritten mit ↺/↻ oder `R`/`Umschalt+R` – die Datei bleibt, wie sie ist.
+- **Formate** (nach dem Inhalt erkannt, die Endung ist nur ein Hinweis): PNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR und SVG. Nicht unterstützt: AVIF, HEIC, PSD, Kamera-RAW. Eine unbekannte oder kaputte Datei zeigt einen Fehler mit **Als Text öffnen**.
+- **Animationen** (GIF, APNG, animiertes WebP): Abspielen/Pause (`Leertaste`), voriges/nächstes Einzelbild, Geschwindigkeit 0,25×–4×. **Mehrseitiges TIFF** und die **Größen eines ICO** stehen in einer Seitenleiste.
+- **HDR/OpenEXR:** ein Regler **Belichtung** (−8 bis +8 EV) ändert nur die Ansicht.
+- **SVG** wird bei jedem Zoom scharf neu gezeichnet. Nur eingebettete `data:`-Bilder werden gezeigt – ein SVG lädt nie Dateien oder URLs und führt nie Skripte aus. **Als Text öffnen** öffnet das SVG in einem Text-Reiter.
+- **Große Bilder** werden im Hintergrund geladen und aus Vorschaustufen und Kacheln gezeichnet. Ein Bild über der **Speichergrenze** (*Einstellungen → Editor → Speichergrenze für Bilder*, 0 = automatisch: das Kleinere von 1 GB und einem Viertel des Arbeitsspeichers) öffnet nicht; die Meldung nennt, wie viel es bräuchte.
+- **Infos** zeigt Größe, Format, Farbart, Dateigröße, EXIF-Angaben und Bild-KI-Parameter aus PNG-Textblöcken (A1111 `parameters`, ComfyUI `prompt`/`workflow`, Paneldecks eigener Block) mit *Kopieren*. Die **GPS-Position** erscheint erst nach Klick auf *Standort anzeigen* und geht nie an Agenten.
+- Der Reiter lädt neu, wenn sich die Datei auf der Platte ändert (**Neu laden** macht es von Hand); Bild-Reiter kommen nach einem Neustart wieder. Mit dem Schalter **Bildansicht** aus (*Einstellungen → Editor*) öffnen Bilder wie vor 3.11.0 als Text.
+- Der Dialog **Datei öffnen …** des Editors gruppiert seine Filter: zuerst *Alle Dateien*, dann *Bilder*, *Dokumente*, *Markdown* und *Daten*.
+
+## Markdown-Ansicht
+Über jeder Markdown-Datei (`.md`, `.markdown` …) steht ein Umschalter **Text | Ansicht | Geteilt** (seit 3.11.0). *Ansicht* zeigt die gesetzte Seite, *Geteilt* Text und Ansicht nebeneinander: Scrollen im Text bewegt die Ansicht und umgekehrt. Der Modus wird je Datei gemerkt; neue Dateien starten mit *Einstellungen → Editor → Markdown-Ansicht* (Standard *Text*). Dateien über 4 MB erscheinen nur als Text.
+- **GitHub-Markdown**: Tabellen, Aufgabenlisten, ~~Durchgestrichen~~, Fußnoten, Hinweisboxen (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), Autolinks (auch nackte `www.`-Adressen), Anker an Überschriften und Emoji-Kürzel wie `:tada:` (Schalter *Emoji-Kürzel in Markdown*). Codeblöcke tragen die Syntaxfarben des Editors und haben *Kopieren*.
+- **Formeln** (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`) und **Mermaid**-Blöcke werden erkannt (Schalter *Formeln in Markdown*, *Mermaid-Diagramme in Markdown*) und vorerst als Quelltext gezeigt. Beträge wie `$5` bleiben Text. Höchstens 1000 Formeln und 200 Diagramme je Datei.
+- **Bilder**: lokale Dateien (relativ zur Markdown-Datei) erscheinen verkleinert und laden im Hintergrund. Bilder aus dem Internet werden **nie** geladen – ein Platzhalter zeigt die Adresse; Netz- (UNC) und WSL-Pfade werden ebenfalls nie automatisch geladen.
+- **Links**: `#anker` springt in der Ansicht, relative Links (`docs/setup.md`) öffnen die Datei im Editor, Web-Links öffnen erst nach Rückfrage im Browser. HTML im Quelltext erscheint als Text und wird nie ausgeführt.
+- **Als HTML exportieren …** (in der Umschaltleiste) schreibt eine einzelne Seite, die ohne Internet funktioniert: lokale Bilder werden eingebettet (höchstens 10 MB je Bild, 50 MB je Seite), es gibt kein JavaScript und eine strenge Content-Security-Policy (`default-src 'none'`); die Seite folgt dem hellen oder dunklen Farbschema des Browsers.
+
 ## Große Dateien
 Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien ab*) öffnen im Modus für große Dateien: Der Editor bleibt auch bei mehreren hundert Megabyte flüssig, aber **Minimap, Zeilenumbruch und Syntaxfarben sind aus** (die [waagerechte Bildlaufleiste](#bearbeiten) bleibt), und eine Infoleiste sagt das. Die Suche in Dateien überspringt sie; Agenten können sie lesen, aber nicht bearbeiten.
 
@@ -261,6 +281,10 @@ Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien
 |---|---|---|
 | Schrift | die Terminalschrift | Schrift des Editors (eingebaute Cascadia Mono / Hack oder jede installierte Festbreitenschrift) |
 | Große Dateien ab | 20 MB | Schwelle des Modus für große Dateien |
+| Bildansicht | an (ab 3.11.0) | Bilder öffnen in der [Bildansicht](#bildansicht); aus = als Text |
+| Speichergrenze für Bilder | 0 = automatisch | größtes Bild, das die [Bildansicht](#bildansicht) öffnet |
+| Markdown-Ansicht | Text | wie Markdown-Dateien öffnen: *Text*, *Ansicht* oder *Geteilt* ([Markdown-Ansicht](#markdown-ansicht)); die Wahl über einer Datei wird je Datei gemerkt |
+| Emoji-Kürzel / Formeln / Mermaid-Diagramme in Markdown | an | was die [Markdown-Ansicht](#markdown-ansicht) erkennt |
 | Automatisch speichern / Verzögerung | aus / 1 s | vorhandene Dateien nach der letzten Änderung automatisch speichern |
 | Ignorierte einbeziehen | aus | Vorgabe des Such-Schalters |
 | Ausschlussmuster | – | eines je Zeile, Syntax wie `.gitignore` |
@@ -295,6 +319,7 @@ Agenten (Claude Code und andere über die [Agenten-Schnittstelle](agent-interfac
   - **Agenten sehen die Auswahlen** *(seit 3.3.0)* – `editor_read` liefert auch deine Cursor und Auswahlen (`selections`); ab Stufe *Nur lesen*.
 - Agenten nehmen nie den Tastaturfokus: Eine Datei, die ein Agent öffnet oder zeigt, wird nicht fokussiert – was du gerade tippst, landet nie aus Versehen darin.
 - Diese Regeln gelten für den Textmodus und den späteren Hex-Modus gleichermaßen.
+- **Bilder** *(ab 3.11.0)*: Mit *Agenten dürfen Dateien öffnen* kann ein Agent dir eine Bilddatei zum Ansehen öffnen (`editor_open`; Screenshots, erzeugte Bilder). Sie öffnet in der [Bildansicht](#bildansicht) – der Agent bekommt Format und Größe, nie EXIF- oder GPS-Angaben, und kann sie nicht bearbeiten. `as_text: true` öffnet z. B. ein SVG als Text.
 
 ## Noch nicht
 Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) gibt es seit 3.3.0; die KI-Vervollständigung und das Sprachpaket kommen mit 3.5.0, Ausführen von Dateien und Projekten mit 3.7.0, ein Hex-Modus mit 3.8.0.

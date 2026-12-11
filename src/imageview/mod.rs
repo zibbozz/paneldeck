@@ -295,7 +295,7 @@ pub struct Page {
 /// Was gezeigt wird.
 pub enum Content {
     /// Einzelbild mit Stufen.
-    Still(Pyramid),
+    Still(Arc<Pyramid>),
     /// Animation (alle Einzelbilder gleich groß).
     Anim {
         w: u32,
@@ -368,6 +368,48 @@ pub fn open_bytes(bytes: &[u8], path: Option<&Path>, page: usize, memory: u64) -
     loaded.info.format = format.name();
     meta::fill(&mut loaded.info, bytes, format);
     Ok(loaded)
+}
+
+/// Verkleinertes Bild (längere Seite höchstens `max_side`, nie vergrößert) als RGBA8 – für Bilder in der
+/// Markdown-Ansicht (#526). Animationen: erstes Einzelbild; HDR/OpenEXR: Belichtung 0; SVG: neu gezeichnet. Blockiert.
+pub fn thumbnail(path: &Path, max_side: u32, memory: u64) -> Result<(u32, u32, Vec<u8>), Error> {
+    let l = open(path, 0, memory)?;
+    let max_side = max_side.max(1);
+    let from_pyramid = |p: &Pyramid| -> (u32, u32, Vec<u8>) {
+        // Feinste Stufe, die schon klein genug ist; sonst die gröbste und dann verkleinern.
+        let lv = p.levels.iter().find(|l| l.w.max(l.h) <= max_side).unwrap_or_else(|| p.levels.last().expect("Stufe 0"));
+        shrink(lv.w, lv.h, &lv.rgba, max_side)
+    };
+    Ok(match &l.content {
+        Content::Still(p) => from_pyramid(p),
+        Content::Hdr(h) => from_pyramid(&decode::render_hdr(h, 0.0)),
+        Content::Anim { w, h, frames, .. } => match frames.first() {
+            Some(f) => shrink(*w, *h, &f.rgba, max_side),
+            None => return Err(Error::Unsupported),
+        },
+        Content::Svg(d) => {
+            let (sw, sh) = d.size();
+            let scale = (max_side as f32 / sw.max(sh).max(1.0)).min(1.0);
+            let (w, h, rgba, _) = d.render(scale, max_side, memory)?;
+            (w, h, rgba)
+        }
+    })
+}
+
+/// RGBA auf höchstens `max_side` (längere Seite) verkleinern; kleinere Bilder bleiben, wie sie sind.
+fn shrink(w: u32, h: u32, rgba: &[u8], max_side: u32) -> (u32, u32, Vec<u8>) {
+    if w.max(h) <= max_side {
+        return (w, h, rgba.to_vec());
+    }
+    let k = max_side as f32 / w.max(h) as f32;
+    let (nw, nh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+    match image::RgbaImage::from_raw(w, h, rgba.to_vec()) {
+        Some(img) => {
+            let s = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
+            (nw, nh, s.into_raw())
+        }
+        None => (w, h, rgba.to_vec()),
+    }
 }
 
 #[cfg(test)]

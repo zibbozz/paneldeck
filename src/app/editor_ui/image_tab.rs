@@ -701,7 +701,7 @@ fn draw(ui: &mut Ui, painter: &egui::Painter, main: Rect, it: &mut ImageTab, sca
     match kind {
         0 => {
             let pyr = match it.loaded.as_ref().map(|l| &l.content) {
-                Some(Content::Still(p)) => p.clone(),
+                Some(Content::Still(p)) => Arc::clone(p),
                 _ => return,
             };
             draw_pyramid(&ctx, painter, main, it, &pyr, nat, center, scale, nearest);

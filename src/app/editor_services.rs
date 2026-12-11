@@ -298,6 +298,23 @@ impl App {
                 ui.label(RichText::new(format!("= {auto} MB")).color(style::dim(ui)));
             }
         });
+        srow(ui, cx, "md_mode", |ui| {
+            use crate::editor_svc::views::MdMode;
+            let lang = self.settings.language;
+            let m = &mut self.settings.editor.views.md_mode;
+            for (v, de, en) in [(MdMode::Text, "Text", "Text"), (MdMode::View, "Ansicht", "View"), (MdMode::Split, "Geteilt", "Split")] {
+                ui.selectable_value(m, v, lang.t(de, en));
+            }
+        });
+        srow(ui, cx, "md_emoji", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_emoji);
+        });
+        srow(ui, cx, "md_math", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_math);
+        });
+        srow(ui, cx, "md_mermaid", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_mermaid);
+        });
         srow(ui, cx, "autosave", |ui| {
             style::toggle(ui, &mut self.settings.editor.autosave);
         });

@@ -20,6 +20,48 @@ const MAX_DELIMS: usize = 4000;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Doc {
     pub blocks: Vec<Block>,
+    /// Quellzeilen (erste, letzte; ab 1) je Block in `blocks` – nur vom GFM-Parser (`super::gfm`, #526) gefüllt, für das
+    /// mitlaufende Scrollen der Markdown-Ansicht; sonst leer.
+    pub lines: Vec<(usize, usize)>,
+}
+
+/// Art einer Hinweisbox (`> [!NOTE]` wie bei GitHub, #526).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl AlertKind {
+    pub fn title(self, lang: crate::state::Lang) -> &'static str {
+        match self {
+            AlertKind::Note => lang.t("Hinweis", "Note"),
+            AlertKind::Tip => lang.t("Tipp", "Tip"),
+            AlertKind::Important => lang.t("Wichtig", "Important"),
+            AlertKind::Warning => lang.t("Warnung", "Warning"),
+            AlertKind::Caution => lang.t("Vorsicht", "Caution"),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            AlertKind::Note => "note",
+            AlertKind::Tip => "tip",
+            AlertKind::Important => "important",
+            AlertKind::Warning => "warning",
+            AlertKind::Caution => "caution",
+        }
+    }
+}
+
+/// Eine Fußnote (#526): Kennung (wie im Quelltext) und Inhalt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Footnote {
+    pub label: String,
+    pub blocks: Vec<Block>,
 }
 
 /// Spaltenausrichtung einer Tabelle.
@@ -54,6 +96,16 @@ pub enum Block {
     Quote(Vec<Block>),
     Table { align: Vec<Align>, header: Vec<Vec<Inline>>, rows: Vec<Vec<Vec<Inline>>> },
     Rule,
+    /// Hinweisbox wie `> [!NOTE]` (#526, nur GFM-Parser).
+    Alert { kind: AlertKind, blocks: Vec<Block> },
+    /// Abgesetzte Formel (`$$…$$`, `\[…\]`, ```` ```math ````; #526).
+    Math(String),
+    /// Mermaid-Diagramm (```` ```mermaid ````; #526).
+    Mermaid(String),
+    /// HTML-Block aus dem Quelltext (#526): wird nie ausgeführt, nur als Text gezeigt.
+    Html(String),
+    /// Die Fußnoten am Ende des Dokuments (#526).
+    Footnotes(Vec<Footnote>),
 }
 
 /// Inline-Elemente.
@@ -70,6 +122,16 @@ pub enum Inline {
     SoftBreak,
     /// Harter Umbruch (zwei Leerzeichen oder Backslash am Zeilenende).
     HardBreak,
+    /// Durchgestrichen (`~~x~~`; #526, nur GFM-Parser).
+    Strike(Vec<Inline>),
+    /// Bild `![alt](url)` (#526).
+    Image { alt: String, url: String },
+    /// Formel im Text (`$…$`, `\(…\)`, `` $`…`$ ``; #526).
+    Math(String),
+    /// Verweis auf eine Fußnote (#526): Kennung und laufende Nummer (ab 1).
+    FootnoteRef { label: String, n: usize },
+    /// HTML im Text (#526): nie ausgeführt, nur als Text gezeigt.
+    Html(String),
 }
 
 /// Parst Markdown. `known_prefix` entscheidet, ob ein Kürzel (z. B. `PAN`) als Ticket-Verweis
@@ -77,7 +139,7 @@ pub enum Inline {
 pub fn parse(src: &str, known_prefix: &dyn Fn(&str) -> bool) -> Doc {
     let lines = normalize(src);
     let p = BlockParser { prefix: known_prefix };
-    Doc { blocks: p.blocks(&lines, 0) }
+    Doc { blocks: p.blocks(&lines, 0), lines: Vec::new() }
 }
 
 /// Parst Markdown ohne Ticket-Verweise.
@@ -90,14 +152,48 @@ pub fn inline_text(inlines: &[Inline]) -> String {
     let mut s = String::new();
     for i in inlines {
         match i {
-            Inline::Text(t) | Inline::Code(t) | Inline::TicketRef(t) => s.push_str(t),
-            Inline::Bold(c) | Inline::Italic(c) => s.push_str(&inline_text(c)),
+            Inline::Text(t) | Inline::Code(t) | Inline::TicketRef(t) | Inline::Math(t) | Inline::Html(t) => s.push_str(t),
+            Inline::Bold(c) | Inline::Italic(c) | Inline::Strike(c) => s.push_str(&inline_text(c)),
+            Inline::Image { alt, .. } => s.push_str(alt),
+            Inline::FootnoteRef { n, .. } => s.push_str(&format!("[{n}]")),
             Inline::Link { text, .. } => s.push_str(&inline_text(text)),
             Inline::SoftBreak => s.push(' '),
             Inline::HardBreak => s.push('\n'),
         }
     }
     s
+}
+
+/// Anker einer Überschrift wie bei GitHub (#526): klein geschrieben, Leerzeichen → `-`, Satzzeichen außer `-` und `_`
+/// entfallen (Buchstaben und Ziffern aller Schriften bleiben). Doppelte Anker nummeriert [`unique_slugs`].
+pub fn slug(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter_map(|c| {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                Some(c.to_lowercase().collect::<String>())
+            } else if c == ' ' {
+                Some("-".to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Anker aller Überschriften in Reihenfolge (doppelte bekommen `-1`, `-2` … wie bei GitHub).
+pub fn unique_slugs<'a>(titles: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    titles
+        .into_iter()
+        .map(|t| {
+            let s = slug(t);
+            let n = seen.entry(s.clone()).or_insert(0);
+            let out = if *n == 0 { s.clone() } else { format!("{s}-{n}") };
+            *n += 1;
+            out
+        })
+        .collect()
 }
 
 /// Nur diese Adressarten werden von der Oberfläche angeklickt/geöffnet (kein `file:`, keine Programme).

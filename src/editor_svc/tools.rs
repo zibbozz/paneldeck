@@ -1440,6 +1440,8 @@ pub(crate) mod fake {
         pub diags: std::collections::HashMap<u64, SmartDiags>,
         /// Noch nicht geladene Dokumente (#465): `docs()` meldet dort 0 Bytes/Zeilen und leere Kodierung, bis `ensure_loaded` lief.
         pub lazy: std::collections::HashSet<u64>,
+        /// Bild-Reiter (#522); `None` = Bildansicht aus (Bilder öffnen als Text).
+        pub images: Option<Vec<ImageOpened>>,
     }
 
     impl FakeHost {
@@ -1514,6 +1516,21 @@ pub(crate) mod fake {
                 self.shown.push(id);
             }
             Ok(id)
+        }
+        fn open_image(&mut self, path: &Path, show: bool) -> Option<Result<ImageOpened, String>> {
+            let images = self.images.as_mut()?;
+            let format = crate::imageview::sniff_path(path)?;
+            let already = images.iter().any(|i| i.path == path);
+            for i in images.iter_mut() {
+                i.active = show && i.path == path;
+            }
+            if !already {
+                images.push(ImageOpened { path: path.to_path_buf(), format: format.name().into(), width: 2, height: 1, bytes: 0, already_open: true, active: show });
+            }
+            Some(Ok(ImageOpened { path: path.to_path_buf(), format: format.name().into(), width: 2, height: 1, bytes: 0, already_open: already, active: show }))
+        }
+        fn images(&self) -> Vec<ImageOpened> {
+            self.images.iter().flatten().filter(|i| !self.hidden(&i.path)).cloned().collect()
         }
         fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
             let id = self.add(None, text);
@@ -1715,6 +1732,47 @@ mod tests {
         h.hidden = Some(dir.clone());
         assert_eq!(code(open(&mut h, &s, &json!({"path": f.to_string_lossy()}))), crate::access::LOCKED_CODE);
         assert_eq!(code(open(&mut h, &s, &json!({"path": dir.join("fehlt.txt").to_string_lossy()}))), crate::access::LOCKED_CODE, "vor jedem Plattenzugriff");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn open_shows_images_in_the_image_view_unless_as_text() {
+        // #522: Bild nach dem Inhalt (nicht der Endung), nur ansehen; as_text öffnet trotzdem als Text.
+        let dir = std::env::temp_dir().join(format!("pd-edtools-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("bild.dat");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]).unwrap();
+        let svg = dir.join("logo.svg");
+        std::fs::write(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"1\"/>").unwrap();
+        let txt = dir.join("a.png");
+        std::fs::write(&txt, "kein Bild").unwrap();
+        let mut h = FakeHost { next: 1, images: Some(Vec::new()), ..Default::default() };
+        let s = all_on();
+        let v = open(&mut h, &s, &json!({"path": png.to_string_lossy(), "show": true})).unwrap();
+        assert_eq!((v["kind"].as_str(), v["format"].as_str(), v["already_open"].as_bool()), (Some("image"), Some("PNG"), Some(false)));
+        assert!(v.get("doc").is_none(), "kein Dokument");
+        assert!(h.docs.is_empty());
+        let v = open(&mut h, &s, &json!({"path": png.to_string_lossy()})).unwrap();
+        assert_eq!(v["already_open"], true);
+        // SVG als Bild, mit as_text als Text
+        assert_eq!(open(&mut h, &s, &json!({"path": svg.to_string_lossy()})).unwrap()["format"], "SVG");
+        let v = open(&mut h, &s, &json!({"path": svg.to_string_lossy(), "as_text": true})).unwrap();
+        assert!(v["doc"].as_u64().is_some() && v.get("kind").is_none());
+        assert_eq!(code(open(&mut h, &s, &json!({"path": svg.to_string_lossy(), "as_text": "ja"}))), "bad_args");
+        // Endung .png, Inhalt Text: Text-Tab
+        assert!(open(&mut h, &s, &json!({"path": txt.to_string_lossy()})).unwrap()["doc"].as_u64().is_some());
+        // editor_list nennt die Bild-Reiter getrennt, ohne EXIF/GPS
+        let l = list(&mut h, &s).unwrap();
+        assert_eq!(l["images"].as_array().map(Vec::len), Some(2));
+        assert_eq!(l["images"][0]["kind"], "image");
+        assert!(l["images"][0].get("gps").is_none() && l["images"][0].get("exif").is_none());
+        // Bildansicht aus: Bild öffnet als Text (wie früher)
+        let mut off = FakeHost { next: 1, ..Default::default() };
+        assert!(open(&mut off, &s, &json!({"path": svg.to_string_lossy()})).unwrap()["doc"].as_u64().is_some());
+        // Gesperrtes Projekt: auch Bilder nicht
+        h.hidden = Some(dir.clone());
+        assert_eq!(code(open(&mut h, &s, &json!({"path": png.to_string_lossy()}))), crate::access::LOCKED_CODE);
+        assert!(list(&mut h, &s).unwrap()["images"].as_array().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

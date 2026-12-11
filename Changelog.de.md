@@ -7,7 +7,26 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
-## [3.10.0] - WIP
+## [3.11.0] - WIP
+
+### Added
+
+- **Bildansicht im Editor** (#522): Bilddateien öffnen in einem Reiter nur zum Ansehen – zoomen (Mausrad, Zwei-Finger-Geste, `+`/`-`, *Einpassen*, *100 %*, Doppelklick), verschieben (Ziehen, Pfeiltasten) und die Ansicht in 90°-Schritten drehen (`R`/`Umschalt+R`); es wird nichts bearbeitet und nichts gespeichert, Drehen ändert nie die Datei. Der Inhalt entscheidet (magische Bytes), die Endung ist nur ein Hinweis; eine unbekannte oder kaputte Datei zeigt einen Fehler mit *Als Text öffnen*.
+  - Formate (alle in reinem Rust): PNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, DDS, HDR und OpenEXR (Belichtungsregler, nur Ansicht) sowie SVG (bei jedem Zoom scharf neu gezeichnet; nur eingebettete `data:`-Bilder, keine Dateien, keine URLs, keine Skripte; Knopf *Als Text öffnen*). Nicht unterstützt: AVIF, HEIC, PSD, Kamera-RAW.
+  - Animiertes GIF, APNG und animiertes WebP: Abspielen/Pause (`Leertaste`), Einzelbilder, Geschwindigkeit 0,25×–4×. Mehrseitiges TIFF und die Größen eines ICO: Seitenleiste zum Umschalten.
+  - Sehr große Bilder: Vorschaustufen und Kacheln, Laden im Hintergrund, Speichergrenze je Bild (Einstellungen → Editor → *Speichergrenze für Bilder*, Standard das Kleinere von 1 GB und 25 % des Arbeitsspeichers); ein größeres Bild nennt, wie viel es bräuchte.
+  - Fenster *Infos*: Größe, Format, Farbart, Dateigröße, EXIF, Bild-KI-Parameter aus PNG-Textblöcken (A1111 `parameters`, ComfyUI `prompt`/`workflow`, Paneldeck); die GPS-Position erst nach Klick auf *Standort anzeigen*, nie für Agenten.
+  - Der Reiter lädt neu, wenn sich die Datei ändert; Bild-Reiter kommen nach einem Neustart wieder. Schalter *Bildansicht* (Einstellungen → Editor, Standard an; aus = Bilder öffnen wie bisher als Text).
+- **Markdown-Ansicht im Editor** (#526): über Markdown-Dateien ein Umschalter *Text | Ansicht | Geteilt*; *Geteilt* zeigt Text und Ansicht nebeneinander und scrollt beide mit (in beide Richtungen). Der Modus wird je Datei gemerkt; neue Dateien starten mit Einstellungen → Editor → *Markdown-Ansicht* (Standard *Text*).
+  - GitHub-Markdown (Parser comrak): Tabellen, Aufgabenlisten, Durchgestrichen, Fußnoten, Hinweisboxen (`> [!NOTE]` …), Autolinks (auch nackte `www.`-Adressen), Anker an Überschriften, Emoji-Kürzel wie `:tada:` (abschaltbar). Codeblöcke mit den Syntaxfarben des Editors.
+  - Formeln (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`; Beträge wie $5 bleiben Text) und ```` ```mermaid ````-Blöcke werden erkannt (abschaltbar) und vorerst als Quelltext gezeigt; höchstens 1000 Formeln und 200 Diagramme je Datei.
+  - Bilder: lokale Dateien (relativ zur Markdown-Datei) erscheinen verkleinert und im Hintergrund geladen; Bilder aus dem Internet werden nie geladen (Platzhalter mit der Adresse), Netz-/UNC- und WSL-Pfade nie automatisch.
+  - Links: `#anker` springt in der Ansicht, relative Links öffnen die Datei im Editor, Web-Links erst nach Rückfrage. HTML im Quelltext erscheint als Text und wird nie ausgeführt.
+  - *Als HTML exportieren …*: eine einzelne Seite, die offline funktioniert – lokale Bilder als `data:` eingebettet (höchstens 10 MB je Bild, 50 MB je Seite), kein JavaScript, strenge Content-Security-Policy (`default-src 'none'`), helles und dunkles Farbschema.
+- **Öffnen-Dialog des Editors mit gruppierten Filtern**: zuerst *Alle Dateien*, dann *Bilder*, *Dokumente*, *Markdown*, *Daten*.
+- **MCP:** `editor_open` öffnet Bilddateien in der Bildansicht (Antwort mit `kind` = `image`, `format`, `width`, `height`, `bytes`, `active`, `already_open`, ohne Dokument-Kennung); neues Argument `as_text` (öffnet ein Bild, z. B. ein SVG, als Text). `editor_list` hat das neue Feld `images` (offene Bild-Reiter). EXIF- und GPS-Angaben werden nie geliefert.
+
+## [3.10.0] - 2026-12-07
 
 ### Added
 
@@ -1000,7 +1019,8 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
-[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
+[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD

@@ -37,6 +37,8 @@ pub struct Saved {
     pub next_untitled: u32,
     /// Vergleichs-Reiter (#385); Reiter verweisen über `diff` darauf.
     pub diffs: Vec<SavedDiff>,
+    /// Markdown-Ansicht (#526): gemerkter Modus je Datei (Pfad, `text`/`view`/`split`), neueste zuletzt.
+    pub md_modes: Vec<(String, String)>,
 }
 
 /// Ein Vergleich (#385). Seiten mit der Zwischenablage werden nicht gemerkt (ihr Inhalt gehört nicht auf die Platte).
@@ -66,7 +68,7 @@ pub struct SavedSide {
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { version: VERSION, root: None, expanded: Vec::new(), recent_folders: Vec::new(), recent_files: Vec::new(), layout: None, focused: 0, groups: Vec::new(), docs: Vec::new(), tree_open: true, tree_width: 240.0, wrap: false, minimap: true, next_untitled: 1, diffs: Vec::new() }
+        Saved { version: VERSION, root: None, expanded: Vec::new(), recent_folders: Vec::new(), recent_files: Vec::new(), layout: None, focused: 0, groups: Vec::new(), docs: Vec::new(), tree_open: true, tree_width: 240.0, wrap: false, minimap: true, next_untitled: 1, diffs: Vec::new(), md_modes: Vec::new() }
     }
 }
 
@@ -85,6 +87,8 @@ pub struct SavedDoc {
     pub language: Option<String>,
     /// In der Statusleiste gewählter Modus (`text`/`syntax`; `None` = aus den Einstellungen).
     pub mode: Option<String>,
+    /// Markdown-Ansicht (#526): `text`/`view`/`split` (`None` = gemerkt je Pfad bzw. aus den Einstellungen).
+    pub md_mode: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -143,9 +147,10 @@ mod tests {
             recent_files: vec!["C:\\proj\\a.txt".into()],
             layout: Some(Node::Split { dir: Dir::Horizontal, ratio: 0.4, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) }),
             focused: 2,
-            groups: vec![SavedGroup { id: 1, active: 0, tabs: vec![SavedTab { doc: 7, line: 3, col: 4, top: 1.5, ..Default::default() }, SavedTab { doc: 7, diff: Some(3), ..Default::default() }] }, SavedGroup { id: 2, active: 0, tabs: vec![SavedTab { doc: 7, ..Default::default() }] }],
-            docs: vec![SavedDoc { key: 7, path: Some("C:\\proj\\a.txt".into()), untitled: 0, hot: Some("h1".into()), language: Some("rust".into()), mode: Some("syntax".into()) }],
+            groups: vec![SavedGroup { id: 1, active: 0, tabs: vec![SavedTab { doc: 7, line: 3, col: 4, top: 1.5, ..Default::default() }, SavedTab { doc: 7, diff: Some(3), ..Default::default() }] }, SavedGroup { id: 2, active: 0, tabs: vec![SavedTab { doc: 7, ..Default::default() }, SavedTab { doc: 9, image: Some("C:\\proj\\bild.png".into()), ..Default::default() }] }],
+            docs: vec![SavedDoc { key: 7, path: Some("C:\\proj\\a.txt".into()), untitled: 0, hot: Some("h1".into()), language: Some("rust".into()), mode: Some("syntax".into()), md_mode: Some("split".into()) }],
             diffs: vec![SavedDiff { id: 3, left: SavedSide { path: Some("a.txt".into()), rev: Some("HEAD".into()), ..Default::default() }, right: SavedSide { doc: Some(7), ..Default::default() }, layout: "split".into(), ignore_ws: true, context: 5, show_all: false }],
+            md_modes: vec![("C:\\proj\\README.md".into(), "view".into())],
             ..Default::default()
         };
         let j = serde_json::to_string(&s).unwrap();

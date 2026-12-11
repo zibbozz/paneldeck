@@ -11,7 +11,6 @@
 //! * [`ai`]: KI-Inline-Vervollständigung (#397): Einstellungen `editor.ai`, Kontext kürzen, Vorschläge zuschneiden,
 //!   ausgeschlossene Dateien (Muster und `.gitignore`).
 //! * [`views`]: Einstellungen der Ansichten (Bild #522, Markdown #526).
-//! * [`views`]: Einstellungen der Ansichten (Bild #522, Markdown #526).
 //! * [`watch`]: Änderungen geöffneter Dateien auf der Platte erkennen (Abfrage von Größe/Zeitstempel im Hintergrund).
 //!
 //! Der Kern des Editors (Dokument, Bearbeiten, Speichern, Hot-Exit) liegt in `crate::editor`, die Oberfläche in `app`.

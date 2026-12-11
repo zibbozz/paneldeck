@@ -14,7 +14,7 @@ fn png_bytes(w: u32, h: u32, px: [u8; 4]) -> Vec<u8> {
 
 fn still(l: &Loaded) -> &Pyramid {
     match &l.content {
-        Content::Still(p) => p,
+        Content::Still(p) => &**p,
         _ => panic!("kein Einzelbild"),
     }
 }
@@ -362,4 +362,27 @@ fn extensions_are_only_a_hint() {
 fn default_limit_is_between_bounds() {
     let l = default_memory_limit();
     assert!((128 << 20..=1 << 30).contains(&l), "{l}");
+}
+
+#[test]
+fn thumbnail_shrinks_but_never_enlarges() {
+    let dir = std::env::temp_dir().join(format!("pd-imgthumb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let big = dir.join("big.png");
+    std::fs::write(&big, png_bytes(3000, 1000, [1, 2, 3, 255])).unwrap();
+    let (w, h, rgba) = thumbnail(&big, 600, MEM).unwrap();
+    assert_eq!((w, h), (600, 200));
+    assert_eq!(rgba.len(), 600 * 200 * 4);
+    assert_eq!(&rgba[..4], &[1, 2, 3, 255]);
+    let small = dir.join("small.png");
+    std::fs::write(&small, png_bytes(20, 10, [9, 9, 9, 255])).unwrap();
+    assert_eq!(thumbnail(&small, 600, MEM).unwrap().0, 20);
+    let svg = dir.join("a.svg");
+    std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#).unwrap();
+    let (w, h, _) = thumbnail(&svg, 600, MEM).unwrap();
+    assert_eq!((w, h), (40, 20));
+    let txt = dir.join("t.png");
+    std::fs::write(&txt, "kein Bild").unwrap();
+    assert_eq!(thumbnail(&txt, 600, MEM).unwrap_err(), Error::Unsupported);
+    std::fs::remove_dir_all(&dir).ok();
 }

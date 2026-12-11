@@ -7,7 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
-## [3.10.0] - WIP
+## [3.11.0] - WIP
+
+### Added
+
+- **Image view in the editor** (#522): image files open in a view-only tab – zoom (wheel, pinch, `+`/`-`, *Fit*, *100 %*, double-click), pan (drag, arrow keys) and rotate the view in 90° steps (`R`/`Shift+R`); nothing is edited and nothing is saved, rotating never changes the file. The content decides (magic bytes), the extension is only a hint; an unknown or broken file shows an error with *Open as text*.
+  - Formats (all pure Rust): PNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, DDS, HDR and OpenEXR (exposure slider, view only) and SVG (redrawn sharply at every zoom; only embedded `data:` images, no files, no URLs, no scripts; button *Open as text*). Not supported: AVIF, HEIC, PSD, camera RAW.
+  - Animated GIF, APNG and animated WebP: play/pause (`Space`), single frames, speed 0.25×–4×. Multi-page TIFF and the sizes of an ICO: side bar to switch.
+  - Very large images: preview levels and tiles, loading in the background, memory limit per image (Settings → Editor → *Memory limit for images*, default the smaller of 1 GB and 25 % of the RAM); a larger image shows how much it needs.
+  - *Info* panel: size, format, colour type, file size, EXIF, image AI parameters from PNG text blocks (A1111 `parameters`, ComfyUI `prompt`/`workflow`, Paneldeck); the GPS position only after a click on *Show location*, never for agents.
+  - The tab reloads when the file changes; image tabs are restored after a restart. Switch *Image view* (Settings → Editor, default on; off = images open as text like before).
+- **Markdown view in the editor** (#526): above Markdown files a switch *Text | View | Split*; *Split* shows text and view side by side and scrolls them together (in both directions). The mode is remembered per file; new files start with Settings → Editor → *Markdown view* (default *Text*).
+  - GitHub Markdown (comrak parser): tables, task lists, strikethrough, footnotes, alerts (`> [!NOTE]` …), autolinks (also bare `www.` addresses), heading anchors, emoji shortcodes such as `:tada:` (switchable). Code blocks with the editor's syntax colours.
+  - Formulas (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`; amounts like $5 stay text) and ```` ```mermaid ```` blocks are recognised (switchable) and shown as source for now; at most 1000 formulas and 200 diagrams per file.
+  - Images: local files (relative to the Markdown file) are shown, scaled down and loaded in the background; images from the internet are never loaded (placeholder with the address), network/UNC and WSL paths are never loaded automatically.
+  - Links: `#anchor` jumps within the view, relative links open the file in the editor, web links only after a confirmation. HTML in the source is shown as text, never executed.
+  - *Export as HTML …*: a single page that works offline – local images embedded as `data:` (at most 10 MB per image, 50 MB per page), no JavaScript, strict Content-Security-Policy (`default-src 'none'`), light and dark scheme.
+- **Open dialog of the editor with grouped filters**: *All files* first, then *Images*, *Documents*, *Markdown*, *Data*.
+- **MCP:** `editor_open` opens image files in the image view (answer with `kind` = `image`, `format`, `width`, `height`, `bytes`, `active`, `already_open`, no document id); new argument `as_text` (opens an image, e.g. an SVG, as text). `editor_list` has the new field `images` (open image tabs). Neither EXIF nor GPS data is returned.
+
+## [3.10.0] - 2026-12-07
 
 ### Added
 
@@ -1000,7 +1019,8 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
-[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...HEAD
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
+[3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD
 [3.7.0]: https://github.com/zibbozz/paneldeck/compare/v3.6.0...HEAD
