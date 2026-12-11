@@ -350,6 +350,10 @@ Alle Felder sind optional, die Formatversion der Chat-Dateien bleibt 1; ältere 
 - `agent-prompt.md` – die bearbeitbare Vorlage des Agenten-Teils im Systemprompt (Platzhalter `{max_steps}`, `{project}`, `{folder}`, `{date}`); fehlt sie oder ist sie leer, gilt der eingebaute Standard. Paneldeck schreibt sie nur beim Speichern im Editor (*Einstellungen → Modelle → Agentenmodus*, höchstens 32 KB); *Auf Standard zurücksetzen* benennt sie in `agent-prompt.md.bak` um.
 - `settings.json` → `chat_agent` (nur geschrieben, wenn vom Standard verschieden): `claude_md` (`false`), `parallel` (2, 1–4) und `models` (Modell je Art der Subagenten, z. B. `{"explore": "qwen3:8b"}`); je Modell in `llm_servers[].models[]` → `agent_max_steps` (50, 1–500; nur geschrieben, wenn gesetzt).
 
+## Neue Felder in 3.11.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder bedeuten die Standardwerte.
+- `state.json` → `sessions[].admin` (Standard `false`, nur geschrieben, wenn an): Das Terminal [startet als Administrator](terminals.md#als-administrator-starten) durch eigene Wahl, unabhängig vom Profil. Nur ein ausdrückliches `true` schaltet es ein (ein anderer Typ lädt als aus). Ältere Versionen ignorieren das Feld und starten eine solche Sitzung normal (ohne erhöhte Rechte).
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

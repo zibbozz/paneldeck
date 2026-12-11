@@ -7,6 +7,19 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Terminals direkt als Administrator starten** (#533, nur Windows), ohne vorher ein Administrator-Profil anzulegen: *Als Administrator starten* im Dialog *Neue Sitzung* (Terminals ohne Claude) sowie *Als Administrator neu starten …* / *Ohne Administrator neu starten …* im Kontextmenü des Bereichskopfs und der Sitzung in der Seitenleiste (mit Rückfrage, solange ein Prozess läuft). Wie bei Administrator-Profilen öffnet sich die Shell nach der UAC-Abfrage in einem eigenen Fenster und ist nicht eingebettet (eine ConPTY lässt sich nicht über die Rechtegrenze hinweg einbetten); Startbefehl, Umgebungsvariablen und Shell-Integration gelten dort nicht. Gespeicherte Administrator-Sitzungen warten beim Programmstart weiterhin auf *Neu starten*, und *Beendete Sitzungen neu starten* an einem Ordner überspringt sie (je eine UAC-Abfrage). Unter Linux und macOS ist das Kästchen ausgegraut mit Hinweis, und *Als Administrator neu starten* wird nicht angeboten.
+- Administrator-Terminals tragen ein Abzeichen *Admin* im Bereichskopf und in der Seitenleiste (Tooltip mit Erklärung).
+- Tutorial: neuer Schritt *Als Administrator starten* im Kapitel *Profile, Kommandozeile & Datenordner* (auch in *Was ist neu*).
+- MCP: `list_sessions` meldet `admin` (die Sitzung läuft als Administrator, über ihr Profil oder eigene Wahl).
+
+### Security
+
+- Agenten (MCP, Chat-Werkzeuge) steuern nie Sitzungen, die als Administrator laufen – auch nicht, wenn die Sitzung das durch eigene Wahl statt über ein Profil hat: `send_text`, `send_keys`, `run_command`, `queue_prompt`, `close_session` und Besitz-Anfragen liefern `admin_profile`. Agenten können solche Sitzungen nicht starten (kein Parameter in `create_session`; Vorlagen, Duplikate und Chat-Befehle übernehmen die Wahl nie). Der Text des Fehlercodes `admin_profile` nennt jetzt auch Sitzungen.
+
 ## [3.10.0] - 2026-12-07
 
 ### Added
@@ -1000,6 +1013,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

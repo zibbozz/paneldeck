@@ -215,7 +215,7 @@ fn home(s: Spot) -> Home {
         TodoInput | TodoList | ExpertToggle => Home::Tasks,
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
-        NewSessionStartup => Home::NewDialog,
+        NewSessionStartup | NewSessionAdmin => Home::NewDialog,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
     }
@@ -518,6 +518,44 @@ fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
         } else {
             assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
         }
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #533 (3.11.0): Der Schritt „Als Administrator starten“ steht hinter „Startbefehl je Sitzung“, ist in „Was ist neu“ ab
+/// 3.10.0 dabei und zeigt auf das Kästchen im Dialog „Neue Sitzung“ – auch unter Linux/macOS (dort ausgegraut), nie bei
+/// einer Claude-Sitzung.
+#[test]
+fn admin_step_points_at_the_checkbox_in_the_new_session_dialog() {
+    let s = step("data.admin");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::NewSessionAdmin)));
+    let data: Vec<&str> = steps::tour("data").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| data.iter().position(|s| *s == id);
+    assert_eq!(at("data.admin"), at("data.startup").map(|i| i + 1), "{data:?}");
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "data.admin"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let field = lang.t("Als Administrator starten", "Start as administrator");
+        assert!(text.contains(field), "{lang:?}: nennt das Kästchen: {text}");
+        assert!(text.contains("UAC") && text.contains("Admin"), "{lang:?}: UAC und Abzeichen: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::NewDialog::new("pwsh".into(), claude, crate::claude_opts::ClaudeOpts::default());
+        for i in 1..=3 {
+            marks::begin_frame(true, Some(Spot::NewSessionAdmin));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let target = super::super::folder_picker::Target::Windows;
+                let _ = super::super::dialogs::new_dialog_ui(ctx, &mut d, &shells, &[], true, &Default::default(), target, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::NewSessionAdmin);
+        if claude {
+            assert!(seen.is_none(), "Claude-Sitzung: kein Kästchen, kein Ziel");
+        } else {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+        assert!(!d.admin, "nur Anzeigen setzt nichts");
     }
     marks::begin_frame(false, None);
 }

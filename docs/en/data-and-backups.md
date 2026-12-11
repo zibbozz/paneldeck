@@ -350,6 +350,10 @@ All fields are optional and the format version of the chat files stays 1; older 
 - `agent-prompt.md` – the editable template of the agent part of the system prompt (placeholders `{max_steps}`, `{project}`, `{folder}`, `{date}`); missing or empty = the built-in default. Paneldeck writes it only when you save in the editor (*Settings → Models → Agent mode*, at most 32 KB); *Reset to default* renames it to `agent-prompt.md.bak`.
 - `settings.json` → `chat_agent` (only written when different from the default): `claude_md` (`false`), `parallel` (2, 1–4) and `models` (model per subagent type, e.g. `{"explore": "qwen3:8b"}`); per model in `llm_servers[].models[]` → `agent_max_steps` (50, 1–500; only written when set).
 
+## New fields in 3.11.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `state.json` → `sessions[].admin` (default `false`, only written when on): the terminal [starts as administrator](terminals.md#start-as-administrator) by its own choice, independent of its profile. Only an explicit `true` switches it on (another type loads as off). Older versions ignore the field and start such a session normally (not elevated).
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 

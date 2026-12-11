@@ -131,6 +131,8 @@ spots! {
     EditorEmmet = "settings.editor.emmet",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
+    // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“
+    NewSessionAdmin = "dialog.new_session.admin",
     // Reiter „Local AI“ (#482, 3.9.0)
     TitlebarLocalAi = "titlebar.local_ai",
     LocalAiViews = "local_ai.views",

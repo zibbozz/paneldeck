@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Start terminals as administrator directly** (#533, Windows only), without creating an administrator profile first: *Start as administrator* in the *New session* dialog (terminals without Claude), and *Restart as administrator …* / *Restart without administrator …* in the context menu of the pane header and of the session in the sidebar (with a confirmation while a process runs). As with administrator profiles, the shell opens in its own window after the UAC prompt and is not embedded (a ConPTY cannot be hosted across the elevation boundary); start command, environment variables and shell integration do not apply there. Saved administrator sessions still wait for *Restart* at program start, and *Restart ended sessions* on a folder skips them (one UAC prompt each). On Linux and macOS the checkbox is greyed out with a hint and *Restart as administrator* is not offered.
+- Administrator terminals carry an *Admin* badge in the pane header and in the sidebar (tooltip with what it means).
+- Tutorial: new step *Start as administrator* in the chapter *Profiles, command line & data folder* (also in *What's new*).
+- MCP: `list_sessions` reports `admin` (the session runs as administrator, through its profile or its own choice).
+
+### Security
+
+- Agents (MCP, chat tools) never control sessions that run as administrator – also when the session got this through its own choice instead of a profile: `send_text`, `send_keys`, `run_command`, `queue_prompt`, `close_session` and ownership requests return `admin_profile`. Agents cannot start such sessions (no parameter in `create_session`; templates, duplicates and chat commands never carry the choice). The text of the error code `admin_profile` now also names sessions.
+
 ## [3.10.0] - 2026-12-07
 
 ### Added
@@ -1000,6 +1013,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

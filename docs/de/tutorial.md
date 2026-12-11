@@ -34,7 +34,7 @@ Die Schritte im Editor-Reiter nutzen eine Beispieldatei der Tour (`paneldeck-tut
 | Claude Code im Detail | Claude-Modus, Standards, Budget, Starten, Status, Verlauf, Prompt-Bibliothek, Composer und Warteschlange |
 | Chats mit lokalen Modellen | lokale Server, *Einstellungen → Modelle → Server & Modelle*, Verbinden, Stufen und Freigaben, ein neuer Chat (geht ohne echtes Modell) |
 | Agenten-Schnittstelle (MCP) | Stufen Aus/Nur lesen/Steuern, in Claude Code eintragen, Umgebungsvariablen durch Agenten, Systemprompt, Aufrufprotokoll |
-| Profile, Kommandozeile & Datenordner | Shell-Profile, Startbefehl je Sitzung (seit 3.4.1), Datenordner, `--data-dir`, `--profile`, Sicherungen, Aufräumen, Updates |
+| Profile, Kommandozeile & Datenordner | Shell-Profile, Startbefehl je Sitzung (seit 3.4.1), Als Administrator starten (seit 3.11.0, Windows), Datenordner, `--data-dir`, `--profile`, Sicherungen, Aufräumen, Updates |
 | Weitere Werkzeuge | Dateibaum, Änderungen, Vorlagen, Prozesse, Themes |
 
 ## Was ist neu nach einem Update

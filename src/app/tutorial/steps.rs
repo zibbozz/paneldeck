@@ -1816,6 +1816,20 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Terminal direkt als Administrator starten (#533, 3.11.0).
+        id: "data.admin",
+        since: "3.11.0",
+        spot: Some(Spot::NewSessionAdmin),
+        title: tx("Als Administrator starten", "Start as administrator"),
+        body: tx(
+            "Ein Terminal kann direkt als Administrator starten, ohne eigenes Profil: Hak „Als Administrator starten“ an. Es öffnet sich nach der UAC-Abfrage in einem eigenen Fenster und trägt in Reiter und Seitenleiste das Abzeichen „Admin“. Eine laufende Sitzung startest du über ihr Kontextmenü „Als Administrator neu starten“ neu. Agenten starten und steuern solche Terminals nie. Nur unter Windows.",
+            "A terminal can start as administrator directly, without its own profile: tick “Start as administrator”. It opens in its own window after the UAC prompt and carries the “Admin” badge in the tab and the sidebar. To restart a running session that way, use “Restart as administrator” in its context menu. Agents never start or control such terminals. Windows only.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialog],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "data.folder",
         since: "2.1.0",
         spot: Some(Spot::AboutInfo),
@@ -2020,7 +2034,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.10.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.11.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";
