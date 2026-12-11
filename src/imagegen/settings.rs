@@ -11,7 +11,8 @@
 //!   "memory_check": false,                 // Speicherkonflikt mit Sprachmodellen nicht prüfen (Standard: prüfen)
 //!   "reload_llm": false,                   // vorübergehend entladenes Sprachmodell danach nicht wieder laden (Standard: laden)
 //!   "backup_gallery": true,                // Galerie-Bilder in die Vollsicherung (Standard: nein; gallery.db immer)
-//!   "notify_done": true                    // Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard: nein)
+//!   "notify_done": true,                   // Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard: nein)
+//!   "wildcards": true                      // Wildcards/dynamische Prompts in eigenen Aufträgen (#484; Standard: nein)
 //! }
 //! ```
 

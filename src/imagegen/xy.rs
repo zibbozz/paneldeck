@@ -64,8 +64,8 @@ impl Axis {
             XyParam::Steps => p.steps = v.parse().map_err(|_| ())?,
             XyParam::Seed => *seed = v.parse::<i64>().ok().filter(|s| *s >= 0).ok_or(())?,
             XyParam::Strength => p.strength = v.parse().map_err(|_| ())?,
-            XyParam::Sampler if name_ok(v) => p.sampler = v.clone(),
-            XyParam::Scheduler if name_ok(v) => p.scheduler = v.clone(),
+            XyParam::Sampler if name_ok(v) => p.sampler = Some(v.clone()),
+            XyParam::Scheduler if name_ok(v) => p.scheduler = Some(v.clone()),
             XyParam::Sampler | XyParam::Scheduler => return Err(()),
             XyParam::PromptSr => {
                 let from = self.values.first().ok_or(())?;
@@ -157,7 +157,7 @@ mod tests {
         let seeds = Xy { x: Axis::parse(XyParam::Seed, "1,2"), y: None };
         assert_eq!(seeds.cell(&base(), (1, 0)).unwrap().1, 2);
         let sampler = Xy { x: Axis::parse(XyParam::Sampler, "euler_a, dpm++2m"), y: None };
-        assert_eq!(sampler.cell(&base(), (1, 0)).unwrap().0.sampler, "dpm++2m");
+        assert_eq!(sampler.cell(&base(), (1, 0)).unwrap().0.sampler.as_deref(), Some("dpm++2m"));
     }
 
     #[test]
