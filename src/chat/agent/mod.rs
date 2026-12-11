@@ -574,6 +574,12 @@ fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
     paths::is_sensitive(&rel, &env.settings.sensitive)
 }
 
+/// Scheitert ein Aufruf mit dem Pfad `p` ohnehin, weil er gesperrt ist oder außerhalb des Projektordners und der
+/// Zusatzordner liegt (#519)? Dann keine Freigabe-Frage – auch nicht wegen des anderen Pfads von `move_file`.
+fn path_refused(p: &str, env: &AgentEnv) -> bool {
+    matches!(paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)), Err((code, _)) if code == "blocked" || code == "outside_project")
+}
+
 /// Enthält der Ordner `p` sensible Dateien (unter seinem jetzigen Pfad oder – verschoben – unter `dest`)? Ein zu großer
 /// Ordner gilt als sensibel (lieber fragen).
 fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
@@ -616,6 +622,10 @@ pub fn sensitive_call(call: &ToolCall, env: &AgentEnv) -> bool {
         "read_file" | "edit_file" | "multi_edit" | "write_file" => path_of(call).is_some_and(|p| sensitive_path(p, env)),
         "move_file" => {
             let (src, dst) = (str_arg(a, "source").map(str::trim).filter(|s| !s.is_empty()), str_arg(a, "destination").map(str::trim).filter(|s| !s.is_empty()));
+            // #519: Quelle oder Ziel gesperrt/außerhalb → `move_file` scheitert vor jeder Änderung, also nicht fragen.
+            if src.is_some_and(|s| path_refused(s, env)) || dst.is_some_and(|d| path_refused(d, env)) {
+                return false;
+            }
             src.is_some_and(|s| sensitive_path(s, env)) || dst.is_some_and(|d| sensitive_path(d, env)) || src.is_some_and(|s| folder_has_sensitive(s, dst, env))
         }
         _ => false,
@@ -1282,6 +1292,7 @@ mod tests {
         // verschieben nach außerhalb: keine Frage, scheitert ebenso
         let mv = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": other.join(".env").to_string_lossy(), "destination": "x.env"}) };
         assert!(!sensitive_call(&mv, &env));
+        assert_eq!(files::move_file(&mv.arguments, &env).unwrap_err().0, "outside_project");
         // erlaubte sensible Datei im Projektordner: fragt weiter
         assert!(sensitive_call(&call("read_file", ".env".into()), &env));
         assert!(sensitive_call(&call("write_file", "secrets/credentials".into()), &env));

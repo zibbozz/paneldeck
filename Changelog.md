@@ -28,7 +28,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ### Fixed
 
-- Chat tools: a path that is blocked (for example `.ssh/id_rsa`) or lies outside the project and extra folders no longer asks for approval first – the call fails right away with `blocked` or `outside_project`. Sensitive files that may be used (such as `.env` inside the project) still ask (#519).
+- Chat tools: a path (also the source or destination of `move_file`) that is blocked (for example `.ssh/id_rsa`) or lies outside the project and extra folders no longer asks for approval first – the call fails right away with `blocked` or `outside_project`. Sensitive files that may be used (such as `.env` inside the project) still ask (#519).
 
 ### Security
 

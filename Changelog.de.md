@@ -28,7 +28,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ### Fixed
 
-- Chat-Werkzeuge: Ein gesperrter Pfad (z. B. `.ssh/id_rsa`) oder ein Pfad außerhalb des Projekt- und der Zusatzordner fragt nicht mehr zuerst nach einer Freigabe – der Aufruf scheitert gleich mit `blocked` bzw. `outside_project`. Bei sensiblen Dateien, die benutzt werden dürfen (etwa `.env` im Projekt), wird weiter gefragt (#519).
+- Chat-Werkzeuge: Ein gesperrter Pfad (z. B. `.ssh/id_rsa`) oder ein Pfad außerhalb des Projekt- und der Zusatzordner (auch als Quelle oder Ziel von `move_file`) fragt nicht mehr zuerst nach einer Freigabe – der Aufruf scheitert gleich mit `blocked` bzw. `outside_project`. Bei sensiblen Dateien, die benutzt werden dürfen (etwa `.env` im Projekt), wird weiter gefragt (#519).
 
 ### Security
 
