@@ -803,8 +803,8 @@ pub fn clean_session_startup(s: &str) -> String {
     s.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-/// `startup` nachsichtig lesen: nur ein Text zählt (bereinigt), alles andere lädt als leer.
-fn lenient_startup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+/// `startup` nachsichtig lesen: nur ein Text zählt (bereinigt), alles andere lädt als leer (auch `templates.json`, #534).
+pub(crate) fn lenient_startup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(v.as_str().map(clean_session_startup).unwrap_or_default())
 }

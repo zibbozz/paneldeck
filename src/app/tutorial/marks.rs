@@ -146,6 +146,8 @@ spots! {
     LocalAiImageQueue = "local_ai.images.queue",
     LocalAiGallery = "local_ai.gallery",
     LocalAiImageStyles = "local_ai.prompts.image_styles",
+    // Startbefehle je Terminal-Vorlage (#534, 3.11.0): Feld im Vorlagen-Editor
+    TemplateStartup = "dialog.template.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

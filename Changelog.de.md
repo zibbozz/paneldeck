@@ -7,6 +7,14 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.11.0] - WIP
+
+### Added
+
+- **Startbefehle je Terminal in Vorlagen** (#534): Der Vorlagen-Editor hat für Einträge ohne Claude ein mehrzeiliges Feld *Startbefehle* – ein Befehl je Zeile, beim Start einer Sitzung aus der Vorlage mit Enter in die Shell getippt, nach dem Startbefehl des Profils (wie der eigene Startbefehl einer Sitzung). *Als Vorlage speichern* (Sitzung und Ordner) übernimmt den Startbefehl der Sitzung. Claude-Einträge bieten das Feld nicht an, und Zeilen eines Claude-Eintrags in der Datei laufen nie. Das Feld weist darauf hin, dass die Zeilen im Klartext gespeichert werden (für Passwörter und Tokens geheime Umgebungsvariablen nehmen). Neuer Tutorial-Schritt *Startbefehle in Vorlagen*.
+- Agenten-Schnittstelle: `list_templates` hat das neue Feld `startup_commands` (`true`/`false`, nie der Text). `create_session` mit einer Vorlage mit Startbefehlen liefert `bad_args` – Agenten führen nie Befehle aus einer Vorlage aus.
+- Datenformat: `templates.json` → `items[].startup` (Text, ein Befehl je Zeile; optional, fehlt = keine, nur geschrieben, wenn nicht leer; ein falscher Typ lädt als leer). Ältere Vorlagen laden unverändert.
+
 ## [3.10.0] - 2026-12-07
 
 ### Added
@@ -1000,6 +1008,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...HEAD
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/zibbozz/paneldeck/compare/v3.7.0...HEAD

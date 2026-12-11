@@ -165,6 +165,8 @@ enum Home {
     Time(super::super::time_ui::Sub),
     /// Dialog „Neue Sitzung“ ohne Claude (#422).
     NewDialog,
+    /// Editor einer neuen Terminal-Vorlage ohne Claude (#534).
+    TplEditor,
     /// Reiter „Local AI“ mit dieser Ansicht (#482).
     LocalAi(super::super::local_ai::View),
 }
@@ -216,6 +218,7 @@ fn home(s: Spot) -> Home {
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
         NewSessionStartup => Home::NewDialog,
+        TemplateStartup => Home::TplEditor,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
     }
@@ -248,7 +251,9 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
                 assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
             }
+            Home::TplEditor => assert!(has(Prep::TplEditor) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Vorlagen-Editor im Terminal Hub", s.id),
         }
+        assert_eq!(has(Prep::TplEditor), home(spot) == Home::TplEditor, "{}: Vorlagen-Editor", s.id);
         // Nur Schritte mit dem Ziel im Dialog öffnen ihn (die Tour schließt ihn beim nächsten Schritt wieder).
         assert_eq!(has(Prep::NewDialog), home(spot) == Home::NewDialog, "{}: Dialog „Neue Sitzung“", s.id);
         // Ziele, die eine Sitzung brauchen
@@ -515,6 +520,42 @@ fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
         let seen = marks::seen(Spot::NewSessionStartup);
         if claude {
             assert!(seen.is_none(), "Claude-Sitzung: kein Feld, kein Ziel");
+        } else {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #534 (3.11.0): Der Schritt „Startbefehle in Vorlagen“ steht im Kapitel „Profile, Kommandozeile & Datenordner“ direkt
+/// hinter „Startbefehl je Sitzung“ und zeigt auf das Feld „Startbefehle“ im Vorlagen-Editor. Das Feld meldet sich nur bei
+/// einem Eintrag ohne Claude – darum öffnet `Prep::TplEditor` den Editor ohne Claude.
+#[test]
+fn template_start_commands_step_points_at_the_field_in_the_template_editor() {
+    let s = step("data.tpl_startup");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::TemplateStartup)));
+    let data: Vec<&str> = steps::tour("data").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| data.iter().position(|s| *s == id);
+    assert_eq!(at("data.tpl_startup"), at("data.startup").map(|i| i + 1), "{data:?}");
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "data.tpl_startup"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let field = lang.t("Startbefehl", "Start command");
+        assert!(text.to_lowercase().contains(&field.to_lowercase()), "{lang:?}: nennt das Feld: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut f = super::super::tpl_lib::TplForm::blank();
+        f.item.claude = claude;
+        for i in 1..=3 {
+            marks::begin_frame(true, Some(Spot::TemplateStartup));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let _ = super::super::tpl_lib::tpl_form_ui(ctx, &mut f, &shells, &[], &[], true, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::TemplateStartup);
+        if claude {
+            assert!(seen.is_none(), "Claude-Eintrag: kein Feld, kein Ziel");
         } else {
             assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
         }

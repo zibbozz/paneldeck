@@ -123,6 +123,9 @@ pub(super) enum Prep {
     /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
     /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
     NewDialog,
+    /// Editor einer neuen Terminal-Vorlage ohne Claude offen, Reiter „Allgemein“ (#534: dort stehen die „Startbefehle“).
+    /// Den so geöffneten Editor schließt die Tour beim nächsten Schritt und am Ende wieder (gespeichert wird nichts).
+    TplEditor,
     /// Reiter „Local AI“ mit dieser Ansicht zeigen (#482).
     LocalAi(super::super::local_ai::View),
 }
@@ -1816,6 +1819,20 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Startbefehle je Terminal-Vorlage (#534, 3.11.0).
+        id: "data.tpl_startup",
+        since: "3.11.0",
+        spot: Some(Spot::TemplateStartup),
+        title: tx("Startbefehle in Vorlagen", "Start commands in templates"),
+        body: tx(
+            "Auch eine Terminal-Vorlage kann Startbefehle haben: Jede Zeile läuft beim Start einer Sitzung aus der Vorlage, nach dem Startbefehl des Profils. „Als Vorlage speichern“ übernimmt den Startbefehl der Sitzung. Für Claude-Einträge gibt es sie nicht, und Agenten starten eine Vorlage mit Startbefehlen nie. Keine Passwörter hier – dafür gibt es geheime Variablen im Reiter „Umgebung“.",
+            "A terminal template can have start commands too: each line runs when a session starts from the template, after the profile's start command. “Save as template” takes over the session's start command. Claude entries don't have them, and agents never start a template with start commands. No passwords here – use secret variables on the “Environment” tab.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::TplEditor],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "data.folder",
         since: "2.1.0",
         spot: Some(Spot::AboutInfo),
@@ -2020,7 +2037,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.10.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.11.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";
