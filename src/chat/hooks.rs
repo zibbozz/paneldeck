@@ -198,18 +198,29 @@ pub fn points_into(command: &str, roots: &[PathBuf]) -> Option<PathBuf> {
         for c in cands {
             let p = Path::new(&c);
             let full = if p.is_absolute() { p.to_path_buf() } else { roots[0].join(p) };
-            let Ok(meta) = std::fs::metadata(&full) else { continue };
-            if !meta.is_file() {
-                continue;
+            // Windows: `cmd` sucht ein Programm ohne Pfad (`cargo`) zuerst im Arbeitsordner – ein `cargo.bat` im
+            // Projekt liefe statt des echten. `run` schaltet das ab (`NoDefaultCurrentDirectoryInExePath`); zur
+            // Sicherheit zählen solche Dateien hier trotzdem.
+            let mut tries = vec![full.clone()];
+            if cfg!(windows) && !c.contains(['/', '\\', ':']) {
+                tries.extend(EXE_EXTS.iter().map(|e| roots[0].join(format!("{c}{e}"))));
             }
-            if let Ok(cf) = std::fs::canonicalize(&full) {
-                if canon_roots.iter().any(|r| cf.starts_with(r)) {
-                    return Some(full);
+            for t in tries {
+                if inside(&t, &canon_roots) {
+                    return Some(t);
                 }
             }
         }
     }
     None
+}
+
+/// Endungen, die `cmd` ohne Angabe ausführt (Windows).
+const EXE_EXTS: &[&str] = &[".com", ".exe", ".bat", ".cmd"];
+
+/// Ist `p` eine vorhandene Datei in einem der (kanonischen) Ordner?
+fn inside(p: &Path, canon_roots: &[PathBuf]) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file()) && std::fs::canonicalize(p).is_ok_and(|cf| canon_roots.iter().any(|r| cf.starts_with(r)))
 }
 
 /// Wörter eines Befehls (Leerraum trennt, Anführungszeichen halten zusammen).
@@ -339,6 +350,10 @@ pub fn run(command: &str, input: &[u8], cwd: Option<&Path>, timeout: Duration, e
     for (k, v) in env {
         c.env(k, v);
     }
+    // Programme ohne Pfad nie aus dem Arbeitsordner (dem Ordner des Chats, den das Modell beschreiben kann) starten,
+    // sondern nur über PATH – sonst liefe z. B. ein `cargo.bat` aus dem Projekt statt `cargo` (Windows-Eigenheit von cmd).
+    #[cfg(windows)]
+    c.env("NoDefaultCurrentDirectoryInExePath", "1");
     let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(ch) => ch,
         Err(e) => return HookRun { spawn_error: Some(e.to_string()), ..HookRun::default() },
@@ -683,6 +698,23 @@ mod tests {
         assert!(points_into("npx prettier --write .", &roots).is_none(), "Ordner zählen nicht");
         assert!(points_into("python hooks/missing.py", &roots).is_none());
         assert!(points_into("python hooks/fmt.py", &[]).is_none());
+        // Windows: ein Programm ohne Pfad, das als .bat/.cmd/.exe im Arbeitsordner liegt, würde cmd dort finden.
+        std::fs::write(d.join("cargo.bat"), "@echo off").unwrap();
+        assert_eq!(points_into("cargo fmt", &roots).is_some(), cfg!(windows));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Windows: `cmd` startet ein Programm ohne Pfad nicht aus dem Arbeitsordner (dem Ordner des Chats), nur über PATH.
+    /// (Läuft der Test aus einer Umgebung, die `NoDefaultCurrentDirectoryInExePath` schon setzt, prüft er nur das
+    /// Ergebnis; ohne die Variable startete cmd die `.bat` – von Hand nachgeprüft.)
+    #[cfg(windows)]
+    #[test]
+    fn hooks_never_start_programs_from_the_chat_folder() {
+        let d = tmp("cwd-exe");
+        std::fs::write(d.join("pdhookprobe.bat"), "@echo off\r\necho planted> planted.txt\r\n").unwrap();
+        let r = run("pdhookprobe", b"", Some(&d), Duration::from_secs(10), &[]);
+        assert!(!d.join("planted.txt").exists(), "Programm aus dem Arbeitsordner gestartet: {r:?}");
+        assert_ne!(r.code, Some(0), "{r:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

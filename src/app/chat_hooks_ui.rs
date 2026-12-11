@@ -101,7 +101,7 @@ pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bo
         h.timeout_secs = h.timeout_secs.clamp(hooks::TIMEOUT_MIN, hooks::TIMEOUT_MAX);
     }
     if s.enabled && s.hooks.iter().any(|h| h.enabled) {
-        ui.label(RichText::new(lang.t("Hooks laufen mit deinen Rechten – nur Befehle eintragen, denen du vertraust.", "Hooks run with your rights – only enter commands you trust.")).small().color(style::ui().warning));
+        ui.label(RichText::new(lang.t("Hooks laufen mit deinen Rechten – nur Befehle eintragen, denen du vertraust. Befehle, die Code aus dem Projekt laden (npm run, make, cargo build …), führen aus, was das Modell vorher ändern konnte.", "Hooks run with your rights – only enter commands you trust. Commands that load code from the project (npm run, make, cargo build …) run what the model could have changed before.")).small().color(style::ui().warning));
     }
     super::tutorial::spot_since(ui, super::tutorial::Spot::ModelsHooks, top);
     *s != before

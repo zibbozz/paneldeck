@@ -513,7 +513,7 @@ pub fn defs() -> Vec<AgentDef> {
             schema: schema(
                 json!({
                     "note": {"type": "string", "description": "One line, at most 500 characters, e.g. Tests run with cargo test --release"},
-                    "source": {"type": "string", "enum": ["user", "own", "tool_output"], "description": "user = the user said it, own = your own conclusion (default), tool_output = taken from files, terminal or web (marked as unverified)"}
+                    "source": {"type": "string", "enum": ["user", "own", "tool_output"], "description": "Who it comes from: user, own (default) or tool_output (files, terminal, web; unverified)"}
                 }),
                 &["note"],
             ),
