@@ -485,7 +485,7 @@ fn signature(ui: &mut Ui, tab: &mut PdfTab, cx: &PdfCx, page: usize, rect: Optio
             SigMode::Draw => {
                 let (r, resp) = ui.allocate_exact_size(CANVAS, Sense::drag());
                 ui.painter().rect_filled(r, 2.0, Color32::WHITE);
-                ui.painter().hline(r.x_range().shrink(20.0), r.bottom() - 30.0, Stroke::new(1.0, Color32::LIGHT_GRAY));
+                ui.painter().hline(r.x_range().shrink(20.0), r.bottom() - 30.0, Stroke::new(1.0_f32, Color32::LIGHT_GRAY));
                 if resp.drag_started() {
                     strokes.push(Vec::new());
                 }
@@ -499,7 +499,7 @@ fn signature(ui: &mut Ui, tab: &mut PdfTab, cx: &PdfCx, page: usize, rect: Optio
                 }
                 for s in &strokes {
                     let pts: Vec<Pos2> = s.iter().map(|(x, y)| r.min + Vec2::new(*x, *y)).collect();
-                    ui.painter().add(egui::Shape::line(pts, Stroke::new(2.5, Color32::from_rgb(20, 20, 60))));
+                    ui.painter().add(egui::Shape::line(pts, Stroke::new(2.5_f32, Color32::from_rgb(20, 20, 60))));
                 }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(!strokes.is_empty(), egui::Button::new(lang.t("Speichern", "Save"))).clicked() {

@@ -3,7 +3,7 @@
 //! erhalten, das Erscheinungsbild zeigt sie als `?` (Hinweis an die Oberfläche: `FillReport::lossy`).
 //! JavaScript in Feldern (Berechnen, Formatieren) wird nie ausgeführt.
 
-use super::ap::{self, HELV, ZADB, Rgb};
+use super::ap::{self, Rgb};
 use super::model::{self, PdfRect, as_num, deref, dict_of, dict_of_mut, get, get_dict, get_name, get_rect, page_index};
 use super::strings::{decode_text, fits_winansi, helvetica_width, literal, num, object_text, text_object, to_winansi};
 use super::{MAX_FIELDS, MAX_TREE_DEPTH, PdfError};
@@ -398,7 +398,11 @@ fn fill_choice(doc: &mut Document, f: &Field, sel: Vec<String>, da: &Da, report:
         set_field_value(doc, f.id, v);
         let idx: Vec<Object> = chosen.iter().filter_map(|c| f.options.iter().position(|(e, _)| e == c)).map(|i| Object::Integer(i as i64)).collect();
         if let Some(d) = dict_of_mut(doc, f.id) {
-            if idx.is_empty() { d.remove(b"I") } else { d.set("I", Object::Array(idx)) };
+            if idx.is_empty() {
+                d.remove(b"I");
+            } else {
+                d.set("I", Object::Array(idx));
+            }
         }
     }
     report.lossy = chosen.iter().any(|c| !fits_winansi(c));

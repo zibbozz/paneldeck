@@ -5,7 +5,7 @@
 use super::pdf_tab::{Drag, Find, Layout, MARGIN, PdfTab, Popup, Side, THUMB_W, Tool, layout, page_at, zoom_step};
 use crate::pdf::annots::{self, AnnotKind, NewAnnot};
 use crate::pdf::forms::{self, FieldKind, FillValue};
-use crate::pdf::model::{self, PageInfo, PdfRect, Target};
+use crate::pdf::model::{PageInfo, PdfRect, Target};
 use crate::pdf::viewstate::Zoom;
 use crate::pdf::{geom, textsel};
 use crate::state::Lang;
@@ -135,7 +135,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, tab: &mut PdfTab, cx: &PdfCx) -> Pdf
         let sr = Rect::from_min_size(body.min, Vec2::new(SIDE_W.min(body.width() * 0.5), body.height()));
         sidebar(ui, sr, side, tab, cx);
         body.min.x = sr.right() + 1.0;
-        ui.painter().vline(sr.right(), sr.y_range(), Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color));
+        ui.painter().vline(sr.right(), sr.y_range(), Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color));
     }
     if pages(ui, body, tab, cx) {
         out.clicked = true;
@@ -228,7 +228,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, tab: &mut PdfTab, cx: &PdfCx) {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
                 ui.painter().rect_filled(r.shrink(2.0), 3.0, c32(c));
                 if tab.color == c {
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5, ui.visuals().text_color()), StrokeKind::Inside);
+                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5_f32, ui.visuals().text_color()), StrokeKind::Inside);
                 }
                 if resp.on_hover_text(lang.t("Farbe", "Color")).clicked() {
                     tab.color = c;
@@ -445,7 +445,7 @@ fn thumbs(ui: &mut Ui, tab: &mut PdfTab, cx: &PdfCx) {
             ui.painter().image(t.tex.id(), img, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
         let cur = p == tab.current || tab.thumb_sel == Some(p);
-        ui.painter().rect_stroke(img, 0.0, Stroke::new(if cur { 2.0 } else { 1.0 }, if cur { style::accent() } else { ui.visuals().widgets.noninteractive.bg_stroke.color }), StrokeKind::Outside);
+        ui.painter().rect_stroke(img, 0.0, Stroke::new(if cur { 2.0 } else { 1.0_f32 }, if cur { style::accent() } else { ui.visuals().widgets.noninteractive.bg_stroke.color }), StrokeKind::Outside);
         ui.painter().text(Pos2::new(img.center().x, img.bottom() + 8.0), Align2::CENTER_CENTER, format!("{}", p + 1), FontId::proportional(11.0), style::dim(ui));
         if resp.clicked() {
             go = Some(p);
@@ -651,9 +651,9 @@ fn overlays(painter: &egui::Painter, tab: &PdfTab, shown: &[(usize, Rect)], l: &
                     let r = to_screen(&info, pr, l.scale, w.rect);
                     let (fill, line) = if f.signed || f.read_only() { (Color32::from_black_alpha(10), Color32::from_black_alpha(60)) } else { (field_fill, field_line) };
                     painter.rect_filled(r, 1.0, fill);
-                    painter.rect_stroke(r, 1.0, Stroke::new(1.0, line), StrokeKind::Inside);
+                    painter.rect_stroke(r, 1.0, Stroke::new(1.0_f32, line), StrokeKind::Inside);
                     if f.required() && f.value.is_empty() {
-                        painter.rect_stroke(r, 1.0, Stroke::new(1.5, Color32::from_rgb(220, 60, 60)), StrokeKind::Outside);
+                        painter.rect_stroke(r, 1.0, Stroke::new(1.5_f32, Color32::from_rgb(220, 60, 60)), StrokeKind::Outside);
                     }
                 }
             }
@@ -683,7 +683,7 @@ fn overlays(painter: &egui::Painter, tab: &PdfTab, shown: &[(usize, Rect)], l: &
         if let Some(id) = tab.sel_annot
             && let Some(a) = tab.annots.iter().find(|a| a.id == Some(id) && a.page == p)
         {
-            painter.rect_stroke(to_screen(&info, pr, l.scale, a.rect).expand(2.0), 2.0, Stroke::new(1.5, style::accent()), StrokeKind::Outside);
+            painter.rect_stroke(to_screen(&info, pr, l.scale, a.rect).expand(2.0), 2.0, Stroke::new(1.5_f32, style::accent()), StrokeKind::Outside);
         }
         if let Some(d) = &tab.drag
             && d.page == p
@@ -694,17 +694,17 @@ fn overlays(painter: &egui::Painter, tab: &PdfTab, shown: &[(usize, Rect)], l: &
             match tab.tool {
                 Tool::Ink => {
                     let pts: Vec<Pos2> = d.ink.iter().map(|v| s(*v)).collect();
-                    painter.add(egui::Shape::line(pts, Stroke::new(2.0, col)));
+                    painter.add(egui::Shape::line(pts, Stroke::new(2.0_f32, col)));
                 }
                 Tool::Line | Tool::Arrow => {
-                    painter.line_segment([s(d.from), s(d.to)], Stroke::new(2.0, col));
+                    painter.line_segment([s(d.from), s(d.to)], Stroke::new(2.0_f32, col));
                 }
                 Tool::Circle => {
                     let r = Rect::from_two_pos(s(d.from), s(d.to));
-                    painter.add(egui::Shape::ellipse_stroke(r.center(), r.size() / 2.0, Stroke::new(2.0, col)));
+                    painter.add(egui::Shape::ellipse_stroke(r.center(), r.size() / 2.0, Stroke::new(2.0_f32, col)));
                 }
                 _ => {
-                    painter.rect_stroke(Rect::from_two_pos(s(d.from), s(d.to)), 0.0, Stroke::new(1.5, col), StrokeKind::Inside);
+                    painter.rect_stroke(Rect::from_two_pos(s(d.from), s(d.to)), 0.0, Stroke::new(1.5_f32, col), StrokeKind::Inside);
                 }
             }
         }
@@ -799,12 +799,13 @@ fn interact(ui: &mut Ui, resp: &egui::Response, tab: &mut PdfTab, shown: &[(usiz
         if tab.tool == Tool::Ink && d.ink.last().is_none_or(|q| (q.0 - v.0).abs() + (q.1 - v.1).abs() > 1.5) && d.ink.len() < annots::MAX_INK_POINTS {
             d.ink.push(v);
         }
+        let page = d.page;
         if tab.tool.marks_text() {
-            let info = page_info(tab, d.page);
+            let info = page_info(tab, page);
             let pt = to_pdf(&info, pr, l.scale, pos);
-            if let Some(c) = tab.chars.get(&d.page).and_then(|c| textsel::caret_at(c, pt.0, pt.1))
+            if let Some(c) = tab.chars.get(&page).and_then(|c| textsel::caret_at(c, pt.0, pt.1))
                 && let Some(s) = tab.sel.as_mut()
-                && s.0 == d.page
+                && s.0 == page
             {
                 s.2 = c;
             }
@@ -971,7 +972,7 @@ fn click_field(tab: &mut PdfTab, name: &str, wi: usize, info: &PageInfo, pr: Rec
 fn keys(ui: &mut Ui, tab: &mut PdfTab, cx: &PdfCx) {
     let lang = cx.lang;
     let typing = ui.ctx().wants_keyboard_input();
-    let mut take = |m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
+    let take = |m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
     let ctrl = Modifiers::COMMAND;
     if take(ctrl, Key::F) {
         if tab.find.is_none() {

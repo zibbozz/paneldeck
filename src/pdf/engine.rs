@@ -12,7 +12,6 @@
 //! - Ein Absturz in PDFium beendet das Programm (Entscheidung B: Ansicht/Bearbeiten im Hub; Werkzeuge, Stapel, OCR und
 //!   Schwärzen laufen in einem Helferprozess – #524). Größen sind begrenzt ([`MAX_RENDER_PIXELS`], [`super::MAX_FILE_BYTES`]).
 
-use super::model::PdfRect;
 use super::textsel::TChar;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -364,7 +363,7 @@ fn page_chars(d: &pdfium_render::prelude::PdfDocument<'_>, page: usize) -> Resul
             break;
         }
         let Some(c) = ch.unicode_char() else { continue };
-        let rect: PdfRect = match ch.loose_bounds() {
+        let rect: [f32; 4] = match ch.loose_bounds() {
             Ok(r) => [r.left().value, r.bottom().value, r.right().value, r.top().value],
             Err(_) => [0.0; 4],
         };
