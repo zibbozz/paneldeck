@@ -355,7 +355,8 @@ fn everything_hidden_is_removed() {
     assert_eq!(report.removed.old_revisions, 2);
     assert!(report.removed.form_fields && report.removed.attachments && report.removed.javascript);
     assert!(report.removed.metadata && report.removed.layers && report.removed.structure);
-    assert_eq!(report.removed.annotations, 4);
+    // Notiz, Popup und Link; Widgets zählen als Formularfelder.
+    assert_eq!(report.removed.annotations, 3);
     assert_eq!(report.removed.bookmarks_dropped, 1);
     // „Mustermann“ steht noch auf Seite 3 → Warnung, keine Ausgabe-Sperre.
     assert!(report.warnings.contains(&TermHit { term: "Mustermann".into(), place: Place::Page(2) }), "{:?}", report.warnings);
@@ -442,7 +443,7 @@ fn inline_image_page_falls_back_to_raster() {
     let pages = doc.new_object_id();
     let font = doc.add_object(dict(vec![("Type", n("Font")), ("Subtype", n("Type1")), ("BaseFont", n("Helvetica"))]));
     let c1 = doc.add_object(stream(Dictionary::new(), "BT /F1 12 Tf 72 700 Td (Erste Seite) Tj ET"));
-    let c2 = doc.add_object(stream(Dictionary::new(), "BT /F1 12 Tf 72 700 Td (Inlinegeheim) Tj ET q 10 0 0 10 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x80 EI Q"));
+    let c2 = doc.add_object(stream(Dictionary::new(), "BT /F1 12 Tf 72 700 Td (Inlinegeheim) Tj ET q 10 0 0 10 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x7f EI Q"));
     let p1 = doc.add_object(dict(vec![("Type", n("Page")), ("Parent", Object::Reference(pages)), ("Contents", Object::Reference(c1))]));
     let p2 = doc.add_object(dict(vec![("Type", n("Page")), ("Parent", Object::Reference(pages)), ("Contents", Object::Reference(c2))]));
     doc.objects.insert(pages, Object::Dictionary(dict(vec![("Type", n("Pages")), ("Count", Object::Integer(2)), ("Kids", Object::Array(vec![Object::Reference(p1), Object::Reference(p2)])), ("MediaBox", Rect::new(0.0, 0.0, 300.0, 300.0).to_pdf()), ("Resources", Object::Dictionary(dict(vec![("Font", Object::Dictionary(dict(vec![("F1", Object::Reference(font))])))])))])));

@@ -135,3 +135,6 @@ panic = "abort"
 # statt per Name laden, Wahl je Sitzung, Rückfall auf die ConPTY von Windows.
 [patch.crates-io]
 portable-pty = { path = "vendor/portable-pty" }
+# underskrift ohne die Standard-Features von tsp-ltv (vendor/underskrift/PANELDECK-PATCH.md): sonst kämen reqwest/tokio
+# und der Code für Zeitstempel-/OCSP-/CRL-Abrufe mit – die PDF-Signatur arbeitet nur offline (#524).
+underskrift = { path = "vendor/underskrift" }

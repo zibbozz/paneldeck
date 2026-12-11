@@ -30,10 +30,12 @@ use std::path::{Path, PathBuf};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
 use copy::Copier;
+#[allow(unused_imports)] // Schnittstelle für Oberfläche/Helferprozess (#524).
 pub use find::{CharBox, Hit, Pattern, Query};
 pub use geom::{PageGeom, Rect};
 use geom::deref;
 use text::{decode_pdf_string, encode_pdf_text, norm};
+#[allow(unused_imports)]
 pub use verify::{Place, TermHit, VerifyReport};
 
 /// Auflösung der gerasterten Seiten (Entscheidung: 300 dpi, einstellbar 150–600).
@@ -195,6 +197,7 @@ impl std::fmt::Display for RedactError {
 }
 
 /// Lädt die Quelle (mit Passwort, falls nötig). Das Passwort verlässt diese Funktion nicht.
+#[allow(deprecated)] // load_mem_with_options braucht eine eigene Optionen-Struktur; das Verhalten ist gleich.
 pub fn load(source: &[u8], password: Option<&str>) -> Result<Document, RedactError> {
     let r = match password {
         Some(p) => Document::load_mem_with_password(source, p),
@@ -259,16 +262,18 @@ pub fn prepare_for_render(doc: &Document) -> Result<Vec<u8>, String> {
             }
         }
     }
+    // XFA weg, damit die Engine die AcroForm-Erscheinungsbilder zeichnet.
+    let af_ref = d.catalog().ok().and_then(|c| c.get(b"AcroForm").ok()).and_then(|a| a.as_reference().ok());
+    if let Some(af) = af_ref
+        && let Ok(afd) = d.get_dictionary_mut(af)
+    {
+        afd.remove(b"XFA");
+    }
     if let Ok(cat) = d.catalog_mut() {
         for k in [&b"OpenAction"[..], b"AA", b"Names", b"Dests", b"Outlines", b"Metadata", b"StructTreeRoot", b"PageLabels"] {
             cat.remove(k);
         }
-        // XFA weg, damit die Engine die AcroForm-Erscheinungsbilder zeichnet.
-        if let Ok(af) = cat.get(b"AcroForm").and_then(|a| a.as_reference())
-            && let Ok(afd) = d.get_dictionary_mut(af)
-        {
-            afd.remove(b"XFA");
-        } else if let Ok(Object::Dictionary(afd)) = cat.get_mut(b"AcroForm") {
+        if let Ok(Object::Dictionary(afd)) = cat.get_mut(b"AcroForm") {
             afd.remove(b"XFA");
         }
     }
@@ -661,10 +666,7 @@ fn add_image_page(dst: &mut Document, img: &Bitmap, (w_pt, h_pt): (f32, f32), wo
             let natural = 0.5 * size * enc.len() as f32;
             let tz = if natural > 0.0 { (100.0 * width / natural).clamp(10.0, 1000.0) } else { 100.0 };
             let (x, y) = (w.x0 * sx, h_pt - w.y1 * sy);
-            let lit = lopdf::Object::String(enc, StringFormat::Literal);
-            let mut s = Vec::new();
-            let _ = lopdf::Writer::write_object(&mut s, &lit);
-            content.push_str(&format!("/F1 {size:.2} Tf {tz:.1} Tz 1 0 0 1 {x:.2} {y:.2} Tm {} Tj\n", String::from_utf8_lossy(&s)));
+            content.push_str(&format!("/F1 {size:.2} Tf {tz:.1} Tz 1 0 0 1 {x:.2} {y:.2} Tm {} Tj\n", pdf_literal(&enc)));
         }
         content.push_str("ET\n");
     }
@@ -731,7 +733,7 @@ fn build_outlines(dst: &mut Document, kept: &[&Bookmark], page_of: &BTreeMap<u32
             d
         })
         .collect();
-    let mut link = |dicts: &mut Vec<Dictionary>, kids: &[usize], parent_id: ObjectId| -> (ObjectId, ObjectId) {
+    let link = |dicts: &mut Vec<Dictionary>, kids: &[usize], parent_id: ObjectId| -> (ObjectId, ObjectId) {
         for (j, &k) in kids.iter().enumerate() {
             dicts[k].set("Parent", Object::Reference(parent_id));
             if j > 0 {
@@ -764,4 +766,22 @@ fn build_outlines(dst: &mut Document, kept: &[&Bookmark], page_of: &BTreeMap<u32
     r.set("Count", Object::Integer(top.len() as i64));
     dst.objects.insert(root, Object::Dictionary(r));
     Some(root)
+}
+
+/// PDF-Literalstring `( … )` mit Escapes; alles außerhalb von druckbarem ASCII als Oktal.
+fn pdf_literal(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len() + 2);
+    s.push('(');
+    for &c in b {
+        match c {
+            b'(' | b')' | b'\\' => {
+                s.push('\\');
+                s.push(c as char);
+            }
+            0x20..=0x7e => s.push(c as char),
+            _ => s.push_str(&format!("\\{c:03o}")),
+        }
+    }
+    s.push(')');
+    s
 }

@@ -2205,7 +2205,7 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und **Schein-Benutzerordner
 - [ ] **multi_edit – Schalter und Sonderfälle:** *Einstellungen → Modelle → Server & Modelle* → Liste *Agenten-Werkzeuge* hat **kein** Häkchen `multi_edit`; `edit_file` abhaken → `multi_edit` fehlt auch (Modell bekommt `not_available`/kennt es nicht). Datei mit CRLF und BOM → bleiben erhalten. `.env` mit multi_edit → Freigabe „sensible Datei“ (auch mit *Im Projektordner ohne Nachfrage*). *Immer für diesen Chat* bei multi_edit gilt wie bei edit_file.
 - [ ] **Agentenmodus/Plan-Modus:** Im Plan-Modus wird multi_edit abgelehnt (`plan_mode`); im Agentenmodus erscheint die geänderte Datei in der Liste der geänderten Dateien; Explore-Subagent bekommt multi_edit nicht.
 
-## 144 · PDF-Werkzeuge: Schwärzen und digitale Signatur (#524, 3.11.0)
+## 145 · PDF-Werkzeuge: Schwärzen und digitale Signatur (#524 Teil 2, 3.11.0)
 - [ ] **Schwärzen – Flächen:** PDF mit Text, Bild, Formularfeld, Anmerkung, Anhang, Lesezeichen und Metadaten öffnen; Rechteck über einen Namen ziehen, Suchbegriff und Muster (E-Mail, IBAN) wählen, Vorschauliste abhaken → `<name>-geschwärzt.pdf` neben dem Original (vorhandene Datei → `-2`). Original unverändert (Hash).
 - [ ] **Schwärzen – wirklich weg:** Ergebnis in einem anderen Betrachter öffnen: Text der geschwärzten Seite nicht markierbar/kopierbar, Suche nach dem Begriff findet nichts; keine Anmerkungen, Anhänge, Formularfelder, Ebenen; Dokumenteigenschaften leer. Seiten ohne Schwärzung bleiben Text (markierbar). Datei enthält genau ein `%%EOF`.
 - [ ] **Schwärzen – Auflösung/OCR:** 150 und 600 dpi ausprobieren (Größe/Schärfe); mit OCR: Text der gerasterten Seite durchsuchbar, aber ohne geschwärzte Wörter.

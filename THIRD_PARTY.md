@@ -34,6 +34,9 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | symphonia (symphonia-core, -metadata, -bundle-mp3) | MP3 lesen für eigene Klangdateien im Reiter „Zeit“ (nur Windows) | MPL-2.0 |
 | syntect (mit fancy-regex, yaml-rust, bincode, flate2) | Syntaxfarben im Editor (Sublime-Grammatiken, reines Rust ohne Oniguruma) | MIT (Abhängigkeiten: MIT oder Apache-2.0) |
 | two-face | Grammatiken des Projekts bat für syntect (eingebettet) | MIT oder Apache-2.0; die einzelnen Grammatiken: siehe unten |
+| pdfium-render | PDF-Seiten rastern für das Schwärzen (#524; PDFium selbst wird mit #523 geladen) | MIT oder Apache-2.0 |
+| underskrift (in `vendor/underskrift` mit geänderter `Cargo.toml`, ohne Netzcode), tsp-ltv | Digitale Signatur von PDFs (PAdES B-B) und Prüfen von Signaturen (#524) | BSD-2-Clause |
+| p12, rsa, p256, p384, p521, ecdsa, ed25519-dalek, curve25519-dalek, x509-cert, cms, der, spki, pkcs1, pkcs8, sha1, sha3, const-oid, subsetter (mit skrifa, read-fonts, write-fonts) | Schlüssel aus .pfx/.p12, Zertifikate, Signaturalgorithmen, Schrift-Teilmenge im Signaturkasten (#524) | MIT oder Apache-2.0 (curve25519-dalek, ed25519-dalek: BSD-3-Clause) |
 
 **Grammatiken der Syntaxfarben:** Die Grammatiken aus bat (über two-face) stehen unter ihren eigenen Lizenzen (überwiegend MIT, dazu die freie Lizenz von Sublime HQ, BSD, Apache-2.0, Unlicense); die Texte der Lizenzen, die eine Nennung verlangen, stehen in `THIRD_PARTY_LICENSES.txt` (Quelle: `tools/license-extra/two-face-syntaxes.md`, erzeugt aus den Angaben von two-face und per Test aktuell gehalten). Die Grammatiken für AutoIt, Inno Setup, Visual Basic und PowerShell (`src/editor/syntax/grammars/`) sind eigene Arbeit von Paneldeck (MIT).
 

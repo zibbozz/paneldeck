@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use der::Encode;
 use lopdf::{Dictionary, Document, Object, Stream, StringFormat};
-use p256::pkcs8::EncodePrivateKey;
+use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use x509_cert::builder::{Builder, CertificateBuilder, Profile};
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
@@ -100,8 +100,8 @@ fn pfx_load_and_wrong_password() {
     let pfx = p12::PFX::new(&cert, &key, None, "richtig", "test").unwrap().to_der();
     let s = PfxSigner::load(&pfx, "richtig").unwrap();
     assert_eq!(s.certificate_der(), cert.as_slice());
-    let e = PfxSigner::load(&pfx, "falsch").unwrap_err();
-    assert!(matches!(e, SignError::Key(ref m) if m.contains("Passwort") && !m.contains("falsch")));
+    let e = PfxSigner::load(&pfx, "Verkehrt-42").unwrap_err();
+    assert!(matches!(e, SignError::Key(ref m) if m.contains("Passwort") && !m.contains("Verkehrt-42")));
     assert!(matches!(PfxSigner::load(b"kein pfx", "x"), Err(SignError::Key(_))));
     // Debug-Ausgabe verrät keinen Schlüssel.
     assert!(!format!("{s:?}").contains("Key"));
@@ -203,7 +203,9 @@ fn existing_empty_field() {
     let infos = verify(&out2, &trust(&cert)).unwrap();
     assert_eq!(infos.len(), 2);
     assert!(infos.iter().all(|i| i.status == SigStatus::Valid), "{infos:?}");
-    assert!(infos[0].modified_after && !infos[1].modified_after);
+    let first = infos.iter().find(|i| i.field == "Unterschrift").unwrap();
+    assert!(first.modified_after, "{infos:?}");
+    assert_eq!(infos.iter().filter(|i| i.modified_after).count(), 1, "{infos:?}");
 }
 
 #[test]
@@ -239,7 +241,6 @@ fn output_name() {
 #[cfg(windows)]
 #[test]
 fn windows_ncrypt_signer_with_ephemeral_key() {
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
     let (cert, key) = self_signed_p256("CNG Test", true);
     let sk = p256::ecdsa::SigningKey::from_pkcs8_der(&key).unwrap();
     let pt = sk.verifying_key().to_encoded_point(false);

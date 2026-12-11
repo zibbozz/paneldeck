@@ -523,7 +523,9 @@ pub fn verify(pdf: &[u8], trust: &Trust) -> Result<Vec<SigInfo>, String> {
                 signer: s.signer_name,
                 claimed_time: s.signing_time,
                 covers_whole_document: s.covers_whole_document,
-                modified_after: s.modifications_after_signing,
+                // underskrift setzt `modifications_after_signing` nur, wenn die Signatur ihren eigenen Stand nicht ganz
+                // abdeckt; „danach geändert“ heißt hier: der signierte Bereich reicht nicht bis zum Dateiende.
+                modified_after: !s.covers_whole_document || s.modifications_after_signing,
                 trust_anchor: s.trust_anchor,
                 issues: s.integrity_issues,
             }
