@@ -258,9 +258,9 @@ fn build() -> Vec<Item> {
             it(
                 GeneralContextMenu,
                 "ctx_win11",
-                ("Im ersten Windows-11-Menü", "In the first Windows 11 menu"),
+                ("Im ersten Windows-11-Menü (experimentell)", "In the first Windows 11 menu (experimental)"),
                 ("Gruppe direkt im neuen Rechtsklickmenü statt unter „Weitere Optionen anzeigen“ (Paket, auf diesem Rechner signiert; Administratorrechte)", "Group directly in the new right-click menu instead of under “Show more options” (package signed on this computer; admin rights)"),
-                &["windows 11", "kontextmenü", "context menu", "weitere optionen", "more options"],
+                &["windows 11", "kontextmenü", "context menu", "weitere optionen", "more options", "experimentell", "experimental"],
                 Def::A { modified: |a| a.settings.context_menu.win11, reset: Some(App::reset_ctx_win11) },
             )
             .risky(),

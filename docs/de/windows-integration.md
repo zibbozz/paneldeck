@@ -45,7 +45,9 @@ Alle Einträge sind **standardmäßig aus**, außer denen, die du vor 3.11.0 sch
 Die Schlüssel sind `HKCU\Software\Classes\Directory\shell\Paneldeck`, `…\Directory\Background\shell\Paneldeck` und `…\*\shell\Paneldeck` (Kaskade mit `MUIVerb`, `SubCommands`, `AppliesTo` für die Dateiarten, `MultiSelectModel`; der Wert `PaneldeckCommand` nennt die Instanz, die sie geschrieben hat). Unter Windows 11 steht die Gruppe unter *Weitere Optionen anzeigen* (Umschalt+F10).
 
 ### Windows 11: im ersten Menü (experimentell)
-Der Schalter *Im ersten Windows-11-Menü* (Standard aus, nur Windows 11) setzt dieselbe Gruppe **direkt ins erste Rechtsklickmenü**. Windows erlaubt das nur für einen `IExplorerCommand` aus einem Paket mit vertrauenswürdiger Signatur. Paneldeck macht das ohne kostenpflichtige Zertifikate:
+**Experimentell:** noch nicht auf echten Systemen getestet – am besten zuerst in einer virtuellen Maschine oder einem Testkonto ausprobieren.
+
+Der Schalter *Im ersten Windows-11-Menü (experimentell)* (Standard aus, nur Windows 11) setzt dieselbe Gruppe **direkt ins erste Rechtsklickmenü**. Windows erlaubt das nur für einen `IExplorerCommand` aus einem Paket mit vertrauenswürdiger Signatur. Paneldeck macht das ohne kostenpflichtige Zertifikate:
 
 - Installer und portables ZIP enthalten `paneldeck_shell.dll` (eine kleine Bibliothek ohne egui, sie liest nur die Einträge und startet `paneldeck.exe`) und das **unsignierte** Sparse-Paket `paneldeck-shell.msix` (nur Manifest und Logo; der Programmordner ist sein externer Ort). Fehlen die beiden Dateien (eigener Build), ist der Schalter ausgegraut.
 - Einschalten: Paneldeck kopiert das Paket in den Datenordner (`shell\`), erzeugt **auf diesem Rechner** einen RSA-Schlüssel, stellt ein Zertifikat `CN=Paneldeck Local Shell` (nur Codesignatur) aus, signiert das Paket und **löscht den privaten Schlüssel sofort** (auch bei Fehlern). Nur das öffentliche Zertifikat kommt unter *Vertrauenswürdige Personen* deines Benutzers (`shell\paneldeck-shell.cer` bleibt als Kopie). Dann registriert `Add-AppxPackage -Path … -ExternalLocation <Programmordner>` das Paket nur für deinen Benutzer.

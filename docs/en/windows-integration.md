@@ -45,7 +45,9 @@ All entries are **off by default** except the ones you had before 3.11.0 (see be
 The keys are `HKCU\Software\Classes\Directory\shell\Paneldeck`, `…\Directory\Background\shell\Paneldeck` and `…\*\shell\Paneldeck` (cascade with `MUIVerb`, `SubCommands`, `AppliesTo` for the file types, `MultiSelectModel`; the value `PaneldeckCommand` names the instance that wrote it). On Windows 11 the group is under *Show more options* (Shift+F10).
 
 ### Windows 11: in the first menu (experimental)
-The switch *In the first Windows 11 menu* (off by default, Windows 11 only) puts the same group **directly into the first right-click menu**. Windows only allows that for an `IExplorerCommand` from a package with a trusted signature. Paneldeck does it without paid certificates:
+**Experimental:** not yet tested on real systems – try it in a virtual machine or a test account first.
+
+The switch *In the first Windows 11 menu (experimental)* (off by default, Windows 11 only) puts the same group **directly into the first right-click menu**. Windows only allows that for an `IExplorerCommand` from a package with a trusted signature. Paneldeck does it without paid certificates:
 
 - Installer and portable ZIP contain `paneldeck_shell.dll` (a small library without egui, it only reads the entries and starts `paneldeck.exe`) and the **unsigned** sparse package `paneldeck-shell.msix` (manifest and logo only; the program folder is its external location). Without these two files (own build) the switch is greyed out.
 - Switching on: Paneldeck copies the package into the data folder (`shell\`), creates an RSA key **on this computer**, makes a certificate `CN=Paneldeck Local Shell` (code signing only), signs the package and **deletes the private key right away** (also on errors). Only the public certificate goes to *Trusted People* of your user (`shell\paneldeck-shell.cer` stays as a copy). Then `Add-AppxPackage -Path … -ExternalLocation <program folder>` registers the package for your user only.
