@@ -2133,4 +2133,33 @@ mod tests {
         let main = base.with_agent_role(Some(AgentRole::Main), false);
         assert!(names(&main).contains(&RUN_SUBAGENT.to_string()));
     }
+
+    /// #510: `save_memory` steht nur in der Liste, wenn der Nutzer Notizen von Modellen erlaubt hat, und fragt mit
+    /// „Jede Notiz vorher bestätigen“ immer – auch ohne „Vor Schreib-Aktionen nachfragen“.
+    #[test]
+    fn save_memory_is_listed_only_when_allowed_and_asks_when_confirm_is_on() {
+        use crate::chat::memory::MemoryEnv;
+        let base = || {
+            let cfg = LlmModel { level: McpLevel::Control, level_chosen: true, ask_write: false, ..LlmModel::named("m") };
+            ToolPolicy::new(cfg, None, false)
+        };
+        let with = |m: Option<MemoryEnv>| {
+            let p = base();
+            let agent = AgentEnv { memory: m, ..p.agent.clone() };
+            p.with_agent(agent)
+        };
+        assert!(!names(&with(None)).contains(&"save_memory".to_string()), "Gedächtnis aus");
+        assert!(!names(&with(Some(MemoryEnv { write: false, ..Default::default() }))).contains(&"save_memory".to_string()), "nur lesen");
+        let on = MemoryEnv { write: true, confirm: true, folder: "C:\\p".into(), ..Default::default() };
+        let p = with(Some(on.clone()));
+        assert!(names(&p).contains(&"save_memory".to_string()));
+        let c = call("save_memory", json!({"note": "Tests run with cargo test"}));
+        let ask = p.check(&c).expect("erlaubt");
+        assert!(p.needs_approval_with(ask, &c, &[], None), "Bestätigung erzwungen");
+        let p = with(Some(MemoryEnv { confirm: false, ..on.clone() }));
+        assert!(!p.needs_approval_with(p.check(&c).unwrap(), &c, &[], None), "ohne Bestätigung und ohne ask_write");
+        // Gesperrt nach sensibler Datei: abgelehnt mit Grund.
+        let p = with(Some(MemoryEnv { blocked: true, ..on }));
+        assert!(p.check(&c).unwrap_err().1.contains("sensitive file"));
+    }
 }

@@ -2902,4 +2902,74 @@ mod tests {
         let mut m = saved.messages.clone();
         assert_eq!(logic::close_orphans(&mut m, tools::interrupted), 0, "Datei stimmig");
     }
+
+    fn hook_policy(level: crate::mcp::McpLevel, matcher: &str, command: &str) -> ToolPolicy {
+        use crate::chat::hooks::{ChatHook, HookEnv, HookEvent};
+        let mut p = policy(level, 10);
+        p.agent.hooks = HookEnv { hooks: vec![ChatHook { event: HookEvent::PreToolUse, matcher: matcher.into(), command: command.into(), ..ChatHook::default() }], chat: 7 };
+        p
+    }
+
+    /// #511: Ein Hook „vorher“ mit Exit-Code 2 blockiert den Aufruf, bevor er läuft und ohne Freigabe-Frage; der Grund
+    /// (stderr) geht als `hook_blocked` an das Modell.
+    #[test]
+    fn a_pre_hook_with_exit_2_blocks_the_call() {
+        let cmd = if cfg!(windows) { "echo nope 1>&2 & exit 2" } else { "echo nope >&2; exit 2" };
+        let p = hook_policy(crate::mcp::McpLevel::Control, "list_sessions", cmd);
+        let b = Script::new(vec![vec![tc("a", "list_sessions", serde_json::json!({})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "go");
+        let ran = drive(&mut c, &b, &p, &ok_exec);
+        assert!(ran.is_empty(), "nicht ausgeführt: {ran:?}");
+        let m = c.messages().iter().find(|m| m.role == Role::Tool).expect("Ergebnis");
+        assert_eq!(m.status, Some(ToolStatus::Denied));
+        assert!(m.content.contains("hook_blocked") && m.content.contains("nope"), "{}", m.content);
+        consistent(&c);
+    }
+
+    /// #511: Ein Hook „vorher“ mit Exit-Code 0 gibt nichts frei – die Freigabe-Frage kommt wie sonst. Ein Hook, der für
+    /// das Werkzeug nicht gilt, läuft gar nicht (sonst blockierte hier `exit 1`).
+    #[test]
+    fn a_passing_pre_hook_never_replaces_the_approval() {
+        let b = Script::new(vec![vec![tc("w", "send_text", serde_json::json!({"session": 2, "text": "x"})), TurnEvent::Done]]);
+        for (matcher, cmd) in [("send_text", "exit 0"), ("read_file", "exit 1")] {
+            let p = hook_policy(crate::mcp::McpLevel::Control, matcher, cmd);
+            let mut c = ChatState::new(ChatFile::default(), None);
+            start(&mut c, &b, "go");
+            drive(&mut c, &b, &p, &ok_exec);
+            assert!(c.awaiting_approval(), "{matcher}: Freigabe-Frage bleibt");
+        }
+        // Jeder andere Exit-Code blockiert (fail closed).
+        let p = hook_policy(crate::mcp::McpLevel::Control, "send_text", "exit 1");
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "go");
+        drive(&mut c, &b, &p, &ok_exec);
+        assert!(!c.awaiting_approval());
+        assert!(c.messages().iter().any(|m| m.role == Role::Tool && m.content.contains("hook_blocked")));
+    }
+
+    /// #510: Liest der Chat (nach Freigabe) eine sensible Datei, schreibt er danach nichts mehr ins Gedächtnis;
+    /// eine gewöhnliche Datei sperrt nicht. Leeren des Verlaufs hebt die Sperre auf.
+    #[test]
+    fn reading_a_sensitive_file_blocks_memory_for_the_chat() {
+        let (d, env) = crate::chat::agent::paths::tests::tmp_root("session-mem-block");
+        std::fs::write(d.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        let p = policy(crate::mcp::McpLevel::Read, 10).with_agent(env);
+        let b = Script::new(vec![vec![tc("r", "read_file", serde_json::json!({"path": "a.txt"})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        assert_eq!(drive(&mut c, &b, &p, &ok_exec), ["read_file"]);
+        assert!(!c.file.memory_blocked, "gewöhnliche Datei");
+        let b = Script::new(vec![vec![tc("s", "read_file", serde_json::json!({"path": ".env"})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        drive(&mut c, &b, &p, &ok_exec);
+        assert!(c.awaiting_approval() && !c.file.memory_blocked, "erst nach der Freigabe");
+        assert!(c.decide("s", Decision::Allow));
+        assert_eq!(drive(&mut c, &b, &p, &ok_exec), ["read_file"]);
+        assert!(c.file.memory_blocked, "sensible Datei gelesen");
+        assert!(c.clear_history());
+        assert!(!c.file.memory_blocked);
+    }
 }

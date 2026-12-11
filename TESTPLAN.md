@@ -2205,7 +2205,9 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und **Schein-Benutzerordner
 - [ ] **multi_edit – Schalter und Sonderfälle:** *Einstellungen → Modelle → Server & Modelle* → Liste *Agenten-Werkzeuge* hat **kein** Häkchen `multi_edit`; `edit_file` abhaken → `multi_edit` fehlt auch (Modell bekommt `not_available`/kennt es nicht). Datei mit CRLF und BOM → bleiben erhalten. `.env` mit multi_edit → Freigabe „sensible Datei“ (auch mit *Im Projektordner ohne Nachfrage*). *Immer für diesen Chat* bei multi_edit gilt wie bei edit_file.
 - [ ] **Agentenmodus/Plan-Modus:** Im Plan-Modus wird multi_edit abgelehnt (`plan_mode`); im Agentenmodus erscheint die geänderte Datei in der Liste der geänderten Dateien; Explore-Subagent bekommt multi_edit nicht.
 
-## 144 · Lokale Chats: Gedächtnis über Chats hinweg (#510, 3.11.0)
+## 146 · Lokale Chats: Gedächtnis und Hooks (#510, #511, 3.11.0)
+
+### Gedächtnis über Chats hinweg (#510)
 
 Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Benutzerordner (wie Abschnitt 140), ein Server mit einem Modell mit Werkzeugen (Stufe Steuern). Temp-Projektordner `Proj` mit `.env` (Inhalt `API_KEY=abc`).
 
@@ -2222,9 +2224,9 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Benutzerordner (
 - [ ] **Suche/Tutorial:** Einstellungs-Suche „memory“/„Gedächtnis“ findet die Seite (riskant markiert); *Was ist neu* ab 3.10.0 zeigt den Schritt „Gedächtnis über Chats hinweg“ mit Rahmen um die Seite.
 - [ ] **Ältere Daten:** Datenordner von 3.10.0 lädt unverändert; `"chat_memory": {"enabled": "ja"}` in `settings.json` → Standardwerte, kein Fehler.
 
-## 145 · Lokale Chats: Hooks vor und nach Werkzeugaufrufen (#511, 3.11.0)
+### Hooks vor und nach Werkzeugaufrufen (#511)
 
-Vorbereitung wie 144. Hook-Skripte in einem Temp-Ordner **außerhalb** von `Proj`, z. B. `C:\Temp\hooks\block.cmd` (`@echo nein 1>&2` + `@exit /b 2`), `log.cmd` (`@more > C:\Temp\hooks\last.json`), `fail.cmd` (`@exit /b 1`), `slow.cmd` (`@ping -n 30 127.0.0.1 >nul`).
+Vorbereitung wie oben. Hook-Skripte in einem Temp-Ordner **außerhalb** von `Proj`, z. B. `C:\Temp\hooks\block.cmd` (`@echo nein 1>&2` + `@exit /b 2`), `log.cmd` (`@more > C:\Temp\hooks\last.json`), `fail.cmd` (`@exit /b 1`), `slow.cmd` (`@ping -n 30 127.0.0.1 >nul`).
 
 - [ ] **Standard aus:** *Einstellungen → Modelle → Hooks der Chats*: *Hooks ausführen* aus, keine Hooks; `settings.json` ohne `chat_hooks`. Hooks mit Hauptschalter aus laufen nie.
 - [ ] **Editor:** *+ Hook hinzufügen* → Zeile mit Häkchen, *Vorher/Nachher*, Werkzeuge, Zeitgrenze (1–120), *Entfernen*, Befehl; leerer Befehl → rot „Kein Befehl …“; Muster `edit_file|(` → rot „Ungültiges Muster …“; 21. Hook nicht möglich (Hover „Höchstens 20 Hooks“). Warnhinweis „Hooks laufen mit deinen Rechten …“.
