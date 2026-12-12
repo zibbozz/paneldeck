@@ -542,8 +542,8 @@ pub(super) fn verify_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang, busy:
     let dim = style::dim(ui);
     ui.label(
         RichText::new(lang.t(
-            "Prüft offline: Unversehrtheit, Signatur und Zertifikatskette gegen die Stammzertifikate des Systems und die eigene Vertrauensliste. Sperrstatus wird nicht geprüft (offline).",
-            "Checks offline: integrity, signature and certificate chain against the system's root certificates and your own trust list. Revocation is not checked (offline).",
+            "Prüft offline: Unversehrtheit, Signatur und Zertifikatskette. Vertrauenswürdig nur, wenn das Zertifikat (oder eine Stammstelle der Kette) in deiner Vertrauensliste steht – Stammzertifikate des Systems zählen nicht. Sperrstatus wird nicht geprüft (offline).",
+            "Checks offline: integrity, signature and certificate chain. Trusted only if the certificate (or a root of its chain) is in your trust list – the system's root certificates do not count. Revocation is not checked (offline).",
         ))
         .small()
         .color(dim),

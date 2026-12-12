@@ -1,8 +1,8 @@
 //! Eigene Vertrauensliste für die Signaturprüfung (#524, Entscheidung „Vertrauensliste“ vom 2026-12-12).
 //!
-//! Ort: `<Datenordner>\pdf-trust\` – nur dort, portabel und in den Sicherungen des Datenordners. Windows-
-//! Zertifikatspeicher werden für diese Liste **weder gelesen noch geändert** (die Prüfung liest die
-//! System-Stammzertifikate wie bisher nur lesend, siehe [`super::sign::system_roots`]).
+//! Ort: `<Datenordner>\pdf-trust\` – nur dort, portabel und in den Sicherungen des Datenordners. Diese Liste ist
+//! der **einzige** Vertrauensanker der Signaturprüfung: Windows-Zertifikatspeicher und andere Stammzertifikate des
+//! Systems werden dafür **weder gelesen noch geändert** (siehe [`super::sign::Trust`]).
 //!
 //! Regeln:
 //! - Paneldeck schreibt nur Dateien `<SHA-256 des Zertifikats>.cer` (DER, 64 Kleinbuchstaben-Hex) – der Dateiname

@@ -52,7 +52,7 @@ Several PDFs can be signed in one run (invisible or box). The signature is appen
 
 ## Verifying signatures
 
-The tool **Verify signatures** only reads the files (several at once): integrity of the signed range, the CMS signature and the certificate chain against the **system root certificates** (read-only) plus your **own trust list**. Results per signature: *valid*, *valid, issuer not trusted* (e.g. self-signed), *invalid*, *indeterminate*; plus "changed after signing", the trust anchor and notes. **Revocation is not checked** (that would need the internet) – Paneldeck always says so. The signing time shown is the time claimed by the signer (no timestamp).
+The tool **Verify signatures** only reads the files (several at once): integrity of the signed range, the CMS signature and the certificate chain. **Trusted only if the certificate (or a root of its chain) is in your trust list** – Paneldeck does not read the system's root certificates for this (Windows certificate stores, ca-certificates, keychain); even a signature from a public certificate authority only counts as trusted once you add its root certificate to the list. Results per signature: *valid*, *valid, issuer not trusted* (e.g. self-signed), *invalid*, *indeterminate*; plus "changed after signing", the trust anchor and notes. **Revocation is not checked** (that would need the internet) – Paneldeck always says so. The signing time shown is the time claimed by the signer (no timestamp).
 
 ### Own trust list (`pdf-trust`)
 

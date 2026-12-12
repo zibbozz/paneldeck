@@ -343,3 +343,33 @@ fn agents_never_get_redact_or_sign() {
     // Keine Werkzeugbezeichnung, die nach Schwärzen/Signieren klingt, landet je in der Liste für Agenten.
     assert!(TOOLS.iter().all(|t| !t.contains("redact") && !t.contains("sign") && !t.contains("verify")));
 }
+
+#[test]
+fn verify_trusts_only_the_own_list() {
+    // Entscheidung „Vertrauensliste“ (2026-12-12): einziger Vertrauensanker ist `pdf-trust`. Ohne Liste bzw. mit leerer
+    // Liste gibt es keinen einzigen Anker – auch keine Stammzertifikate des Systems (davon hat jedes Windows viele).
+    use super::sign::job::trust_for;
+    use super::sign::keys::PfxSigner;
+    use super::sign::{sign, verify, SignRequest};
+    let d = tmp("onlyown");
+    let dir = trust::dir(&d.join("daten"));
+    assert!(trust_for(None).roots.is_empty());
+    assert!(trust_for(Some(&dir)).roots.is_empty(), "Ordner fehlt → keine Anker");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(trust_for(Some(&dir)).roots.is_empty(), "leere Liste → keine Anker");
+
+    // Kette Test-CA → Erika: vertrauenswürdig nur mit der CA (oder dem Zertifikat selbst) in der Liste.
+    let (ca, _) = self_signed_p256("Liste-CA", false);
+    let leaf = issued_by("Liste-CA", "Erika Liste");
+    let (_, leaf_key) = self_signed_p256("Erika Liste", true);
+    let signer = PfxSigner::from_der(&leaf_key, vec![leaf.clone(), ca.clone()]).unwrap();
+    let out = sign(&test_pdf(false), &signer, &SignRequest::default()).unwrap();
+    let status = || verify(&out, &trust_for(Some(&dir))).unwrap()[0].status.clone();
+    assert_eq!(status(), SigStatus::ValidUntrusted, "CA mitgeliefert, aber nicht in der Liste");
+    trust::add(&dir, &ca).unwrap();
+    assert_eq!(trust_for(Some(&dir)).roots, vec![ca.clone()], "genau die Liste, nichts dazu");
+    assert_eq!(status(), SigStatus::Valid, "Stammstelle der Kette in der Liste");
+    trust::remove(&dir, &trust::fingerprint(&ca)).unwrap();
+    assert_eq!(status(), SigStatus::ValidUntrusted);
+    std::fs::remove_dir_all(&d).unwrap();
+}

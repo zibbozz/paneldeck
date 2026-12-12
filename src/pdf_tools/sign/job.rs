@@ -94,10 +94,11 @@ pub struct SignInfo {
     pub error: Option<String>,
 }
 
-/// Vertrauensanker: System-Stammzertifikate (nur lesend) plus die eigene Liste im Datenordner.
+/// Vertrauensanker: nur die eigene Liste im Datenordner (`pdf-trust`); ohne Ordner gibt es keinen Anker.
+/// Stammzertifikate des Systems werden nie gelesen (Entscheidung „Vertrauensliste“ vom 2026-12-12).
 pub fn trust_for(trust_dir: Option<&Path>) -> Trust {
     let own = trust_dir.map(trust::load).unwrap_or_default();
-    Trust::system_plus(&own)
+    Trust::own_list(&own)
 }
 
 /// Signaturen prüfen und leere Felder auflisten.

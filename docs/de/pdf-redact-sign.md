@@ -52,7 +52,7 @@ Mehrere PDFs lassen sich in einem Lauf signieren (unsichtbar oder mit Kasten). D
 
 ## Signaturen prüfen
 
-Das Werkzeug **Signaturen prüfen** liest die Dateien nur (auch mehrere): Unversehrtheit des signierten Bereichs, die CMS-Signatur und die Zertifikatskette gegen die **Stammzertifikate des Systems** (nur lesend) plus die **eigene Vertrauensliste**. Ergebnis je Signatur: *gültig*, *gültig, Aussteller nicht vertrauenswürdig* (z. B. selbst signiert), *ungültig*, *nicht prüfbar*; dazu „nach dem Signieren geändert“, der Vertrauensanker und Hinweise. **Der Sperrstatus wird nicht geprüft** (das bräuchte Internet) – Paneldeck sagt das immer dazu. Die angezeigte Signierzeit ist die vom Unterzeichner behauptete (kein Zeitstempel).
+Das Werkzeug **Signaturen prüfen** liest die Dateien nur (auch mehrere): Unversehrtheit des signierten Bereichs, die CMS-Signatur und die Zertifikatskette. **Vertrauenswürdig nur, wenn das Zertifikat (oder eine Stammstelle der Kette) in deiner Vertrauensliste steht** – die Stammzertifikate des Systems (Windows-Zertifikatspeicher, ca-certificates, Schlüsselbund) liest Paneldeck dafür nicht; auch eine Signatur einer öffentlichen Zertifizierungsstelle gilt erst als vertrauenswürdig, wenn du deren Stammzertifikat in die Liste aufnimmst. Ergebnis je Signatur: *gültig*, *gültig, Aussteller nicht vertrauenswürdig* (z. B. selbst signiert), *ungültig*, *nicht prüfbar*; dazu „nach dem Signieren geändert“, der Vertrauensanker und Hinweise. **Der Sperrstatus wird nicht geprüft** (das bräuchte Internet) – Paneldeck sagt das immer dazu. Die angezeigte Signierzeit ist die vom Unterzeichner behauptete (kein Zeitstempel).
 
 ### Eigene Vertrauensliste (`pdf-trust`)
 

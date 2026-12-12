@@ -5,6 +5,9 @@
 //! (`NCryptSignHash`). Bei Smartcards fragt Windows bzw. der Kartentreiber selbst nach der PIN – Paneldeck sieht sie
 //! nie. Die Kette wird nur aus dem lokalen Speicher/Cache gebaut (`CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL`, kein
 //! Nachladen über das Netz).
+//!
+//! Geöffnet wird ausschließlich „MY“ des Benutzers (zum Signieren). Stammzertifikate („ROOT“, Benutzer oder Computer)
+//! liest Paneldeck nicht: Vertrauensanker der Prüfung ist allein die eigene Liste `pdf-trust` ([`super::Trust`]).
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -44,11 +47,11 @@ impl Drop for Store {
     }
 }
 
-fn open_system_store(name: &str, machine: bool) -> Option<Store> {
-    let w = wide(name);
-    let loc = if machine { CERT_SYSTEM_STORE_LOCAL_MACHINE } else { CERT_SYSTEM_STORE_CURRENT_USER };
+/// „Eigene Zertifikate“ (`MY`) des Benutzers, nur lesend – der einzige Speicher, den Paneldeck öffnet.
+fn open_my_store() -> Option<Store> {
+    let w = wide("MY");
     let h = unsafe {
-        CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, loc | CERT_STORE_READONLY_FLAG | CERT_STORE_OPEN_EXISTING_FLAG, w.as_ptr() as *const c_void)
+        CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER | CERT_STORE_READONLY_FLAG | CERT_STORE_OPEN_EXISTING_FLAG, w.as_ptr() as *const c_void)
     };
     (!h.is_null()).then_some(Store(h))
 }
@@ -96,7 +99,7 @@ fn describe(der_bytes: &[u8]) -> (String, String, String, bool) {
 /// Zertifikate des Benutzers mit privatem Schlüssel, die signieren dürfen (inkl. Smartcard-Zertifikate, die Windows
 /// beim Einstecken der Karte dort einträgt). Nur lesend.
 pub fn list_signing_certs() -> Vec<StoreCert> {
-    let Some(store) = open_system_store("MY", false) else { return Vec::new() };
+    let Some(store) = open_my_store() else { return Vec::new() };
     list_in_store(&store, true)
 }
 
@@ -119,26 +122,6 @@ fn list_in_store(store: &Store, need_key: bool) -> Vec<StoreCert> {
             let Some(t) = thumbprint(ctx) else { continue };
             let (subject, issuer, not_after, expired) = describe(&der_bytes);
             out.push(StoreCert { thumbprint: t, subject, issuer, not_after, expired });
-        }
-    }
-    out
-}
-
-/// Stammzertifikate (Benutzer und Computer), nur lesend – Vertrauensanker der Signaturprüfung.
-pub fn root_certificates() -> Vec<Vec<u8>> {
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    for machine in [false, true] {
-        let Some(store) = open_system_store("ROOT", machine) else { continue };
-        let mut ctx: *const CERT_CONTEXT = null();
-        loop {
-            ctx = unsafe { CertEnumCertificatesInStore(store.0, ctx) };
-            if ctx.is_null() {
-                break;
-            }
-            let d = unsafe { cert_der(ctx) };
-            if !out.contains(&d) {
-                out.push(d);
-            }
         }
     }
     out
@@ -201,7 +184,7 @@ impl NcryptSigner {
     /// Öffnet das Zertifikat mit diesem Fingerabdruck aus „Eigene Zertifikate“ und holt ein Handle auf den
     /// privaten Schlüssel (bei Smartcards kann Windows dabei bzw. beim Signieren nach der PIN fragen).
     pub fn from_store(thumb: &[u8; 20]) -> Result<NcryptSigner, SignError> {
-        let store = open_system_store("MY", false).ok_or_else(|| SignError::Key(crate::pdf_tools::tr("Zertifikatsspeicher nicht lesbar", "Certificate store not readable")))?;
+        let store = open_my_store().ok_or_else(|| SignError::Key(crate::pdf_tools::tr("Zertifikatsspeicher nicht lesbar", "Certificate store not readable")))?;
         let blob = CRYPT_INTEGER_BLOB { cbData: 20, pbData: thumb.as_ptr() as *mut u8 };
         let ctx = unsafe {
             CertFindCertificateInStore(store.0, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, &blob as *const _ as *const c_void, null())

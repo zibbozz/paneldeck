@@ -10,8 +10,10 @@
 //!   Gebrauch im Speicher überschrieben, soweit sie durch Paneldeck laufen.
 //! * Sichtbarer Kasten (Name, Datum, Grund, Ort, optional Bild) an frei gewählter Stelle oder in einem vorhandenen,
 //!   leeren Signaturfeld; oder unsichtbar.
-//! * Prüfen ([`verify`]): nur lesend, offline – Unversehrtheit (ByteRange), CMS-Signatur, Kette gegen
-//!   System-Stammzertifikate plus eigene Vertrauensliste. Sperrstatus wird **nicht** geprüft (das bräuchte Internet).
+//! * Prüfen ([`verify`]): nur lesend, offline – Unversehrtheit (ByteRange), CMS-Signatur, Kette gegen die eigene
+//!   Vertrauensliste (`<Datenordner>\pdf-trust\`, Entscheidung „Vertrauensliste“ vom 2026-12-12) als **einzige**
+//!   Vertrauensanker: Stammzertifikate des Systems werden dafür weder gelesen noch genutzt. Sperrstatus wird **nicht**
+//!   geprüft (das bräuchte Internet).
 
 pub mod job;
 pub mod keys;
@@ -414,31 +416,18 @@ pub struct SigInfo {
     pub chain: Vec<Vec<u8>>,
 }
 
-/// Vertrauensanker für die Prüfung: System-Stammzertifikate plus eigene Liste (DER).
+/// Vertrauensanker für die Prüfung (DER): ausschließlich die eigene Vertrauensliste ([`super::trust::load`]).
+/// Vertrauenswürdig ist eine Signatur nur, wenn das Zertifikat oder eine Stammstelle seiner Kette darin steht –
+/// Stammzertifikate des Systems (Windows-Speicher „ROOT“, ca-certificates, Schlüsselbund) zählen nicht.
 #[derive(Clone, Debug, Default)]
 pub struct Trust {
     pub roots: Vec<Vec<u8>>,
 }
 
 impl Trust {
-    /// System-Stammzertifikate (nur lesend) plus `extra` (eigene Vertrauensliste, [`super::trust::load`]).
-    pub fn system_plus(extra: &[Vec<u8>]) -> Trust {
-        let mut roots = system_roots();
-        roots.extend(extra.iter().cloned());
-        Trust { roots }
-    }
-}
-
-/// Stammzertifikate des Systems, nur gelesen. Windows: Speicher „ROOT“ (Benutzer + Computer); Linux/macOS: über
-/// `rustls-native-certs` (ca-certificates bzw. Schlüsselbund).
-pub fn system_roots() -> Vec<Vec<u8>> {
-    #[cfg(windows)]
-    {
-        winstore::root_certificates()
-    }
-    #[cfg(not(windows))]
-    {
-        rustls_native_certs::load_native_certs().certs.into_iter().map(|c| c.as_ref().to_vec()).collect()
+    /// Nur die Zertifikate der eigenen Vertrauensliste.
+    pub fn own_list(list: &[Vec<u8>]) -> Trust {
+        Trust { roots: list.to_vec() }
     }
 }
 
@@ -464,7 +453,7 @@ pub fn certs_from_bytes(b: &[u8]) -> Vec<Vec<u8>> {
 pub fn verify(pdf: &[u8], trust: &Trust) -> Result<Vec<SigInfo>, String> {
     let mut store = TrustStore::new();
     for r in &trust.roots {
-        // Unlesbare Einträge des Systemspeichers überspringen.
+        // Unlesbare Einträge der Vertrauensliste überspringen.
         let _ = store.add_der_certificate(r);
     }
     let set = TrustStoreSet::new().with_sig_store(store);
