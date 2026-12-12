@@ -48,6 +48,7 @@ mod chat_agent_ui;
 mod chat_ui;
 mod cleanup_ui;
 mod pdf_tools_ui;
+mod ctxmenu;
 mod claude_status;
 mod data;
 mod dialogs;
@@ -1232,8 +1233,14 @@ pub struct App {
     pending_actions: Vec<Action>,
     start_in_tray: bool,
     win_autostart: crate::integration::Status,
-    win_context: crate::integration::Status,
     win_probed: bool,
+    /// Kontextmenü (#525): Zustand auf dem System, schon geprüft, Windows-11-Paket, gesammelte Aufrufe.
+    ctx_status: crate::integration::Status,
+    ctx_probed: bool,
+    ctx_win11: crate::ctxmenu::win11::State,
+    /// Laufende Registrierung bzw. Entfernung des Windows-11-Pakets (#525): Ergebnis = neuer Zustand oder Fehler.
+    ctx_win11_job: Option<std::sync::mpsc::Receiver<Result<crate::ctxmenu::win11::State, String>>>,
+    ctx_collect: crate::ctxmenu::Collector,
     composer_open: bool,
     composer_text: String,
     composer_keep: bool,
@@ -1666,8 +1673,12 @@ impl App {
             pending_actions: Vec::new(),
             start_in_tray: crate::cli::get().tray,
             win_autostart: crate::integration::Status::Off,
-            win_context: crate::integration::Status::Off,
             win_probed: false,
+            ctx_status: crate::integration::Status::Off,
+            ctx_probed: false,
+            ctx_win11: crate::ctxmenu::win11::State::Unsupported,
+            ctx_win11_job: None,
+            ctx_collect: Default::default(),
             composer_open: false,
             composer_text: saved.composer_draft.clone(),
             composer_keep: false,
@@ -1828,7 +1839,13 @@ impl App {
         // Start aus dem Explorer-Kontextmenü: Sitzung im übergebenen Ordner öffnen.
         let cli = crate::cli::get();
         if let Some(p) = &cli.open {
-            let _ = app.open_folder(&cc.egui_ctx, p, cli.claude, None);
+            let _ = app.open_folder(&cc.egui_ctx, p, cli.claude, None, None);
+        }
+        // Kontextmenü (#525): Übernahme beim ersten Start mit 3.11.0 bzw. ein eigenes Menü nachziehen; ein Aufruf, der
+        // diesen Start ausgelöst hat, sammelt etwas länger (weitere Prozesse des Explorers kommen beim Start hinzu).
+        app.ctx_startup();
+        if let Some((call, paths)) = &cli.ctx {
+            app.ctx_push(&cc.egui_ctx, call.clone(), paths.clone(), None, crate::ctxmenu::STARTUP_WINDOW);
         }
         app.want_focus = Some(app.focused);
         if let Some(n) = startup_note {
@@ -1884,7 +1901,8 @@ impl App {
     /// `from_hub` = angestoßen aus einem Hub-Terminal (`paneldeck --open` dort, möglicherweise von einem Agenten): dann
     /// Optionen wie bei Sitzungen über MCP (#182): ohne die Rechte erweiternden Wertoptionen der Standards und mit
     /// ausdrücklichem Permission-Mode (`ClaudeOpts::for_agent`).
-    fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>) -> u64 {
+    /// `profile`: Terminal-Profil (Kontextmenü „Terminal hier öffnen ▸“, #525); None = Standardprofil des Projekts.
+    fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>) -> u64 {
         let from_hub = origin.is_some();
         // Aus einer Sitzung heraus (#386): Fenster und Projekt dieser Sitzung (wie Kinder über `create_session`), nicht das
         // gerade angezeigte Projekt – sonst landete ein Agent über `paneldeck --open` in einem für ihn gesperrten Projekt.
@@ -1906,13 +1924,19 @@ impl App {
         };
         let claude_opts = from_hub.then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
         let home = from_hub.then_some((Some(window), Some(project)));
-        self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
+        self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, profile, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
     }
 
     fn handle_ipc(&mut self, ctx: &egui::Context) {
+        self.ctx_poll(ctx);
         let cmds: Vec<IpcCmd> = self.hook_server.as_ref().map(|h| h.cmd_rx.try_iter().collect()).unwrap_or_default();
         for c in cmds {
             self.from_tray(ctx);
+            if let IpcCmd::Ctx { call, paths, origin } = c {
+                // Kontextmenü (#525): sammeln (Explorer startet je Datei einen Prozess), ausgeführt in `ctx_poll`.
+                self.ctx_push(ctx, call, paths, origin, crate::ctxmenu::WINDOW);
+                continue;
+            }
             if let IpcCmd::Edit { path, origin } = c {
                 // `paneldeck --edit <datei>` (#54): im Editor-Reiter öffnen (keine Sitzung, keine Agenten-Kette). Ein
                 // Linux-Pfad gilt in der Sitzung, aus der der Aufruf kam (sonst in der WSL-Standard-Distribution, #392).
@@ -1936,7 +1960,7 @@ impl App {
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
                 // `C:\…`; `open_folder` wählt dann die passende Shell.
                 let path = self.cli_path(&path, origin).unwrap_or(path);
-                let id = self.open_folder(ctx, &path, claude, origin);
+                let id = self.open_folder(ctx, &path, claude, origin, None);
                 if origin.is_some() && taint::on_create(&mut self.entries, origin, id) {
                     self.save_state();
                 }
@@ -4606,7 +4630,7 @@ impl App {
             }
             Action::NewSessionAt(dir) => {
                 // Wie „Hier öffnen“ (#392): ein WSL-Ordner bekommt die WSL-Shell seiner Distribution.
-                self.open_folder(ctx, &dir, false, None);
+                self.open_folder(ctx, &dir, false, None, None);
             }
             Action::OpenPalette => self.palette = Some(Palette { query: String::new(), sel: 0 }),
             Action::EditorFormat(op) => self.editor_format_active(ctx, op),

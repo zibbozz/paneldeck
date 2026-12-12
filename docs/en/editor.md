@@ -9,7 +9,7 @@ The **Editor** tab is a plain text editor inside Paneldeck, independent of the t
 ## Files and folders
 - **Open folder …** (**Ctrl+Shift+O**) shows a folder as a tree on the left (**Toggle folder tree** hides it); **Close folder** closes it again. In the tree, a click opens a file in the focused split; the context menu has *Open to the side*, *Copy path*, *Show in Explorer* and *Open as root folder*.
 - **Open file …**, **New file** and **Recent** (*Recent files* / *Recent folders*, *Clear list*).
-- **Explorer:** with the switch *Open in Paneldeck editor* in *Settings → General → Windows integration* a right-click on any file opens it here ([Windows integration](windows-integration.md#open-in-paneldeck-editor)); from the command line: [`paneldeck.exe --edit <file>`](command-line.md#--edit-file).
+- **Explorer:** with the entry *Open in Paneldeck* of the context menu (*Settings → General → Context menu*) a right-click on a file opens it here; *Open folder in the editor* and *Compare two files* are there too ([Windows integration](windows-integration.md#explorer-context-menu)); from the command line: [`paneldeck.exe --edit <file>`](command-line.md#--edit-file).
 - Paneldeck remembers the open folder, the tabs (with cursor and scroll position), the split layout and the recent lists (`editor-state.json` in the data folder).
 - **Files in WSL:** you can open and save files in a WSL distribution (`\\wsl.localhost\<distro>\…`, e.g. via *Open file …* or Ctrl+click on a Linux path in a terminal); they are loaded in the background. For such files the context menus also offer *Copy as Linux path*. `paneldeck.exe --edit /home/me/x` from a WSL session opens the file of that distribution. Agents stay limited to local Windows files (see [Agents](#agents)).
 

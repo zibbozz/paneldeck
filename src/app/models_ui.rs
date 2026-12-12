@@ -1038,6 +1038,8 @@ pub(super) struct NewChatDlg {
     pub project: Option<u64>,
     /// Systemprompt des neuen Chats (#479): Standard des Modells, keiner oder ein Eintrag der Bibliothek.
     pub prompt: crate::user_prompts::Choice,
+    /// Text im Eingabefeld des neuen Chats (Kontextmenü „An Chat übergeben“, #525).
+    pub draft: Option<String>,
 }
 
 /// Standard-Home-Ordner lokaler Chats (#507): die Einstellung (`agent_tools.home_folder`), sonst der Benutzerordner.
@@ -1143,7 +1145,7 @@ impl NewChatDlg {
             None => (servers.first().map(|s| s.id.clone()).unwrap_or_default(), String::new()),
         };
         let home = cwd.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| chat_home(&settings.agent_tools.home_folder, &super::home_dir()));
-        let mut d = NewChatDlg { server, model, title: String::new(), home, extra_dirs: Vec::new(), group, window: None, project: None, prompt: Default::default() };
+        let mut d = NewChatDlg { server, model, title: String::new(), home, extra_dirs: Vec::new(), group, window: None, project: None, draft: None, prompt: Default::default() };
         d.fix_model(servers);
         d
     }
@@ -1490,7 +1492,13 @@ impl super::App {
                 // Titel und Home-Ordner (#507): leer = automatischer Name bzw. Ordner des Projekts, sonst Standard-Home-Ordner.
                 let title = Some(d.title.trim().to_string()).filter(|t| !t.is_empty());
                 let cwd = Some(d.home.trim().to_string()).filter(|c| !c.is_empty());
-                self.new_session(ctx, super::NewOpts { cwd, name: title, group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), sys_prompt: Some(sys_prompt), extra_dirs: d.extra_dirs.clone(), ..super::NewOpts::default() });
+                let id = self.new_session(ctx, super::NewOpts { cwd, name: title, group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), sys_prompt: Some(sys_prompt), extra_dirs: d.extra_dirs.clone(), ..super::NewOpts::default() });
+                if let Some(t) = d.draft.take()
+                    && let Some(c) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut())
+                {
+                    c.draft = t;
+                    c.focus_input = true;
+                }
                 return;
             }
         }

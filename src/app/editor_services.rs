@@ -24,8 +24,6 @@ pub(super) struct EditorServices {
     pub find: find::Results,
     /// Dateien, die im Editor geöffnet werden sollen (`--edit` beim Start und von einer zweiten Instanz).
     pub open_queue: Vec<PathBuf>,
-    /// Explorer-Eintrag „In Paneldeck-Editor öffnen“ (Stand der Registry, unter *Einstellungen → Allgemein → Windows-Integration*).
-    pub edit_context: crate::integration::Status,
     /// Text des Feldes „Ausschlussmuster“, solange der Tab offen ist (gespeichert wird bereinigt).
     pub(super) excludes_buf: Option<String>,
     /// Zeilen der eigenen Sprach-Zuordnungen (Muster, Sprache), solange sie bearbeitet werden (#312).
@@ -37,7 +35,7 @@ pub(super) struct EditorServices {
 
 impl Default for EditorServices {
     fn default() -> Self {
-        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), edit_context: crate::integration::Status::Off, excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
+        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
     }
 }
 
@@ -344,7 +342,7 @@ impl App {
         });
         // Tutorial (#143): Ziel „Editor-Einstellungen“ liegt im Baum; hier nur der Inhalt der Seite.
         let _ = top;
-        link(ui, cx, lang.t("Explorer: „In Paneldeck-Editor öffnen“:", "Explorer: “Open in Paneldeck editor”:"), Page::GeneralIntegration);
+        link(ui, cx, lang.t("Kontextmenü „In Paneldeck öffnen“:", "Context menu “Open in Paneldeck”:"), Page::GeneralContextMenu);
         link(ui, cx, lang.t("Was Agenten im Editor dürfen:", "What agents may do in the editor:"), Page::AgentsEditor);
     }
 
@@ -806,38 +804,6 @@ impl App {
         });
         super::tutorial::spot_since(ui, Spot::EditorAgentSwitches, top);
         link(ui, cx, lang.t("Stufe der Agenten-Schnittstelle:", "Level of the agent interface:"), Page::AgentsAccess);
-    }
-
-    /// Zeile „In Paneldeck-Editor öffnen“ unter *Einstellungen → Allgemein → Windows-Integration* (nur Windows). Fehler
-    /// gehen an den Aufrufer.
-    pub(super) fn edit_context_row(&mut self, ui: &mut Ui, cx: &RowCx, exe: &Path) -> Option<String> {
-        if !cfg!(windows) {
-            return None;
-        }
-        let lang = cx.lang;
-        let mut err = None;
-        srow(ui, cx, "edit_context", |ui| {
-            let mut v = self.editor_svc.edit_context.is_mine();
-            if style::toggle(ui, &mut v).changed() {
-                // Der Menütext landet in der Registry: in der gespeicherten Sprache, nicht in der von `--lang`.
-                let shown = state::lang();
-                state::set_lang(state::persisted_lang(self.settings.language));
-                let r = crate::integration::set_edit_context(v, exe);
-                state::set_lang(shown);
-                match r {
-                    Ok(()) => self.editor_svc.edit_context = if v { crate::integration::Status::Mine } else { crate::integration::Status::Off },
-                    Err(e) => err = Some(e),
-                }
-            }
-            if let Some(cmd) = self.editor_svc.edit_context.other() {
-                let text = match lang {
-                    Lang::De => format!("Der Eintrag zeigt auf ein anderes Paneldeck:\n{cmd}\n\nEinschalten übernimmt ihn für diese Instanz."),
-                    Lang::En => format!("The entry points to another Paneldeck:\n{cmd}\n\nTurning it on takes it over for this instance."),
-                };
-                ui.label(RichText::new(lang.t("→ anderes Paneldeck", "→ another Paneldeck")).small().color(crate::style::ui().warning)).on_hover_text(text);
-            }
-        });
-        err
     }
 
     // ───────────────────────── Brücke zum Editor (Oberfläche des Editor-Reiters) ─────────────────────────

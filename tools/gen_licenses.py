@@ -47,7 +47,7 @@ def collect():
             cwd=ROOT, capture_output=True, text=True, check=True, encoding="utf-8").stdout)
         for p in meta["packages"]:
             packages.setdefault(p["id"], p)
-    own = {i for i, p in packages.items() if p["name"] in ("paneldeck", "paneldeck-ls")}
+    own = {i for i, p in packages.items() if p["name"] in ("paneldeck", "paneldeck-ls", "paneldeck-shell")}
     entries = []  # (name, version, license, [(dateiname, text)])
     for p in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
         if p["id"] in own:

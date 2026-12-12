@@ -792,6 +792,9 @@ pub enum IpcCmd {
     /// `--edit <datei>` (#54): Datei im Editor-Reiter öffnen (schreibt in keine Sitzung, keine Agenten-Kette).
     /// `origin`: Absender (nur bei einem Linux-Pfad ermittelt, #392 – er wird nach dessen Sitzung aufgelöst).
     Edit { path: String, origin: Option<crate::platform::process::PeerChain> },
+    /// `--ctx <aktion> <pfade…>` (#525): Eintrag des Kontextmenüs. Der Hub sammelt Einzelaufrufe ([`crate::ctxmenu::Collector`]).
+    /// `origin` wie bei `Open` (eine neue Terminal-Sitzung erbt die Agenten-Kette des Absenders).
+    Ctx { call: crate::ctxmenu::Call, paths: Vec<String>, origin: Option<crate::platform::process::PeerChain> },
 }
 
 pub struct HookServer {
@@ -988,6 +991,11 @@ fn handle_connection(
                 *origin = peer_chain(&s);
             }
         }
+        if let IpcCmd::Ctx { origin, .. } = &mut cmd {
+            // Absender bestimmen (für die Agenten-Kette einer neuen Sitzung); nicht zu ermitteln = ohne Kette (der
+            // Explorer ist kein Agent; eine Claude-Sitzung öffnet `--ctx` nie).
+            *origin = peer_chain(&s);
+        }
         if let IpcCmd::Open { origin, .. } = &mut cmd {
             // Absender sofort bestimmen; ist er nicht zu ermitteln (schon beendet …), wird nichts geöffnet (#152).
             match peer_chain(&s) {
@@ -1021,6 +1029,11 @@ fn parse_cmd(raw: &str, token: &str) -> Option<IpcCmd> {
         "show" => Some(IpcCmd::Show),
         "open" => Some(IpcCmd::Open { path: v.get("path")?.as_str()?.to_string(), claude: v.get("claude").and_then(|c| c.as_bool()).unwrap_or(false), origin: None }),
         "edit" => Some(IpcCmd::Edit { path: v.get("path")?.as_str()?.to_string(), origin: None }),
+        "ctx" => {
+            let call = crate::ctxmenu::Call::parse(v.get("action")?.as_str()?)?;
+            let paths: Vec<String> = v.get("paths")?.as_array()?.iter().filter_map(|p| p.as_str().map(str::to_string)).take(1000).collect();
+            (!paths.is_empty()).then_some(IpcCmd::Ctx { call, paths, origin: None })
+        }
         _ => None,
     }
 }
@@ -1042,6 +1055,7 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
         IpcCmd::Show => json!({"token": token, "cmd": "show"}),
         IpcCmd::Open { path, claude, .. } => json!({"token": token, "cmd": "open", "path": path, "claude": claude}),
         IpcCmd::Edit { path, .. } => json!({"token": token, "cmd": "edit", "path": path}),
+        IpcCmd::Ctx { call, paths, .. } => json!({"token": token, "cmd": "ctx", "action": call.spec(), "paths": paths}),
     };
     if stream.write_all(body.to_string().as_bytes()).is_err() {
         return false;
@@ -2463,6 +2477,16 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(parse_cmd(r#"{"token":"t","cmd":"edit"}"#, "t"), None, "ohne Pfad");
+        // Kontextmenü (#525): Aktion und Pfade; unbekannte Aktion oder keine Pfade = nichts
+        let call = crate::ctxmenu::Call::parse("terminal:3").unwrap();
+        assert!(forward_to_running(&dir, &IpcCmd::Ctx { call: call.clone(), paths: vec!["C:\\a".into(), "C:\\b".into()], origin: None }));
+        match srv.cmd_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+            IpcCmd::Ctx { call: c, paths, .. } => assert!(c == call && paths == ["C:\\a", "C:\\b"]),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(parse_cmd(r#"{"token":"t","cmd":"ctx","action":"rm","paths":["x"]}"#, "t"), None);
+        assert_eq!(parse_cmd(r#"{"token":"t","cmd":"ctx","action":"open","paths":[]}"#, "t"), None);
+        assert_eq!(parse_cmd(r#"{"token":"x","cmd":"ctx","action":"open","paths":["a"]}"#, "t"), None);
         assert_eq!(parse_cmd(r#"{"token":"u","cmd":"edit","path":"C:\\y"}"#, "t"), None, "falscher Token");
         // veraltete Datei (falscher Port) → keine Bestätigung
         write_ipc_file(&dir, 1, "x");

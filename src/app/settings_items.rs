@@ -178,7 +178,6 @@ pub(super) fn on_page(p: Page) -> impl Iterator<Item = &'static Item> {
 fn build() -> Vec<Item> {
     use Page::*;
     let win = cfg!(windows);
-    let mac = cfg!(target_os = "macos");
     let mut v = vec![
         // ---- Allgemein › Sprache & Start
         it(GeneralStart, "language", ("Sprache", "Language"), NO, &["deutsch", "english", "englisch", "german", "language"], Def::None),
@@ -231,32 +230,38 @@ fn build() -> Vec<Item> {
         )
         .risky(),
     ];
-    if !mac {
-        v.push(
-            it(
-                GeneralIntegration,
-                "context_menu",
-                if win { ("Explorer-Kontextmenü", "Explorer context menu") } else { ("Dateimanager: „In Paneldeck öffnen“", "File manager: “Open in Paneldeck”") },
-                if win {
-                    ("Rechtsklick auf Ordner: „In Paneldeck öffnen“ / „Mit Claude starten“", "Right-click a folder: “Open in Paneldeck” / “Start with Claude”")
-                } else {
-                    ("Rechtsklick auf Ordner in Dolphin und Nemo; in Nautilus unter „Skripte“. Ausschalten entfernt die Dateien wieder.", "Right-click a folder in Dolphin and Nemo; in Nautilus under “Scripts”. Turning it off removes the files again.")
-                },
-                &["rechtsklick", "right-click", "ordner", "folder", "kontextmenü", "context menu", "explorer"],
-                Def::A { modified: |a| a.win_context.is_mine(), reset: Some(App::reset_context_menu) },
-            )
-            .risky(),
-        );
-    }
+    // ---- Allgemein › Kontextmenü (#525)
+    v.push(
+        it(
+            GeneralContextMenu,
+            "context_menu",
+            ("Einträge der Gruppe „Paneldeck ▸“", "Entries of the group “Paneldeck ▸”"),
+            ("Jeder Eintrag einzeln; ein Eintrag erscheint nur, wenn er zur Auswahl passt. Neue Einträge sind aus.", "Each entry on its own; an entry only appears when it fits the selection. New entries are off."),
+            &["rechtsklick", "right-click", "ordner", "folder", "datei", "file", "kontextmenü", "context menu", "explorer", "finder", "dolphin", "nautilus", "nemo", "thunar", "vergleichen", "compare", "editor", "chat", "projekt", "project", "img2img", "pdf"],
+            Def::A { modified: |a| a.settings.context_menu.any_on(), reset: Some(App::reset_context_menu) },
+        )
+        .risky(),
+    );
+    v.push(
+        it(
+            GeneralContextMenu,
+            "ctx_profile_submenu",
+            ("„Terminal hier öffnen“ mit Profilen", "“Open terminal here” with profiles"),
+            ("Als Untermenü: Standard und jedes Terminal-Profil", "As a submenu: default and every terminal profile"),
+            &["profil", "profile", "untermenü", "submenu", "kontextmenü", "context menu"],
+            Def::A { modified: |a| a.settings.context_menu.profile_submenu, reset: Some(App::reset_ctx_profile_submenu) },
+        )
+        .risky(),
+    );
     if win {
         v.push(
             it(
-                GeneralIntegration,
-                "edit_context",
-                ("Explorer: „In Paneldeck-Editor öffnen“", "Explorer: “Open in Paneldeck editor”"),
-                ("Rechtsklick auf eine Datei öffnet sie in einem neuen Editor-Tab (alle Dateiarten)", "Right-click a file to open it in a new editor tab (all file types)"),
-                &["editor", "datei", "file", "kontextmenü", "context menu", "rechtsklick", "right-click"],
-                Def::A { modified: |a| a.editor_svc.edit_context.is_mine(), reset: Some(App::reset_edit_context) },
+                GeneralContextMenu,
+                "ctx_win11",
+                ("Im ersten Windows-11-Menü (experimentell)", "In the first Windows 11 menu (experimental)"),
+                ("Gruppe direkt im neuen Rechtsklickmenü statt unter „Weitere Optionen anzeigen“ (Paket, auf diesem Rechner signiert; Administratorrechte)", "Group directly in the new right-click menu instead of under “Show more options” (package signed on this computer; admin rights)"),
+                &["windows 11", "kontextmenü", "context menu", "weitere optionen", "more options", "experimentell", "experimental"],
+                Def::A { modified: |a| a.settings.context_menu.win11, reset: Some(App::reset_ctx_win11) },
             )
             .risky(),
         );

@@ -680,7 +680,7 @@ do_build() {
   else
     [ -f "$STATE" ] && echo "Anderer Stand als in $STATE ($(st meta "$STATE" src), $(st meta "$STATE" opts)) – Build von vorn"
     # W6: Dateien früherer Läufe dieser Version löschen – nichts aus einem alten Probelauf darf in SHA256SUMS.txt oder ins Release.
-    rm -rf "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha256" "dist/Paneldeck-Setup-$V.exe" "dist/Paneldeck-Setup-$V-full.exe" \
+    rm -rf "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/shell-$V" "dist/paneldeck-$V.sha256" "dist/Paneldeck-Setup-$V.exe" "dist/Paneldeck-Setup-$V-full.exe" \
       "dist/paneldeck-$V-windows-x64.zip" "dist/paneldeck-$V-windows-x64-full.zip" "dist/langpack-$V" "dist/llamacpp-$V" "dist/sums-$V" \
       "dist/cudapack-$V" "dist/paneldeck-$V-cuda-pack.zip" "dist/paneldeck-$V-cuda-pack-sd.zip" \
       "dist/gh-title-$V.txt" "dist/gh-notes-$V.md" "dist/release-notes-$V.md" "$REL_DIR/publish"
@@ -732,7 +732,18 @@ do_build() {
       LS_VER="$("dist/paneldeck-ls-$V.exe" --version 2>&1 | tr -d '\r' || true)"
       [ "$LS_VER" = "paneldeck-ls $V" ] || { echo "paneldeck-ls.exe meldet '$LS_VER' statt 'paneldeck-ls $V' – veraltete Datei aus $LS_EXE?"; exit 1; }
     fi
-    for f in "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe"; do
+    # Windows-11-Kontextmenü (#525): paneldeck_shell.dll aus demselben Build und das unsignierte Sparse-Paket (makeappx aus dem
+    # kostenlosen Windows SDK). Signiert wird erst auf dem Rechner des Nutzers (ctxmenu::win11_pkg) – kein Schlüssel im Download.
+    local SHELL_FILES=()
+    if [ "$IS_WIN" = 1 ]; then
+      local SH_DLL="${EXE_SRC%paneldeck.exe}paneldeck_shell.dll"
+      [ -f "$SH_DLL" ] || { echo "$SH_DLL fehlt nach dem Build (paneldeck-shell gehört zum Grundpaket)"; exit 1; }
+      rm -rf "dist/shell-$V"
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/build-shell-package.ps1 -Version "$V" -Dll "$(abspath "$SH_DLL")" -Out "$(abspath "dist/shell-$V")" \
+        || { echo "Sparse-Paket für das Windows-11-Kontextmenü fehlgeschlagen (Windows SDK mit makeappx installiert?)"; exit 1; }
+      SHELL_FILES=("dist/shell-$V/paneldeck_shell.dll" "dist/shell-$V/paneldeck-shell.msix")
+    fi
+    for f in "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" ${SHELL_FILES[@]+"${SHELL_FILES[0]}"}; do
       # Statische C-Laufzeit (.cargo/config.toml, tools/common.sh): keine VCRUNTIME140.dll, die vor main() gesucht würde.
       if [ "$IS_WIN" = 1 ] && grep -a -q -i 'vcruntime140' "$f"; then
         echo "$f braucht VCRUNTIME140.dll – die C-Laufzeit muss statisch eingebunden sein (+crt-static)"; exit 1
@@ -758,7 +769,7 @@ do_build() {
       fi
     done
     sha256sum "dist/paneldeck-$V.exe" | tee "dist/paneldeck-$V.sha256"
-    produced build "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha256"
+    produced build "dist/paneldeck-$V.exe" "dist/paneldeck-ls-$V.exe" "dist/paneldeck-$V.sha256" ${SHELL_FILES[@]+"${SHELL_FILES[@]}"}
   fi
 
   # Ende-zu-Ende-Test der gebauten .exe (Windows): startet sie in einem Temp-Ordner und prüft die Agenten-Schnittstelle.
@@ -884,6 +895,8 @@ do_build() {
     [ -f "dist/paneldeck-ls-$V.exe" ] && LITE_DEFS+=(-DLS_EXE="$(abspath "dist/paneldeck-ls-$V.exe")")
     # PDF-Engine (#523) in beide Installer
     [ -f dist/pdfium/pdfium.dll ] && LITE_DEFS+=(-DPDFIUM_DIR="$(abspath dist/pdfium)")
+    # Windows-11-Kontextmenü (#525): DLL + unsigniertes Paket in beide Installer
+    [ -f "dist/shell-$V/paneldeck-shell.msix" ] && LITE_DEFS+=(-DSHELL_DIR="$(abspath "dist/shell-$V")")
     "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"     ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
     OUT+=("dist/Paneldeck-Setup-$V.exe")
     if [ -n "$PACK_DIR" ]; then
