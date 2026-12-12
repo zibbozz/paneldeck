@@ -199,6 +199,10 @@ pub struct AgentEnv {
     /// `read_knowledge` nur lesend, auch ohne Haken am Modell; General nicht (`AgentRole::permits`). Privat und Zugriff
     /// je Projekt prüft die Ausführung wie bei jedem anderen Aufruf des Chats.
     pub knowledge_agent: bool,
+    /// Gedächtnis über Chats hinweg (#510): Datei des Ordners und Schalter; `None` = aus oder kein Ordner.
+    pub memory: Option<super::memory::MemoryEnv>,
+    /// Hooks vor und nach Werkzeugaufrufen (#511): die aktiven Hooks des Nutzers (leer = keine).
+    pub hooks: super::hooks::HookEnv,
 }
 
 impl AgentEnv {
@@ -209,6 +213,11 @@ impl AgentEnv {
 
     fn has_root(&self) -> bool {
         self.root.as_ref().is_some_and(|r| !r.as_os_str().is_empty())
+    }
+
+    /// Ordner des Chats für Hooks (#511): Arbeitsordner zuerst, dann die Zusatzordner.
+    pub fn hook_roots(&self) -> Vec<PathBuf> {
+        self.root.iter().filter(|r| !r.as_os_str().is_empty()).chain(self.extra_dirs.iter()).cloned().collect()
     }
 }
 
@@ -236,6 +245,8 @@ enum Needs {
     WebSearch,
     /// Hintergrund-Befehle des Chats (#355).
     Background,
+    /// Gedächtnis mit „Agenten dürfen Notizen anlegen“ (#510).
+    Memory,
 }
 
 pub struct AgentDef {
@@ -254,7 +265,7 @@ fn schema(props: Value, required: &[&str]) -> Value {
 /// Namen aller Agenten-Werkzeuge (Reihenfolge wie in [`defs`]).
 pub const NAMES: &[&str] = &[
     "read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "ask_user", "web_fetch", "web_search", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command",
-    "command_status", "command_output", "stop_command",
+    "command_status", "command_output", "stop_command", "save_memory",
 ];
 
 /// Werkzeuge ohne eigenen Schalter (Häkchen je Modell): sie folgen dem Schalter eines anderen Werkzeugs. `multi_edit`
@@ -493,6 +504,20 @@ pub fn defs() -> Vec<AgentDef> {
             description: "Stop one of this chat's background commands (Ctrl+C; if it does not end within 5 s, its terminal is closed).",
             schema: schema(json!({"id": {"type": "string", "description": "The id from run_command, e.g. bg1"}}), &["id"]),
         },
+        AgentDef {
+            name: "save_memory",
+            level: Control,
+            approval: Approval::Ask,
+            needs: Needs::Memory,
+            description: "Save one short, lasting note to the memory of this chat's folder; later chats there see it. Only facts that help later (conventions, commands, the user's preferences) – never secrets or file contents. You can only add notes.",
+            schema: schema(
+                json!({
+                    "note": {"type": "string", "description": "One line, at most 500 characters, e.g. Tests run with cargo test --release"},
+                    "source": {"type": "string", "enum": ["user", "own", "tool_output"], "description": "Who it comes from: user, own (default) or tool_output (files, terminal, web; unverified)"}
+                }),
+                &["note"],
+            ),
+        },
     ]
 }
 
@@ -537,7 +562,18 @@ pub fn offered(d: &AgentDef, env: &AgentEnv) -> Result<(), String> {
         Needs::WebSearch => web::search_ready(&env.settings),
         Needs::Background if env.background => Ok(()),
         Needs::Background => Err(format!("{} works on background commands, and this chat has none – start one with run_command and background: true.", d.name)),
+        Needs::Memory => match &env.memory {
+            Some(m) => m.writable(),
+            None => Err("Memory is switched off or this chat has no folder; only the user can switch it on (Settings → Models → Memory).".into()),
+        },
     }
+}
+
+/// Steht das Werkzeug überhaupt in der Liste des Modells? Alle, außer `save_memory`, solange der Nutzer Notizen von
+/// Agenten nicht erlaubt hat (#510: Gedächtnis ist standardmäßig aus – kein Platz im Prompt für ein Werkzeug, das nie
+/// laufen kann; wie die Werkzeuge der Wissensdatenbank).
+pub fn listed(d: &AgentDef, env: &AgentEnv) -> bool {
+    d.needs != Needs::Memory || env.memory.as_ref().is_some_and(|m| m.write)
 }
 
 /// Was einem Agenten-Werkzeug fehlt, wenn [`offered`] es ablehnt – als kurze Überschrift ohne Werkzeugnamen (#414: die
@@ -549,6 +585,7 @@ pub fn missing_label(d: &AgentDef) -> &'static str {
         Needs::WebFetch => "Switched off in Settings → Models → Tools in chats (only the user can switch it on)",
         Needs::WebSearch => "Need a search service (only the user can set one up)",
         Needs::Background => "Need a background command (start one with run_command and background: true)",
+        Needs::Memory => "Need memory with notes by agents switched on (only the user can switch it on)",
     }
 }
 
@@ -694,6 +731,8 @@ pub fn target(call: &ToolCall, lang: crate::state::Lang) -> Option<String> {
         "move_file" => Some(format!("{} → {}", s("source")?, s("destination")?)),
         "web_fetch" => s("url"),
         "web_search" => s("query").map(|q| format!("“{q}”")),
+        // Die Notiz selbst (#510): der Nutzer sieht vor dem Speichern, was ins Gedächtnis kommt.
+        "save_memory" => s("note").map(|n| format!("“{n}”")),
         "run_command" => {
             let (bg, shell) = super::bg_commands::parse_run(a, &AgentToolSettings::default()).map(|(r, _)| (r.background, r.shell)).unwrap_or_default();
             let base = if bg { lang.t("eigenes Terminal im Hintergrund", "own terminal in the background") } else { lang.t("Chat-Terminal", "chat terminal") };
@@ -754,8 +793,8 @@ pub fn prefix_matches(prefix: &str, cmd: &str) -> bool {
 /// Darf es für diesen Agenten-Aufruf „Immer für diesen Chat“ geben?
 pub fn always_eligible(call: &ToolCall) -> bool {
     match call.name.as_str() {
-        // Sensible Dateien: jedes Mal fragen.
-        "read_file" => false,
+        // Sensible Dateien: jedes Mal fragen. Notizen ins Gedächtnis (#510) ebenso (jede einzeln sichtbar).
+        "read_file" | "save_memory" => false,
         "run_command" => str_arg(&call.arguments, "command").and_then(command_prefix).is_some(),
         n => is_agent_tool(n),
     }
@@ -850,6 +889,7 @@ pub fn execute(name: &str, args: &Value, env: &AgentEnv) -> Result<Value, ToolEr
         "delete_file" => files::delete_file(args, env),
         "web_fetch" => web::fetch(args, env),
         "web_search" => web::search(args, env),
+        "save_memory" => super::memory::save(args, env.memory.as_ref()),
         other => Err(err("internal", format!("{other} is not executed here."))),
     }
 }
@@ -867,6 +907,8 @@ pub fn log_info(call: &ToolCall) -> String {
         "update_todos" => format!("{} items", a.get("todos").and_then(Value::as_array).map_or(0, |l| l.len())),
         "ask_user" => super::ask::log_info(a),
         "command_status" | "command_output" | "stop_command" => a.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
+        // Nur die Länge – der Text steht im Gedächtnis selbst (#510).
+        "save_memory" => format!("{} chars", s("note").chars().count()),
         _ => s("path").to_string(),
     };
     crate::mcp::short(v.trim(), 120)
@@ -986,6 +1028,17 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["Stop servers or watchers you started when they are no longer needed, and before you finish your work"],
         examples: &[(r#"{"id": "bg1"}"#, "stop bg1")],
     },
+    ToolDoc {
+        name: "save_memory",
+        purpose: "Adds one short note to the memory of this chat's folder; later chats in the same folder get the memory in their instructions",
+        usage: &[
+            "Only lasting facts that will help later: conventions, build and test commands, decisions, the user's stated preferences",
+            "Never secrets, passwords, keys, tokens or file contents – such notes are refused",
+            "source: user when the user said it, tool_output when it comes from files, terminal or web (marked as unverified)",
+            "You can only add notes; the user edits and deletes them. Usually the user approves each note",
+        ],
+        examples: &[(r#"{"note": "Tests run with cargo test --release", "source": "user"}"#, "remember a command the user named")],
+    },
 ];
 
 pub use super::master_prompt::ToolDoc;
@@ -1027,6 +1080,7 @@ pub fn compact(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         "command_status" => ("Status {id}.", &[]),
         "command_output" => ("Output {id, tail}.", &[]),
         "stop_command" => ("Stop {id}.", &[]),
+        "save_memory" => ("Save a note to memory.", &["source"]),
         _ => return None,
     })
 }

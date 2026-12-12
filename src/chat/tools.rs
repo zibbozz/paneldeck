@@ -433,7 +433,8 @@ impl ToolPolicy {
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
-        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        // `save_memory` (#510) nur, wenn der Nutzer Notizen von Agenten erlaubt hat (`agent::listed`).
+        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name) && agent::listed(d, &self.agent)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`. Die
         // Werkzeuge der Wissensdatenbank (#458) kommen über [`ToolPolicy::checked`] (nur Hauptagent, Explore und Plan).
         if let Some(role) = self.agent_role {
@@ -611,6 +612,9 @@ impl ToolPolicy {
             Some(s) => agent::is_local(call) && s,
             None => agent::must_ask(call, &self.agent),
         };
+        // Notizen ins Gedächtnis (#510): mit „Jede Notiz bestätigen“ (Standard an) immer fragen – auch ohne „Vor
+        // Schreib-Aktionen nachfragen“.
+        let must = must || (call.name == super::memory::TOOL && self.agent.memory.as_ref().is_none_or(|m| m.confirm));
         if ask && must {
             return true;
         }
@@ -2133,5 +2137,34 @@ mod tests {
         assert_eq!(general.check(&call("list_sessions", json!({}))), Ok(false), "lesend, ohne Freigabe");
         let main = base.with_agent_role(Some(AgentRole::Main), false);
         assert!(names(&main).contains(&RUN_SUBAGENT.to_string()));
+    }
+
+    /// #510: `save_memory` steht nur in der Liste, wenn der Nutzer Notizen von Modellen erlaubt hat, und fragt mit
+    /// „Jede Notiz vorher bestätigen“ immer – auch ohne „Vor Schreib-Aktionen nachfragen“.
+    #[test]
+    fn save_memory_is_listed_only_when_allowed_and_asks_when_confirm_is_on() {
+        use crate::chat::memory::MemoryEnv;
+        let base = || {
+            let cfg = LlmModel { level: McpLevel::Control, level_chosen: true, ask_write: false, ..LlmModel::named("m") };
+            ToolPolicy::new(cfg, None, false)
+        };
+        let with = |m: Option<MemoryEnv>| {
+            let p = base();
+            let agent = AgentEnv { memory: m, ..p.agent.clone() };
+            p.with_agent(agent)
+        };
+        assert!(!names(&with(None)).contains(&"save_memory".to_string()), "Gedächtnis aus");
+        assert!(!names(&with(Some(MemoryEnv { write: false, ..Default::default() }))).contains(&"save_memory".to_string()), "nur lesen");
+        let on = MemoryEnv { write: true, confirm: true, folder: "C:\\p".into(), ..Default::default() };
+        let p = with(Some(on.clone()));
+        assert!(names(&p).contains(&"save_memory".to_string()));
+        let c = call("save_memory", json!({"note": "Tests run with cargo test"}));
+        let ask = p.check(&c).expect("erlaubt");
+        assert!(p.needs_approval_with(ask, &c, &[], None), "Bestätigung erzwungen");
+        let p = with(Some(MemoryEnv { confirm: false, ..on.clone() }));
+        assert!(!p.needs_approval_with(p.check(&c).unwrap(), &c, &[], None), "ohne Bestätigung und ohne ask_write");
+        // Gesperrt nach sensibler Datei: abgelehnt mit Grund.
+        let p = with(Some(MemoryEnv { blocked: true, ..on }));
+        assert!(p.check(&c).unwrap_err().1.contains("sensitive file"));
     }
 }

@@ -79,6 +79,9 @@ spots! {
     ModelsCommands = "settings.models.commands",
     // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)
     ModelsAgentPrompt = "settings.models.agent_prompt",
+    // Gedächtnis über Chats hinweg und Hooks der Chats (#510/#511, 3.11.0)
+    ModelsMemory = "settings.models.memory",
+    ModelsHooks = "settings.models.hooks",
     DataBackups = "settings.data.backups",
     DataCleanup = "settings.data.cleanup",
     // Komplett-Sicherung und ihre Wiederherstellung (#468/#471, 3.5.2)

@@ -547,6 +547,8 @@ impl App {
             Page::ModelsCompact => self.models_compact_page(ui, cx),
             Page::ModelsPrompts => self.models_prompts_page(ui, cx),
             Page::ModelsAgent => self.models_agent_page(ui, cx),
+            Page::ModelsMemory => self.models_memory_page(ui, cx),
+            Page::ModelsHooks => self.models_hooks_page(ui, cx),
             Page::ModelsKnowledge => self.knowledge_settings_page(ui, cx),
             Page::ModelsImages => self.image_gen_settings_page(ui, cx),
             Page::AgentsAccess => self.agents_access_page(ui, cx),

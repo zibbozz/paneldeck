@@ -1079,6 +1079,7 @@ pub(super) fn approval(ui: &mut Ui, id: Id, call_id: &str, name: &str, args: &se
             "web_fetch" | "web_search" => lang.t("Das Modell möchte auf das Internet zugreifen:", "The model wants to access the internet:"),
             "run_command" => lang.t("Das Modell möchte einen Befehl im Terminal des Chats ausführen:", "The model wants to run a command in the chat's terminal:"),
             "delete_file" => lang.t("Das Modell möchte etwas in den Papierkorb legen:", "The model wants to move something to the recycle bin:"),
+            "save_memory" => lang.t("Das Modell möchte sich etwas für spätere Chats in diesem Ordner merken (Gedächtnis):", "The model wants to remember something for later chats in this folder (memory):"),
             _ => lang.t("Das Modell möchte Dateien im Projektordner ändern:", "The model wants to change files in the project folder:"),
         };
         ui.label(RichText::new(what).small());

@@ -1391,6 +1391,8 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("trash_failed", "delete_file: the recycle bin refused it; nothing was deleted. Tell the user."),
     ("permission_denied", "The file system refused the access (read-only, in use, protected). Tell the user."),
     ("io_error", "A file system error (the message says which). Do not loop; tell the user."),
+    ("hook_blocked", "A hook of the user stopped the call before it ran (reason in the message, untrusted). Do not retry it unchanged."),
+    ("memory_full", "save_memory: this folder's memory is full; ask the user to clean it up."),
     ("bad_regex", "grep: the pattern is not a valid regular expression; escape special characters (the message shows how)."),
     ("not_a_repository", "The project folder is not a git repository."),
     ("git_missing", "git is not installed or not on PATH."),
@@ -1439,6 +1441,9 @@ fn error_scope(code: &str) -> &'static [&'static str] {
         "bad_url" | "bad_redirect" | "too_many_redirects" | "http_status" | "not_text" | "fetch_failed" => &["web_fetch"],
         "search_failed" | "search_key" | "search_setup" => &["web_search"],
         "terminal_failed" | "limit_reached" => &["run_command"],
+        // #510/#511: nur mit Gedächtnis-Notizen bzw. Hooks des Nutzers (beides standardmäßig aus).
+        "memory_full" => &["save_memory"],
+        "hook_blocked" => &["@hooks"],
         _ => &[],
     }
 }
@@ -1464,6 +1469,7 @@ fn errors_block(defs: &[ToolDef], policy: &ToolPolicy) -> String {
     let has = |s: &str| match s {
         "@expert" => policy.expert,
         "@control" => policy.can_write(defs),
+        "@hooks" => !policy.agent.hooks.hooks.is_empty(),
         t => defs.iter().any(|d| d.name == t && policy.ready_def(d)),
     };
     let not_ready = defs.iter().any(|d| !policy.ready_def(d));
@@ -1777,7 +1783,7 @@ fn short_purpose(name: &str) -> &'static str {
 const ERROR_GROUPS: &[(&str, &[&str])] = &[
     ("Fix the arguments and call again (the message names the field and shows a correct example)", &["bad_args", "unknown_tool", "invalid_value", "required_missing", "transition_needs_fields", "invalid_query", "too_large", "vector_unavailable"]),
     ("Look the id or name up with a list tool", &["not_found"]),
-    ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning", "knowledge_off", "agent_unavailable"]),
+    ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning", "knowledge_off", "agent_unavailable", "hook_blocked"]),
     ("Wait or try later; never answer an approval yourself", &["permission_pending", "input_not_empty", "busy", "ownership_denied", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled", "embedding_failed"]),
     ("Wrong kind of session or session not running", &["not_a_terminal", "not_a_chat", "not_claude", "claude_session", "no_shell_integration", "fullscreen_program", "session_not_running", "session_exited", "session_closed", "spawn_failed"]),
     ("No screenshot possible", &["window_hidden", "not_visible", "screenshot_timeout", "empty_image"]),
@@ -1790,6 +1796,7 @@ const ERROR_GROUPS: &[(&str, &[&str])] = &[
 #[cfg(test)]
 const AGENT_ERRORS: &[&str] = &[
     "not_available",
+    "memory_full",
     "no_project_folder",
     "unsafe_project_folder",
     "outside_project",
@@ -1899,6 +1906,7 @@ pub fn render_compact_with(policy: &ToolPolicy, spec: &Spec) -> String {
             let has = |s: &str| match s {
                 "@expert" => policy.expert,
                 "@control" => writes,
+                "@hooks" => !policy.agent.hooks.hooks.is_empty(),
                 t => defs.iter().any(|d| d.name == t && policy.ready_def(d)),
             };
             for (what, codes) in ERROR_GROUPS {
@@ -2055,6 +2063,8 @@ mod tests {
         // Agenten-Werkzeuge: gegen ihr Schema und das knappe Schema der Kurzfassung (mit Hintergrund-Befehlen, #355).
         let mut env = agent_env();
         env.background = true;
+        // `save_memory` (#510) steht nur mit erlaubten Notizen in der Liste.
+        env.memory = Some(crate::chat::memory::MemoryEnv { write: true, ..Default::default() });
         let min = minimal_specs(policy(McpLevel::Control, true).with_agent(env).specs());
         for def in agent::defs() {
             let s = min.iter().find(|s| s.name == def.name).unwrap_or_else(|| panic!("{} fehlt in den Werkzeugen", def.name));
@@ -2372,9 +2382,10 @@ mod tests {
     }
 
     /// Gehört der Code nur zu Werkzeugen, die für Chats standardmäßig aus sind?
+    /// (`save_memory` und `@hooks` gibt es nur mit Gedächtnis-Notizen bzw. Hooks – beides standardmäßig aus, #510/#511.)
     fn only_default_off(code: &str) -> bool {
         let s = error_scope(code);
-        !s.is_empty() && s.iter().all(|t| crate::chat::tools::default_off(t))
+        !s.is_empty() && s.iter().all(|t| crate::chat::tools::default_off(t) || matches!(*t, "save_memory" | "@hooks"))
     }
 
     #[test]
@@ -2395,6 +2406,10 @@ mod tests {
         let mut on = policy(McpLevel::Control, true);
         on.cfg.enabled_tools = vec!["load_model".into()];
         assert!(code(&render(&on, "m"), "memory_warning"), "mit angehaktem load_model");
+        // #511: `hook_blocked` nur mit Hooks des Nutzers.
+        let mut hooked = policy(McpLevel::Control, true);
+        hooked.agent.hooks.hooks = vec![crate::chat::hooks::ChatHook { command: "x".into(), ..Default::default() }];
+        assert!(code(&render(&hooked, "m"), "hook_blocked") && render_compact(&hooked, "m").contains("`hook_blocked`"));
         // ohne Screenshot-Werkzeug keine Screenshot-Codes
         let mut pol = policy(McpLevel::Control, false);
         pol.cfg.disabled_tools = vec!["screenshot".into()];

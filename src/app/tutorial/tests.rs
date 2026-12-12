@@ -215,6 +215,8 @@ fn home(s: Spot) -> Home {
         TabModels | ModelsServers => Home::Settings(Page::ModelsServers),
         ModelsCommands => Home::Settings(Page::ModelsTools),
         ModelsAgentPrompt => Home::Settings(Page::ModelsAgent),
+        ModelsMemory => Home::Settings(Page::ModelsMemory),
+        ModelsHooks => Home::Settings(Page::ModelsHooks),
         TodoInput | TodoList | ExpertToggle => Home::Tasks,
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,

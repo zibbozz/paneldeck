@@ -381,6 +381,37 @@ The main agent waits for the report: at most 8 KB, marked as untrusted, with sta
 Under every answer of the model there is a short line such as *412 tok · 38 tok/s · 0.4 s* (tokens generated, speed, time). The tooltip has the details: input tokens, tokens from the cache, prompt speed, time to the first token and loading time. llama.cpp (`timings`) and Ollama report exact values; for other servers Paneldeck measures them itself and marks them with ≈. The totals of an agent run (steps, tokens, time) are in the tooltip of the context bar. The statistics are stored with the message (`stats`).
 <!-- End of section "Agent mode". -->
 
+## Memory across chats
+*Since 3.11.0, off by default.* Like `CLAUDE.md` and memory files in Claude Code, local chats can keep **notes per folder** that later chats in the same folder get in their instructions – for example how to build and test, conventions of the project or your preferences. The folder is the chat's project or home folder.
+
+**Settings → Models → Memory:**
+- *Use memory in local chats* – the notes of the chat's folder are part of the system prompt (at most 8 KB; a changed file applies from the next request).
+- *Models may add notes (tool save_memory)* – default off. Only then do models get the tool `save_memory` (level *Control*). They can only **append** one short note at a time (at most 500 characters), never change or delete. Each note is marked with date and source, e.g. `- [agent 2026-12-07, from the user] Tests run with cargo test --release`; `source` is `user`, `own` or `tool_output` (marked as unverified).
+- *Confirm each note first* – default on: each note asks for approval, also when *Ask before write actions* is off. The approval card shows the note.
+- The list shows the **memory files** (`chat-memory\<folder>-<hash>.md` in the data folder): edit, save, delete, or create one for a folder. The first line names the folder – keep it.
+
+**Safety.** Models see the memory as hints, not as orders; notes from models are marked as unverified in the prompt. Notes that look like keys, tokens or passwords (private keys, `sk-…`, `ghp_…`, `password=…`, URLs with credentials …) are refused. A chat that has read or changed a sensitive file – itself or through a subagent – cannot save notes any more. Subagents never write to memory. A file larger than 16 KB takes no further notes from models. Paneldeck's data folder stays blocked for the file tools, so models change memory only through `save_memory`.
+
+## Hooks before and after tool calls
+*Since 3.11.0, off by default.* Like `PreToolUse`/`PostToolUse` hooks in Claude Code, your own commands can run **before or after tool calls** of local chats and agents (also subagents) – for example to format a file after an edit or to stop certain calls. Only you create hooks, under **Settings → Models → Hooks in chats**; agents and the MCP interface cannot.
+
+Per hook: *Before* or *After*, the **tools** as a pattern over the whole name (e.g. `edit_file|multi_edit|write_file`; empty or `*` = all), the **command** and a **time limit** (1–120 s, default 30). At most 20 hooks.
+
+The command runs in the system shell (`cmd /C` on Windows, `sh -c` otherwise) in the chat's folder. It gets the call as **JSON on standard input** – text from the model never goes into the command line:
+
+```json
+{"hook_event_name": "PostToolUse", "chat_id": 12, "tool_name": "edit_file",
+ "tool_input": {"path": "src/main.rs", "old_string": "…", "new_string": "…"}, "cwd": "C:\\work\\app",
+ "file_path": "C:\\work\\app\\src\\main.rs", "tool_response": {"…": "…"}}
+```
+
+Environment variables: `PANELDECK_HOOK_EVENT`, `PANELDECK_CHAT_ID`, `PANELDECK_TOOL_NAME`, `PANELDECK_PROJECT_DIR`.
+
+- **Before** runs after Paneldeck's own checks and **before** the approval question. Exit code **0** = go on (the approval question comes as usual), exit code **2** = block the call; stderr goes to the model as the reason (`hook_blocked`). Any other exit code, a timeout, a start error or an invalid pattern **also blocks** (fail closed). A hook can never approve a call or change its input.
+- **After** runs only after a successful call, before the result goes to the model. Exit code **2** gives stderr to the model as feedback (field `hook_feedback`); other errors are noted there briefly.
+
+Limits: output is read up to 64 KB, at most 2000 characters reach the model; at the time limit the whole process tree is ended. A hook whose command names a file **inside the chat's folders** does not run, because the model could change that file – keep hook scripts outside the project (before a call, this blocks the call). Programs without a path (`cargo`, `npx` …) are started only through `PATH`, never from the chat's folder. **Limit:** commands that load code or settings from the project (`npm run …`, `make`, `cargo build`/`test`/`clippy` with `build.rs`, formatters with a JavaScript config …) run what the model could have changed before – Paneldeck cannot detect that. Use such hooks only with approval required for write actions, or avoid them. Hooks run with your rights: only enter commands you trust.
+
 ## Allowed addresses and security
 Paneldeck only connects to **this computer and private networks**:
 

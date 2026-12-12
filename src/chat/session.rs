@@ -40,11 +40,13 @@ pub struct PendingCall {
     rx: Option<Receiver<ToolResult>>,
     /// Prüfung mit Plattenzugriff (sensible Dateien, Vorschau; `agent::file_check`) – im Hintergrund, je Aufruf einmal.
     files: FileState,
+    /// Hooks „vorher“ des Nutzers (#511) – im Hintergrund, je Aufruf einmal, vor der Freigabe-Frage.
+    hook: HookState,
 }
 
 impl PendingCall {
     fn new(call: ToolCall, state: CallState) -> Self {
-        PendingCall { call, state, rx: None, files: FileState::None }
+        PendingCall { call, state, rx: None, files: FileState::None, hook: HookState::None }
     }
 
     /// Ergebnis-Kanal eines laufenden Aufrufs (#328: gleichzeitig gestartete Subagenten).
@@ -60,6 +62,15 @@ enum FileState {
     None,
     Pending(Receiver<super::agent::FileCheck>),
     Done(super::agent::FileCheck),
+}
+
+/// Stand der Hooks „vorher“ eines Aufrufs (#511).
+#[derive(Default)]
+enum HookState {
+    #[default]
+    None,
+    Pending(Receiver<super::hooks::PreOutcome>),
+    Done(super::hooks::PreOutcome),
 }
 
 /// Entscheidung des Nutzers zu einem schreibenden Aufruf.
@@ -500,7 +511,48 @@ impl ChatState {
     /// Ein Werkzeug läuft gerade im Hub.
     pub fn tool_running(&self) -> bool {
         // Auch eine Prüfung im Hintergrund (Review 3.2.0): die App zeichnet dann regelmäßig neu und holt sie ab.
-        self.calls.iter().any(|c| c.state == CallState::Running || matches!(c.files, FileState::Pending(_)))
+        self.calls.iter().any(|c| c.state == CallState::Running || matches!(c.files, FileState::Pending(_)) || matches!(c.hook, HookState::Pending(_)))
+    }
+
+    /// Hooks „vorher“ des ersten Aufrufs (#511): starten (im Hintergrund, in Tests sofort) bzw. abholen. `None` = läuft
+    /// noch; `Some(None)` = weiter; `Some(Some(Meldung))` = blockiert. Endet der Faden ohne Ergebnis, gilt der Aufruf als
+    /// blockiert (restriktiv).
+    fn first_pre_hook(&mut self, policy: &ToolPolicy) -> Option<Option<String>> {
+        use super::hooks::{HookEvent, PreOutcome};
+        let inline = self.file_checks_inline;
+        let p = self.calls.first_mut()?;
+        if matches!(p.hook, HookState::None) {
+            if !policy.agent.hooks.wants(HookEvent::PreToolUse, &p.call.name) {
+                p.hook = HookState::Done(PreOutcome::Pass);
+            } else {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let (env, name, args, roots) = (policy.agent.hooks.clone(), p.call.name.clone(), tools::exec_args(&p.call), policy.agent.hook_roots());
+                let job = move || super::hooks::run_pre(&env, &name, &args, &roots);
+                if inline {
+                    let _ = tx.send(job());
+                } else if std::thread::Builder::new().name("chat-pre-hook".into()).spawn(move || {
+                    let _ = tx.send(job());
+                }).is_err() {
+                    p.hook = HookState::Done(PreOutcome::Block("The user's hooks could not run, so the call was not run.".into()));
+                    return Some(Some("The user's hooks could not run, so the call was not run.".into()));
+                }
+                p.hook = HookState::Pending(rx);
+            }
+        }
+        let got = match &p.hook {
+            HookState::Done(o) => o.clone(),
+            HookState::Pending(rx) => match rx.try_recv() {
+                Ok(o) => o,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => PreOutcome::Block("The user's hook ended without a result, so the call was not run.".into()),
+            },
+            HookState::None => return None,
+        };
+        p.hook = HookState::Done(got.clone());
+        Some(match got {
+            PreOutcome::Pass => None,
+            PreOutcome::Block(m) => Some(m),
+        })
     }
 
     /// Vorschau der Freigabe-Zeile des wartenden Aufrufs aus der Prüfung im Hintergrund (`agent::file_check`).
@@ -569,6 +621,8 @@ impl ChatState {
         // Die To-do-Liste gehört zum Gespräch (#338), ebenso der Plan (#358).
         self.file.todos.clear();
         self.file.plan = None;
+        // Die sensible Datei ist mit dem Verlauf weg (#510): wieder Notizen erlaubt.
+        self.file.memory_blocked = false;
         self.planning.round = None;
         // Eine angehaltene Runde endet ganz: ihre wartenden Aufrufe dürfen danach nie (ohne Sperre, ohne Klick) laufen.
         self.calls.clear();
@@ -1224,6 +1278,24 @@ impl ChatState {
                 self.pause_context();
                 return ToolStep::Idle;
             }
+            // Hooks „vorher“ des Nutzers (#511): nach allen Prüfungen, vor der Freigabe-Frage. Ein Hook kann nur blockieren –
+            // freigegeben wird weiter nach den Regeln unten (nie durch einen Hook).
+            if !approved {
+                match self.first_pre_hook(policy) {
+                    None => return ToolStep::Idle,
+                    Some(None) => {}
+                    Some(Some(msg)) => {
+                        self.steps += 1;
+                        let call = self.calls[0].call.clone();
+                        self.finish_first(ToolStatus::Denied, tools::error_json("hook_blocked", &msg));
+                        if self.note_outcome(&call, true) {
+                            self.stop_loop(&call.name);
+                            return ToolStep::Idle;
+                        }
+                        continue;
+                    }
+                }
+            }
             if !approved {
                 self.steps += 1;
                 if plan_round.is_some() && !plan::budget_free(&self.calls[0].call.name) {
@@ -1246,6 +1318,10 @@ impl ChatState {
                     return ToolStep::Idle;
                 }
                 continue;
+            }
+            // Eine sensible Datei (#510): dieser Chat schreibt danach nichts mehr ins Gedächtnis.
+            if sensitive == Some(true) && !self.file.memory_blocked {
+                self.file.memory_blocked = true;
             }
             self.calls[0].state = CallState::Running;
             self.touch();
@@ -2825,5 +2901,75 @@ mod tests {
         assert!(saved.messages.last().unwrap().event.as_ref().is_some_and(|e| e.id == "bg6"), "in der Datei");
         let mut m = saved.messages.clone();
         assert_eq!(logic::close_orphans(&mut m, tools::interrupted), 0, "Datei stimmig");
+    }
+
+    fn hook_policy(level: crate::mcp::McpLevel, matcher: &str, command: &str) -> ToolPolicy {
+        use crate::chat::hooks::{ChatHook, HookEnv, HookEvent};
+        let mut p = policy(level, 10);
+        p.agent.hooks = HookEnv { hooks: vec![ChatHook { event: HookEvent::PreToolUse, matcher: matcher.into(), command: command.into(), ..ChatHook::default() }], chat: 7 };
+        p
+    }
+
+    /// #511: Ein Hook „vorher“ mit Exit-Code 2 blockiert den Aufruf, bevor er läuft und ohne Freigabe-Frage; der Grund
+    /// (stderr) geht als `hook_blocked` an das Modell.
+    #[test]
+    fn a_pre_hook_with_exit_2_blocks_the_call() {
+        let cmd = if cfg!(windows) { "echo nope 1>&2 & exit 2" } else { "echo nope >&2; exit 2" };
+        let p = hook_policy(crate::mcp::McpLevel::Control, "list_sessions", cmd);
+        let b = Script::new(vec![vec![tc("a", "list_sessions", serde_json::json!({})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "go");
+        let ran = drive(&mut c, &b, &p, &ok_exec);
+        assert!(ran.is_empty(), "nicht ausgeführt: {ran:?}");
+        let m = c.messages().iter().find(|m| m.role == Role::Tool).expect("Ergebnis");
+        assert_eq!(m.status, Some(ToolStatus::Denied));
+        assert!(m.content.contains("hook_blocked") && m.content.contains("nope"), "{}", m.content);
+        consistent(&c);
+    }
+
+    /// #511: Ein Hook „vorher“ mit Exit-Code 0 gibt nichts frei – die Freigabe-Frage kommt wie sonst. Ein Hook, der für
+    /// das Werkzeug nicht gilt, läuft gar nicht (sonst blockierte hier `exit 1`).
+    #[test]
+    fn a_passing_pre_hook_never_replaces_the_approval() {
+        let b = Script::new(vec![vec![tc("w", "send_text", serde_json::json!({"session": 2, "text": "x"})), TurnEvent::Done]]);
+        for (matcher, cmd) in [("send_text", "exit 0"), ("read_file", "exit 1")] {
+            let p = hook_policy(crate::mcp::McpLevel::Control, matcher, cmd);
+            let mut c = ChatState::new(ChatFile::default(), None);
+            start(&mut c, &b, "go");
+            drive(&mut c, &b, &p, &ok_exec);
+            assert!(c.awaiting_approval(), "{matcher}: Freigabe-Frage bleibt");
+        }
+        // Jeder andere Exit-Code blockiert (fail closed).
+        let p = hook_policy(crate::mcp::McpLevel::Control, "send_text", "exit 1");
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "go");
+        drive(&mut c, &b, &p, &ok_exec);
+        assert!(!c.awaiting_approval());
+        assert!(c.messages().iter().any(|m| m.role == Role::Tool && m.content.contains("hook_blocked")));
+    }
+
+    /// #510: Liest der Chat (nach Freigabe) eine sensible Datei, schreibt er danach nichts mehr ins Gedächtnis;
+    /// eine gewöhnliche Datei sperrt nicht. Leeren des Verlaufs hebt die Sperre auf.
+    #[test]
+    fn reading_a_sensitive_file_blocks_memory_for_the_chat() {
+        let (d, env) = crate::chat::agent::paths::tests::tmp_root("session-mem-block");
+        std::fs::write(d.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        let p = policy(crate::mcp::McpLevel::Read, 10).with_agent(env);
+        let b = Script::new(vec![vec![tc("r", "read_file", serde_json::json!({"path": "a.txt"})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        assert_eq!(drive(&mut c, &b, &p, &ok_exec), ["read_file"]);
+        assert!(!c.file.memory_blocked, "gewöhnliche Datei");
+        let b = Script::new(vec![vec![tc("s", "read_file", serde_json::json!({"path": ".env"})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        drive(&mut c, &b, &p, &ok_exec);
+        assert!(c.awaiting_approval() && !c.file.memory_blocked, "erst nach der Freigabe");
+        assert!(c.decide("s", Decision::Allow));
+        assert_eq!(drive(&mut c, &b, &p, &ok_exec), ["read_file"]);
+        assert!(c.file.memory_blocked, "sensible Datei gelesen");
+        assert!(c.clear_history());
+        assert!(!c.file.memory_blocked);
     }
 }
