@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// `json!` mit den Fähigkeiten des Clients (lsp::proto::initialize_params) braucht mehr als 128 Ebenen.
+#![recursion_limit = "256"]
 
 mod access;
 mod afford;

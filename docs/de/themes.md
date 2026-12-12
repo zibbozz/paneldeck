@@ -218,6 +218,14 @@ Die Namen gehören zur öffentlichen Schnittstelle (sie kommen nur dazu, werden 
 | `code_heading` | Editor: Syntaxfarben | Code: Überschrift, Abschnitt | `@code_function` |
 | `code_variable` | Editor: Syntaxfarben | Code: Variable, Parameter | `@code_tag` |
 | `code_invalid` | Editor: Syntaxfarben | Code: ungültig | `@error` |
+| `code_parameter` | Editor: Syntaxfarben | Code: Parameter (Sprachserver) | `@code_variable` |
+| `code_field` | Editor: Syntaxfarben | Code: Feld, Eigenschaft (Sprachserver) | `@code_attribute` |
+| `code_namespace` | Editor: Syntaxfarben | Code: Namensraum, Modul (Sprachserver) | `@code_type` |
+| `code_enum_member` | Editor: Syntaxfarben | Code: Enum-Wert (Sprachserver) | `@code_constant` |
+| `code_macro` | Editor: Syntaxfarben | Code: Makro (Sprachserver) | `@code_preprocessor` |
+| `code_type_parameter` | Editor: Syntaxfarben | Code: Typparameter (Sprachserver) | `@code_type` |
+| `code_mutable` | Editor: Syntaxfarben | Code: veränderliche Variable (Sprachserver) | `@code_variable` |
+| `code_static` | Editor: Syntaxfarben | Code: statisches Element (Sprachserver) | `@code_constant` |
 | `diag_error` | Editor: Syntaxfarben | Smart-Modus: Fehler (Wellenlinie) | `@error` |
 | `diag_warning` | Editor: Syntaxfarben | Smart-Modus: Warnung (Wellenlinie) | `@warning` |
 | `diag_info` | Editor: Syntaxfarben | Smart-Modus: Information (Wellenlinie) | `@info` |

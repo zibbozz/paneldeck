@@ -218,6 +218,14 @@ The names are part of the public interface (they are only ever added, never rena
 | `code_heading` | Editor: syntax colours | Code: heading, section | `@code_function` |
 | `code_variable` | Editor: syntax colours | Code: variable, parameter | `@code_tag` |
 | `code_invalid` | Editor: syntax colours | Code: invalid | `@error` |
+| `code_parameter` | Editor: syntax colours | Code: parameter (language server) | `@code_variable` |
+| `code_field` | Editor: syntax colours | Code: field, property (language server) | `@code_attribute` |
+| `code_namespace` | Editor: syntax colours | Code: namespace, module (language server) | `@code_type` |
+| `code_enum_member` | Editor: syntax colours | Code: enum member (language server) | `@code_constant` |
+| `code_macro` | Editor: syntax colours | Code: macro (language server) | `@code_preprocessor` |
+| `code_type_parameter` | Editor: syntax colours | Code: type parameter (language server) | `@code_type` |
+| `code_mutable` | Editor: syntax colours | Code: mutable variable (language server) | `@code_variable` |
+| `code_static` | Editor: syntax colours | Code: static item (language server) | `@code_constant` |
 | `diag_error` | Editor: syntax colours | Smart mode: error (squiggle) | `@error` |
 | `diag_warning` | Editor: syntax colours | Smart mode: warning (squiggle) | `@warning` |
 | `diag_info` | Editor: syntax colours | Smart mode: information (squiggle) | `@info` |

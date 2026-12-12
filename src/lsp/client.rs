@@ -155,6 +155,17 @@ pub enum Feature {
     Colors(Vec<ColorInfo>),
     /// Schreibweisen einer Farbe (#437).
     ColorPresentations(Vec<ColorPresentation>),
+    /// Faltbereiche (#443).
+    FoldingRanges(Vec<super::view_features::FoldingRange>),
+    /// Code-Lens (#438) bzw. eine aufgelöste.
+    CodeLens(Vec<super::view_features::CodeLens>),
+    CodeLensResolved(Option<super::view_features::CodeLens>),
+    /// Hierarchie (#439): Einträge (Vorbereitung, Ober-/Untertypen) bzw. Aufrufe mit ihren Stellen.
+    HierItems(Vec<super::view_features::HierItem>),
+    Calls(Vec<(super::view_features::HierItem, Vec<super::proto::Span>)>),
+    /// Inlay-Hinweise (#441) und semantische Tokens (#442; `None` = unlesbar).
+    InlayHints(Vec<super::view_features::InlayHint>),
+    SemTokens(Option<super::view_features::SemTokens>),
 }
 
 enum Pending {
@@ -728,6 +739,48 @@ impl Client {
         self.feature(FeatureKind::ColorPresentation, uri, json!({"textDocument": {"uri": uri}, "color": color.json(), "range": span_json(range)}), ticket)
     }
 
+    /// Faltbereiche des Dokuments (#443).
+    pub fn folding_ranges(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::FoldingRange, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Code-Lens des Dokuments (#438).
+    pub fn code_lens(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::CodeLens, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Eine Code-Lens auflösen (die Lens geht unverändert zurück an den Server).
+    pub fn code_lens_resolve(&mut self, uri: &str, lens: &Value, ticket: u64) -> bool {
+        self.feature(FeatureKind::CodeLensResolve, uri, lens.clone(), ticket)
+    }
+
+    /// Inlay-Hinweise für die Zeilen `lines` (#441).
+    pub fn inlay_hints(&mut self, uri: &str, range: Span, ticket: u64) -> bool {
+        self.feature(FeatureKind::InlayHint, uri, json!({"textDocument": {"uri": uri}, "range": range.json()}), ticket)
+    }
+
+    /// Semantische Tokens (#442): `previous` = Ergebnis-Kennung für eine Änderungsliste, `range` = nur ein Bereich.
+    pub fn semantic_tokens(&mut self, uri: &str, previous: Option<&str>, range: Option<Span>, ticket: u64) -> bool {
+        let doc = json!({"uri": uri});
+        match (range, previous) {
+            (Some(r), _) => self.feature(FeatureKind::SemanticRange, uri, json!({"textDocument": doc, "range": r.json()}), ticket),
+            (None, Some(p)) if self.caps.sem_delta => self.feature(FeatureKind::SemanticDelta, uri, json!({"textDocument": doc, "previousResultId": p}), ticket),
+            _ => self.feature(FeatureKind::SemanticFull, uri, json!({"textDocument": doc}), ticket),
+        }
+    }
+
+    /// Hierarchie vorbereiten (#439): `types` = Typhierarchie, sonst Aufrufe.
+    pub fn hierarchy_prepare(&mut self, uri: &str, pos: Pos, types: bool, ticket: u64) -> bool {
+        let k = if types { FeatureKind::TypeHierarchyPrepare } else { FeatureKind::CallHierarchyPrepare };
+        self.feature(k, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Kinder eines Eintrags (#439): `kind` = eingehende/ausgehende Aufrufe, Ober-/Untertypen. `uri` = Dokument, aus dem
+    /// die Hierarchie stammt (Stand für die Zuordnung).
+    pub fn hierarchy_children(&mut self, kind: FeatureKind, uri: &str, item: &Value, ticket: u64) -> bool {
+        self.feature(kind, uri, json!({"item": item}), ticket)
+    }
+
     /// Offene Anfrage dieser Art abbrechen (die Antwort wird nie geliefert).
     pub fn cancel(&mut self, kind: FeatureKind) {
         let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { kind: k, .. } if *k == kind)).map(|(id, _)| *id).collect();
@@ -788,6 +841,14 @@ impl Client {
                 Feature::WorkspaceSymbols { items, cut }
             }
             FeatureKind::SelectionRange => Feature::SelectionRanges(features::parse_selection_chain(v)),
+            FeatureKind::FoldingRange => Feature::FoldingRanges(super::view_features::parse_folding_ranges(v)),
+            FeatureKind::CodeLens => Feature::CodeLens(super::view_features::parse_code_lens(v)),
+            FeatureKind::CodeLensResolve => Feature::CodeLensResolved(super::view_features::parse_code_lens_resolved(v)),
+            FeatureKind::CallHierarchyPrepare | FeatureKind::TypeHierarchyPrepare | FeatureKind::TypeSupertypes | FeatureKind::TypeSubtypes => Feature::HierItems(super::view_features::parse_hier_items(v, scope)),
+            FeatureKind::CallIncoming => Feature::Calls(super::view_features::parse_calls(v, "from", scope)),
+            FeatureKind::InlayHint => Feature::InlayHints(super::view_features::parse_inlay_hints(v, scope)),
+            FeatureKind::SemanticFull | FeatureKind::SemanticDelta | FeatureKind::SemanticRange => Feature::SemTokens(super::view_features::parse_sem_tokens(v)),
+            FeatureKind::CallOutgoing => Feature::Calls(super::view_features::parse_calls(v, "to", scope)),
         }
     }
 

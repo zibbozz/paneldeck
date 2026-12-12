@@ -109,6 +109,22 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_shrink_selection_alt", ""),
     // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
     ("ed_ai_complete", ""),
+    // Faltung (#443): Strg+Minus/Plus am Cursor, mit Umschalt alle (wie in JetBrains). „+“ braucht auf US-Tastaturen
+    // Umschalt: dort gilt die zweite Belegung Strg+= (VS Code nutzt dieselbe Taste). Rekursiv, Kommentare, Importe ohne
+    // Belegung (Palette, Menü).
+    ("ed_fold", "Ctrl+Minus"),
+    ("ed_unfold", "Ctrl+Plus"),
+    ("ed_unfold_alt", "Ctrl+Equals"),
+    ("ed_fold_all", "Ctrl+Shift+Minus"),
+    ("ed_unfold_all", "Ctrl+Shift+Plus"),
+    ("ed_fold_recursive", ""),
+    ("ed_fold_comments", ""),
+    ("ed_fold_imports", ""),
+    // Brotkrümel fokussieren (#440, ohne Belegung).
+    ("ed_breadcrumbs", ""),
+    // Aufruf- und Typhierarchie (#439; Strg+H bleibt Ersetzen).
+    ("ed_call_hierarchy", "Ctrl+Alt+H"),
+    ("ed_type_hierarchy", "Ctrl+Alt+Shift+H"),
 ];
 
 /// Fest eingebautes Kürzel „Einstellungen öffnen“ (#413): Strg+Alt+S, nicht umbelegbar und nicht belegbar.
@@ -284,6 +300,17 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_quick_fix" => ("Editor: Quick-Fix (Smart-Modus)", "Editor: quick fix (smart mode)"),
         "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
         "ed_outline" => ("Editor: Gehe zu Symbol (Gliederung, Smart-Modus)", "Editor: go to symbol (outline, smart mode)"),
+        "ed_fold" => ("Editor: Einklappen", "Editor: fold"),
+        "ed_unfold" => ("Editor: Aufklappen", "Editor: unfold"),
+        "ed_unfold_alt" => ("Editor: Aufklappen (zweite Belegung)", "Editor: unfold (alternative)"),
+        "ed_fold_all" => ("Editor: Alle einklappen", "Editor: fold all"),
+        "ed_unfold_all" => ("Editor: Alle aufklappen", "Editor: unfold all"),
+        "ed_fold_recursive" => ("Editor: Rekursiv einklappen", "Editor: fold recursively"),
+        "ed_fold_comments" => ("Editor: Kommentare einklappen", "Editor: fold comments"),
+        "ed_fold_imports" => ("Editor: Importe einklappen", "Editor: fold imports"),
+        "ed_breadcrumbs" => ("Editor: Brotkrümel fokussieren", "Editor: focus breadcrumbs"),
+        "ed_call_hierarchy" => ("Editor: Aufrufhierarchie (Smart-Modus)", "Editor: call hierarchy (smart mode)"),
+        "ed_type_hierarchy" => ("Editor: Typhierarchie (Smart-Modus)", "Editor: type hierarchy (smart mode)"),
         "ed_outline_alt" => ("Editor: Gehe zu Symbol (zweite Belegung)", "Editor: go to symbol (alternative)"),
         "ed_symbol_search" => ("Editor: Symbol im Projekt suchen (Smart-Modus)", "Editor: go to symbol in project (smart mode)"),
         "ed_symbol_search_alt" => ("Editor: Symbol im Projekt suchen (zweite Belegung)", "Editor: go to symbol in project (alternative)"),
@@ -420,7 +447,9 @@ mod tests {
     fn editor_format_keys_avoid_altgr_and_fixed_editor_keys() {
         // Strg+D und Strg+Umschalt+L sind seit #394 keine festen Kürzel mehr (Strg+D ist `ed_next_occurrence`).
         let fixed = ["Ctrl+N", "Ctrl+O", "Ctrl+Shift+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+W", "Ctrl+F4", "Ctrl+B", "Alt+Z", "Ctrl+F", "Ctrl+H", "Ctrl+G", "Ctrl+Shift+F", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Ctrl+L", "Ctrl+Shift+K", "Alt+Up", "Alt+Down"];
-        for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty()) {
+        // Ausnahme (#439, Entscheidung im Issue): Strg+Alt+H / Strg+Alt+Umschalt+H für die Hierarchie (AltGr+H erzeugt auf
+        // den üblichen Layouts kein Zeichen).
+        for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty() && !matches!(*id, "ed_call_hierarchy" | "ed_type_hierarchy")) {
             let (m, _) = parse(d).unwrap();
             assert!(!(m.ctrl && m.alt), "{id}: Strg+Alt ist AltGr");
             assert!(!fixed.contains(d), "{id}: {d} gehört schon dem Editor");
@@ -442,7 +471,8 @@ mod tests {
             let (m, k) = parse(s).unwrap_or_else(|| panic!("parse {s}"));
             assert!(usable(m, k), "{s} ist ein gültiges Kürzel");
         }
-        for (_, d) in DEFAULTS.iter().filter(|(_, d)| !d.is_empty()) {
+        // Ausnahme (#443): Strg+Plus zum Aufklappen hat Strg+= als zweite Belegung für Tastaturen mit „+“ auf Umschalt.
+        for (_, d) in DEFAULTS.iter().filter(|(i, d)| !d.is_empty() && *i != "ed_unfold") {
             let (m, k) = parse(d).unwrap();
             assert!(usable(m, k), "Standard {d} muss gültig sein");
         }
@@ -459,7 +489,8 @@ mod tests {
             let (m, k) = parse(s).unwrap_or_else(|| panic!("parse {s}"));
             assert!(!may_need_shift(m, k), "{s}");
         }
-        for (_, d) in DEFAULTS.iter().filter(|(_, d)| !d.is_empty()) {
+        // Ausnahme (#443): Strg+Plus hat Strg+= als zweite Belegung.
+        for (_, d) in DEFAULTS.iter().filter(|(i, d)| !d.is_empty() && *i != "ed_unfold") {
             let (m, k) = parse(d).unwrap();
             assert!(!may_need_shift(m, k), "Standard {d} ohne Hinweis");
         }

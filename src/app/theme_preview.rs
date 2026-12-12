@@ -503,6 +503,8 @@ fn editor_code(ui: &mut Ui, t: &Theme, u: &UiColors, m: &mut Marks) {
             &[("}", fg, "fg")],
             &[("<div ", u.code_tag, "code_tag"), ("class", u.code_attribute, "code_attribute"), ("=", fg, "fg"), ("\"note\"", u.code_string, "code_string"), (">", u.code_tag, "code_tag")],
             &[("[Setup]", u.code_heading, "code_heading"), ("  ", fg, "fg"), ("## Kapitel / chapter", u.code_heading, "code_heading")],
+            // Farben des Sprachservers (#442): Namensraum, Makro, Typparameter, Parameter, Feld, Enum-Wert, veränderlich, statisch.
+            &[("mod ", u.code_keyword, "code_keyword"), ("io", u.code_namespace, "code_namespace"), ("::", fg, "fg"), ("log!", u.code_macro, "code_macro"), ("<", fg, "fg"), ("T", u.code_type_parameter, "code_type_parameter"), ("> ", fg, "fg"), ("arg", u.code_parameter, "code_parameter"), (".", fg, "fg"), ("len", u.code_field, "code_field"), (" ", fg, "fg"), ("Red", u.code_enum_member, "code_enum_member"), (" ", fg, "fg"), ("count", u.code_mutable, "code_mutable"), (" ", fg, "fg"), ("CACHE", u.code_static, "code_static")],
             // Smart-Modus (#367): Farben der Wellenlinien (hier als Text gezeigt).
             &[("error ", u.diag_error, "diag_error"), ("warning ", u.diag_warning, "diag_warning"), ("info ", u.diag_info, "diag_info"), ("hint", u.diag_hint, "diag_hint")],
         ];
