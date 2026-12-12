@@ -23,6 +23,8 @@ pub(super) mod sessinfo;
 pub(super) mod queue;
 #[path = "mcp/convenience.rs"]
 mod convenience;
+#[path = "mcp/pdf.rs"]
+mod pdf;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -1544,6 +1546,8 @@ impl App {
                 Out::Now(self.mcp_llama_load(&server, &model, force, caller, how, false))
             }
             "cleanup_sizes" => Out::Now(Ok(self.cleanup_sizes_json())),
+            // PDF-Werkzeuge (#524): Stufe Steuern, nur neue Dateien, nie Schützen/Entsperren/Schwärzen/Signieren.
+            crate::pdf_tools::agent::NAME => self.mcp_pdf_tool(ctx, args, caller, how, reply, tool),
             "list_processes" | "read_process_output" | "start_process" | "stop_process" | "restart_process" => Out::Now(self.mcp_procs_scoped(ctx, tool, args, caller, how)),
             // Regeln für Ordner gesperrter Projekte fehlen (#386, Review 3.2.0).
             // Wissensdatenbank (#458): nur lesen, filtert selbst (privat, Projekte); Platte und ggf. Einbettung im Hilfsthread.

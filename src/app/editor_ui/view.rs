@@ -79,6 +79,8 @@ pub(super) enum Cmd {
     ToggleTree,
     /// Befehls-Palette öffnen.
     OpenPalette,
+    /// Fenster „PDF-Werkzeuge“ (#524).
+    OpenPdfTools(Option<super::super::pdf_tools_ui::ToolKind>),
     /// Formatieren/Minify/Prüfen/Schlüssel sortieren im aktiven Reiter der Teilung.
     Format(u64, crate::editor::format::Op),
     FormatCancel(u64),
@@ -999,6 +1001,7 @@ impl super::super::App {
             Cmd::ToggleMinimap => self.ed.minimap = !self.ed.minimap,
             Cmd::ToggleTree => self.ed.tree_open = !self.ed.tree_open,
             Cmd::OpenPalette => self.palette = Some(super::super::Palette { query: String::new(), sel: 0 }),
+            Cmd::OpenPdfTools(tool) => self.pdf_tools_open(tool, Vec::new()),
             Cmd::Format(g, op) => {
                 // #397: im Smart-Modus formatiert der Server (mit Vorschau), JSON/XML bleiben eingebaut.
                 if op == crate::editor::format::Op::Format

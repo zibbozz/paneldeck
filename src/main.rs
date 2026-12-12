@@ -38,6 +38,7 @@ mod osc;
 mod palette;
 mod panelsize;
 mod paths;
+mod pdf_tools;
 mod planning;
 mod platform;
 mod procs;
@@ -53,10 +54,6 @@ mod layout;
 mod links;
 // Smart-Modus des Editors (#367): Language-Server-Client, Server-Suche, vertrauenswürdige Ordner.
 mod lsp;
-// PDF-Werkzeuge (#524) ohne egui: Schwärzen und digitale Signatur (Teil 2). Die Oberfläche/der Helferprozess binden sie
-// an; bis dahin werden Teile nur in Tests benutzt.
-#[cfg_attr(not(test), allow(dead_code))]
-mod pdf_tools;
 // Wissensdatenbank (#458): Bücher und Dokumente durchsuchbar für Chats und Agenten (ohne egui).
 mod knowledge;
 mod llm;
@@ -191,6 +188,10 @@ fn main() -> eframe::Result<()> {
     // öffentlichen Kommandozeile; ein Absturz des PDF-Lesers (panic = abort) trifft so nur diesen Prozess.
     {
         let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        // Helferprozess der PDF-Werkzeuge (#524): Auftrag als JSON auf stdin, Meldungen als JSON-Zeilen auf stdout.
+        if raw.len() == 2 && raw[1] == pdf_tools::worker::CHILD_FLAG {
+            std::process::exit(pdf_tools::worker::run_child());
+        }
         if raw.len() == 3 && raw[1] == knowledge::extract::pdf::CHILD_FLAG {
             std::process::exit(knowledge::extract::pdf::run_child(std::path::Path::new(&raw[2])));
         }

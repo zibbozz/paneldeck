@@ -707,9 +707,9 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     let (mr, narrow) = ed.menu_rects[&g];
     assert!(!narrow && (mr.height() - super::menu::MENU_H).abs() < 0.1, "Menüleiste über der Teilung");
     assert!(ed.bar_rects[&g].0.top() >= mr.bottom() - 0.5, "Reiterleiste darunter");
-    // Modell: fünf Menüs (Auswahl seit #394), Kürzel rechts, Ausgegrautes mit Grund
+    // Modell: sechs Menüs (Auswahl seit #394, Werkzeuge seit #524), Kürzel rechts, Ausgegrautes mit Grund
     let m = menus(&mut ed, g, &prefs, en);
-    assert_eq!(m.iter().map(|m| m.title).collect::<Vec<_>>(), ["File", "Edit", "Selection", "View", "Format"]);
+    assert_eq!(m.iter().map(|m| m.title).collect::<Vec<_>>(), ["File", "Edit", "Selection", "View", "Format", "Tools"]);
     let fmt = &m[4];
     let f = fmt.item("format").unwrap();
     assert!(!f.enabled && f.tip.as_deref().is_some_and(|t| t.starts_with("Not JSON or XML")), "{f:?}");
@@ -720,10 +720,15 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     assert!(m[0].item("save").unwrap().enabled && m[0].item("save").unwrap().shortcut == "Ctrl+S");
     assert!(!m[0].item("save_all").unwrap().enabled, "nichts Ungespeichertes");
     assert_eq!(m[3].item("split_right").unwrap().shortcut, "Ctrl+Shift+D");
+    // Werkzeuge (#524): PDF-Werkzeuge und jedes Werkzeug einzeln
+    assert_eq!(m[5].item("pdf_tools").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(None)]);
+    assert_eq!(m[5].item("pdf_ocr").unwrap().label, "PDF: Text recognition (OCR) …");
+    assert_eq!(m[5].item("pdf_compress").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(Some(crate::app::pdf_tools_ui::ToolKind::Compress))]);
+    assert_eq!(m[5].entries.len(), 14);
     assert_eq!(m[3].item("wrap").unwrap().checked, Some(false));
     assert!(m[3].entries.iter().any(|e| matches!(e, Entry::Languages { .. })));
     let de = menus(&mut ed, g, &prefs, crate::state::Lang::De);
-    assert_eq!(de.iter().map(|m| m.title).collect::<Vec<_>>(), ["Datei", "Bearbeiten", "Auswahl", "Ansicht", "Format"]);
+    assert_eq!(de.iter().map(|m| m.title).collect::<Vec<_>>(), ["Datei", "Bearbeiten", "Auswahl", "Ansicht", "Format", "Werkzeuge"]);
     assert_eq!(de[4].item("format").unwrap().shortcut, "Alt+Umschalt+F");
     // JSON: alles aktiv, Kürzel aus den Einstellungen; XML: Schlüssel sortieren ausgegraut
     let json_id = ed.open_path(&json, false);

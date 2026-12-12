@@ -29,12 +29,15 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | unicode-segmentation, unicode-width | Graphem-Grenzen und Spaltenbreiten im Editor | MIT oder Apache-2.0 |
 | ignore (mit globset, walkdir, same-file) | Suche in Dateien im Editor: Ordner durchlaufen mit `.gitignore`-Regeln | Unlicense oder MIT |
 | pdf-extract, lopdf (mit adobe-cmap-parser, cff-parser, type1-encoding-parser, postscript, euclid, nom, pom, rangemap, unicode-normalization und den RustCrypto-Crates aes, cbc, ecb, md-5, sha2 für verschlüsselte PDFs) | Text und Bilder aus PDFs für die Wissensdatenbank (#458) | MIT (die Hilfs-Crates: MIT oder Apache-2.0; tinyvec auch Zlib) |
+| subsetter (mit rustc-hash) | PDF-Werkzeuge (#524): nur die benutzten Glyphen der eingebetteten Schriften in erzeugte PDFs schreiben | MIT oder Apache-2.0 |
+| pdfium-render | PDF-Seiten mit PDFium zeichnen (PDF-Ansicht #523, PDF-Werkzeuge #524: PDF → Bilder, optischer Vergleich, OCR, Rastern beim Schwärzen) | MIT oder Apache-2.0 |
+| ocrs, rten (mit rten-base, rten-gemm, rten-imageproc, rten-model-file, rten-onnx, rten-parallel, rten-sequence, rten-shape-inference, rten-simd, rten-tensor, rten-vecmath, flatbuffers, rayon, typeid) | Eingebaute Texterkennung (OCR) der PDF-Werkzeuge (#524) | MIT oder Apache-2.0 |
+| epaint_default_fonts | Schriften Ubuntu-Light und Hack für Text/Markdown → PDF und die OCR-Textebene (#524, dieselben Dateien wie die Standardschriften von egui) | MIT oder Apache-2.0 (die Schriften: siehe unten) |
 | chrono-tz (mit phf) | Weltuhren im Reiter „Zeit“: Zeitzonen aus der IANA-Datenbank | MIT oder Apache-2.0 |
 | rodio, cpal, hound | Klänge im Reiter „Zeit“ (nur Windows): Wiedergabe über WASAPI, WAV lesen | MIT oder Apache-2.0 (hound, cpal: Apache-2.0) |
 | symphonia (symphonia-core, -metadata, -bundle-mp3) | MP3 lesen für eigene Klangdateien im Reiter „Zeit“ (nur Windows) | MPL-2.0 |
 | syntect (mit fancy-regex, yaml-rust, bincode, flate2) | Syntaxfarben im Editor (Sublime-Grammatiken, reines Rust ohne Oniguruma) | MIT (Abhängigkeiten: MIT oder Apache-2.0) |
 | two-face | Grammatiken des Projekts bat für syntect (eingebettet) | MIT oder Apache-2.0; die einzelnen Grammatiken: siehe unten |
-| pdfium-render | PDF-Seiten rastern für das Schwärzen (#524; PDFium selbst wird mit #523 geladen) | MIT oder Apache-2.0 |
 | underskrift 0.1.4 (**geänderte Fassung** in `vendor/underskrift`: `Cargo.toml` und `src/verify/cms_verify.rs` angepasst, ohne Netzcode; Änderungen in `vendor/underskrift/PANELDECK-PATCH.md`. Upstream github.com/kushaldas/underskrift ohne Lizenzdatei – Text mit Inhaber in `tools/license-extra/underskrift-BSD-2-Clause.txt`), tsp-ltv 0.2.0 (ohne Standard-Features; Lizenztext aus dem Upstream-Repo in `tools/license-extra/tsp-ltv-BSD-2-Clause.txt`) | Digitale Signatur von PDFs (PAdES B-B) und Prüfen von Signaturen (#524) | BSD-2-Clause |
 | p12, rsa, p256, p384, p521, ecdsa, ed25519-dalek, curve25519-dalek, x509-cert, cms, der, spki, pkcs1, pkcs8, sha1, sha3, const-oid, subsetter (mit skrifa, read-fonts, write-fonts) | Schlüssel aus .pfx/.p12, Zertifikate, Signaturalgorithmen, Schrift-Teilmenge im Signaturkasten (#524) | MIT oder Apache-2.0 (curve25519-dalek, ed25519-dalek: BSD-3-Clause) |
 
@@ -50,7 +53,16 @@ Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zli
 | Lucide-Icons (`lucide.ttf` aus dem npm-Paket `lucide-static` 1.66.0, https://lucide.dev; Icon-Explorer, Icons `lucide:<name>`) | ISC (aus Feather Icons abgeleitete Icons: MIT) |
 | Standardschriften von egui (Hack, Ubuntu-Light, Noto Emoji, emoji-icon-font) | siehe egui-Projekt: Hack (MIT/Bitstream Vera), Ubuntu Font Licence, SIL OFL |
 
+Die PDF-Werkzeuge (#524) betten Ubuntu-Light und Hack als Teilmenge in PDFs ein, die sie erzeugen (Text/Markdown → PDF, OCR-Textebene); beide Lizenzen erlauben das Einbetten in Dokumente.
+
 Die Lizenztexte der eingebetteten Schriften liegen unter `assets/fonts/`.
+
+## Herunterladbare Modelle (nur nach Klick)
+| Bestandteil | Verwendung | Lizenz |
+|---|---|---|
+| ocrs-Modelle `text-detection.rten` und `text-recognition.rten` (Robert Knight, huggingface.co/robertknight/ocrs, Stand `df0edd1`; trainiert auf HierText) | Texterkennung der PDF-Werkzeuge (#524), Ablage `<Modellordner>\ocr\` | CC-BY-SA 4.0 |
+
+Paneldeck liefert die Modelle nicht mit; sie werden erst nach Klick in den PDF-Werkzeugen geladen und vor jeder Nutzung per SHA-256 geprüft (Adressen, Größen und Prüfsummen in `src/pdf_tools/ocr_models.rs`).
 
 ## Mitgelieferte Programmdateien
 | Bestandteil | Verwendung | Lizenz |

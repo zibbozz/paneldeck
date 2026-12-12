@@ -123,6 +123,17 @@ pub fn pick_file(_start: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Dateien für die PDF-Werkzeuge wählen (#524): Filter `name` mit den Endungen, dazu „Alle Dateien“; mehrere auf einmal.
+#[cfg(any(windows, unix))]
+pub fn pick_files_filtered(name: &str, exts: &[&str]) -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter(name, exts).add_filter(crate::state::t("Alle Dateien", "All files"), &["*"]).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_files_filtered(_name: &str, _exts: &[&str]) -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
 /// Dokumente für die Wissensdatenbank wählen (#458): PDF, EPUB, TXT, Markdown, JPG/PNG; mehrere auf einmal.
 #[cfg(any(windows, unix))]
 pub fn pick_documents(exts: &[&str]) -> Vec<std::path::PathBuf> {

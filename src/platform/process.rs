@@ -97,6 +97,86 @@ pub fn die_with_parent(cmd: &mut Command) -> &mut Command {
     }
 }
 
+/// Speichergrenze eines Hilfsprozesses (PDF-Werkzeuge, #524): PDFs sind feindliche Eingaben, ein Speicherfresser soll
+/// nur den Helfer treffen, nie den Rechner. Muss leben, solange der Prozess läuft.
+///
+/// * Windows: eigenes Job Object mit `JOB_OBJECT_LIMIT_PROCESS_MEMORY` (Zusagen über der Grenze schlagen fehl, der
+///   Helfer bricht ab) und `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (der Helfer endet auch, wenn der Hub abstürzt).
+///   Zuweisen, bevor der Helfer seinen Auftrag bekommt ([`limit_memory`]).
+/// * Linux: `RLIMIT_DATA` zwischen fork und exec ([`limit_memory_before_spawn`]), dazu [`die_with_parent`].
+/// * macOS: keine Grenze (nur die festen Grenzen im Code der Werkzeuge).
+pub struct MemoryLimit {
+    #[cfg(windows)]
+    job: isize,
+}
+
+#[cfg(windows)]
+impl Drop for MemoryLimit {
+    fn drop(&mut self) {
+        // SAFETY: eigenes, genau einmal geschlossenes Job-Handle; KILL_ON_JOB_CLOSE beendet einen noch laufenden Helfer.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.job as windows_sys::Win32::Foundation::HANDLE) };
+    }
+}
+
+/// Den gestarteten Prozess `child` in ein eigenes Job Object mit Speichergrenze `bytes` stecken (Windows). `None`, wenn
+/// das nicht geht (dann gelten nur die Grenzen im Code) – auf anderen Systemen immer `None`.
+#[cfg(windows)]
+pub fn limit_memory(child: &std::process::Child, bytes: u64) -> Option<MemoryLimit> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+    };
+    // SAFETY: anonymer Job ohne vererbbares Handle; genullte Grenz-Struktur mit gesetzten Feldern; das Prozess-Handle
+    // gehört `child` und lebt während des Aufrufs; bei einem Fehler wird das Job-Handle genau einmal geschlossen.
+    unsafe {
+        let h: HANDLE = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if h.is_null() {
+            return None;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        info.ProcessMemoryLimit = usize::try_from(bytes).unwrap_or(usize::MAX);
+        let ok = SetInformationJobObject(h, JobObjectExtendedLimitInformation, (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) != 0
+            && AssignProcessToJobObject(h, child.as_raw_handle() as HANDLE) != 0;
+        if !ok {
+            CloseHandle(h);
+            return None;
+        }
+        Some(MemoryLimit { job: h as isize })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn limit_memory(_child: &std::process::Child, _bytes: u64) -> Option<MemoryLimit> {
+    None
+}
+
+/// Linux: Speichergrenze `bytes` (`RLIMIT_DATA`: Heap und private Abbildungen) für den Prozess, den `cmd` startet.
+/// Andere Systeme: nichts (Windows nimmt [`limit_memory`] nach dem Start).
+pub fn limit_memory_before_spawn(cmd: &mut Command, bytes: u64) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let lim = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+        // SAFETY: zwischen fork und exec nur setrlimit (async-signal-safe) mit einer kopierten Struktur.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setrlimit(libc::RLIMIT_DATA, &lim) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            })
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = bytes;
+        cmd
+    }
+}
+
 /// Append an argument verbatim, without the quoting of the standard library (Windows: `raw_arg`, e.g. NSIS `/D=` must
 /// be the last argument and unquoted). Elsewhere arguments are passed separately anyway: a normal `arg`.
 pub fn raw_arg(cmd: &mut Command, arg: String) -> &mut Command {
