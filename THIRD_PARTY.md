@@ -40,10 +40,17 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | two-face | Grammatiken des Projekts bat für syntect (eingebettet) | MIT oder Apache-2.0; die einzelnen Grammatiken: siehe unten |
 | underskrift 0.1.4 (**geänderte Fassung** in `vendor/underskrift`: `Cargo.toml` und `src/verify/cms_verify.rs` angepasst, ohne Netzcode; Änderungen in `vendor/underskrift/PANELDECK-PATCH.md`. Upstream github.com/kushaldas/underskrift ohne Lizenzdatei – Text mit Inhaber in `tools/license-extra/underskrift-BSD-2-Clause.txt`), tsp-ltv 0.2.0 (ohne Standard-Features; Lizenztext aus dem Upstream-Repo in `tools/license-extra/tsp-ltv-BSD-2-Clause.txt`) | Digitale Signatur von PDFs (PAdES B-B) und Prüfen von Signaturen (#524) | BSD-2-Clause |
 | p12, rsa, p256, p384, p521, ecdsa, ed25519-dalek, curve25519-dalek, x509-cert, cms, der, spki, pkcs1, pkcs8, sha1, sha3, const-oid, subsetter (mit skrifa, read-fonts, write-fonts) | Schlüssel aus .pfx/.p12, Zertifikate, Signaturalgorithmen, Schrift-Teilmenge im Signaturkasten (#524) | MIT oder Apache-2.0 (curve25519-dalek, ed25519-dalek: BSD-3-Clause) |
+| image (weitere Formate: GIF, ICO, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR), tiff | Bildansicht im Editor (#522) | MIT oder Apache-2.0 (tiff: MIT) |
+| resvg, usvg (mit tiny-skia, fontdb, rustybuzz) | SVG in der Bildansicht des Editors (#522) | Apache-2.0 oder MIT |
+| kamadak-exif | Ausrichtung und Aufnahmedaten von Fotos in der Bildansicht (#522) | BSD-2-Clause |
+| comrak (mit caseless, entities, typed-arena) | Markdown-Parser (GitHub Markdown) für die Markdown-Ansicht, Chats und Tickets (#526) | BSD-2-Clause (Abhängigkeiten: MIT oder Apache-2.0) |
+| ammonia (mit html5ever, maplit) | Bereinigt Roh-HTML im HTML-Export der Markdown-Ansicht nach einer Whitelist wie GitHub (#526) | MIT oder Apache-2.0 |
+| RaTeX (ratex-parser, -lexer, -layout, -types, -svg, -font, -font-loader, -unicode-font, -katex-fonts) | Formeln in der Markdown-Ansicht (#526), KaTeX-kompatibel | MIT (die Crates liefern keinen Lizenztext mit; Text aus dem Upstream-Repository github.com/erweixin/RaTeX in `tools/license-extra/ratex-MIT.txt`); die eingebetteten KaTeX-Schriften: siehe unten |
+| merman (mit dugong, manatee, roughr-merman, html5ever, cssparser, palette u. a.) | Mermaid-Diagramme in der Markdown-Ansicht (#526), ohne Browser | MIT oder Apache-2.0 (cssparser, cssparser-macros, dtoa-short: MPL-2.0; approx, unicode-general-category, merman-unicode-linebreak: Apache-2.0) |
 
 **Grammatiken der Syntaxfarben:** Die Grammatiken aus bat (über two-face) stehen unter ihren eigenen Lizenzen (überwiegend MIT, dazu die freie Lizenz von Sublime HQ, BSD, Apache-2.0, Unlicense); die Texte der Lizenzen, die eine Nennung verlangen, stehen in `THIRD_PARTY_LICENSES.txt` (Quelle: `tools/license-extra/two-face-syntaxes.md`, erzeugt aus den Angaben von two-face und per Test aktuell gehalten). Die Grammatiken für AutoIt, Inno Setup, Visual Basic und PowerShell (`src/editor/syntax/grammars/`) sind eigene Arbeit von Paneldeck (MIT).
 
-Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zlib, ISC, BSL-1.0, Unicode, CC0 oder Unlicense (teils wahlweise); Ausnahmen sind `option-ext` und `symphonia` (mit seinen Teil-Crates) unter der MPL-2.0 (Copyleft nur für die Dateien selbst; Paneldeck bindet sie unverändert ein, der Quelltext liegt bei crates.io). `r-efi` bietet LGPL-2.1 nur als Wahloption neben MIT/Apache an. Die **vollständigen Lizenztexte** aller Pakete stehen in `THIRD_PARTY_LICENSES.txt` (erzeugt mit `python tools/gen_licenses.py`), die genaue Liste ergibt sich aus `Cargo.lock`.
+Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zlib, ISC, BSL-1.0, Unicode, CC0 oder Unlicense (teils wahlweise); Ausnahmen sind `option-ext`, `symphonia` (mit seinen Teil-Crates) sowie `cssparser`, `cssparser-macros` und `dtoa-short` (über merman) unter der MPL-2.0 (Copyleft nur für die Dateien selbst; Paneldeck bindet sie unverändert ein, der Quelltext liegt bei crates.io). `r-efi` bietet LGPL-2.1 nur als Wahloption neben MIT/Apache an. Die **vollständigen Lizenztexte** aller Pakete stehen in `THIRD_PARTY_LICENSES.txt` (erzeugt mit `python tools/gen_licenses.py`), die genaue Liste ergibt sich aus `Cargo.lock`.
 
 ## Schriften (eingebettet)
 | Schrift | Lizenz |
@@ -51,6 +58,7 @@ Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zli
 | Cascadia Mono (Microsoft) | SIL Open Font License 1.1 |
 | Noto Color Emoji (Google) | SIL Open Font License 1.1 |
 | Lucide-Icons (`lucide.ttf` aus dem npm-Paket `lucide-static` 1.66.0, https://lucide.dev; Icon-Explorer, Icons `lucide:<name>`) | ISC (aus Feather Icons abgeleitete Icons: MIT) |
+| KaTeX-Schriften (`KaTeX_*.ttf`, über das Crate ratex-katex-fonts; Formeln der Markdown-Ansicht) | SIL Open Font License 1.1 (Text in `THIRD_PARTY_LICENSES.txt`) |
 | Standardschriften von egui (Hack, Ubuntu-Light, Noto Emoji, emoji-icon-font) | siehe egui-Projekt: Hack (MIT/Bitstream Vera), Ubuntu Font Licence, SIL OFL |
 
 Die PDF-Werkzeuge (#524) betten Ubuntu-Light und Hack als Teilmenge in PDFs ein, die sie erzeugen (Text/Markdown → PDF, OCR-Textebene); beide Lizenzen erlauben das Einbetten in Dokumente.

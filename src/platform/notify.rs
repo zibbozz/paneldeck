@@ -134,6 +134,36 @@ pub fn pick_files_filtered(_name: &str, _exts: &[&str]) -> Vec<std::path::PathBu
     Vec::new()
 }
 
+/// Filtergruppen des Öffnen-Dialogs im Editor (3.11.0, #522): zuerst „Alle Dateien“, dann Kategorien. Name, Endungen.
+pub fn editor_open_filters() -> Vec<(&'static str, Vec<&'static str>)> {
+    let t = crate::state::t;
+    vec![
+        (t("Alle Dateien", "All files"), vec!["*"]),
+        (t("Bilder", "Images"), crate::imageview::EXTENSIONS.to_vec()),
+        (t("Dokumente", "Documents"), vec!["pdf", "md", "markdown", "txt", "rtf", "html", "htm"]),
+        (t("Markdown", "Markdown"), vec!["md", "markdown", "mdx"]),
+        (t("Daten", "Data"), vec!["json", "jsonc", "yaml", "yml", "toml", "xml", "csv", "tsv", "ini"]),
+    ]
+}
+
+/// Öffnen-Dialog des Editors mit gruppierten Filtern ([`editor_open_filters`]); `start` wie bei [`pick_file`].
+#[cfg(any(windows, unix))]
+pub fn pick_editor_file(start: &str) -> Option<std::path::PathBuf> {
+    let mut d = rfd::FileDialog::new();
+    for (name, exts) in editor_open_filters() {
+        d = d.add_filter(name, &exts);
+    }
+    if !crate::pathfmt::is_remote(start) && !crate::wsl::is_wsl_unc(start) && std::path::Path::new(start).is_dir() {
+        d = d.set_directory(start);
+    }
+    d.pick_file()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_editor_file(_start: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Dokumente für die Wissensdatenbank wählen (#458): PDF, EPUB, TXT, Markdown, JPG/PNG; mehrere auf einmal.
 #[cfg(any(windows, unix))]
 pub fn pick_documents(exts: &[&str]) -> Vec<std::path::PathBuf> {

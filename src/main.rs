@@ -29,6 +29,7 @@ mod gitops;
 mod history;
 mod hyperlink;
 mod imagegen;
+mod imageview;
 mod hooks;
 mod cli;
 mod help;

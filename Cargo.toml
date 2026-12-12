@@ -19,7 +19,25 @@ serde_json = "1"
 getrandom = "0.3"
 ttf-parser = "0.25"
 # Bilder in Chats (#357): PNG, JPEG (zune-jpeg steckt über tiff ohnehin im Baum) und BMP (ohne eigene Crate).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp", "gif", "ico", "tiff", "tga", "qoi", "pnm", "dds", "hdr", "exr"] }
+# Bildansicht im Editor (#522): weitere Rasterformate (Features von image, alle reines Rust), mehrseitiges TIFF, SVG (resvg, ohne Skripte und Netz),
+# EXIF-Angaben (kamadak-exif).
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+kamadak-exif = "0.6"
+# Markdown-Ansicht im Editor (#526): CommonMark + GitHub-Erweiterungen mit Quellpositionen (BSD-2-Clause); ohne CLI und
+# ohne syntect-Anbindung (Farben macht der Editor), Emoji-Kürzel über `shortcodes`.
+comrak = { version = "1", default-features = false, features = ["shortcodes"] }
+# Roh-HTML im HTML-Export der Markdown-Ansicht (#526): Whitelist wie GitHub (MIT oder Apache-2.0; html5ever wie bei merman).
+ammonia = "4.2"
+# Formeln in der Markdown-Ansicht (#526): RaTeX (KaTeX-kompatibel, MIT; KaTeX-Schriften OFL-1.1 eingebettet), SVG mit
+# Glyphen als Pfade; mit mhchem (`\ce`, `\pu`) wie bei GitHub.
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+# Mermaid-Diagramme (#526): merman (MIT/Apache-2.0) als SVG, Layout dagre und cytoscape, ohne ELK (EPL-2.0).
+merman = { version = "0.12.3", default-features = false, features = ["all-diagrams", "svg", "layout-dagre", "layout-cytoscape"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Wissensdatenbank (#458): Textebene und Bilder aus PDFs, reines Rust (MIT). Laeuft in einem eigenen Prozess (panic = abort).
 pdf-extract = "0.12"

@@ -5,7 +5,7 @@
 //! Fett wird (die Oberflächenschrift hat keinen Fettschnitt) durch ein zweites, um 0,6 px versetztes
 //! Galley nur der fetten Läufe nachgebildet.
 
-use super::parse::{Align as TAlign, Block, Doc, Inline, ListItem, is_safe_url};
+use super::parse::{Align as TAlign, AlertKind, Block, Doc, Footnote, Inline, ListItem, inline_text, is_safe_url, slug, unique_slugs};
 use crate::style::{RADIUS, dim};
 use eframe::egui::{
     self, Color32, FontFamily, FontId, Galley, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, TextStyle, Ui, UiBuilder, Vec2,
@@ -22,22 +22,97 @@ pub struct RenderOpts {
     /// Codeblöcke bekommen oben rechts einen Knopf „Kopieren“ (legt den Code in die Zwischenablage).
     /// `Some(text)` mit dem (übersetzten) Knopftext; `None` = kein Knopf (Standard).
     pub copy_button: Option<&'static str>,
+    /// Lokale Links (relative Pfade, `#anker`) klickbar machen (Markdown-Ansicht im Editor, #526); gemeldet in
+    /// [`RenderOutput::clicked_link`]. Standard aus (Chat, Tickets).
+    pub local_links: bool,
 }
+
+/// Wie ein Bild für die Ansicht bereitsteht ([`RenderExt::image`]).
+pub enum ImageSlot {
+    /// Textur und Größe in Punkten.
+    Ready(egui::TextureId, Vec2),
+    /// Wird noch geladen.
+    Loading,
+    /// Wird nicht gezeigt – Platzhalter mit diesem Text (z. B. „Bild aus dem Internet“).
+    Placeholder(String),
+}
+
+/// Gezeichnete Formel bzw. gezeichnetes Diagramm ([`RenderExt::math`], [`RenderExt::mermaid`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PicSlot {
+    /// Textur, Größe in Punkten und Abstand der Grundlinie vom unteren Rand (Formeln im Fließtext; sonst 0).
+    Ready { tex: egui::TextureId, size: Vec2, depth: f32 },
+    /// Wird noch gezeichnet.
+    Loading,
+    /// Fehler – der Quelltext wird mit dieser Meldung gezeigt.
+    Failed(String),
+}
+
+/// Erweiterungen der Darstellung (#526, Markdown-Ansicht im Editor): Bilder, Formeln, Diagramme und gefärbte Codeblöcke.
+/// Ohne Erweiterung (Chat, Tickets) bleibt alles wie bisher: Bilder als Text, Formeln und Diagramme als Quelltext.
+pub trait RenderExt {
+    /// Bild zu `url` (so, wie es im Quelltext steht).
+    fn image(&mut self, _ui: &Ui, url: &str) -> ImageSlot {
+        ImageSlot::Placeholder(url.to_string())
+    }
+    /// Formel als Bild (`display` = abgesetzt, sonst im Fließtext); `None` = als Quelltext zeigen.
+    fn math(&mut self, _ui: &Ui, _tex: &str, _display: bool, _size: f32, _color: Color32) -> Option<PicSlot> {
+        None
+    }
+    /// Mermaid-Diagramm als Bild; `None` = als Quelltext zeigen.
+    fn mermaid(&mut self, _ui: &Ui, _src: &str) -> Option<PicSlot> {
+        None
+    }
+    /// Codeblock selbst zeichnen (z. B. mit den Farben des Editors); `false` = Standard-Darstellung.
+    fn code_block(&mut self, _ui: &mut Ui, _info: &str, _code: &str) -> bool {
+        false
+    }
+}
+
+/// Keine Erweiterung.
+struct NoExt;
+impl RenderExt for NoExt {}
 
 /// Ereignisse eines Zeichendurchlaufs. Öffnen von Adressen macht der Aufrufer (nur `http`, `https`,
 /// `mailto` werden überhaupt klickbar; siehe [`is_safe_url`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RenderOutput {
     /// Angeklickter Ticket-Verweis, z. B. `PAN-12`.
     pub clicked_ticket: Option<String>,
     /// Angeklickte Adresse.
     pub clicked_url: Option<String>,
+    /// Angeklickter lokaler Link (relativer Pfad oder `#anker`; nur mit [`RenderOpts::local_links`]).
+    pub clicked_link: Option<String>,
+    /// Oberkante (Bildschirm-y) jedes Blocks der obersten Ebene, in der Reihenfolge von `Doc::blocks` (#526).
+    pub block_tops: Vec<f32>,
+    /// Anker (Kennung ohne `#`, Bildschirm-y): Überschriften und Fußnoten (#526).
+    pub anchors: Vec<(String, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Target {
     Url(String),
     Ticket(String),
+    Local(String),
+}
+
+/// Ist `url` ein lokaler Link (relativer oder absoluter Pfad, `#anker`) – keine Adresse mit Schema, kein UNC-/Netzpfad?
+pub fn is_local_link(url: &str) -> bool {
+    let u = url.trim();
+    if u.is_empty() || u.starts_with("//") || u.starts_with("\\\\") {
+        return false;
+    }
+    if u.starts_with('#') {
+        return u.len() > 1;
+    }
+    let b = u.as_bytes();
+    // Laufwerksbuchstabe (C:\…, C:/…) ist ein Pfad, kein Schema.
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
+        return true;
+    }
+    // Ein Schema (`x:` vor dem ersten `/`, `?` oder `#`) – nie lokal (javascript:, file:, data:, ms-settings: …).
+    let head = u.split(['/', '?', '#']).next().unwrap_or("");
+    !head.contains(':')
 }
 
 /// Farben und Größen des aktuellen Kontexts (Zitate zeichnen z. B. gedämpft).
@@ -63,7 +138,12 @@ struct Laid {
     /// Nur die fetten Läufe sichtbar, zum Nachzeichnen.
     bold: Option<Arc<Galley>>,
     links: Vec<(Range<usize>, Target)>,
+    /// Formeln im Fließtext: Zeichenposition des Platzhalters, Textur, Größe, Tiefe unter der Grundlinie.
+    pics: Vec<(usize, egui::TextureId, Vec2, f32)>,
 }
+
+/// Gezeichnete Formeln im Fließtext (Quelltext → Textur, Größe, Tiefe), vor dem Umbrechen geholt.
+type InlinePics = std::collections::HashMap<String, (egui::TextureId, Vec2, f32)>;
 
 struct Run {
     text: String,
@@ -76,6 +156,11 @@ struct St {
     bold: bool,
     italic: bool,
     link: bool,
+    strike: bool,
+}
+
+impl St {
+    const PLAIN: St = St { bold: false, italic: false, link: false, strike: false };
 }
 
 struct Builder<'a> {
@@ -86,6 +171,10 @@ struct Builder<'a> {
     links: Vec<(Range<usize>, Target)>,
     /// Zeichenposition im zusammengesetzten Text.
     pos: usize,
+    inline_pics: &'a InlinePics,
+    pics: Vec<(usize, egui::TextureId, Vec2, f32)>,
+    /// Breite eines `x` in der Textgröße (für den Platzhalter einer Formel).
+    x_width: f32,
 }
 
 impl Builder<'_> {
@@ -109,6 +198,7 @@ impl Builder<'_> {
             },
             italics: st.italic,
             underline: if st.link { Stroke::new(1.0_f32, crate::style::brand()) } else { Stroke::NONE },
+            strikethrough: if st.strike { Stroke::new(1.0_f32, self.look.color) } else { Stroke::NONE },
             ..Default::default()
         }
     }
@@ -127,15 +217,74 @@ impl Builder<'_> {
                         f.color = self.look.color;
                     }
                     f.background = self.look.code_bg;
-                    self.push(c, f, false);
+                    self.push(c, f.clone(), false);
+                    // Farb-Chip wie bei GitHub (`#0969da`, `rgb(…)`, `hsl(…)`): ein Kästchen in der Farbe hinter dem Code.
+                    if let Some([r, g, b]) = super::gfm::color_chip(c) {
+                        f.color = Color32::TRANSPARENT;
+                        self.push("\u{a0}", f.clone(), false);
+                        f.background = Color32::from_rgb(r, g, b);
+                        self.push("\u{a0}\u{a0}", f, false);
+                    }
                 }
                 Inline::SoftBreak => {
-                    let f = self.plain(St { bold: false, italic: false, link: false });
+                    let f = self.plain(St::PLAIN);
                     self.push(if self.opts.soft_breaks_as_newlines { "\n" } else { " " }, f, false);
                 }
                 Inline::HardBreak => {
-                    let f = self.plain(St { bold: false, italic: false, link: false });
+                    let f = self.plain(St::PLAIN);
                     self.push("\n", f, false);
+                }
+                Inline::Strike(c) => self.walk(c, St { strike: true, ..st }),
+                Inline::Math(tex) if self.inline_pics.contains_key(tex) => {
+                    // Gezeichnete Formel: Platzhalter „xx“ (unsichtbar) mit der Breite der Formel und genug Zeilenhöhe;
+                    // das Bild malt `paint_laid` an die Stelle des Platzhalters.
+                    let (tid, size, depth) = self.inline_pics[tex];
+                    let mut f = self.plain(St::PLAIN);
+                    f.color = Color32::TRANSPARENT;
+                    f.underline = Stroke::NONE;
+                    f.strikethrough = Stroke::NONE;
+                    f.extra_letter_spacing = (size.x - 2.0 * self.x_width).max(0.0);
+                    let above = (size.y - depth).max(0.0);
+                    f.line_height = Some((above + self.size * 0.3 + (depth - self.size * 0.2).max(0.0)).max(self.size * 1.3));
+                    self.pics.push((self.pos, tid, size, depth));
+                    self.push("xx", f, false);
+                }
+                Inline::Math(tex) => {
+                    // Formeln im Text ohne Bild: als Quelltext (kursiv, Code-Hintergrund).
+                    let mut f = self.plain(St { italic: true, bold: false, ..st });
+                    f.font_id = FontId::new(self.size * 0.93, FontFamily::Monospace);
+                    f.background = self.look.code_bg;
+                    self.push(tex, f, false);
+                }
+                Inline::Html(h) => {
+                    let mut f = self.plain(St::PLAIN);
+                    f.font_id = FontId::new(self.size * 0.9, FontFamily::Monospace);
+                    f.color = self.look.color.gamma_multiply(0.6);
+                    self.push(h, f, false);
+                }
+                Inline::Image { alt, url } => {
+                    // Bilder mitten im Text: als Verweis „[Bild: alt]“ (Bilder allein im Absatz zeichnet `image_row`).
+                    let label = format!("[{}: {}]", crate::state::t("Bild", "Image"), if alt.is_empty() { url.as_str() } else { alt.as_str() });
+                    let local = self.opts.local_links && is_local_link(url);
+                    let safe = is_safe_url(url);
+                    let start = self.pos;
+                    let f = self.plain(St { link: safe || local, ..st });
+                    self.push(&label, f, st.bold);
+                    if safe {
+                        self.links.push((start..self.pos, Target::Url(url.clone())));
+                    } else if local {
+                        self.links.push((start..self.pos, Target::Local(url.clone())));
+                    }
+                }
+                Inline::FootnoteRef { label, n } => {
+                    let mut f = self.plain(St { link: true, ..St::PLAIN });
+                    f.font_id = FontId::new(self.size * 0.75, FontFamily::Proportional);
+                    f.valign = egui::Align::TOP;
+                    let start = self.pos;
+                    self.push(&format!("[{n}]"), f, false);
+                    if self.opts.local_links {
+                        self.links.push((start..self.pos, Target::Local(format!("#fn-{}", slug(label)))));
+                    }
                 }
                 Inline::TicketRef(id) => {
                     let mut f = self.plain(St { link: false, ..st });
@@ -150,11 +299,14 @@ impl Builder<'_> {
                 Inline::Italic(c) => self.walk(c, St { italic: true, ..st }),
                 Inline::Link { text, url } => {
                     let safe = is_safe_url(url);
+                    let local = !safe && self.opts.local_links && is_local_link(url);
                     let start = self.pos;
-                    self.walk(text, St { link: safe, ..st });
+                    self.walk(text, St { link: safe || local, ..st });
                     let end = self.pos;
                     if safe && end > start {
                         self.links.push((start..end, Target::Url(url.clone())));
+                    } else if local && end > start {
+                        self.links.push((start..end, Target::Local(url.clone())));
                     }
                 }
             }
@@ -163,12 +315,14 @@ impl Builder<'_> {
 }
 
 /// Umbricht Inline-Elemente auf `wrap` Breite (unendlich = nicht umbrechen).
-fn layout(ui: &Ui, look: &Look, opts: &RenderOpts, inl: &[Inline], size: f32, bold_all: bool, wrap: f32, break_anywhere: bool) -> Laid {
-    let mut b = Builder { look, size, opts, runs: Vec::new(), links: Vec::new(), pos: 0 };
-    b.walk(inl, St { bold: bold_all, italic: false, link: false });
+#[allow(clippy::too_many_arguments)]
+fn layout(ui: &Ui, look: &Look, opts: &RenderOpts, inl: &[Inline], size: f32, bold_all: bool, wrap: f32, break_anywhere: bool, pics: &InlinePics) -> Laid {
+    let x_width = if pics.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.glyph_width(&FontId::new(size, FontFamily::Proportional), 'x')) };
+    let mut b = Builder { look, size, opts, runs: Vec::new(), links: Vec::new(), pos: 0, inline_pics: pics, pics: Vec::new(), x_width };
+    b.walk(inl, St { bold: bold_all, ..St::PLAIN });
     if b.runs.is_empty() {
         // leere Zeile soll trotzdem Höhe haben
-        let f = b.plain(St { bold: false, italic: false, link: false });
+        let f = b.plain(St::PLAIN);
         b.runs.push(Run { text: " ".into(), fmt: f, bold: false });
     }
     let mut job = LayoutJob::default();
@@ -193,13 +347,55 @@ fn layout(ui: &Ui, look: &Look, opts: &RenderOpts, inl: &[Inline], size: f32, bo
     } else {
         None
     };
-    Laid { galley: ui.painter().layout_job(job), bold, links: b.links }
+    Laid { galley: ui.painter().layout_job(job), bold, links: b.links, pics: b.pics }
+}
+
+/// Formeln im Fließtext über die Erweiterung zeichnen lassen (nur fertige; laufende zeigen solange den Quelltext).
+fn inline_pics(ui: &Ui, cx: &mut Cx, inl: &[Inline], size: f32) -> InlinePics {
+    fn walk(ui: &Ui, cx: &mut Cx, inl: &[Inline], size: f32, out: &mut InlinePics) {
+        for i in inl {
+            match i {
+                Inline::Math(tex) if !out.contains_key(tex) => {
+                    if let Some(PicSlot::Ready { tex: tid, size: s, depth }) = cx.ext.math(ui, tex, false, size, cx.look.color) {
+                        out.insert(tex.clone(), (tid, s, depth));
+                    }
+                }
+                Inline::Bold(c) | Inline::Italic(c) | Inline::Strike(c) => walk(ui, cx, c, size, out),
+                Inline::Link { text, .. } => walk(ui, cx, text, size, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = InlinePics::new();
+    walk(ui, cx, inl, size, &mut out);
+    out
+}
+
+/// Glyph an Zeichenposition `ci`: Lage relativ zum Galley und Grundlinie der Zeile.
+fn glyph_place(g: &Galley, ci: usize) -> Option<(f32, f32)> {
+    let mut idx = 0usize;
+    for pr in &g.rows {
+        let n = pr.row.glyphs.len();
+        if ci < idx + n {
+            let gl = &pr.row.glyphs[ci - idx];
+            let baseline = pr.pos.y + pr.row.size.y - (gl.font_height - gl.font_ascent);
+            return Some((pr.pos.x + gl.pos.x, baseline));
+        }
+        idx += n + usize::from(pr.row.ends_with_newline);
+    }
+    None
 }
 
 fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32) {
     ui.painter().galley(pos, l.galley.clone(), color);
     if let Some(b) = &l.bold {
         ui.painter().galley(pos + Vec2::new(0.6, 0.0), b.clone(), color);
+    }
+    for (ci, tid, size, depth) in &l.pics {
+        if let Some((x, baseline)) = glyph_place(&l.galley, *ci) {
+            let r = Rect::from_min_size(pos + Vec2::new(x, baseline - (size.y - depth)), *size);
+            ui.painter().image(*tid, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
     }
 }
 
@@ -229,9 +425,15 @@ fn target_at(l: &Laid, local: Vec2) -> Option<&Target> {
 struct Cx<'a> {
     opts: &'a RenderOpts,
     out: &'a mut RenderOutput,
+    ext: &'a mut dyn RenderExt,
     look: Look,
     /// Innerhalb von Listeneinträgen: Blöcke rücken enger zusammen.
     tight: bool,
+    /// Verschachtelung (0 = oberste Ebene: dort werden die Oberkanten gemerkt).
+    depth: usize,
+    /// Anker der Überschriften der obersten Ebene (in Reihenfolge), und welche als Nächste kommt.
+    slugs: Vec<String>,
+    next_slug: usize,
 }
 
 /// Zeigerform, Tooltip und Klickmeldung für ein getroffenes Ziel.
@@ -241,21 +443,32 @@ fn handle_target(ui: &Ui, resp: &egui::Response, t: Option<&Target>, cx: &mut Cx
     if let Target::Url(u) = t {
         let _ = resp.clone().on_hover_text(u.as_str());
     }
+    if let Target::Local(u) = t {
+        let _ = resp.clone().on_hover_text(u.as_str());
+    }
     if resp.clicked() {
         match t {
             Target::Url(u) => cx.out.clicked_url = Some(u.clone()),
             Target::Ticket(id) => cx.out.clicked_ticket = Some(id.clone()),
+            Target::Local(u) => cx.out.clicked_link = Some(u.clone()),
         }
     }
 }
 
 /// Zeichnet ein Dokument. Gibt Klicks auf Verweise zurück.
 pub fn render(ui: &mut Ui, doc: &Doc, opts: &RenderOpts) -> RenderOutput {
+    render_ext(ui, doc, opts, &mut NoExt)
+}
+
+/// Wie [`render`], mit Erweiterungen für Bilder, Formeln, Diagramme und Codeblöcke (#526).
+pub fn render_ext(ui: &mut Ui, doc: &Doc, opts: &RenderOpts, ext: &mut dyn RenderExt) -> RenderOutput {
     let mut out = RenderOutput::default();
     let look = Look::from_ui(ui);
+    let titles: Vec<String> = doc.blocks.iter().filter_map(|b| if let Block::Heading { inlines, .. } = b { Some(inline_text(inlines)) } else { None }).collect();
+    let slugs = unique_slugs(titles.iter().map(String::as_str));
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let mut cx = Cx { opts, out: &mut out, look, tight: false };
+        let mut cx = Cx { opts, out: &mut out, ext, look, tight: false, depth: 0, slugs, next_slug: 0 };
         blocks(ui, &mut cx, &doc.blocks);
     });
     out
@@ -264,6 +477,8 @@ pub fn render(ui: &mut Ui, doc: &Doc, opts: &RenderOpts) -> RenderOutput {
 const BLOCK_GAP: f32 = 7.0;
 
 fn blocks(ui: &mut Ui, cx: &mut Cx, list: &[Block]) {
+    let top = cx.depth == 0;
+    cx.depth += 1;
     for (i, b) in list.iter().enumerate() {
         if i > 0 {
             ui.add_space(if cx.tight {
@@ -274,12 +489,23 @@ fn blocks(ui: &mut Ui, cx: &mut Cx, list: &[Block]) {
                 BLOCK_GAP
             });
         }
+        if top {
+            cx.out.block_tops.push(ui.cursor().top());
+            if matches!(b, Block::Heading { .. })
+                && let Some(s) = cx.slugs.get(cx.next_slug).cloned()
+            {
+                cx.next_slug += 1;
+                cx.out.anchors.push((s, ui.cursor().top()));
+            }
+        }
         block(ui, cx, b);
     }
+    cx.depth -= 1;
 }
 
 fn inline_block(ui: &mut Ui, cx: &mut Cx, inl: &[Inline], size: f32, bold_all: bool) {
-    let laid = layout(ui, &cx.look, cx.opts, inl, size, bold_all, ui.available_width(), false);
+    let pics = inline_pics(ui, cx, inl, size);
+    let laid = layout(ui, &cx.look, cx.opts, inl, size, bold_all, ui.available_width(), false, &pics);
     let sense = if laid.links.is_empty() { Sense::hover() } else { Sense::click() };
     let (rect, resp) = ui.allocate_exact_size(laid.galley.size(), sense);
     let resp = crate::afford::Clickable::no_pointer(resp); // Hand nur über dem Verweis selbst (handle_target)
@@ -291,8 +517,132 @@ fn inline_block(ui: &mut Ui, cx: &mut Cx, inl: &[Inline], size: f32, bold_all: b
     }
 }
 
+/// Besteht der Absatz nur aus Bildern (und Leerraum)? Dann zeichnet ihn [`image_row`].
+fn only_images(inl: &[Inline]) -> bool {
+    inl.iter().any(|i| matches!(i, Inline::Image { .. }))
+        && inl.iter().all(|i| match i {
+            Inline::Image { .. } | Inline::SoftBreak | Inline::HardBreak => true,
+            Inline::Text(t) => t.trim().is_empty(),
+            _ => false,
+        })
+}
+
+/// Bilder eines Absatzes nebeneinander (umbrechend), höchstens so breit wie der Platz.
+fn image_row(ui: &mut Ui, cx: &mut Cx, inl: &[Inline]) {
+    ui.horizontal_wrapped(|ui| {
+        for i in inl {
+            let Inline::Image { alt, url } = i else { continue };
+            match cx.ext.image(ui, url) {
+                ImageSlot::Ready(tex, size) => {
+                    let max_w = ui.available_width().max(16.0);
+                    let s = if size.x > max_w { size * (max_w / size.x) } else { size };
+                    let resp = ui.add(egui::Image::new((tex, s)).sense(Sense::hover()));
+                    if !alt.is_empty() {
+                        resp.on_hover_text(alt.as_str());
+                    }
+                }
+                ImageSlot::Loading => {
+                    ui.add(egui::Spinner::new().size(cx.look.size));
+                }
+                ImageSlot::Placeholder(why) => {
+                    let text = if alt.is_empty() { why.clone() } else { format!("{alt} – {why}") };
+                    egui::Frame::new().stroke(Stroke::new(1.0_f32, cx.look.color.gamma_multiply(0.3))).corner_radius(RADIUS).inner_margin(Margin::same(6)).show(ui, |ui| {
+                        ui.label(egui::RichText::new(format!("🖼 {text}")).size(cx.look.size * 0.9).color(dim(ui)));
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// Bild einer Formel oder eines Diagramms (zentriert), sonst der Quelltext als Codeblock mit Fehlertext.
+fn picture_block(ui: &mut Ui, cx: &mut Cx, r: Option<PicSlot>, label: &str, src: &str) {
+    match r {
+        Some(PicSlot::Ready { tex, size, .. }) => {
+            let max_w = ui.available_width().max(16.0);
+            let s = if size.x > max_w { size * (max_w / size.x) } else { size };
+            ui.vertical_centered(|ui| {
+                let resp = ui.add(egui::Image::new((tex, s)).sense(Sense::click()));
+                // Quelltext im Kontextmenü kopieren
+                resp.context_menu(|ui| {
+                    if ui.button(crate::state::t("Quelltext kopieren", "Copy source")).clicked() {
+                        ui.ctx().copy_text(src.to_string());
+                        ui.close();
+                    }
+                });
+            });
+        }
+        Some(PicSlot::Loading) => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(cx.look.size));
+                ui.label(egui::RichText::new(crate::state::t("Wird gezeichnet …", "Drawing …")).size(cx.look.size * 0.85).color(dim(ui)));
+            });
+        }
+        Some(PicSlot::Failed(e)) => {
+            ui.label(egui::RichText::new(e).size(cx.look.size * 0.85).color(crate::style::ui().warning));
+            code_block(ui, cx, label, src);
+        }
+        None => code_block(ui, cx, label, src),
+    }
+}
+
+/// Farbe einer Hinweisbox (wie bei GitHub).
+fn alert_color(kind: AlertKind) -> Color32 {
+    match kind {
+        AlertKind::Note => Color32::from_rgb(0x2f, 0x81, 0xf7),
+        AlertKind::Tip => Color32::from_rgb(0x3f, 0xb9, 0x50),
+        AlertKind::Important => Color32::from_rgb(0xa3, 0x71, 0xf7),
+        AlertKind::Warning => Color32::from_rgb(0xd2, 0x99, 0x22),
+        AlertKind::Caution => Color32::from_rgb(0xf8, 0x51, 0x49),
+    }
+}
+
+fn alert(ui: &mut Ui, cx: &mut Cx, kind: AlertKind, inner: &[Block]) {
+    let col = alert_color(kind);
+    let r = egui::Frame::new().inner_margin(Margin { left: 13, right: 0, top: 1, bottom: 1 }).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let icon = match kind {
+            AlertKind::Note => "ℹ",
+            AlertKind::Tip => "💡",
+            AlertKind::Important => "❗",
+            AlertKind::Warning => "⚠",
+            AlertKind::Caution => "⛔",
+        };
+        ui.label(egui::RichText::new(format!("{icon} {}", kind.title(crate::state::lang()))).size(cx.look.size).color(col).strong());
+        ui.add_space(3.0);
+        blocks(ui, cx, inner);
+    });
+    let rect = r.response.rect;
+    let bar = Rect::from_min_max(Pos2::new(rect.min.x + 2.0, rect.min.y), Pos2::new(rect.min.x + 5.0, rect.max.y));
+    ui.painter().rect_filled(bar, 1.5, col);
+}
+
+fn footnotes(ui: &mut Ui, cx: &mut Cx, notes: &[Footnote]) {
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.x_range(), r.min.y, Stroke::new(1.0_f32, cx.look.color.gamma_multiply(0.22)));
+    ui.add_space(6.0);
+    let saved = cx.look;
+    cx.look.size = saved.size * 0.9;
+    for (k, n) in notes.iter().enumerate() {
+        cx.out.anchors.push((format!("fn-{}", slug(&n.label)), ui.cursor().top()));
+        let area = ui.available_rect_before_wrap();
+        let num_w = 26.0;
+        let content = Rect::from_min_max(Pos2::new(area.min.x + num_w, area.min.y), area.max);
+        ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
+            let was_tight = std::mem::replace(&mut cx.tight, true);
+            blocks(ui, cx, &n.blocks);
+            cx.tight = was_tight;
+        });
+        let g = ui.painter().layout_no_wrap(format!("{}.", k + 1), FontId::proportional(cx.look.size), cx.look.color.gamma_multiply(0.8));
+        ui.painter().galley(Pos2::new(area.min.x + num_w - 6.0 - g.size().x, area.min.y), g, cx.look.color);
+        ui.add_space(3.0);
+    }
+    cx.look = saved;
+}
+
 fn block(ui: &mut Ui, cx: &mut Cx, b: &Block) {
     match b {
+        Block::Paragraph(inl) if only_images(inl) => image_row(ui, cx, inl),
         Block::Paragraph(inl) => inline_block(ui, cx, inl, cx.look.size, false),
         Block::Heading { level, inlines } => {
             let f = [1.55, 1.3, 1.15, 1.05, 1.0, 1.0][(*level as usize).clamp(1, 6) - 1];
@@ -308,10 +658,25 @@ fn block(ui: &mut Ui, cx: &mut Cx, b: &Block) {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 11.0), Sense::hover());
             ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, cx.look.color.gamma_multiply(0.3)));
         }
-        Block::CodeBlock { lang, code } => code_block(ui, cx, lang, code),
+        Block::CodeBlock { lang, code } => {
+            if !cx.ext.code_block(ui, lang, code) {
+                code_block(ui, cx, lang, code);
+            }
+        }
         Block::Quote(inner) => quote(ui, cx, inner),
         Block::List { ordered, start, items } => list(ui, cx, *ordered, *start, items),
         Block::Table { align, header, rows } => table(ui, cx, align, header, rows),
+        Block::Alert { kind, blocks } => alert(ui, cx, *kind, blocks),
+        Block::Math(tex) => {
+            let r = cx.ext.math(ui, tex, true, cx.look.size, cx.look.color);
+            picture_block(ui, cx, r, "math", tex);
+        }
+        Block::Mermaid(src) => {
+            let r = cx.ext.mermaid(ui, src);
+            picture_block(ui, cx, r, "mermaid", src);
+        }
+        Block::Html(h) => code_block(ui, cx, "html", h),
+        Block::Footnotes(notes) => footnotes(ui, cx, notes),
     }
 }
 
@@ -414,10 +779,17 @@ fn table(ui: &mut Ui, cx: &mut Cx, align: &[TAlign], header: &[Vec<Inline>], row
     let mut all: Vec<(&[Vec<Inline>], bool)> = vec![(header, true)];
     all.extend(rows.iter().map(|r| (r.as_slice(), false)));
     let cell = |row: &[Vec<Inline>], c: usize| -> Vec<Inline> { row.get(c).cloned().unwrap_or_default() };
+    // Formeln in Zellen
+    let mut pics = InlinePics::new();
+    for (r, _) in &all {
+        for c in r.iter() {
+            pics.extend(inline_pics(ui, cx, c, size));
+        }
+    }
     // natürliche Breiten (ohne Umbruch)
     let mut laid: Vec<Vec<Laid>> = all
         .iter()
-        .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, f32::INFINITY, false)).collect())
+        .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, f32::INFINITY, false, &pics)).collect())
         .collect();
     let col_nat: Vec<f32> = (0..cols).map(|c| laid.iter().map(|r| r[c].galley.size().x).fold(0.0, f32::max) + 2.0 * padx).map(|w| w.max(28.0)).collect();
     let total: f32 = col_nat.iter().sum();
@@ -434,7 +806,7 @@ fn table(ui: &mut Ui, cx: &mut Cx, align: &[TAlign], header: &[Vec<Inline>], row
         }
         laid = all
             .iter()
-            .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, (widths[c] - 2.0 * padx).max(8.0), true)).collect())
+            .map(|(r, head)| (0..cols).map(|c| layout(ui, &cx.look, cx.opts, &cell(r, c), size, *head, (widths[c] - 2.0 * padx).max(8.0), true, &pics)).collect())
             .collect();
     }
     let row_h: Vec<f32> = laid.iter().map(|r| r.iter().map(|l| l.galley.size().y).fold(0.0, f32::max) + 2.0 * pady).collect();
@@ -514,7 +886,9 @@ mod tests {
         let doc = crate::markdown::sample_doc();
         frame(|ui| {
             let out = render(ui, &doc, &RenderOpts::default());
-            assert_eq!(out, RenderOutput::default());
+            // ohne Eingabe kein Klick; Blockpositionen und Anker (#526) sind gefüllt
+            assert!(out.clicked_ticket.is_none() && out.clicked_url.is_none() && out.clicked_link.is_none(), "{:?}", out);
+            assert!(!out.block_tops.is_empty() && !out.anchors.is_empty());
         });
         frame(|ui| {
             render(ui, &doc, &RenderOpts { soft_breaks_as_newlines: true, ..RenderOpts::default() });
@@ -612,7 +986,7 @@ mod tests {
             let look = Look::from_ui(ui);
             let opts = RenderOpts::default();
             let Block::Paragraph(inl) = &doc.blocks[0] else { panic!() };
-            let laid = layout(ui, &look, &opts, inl, 14.0, false, 160.0, false);
+            let laid = layout(ui, &look, &opts, inl, 14.0, false, 160.0, false, &InlinePics::new());
             assert!(laid.galley.rows.len() > 1, "soll umbrechen");
             let text = laid.galley.text().to_string();
             assert!(laid.bold.is_some());
@@ -639,9 +1013,34 @@ mod tests {
         frame(|ui| {
             let look = Look::from_ui(ui);
             let Block::Paragraph(inl) = &doc.blocks[0] else { panic!() };
-            let laid = layout(ui, &look, &RenderOpts::default(), inl, 14.0, false, 600.0, false);
+            let laid = layout(ui, &look, &RenderOpts::default(), inl, 14.0, false, 600.0, false, &InlinePics::new());
             let urls: Vec<_> = laid.links.iter().map(|(_, t)| t.clone()).collect();
             assert_eq!(urls, vec![Target::Url("https://ok.org".into()), Target::Url("mailto:a@b.c".into())]);
+        });
+    }
+
+    /// Roh-HTML zeigt die Vorschau nur als Quelltext: kein Bild wird angefragt (auch nicht `<img src=http…>`), kein Link
+    /// aus `<a href=javascript:…>`; Markdown-Bilder fragt sie beim Aufrufer an (der lädt nie aus dem Internet).
+    #[test]
+    fn raw_html_in_preview_loads_and_links_nothing() {
+        struct Spy(Vec<String>);
+        impl RenderExt for Spy {
+            fn image(&mut self, _ui: &Ui, url: &str) -> ImageSlot {
+                self.0.push(url.to_string());
+                ImageSlot::Placeholder(url.to_string())
+            }
+        }
+        let src = "<img src=\"http://evil.example/a.png\" onerror=\"x()\">\n\nText <img src=\"http://evil.example/b.png\"> <a href=\"javascript:alert(1)\">j</a> <iframe src=\"x\"></iframe>\n\n<script>alert(1)</script>\n\n![lokal](a.png)\n";
+        let doc = crate::markdown::gfm::parse(src, &Default::default());
+        assert!(matches!(&doc.blocks[0], Block::Html(h) if h.contains("evil.example/a.png")));
+        frame(|ui| {
+            let mut spy = Spy(Vec::new());
+            let out = render_ext(ui, &doc, &RenderOpts { local_links: true, ..RenderOpts::default() }, &mut spy);
+            assert!(!spy.0.is_empty() && spy.0.iter().all(|u| u == "a.png"), "nur das Markdown-Bild: {:?}", spy.0);
+            assert!(out.clicked_ticket.is_none() && out.clicked_url.is_none() && out.clicked_link.is_none(), "{:?}", out);
+            let Block::Paragraph(inl) = &doc.blocks[1] else { panic!("{:?}", doc.blocks[1]) };
+            let laid = layout(ui, &Look::from_ui(ui), &RenderOpts::default(), inl, 14.0, false, 600.0, false, &InlinePics::new());
+            assert!(laid.links.is_empty());
         });
     }
 }

@@ -763,7 +763,7 @@ fn summary_card(ui: &mut Ui, i: usize, m: &ChatMsg, cache: &mut UiCache, rc: &Ro
         }
         ui.label(RichText::new(lang.t("Das sieht das Modell statt der älteren Nachrichten:", "The model sees this instead of the older messages:")).small().color(style::dim(ui)));
         let doc = cache.md.entry(i).or_insert_with(|| markdown::parse_plain(&m.content));
-        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")) };
+        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
         let o = markdown::render(ui, doc, &opts);
         if let Some(u) = o.clicked_url {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));
@@ -900,7 +900,7 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
         if let Some(p) = rc.plan.filter(|_| rc.plan_msg == Some(i)) {
             super::chat_plan_ui::plan_card(ui, session, p, doc, rc.plan_decidable, lang, out);
         } else {
-            let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")) };
+            let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
             let o = markdown::render(ui, doc, &opts);
             if let Some(u) = o.clicked_url {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(u));

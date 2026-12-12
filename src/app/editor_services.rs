@@ -303,6 +303,33 @@ impl App {
         srow(ui, cx, "large_file_mb", |ui| {
             ui.add(egui::DragValue::new(&mut self.settings.editor.large_file_mb).range(crate::editor_svc::settings::LARGE_FILE_MB_RANGE.0..=crate::editor_svc::settings::LARGE_FILE_MB_RANGE.1).speed(1.0).suffix(" MB"));
         });
+        srow(ui, cx, "image_view", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.image_view);
+        });
+        srow(ui, cx, "image_memory_mb", |ui| {
+            let auto = crate::imageview::default_memory_limit() >> 20;
+            ui.add(egui::DragValue::new(&mut self.settings.editor.views.image_memory_mb).range(0..=crate::editor_svc::views::IMAGE_MEMORY_MB_RANGE.1).speed(16.0).suffix(" MB"));
+            if self.settings.editor.views.image_memory_mb == 0 {
+                ui.label(RichText::new(format!("= {auto} MB")).color(style::dim(ui)));
+            }
+        });
+        srow(ui, cx, "md_mode", |ui| {
+            use crate::editor_svc::views::MdMode;
+            let lang = self.settings.language;
+            let m = &mut self.settings.editor.views.md_mode;
+            for (v, de, en) in [(MdMode::Text, "Text", "Text"), (MdMode::View, "Ansicht", "View"), (MdMode::Split, "Geteilt", "Split")] {
+                ui.selectable_value(m, v, lang.t(de, en));
+            }
+        });
+        srow(ui, cx, "md_emoji", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_emoji);
+        });
+        srow(ui, cx, "md_math", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_math);
+        });
+        srow(ui, cx, "md_mermaid", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_mermaid);
+        });
         srow(ui, cx, "autosave", |ui| {
             style::toggle(ui, &mut self.settings.editor.autosave);
         });
@@ -856,6 +883,7 @@ impl App {
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
             smart_emmet: e.smart.emmet,
             pdf: e.pdf.clone(),
+            views: e.views.clone(),
         }
     }
 
@@ -1028,6 +1056,14 @@ impl EditorHost for BridgeHost<'_> {
 
     fn open_file(&mut self, path: &Path, show: bool) -> Result<u64, String> {
         self.app.editor_open(path, show, true)
+    }
+
+    fn open_image(&mut self, path: &Path, show: bool) -> Option<Result<tools::ImageOpened, String>> {
+        self.app.editor_open_image_agent(path, show)
+    }
+
+    fn images(&self) -> Vec<tools::ImageOpened> {
+        self.app.editor_images().into_iter().filter(|i| !super::mcp::access_gate::path_hidden(&i.path, &self.hidden)).collect()
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {

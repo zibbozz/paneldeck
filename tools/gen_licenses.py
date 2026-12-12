@@ -25,6 +25,10 @@ EXTRA_MAP = {
     "underskrift-BSD-2-Clause.txt": "underskrift",
     # tsp-ltv (#524, von underskrift genutzt): Crate ohne Lizenzdatei, Text aus dem Upstream-Repo.
     "tsp-ltv-BSD-2-Clause.txt": "tsp-ltv",
+    # KaTeX-Schriften (OFL-1.1) aus dem Crate-Archiv von ratex-katex-fonts (fonts/OFL.txt), Formeln der Markdown-Ansicht (#526).
+    "katex-fonts-OFL.txt ratex-MIT.txt": "ratex-katex-fonts",
+    # RaTeX (MIT) ohne Lizenzdatei im Crate-Archiv: Text aus dem Upstream-Repo github.com/erweixin/RaTeX (Commit 9085bdd).
+    "ratex-MIT.txt": "ratex-font ratex-font-loader ratex-layout ratex-lexer ratex-parser ratex-svg ratex-types ratex-unicode-font",
 }
 EXTRA_BY_PKG = {pkg: files.split() for files, pkgs in EXTRA_MAP.items() for pkg in pkgs.split()}
 # In die Programmdatei eingebettete Bestandteile, die keine Crates sind (Name, Version, Lizenz, Dateien in tools/license-extra/).

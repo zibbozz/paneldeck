@@ -14,6 +14,7 @@
 //! Ab 3.3.0 (#367, Smart-Modus): `smart` (Grenzen, Schalter, eigene Server, abgewählte Server; siehe
 //! [`crate::lsp::SmartSettings`]); der Modus `smart` in `default_mode`/`language_modes`.
 //! Ab 3.5.0 (#397): `ai` (KI-Inline-Vervollständigung, standardmäßig aus; siehe [`super::ai::AiSettings`]).
+//! Ab 3.11.0 (#522, #526): `views` (Bildansicht und Markdown-Ansicht; siehe [`super::views::ViewSettings`]).
 
 use crate::editor::syntax::{Mode, UserMap};
 use serde::{Deserialize, Serialize};
@@ -139,6 +140,8 @@ pub struct EditorSettings {
     /// PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer), PDF-JavaScript (Standard aus).
     #[serde(default)]
     pub pdf: crate::pdf::PdfSettings,
+    /// Bild- und Markdown-Ansicht (3.11.0, #522/#526).
+    pub views: super::views::ViewSettings,
 }
 
 impl Default for EditorSettings {
@@ -170,6 +173,7 @@ impl Default for EditorSettings {
             smart: crate::lsp::SmartSettings::default(),
             ai: super::ai::AiSettings::default(),
             pdf: crate::pdf::PdfSettings::default(),
+            views: super::views::ViewSettings::default(),
         }
     }
 }
@@ -254,6 +258,7 @@ impl EditorSettings {
             smart: crate::lsp::SmartSettings::from_value(o.get("smart")),
             ai: super::ai::AiSettings::from_value(o.get("ai")),
             pdf: crate::pdf::PdfSettings::from_value(o.get("pdf")),
+            views: super::views::ViewSettings::from_value(o.get("views")),
         }
     }
 
@@ -371,7 +376,8 @@ mod tests {
                 "pdf",
                 "search_exclude",
                 "search_include_ignored",
-                "smart"
+                "smart",
+                "views"
             ]
         );
         assert!(!d.multi_cursor && !d.multi_cursor_alt_click && !d.multi_cursor_middle && !d.agent_selections, "mehrere Cursor standardmäßig aus (#394)");
