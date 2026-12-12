@@ -21,3 +21,24 @@ Changes (marked "Paneldeck patch" in the source):
 
 To update: copy the new crate source (`src/`, `Cargo.toml`, `README.md`) over this folder, re-apply the
 `Cargo.toml` changes, rebuild and check that `cargo tree -i reqwest` finds nothing.
+
+## Licence
+
+Upstream (commit 17bca3c4) and the crate archive contain no licence file; `Cargo.toml` and `README.md` only say
+`BSD-2-Clause`. The licence text with the copyright holder is in `tools/license-extra/underskrift-BSD-2-Clause.txt`
+(mapped in `tools/gen_licenses.py`, `EXTRA_MAP`) and therefore part of `THIRD_PARTY_LICENSES.txt`.
+
+## Network check (2026-12-12, Cargo.lock of branch `feat/524-pdf-redact-sign`)
+
+`cargo tree -i <crate>` once with `--target x86_64-pc-windows-msvc` and once with `-e normal --target all`:
+
+| Crate | `--target x86_64-pc-windows-msvc` | `-e normal --target all` |
+|---|---|---|
+| `reqwest` | not in the lock file ("did not match any packages") | not in the lock file |
+| `hyper` | not in the lock file | not in the lock file |
+| `tokio` | nothing to print (not built for Windows) | only via `wasm-bindgen-futures` (wasm32 targets of cpal, eframe, winit, rfd, pdfium-render), not via underskrift |
+| `ureq` | nothing to print | only Paneldeck itself (`[target.'cfg(unix)'.dependencies]`, HTTPS for updates/LLM since #149, existed before #524) |
+
+`cargo tree -i tsp-ltv -e features --target all` shows no enabled tsp-ltv feature (no `tsp`, `ltv`, `blocking`);
+underskrift is built with `verify` and `visual` only. `cargo tree -p underskrift -e normal --target all` contains no
+HTTP, socket or async-runtime crate. The signing code therefore cannot reach the network.

@@ -20,6 +20,9 @@ EXTRA_MAP = {
     "glrs-Apache.txt": "gl_generator khronos_api",
     "clipboardwin-BSL.txt": "clipboard-win",
     "hexf-CC0.txt": "hexf-parse",
+    # underskrift (#524): geänderte Fassung in vendor/underskrift ([patch.crates-io]); cargo metadata liefert sie als
+    # Pfad-Abhängigkeit mit manifest_path im vendor-Ordner, daher greift dieselbe Zuordnung. Upstream ohne Lizenzdatei.
+    "underskrift-BSD-2-Clause.txt": "underskrift",
 }
 EXTRA_BY_PKG = {pkg: files.split() for files, pkgs in EXTRA_MAP.items() for pkg in pkgs.split()}
 # In die Programmdatei eingebettete Bestandteile, die keine Crates sind (Name, Version, Lizenz, Dateien in tools/license-extra/).
