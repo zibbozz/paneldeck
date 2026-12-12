@@ -724,7 +724,11 @@ fn menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits() {
     assert_eq!(m[5].item("pdf_tools").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(None)]);
     assert_eq!(m[5].item("pdf_ocr").unwrap().label, "PDF: Text recognition (OCR) …");
     assert_eq!(m[5].item("pdf_compress").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(Some(crate::app::pdf_tools_ui::ToolKind::Compress))]);
-    assert_eq!(m[5].entries.len(), 14);
+    // #524 Teil 2: Schwärzen, digital signieren, Signaturen prüfen (je ein Eintrag mehr)
+    assert_eq!(m[5].item("pdf_redact").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(Some(crate::app::pdf_tools_ui::ToolKind::Redact))]);
+    assert_eq!(m[5].item("pdf_sign").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(Some(crate::app::pdf_tools_ui::ToolKind::Sign))]);
+    assert_eq!(m[5].item("pdf_verify").unwrap().cmds, vec![Cmd::FocusGroup(g), Cmd::OpenPdfTools(Some(crate::app::pdf_tools_ui::ToolKind::Verify))]);
+    assert_eq!(m[5].entries.len(), 17);
     assert_eq!(m[3].item("wrap").unwrap().checked, Some(false));
     assert!(m[3].entries.iter().any(|e| matches!(e, Entry::Languages { .. })));
     let de = menus(&mut ed, g, &prefs, crate::state::Lang::De);

@@ -45,6 +45,13 @@ pub fn open<'a>(p: &'a Pdfium, bytes: &'a [u8], password: Option<&Password>) -> 
     Ok(PdfiumDoc { doc })
 }
 
+impl<'a> PdfiumDoc<'a> {
+    /// Das PDFium-Dokument (Zeichen mit Rechtecken für die Schwärz-Vorschau, `redact::job`).
+    pub fn document(&self) -> &PdfDocument<'a> {
+        &self.doc
+    }
+}
+
 impl PageRenderer for PdfiumDoc<'_> {
     fn page_count(&self) -> usize {
         self.doc.pages().len().max(0) as usize

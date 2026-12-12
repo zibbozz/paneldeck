@@ -291,7 +291,7 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     // ---- Werkzeuge (#524): *PDF-Werkzeuge …* und jedes PDF-Werkzeug einzeln (öffnet das Fenster mit dem Werkzeug).
     let mut tools = Vec::new();
     let mut pdf = item("pdf_tools", lang.t("PDF-Werkzeuge …", "PDF tools …"), String::new(), f(Cmd::OpenPdfTools(None)));
-    pdf.tip = Some(lang.t("Umwandeln, Komprimieren, Schützen, Vergleichen, OCR – auch für viele Dateien", "Convert, compress, protect, compare, OCR – also for many files").to_string());
+    pdf.tip = Some(lang.t("Umwandeln, Komprimieren, Schützen, Vergleichen, OCR, Schwärzen, digital signieren – auch für viele Dateien", "Convert, compress, protect, compare, OCR, redact, digitally sign – also for many files").to_string());
     tools.push(Entry::Item(pdf));
     tools.push(Entry::Sep);
     for (t, id) in super::super::pdf_tools_ui::ToolKind::ALL.into_iter().zip(PDF_TOOL_IDS) {
@@ -309,8 +309,23 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
 }
 
 /// Kennungen der Einträge *PDF: …* im Menü *Werkzeuge*, in der Reihenfolge von `ToolKind::ALL` (Tests, Tutorial).
-const PDF_TOOL_IDS: [&str; 12] =
-    ["pdf_images_to_pdf", "pdf_text_to_pdf", "pdf_to_text", "pdf_to_markdown", "pdf_to_images", "pdf_extract_images", "pdf_compress", "pdf_protect", "pdf_unlock", "pdf_compare", "pdf_ocr", "pdf_chain"];
+const PDF_TOOL_IDS: [&str; 15] = [
+    "pdf_images_to_pdf",
+    "pdf_text_to_pdf",
+    "pdf_to_text",
+    "pdf_to_markdown",
+    "pdf_to_images",
+    "pdf_extract_images",
+    "pdf_compress",
+    "pdf_protect",
+    "pdf_unlock",
+    "pdf_compare",
+    "pdf_ocr",
+    "pdf_chain",
+    "pdf_redact",
+    "pdf_sign",
+    "pdf_verify",
+];
 
 /// *Kommentar umschalten* (#394) mit dem Zeilenkommentar der Sprache; ohne einen ausgegraut.
 fn toggle_comment(g: u64, prefix: Option<&'static str>, need_text: Option<String>, prefs: &super::EditorPrefs, lang: Lang) -> Item {

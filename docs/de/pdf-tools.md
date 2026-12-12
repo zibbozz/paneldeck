@@ -2,7 +2,7 @@
 
 # PDF-Werkzeuge
 
-Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht und erkennt Text in PDFs – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). Aus dem Explorer bzw. Dateimanager: Die Kontextmenü-Gruppe *Paneldeck ▸ PDF ▸* öffnet das Fenster mit Werkzeug und markierten Dateien vorbelegt – die Einträge schaltest du unter *Einstellungen → Allgemein → Kontextmenü* ein ([Windows-Integration](windows-integration.md)). Der Lauf startet immer erst mit deinem Klick auf **Start**. *(Seit 3.11.0.)*
+Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht, erkennt Text, schwärzt und signiert PDFs digital – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). Aus dem Explorer bzw. Dateimanager: Die Kontextmenü-Gruppe *Paneldeck ▸ PDF ▸* öffnet das Fenster mit Werkzeug und markierten Dateien vorbelegt – die Einträge schaltest du unter *Einstellungen → Allgemein → Kontextmenü* ein ([Windows-Integration](windows-integration.md)). Der Lauf startet immer erst mit deinem Klick auf **Start**. *(Seit 3.11.0.)*
 
 Links steht die Werkzeugliste mit Suchfeld. Rechts: die Dateien, die Optionen des Werkzeugs, die Ausgabe und **Start**. Darunter zeigt eine Zeile je Datei das Ergebnis, die geschriebenen Dateien (Klick = im Ordner zeigen) und Hinweise.
 
@@ -24,6 +24,9 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 | Vergleichen | Genau zwei PDFs. *Text*: eine `.diff`-Datei (Unified-Format, mit einer Markierungszeile je Seite) und die geänderten Seiten im Bericht. *Optisch*: je geänderter Seite ein Bild mit den Unterschieden – rot = nur in der ersten Datei, grün = nur in der zweiten, orange = geändert (braucht PDFium). |
 | Texterkennung (OCR) | Fügt eine unsichtbare Textebene hinzu, damit das PDF durchsuchbar und kopierbar wird; wahlweise zusätzlich eine `.txt` oder `.md` mit dem erkannten Text. Seiten mit Text werden übersprungen, außer *Auch Seiten mit Text neu erkennen* ist an. Gescannte Seiten (ein Bild über die Seite) werden direkt gelesen; andere Seiten muss PDFium erst zeichnen. |
 | Werkzeugkette | Komprimieren → OCR → Schützen in einem Lauf, eine Ausgabedatei. Schützen kommt immer zuletzt. Die gewählten Schritte und Optionen lassen sich als **Vorlage** speichern (Name + *Als Vorlage speichern*; *Laden …* und *Löschen* an derselben Stelle). Vorlagen liegen in `pdf-chains.json` im Datenordner; **Passwörter werden nie gespeichert** – beim *Schützen* merkt sich eine Vorlage nur die Rechte, die Passwörter werden bei jedem Lauf abgefragt. |
+| Schwärzen | Entfernt Inhalte aus **einem** PDF wirklich: Suchbegriffe, reguläre Ausdrücke, Muster (E-Mail, IBAN, …) oder ganze Seiten, Vorschau zum Abhaken, betroffene Seiten werden zum Bild, alles Versteckte fällt weg. Siehe [Schwärzen und digitale Signatur](pdf-redact-sign.md#schwärzen). |
+| Digital signieren (Zertifikat) | PAdES-Signatur mit einer `.pfx`/`.p12`-Datei oder (Windows) einem Zertifikat aus dem Zertifikatspeicher / von der Smartcard; unsichtbar, als Kasten in einer Ecke oder in einem vorhandenen Signaturfeld. Offline, ohne Zeitstempel. Siehe [Digitale Signatur](pdf-redact-sign.md#digitale-signatur). |
+| Signaturen prüfen | Prüft vorhandene digitale Signaturen offline (ohne Sperrstatus) und verwaltet die eigene Vertrauensliste `pdf-trust`. Schreibt keine Dateien. Siehe [Signaturen prüfen](pdf-redact-sign.md#signaturen-prüfen). |
 
 ## Ausgabe
 

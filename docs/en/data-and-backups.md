@@ -39,6 +39,8 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `crash.log` | crash log (only if something went wrong) |
 | `mcp-log.jsonl` | call log of the agent interface (only if it was used) |
 | `hot-exit/` | unsaved changes of [editor](editor.md) tabs as plain text, kept for the next start (*hot exit*, since 3.0.0); a buffer is deleted when its tab is saved or closed |
+| `pdf-chains.json` | saved templates of the [PDF tool chain](pdf-tools.md#tools) (no passwords; since 3.11.0) |
+| `pdf-trust/` | your own trusted certificates for [verifying PDF signatures](pdf-redact-sign.md#own-trust-list-pdf-trust) (`.cer`/`.crt`/`.der`/`.pem`; Paneldeck names its own files `<SHA-256>.cer`; since 3.11.0) |
 | `profiles/<name>/` | data folders of the [profiles](command-line.md#profiles-and-several-instances), each with the same structure |
 | `editor-state.json` | open folder, tabs, splits and recent files of the [Editor tab](editor.md) (internal, since 3.0.0) |
 | `ipc.json` | port and token of the running instance (internal) |

@@ -1,4 +1,5 @@
-//! PDF-Werkzeuge (#524, Teil 1): Umwandeln, Komprimieren, Schützen/Entsperren, Vergleichen, OCR und Stapel.
+//! PDF-Werkzeuge (#524): Umwandeln, Komprimieren, Schützen/Entsperren, Vergleichen, OCR und Stapel (Teil 1) sowie
+//! Schwärzen ([`redact`]) und digitale Signatur ([`sign`], PAdES B-B, offline) (Teil 2).
 //!
 //! **Reine Funktionen ohne egui:** Eingabedatei(en) + Optionen → Ausgabedatei(en) + Bericht. Die Oberfläche
 //! (`app/pdf_tools_ui.rs`) startet sie nie selbst, sondern über den Helferprozess ([`worker`]): PDFs sind feindliche
@@ -27,10 +28,15 @@ pub mod markdown;
 pub mod ocr;
 pub mod ocr_models;
 pub mod protect;
+pub mod redact;
 pub mod render;
+pub mod sign;
 pub mod streams;
+pub mod trust;
 pub mod worker;
 
+#[cfg(test)]
+mod redact_sign_tests;
 #[cfg(test)]
 mod tests;
 
