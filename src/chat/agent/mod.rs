@@ -622,6 +622,12 @@ fn path_refused(p: &str, env: &AgentEnv) -> bool {
 fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     let Ok(root) = paths::root(env) else { return false };
     let Ok(r) = paths::resolve(&root, env, p, paths::Access::Read) else { return false };
+    let dest_rel = dest.and_then(|d| paths::resolve(&root, env, d, paths::Access::Read).ok()).map(|d| d.rel);
+    resolved_folder_has_sensitive(&r, dest_rel.as_deref(), env)
+}
+
+/// [`folder_has_sensitive`] für einen schon aufgelösten Ordner `r` (Ziel `dest_rel` wie [`paths::Resolved::rel`]).
+pub(crate) fn resolved_folder_has_sensitive(r: &paths::Resolved, dest_rel: Option<&str>, env: &AgentEnv) -> bool {
     // Der Projektordner oder ein Zusatzordner selbst lässt sich nicht verschieben (`bad_args` in `move_file`) – also
     // keine Freigabe-Frage vorher (3.10.0, TESTPLAN 143).
     if !r.is_dir || r.is_base() {
@@ -632,14 +638,13 @@ fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     if paths::is_wsl_root(&r.base) {
         return true;
     }
-    let dest_rel = dest.and_then(|d| paths::resolve(&root, env, d, paths::Access::Read).ok()).map(|d| d.rel);
     let pats = &env.settings.sensitive;
     let mut hit = false;
     let mut n = 0usize;
     let prefix = format!("{}/", r.rel);
-    let st = search::walk(&r, &search::WalkOpts { include_ignored: true, max_depth: usize::MAX }, &mut |it| {
+    let st = search::walk(r, &search::WalkOpts { include_ignored: true, max_depth: usize::MAX }, &mut |it| {
         n += 1;
-        let moved = dest_rel.as_ref().map(|d| format!("{d}/{}", it.rel.strip_prefix(&prefix).unwrap_or(it.rel)));
+        let moved = dest_rel.map(|d| format!("{d}/{}", it.rel.strip_prefix(&prefix).unwrap_or(it.rel)));
         if paths::is_sensitive(it.rel, pats) || moved.is_some_and(|m| paths::is_sensitive(&m, pats)) || n > MOVE_SCAN_MAX {
             hit = true;
             return search::Flow::Stop;
@@ -691,6 +696,31 @@ pub fn asks_with(d: &AgentDef, call: &ToolCall, sensitive: bool) -> bool {
         Approval::Sensitive => call.name == "read_file" && sensitive,
         Approval::Ask => true,
     }
+}
+
+/// Schlüssel in den Argumenten eines auszuführenden Datei-Aufrufs ([`needs_file_check`]): `true` = die Prüfung vor der
+/// Freigabe ([`file_check`]) fand keine sensible Datei, es wurde also nicht ihretwegen gefragt (Review 3.11.0, N8).
+/// Prüfung und Ausführung lösen den Pfad getrennt auf; eine Verknüpfung (Junction, Symlink), die dazwischen umgehängt
+/// wird, könnte sonst eine sensible Datei ohne Frage lesen oder ändern und `memory_blocked` (#510) umgehen. Die
+/// Ausführung prüft darum den Pfad, den sie wirklich benutzt, noch einmal ([`files`]) und bricht mit `conflict` ab, wenn
+/// er jetzt sensibel ist. Gesetzt nur vom Chat ([`mark_unasked`]), nie vom Modell.
+pub const UNASKED_KEY: &str = "_paneldeck_unasked";
+
+/// Argumente `args` eines Aufrufs für die Ausführung kennzeichnen: `sensitive` = Ergebnis der Prüfung vor der Freigabe.
+/// Ein vom Modell mitgeschickter Wert wird ersetzt bzw. entfernt.
+pub fn mark_unasked(args: &mut Value, sensitive: bool) {
+    if let Value::Object(o) = args {
+        if sensitive {
+            o.remove(UNASKED_KEY);
+        } else {
+            o.insert(UNASKED_KEY.into(), Value::Bool(true));
+        }
+    }
+}
+
+/// Wurde für diesen Aufruf nicht wegen einer sensiblen Datei gefragt ([`UNASKED_KEY`])?
+pub(crate) fn unasked(args: &Value) -> bool {
+    args.get(UNASKED_KEY).and_then(Value::as_bool) == Some(true)
 }
 
 /// Braucht dieser Aufruf die Prüfung auf sensible Dateien ([`sensitive_call`]) bzw. eine Vorschau mit Plattenzugriff?
@@ -1352,6 +1382,79 @@ mod tests {
         assert!(sensitive_call(&call("write_file", "secrets/credentials".into()), &env));
         assert_eq!(std::fs::read_to_string(other.join(".env")).unwrap(), "B=2\n", "nichts geschrieben");
         for p in [&d, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
+    /// Review 3.11.0, N8: Prüfung (vor der Freigabe) und Ausführung lösen den Pfad getrennt auf. Hängt jemand dazwischen
+    /// eine Verknüpfung um, so dass der Pfad jetzt zu einer sensiblen Datei führt, liest oder ändert die Ausführung
+    /// nichts (`conflict`), wenn nicht ihretwegen gefragt wurde. Mit Freigabe für die sensible Datei läuft sie.
+    #[test]
+    fn a_link_redirected_after_the_check_reaches_no_sensitive_file() {
+        let (d, mut env) = paths::tests::tmp_root("n8-relink");
+        let (_, outside) = paths::tests::tmp_extra("n8-relink");
+        env.settings.sensitive.push("private/*".into());
+        for (dir, text) in [("public", "hello"), ("private", "SECRET")] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+            std::fs::write(d.join(dir).join("key.txt"), text).unwrap();
+        }
+        let link = d.join("lnk");
+        let relink = |target: &std::path::Path| -> bool {
+            let _ = std::fs::remove_file(&link).or_else(|_| std::fs::remove_dir(&link));
+            #[cfg(windows)]
+            {
+                std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(target).output().is_ok_and(|o| o.status.success())
+            }
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(target, &link).is_ok()
+            }
+        };
+        if !relink(&d.join("public")) {
+            eprintln!("Verknüpfung nicht möglich – Test übersprungen");
+            return;
+        }
+        let call = |name: &str, args: Value| ToolCall { id: "n8".into(), name: name.into(), arguments: args };
+        let read = call("read_file", json!({"path": "lnk/key.txt"}));
+        let write = call("write_file", json!({"path": "lnk/key.txt", "content": "x"}));
+        let edit = call("edit_file", json!({"path": "lnk/key.txt", "old_string": "SECRET", "new_string": "y"}));
+        let mv = call("move_file", json!({"source": "lnk/key.txt", "destination": "moved.txt"}));
+        let mv_dir = call("move_file", json!({"source": "lnk", "destination": "moved"}));
+        // Prüfung: harmlos (bzw. außerhalb → ohnehin abgewiesen) – keine Frage, also gekennzeichnet.
+        for c in [&read, &write, &edit, &mv, &mv_dir] {
+            assert!(!sensitive_call(c, &env), "{}", c.name);
+        }
+        assert!(relink(&outside));
+        assert!(!sensitive_call(&read, &env), "außerhalb: keine Frage");
+        let marked = |c: &ToolCall| {
+            let mut a = c.arguments.clone();
+            mark_unasked(&mut a, false);
+            a
+        };
+        // Danach zeigt die Verknüpfung auf den sensiblen Ordner.
+        assert!(relink(&d.join("private")));
+        assert!(sensitive_call(&read, &env), "jetzt sensibel");
+        assert_eq!(files::read_file(&marked(&read), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::write_file(&marked(&write), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::edit_file(&marked(&edit), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::move_file(&marked(&mv), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::move_file(&marked(&mv_dir), &env).unwrap_err().0, "conflict", "Ordner mit sensibler Datei");
+        assert_eq!(execute("read_file", &marked(&read), &env).unwrap_err().0, "conflict");
+        assert_eq!(std::fs::read_to_string(d.join("private").join("key.txt")).unwrap(), "SECRET", "nichts geändert");
+        assert!(d.join("private").is_dir() && !d.join("moved.txt").exists() && !d.join("moved").exists(), "nichts verschoben");
+        // Mit Freigabe für die sensible Datei (kein Kennzeichen; ein vom Modell mitgeschicktes wird entfernt) läuft sie.
+        let mut approved = read.arguments.clone();
+        approved[UNASKED_KEY] = json!(true);
+        mark_unasked(&mut approved, true);
+        assert!(!unasked(&approved));
+        assert!(files::read_file(&approved, &env).is_ok());
+        // Ein vom Modell mitgeschicktes `false` wird ersetzt.
+        let mut forged = read.arguments.clone();
+        forged[UNASKED_KEY] = json!(false);
+        mark_unasked(&mut forged, false);
+        assert!(unasked(&forged));
+        let _ = std::fs::remove_file(&link).or_else(|_| std::fs::remove_dir(&link));
+        for p in [&d, &outside] {
             let _ = std::fs::remove_dir_all(p);
         }
     }

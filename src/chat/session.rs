@@ -1326,7 +1326,13 @@ impl ChatState {
             self.calls[0].state = CallState::Running;
             self.touch();
             let c = &self.calls[0].call;
-            return ToolStep::Execute(ToolCall { id: c.id.clone(), name: c.name.clone(), arguments: tools::exec_args(c) });
+            let mut arguments = tools::exec_args(c);
+            // Review 3.11.0, N8: Die Ausführung prüft den Pfad, den sie wirklich benutzt, noch einmal, wenn hier nicht
+            // wegen einer sensiblen Datei gefragt wurde (`agent::UNASKED_KEY`).
+            if let Some(s) = sensitive.filter(|_| super::agent::needs_file_check(c)) {
+                super::agent::mark_unasked(&mut arguments, s);
+            }
+            return ToolStep::Execute(ToolCall { id: c.id.clone(), name: c.name.clone(), arguments });
         }
     }
 
@@ -2946,6 +2952,39 @@ mod tests {
         drive(&mut c, &b, &p, &ok_exec);
         assert!(!c.awaiting_approval());
         assert!(c.messages().iter().any(|m| m.role == Role::Tool && m.content.contains("hook_blocked")));
+    }
+
+    /// Review 3.11.0, N8: Ein Datei-Aufruf, für den nicht wegen einer sensiblen Datei gefragt wurde, geht mit
+    /// `agent::UNASKED_KEY` zur Ausführung (die prüft den wirklich benutzten Pfad noch einmal); nach der Freigabe einer
+    /// sensiblen Datei ohne. Ein vom Modell mitgeschickter Wert zählt nicht.
+    #[test]
+    fn file_calls_tell_the_execution_whether_they_were_asked_for() {
+        let (d, env) = crate::chat::agent::paths::tests::tmp_root("session-unasked");
+        std::fs::write(d.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        let p = policy(crate::mcp::McpLevel::Read, 10).with_agent(env);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let exec = |c: &ToolCall| -> ToolResult {
+            seen.lock().unwrap().push(c.arguments.get(crate::chat::agent::UNASKED_KEY).cloned());
+            ok_exec(c)
+        };
+        let args = |path: &str, forged: bool| {
+            let mut a = serde_json::json!({"path": path});
+            a[crate::chat::agent::UNASKED_KEY] = serde_json::json!(forged);
+            a
+        };
+        let b = Script::new(vec![vec![tc("r", "read_file", args("a.txt", false)), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        assert_eq!(drive(&mut c, &b, &p, &exec), ["read_file"]);
+        let b = Script::new(vec![vec![tc("s", "read_file", args(".env", true)), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        drive(&mut c, &b, &p, &exec);
+        assert!(c.decide("s", Decision::Allow));
+        assert_eq!(drive(&mut c, &b, &p, &exec), ["read_file"]);
+        assert_eq!(*seen.lock().unwrap(), [Some(serde_json::json!(true)), None]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// #510: Liest der Chat (nach Freigabe) eine sensible Datei, schreibt er danach nichts mehr ins Gedächtnis;

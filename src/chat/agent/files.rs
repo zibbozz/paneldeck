@@ -92,12 +92,27 @@ fn read_image(r: &Resolved, sink: &crate::chat::images::ImageSink) -> Result<(Va
     Ok((v, Vec::new()))
 }
 
+/// Review 3.11.0, N8: Wurde vor der Ausführung nicht wegen einer sensiblen Datei gefragt ([`super::UNASKED_KEY`]), ist
+/// aber der hier aufgelöste – also wirklich benutzte – Pfad sensibel, hat sich der Pfad seit der Prüfung geändert (z. B.
+/// eine umgehängte Junction). Dann geschieht nichts (`conflict`); ein neuer Aufruf wird erneut geprüft und fragt.
+fn recheck(args: &Value, env: &AgentEnv, r: &Resolved) -> Result<(), ToolErr> {
+    if super::unasked(args) && paths::is_sensitive(&r.rel, &env.settings.sensitive) {
+        return Err(changed(&r.rel));
+    }
+    Ok(())
+}
+
+fn changed(rel: &str) -> ToolErr {
+    err("conflict", format!("“{rel}” leads to a sensitive file now – the path changed after it was checked (for example a link was redirected). Nothing was read or changed; call again so the user can be asked."))
+}
+
 /// `read_file`.
 pub fn read_file(args: &Value, env: &AgentEnv) -> Result<(Value, Vec<String>), ToolErr> {
     let root = paths::root(env)?;
     let mut fixes = Vec::new();
     let p = str_arg(args, "path").map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| err("bad_args", "path is missing. Example: {\"path\":\"src/main.rs\"}"))?;
     let r = paths::resolve(&root, env, p, Access::Read)?;
+    recheck(args, env, &r)?;
     if !r.exists {
         return Err(paths::not_found(&r, "File", "{\"path\":\"src/main.rs\"}"));
     }
@@ -401,6 +416,7 @@ fn edit_file_of(args: &Value, env: &AgentEnv, ex: &str) -> Result<(Resolved, Tex
     let root = paths::root(env)?;
     let p = path_arg(args, "path", ex)?;
     let r = paths::resolve(&root, env, p, Access::Write)?;
+    recheck(args, env, &r)?;
     if !r.exists {
         let mut e = paths::not_found(&r, "File", ex);
         e.1.push_str(" To create a new file, use write_file.");
@@ -564,6 +580,7 @@ fn write_target(args: &Value, env: &AgentEnv) -> Result<WriteTarget, ToolErr> {
         return Err(err("too_large", format!("content is {} KB; write_file writes at most {} KB per call.", content.len() / 1024, WRITE_MAX_BYTES / 1024)));
     }
     let r = paths::resolve(&root, env, p, Access::Write)?;
+    recheck(args, env, &r)?;
     if r.is_dir {
         return Err(err("is_a_folder", format!("“{}” is a folder; give a file path inside it, e.g. {}/new.txt.", r.rel, r.rel)));
     }
@@ -591,6 +608,12 @@ pub fn move_file(args: &Value, env: &AgentEnv) -> Result<Value, ToolErr> {
     let ex = "{\"source\":\"old/name.rs\",\"destination\":\"new/name.rs\"}";
     let from = paths::resolve(&root, env, path_arg(args, "source", ex)?, Access::Write)?;
     let to = paths::resolve(&root, env, path_arg(args, "destination", ex)?, Access::Write)?;
+    recheck(args, env, &from)?;
+    recheck(args, env, &to)?;
+    // Ein Ordner: auch seine Dateien (alter und neuer Pfad), wie die Prüfung vor der Freigabe.
+    if super::unasked(args) && from.exists && super::resolved_folder_has_sensitive(&from, Some(&to.rel), env) {
+        return Err(changed(&from.rel));
+    }
     if !from.exists {
         return Err(paths::not_found(&from, "Source", ex));
     }
