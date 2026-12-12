@@ -97,6 +97,38 @@ fn output_path_never_picks_the_source_or_an_existing_file() {
     let _ = std::fs::remove_dir_all(d);
 }
 
+/// Security-Review 3.11.0 N3: die Temp-Datei hat keinen vorhersagbaren Namen und wird nie durch einen vorbereiteten
+/// (harten) Link hindurch beschrieben; ohne Überschreiben ersetzt das Umbenennen nie ein Ziel, das inzwischen entstand.
+#[test]
+fn write_atomic_never_writes_through_a_planted_temp_name_and_never_replaces() {
+    let d = tmp("atomic-sec");
+    let victim = d.join("victim.txt");
+    std::fs::write(&victim, b"geheim").unwrap();
+    // Früher: `.{name}.{pid}.tmp` mit `File::create` – ein harter Link unter diesem Namen kürzte und überschrieb das Opfer.
+    let planted = d.join(format!(".out.pdf.{}.tmp", std::process::id()));
+    std::fs::hard_link(&victim, &planted).unwrap();
+    write_atomic(&d.join("out.pdf"), b"neu", false).unwrap();
+    assert_eq!(std::fs::read(&victim).unwrap(), b"geheim", "Opfer unverändert");
+    assert_eq!(std::fs::read(d.join("out.pdf")).unwrap(), b"neu");
+    // Keine Temp-Reste außer dem vorbereiteten Link.
+    let left: Vec<String> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    // Umbenennen ohne Ersetzen: ein vorhandenes Ziel bleibt, die Quelle auch.
+    let (a, b) = (d.join("a.tmp2"), d.join("b.pdf"));
+    std::fs::write(&a, b"a").unwrap();
+    std::fs::write(&b, b"b").unwrap();
+    let e = rename_noreplace(&a, &b).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(std::fs::read(&b).unwrap(), b"b");
+    assert!(a.exists());
+    rename_noreplace(&a, &d.join("c.pdf")).unwrap();
+    assert!(!a.exists() && std::fs::read(d.join("c.pdf")).unwrap() == b"a");
+    // Mit Überschreiben (nur mit Haken in der Oberfläche) wird ersetzt.
+    write_atomic(&b, b"x", true).unwrap();
+    assert_eq!(std::fs::read(&b).unwrap(), b"x");
+    let _ = std::fs::remove_dir_all(d);
+}
+
 #[test]
 fn page_ranges() {
     assert_eq!(parse_pages("", 3).unwrap(), vec![1, 2, 3]);
@@ -933,13 +965,86 @@ fn agent_inputs_are_checked_on_disk_and_by_the_hub() {
     std::fs::write(&pdf, simple_pdf(&["x"], "t")).unwrap();
     let job = |f: &std::path::Path| plan(&json!({"tool": "compress", "files": [f.to_string_lossy()]}), None).unwrap().job;
     let open = |_: &std::path::Path| -> Option<(String, String)> { None };
-    assert!(check_inputs(&job(&pdf), &open).is_ok());
-    assert_eq!(check_inputs(&job(&d.join("fehlt.pdf")), &open).unwrap_err().0, "not_found");
+    assert!(check_inputs(&mut job(&pdf), &open).is_ok());
+    assert_eq!(check_inputs(&mut job(&d.join("fehlt.pdf")), &open).unwrap_err().0, "not_found");
     std::fs::create_dir_all(d.join("ordner.pdf")).unwrap();
-    assert_eq!(check_inputs(&job(&d.join("ordner.pdf")), &open).unwrap_err().0, "bad_args");
+    assert_eq!(check_inputs(&mut job(&d.join("ordner.pdf")), &open).unwrap_err().0, "bad_args");
     let deny = |p: &std::path::Path| -> Option<(String, String)> { p.to_string_lossy().contains("pd-pdftools-agent").then(|| ("project_locked".to_string(), "x".to_string())) };
-    assert_eq!(check_inputs(&job(&pdf), &deny).unwrap_err().0, "project_locked");
+    assert_eq!(check_inputs(&mut job(&pdf), &deny).unwrap_err().0, "project_locked");
+    // Die Eingaben werden durch die aufgelösten Pfade ersetzt (der Helfer arbeitet genau auf dem Geprüften).
+    let mut j = job(&pdf);
+    check_inputs(&mut j, &open).unwrap();
+    assert_eq!(j.inputs, vec![std::fs::canonicalize(&pdf).map(|c| PathBuf::from(c.to_string_lossy().trim_start_matches(r"\\?\"))).unwrap()]);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Security-Review 3.11.0 M3: `pdf_tool` übernimmt die Pfadregeln von `editor_open` – nie UNC-/Netz-, Geräte- oder
+/// Datenstrom-Pfade, und vor der Textprüfung kein Dateizugriff (sonst baute schon `canonicalize` eine SMB-Verbindung auf).
+#[test]
+fn agent_paths_follow_the_editor_rules_unc_devices_streams() {
+    use super::agent::{check_inputs, plan};
+    use serde_json::json;
+    // `merge` mit zwei Dateien (eine Datei darf dort doppelt stehen), sonst eine.
+    let code = |f: &str, tool: &str| plan(&if tool == "merge" { json!({"tool": tool, "files": [f, f]}) } else { json!({"tool": tool, "files": [f]}) }, None).unwrap_err().0;
+    let bad: &[&str] = if cfg!(windows) {
+        &[
+            "\\\\angreifer\\share\\x.pdf",
+            "//angreifer/share/x.pdf",
+            "\\\\wsl.localhost\\Ubuntu\\x.pdf",
+            "\\\\.\\C:\\x.pdf",
+            "\\\\?\\C:\\x.pdf",
+            "\\\\?\\UNC\\srv\\s\\x.pdf",
+            "C:\\daten\\CON.pdf",
+            "C:\\daten\\x.pdf:strom.pdf",
+        ]
+    } else {
+        &["/dev/fd/0.pdf", "/proc/self/x.pdf", "/sys/x.pdf"]
+    };
+    for f in bad {
+        for tool in ["compress", "merge"] {
+            let c = code(f, tool);
+            assert!(c == "forbidden" || c == "bad_args", "{tool} {f}: {c}");
+        }
+    }
+    if cfg!(windows) {
+        assert_eq!(code("\\\\angreifer\\share\\x.pdf", "compress"), "forbidden");
+        assert_eq!(code("\\\\.\\C:\\x.pdf", "merge"), "forbidden");
+    }
+    // Ein Auftrag, der an `plan` vorbei einen Netzpfad enthält: abgelehnt, ohne dass `blocked` oder die Platte gefragt wird.
+    if cfg!(windows) {
+        let mut j = plan(&json!({"tool": "compress", "files": ["C:\\daten\\a.pdf"]}), None).unwrap().job;
+        j.inputs = vec![PathBuf::from("\\\\pd-nicht-vorhanden-host\\s\\a.pdf")];
+        let asked = std::cell::Cell::new(false);
+        let spy = |_: &std::path::Path| -> Option<(String, String)> {
+            asked.set(true);
+            None
+        };
+        assert_eq!(check_inputs(&mut j, &spy).unwrap_err().0, "forbidden");
+        assert!(!asked.get(), "vor der Textprüfung kein Zugriff");
+        // Ausgabeordner (kommt bei Agenten nie vor): dieselben Regeln.
+        let d = tmp("agent-outdir");
+        let pdf = d.join("a.pdf");
+        std::fs::write(&pdf, simple_pdf(&["x"], "t")).unwrap();
+        let mut j = plan(&json!({"tool": "compress", "files": [pdf.to_string_lossy()]}), None).unwrap().job;
+        j.output.dir = Some(PathBuf::from("\\\\angreifer\\share"));
+        assert_eq!(check_inputs(&mut j, &|_| None).unwrap_err().0, "forbidden");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Security-Review 3.11.0 N7: jeder `pdf_tool`-Aufruf steht mit Werkzeug, Zahl und Namen der Dateien im Protokoll –
+/// ohne Ordner.
+#[test]
+fn agent_log_info_names_tool_and_files_without_folders() {
+    use super::agent::log_info;
+    use serde_json::json;
+    let i = log_info(&json!({"tool": "merge", "files": ["C:\\Users\\ich\\Geheim\\a.pdf", "/home/ich/privat/b.pdf", "c.pdf"]}));
+    assert_eq!(i, "merge, 3 files: a.pdf, b.pdf, c.pdf");
+    assert!(!i.contains("Geheim") && !i.contains("privat"));
+    assert_eq!(log_info(&json!({"tool": "compress", "files": ["D:/x/y.pdf"]})), "compress, 1 file: y.pdf");
+    let many: Vec<String> = (0..50).map(|n| format!("C:\\d\\datei-mit-langem-namen-{n}.pdf")).collect();
+    assert!(log_info(&json!({"tool": "ocr", "files": many})).chars().count() <= 161);
+    assert_eq!(log_info(&json!({})), "?, 0 files: ");
 }
 
 #[test]

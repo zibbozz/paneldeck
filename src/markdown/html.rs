@@ -72,6 +72,8 @@ blockquote{margin:0;padding:0 1em;color:var(--dim);border-left:.25em solid var(-
 table{border-collapse:collapse;display:block;overflow:auto}
 th,td{border:1px solid var(--line);padding:6px 12px}
 img{max-width:100%}
+.pd-dk{display:none}
+@media (prefers-color-scheme:dark){.pd-lt{display:none}.pd-dk{display:inline}}
 ul.tasks{list-style:none;padding-left:1.2em}
 .alert{padding:.5em 1em;border-left:.25em solid;margin:1em 0}
 .alert>.t{font-weight:600}
@@ -234,9 +236,12 @@ impl W<'_> {
         }
     }
 
+    /// Formel bzw. Diagramm als eingebettetes Bild (Security-Review 3.11.0 N4): nie als SVG im Seitentext, sondern als
+    /// `<img src="data:image/svg+xml;base64,…">` – so führt der Browser darin nie Skripte oder Ereignisse aus und lädt
+    /// nichts nach, auch wenn die Textprüfung [`svg_is_inert`] etwas übersieht.
     fn svg(&self, kind: SvgKind, src: &str) -> Option<String> {
         let f = self.opts.svg?;
-        f(kind, src).filter(|s| svg_is_inert(s))
+        f(kind, src).filter(|s| svg_is_inert(s)).map(|s| svg_img(&s, if kind == SvgKind::Mermaid { "Mermaid" } else { src }))
     }
 
     fn list(&mut self, ordered: bool, start: u64, items: &[ListItem]) {
@@ -346,9 +351,50 @@ impl W<'_> {
     }
 }
 
+/// SVG als Bild-Element mit `data:`-Adresse ([`W::svg`]). Größe: `width`/`height` des SVG (RaTeX, in pt) bzw. die Breite
+/// aus der `viewBox` (merman, `width="100%"`); die senkrechte Ausrichtung einer Formel im Text wandert ans Bild. Nutzt
+/// das SVG `currentColor` (Formeln folgen der Textfarbe), gibt es zwei Bilder – für helle und dunkle Darstellung.
+pub fn svg_img(svg: &str, alt: &str) -> String {
+    let head = &svg[..svg.find('>').map_or(svg.len(), |i| i + 1)];
+    let attr = |name: &str| -> Option<&str> {
+        let mut rest = head;
+        while let Some(i) = rest.find(name) {
+            let before = rest[..i].chars().last();
+            let after = &rest[i + name.len()..];
+            if before.is_some_and(char::is_whitespace) && let Some(v) = after.strip_prefix("=\"") {
+                return v.split('"').next();
+            }
+            rest = after;
+        }
+        None
+    };
+    let num = |v: &str| v.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0 && *n < 100_000.0);
+    let absolute = |v: Option<&str>| v.is_some_and(|v| num(v.trim_end_matches("px").trim_end_matches("pt")).is_some());
+    let mut style = String::new();
+    if !absolute(attr("width")) && let Some(w) = attr("viewBox").and_then(|vb| vb.split([' ', ',']).filter(|x| !x.is_empty()).nth(2)).and_then(num) {
+        style.push_str(&format!("width:{w:.1}px;max-width:100%;height:auto;"));
+    }
+    if let Some(va) = attr("style").and_then(|s| s.trim().trim_end_matches(';').strip_prefix("vertical-align:")).and_then(|v| v.strip_suffix("px")).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && v.abs() < 10_000.0) {
+        style.push_str(&format!("vertical-align:{va:.1}px;"));
+    }
+    let style = if style.is_empty() { String::new() } else { format!(" style=\"{style}\"") };
+    let img = |s: &str, class: &str| format!("<img{class} alt=\"{}\"{style} src=\"data:image/svg+xml;base64,{}\">", esc(alt), crate::mcp::base64(s.as_bytes()));
+    if svg.contains("currentColor") {
+        format!("{}{}", img(&svg.replace("currentColor", LIGHT_FG), " class=\"pd-lt\""), img(&svg.replace("currentColor", DARK_FG), " class=\"pd-dk\""))
+    } else {
+        img(svg, "")
+    }
+}
+
+/// Textfarbe der Seite hell/dunkel (wie `--fg` in [`CSS`]) für Formeln mit `currentColor`.
+const LIGHT_FG: &str = "#1f2328";
+const DARK_FG: &str = "#f0f6fc";
+
 /// Bild aus dem Quelltext als `data:`-Adresse (lokale Datei, Größengrenzen über `total`); sonst der Grund, warum nicht.
+/// Nur Bilder im Ordner der Markdown-Datei oder darunter ([`inside_base`], Security-Review 3.11.0 N5).
 fn embed_image(base: Option<&Path>, url: &str, total: &mut u64) -> Result<String, String> {
     let path = resolve_image(base, url)?;
+    let path = inside_base(base, &path)?;
     let Some(mime) = image_mime(&path) else { return Err(crate::state::t("kein bekanntes Bildformat", "not a known image format").to_string()) };
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
     if size > MAX_IMAGE_BYTES || total.saturating_add(size) > MAX_IMAGES_TOTAL {
@@ -357,6 +403,55 @@ fn embed_image(base: Option<&Path>, url: &str, total: &mut u64) -> Result<String
     let Ok(bytes) = std::fs::read(&path) else { return Err(crate::state::t("nicht lesbar", "not readable").to_string()) };
     *total += bytes.len() as u64;
     Ok(format!("data:{mime};base64,{}", crate::mcp::base64(&bytes)))
+}
+
+/// Liegt das Bild `p` im Ordner der Markdown-Datei `base` oder darunter (Security-Review 3.11.0 N5)? Erst am Text (`..`,
+/// absolute Pfade woandershin – ohne Plattenzugriff), dann nach dem Auflösen von Links und Junctions. Liefert den
+/// aufgelösten Pfad; sonst den Grund für den Platzhalter. So landen in einer geteilten Seite nie private Bilder von
+/// anderswo (`![x](C:/Users/…/privat.png)` in einer fremden README).
+pub fn inside_base(base: Option<&Path>, p: &Path) -> Result<PathBuf, String> {
+    let outside = || crate::state::t("liegt außerhalb des Ordners der Markdown-Datei – wird nicht eingebettet", "outside the folder of the Markdown file – not embedded").to_string();
+    let Some(base) = base else { return Err(outside()) };
+    if !lexically_below(base, p) {
+        return Err(outside());
+    }
+    let cb = std::fs::canonicalize(base).map_err(|_| outside())?;
+    let cp = std::fs::canonicalize(p).map_err(|_| crate::state::t("nicht lesbar", "not readable").to_string())?;
+    if cp == cb || !cp.starts_with(&cb) {
+        return Err(outside());
+    }
+    // Windows: `\\?\C:\…` → `C:\…` (manche Leser kommen mit der Langform nicht zurecht); `\\?\UNC\…` bleibt.
+    let s = cp.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(r) if r.as_bytes().get(1) == Some(&b':') => Ok(PathBuf::from(r)),
+        _ => Ok(cp),
+    }
+}
+
+/// `p` liegt nach dem Auflösen von `.`/`..` (nur am Text) unter `base`. Windows/macOS ohne Rücksicht auf Groß/klein.
+fn lexically_below(base: &Path, p: &Path) -> bool {
+    use std::path::Component;
+    let fold = cfg!(any(windows, target_os = "macos"));
+    let norm = |x: &Path| -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for c in x.components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if v.len() > 1 {
+                        v.pop();
+                    }
+                }
+                c => {
+                    let s = c.as_os_str().to_string_lossy().replace('/', "\\");
+                    v.push(if fold { s.to_lowercase() } else { s });
+                }
+            }
+        }
+        v
+    };
+    let (b, q) = (norm(base), norm(p));
+    q.len() > b.len() && q[..b.len()] == b[..]
 }
 
 /// GFM-Regel „Disallowed Raw HTML“ (tagfilter, wie GitHub): Tags, deren Inhalt der HTML-Parser roh liest (und die so den
@@ -677,9 +772,83 @@ Ende
         let d = doc(vec![Block::Math("x^2".into()), Block::Paragraph(vec![Inline::Text("pdkeep0n0z".into())])]);
         let o = HtmlOpts { title: "x".into(), base: None, svg: Some(&svg) };
         let h = export(&d, &o);
-        assert!(h.contains("<div class=\"math-d\" title=\"x^2\"><svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg></div>"), "{h}");
+        let b64 = crate::mcp::base64(b"<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg>");
+        assert!(h.contains(&format!("<div class=\"math-d\" title=\"x^2\"><img alt=\"x^2\" style=\"width:1.0px;max-width:100%;height:auto;\" src=\"data:image/svg+xml;base64,{b64}\"></div>")), "{h}");
         assert!(h.contains("<p>pdkeep0n0z</p>"));
-        assert_eq!(h.matches("<svg").count(), 1);
+        assert_eq!(h.matches("<svg").count(), 0, "nie als SVG im Seitentext");
+    }
+
+    /// Security-Review 3.11.0 N4: SVG von RaTeX/merman kommt nur als Bild (`data:image/svg+xml`) in die Seite – auch ein
+    /// SVG, an dem die Textprüfung vorbeikommt (`<svg/onload>`, `<rect/onclick>`, `<set … to="javascript&#58;…">`),
+    /// steht nie als ausführbares Markup im HTML.
+    #[test]
+    fn svg_is_only_embedded_as_an_image() {
+        let evil = [
+            "<svg/onload=alert(1)><path d=\"M0 0\"/></svg>",
+            "<svg viewBox=\"0 0 2 2\"><rect/onclick=alert(1) width=\"1\" height=\"1\"/></svg>",
+            "<svg viewBox=\"0 0 2 2\"><a><set attributeName=\"href\" to=\"javascript&#58;alert(1)\"/><text>x</text></a></svg>",
+            "<svg viewBox=\"0 0 2 2\"><foreignObject><div>x</div></foreignObject></svg>",
+            "<svg viewBox=\"0 0 2 2\"><image xlink:href=\"https://evil.example/x.png\"/></svg>",
+        ];
+        for e in evil {
+            let svg = move |_k: SvgKind, _s: &str| Some(e.to_string());
+            let d = doc(vec![Block::Math("x".into()), Block::Mermaid("graph TD; A-->B".into()), Block::Paragraph(vec![Inline::Math("y".into())])]);
+            let h = export(&d, &HtmlOpts { title: "x".into(), base: None, svg: Some(&svg) });
+            let l = body(&h).to_ascii_lowercase();
+            for bad in ["<svg", "<rect", "<set", "<foreignobject", "onload", "onclick", "javascript", "evil.example", "<image"] {
+                assert!(!l.contains(bad), "{bad} aus {e} in {l}");
+            }
+        }
+        // Formel mit `currentColor`: je ein Bild für hell und dunkel; senkrechte Ausrichtung am Bild.
+        let math = "<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"vertical-align:-3.5px\" viewBox=\"0 0 10 5\" width=\"10pt\" height=\"5pt\"><path fill=\"currentColor\" d=\"M0 0\"/></svg>";
+        let i = svg_img(math, "a<b");
+        assert!(i.contains("class=\"pd-lt\"") && i.contains("class=\"pd-dk\"") && i.contains("alt=\"a&lt;b\"") && i.contains("style=\"vertical-align:-3.5px;\""), "{i}");
+        assert!(!i.contains("width:"), "eigene Größe in pt: {i}");
+        let light = crate::mcp::base64(math.replace("currentColor", LIGHT_FG).as_bytes());
+        assert!(i.contains(&light));
+        // Diagramm mit `width="100%"`: Breite aus der viewBox.
+        let mm = svg_img("<svg id=\"m\" width=\"100%\" style=\"max-width: 120px;\" viewBox=\"0 0 120 40\"><g/></svg>", "Mermaid");
+        assert!(mm.contains("style=\"width:120.0px;max-width:100%;height:auto;\"") && !mm.contains("pd-dk"), "{mm}");
+    }
+
+    /// Security-Review 3.11.0 N5: nur Bilder im Ordner der Markdown-Datei (oder darunter) werden eingebettet – absolute
+    /// Pfade woandershin, `../` und Links/Junctions hinaus werden ein Platzhalter mit Hinweis.
+    #[test]
+    fn only_images_below_the_markdown_folder_are_embedded() {
+        let root = std::env::temp_dir().join(format!("pd-mdhtml-n5-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, other) = (root.join("doc"), root.join("privat"));
+        std::fs::create_dir_all(dir.join("img")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
+        std::fs::write(dir.join("img").join("ok.png"), png).unwrap();
+        std::fs::write(other.join("geheim.png"), png).unwrap();
+        // Verknüpfung im Ordner der Datei, die hinausführt (Windows: Junction, sonst Symlink).
+        let linked = if cfg!(windows) {
+            std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(dir.join("link")).arg(&other).output().is_ok_and(|o| o.status.success())
+        } else {
+            #[cfg(unix)]
+            let r = std::os::unix::fs::symlink(&other, dir.join("link")).is_ok();
+            #[cfg(not(unix))]
+            let r = false;
+            r
+        };
+        let abs = other.join("geheim.png").to_string_lossy().replace('\\', "/");
+        let src = format!("![ok](img/ok.png) ![a]({abs}) ![b](../privat/geheim.png) ![c](link/geheim.png) ![d](img/../../privat/geheim.png)\n\n<img alt=\"roh\" src=\"../privat/geheim.png\">\n");
+        let d = super::super::gfm::parse(&src, &Default::default());
+        let h = export(&d, &HtmlOpts { title: "x".into(), base: Some(&dir), svg: None });
+        let b = body(&h);
+        assert_eq!(b.matches("data:image/png;base64,").count(), 1, "nur img/ok.png: {b}");
+        let hint = crate::state::t("außerhalb des Ordners der Markdown-Datei", "outside the folder of the Markdown file");
+        assert!(b.matches(hint).count() >= 3 + usize::from(linked), "{b}");
+        assert!(inside_base(Some(&dir), &dir.join("img").join("ok.png")).is_ok());
+        assert!(inside_base(Some(&dir), &other.join("geheim.png")).is_err());
+        assert!(inside_base(Some(&dir), &dir.join("..").join("privat").join("geheim.png")).is_err());
+        assert!(inside_base(None, &dir.join("img").join("ok.png")).is_err());
+        if linked {
+            assert!(inside_base(Some(&dir), &dir.join("link").join("geheim.png")).is_err(), "Verknüpfung hinaus");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

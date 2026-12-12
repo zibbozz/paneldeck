@@ -127,18 +127,18 @@ pub fn plan(args: &Value, models_dir: Option<PathBuf>) -> Result<Plan, AgentErro
     if a.contains_key("password") {
         return Err(("forbidden".into(), super::tr("Passwörter werden über die Agenten-Schnittstelle nie angenommen.", "Passwords are never accepted over the agent interface.")));
     }
-    let files: Vec<PathBuf> = match a.get("files") {
-        Some(Value::Array(v)) => v.iter().map(|f| f.as_str().map(|s| PathBuf::from(s.trim()))).collect::<Option<Vec<_>>>().ok_or_else(|| bad("files muss eine Liste von Pfaden sein", "files must be a list of paths"))?,
+    let raw: Vec<&str> = match a.get("files") {
+        Some(Value::Array(v)) => v.iter().map(Value::as_str).collect::<Option<Vec<_>>>().ok_or_else(|| bad("files muss eine Liste von Pfaden sein", "files must be a list of paths"))?,
         _ => return Err(bad("files fehlt (Liste absoluter Pfade)", "files is missing (list of absolute paths)")),
     };
-    if files.is_empty() || files.len() > MAX_FILES {
+    if raw.is_empty() || raw.len() > MAX_FILES {
         return Err(bad(&format!("files: 1 bis {MAX_FILES} Dateien"), &format!("files: 1 to {MAX_FILES} files")));
     }
+    // Dieselben Pfadregeln wie `editor_open` (Security-Review 3.11.0 M3), zuerst nur am Text – vor jedem Dateizugriff:
+    // absolut und lokal; nie UNC-/Netz-, Geräte- (`\\.\`, `\\?\`, `CON` …) oder Datenstrom-Pfade (`datei:strom`).
+    let files: Vec<PathBuf> = raw.iter().map(|s| crate::editor_svc::agent_path::check_syntax(s)).collect::<Result<_, _>>()?;
     let exts = extensions(&tool);
     for f in &files {
-        if !f.is_absolute() || f.as_os_str().is_empty() {
-            return Err(bad(&format!("Kein absoluter Pfad: {}", f.display()), &format!("Not an absolute path: {}", f.display())));
-        }
         let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if !exts.contains(&ext.as_str()) {
             return Err(bad(&format!("{}: Endung passt nicht zu {tool} (erlaubt: {})", f.display(), exts.join(", ")), &format!("{}: extension does not fit {tool} (allowed: {})", f.display(), exts.join(", "))));
@@ -218,22 +218,85 @@ pub fn plan(args: &Value, models_dir: Option<PathBuf>) -> Result<Plan, AgentErro
     Ok(Plan { job, timeout })
 }
 
-/// Eingaben auf der Platte prüfen: vorhanden, eine Datei, nicht gesperrt (`blocked` prüft Pfad und aufgelösten Pfad –
-/// Datenordner, gesperrte und nur lesbare Projekte).
-pub fn check_inputs(job: &Job, blocked: &dyn Fn(&Path) -> Option<AgentError>) -> Result<(), AgentError> {
-    for f in &job.inputs {
-        if let Some(e) = blocked(f) {
-            return Err(e);
-        }
-        let real = std::fs::canonicalize(f).map_err(|_| ("not_found".to_string(), format!("{}: {}", super::tr("Datei nicht gefunden", "File not found"), f.display())))?;
-        if let Some(e) = blocked(&real) {
-            return Err(e);
-        }
-        if !real.is_file() {
-            return Err(bad(&format!("Keine Datei: {}", f.display()), &format!("Not a file: {}", f.display())));
-        }
+/// Eine Eingabe auf der Platte prüfen (Security-Review 3.11.0 M3, Regeln wie `editor_open`): erst der Text
+/// (`agent_path::check_syntax`, ohne Dateizugriff), dann kein Netzlaufwerk (am Laufwerksbuchstaben, ohne das Netz zu
+/// fragen), dann auflösen und den aufgelösten Pfad erneut prüfen (`canonical_rules`: ein Link auf eine Freigabe wird zu
+/// `\\?\UNC\…` und abgelehnt); verlangt eine gewöhnliche, vorhandene Datei. Liefert den aufgelösten Pfad (ohne `\\?\`).
+pub fn checked_file(f: &Path) -> Result<PathBuf, AgentError> {
+    use crate::editor_svc::agent_path;
+    let p = agent_path::check_syntax(&f.to_string_lossy())?;
+    no_network_drive(&p)?;
+    let canon = std::fs::canonicalize(&p).map_err(|_| ("not_found".to_string(), format!("{}: {}", super::tr("Datei nicht gefunden", "File not found"), p.display())))?;
+    let real = agent_path::canonical_rules(&canon.to_string_lossy(), cfg!(windows))?;
+    no_network_drive(&real)?;
+    let meta = std::fs::metadata(&real).map_err(|e| bad(&format!("{}: {e}", real.display()), &format!("{}: {e}", real.display())))?;
+    if !meta.is_file() {
+        return Err(bad(&format!("Keine Datei: {}", f.display()), &format!("Not a file: {}", f.display())));
+    }
+    Ok(real)
+}
+
+/// Ein verbundenes Netzlaufwerk (Laufwerkstyp 4) – nie ein Agenten-Ziel.
+fn no_network_drive(p: &Path) -> Result<(), AgentError> {
+    if let Some(letter) = p.to_string_lossy().chars().next().filter(|_| crate::platform::fs::DRIVE_LETTERS)
+        && crate::platform::fs::drive_type(letter) == Some(4)
+    {
+        return Err((
+            "forbidden".into(),
+            super::tr("Netzlaufwerke darf ein Agent nicht nutzen – nur lokale Dateien.", "Agents cannot use mapped network drives – only local files."),
+        ));
     }
     Ok(())
+}
+
+/// Eingaben auf der Platte prüfen ([`checked_file`]) und durch ihre aufgelösten Pfade ersetzen – der Helfer liest und
+/// schreibt dann genau das Geprüfte. `blocked` prüft Pfad, aufgelösten Pfad und den Ausgabeordner (Ordner der Quelle
+/// bzw. Zielordner) – Datenordner, gesperrte und nur lesbare Projekte.
+pub fn check_inputs(job: &mut Job, blocked: &dyn Fn(&Path) -> Option<AgentError>) -> Result<(), AgentError> {
+    for f in job.inputs.iter_mut() {
+        let real = checked_file(f)?;
+        for p in [f.as_path(), real.as_path()] {
+            if let Some(e) = blocked(p) {
+                return Err(e);
+            }
+        }
+        if let Some(e) = real.parent().and_then(blocked) {
+            return Err(e);
+        }
+        *f = real;
+    }
+    // Ausgabeordner: Agenten setzen keinen (neben der Quelle, oben geprüft); käme doch einer, gelten dieselben Regeln.
+    if let Some(d) = &job.output.dir {
+        use crate::editor_svc::agent_path;
+        let p = agent_path::check_syntax(&d.to_string_lossy())?;
+        no_network_drive(&p)?;
+        let canon = std::fs::canonicalize(&p).map_err(|_| ("not_found".to_string(), format!("{}: {}", super::tr("Ordner nicht gefunden", "Folder not found"), p.display())))?;
+        let real = agent_path::canonical_rules(&canon.to_string_lossy(), cfg!(windows))?;
+        no_network_drive(&real)?;
+        if !real.is_dir() {
+            return Err(bad(&format!("Kein Ordner: {}", d.display()), &format!("Not a folder: {}", d.display())));
+        }
+        for q in [d.as_path(), real.as_path()] {
+            if let Some(e) = blocked(q) {
+                return Err(e);
+            }
+        }
+        job.output.dir = Some(real);
+    }
+    if !matches!(job.tool, Tool::Merge { .. }) && job.inputs.iter().enumerate().any(|(i, f)| job.inputs[..i].contains(f)) {
+        return Err(bad("Eine Datei steht doppelt in files", "A file appears twice in files"));
+    }
+    Ok(())
+}
+
+/// Zeile für das Aufrufprotokoll (Security-Review 3.11.0 N7): Werkzeug, Zahl der Dateien und ihre Namen ohne Ordner
+/// (nie ganze Pfade oder Inhalte), gekürzt.
+pub fn log_info(args: &Value) -> String {
+    let tool = args.get("tool").and_then(Value::as_str).unwrap_or("?");
+    let files: Vec<&str> = args.get("files").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let names: Vec<&str> = files.iter().map(|f| f.trim().trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("")).collect();
+    let n = files.len();
+    crate::mcp::short(&format!("{}, {n} {}: {}", crate::mcp::short(tool, 30), if n == 1 { "file" } else { "files" }, names.join(", ")), 160)
 }
 
 /// Antwort aus den Meldungen des Helferprozesses.

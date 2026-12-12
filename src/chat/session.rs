@@ -573,10 +573,10 @@ impl ChatState {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             let (call, env) = (p.call.clone(), policy.agent.clone());
             if inline {
-                let _ = tx.send(super::agent::file_check(&call, &env));
+                let _ = tx.send(tools::file_check(&call, &env));
             } else {
                 let spawned = std::thread::Builder::new().name("chat-file-check".into()).spawn(move || {
-                    let _ = tx.send(super::agent::file_check(&call, &env));
+                    let _ = tx.send(tools::file_check(&call, &env));
                 });
                 if spawned.is_err() {
                     p.files = FileState::Done(super::agent::FileCheck { sensitive: true, preview: None });
@@ -1241,7 +1241,7 @@ impl ChatState {
             // Berührt der Aufruf eine sensible Datei? Kanonisieren, WSL über 9P und Ordner durchlaufen laufen im Hintergrund
             // (Review 3.2.0: nie in der UI-Schleife); bis das Ergebnis da ist, wartet der Aufruf. Ein ohnehin abgewiesener
             // Aufruf braucht die Prüfung nicht (die Antwort ist der letzte Schritt von `check`).
-            let sensitive = if super::agent::needs_file_check(&p.call) {
+            let sensitive = if super::agent::needs_file_check(&p.call) || tools::needs_pdf_check(&p.call) {
                 if policy.check_with(&p.call, Some(false)).is_ok() {
                     match self.first_file_check(policy) {
                         Some(s) => Some(s),

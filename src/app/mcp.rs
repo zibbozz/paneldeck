@@ -1339,6 +1339,8 @@ impl App {
             (_, t) if crate::calendar::agent::TOOLS.contains(&t) => crate::calendar::agent::log_info(t, args),
             // Bildgenerierung (#484): Kurzprompt bzw. Kennung, nie Bilddaten.
             (_, t) if crate::imagegen::agent::TOOLS.contains(&t) => crate::imagegen::agent::log_info(t, args),
+            // PDF-Werkzeuge (#524, Security-Review 3.11.0 N7): Werkzeug, Zahl und Namen der Dateien (ohne Ordner).
+            (_, crate::pdf_tools::agent::NAME) => crate::pdf_tools::agent::log_info(args),
             _ => String::new(),
         };
         let (log_how, model) = self.log_origin(how, caller);
