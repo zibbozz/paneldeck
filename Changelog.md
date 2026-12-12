@@ -28,6 +28,10 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Start commands per terminal in templates** (#534): the template editor has a multi-line field *Start commands* for entries without Claude – one command per line, typed into the shell with Enter when a session starts from the template, after the profile's start command (the same behaviour as a session's own start command). *Save as template* (session and folder) takes over the session's start command. Claude entries don't offer the field, and lines in a file for a Claude entry never run. The field reminds you that the lines are stored as plain text (use secret environment variables for passwords and tokens). New tutorial step *Start commands in templates*.
 - Agent interface: `list_templates` has a new field `startup_commands` (`true`/`false`, never the text). `create_session` with a template that has start commands returns `bad_args` – agents never run commands from a template.
 - Data format: `templates.json` → `items[].startup` (text, one command per line; optional, missing = none, only written when not empty; a wrong type loads as empty). Older templates load unchanged.
+- **Start terminals as administrator directly** (#533, Windows only), without creating an administrator profile first: *Start as administrator* in the *New session* dialog (terminals without Claude), and *Restart as administrator …* / *Restart without administrator …* in the context menu of the pane header and of the session in the sidebar (with a confirmation while a process runs). As with administrator profiles, the shell opens in its own window after the UAC prompt and is not embedded (a ConPTY cannot be hosted across the elevation boundary); start command, environment variables and shell integration do not apply there. Saved administrator sessions still wait for *Restart* at program start, and *Restart ended sessions* on a folder skips them (one UAC prompt each). On Linux and macOS the checkbox is greyed out with a hint and *Restart as administrator* is not offered.
+- Administrator terminals carry an *Admin* badge in the pane header and in the sidebar (tooltip with what it means).
+- Tutorial: new step *Start as administrator* in the chapter *Profiles, command line & data folder* (also in *What's new*).
+- MCP: `list_sessions` reports `admin` (the session runs as administrator, through its profile or its own choice).
 
 ### Fixed
 
@@ -36,6 +40,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Security
 
 - Image generation (#484): text encoders, ControlNet models and images and the models of chain stages follow the rules of 3.10.0 – pickle files (`.ckpt`, `.pt`, `.pth`, `.bin`) and device paths are refused, files on other computers are only read inside the model folders, and parameters taken over from foreign images or templates keep only files found in the model folders (else the field is cleared and the missing name shown). The parameters written into each PNG keep only the file names of these paths.
+- Agents (MCP, chat tools) never control sessions that run as administrator – also when the session got this through its own choice instead of a profile: `send_text`, `send_keys`, `run_command`, `queue_prompt`, `close_session` and ownership requests return `admin_profile`. Agents cannot start such sessions (no parameter in `create_session`; templates, duplicates and chat commands never carry the choice). The text of the error code `admin_profile` now also names sessions.
 
 ## [3.10.0] - 2026-12-07
 

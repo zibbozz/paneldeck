@@ -1334,7 +1334,7 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("too_large", "A text, list or request is too large. Shorten it or ask for less (fewer lines, smaller limit)."),
     ("timeout", "It took too long (a query over its 2 s limit, the WSL folder check, a wait). Simplify or narrow it, or try later."),
     ("internal", "An internal error in Paneldeck. Do not loop; tell the user."),
-    ("admin_profile", "Administrator profiles cannot be used by agents. Pick another shell or profile."),
+    ("admin_profile", "Administrator profiles and sessions running as administrator cannot be used by agents. Pick another shell, profile or session."),
     ("spawn_failed", "The session could not be started (e.g. the shell or folder is missing), or a llama.cpp model is not set up to start (load_model). Tell the user the message."),
     ("memory_warning", "load_model: by estimate the model does not fit into free memory. Tell the user; load anyway only if the user wants it (ignore_memory_warning = true)."),
     ("session_not_running", "The session is not running (e.g. an administrator session). Choose a running session."),
@@ -1414,7 +1414,7 @@ pub const ERRORS: &[(&str, &str)] = &[
 fn error_scope(code: &str) -> &'static [&'static str] {
     match code {
         "denied" => &["@control"],
-        "admin_profile" => &["create_session", "run_command"],
+        "admin_profile" => &["create_session", "run_command", "send_text", "send_keys", "queue_prompt", "close_session"],
         "spawn_failed" => &["create_session", "run_command", "load_model"],
         "memory_warning" => &["load_model"],
         "ownership_denied" => &["request_ownership"],

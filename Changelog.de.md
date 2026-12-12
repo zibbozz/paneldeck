@@ -28,6 +28,10 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Startbefehle je Terminal in Vorlagen** (#534): Der Vorlagen-Editor hat für Einträge ohne Claude ein mehrzeiliges Feld *Startbefehle* – ein Befehl je Zeile, beim Start einer Sitzung aus der Vorlage mit Enter in die Shell getippt, nach dem Startbefehl des Profils (wie der eigene Startbefehl einer Sitzung). *Als Vorlage speichern* (Sitzung und Ordner) übernimmt den Startbefehl der Sitzung. Claude-Einträge bieten das Feld nicht an, und Zeilen eines Claude-Eintrags in der Datei laufen nie. Das Feld weist darauf hin, dass die Zeilen im Klartext gespeichert werden (für Passwörter und Tokens geheime Umgebungsvariablen nehmen). Neuer Tutorial-Schritt *Startbefehle in Vorlagen*.
 - Agenten-Schnittstelle: `list_templates` hat das neue Feld `startup_commands` (`true`/`false`, nie der Text). `create_session` mit einer Vorlage mit Startbefehlen liefert `bad_args` – Agenten führen nie Befehle aus einer Vorlage aus.
 - Datenformat: `templates.json` → `items[].startup` (Text, ein Befehl je Zeile; optional, fehlt = keine, nur geschrieben, wenn nicht leer; ein falscher Typ lädt als leer). Ältere Vorlagen laden unverändert.
+- **Terminals direkt als Administrator starten** (#533, nur Windows), ohne vorher ein Administrator-Profil anzulegen: *Als Administrator starten* im Dialog *Neue Sitzung* (Terminals ohne Claude) sowie *Als Administrator neu starten …* / *Ohne Administrator neu starten …* im Kontextmenü des Bereichskopfs und der Sitzung in der Seitenleiste (mit Rückfrage, solange ein Prozess läuft). Wie bei Administrator-Profilen öffnet sich die Shell nach der UAC-Abfrage in einem eigenen Fenster und ist nicht eingebettet (eine ConPTY lässt sich nicht über die Rechtegrenze hinweg einbetten); Startbefehl, Umgebungsvariablen und Shell-Integration gelten dort nicht. Gespeicherte Administrator-Sitzungen warten beim Programmstart weiterhin auf *Neu starten*, und *Beendete Sitzungen neu starten* an einem Ordner überspringt sie (je eine UAC-Abfrage). Unter Linux und macOS ist das Kästchen ausgegraut mit Hinweis, und *Als Administrator neu starten* wird nicht angeboten.
+- Administrator-Terminals tragen ein Abzeichen *Admin* im Bereichskopf und in der Seitenleiste (Tooltip mit Erklärung).
+- Tutorial: neuer Schritt *Als Administrator starten* im Kapitel *Profile, Kommandozeile & Datenordner* (auch in *Was ist neu*).
+- MCP: `list_sessions` meldet `admin` (die Sitzung läuft als Administrator, über ihr Profil oder eigene Wahl).
 
 ### Fixed
 
@@ -36,6 +40,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ### Security
 
 - Bilderzeugung (#484): Text-Encoder, ControlNet-Modelle und -Bilder und die Modelle der Kettenstufen folgen den Regeln aus 3.10.0 – Pickle-Dateien (`.ckpt`, `.pt`, `.pth`, `.bin`) und Gerätepfade werden abgelehnt, Dateien auf anderen Rechnern nur innerhalb der Modellordner gelesen, und aus fremden Bildern oder Vorlagen übernommene Parameter behalten nur Dateien, die in den Modellordnern gefunden werden (sonst wird das Feld geleert und der fehlende Name genannt). Die in jedes PNG geschriebenen Parameter enthalten von diesen Pfaden nur die Dateinamen.
+- Agenten (MCP, Chat-Werkzeuge) steuern nie Sitzungen, die als Administrator laufen – auch nicht, wenn die Sitzung das durch eigene Wahl statt über ein Profil hat: `send_text`, `send_keys`, `run_command`, `queue_prompt`, `close_session` und Besitz-Anfragen liefern `admin_profile`. Agenten können solche Sitzungen nicht starten (kein Parameter in `create_session`; Vorlagen, Duplikate und Chat-Befehle übernehmen die Wahl nie). Der Text des Fehlercodes `admin_profile` nennt jetzt auch Sitzungen.
 
 ## [3.10.0] - 2026-12-07
 

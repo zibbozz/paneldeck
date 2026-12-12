@@ -66,6 +66,19 @@ Under *Settings → General → Notifications*:
 ### Start command per session
 *New session* (without Claude) has a field **Start command** (empty by default): one or more lines that Paneldeck types into the shell, each with Enter, **on every start of the session** – when it is created, when Paneldeck restores it after a restart and on *Reload*/*Restart*. Example: `cd frontend` and `npm run dev` on two lines. It runs after the start command of the session's profile (*Settings → Terminal → Profiles*). Change it later in the [session settings](#reload-and-session-settings) (tab *General*; applies from the next start, Paneldeck offers *Reload now?*). *Duplicate* copies it, *Split* does not; *Save as template* takes it over as the template's [start commands](#organization) (since 3.11.0). It is not offered for Claude sessions (and never runs there), and agents can neither set nor read it – sessions created through the [agent interface](agent-interface.md) never have one. Stored per session in `state.json` (`startup`, see [Data folder](data-and-backups.md#new-fields-in-341)).
 
+### Start as administrator
+Windows only (since 3.11.0). A terminal can run with administrator rights without a profile of its own:
+- **New session** (without Claude): tick **Start as administrator**. If the selected profile already has *As administrator* (*Settings → Terminal → Profiles*), the box is ticked and locked.
+- **Context menu** of the pane header or of the session in the sidebar: **Restart as administrator …** (and back: **Restart without administrator …**). While a process runs, Paneldeck asks first (like *Reload*); *Cancel* changes nothing.
+
+Like an administrator profile, the shell then opens in **its own window after the UAC prompt** and is **not embedded** in Paneldeck: Windows cannot host a pseudo console (ConPTY) of an elevated process in a normal one, and an elevated helper process that could do so would be a new privileged component – Paneldeck does not include one. The session in Paneldeck stays as a placeholder with the note *Started as administrator in its own window*. The start command, the session's environment variables and the shell integration do not apply in that window; Claude is not offered for administrator terminals.
+- **Badge:** administrator terminals carry an orange **Admin** badge in the pane header and in the sidebar (the tooltip explains it).
+- **Program start:** saved administrator sessions do **not** start automatically (no flood of UAC prompts); they wait for *Reload*/*Restart*. *Restart ended sessions* on a folder skips them as well.
+- **Agents:** sessions that run as administrator are never controlled by agents – they cannot start them, type into them, run commands, queue prompts or close them (`admin_profile`, see [Agent interface](agent-interface.md#error-codes)). Templates, *Duplicate* and chat commands never carry the choice.
+- **Linux/macOS:** the box is greyed out with the hint *Windows only*, and *Restart as administrator* is not offered (a session copied from Windows with `admin` can go back via *Restart without administrator*).
+
+Stored per session in `state.json` (`admin`, see [Data folder](data-and-backups.md#new-fields-in-3110)).
+
 ### WSL start folders
 A WSL session can start in a folder **inside WSL**:
 - The folder field of *New session* has a **Windows path / WSL path** switch. With *WSL path* you pick one of the installed distributions (the default first; templates and Docker Desktop are hidden) and type a Linux path – absolute or `~` – with completion and a check whether the folder exists. *Choose folder* opens in the distribution's home folder, and the choice becomes the Linux path. *Recently used WSL folders* are kept per distribution.

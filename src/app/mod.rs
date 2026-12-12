@@ -595,6 +595,10 @@ enum Action {
     ConvPickShow,
     /// „Neu laden“ (#169): Rückfrage, solange ein Prozess läuft, dann `Restart`. Chats: nichts.
     RequestReload(u64),
+    /// „Als Administrator neu starten“ (`true`) bzw. „Ohne Administrator neu starten“ (`false`, #533): nur aus dem
+    /// Kontextmenü des Nutzers (Kopf des Bereichs, Seitenleiste), nie über MCP. Wie „Neu laden“ mit Rückfrage, solange
+    /// ein Prozess läuft; die Wahl gilt erst mit dem Neustart.
+    RestartAdmin(u64, bool),
     /// Dialog „Einstellungen der Sitzung“ (#170) öffnen.
     OpenSessionSettings(u64),
     Duplicate(u64),
@@ -698,6 +702,8 @@ struct NewDialog {
     env: env_ui::EnvEditor,
     /// Eigener Startbefehl (#422, nur ohne Claude; mehrzeilig, jede Zeile mit Enter).
     startup: String,
+    /// Als Administrator starten (#533, nur ohne Claude und nur unter Windows); startet aus.
+    admin: bool,
 }
 
 #[derive(Default)]
@@ -744,6 +750,40 @@ struct NewOpts {
     /// Zusatzordner eines neuen Chats (#508): nur aus dem Dialog „Neuer Chat“ und beim Duplizieren – nie von einem
     /// Agenten. Bei Terminals verworfen.
     extra_dirs: Vec<String>,
+    /// Als Administrator starten (#533): nur aus dem Dialog „Neue Sitzung“ – nie von einem Agenten (MCP, Vorlagen,
+    /// Chat-Befehle, Duplizieren setzen es nicht). Bei Claude-Sitzungen und Chats verworfen.
+    admin: bool,
+}
+
+/// „Als Administrator“ einer neuen Sitzung (#533): nur Terminals ohne Claude und nur, wo es den Weg gibt (Windows).
+fn new_session_admin(admin: bool, claude: bool, chat: bool) -> bool {
+    admin && !claude && !chat && crate::platform::process::ELEVATED
+}
+
+/// Eintrag im Kontextmenü einer Sitzung (#533, Kopf des Bereichs und Seitenleiste): `Some(true)` = „Als Administrator
+/// neu starten“, `Some(false)` = „Ohne Administrator neu starten“ (auch ohne Windows), `None` = keiner (Chat,
+/// Claude-Sitzung, kein Windows, oder das Profil bestimmt es – „Als Administrator“ in den Einstellungen des Profils).
+fn admin_menu_item(meta: &SessionMeta, profiles: &[Profile], elevated: bool) -> Option<bool> {
+    let profile_admin = meta.profile != 0 && profiles.iter().any(|p| p.id == meta.profile && p.admin);
+    if meta.kind != state::SessionKind::Terminal || profile_admin {
+        return None;
+    }
+    if meta.admin {
+        // Zurück geht immer – auch ohne Windows (z. B. eine von Windows kopierte `state.json`).
+        Some(false)
+    } else if meta.claude || !elevated {
+        None
+    } else {
+        Some(true)
+    }
+}
+
+fn admin_menu_label(on: bool, lang: Lang) -> &'static str {
+    if on {
+        lang.t("Als Administrator neu starten …", "Restart as administrator …")
+    } else {
+        lang.t("Ohne Administrator neu starten …", "Restart without administrator …")
+    }
 }
 
 /// Startbefehl einer neuen Sitzung (#422): bereinigt; Claude-Sitzungen und Chats bekommen keinen.
@@ -795,6 +835,7 @@ impl NewDialog {
             tag_values: Vec::new(),
             env: Default::default(),
             startup: String::new(),
+            admin: false,
         }
     }
 
@@ -2169,6 +2210,35 @@ impl App {
         if id == 0 { None } else { self.settings.profiles.iter().find(|p| p.id == id) }
     }
 
+    /// Läuft diese Sitzung als Administrator (eigene Wahl oder Administrator-Profil, #533)? Dann startet sie nur auf Klick
+    /// des Nutzers (UAC), und Agenten steuern sie nie.
+    fn session_admin(&self, id: u64) -> bool {
+        self.entries.get(&id).is_some_and(|e| e.meta.runs_as_admin(self.profile(e.meta.profile)))
+    }
+
+    /// „Als Administrator neu starten“ bzw. „Ohne Administrator neu starten“ (#533): wie „Neu laden“ – beendet gleich
+    /// neu, sonst erst nach der Rückfrage; die Wahl wird erst mit dem Neustart übernommen (Abbrechen ändert nichts).
+    fn request_restart_admin(&mut self, ctx: &egui::Context, id: u64, on: bool) {
+        let Some(e) = self.entries.get(&id) else { return };
+        if e.is_chat() || (on && !crate::platform::process::ELEVATED) {
+            return;
+        }
+        let exited = e.exited();
+        let lingering = self.lingering_of(&[id]);
+        match session_settings::reload_route(false, exited, !lingering.is_empty()) {
+            session_settings::ReloadRoute::Now => {
+                if let Some(e) = self.entries.get_mut(&id) {
+                    e.meta.admin = on;
+                }
+                self.apply(ctx, Action::Restart(id));
+            }
+            _ => {
+                models_ui::release_focus(ctx);
+                self.reload_ask = Some(session_settings::ReloadAsk { id, after_settings: false, detached: self.detached.contains(&id), lingering, admin: Some(on) });
+            }
+        }
+    }
+
     /// Shell-Kennung, die eine neue Sitzung mit diesem Profil ohne ausdrückliche Shell bekommt (wie `new_session`).
     fn shell_for_profile(&self, pid: u64) -> String {
         match self.profile(pid) {
@@ -2580,8 +2650,9 @@ impl App {
         // Schlüssel an zweiter Stelle: er landet so auch in WSLENV (siehe unten, alles ab Index 1 wird durchgereicht).
         entry.session_key = hooks::random_hex();
         let mut env = vec![(hooks::ENV_SESSION.to_string(), entry.meta.id.to_string()), (hooks::ENV_SESSION_KEY.to_string(), entry.session_key.clone())];
-        if let Some(p) = &profile {
-            if p.admin && l.restore {
+        // Administrator: Profil mit „Als Administrator“ oder eigene Wahl der Sitzung (#533) – derselbe Weg für beide.
+        if entry.meta.runs_as_admin(profile.as_ref()) {
+            if l.restore {
                 // Beim Programmstart (auch Autostart im Tray) nicht für jede gespeicherte Admin-Sitzung eine UAC-Abfrage öffnen.
                 entry.error = Some(self.settings.language.t(
                     "Administrator-Sitzung – über „Neu starten“ öffnen (UAC-Abfrage).",
@@ -2590,14 +2661,12 @@ impl App {
                 entry.live = None;
                 return;
             }
-            if p.admin {
-                // Erhöhte Rechte: eine ConPTY kann nicht in einen höheren Sicherheitskontext eingebettet werden;
-                // die Shell startet deshalb (nach UAC-Abfrage) in einem eigenen Fenster.
-                let msg = launch_elevated(&shell, &cwd);
-                entry.error = Some(msg);
-                entry.live = None;
-                return;
-            }
+            // Erhöhte Rechte: eine ConPTY kann nicht in einen höheren Sicherheitskontext eingebettet werden;
+            // die Shell startet deshalb (nach UAC-Abfrage) in einem eigenen Fenster.
+            let msg = launch_elevated(&shell, &cwd);
+            entry.error = Some(msg);
+            entry.live = None;
+            return;
         }
         // Umgebungsvariablen (#384): Profil < Sitzung (die Vorlage ist beim Anlegen in die Sitzung kopiert). Geschützte
         // Namen (`PANELDECK_*`, intern) fallen weg – ein Profil überschreibt `PANELDECK_SESSION`/`_KEY` nicht mehr.
@@ -2814,6 +2883,7 @@ impl App {
             env: if chat_meta.is_some() { Vec::new() } else { crate::session_env::clean(o.env.clone()) },
             // Eigener Startbefehl (#422) nur für Terminals ohne Claude.
             startup: new_session_startup(&o.startup, o.claude, chat_meta.is_some()),
+            admin: new_session_admin(o.admin, o.claude, chat_meta.is_some()),
             ..SessionMeta::default()
         };
         meta.set_resume_mode(o.resume_mode.unwrap_or_default());
@@ -4969,8 +5039,14 @@ impl App {
                 // Wie „Neu laden“ (#213): Hat eine beendete Sitzung noch Hintergrundprozesse im Job, wird erst gefragt
                 // (eine Rückfrage zur Zeit; weitere solche Sitzungen bleiben und werden gemeldet).
                 let mut skipped = 0;
+                let mut admin_skipped = 0;
                 for id in self.folder_sessions(&path) {
                     if !self.entries.get(&id).is_some_and(|e| !e.is_chat() && e.exited()) {
+                        continue;
+                    }
+                    // Administrator-Sitzungen (#533) nur einzeln: keine Flut von UAC-Abfragen.
+                    if self.session_admin(id) {
+                        admin_skipped += 1;
                         continue;
                     }
                     if self.lingering_of(&[id]).is_empty() {
@@ -4988,6 +5064,13 @@ impl App {
                         Lang::En => format!("{skipped} more ended session(s) with background processes not restarted – please restart them one by one."),
                     });
                 }
+                if admin_skipped > 0 {
+                    let lang = self.settings.language;
+                    self.notify_text(match lang {
+                        Lang::De => format!("{admin_skipped} Administrator-Sitzung(en) nicht neu gestartet (je eine UAC-Abfrage) – bitte einzeln über „Neu laden“ starten."),
+                        Lang::En => format!("{admin_skipped} administrator session(s) not restarted (one UAC prompt each) – please start them one by one via “Reload”."),
+                    });
+                }
             }
             Action::CloseAll(scope) => self.request_close_many(scope),
             Action::CloseMany(ids) => self.close_many(&ids),
@@ -5001,6 +5084,7 @@ impl App {
                 }
             }
             Action::RequestReload(id) => self.request_reload(ctx, id),
+            Action::RestartAdmin(id, on) => self.request_restart_admin(ctx, id, on),
             Action::ConvPickFresh(id) => self.pick_fresh(ctx, id),
             Action::ConvPickShow => self.show_pick_window(ctx),
             Action::OpenSessionSettings(id) => self.open_session_settings(id),
@@ -5694,10 +5778,21 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     let all_btns = pane_buttons(cx.detached, reload.is_some(), tl_enabled);
     let fit = if cx.detached { all_btns.len() } else { pane_buttons_fit(header.width(), all_btns.len()) };
     let (shown_btns, hidden_btns) = all_btns.split_at(fit);
+    // Administrator (#533): Abzeichen im Kopf, Neustart mit/ohne erhöhte Rechte im Kontextmenü.
+    let admin_menu = admin_menu_item(&entry.meta, cx.profiles, crate::platform::process::ELEVATED);
+    let is_admin = entry.meta.runs_as_admin(cx.profiles.iter().find(|p| p.id == entry.meta.profile && p.id != 0));
     hresp.context_menu(|ui| {
         if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
             cx.actions.push(Action::MinimizePane(id));
             ui.close();
+        }
+        if let Some(on) = admin_menu {
+            let b = ui.button(admin_menu_label(on, lang));
+            let b = if on { b.on_hover_text(session_settings::admin_restart_hint(lang)) } else { b };
+            if b.clicked() {
+                cx.actions.push(Action::RestartAdmin(id, on));
+                ui.close();
+            }
         }
         if tl_enabled && ui.button(lang.t("Ticket verknüpfen …", "Link ticket …")).clicked() {
             cx.actions.push(Action::LinkTicket(id));
@@ -5735,6 +5830,11 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     if claude {
         style::paint_icon(ui.painter(), SIcon::SparkSmall, Pos2::new(hx + 4.0, cy), style::brand());
         hx += 14.0;
+    }
+    if is_admin {
+        // Abzeichen „Admin“ (#533) vor dem Namen, in der Warnfarbe.
+        let r = style::admin_badge(ui.painter(), Pos2::new(hx, cy), lang);
+        hx = r.max.x + 6.0;
     }
     let name_col = mix_col(text_c, strong_c, fo);
     // Breite des Knopfbereichs rechts: die gezeigten Knöpfe (je 22) und etwas Luft.
@@ -6620,6 +6720,46 @@ mod tests {
         assert!(NewOpts::default().startup.is_empty(), "Standard (alle Wege außer Dialog/Duplizieren): kein Startbefehl");
         let d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
         assert!(d.startup.is_empty(), "Dialog startet leer");
+    }
+
+    /// #533: „Als Administrator“ bekommt eine neue Sitzung nur aus dem Dialog, nur als Terminal ohne Claude und nur dort,
+    /// wo es den Weg gibt (Windows). Alle übrigen Wege (MCP, Vorlagen, Chat-Befehle, Duplizieren, `--open`) legen nie
+    /// erhöhte Sitzungen an.
+    #[test]
+    fn new_sessions_run_as_admin_only_when_the_user_ticks_it() {
+        let elevated = crate::platform::process::ELEVATED;
+        assert_eq!(new_session_admin(true, false, false), elevated, "Terminal ohne Claude (nur Windows)");
+        assert!(!new_session_admin(true, true, false), "Claude-Sitzung");
+        assert!(!new_session_admin(true, false, true), "Chat");
+        assert!(!new_session_admin(false, false, false));
+        assert!(!NewOpts::default().admin, "Standard (alle Wege außer Dialog): nie Administrator");
+        let d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        assert!(!d.admin, "Dialog startet ohne");
+    }
+
+    /// #533: Kontextmenü „Als Administrator neu starten“ / „Ohne Administrator neu starten“ – nie für Chats, Claude-
+    /// Sitzungen (außer zurück), ohne Windows oder wenn das Profil es bestimmt.
+    #[test]
+    fn the_admin_menu_item_fits_the_session() {
+        let profiles = [Profile { id: 5, admin: true, ..Profile::default() }, Profile { id: 6, ..Profile::default() }];
+        let term = SessionMeta { id: 1, ..SessionMeta::default() };
+        assert_eq!(admin_menu_item(&term, &profiles, true), Some(true), "normales Terminal: als Administrator");
+        assert_eq!(admin_menu_item(&term, &profiles, false), None, "ohne Windows nie");
+        let own = SessionMeta { admin: true, ..term.clone() };
+        assert_eq!(admin_menu_item(&own, &profiles, true), Some(false), "eigene Wahl: zurück ohne Administrator");
+        assert_eq!(admin_menu_item(&own, &profiles, false), Some(false), "zurück auch ohne Windows");
+        let normal_profile = SessionMeta { profile: 6, ..term.clone() };
+        assert_eq!(admin_menu_item(&normal_profile, &profiles, true), Some(true));
+        let by_profile = SessionMeta { profile: 5, ..term.clone() };
+        assert_eq!(admin_menu_item(&by_profile, &profiles, true), None, "das Profil bestimmt es");
+        assert_eq!(admin_menu_item(&SessionMeta { admin: true, ..by_profile.clone() }, &profiles, true), None);
+        let claude = SessionMeta { claude: true, ..term.clone() };
+        assert_eq!(admin_menu_item(&claude, &profiles, true), None, "Claude läuft im erhöhten Fenster nicht");
+        assert_eq!(admin_menu_item(&SessionMeta { admin: true, ..claude }, &profiles, true), Some(false));
+        let chat = SessionMeta { kind: state::SessionKind::Chat, ..term.clone() };
+        assert_eq!(admin_menu_item(&chat, &profiles, true), None, "Chats nie");
+        assert_ne!(admin_menu_label(true, Lang::En), admin_menu_label(false, Lang::En));
+        assert_ne!(admin_menu_label(true, Lang::De), admin_menu_label(true, Lang::En));
     }
 
     #[test]

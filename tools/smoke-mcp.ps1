@@ -1699,8 +1699,10 @@ c.close()
     sessions = @(
       [ordered]@{ id = 950; name = 'Smoke-Chat'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } },
       [ordered]@{ id = 951; name = 'Smoke-Term'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1 },
-      [ordered]@{ id = 952; name = 'Smoke-Big'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } })
-    next_id = 953; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+      [ordered]@{ id = 952; name = 'Smoke-Big'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } },
+      # #533: als Administrator gespeichert - beim Programmstart wartet sie (keine UAC-Abfrage), Agenten steuern sie nie.
+      [ordered]@{ id = 953; name = 'Smoke-Admin'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; admin = $true })
+    next_id = 954; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
   }
   New-Item -ItemType Directory -Force "$data\chats" | Out-Null
   $hist = [ordered]@{ version = 1; messages = @([ordered]@{ role = 'user'; content = 'hi'; ts = 1 }, [ordered]@{ role = 'assistant'; content = 'smoke-answer'; ts = 2 }) }
@@ -1718,6 +1720,11 @@ c.close()
   Check 'list_sessions: wiederhergestelltes Terminal hat kind = terminal' ($te.kind -eq 'terminal' -and $null -eq $te.model) ($te | ConvertTo-Json -Compress)
   Check 'read_terminal auf einem Chat -> not_a_terminal' ((Code (Tool 'read_terminal' @{ session = 950 })) -eq 'not_a_terminal')
   Check 'send_text auf einem Chat -> not_a_terminal' ((Code (Tool 'send_text' @{ session = 950; text = 'x' })) -eq 'not_a_terminal')
+  $ad = $ss | Where-Object { $_.id -eq 953 }
+  Check 'list_sessions: Administrator-Sitzung (#533) admin = true, wartet (kein Start beim Programmstart)' ($ad.admin -eq $true -and $ad.status -eq 'exited' -and $te.admin -eq $false) ($ad | ConvertTo-Json -Compress)
+  Check 'send_text auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'send_text' @{ session = 953; text = 'x' })) -eq 'admin_profile')
+  Check 'send_keys auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'send_keys' @{ session = 953; keys = @('enter') })) -eq 'admin_profile')
+  Check 'close_session auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'close_session' @{ session = 953 })) -eq 'admin_profile')
   Check 'Chatverlauf chats/950.json bleibt beim Start erhalten' ([IO.File]::ReadAllText("$data\chats\950.json") -match 'smoke-answer')
 
   Write-Host "== Fortsetzen nach Neustart (#302): Programmstart mit Fortsetzen/Aus/Auswaehlen" -ForegroundColor Cyan
