@@ -333,10 +333,11 @@ impl App {
 }
 
 /// Werkzeug des Fensters „PDF-Werkzeuge“ für einen Eintrag der Untergruppe „PDF ▸“ (`None` = kein Werkzeug in diesem
-/// Stand, z. B. „Zusammenfügen“). „Weitere PDF-Werkzeuge …“ wählt bei reinen Bildern *Bilder → PDF*, sonst bleibt die
+/// Stand, z. B. „Zusammenfügen“). „Weitere PDF-Werkzeuge …“ wählt bei reinen Bildern, die *Bilder → PDF* lesen kann
+/// (JPG, JPEG, PNG, BMP, WebP), dieses Werkzeug, sonst bleibt die
 /// Auswahl des Fensters (Standard *Komprimieren*) – die Dateien sind in beiden Fällen vorbelegt.
 fn pdf_tool(id: &str, paths: &[String]) -> Option<Option<ToolKind>> {
-    let only_images = !paths.is_empty() && paths.iter().all(|p| ctxmenu::Kinds::Images.matches(p));
+    let only_images = !paths.is_empty() && paths.iter().all(|p| ctxmenu::Kinds::PdfImages.matches(p));
     match id {
         "pdf_compress" => Some(Some(ToolKind::Compress)),
         "images_to_pdf" => Some(Some(ToolKind::ImagesToPdf)),
@@ -361,6 +362,7 @@ mod tests {
         assert_eq!(pdf_tool("pdf_to_images", &s(&["a.pdf"])), Some(Some(ToolKind::PdfToImages)));
         assert_eq!(pdf_tool("pdf_tools", &s(&["a.png", "B.JPEG"])), Some(Some(ToolKind::ImagesToPdf)), "nur Bilder");
         assert_eq!(pdf_tool("pdf_tools", &s(&["a.pdf", "b.png"])), Some(None), "gemischt: Auswahl des Fensters bleibt");
+        assert_eq!(pdf_tool("pdf_tools", &s(&["a.png", "b.gif"])), Some(None), "GIF kann Bilder → PDF nicht lesen");
         assert_eq!(pdf_tool("pdf_tools", &s(&["a.pdf"])), Some(None));
         // „Zusammenfügen“ hat noch kein Werkzeug – passend dazu lässt es sich nicht einschalten.
         assert_eq!(pdf_tool("pdf_merge", &s(&["a.pdf", "b.pdf"])), None);

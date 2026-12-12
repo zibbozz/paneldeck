@@ -311,6 +311,7 @@ fn thunar_action(e: &Entry, label: &str, id: &str, e_args: &[String], exe: &Path
         (Target::Files, Kinds::Any) => ("*".to_string(), "<audio-files/><image-files/><other-files/><text-files/><video-files/>".to_string()),
         (Target::Files, Kinds::Pdf) => ("*.pdf;*.PDF".to_string(), "<other-files/>".to_string()),
         (Target::Files, Kinds::Images) => ("*".to_string(), "<image-files/>".to_string()),
+        (Target::Files, Kinds::PdfImages) => ("*.jpg;*.JPG;*.jpeg;*.JPEG;*.png;*.PNG;*.bmp;*.BMP;*.webp;*.WEBP".to_string(), "<image-files/>".to_string()),
         (Target::Files, Kinds::PdfOrImages) => ("*.pdf;*.PDF;*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff;*.ico;*.svg".to_string(), "<image-files/><other-files/>".to_string()),
     };
     let icon = if e.target == Target::Folder { "utilities-terminal" } else { "paneldeck" };

@@ -39,9 +39,9 @@ Startet Paneldeck nach der Anmeldung minimiert im Tray (`"<exe>" --tray`, Run-We
 | Als Eingabebild (img2img) | ein Bild | `--ctx img2img` – *Lokale KI → Bilder* |
 | An einen Chat übergeben | Dateien | `--ctx to_chat` – Dialog *Neuer Chat*, die Pfade stehen im Eingabefeld |
 | PDF ▸ PDF komprimieren | PDFs | `--ctx pdf_compress` – Fenster [PDF-Werkzeuge](pdf-tools.md) mit *Komprimieren* und den Dateien vorbelegt |
-| PDF ▸ Bilder → PDF | Bilder | `--ctx images_to_pdf` – Fenster *PDF-Werkzeuge* mit *Bilder → PDF* |
+| PDF ▸ Bilder → PDF | JPG, JPEG, PNG, BMP, WebP | `--ctx images_to_pdf` – Fenster *PDF-Werkzeuge* mit *Bilder → PDF* |
 | PDF ▸ PDF → Bilder | PDFs | `--ctx pdf_to_images` – Fenster *PDF-Werkzeuge* mit *PDF → Bilder* |
-| PDF ▸ Weitere PDF-Werkzeuge … | PDFs/Bilder | `--ctx pdf_tools` – Fenster *PDF-Werkzeuge* mit den Dateien (nur Bilder: *Bilder → PDF*) |
+| PDF ▸ Weitere PDF-Werkzeuge … | PDFs/Bilder | `--ctx pdf_tools` – Fenster *PDF-Werkzeuge* mit den Dateien (nur JPG-/PNG-/BMP-/WebP-Bilder: *Bilder → PDF*) |
 | PDF ▸ PDFs zusammenfügen | mindestens zwei PDFs | noch nicht verfügbar (es gibt noch kein Werkzeug zum Zusammenfügen); lässt sich nicht einschalten |
 
 Alle Einträge sind **standardmäßig aus**, außer denen, die du vor 3.11.0 schon hattest (siehe unten). Die Befehle sind `"<exe>" [Instanz-Optionen] <aufruf> "<pfad>"`. Der Explorer startet je markierter Datei einen Prozess; Paneldeck sammelt die Aufrufe desselben Eintrags 300 ms lang (direkt nach dem eigenen Start 2,5 s) und führt sie einmal mit allen Pfaden aus. Art und Anzahl prüft Paneldeck noch einmal – ein falscher Aufruf zeigt einen Hinweis.

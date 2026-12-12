@@ -46,6 +46,7 @@ fn utis(e: &Entry) -> &'static [&'static str] {
         (Target::Files, Kinds::Any) => &["public.data"],
         (Target::Files, Kinds::Pdf) => &["com.adobe.pdf"],
         (Target::Files, Kinds::Images) => &["public.image"],
+        (Target::Files, Kinds::PdfImages) => &["public.jpeg", "public.png", "com.microsoft.bmp", "org.webmproject.webp"],
         (Target::Files, Kinds::PdfOrImages) => &["com.adobe.pdf", "public.image"],
     }
 }

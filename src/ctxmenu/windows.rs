@@ -79,7 +79,7 @@ fn union(kinds: impl Iterator<Item = Kinds>) -> Kinds {
         match k {
             Kinds::Any => return Kinds::Any,
             Kinds::Pdf => pdf = true,
-            Kinds::Images => img = true,
+            Kinds::Images | Kinds::PdfImages => img = true,
             Kinds::PdfOrImages => (pdf, img) = (true, true),
         }
     }

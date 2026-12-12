@@ -41,6 +41,9 @@ pub enum Kinds {
     Pdf,
     Images,
     PdfOrImages,
+    /// Nur die Bildformate, die das Werkzeug *Bilder → PDF* liest
+    /// ([`crate::pdf_tools::convert::images_pdf::EXTENSIONS`]: JPG, JPEG, PNG, BMP, WebP).
+    PdfImages,
 }
 
 /// Endungen der Bilder, die Paneldeck öffnen kann (klein, ohne Punkt).
@@ -54,6 +57,7 @@ impl Kinds {
             Kinds::Pdf => vec!["pdf"],
             Kinds::Images => IMAGE_EXTS.to_vec(),
             Kinds::PdfOrImages => std::iter::once("pdf").chain(IMAGE_EXTS).collect(),
+            Kinds::PdfImages => crate::pdf_tools::convert::images_pdf::EXTENSIONS.to_vec(),
         }
     }
 
@@ -74,6 +78,7 @@ impl Kinds {
             Kinds::Pdf => &["application/pdf"],
             Kinds::Images => &["image/*"],
             Kinds::PdfOrImages => &["application/pdf", "image/*"],
+            Kinds::PdfImages => &["image/jpeg", "image/png", "image/bmp", "image/webp"],
         }
     }
 }
@@ -309,7 +314,7 @@ pub const ENTRIES: &[Entry] = &[
         hint_de: "Die markierten Bilder als PDF",
         hint_en: "The selected images as a PDF",
         target: Target::Files,
-        kinds: Kinds::Images,
+        kinds: Kinds::PdfImages,
         count: Count::Any,
         sub: Sub::Pdf,
         legacy: false,
@@ -644,6 +649,15 @@ mod tests {
         assert!(check(&t, &["C:\\x.txt".into()], &dir, l).is_err());
         assert!(check(&t, &[], &dir, l).is_err());
         assert!(Kinds::Images.matches("C:\\a\\B.JPG") && !Kinds::Images.matches("x.pdf") && Kinds::Any.matches("x"));
+        // „Bilder → PDF“ nimmt nur, was das Werkzeug lesen kann (JPG, JPEG, PNG, BMP, WebP).
+        let i = Call::parse("images_to_pdf").unwrap();
+        assert_eq!(entry("images_to_pdf").unwrap().kinds, Kinds::PdfImages);
+        assert_eq!(Kinds::PdfImages.exts(), vec!["jpg", "jpeg", "png", "bmp", "webp"]);
+        assert!(check(&i, &["a.JPG".into(), "b.jpeg".into(), "c.png".into(), "d.bmp".into(), "e.WebP".into()], &dir, l).is_ok());
+        for bad in ["x.gif", "x.tif", "x.tiff", "x.ico", "x.svg", "x.pdf"] {
+            assert!(check(&i, &["a.png".into(), bad.into()], &dir, l).is_err(), "{bad}");
+        }
+        assert!(Kinds::PdfImages.mime().iter().all(|m| m.starts_with("image/") && !m.contains('*')));
     }
 
     #[test]
