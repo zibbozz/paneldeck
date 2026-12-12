@@ -77,11 +77,6 @@ impl OcConfig {
         c
     }
 
-    /// Gibt es überhaupt Ebenen im Dokument?
-    pub fn present(&self) -> bool {
-        self.present
-    }
-
     fn ocg_on(&self, id: Option<ObjectId>) -> bool {
         if !self.present {
             return true;

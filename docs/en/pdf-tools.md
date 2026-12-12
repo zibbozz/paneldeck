@@ -2,7 +2,7 @@
 
 # PDF tools
 
-The window **PDF tools** converts, compresses, protects, compares and recognizes PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). *(Since 3.11.0.)*
+The window **PDF tools** converts, compresses, protects, compares, recognizes, redacts and digitally signs PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). *(Since 3.11.0.)*
 
 On the left is the tool list with a search field. On the right: the files, the options of the tool, the output and **Start**. Below, a line per file shows the result, the files written (click = show in folder) and notes.
 
@@ -24,6 +24,9 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 | Compare | Exactly two PDFs. *Text*: a `.diff` file (unified format, with a marker line per page) and the changed pages in the report. *Visual*: per changed page an image with the differences – red = only in the first file, green = only in the second, orange = changed (needs PDFium). |
 | Text recognition (OCR) | Adds an invisible text layer so the PDF becomes searchable and copyable; optionally also a `.txt` or `.md` with the recognized text. Pages that already have text are skipped unless *Also recognize pages that have text* is on. Scanned pages (one image covering the page) are read directly; other pages need PDFium to be rendered. |
 | Tool chain | Compress → OCR → protect in one run, one output file. Protect always comes last. Save the chosen steps and options as a **template** (name + *Save as template*; *Load …* and *Delete* in the same place). Templates are stored in `pdf-chains.json` in the data folder; **passwords are never saved** – for *Protect* a template keeps only the permissions, the passwords are asked for every run. |
+| Redact | Really removes content from **one** PDF: search terms, regular expressions, patterns (e-mail, IBAN, …) or whole pages, a preview to tick, affected pages become images, everything hidden is removed. See [Redacting and digital signatures](pdf-redact-sign.md#redacting). |
+| Digitally sign (certificate) | PAdES signature with a `.pfx`/`.p12` file or (Windows) a certificate from the certificate store / smart card; invisible, as a box in a corner or in an existing signature field. Offline, without timestamp. See [Digital signature](pdf-redact-sign.md#digital-signature). |
+| Verify signatures | Checks existing digital signatures offline (revocation not checked) and manages your own trust list `pdf-trust`. Writes no files. See [Verifying signatures](pdf-redact-sign.md#verifying-signatures). |
 
 ## Output
 

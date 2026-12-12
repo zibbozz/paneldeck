@@ -17,6 +17,7 @@
 pub mod copy;
 pub mod find;
 pub mod geom;
+pub mod job;
 pub mod pdfium;
 pub mod text;
 pub mod verify;
@@ -25,7 +26,6 @@ pub mod verify;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
@@ -64,11 +64,6 @@ impl Bitmap {
         Bitmap { width, height, rgb }
     }
 
-    pub fn pixel(&self, x: u32, y: u32) -> [u8; 3] {
-        let i = (y as usize * self.width as usize + x as usize) * 3;
-        [self.rgb[i], self.rgb[i + 1], self.rgb[i + 2]]
-    }
-
     /// Füllt ein Pixelrechteck (x1/y1 exklusiv) schwarz.
     pub fn fill_black(&mut self, (x0, y0, x1, y1): (u32, u32, u32, u32)) {
         let (x1, y1) = (x1.min(self.width), y1.min(self.height));
@@ -104,14 +99,14 @@ pub trait PageOcr {
 }
 
 /// Eine Schwärzungsfläche auf einer Seite (0-basiert) im PDF-Benutzerraum.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Area {
     pub page: u32,
     pub rect: Rect,
 }
 
 /// Ein Lesezeichen der Quelle für die Prüfliste.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Bookmark {
     pub title: String,
     pub level: usize,
@@ -187,11 +182,11 @@ pub enum RedactError {
 impl std::fmt::Display for RedactError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RedactError::Open(e) => write!(f, "PDF nicht lesbar: {e}"),
-            RedactError::Job(e) => write!(f, "Auftrag ungültig: {e}"),
-            RedactError::Render(e) => write!(f, "Rastern fehlgeschlagen: {e}"),
-            RedactError::Verify(e) => write!(f, "Selbstprüfung fehlgeschlagen: {}", e.join("; ")),
-            RedactError::Write(e) => write!(f, "Schreiben fehlgeschlagen: {e}"),
+            RedactError::Open(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("PDF nicht lesbar", "PDF cannot be read")),
+            RedactError::Job(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("Auftrag ungültig", "Invalid job")),
+            RedactError::Render(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("Rastern fehlgeschlagen", "Rasterizing failed")),
+            RedactError::Verify(e) => write!(f, "{}: {}", crate::pdf_tools::tr("Selbstprüfung fehlgeschlagen – nichts gespeichert", "Self-check failed – nothing saved"), e.join("; ")),
+            RedactError::Write(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("Schreiben fehlgeschlagen", "Writing failed")),
         }
     }
 }
@@ -205,24 +200,9 @@ pub fn load(source: &[u8], password: Option<&str>) -> Result<Document, RedactErr
     };
     let doc = r.map_err(|e| RedactError::Open(e.to_string()))?;
     if doc.is_encrypted() {
-        return Err(RedactError::Open("Passwort nötig".into()));
+        return Err(RedactError::Open(crate::pdf_tools::tr("Passwort nötig", "Password required")));
     }
     Ok(doc)
-}
-
-/// Standard-Dateiname der Ausgabe: `<name>-geschwärzt.pdf` bzw. `<name>-redacted.pdf` neben der Quelle; gibt es den
-/// schon, wird `-2`, `-3` … angehängt (nie überschreiben).
-pub fn output_path(source: &Path, german: bool) -> PathBuf {
-    let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "dokument".into());
-    let suffix = if german { "geschwärzt" } else { "redacted" };
-    let dir = source.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut p = dir.join(format!("{stem}-{suffix}.pdf"));
-    let mut n = 2;
-    while p.exists() {
-        p = dir.join(format!("{stem}-{suffix}-{n}.pdf"));
-        n += 1;
-    }
-    p
 }
 
 /// Kopie der Quelle nur für die Rasterung (bleibt im Speicher): ohne JavaScript, Aktionen, Anhänge, Ebenen-Wechsel per
@@ -448,21 +428,21 @@ pub fn redact(
     mut ocr: Option<&mut dyn PageOcr>,
 ) -> Result<(Vec<u8>, RedactReport), RedactError> {
     if !(DPI_MIN..=DPI_MAX).contains(&job.dpi) {
-        return Err(RedactError::Job(format!("Auflösung {} dpi (erlaubt {DPI_MIN}–{DPI_MAX})", job.dpi)));
+        return Err(RedactError::Job(format!("{} {} dpi ({} {DPI_MIN}–{DPI_MAX})", crate::pdf_tools::tr("Auflösung", "Resolution"), job.dpi, crate::pdf_tools::tr("erlaubt", "allowed"))));
     }
     let src = load(source, password)?;
     let pages = src.get_pages();
     let n_pages = pages.len() as u32;
     if n_pages == 0 {
-        return Err(RedactError::Job("Dokument ohne Seiten".into()));
+        return Err(RedactError::Job(crate::pdf_tools::tr("Dokument ohne Seiten", "Document without pages")));
     }
     let mut areas: BTreeMap<u32, Vec<Rect>> = BTreeMap::new();
     for a in &job.areas {
         if a.page >= n_pages {
-            return Err(RedactError::Job(format!("Seite {} gibt es nicht", a.page + 1)));
+            return Err(RedactError::Job(format!("{} {}", crate::pdf_tools::tr("Diese Seite gibt es nicht:", "This page does not exist:"), a.page + 1)));
         }
         if a.rect.is_empty() || !a.rect.is_finite() {
-            return Err(RedactError::Job(format!("leere Fläche auf Seite {}", a.page + 1)));
+            return Err(RedactError::Job(format!("{} {}", crate::pdf_tools::tr("Leere Fläche auf Seite", "Empty area on page"), a.page + 1)));
         }
         areas.entry(a.page).or_default().push(a.rect);
     }
@@ -506,15 +486,15 @@ pub fn redact(
             dpi = (dpi * 9 / 10).max(72);
         }
         if px(dpi) > MAX_PIXELS as f64 {
-            return Err(RedactError::Render(format!("Seite {} ist zu groß zum Rastern", index + 1)));
+            return Err(RedactError::Render(format!("{} {}", crate::pdf_tools::tr("Zu groß zum Rastern: Seite", "Too large to rasterize: page"), index + 1)));
         }
         if dpi != job.dpi {
             report.reduced_dpi.push((index, dpi));
         }
         let size = geom.pixel_size(dpi);
-        let mut img = raster.render(index, size.0, size.1).map_err(|e| RedactError::Render(format!("Seite {}: {e}", index + 1)))?;
+        let mut img = raster.render(index, size.0, size.1).map_err(|e| RedactError::Render(format!("{} {}: {e}", crate::pdf_tools::tr("Seite", "Page"), index + 1)))?;
         if (img.width, img.height) != size || img.rgb.len() != size.0 as usize * size.1 as usize * 3 {
-            return Err(RedactError::Render(format!("Seite {}: Bildgröße passt nicht", index + 1)));
+            return Err(RedactError::Render(format!("{} {}: {}", crate::pdf_tools::tr("Seite", "Page"), index + 1, crate::pdf_tools::tr("Bildgröße passt nicht", "image size does not match"))));
         }
         let mut px_rects = Vec::new();
         for r in &rects {
@@ -524,7 +504,7 @@ pub fn redact(
             }
         }
         let words = match ocr.as_deref_mut() {
-            Some(o) => o.recognize(&img).map_err(|e| RedactError::Render(format!("OCR Seite {}: {e}", index + 1)))?,
+            Some(o) => o.recognize(&img).map_err(|e| RedactError::Render(format!("OCR {} {}: {e}", crate::pdf_tools::tr("Seite", "page"), index + 1)))?,
             None => Vec::new(),
         };
         let words = filter_ocr_words(words, &px_rects, &job.terms);

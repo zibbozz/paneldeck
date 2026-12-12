@@ -28,7 +28,6 @@ pub struct StoreCert {
     /// Gültig bis (UTC, `JJJJ-MM-TT`).
     pub not_after: String,
     pub expired: bool,
-    pub der: Vec<u8>,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -119,7 +118,7 @@ fn list_in_store(store: &Store, need_key: bool) -> Vec<StoreCert> {
             }
             let Some(t) = thumbprint(ctx) else { continue };
             let (subject, issuer, not_after, expired) = describe(&der_bytes);
-            out.push(StoreCert { thumbprint: t, subject, issuer, not_after, expired, der: der_bytes });
+            out.push(StoreCert { thumbprint: t, subject, issuer, not_after, expired });
         }
     }
     out
@@ -194,7 +193,7 @@ fn key_kind(key: NCRYPT_KEY_HANDLE) -> Result<Kind, SignError> {
         ("RSA", _) => Ok(Kind::Rsa),
         ("ECDSA", 256) => Ok(Kind::P256),
         ("ECDSA", 384) => Ok(Kind::P384),
-        _ => Err(SignError::Key(format!("Schlüsseltyp {group}/{bits} nicht unterstützt (RSA, ECDSA P-256/P-384)"))),
+        _ => Err(SignError::Key(format!("{} {group}/{bits} (RSA, ECDSA P-256/P-384)", crate::pdf_tools::tr("Schlüsseltyp nicht unterstützt:", "Key type not supported:")))),
     }
 }
 
@@ -202,13 +201,13 @@ impl NcryptSigner {
     /// Öffnet das Zertifikat mit diesem Fingerabdruck aus „Eigene Zertifikate“ und holt ein Handle auf den
     /// privaten Schlüssel (bei Smartcards kann Windows dabei bzw. beim Signieren nach der PIN fragen).
     pub fn from_store(thumb: &[u8; 20]) -> Result<NcryptSigner, SignError> {
-        let store = open_system_store("MY", false).ok_or_else(|| SignError::Key("Zertifikatsspeicher nicht lesbar".into()))?;
+        let store = open_system_store("MY", false).ok_or_else(|| SignError::Key(crate::pdf_tools::tr("Zertifikatsspeicher nicht lesbar", "Certificate store not readable")))?;
         let blob = CRYPT_INTEGER_BLOB { cbData: 20, pbData: thumb.as_ptr() as *mut u8 };
         let ctx = unsafe {
             CertFindCertificateInStore(store.0, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, &blob as *const _ as *const c_void, null())
         };
         if ctx.is_null() {
-            return Err(SignError::Key("Zertifikat nicht (mehr) im Speicher".into()));
+            return Err(SignError::Key(crate::pdf_tools::tr("Zertifikat nicht (mehr) im Speicher", "Certificate no longer in the store")));
         }
         let r = unsafe { Self::from_context(ctx, store.0) };
         unsafe { CertFreeCertificateContext(ctx) };
@@ -218,7 +217,7 @@ impl NcryptSigner {
     unsafe fn from_context(ctx: *const CERT_CONTEXT, extra_store: HCERTSTORE) -> Result<NcryptSigner, SignError> {
         let cert = unsafe { cert_der(ctx) };
         if !can_sign(&cert) {
-            return Err(SignError::Key("Zertifikat ist nicht zum Signieren bestimmt".into()));
+            return Err(SignError::Key(crate::pdf_tools::tr("Zertifikat ist nicht zum Signieren bestimmt", "The certificate is not meant for signing")));
         }
         let mut key: HCRYPTPROV_OR_NCRYPT_KEY_HANDLE = 0;
         let mut spec: CERT_KEY_SPEC = 0;
@@ -230,7 +229,7 @@ impl NcryptSigner {
             if ok != 0 && free != 0 && spec != CERT_NCRYPT_KEY_SPEC {
                 unsafe { CryptReleaseContext(key, 0) };
             }
-            return Err(SignError::Key("privater Schlüssel nicht verfügbar (Karte gesteckt?)".into()));
+            return Err(SignError::Key(crate::pdf_tools::tr("Privater Schlüssel nicht verfügbar (Karte gesteckt?)", "Private key not available (card inserted?)")));
         }
         let mut s = NcryptSigner { key, free: free != 0, kind: Kind::Rsa, cert: cert.clone(), chain: vec![cert.clone()] };
         s.kind = key_kind(key)?;

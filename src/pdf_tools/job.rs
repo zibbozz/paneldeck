@@ -13,7 +13,9 @@ use super::convert::pdf_text::{self, PdfTextOpts};
 use super::convert::text_pdf::{self, TextOpts};
 use super::ocr::{self, OcrOpts, TextOut};
 use super::protect::{self, ProtectOpts};
+use super::redact::job::{self as redact_job, FindOpts, Preview, RedactOpts};
 use super::render;
+use super::sign::job::{self as sign_job, SignInfo, SignOpts};
 use super::{human_size, load_pdf, output_path, read_input, require_unlocked_for_edit, tr, write_atomic, OutputOpts, Password, Result, ToolError, MAX_FILE, MAX_TEXT};
 use std::path::{Path, PathBuf};
 
@@ -43,13 +45,23 @@ pub enum Tool {
     Compare { opts: CompareOpts },
     Ocr { opts: OcrOpts },
     Chain { steps: Vec<Step> },
+    /// Schwärzen, Schritt 1: Treffer suchen (Vorschau zum Abhaken, Meldung [`Event::RedactPreview`]). Genau eine Datei.
+    RedactFind { opts: FindOpts },
+    /// Schwärzen (Teil 2): abgehakte Treffer und ganze Seiten. Genau eine Datei; Ergebnis immer eine neue Datei.
+    Redact { opts: RedactOpts },
+    /// Digital signieren (PAdES B-B, offline). Ergebnis immer eine neue Datei.
+    Sign { opts: SignOpts },
+    /// Signaturen prüfen und leere Signaturfelder auflisten (Meldung [`Event::Signatures`]). `trust_dir` = eigene
+    /// Vertrauensliste (`<Datenordner>/pdf-trust`).
+    SignInfo { trust_dir: Option<PathBuf> },
 }
 
 impl Tool {
-    /// Dürfen Agenten (MCP, Stufe Steuern) das Werkzeug starten? Nie: Schützen/Entsperren (Entscheidung M).
+    /// Dürfen Agenten (MCP, Stufe Steuern) das Werkzeug starten? Nie: Schützen/Entsperren/Schwärzen/Signieren
+    /// (Entscheidung M) – auch nicht deren Vorschau bzw. Prüfung.
     pub fn allowed_for_agent(&self) -> bool {
         match self {
-            Tool::Protect { .. } | Tool::Unlock => false,
+            Tool::Protect { .. } | Tool::Unlock | Tool::RedactFind { .. } | Tool::Redact { .. } | Tool::Sign { .. } | Tool::SignInfo { .. } => false,
             Tool::Chain { steps } => !steps.iter().any(|s| matches!(s, Step::Protect { .. })),
             _ => true,
         }
@@ -94,6 +106,10 @@ pub enum Event {
     File(FileReport),
     Done { ok: usize, failed: usize },
     Error { message: String },
+    /// Treffer der Schwärz-Vorschau ([`Tool::RedactFind`]).
+    RedactPreview(Preview),
+    /// Signaturen und leere Felder einer Datei ([`Tool::SignInfo`]).
+    Signatures(SignInfo),
 }
 
 /// Auftrag ausführen; `emit` erhält Fortschritt und Berichte.
@@ -124,11 +140,18 @@ pub fn run_job(job: &Job, emit: &mut dyn FnMut(Event)) {
             let r = compare_files(job, opts);
             report(file_report(&first, r), emit);
         }
+        Tool::RedactFind { .. } | Tool::Redact { .. } if job.inputs.len() != 1 => {
+            emit(Event::Error { message: tr("Zum Schwärzen genau ein PDF wählen", "Select exactly one PDF to redact") });
+            return;
+        }
         _ => {
             let n = job.inputs.len();
             for (i, input) in job.inputs.iter().enumerate() {
                 emit(Event::Progress { file: i, files: n, text: input.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default() });
-                let r = run_one(job, input);
+                let r = match run_secure(job, i, input, emit) {
+                    Some(r) => r,
+                    None => run_one(job, input),
+                };
                 report(file_report(input, r), emit);
             }
         }
@@ -296,7 +319,53 @@ fn run_one(job: &Job, input: &Path) -> Outcome {
             Ok((vec![out], format!("{} → {}", human_size(original.len() as u64), human_size(bytes.len() as u64)), notes))
         }
         Tool::Compare { .. } => unreachable!("handled in run_job"),
+        Tool::RedactFind { .. } | Tool::Redact { .. } | Tool::Sign { .. } | Tool::SignInfo { .. } => unreachable!("handled in run_secure"),
     }
+}
+
+/// Schwärzen und Signieren (#524 Teil 2); `None` = anderes Werkzeug. Ausgaben sind immer neue Dateien: `overwrite`
+/// gilt hier nie, ein leerer Anhang wird durch den Standard ersetzt (`-geschwärzt`, `-signiert`).
+fn run_secure(job: &Job, index: usize, input: &Path, emit: &mut dyn FnMut(Event)) -> Option<Outcome> {
+    let safe_write = |default_suffix: (&str, &str), bytes: &[u8]| -> Result<PathBuf> {
+        let mut o = job.output.clone();
+        o.overwrite = false;
+        if o.suffix.trim().is_empty() {
+            o.suffix = tr(default_suffix.0, default_suffix.1);
+        }
+        let p = output_path(input, "", "pdf", &o)?;
+        write_atomic(&p, bytes, false)?;
+        Ok(p)
+    };
+    Some(match &job.tool {
+        Tool::RedactFind { opts } => (|| {
+            let bytes = read_input(input, MAX_FILE)?;
+            let preview = redact_job::preview(&bytes, job.password.as_ref(), pdfium(job)?, opts)?;
+            let msg = format!("{} {}{}", preview.hits.len(), tr("Treffer", "hit(s)"), if preview.truncated { tr(" (gekürzt)", " (truncated)") } else { String::new() });
+            emit(Event::RedactPreview(preview));
+            Ok((Vec::new(), msg, Vec::new()))
+        })(),
+        Tool::Redact { opts } => (|| {
+            let bytes = read_input(input, MAX_FILE)?;
+            let (pdf, rep, ocr_name) = redact_job::run(&bytes, job.password.as_ref(), pdfium(job)?, opts)?;
+            let out = safe_write(("-geschwärzt", "-redacted"), &pdf)?;
+            let (msg, notes) = redact_job::describe(&rep, ocr_name.as_deref());
+            Ok((vec![out], msg, notes))
+        })(),
+        Tool::Sign { opts } => (|| {
+            let bytes = read_input(input, MAX_FILE)?;
+            let pdf = sign_job::run(&bytes, opts)?;
+            let out = safe_write(("-signiert", "-signed"), &pdf)?;
+            Ok((vec![out], tr("Digital signiert (PAdES B-B, ohne Zeitstempel)", "Digitally signed (PAdES B-B, without timestamp)"), Vec::new()))
+        })(),
+        Tool::SignInfo { trust_dir } => (|| {
+            let bytes = read_input(input, MAX_FILE)?;
+            let info = sign_job::info(&bytes, index, trust_dir.as_deref())?;
+            let msg = sign_job::summary(&info);
+            emit(Event::Signatures(info));
+            Ok((Vec::new(), msg, Vec::new()))
+        })(),
+        _ => return None,
+    })
 }
 
 fn ocr_doc(job: &Job, bytes: &[u8], doc: &mut lopdf::Document, opts: &OcrOpts) -> Result<ocr::OcrResult> {

@@ -31,8 +31,11 @@ pub mod redact;
 pub mod render;
 pub mod sign;
 pub mod streams;
+pub mod trust;
 pub mod worker;
 
+#[cfg(test)]
+mod redact_sign_tests;
 #[cfg(test)]
 mod tests;
 

@@ -5,6 +5,10 @@
 //!
 //! Abgegrenzt: geöffnet über *Editor → Datei → PDF-Werkzeuge …* bzw. [`App::pdf_tools_open`] (Werkzeug und Dateien
 //! vorbelegt – für *Tools → PDF* und das Kontextmenü beim Zusammenführen).
+//!
+//! Schwärzen, digital signieren und Signaturen prüfen (Teil 2) stehen in [`redact_sign`].
+
+mod redact_sign;
 
 use super::App;
 use crate::pdf_tools::compare::CompareOpts;
@@ -45,10 +49,13 @@ pub(crate) enum ToolKind {
     Compare,
     Ocr,
     Chain,
+    Redact,
+    Sign,
+    Verify,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 12] = [
+    pub const ALL: [ToolKind; 15] = [
         ToolKind::ImagesToPdf,
         ToolKind::TextToPdf,
         ToolKind::PdfToText,
@@ -61,6 +68,9 @@ impl ToolKind {
         ToolKind::Compare,
         ToolKind::Ocr,
         ToolKind::Chain,
+        ToolKind::Redact,
+        ToolKind::Sign,
+        ToolKind::Verify,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -77,6 +87,9 @@ impl ToolKind {
             ToolKind::Compare => lang.t("Vergleichen", "Compare"),
             ToolKind::Ocr => lang.t("Texterkennung (OCR)", "Text recognition (OCR)"),
             ToolKind::Chain => lang.t("Werkzeugkette", "Tool chain"),
+            ToolKind::Redact => lang.t("Schwärzen", "Redact"),
+            ToolKind::Sign => lang.t("Digital signieren (Zertifikat)", "Digitally sign (certificate)"),
+            ToolKind::Verify => lang.t("Signaturen prüfen", "Verify signatures"),
         }
     }
 
@@ -94,6 +107,9 @@ impl ToolKind {
             ToolKind::Compare => lang.t("Genau zwei PDFs: Text-Unterschiede als .diff, optisch als Differenzbilder (braucht PDFium).", "Exactly two PDFs: text differences as .diff, visual differences as images (needs PDFium)."),
             ToolKind::Ocr => lang.t("Durchsuchbares PDF mit unsichtbarer Textebene. Engine: eingebautes ocrs (Modelle nach Klick) oder Tesseract.", "Searchable PDF with an invisible text layer. Engine: built-in ocrs (models on click) or Tesseract."),
             ToolKind::Chain => lang.t("Mehrere Schritte nacheinander, eine Ausgabedatei. Schützen kommt immer zuletzt.", "Several steps in a row, one output file. Protect always comes last."),
+            ToolKind::Redact => lang.t("Entfernt Inhalte wirklich: betroffene Seiten werden zum Bild, alles Versteckte fällt weg. Genau ein PDF, Ergebnis immer eine neue Datei.", "Really removes content: affected pages become images, everything hidden is removed. Exactly one PDF, the result is always a new file."),
+            ToolKind::Sign => lang.t("Digitale Signatur mit Zertifikat (.pfx/.p12 oder Windows-Zertifikatspeicher), PAdES, offline. Kein Unterschriftsbild – das setzt der PDF-Editor.", "Digital signature with a certificate (.pfx/.p12 or Windows certificate store), PAdES, offline. Not a signature image – the PDF editor places those."),
+            ToolKind::Verify => lang.t("Vorhandene digitale Signaturen offline prüfen; eigene Vertrauensliste verwalten.", "Verify existing digital signatures offline; manage your own trust list."),
         }
     }
 
@@ -114,12 +130,24 @@ impl ToolKind {
             ToolKind::Unlock => lang.t("-entsperrt", "-unlocked"),
             ToolKind::Ocr => "-ocr",
             ToolKind::Chain => lang.t("-bearbeitet", "-processed"),
+            ToolKind::Redact => lang.t("-geschwärzt", "-redacted"),
+            ToolKind::Sign => lang.t("-signiert", "-signed"),
             _ => "",
         }
     }
 
     fn needs_password_input(self) -> bool {
-        !matches!(self, ToolKind::ImagesToPdf | ToolKind::TextToPdf)
+        !matches!(self, ToolKind::ImagesToPdf | ToolKind::TextToPdf | ToolKind::Sign | ToolKind::Verify)
+    }
+
+    /// Schreibt das Werkzeug Dateien? (*Signaturen prüfen* nicht.)
+    fn writes_files(self) -> bool {
+        self != ToolKind::Verify
+    }
+
+    /// Ergebnis immer eine neue Datei – kein Haken „Überschreiben“ (Schwärzen, Signieren).
+    fn never_overwrite(self) -> bool {
+        matches!(self, ToolKind::Redact | ToolKind::Sign | ToolKind::Verify)
     }
 }
 
@@ -171,6 +199,8 @@ pub(crate) struct PdfToolsUi {
     chains: Option<Vec<ChainTemplate>>,
     chain_name: String,
     chain_msg: Option<(bool, String)>,
+    /// Schwärzen, Signieren, Prüfen (Teil 2).
+    rs: redact_sign::RedactSignUi,
 }
 
 /// Laufender Download der ocrs-Modelle (nur nach Klick).
@@ -228,6 +258,7 @@ impl PdfToolsUi {
             chains: None,
             chain_name: String::new(),
             chain_msg: None,
+            rs: redact_sign::RedactSignUi::default(),
         }
     }
 
@@ -236,6 +267,7 @@ impl PdfToolsUi {
         wipe(&mut self.user_pw2);
         wipe(&mut self.owner_pw);
         wipe(&mut self.input_pw);
+        self.rs.clear_secrets();
     }
 
     fn ocr_opts(&self) -> OcrOpts {
@@ -333,12 +365,13 @@ impl PdfToolsUi {
                 }
                 Tool::Chain { steps }
             }
+            ToolKind::Redact | ToolKind::Sign | ToolKind::Verify => redact_sign::tool(self, lang)?,
         };
         let password = (self.tool.needs_password_input() && !self.input_pw.is_empty()).then(|| Password::new(self.input_pw.clone()));
         Ok(Job {
             tool,
             inputs: self.files.clone(),
-            output: OutputOpts { dir: self.out_dir.clone(), suffix: self.suffix.clone(), overwrite: self.overwrite },
+            output: OutputOpts { dir: self.out_dir.clone(), suffix: self.suffix.clone(), overwrite: self.overwrite && !self.tool.never_overwrite() },
             password,
             lang: if lang == Lang::De { "de".into() } else { "en".into() },
             pdfium: None,
@@ -394,6 +427,13 @@ impl App {
                     Event::File(f) => p.log.push(LogLine { report: f }),
                     Event::Done { ok, failed } => p.done = Some((ok, failed)),
                     Event::Error { message } => p.error = Some(message),
+                    Event::RedactPreview(pv) => {
+                        p.rs.ticked = vec![true; pv.hits.len()];
+                        p.rs.keep_bookmarks = pv.bookmarks.iter().map(|b| !b.contains_term).collect();
+                        p.rs.preview_file = p.files.first().cloned();
+                        p.rs.preview = Some(pv);
+                    }
+                    Event::Signatures(info) => p.rs.infos.push(info),
                 }
             }
             if r.finished() {
@@ -402,6 +442,7 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(150));
             }
         }
+        p.rs.sync_files(&p.files);
         if p.suffix_tool != Some(p.tool) {
             p.suffix = p.tool.suffix(lang).to_string();
             p.suffix_tool = Some(p.tool);
@@ -442,9 +483,11 @@ impl App {
                             ui.add_space(6.0);
                             files_ui(ui, &mut p, lang, busy);
                             ui.add_space(6.0);
-                            ui.add_enabled_ui(!busy, |ui| options_ui(ui, &mut p, lang));
+                            ui.add_enabled_ui(!busy, |ui| options_ui(ui, &mut p, lang, busy));
                             ui.add_space(6.0);
-                            ui.add_enabled_ui(!busy, |ui| output_ui(ui, &mut p, lang));
+                            if p.tool.writes_files() {
+                                ui.add_enabled_ui(!busy, |ui| output_ui(ui, &mut p, lang));
+                            }
                             ui.add_space(8.0);
                             let why = p.job(lang).err();
                             ui.horizontal(|ui| {
@@ -477,9 +520,32 @@ impl App {
             p.running = None;
             p.error = Some(lang.t("Abgebrochen", "Cancelled").into());
         }
+        // Anfragen aus den Optionen (Schwärz-Vorschau, Signaturfelder lesen, erneut prüfen)
+        let request = p.rs.request.take();
+        if let Some(req) = request.filter(|_| p.running.is_none() && !start) {
+            match redact_sign::request_job(&p, req, lang) {
+                Ok(job) => {
+                    p.log.clear();
+                    p.error = None;
+                    p.done = None;
+                    if job_is_info(&job) {
+                        p.rs.infos.clear();
+                    }
+                    p.progress = (0, job.inputs.len(), String::new());
+                    match worker::spawn(&job) {
+                        Ok(r) => p.running = Some(r),
+                        Err(e) => p.error = Some(e),
+                    }
+                }
+                Err(e) => p.error = Some(e),
+            }
+        }
         if start {
             match p.job(lang) {
                 Ok(job) => {
+                    if job_is_info(&job) {
+                        p.rs.infos.clear();
+                    }
                     p.log.clear();
                     p.error = None;
                     p.done = None;
@@ -508,6 +574,10 @@ impl App {
             p.clear_secrets();
         }
     }
+}
+
+fn job_is_info(job: &Job) -> bool {
+    matches!(job.tool, Tool::SignInfo { .. })
 }
 
 fn files_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang, busy: bool) {
@@ -561,9 +631,12 @@ fn password_field(ui: &mut egui::Ui, label: &str, v: &mut String) {
     });
 }
 
-fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
+fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang, busy: bool) {
     ui.label(RichText::new(lang.t("Optionen", "Options")).strong());
     match p.tool {
+        ToolKind::Redact => redact_sign::redact_ui(ui, p, lang, busy),
+        ToolKind::Sign => redact_sign::sign_ui(ui, p, lang, busy),
+        ToolKind::Verify => redact_sign::verify_ui(ui, p, lang, busy),
         ToolKind::ImagesToPdf => {
             ui.checkbox(&mut p.combine, lang.t("Alle Bilder in ein PDF (sonst je Bild eins)", "All images into one PDF (otherwise one per image)"));
             let mut paper = matches!(p.images.page, ImagePage::Paper(_));
@@ -899,6 +972,10 @@ fn output_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang) {
         ui.label(lang.t("Anhang an den Dateinamen", "Suffix for the file name"));
         ui.add(egui::TextEdit::singleline(&mut p.suffix).desired_width(140.0));
     });
+    if p.tool.never_overwrite() {
+        ui.label(RichText::new(lang.t("Immer eine neue Datei – nichts wird überschrieben.", "Always a new file – nothing is overwritten.")).small().color(style::dim(ui)));
+        return;
+    }
     ui.checkbox(&mut p.overwrite, lang.t("Vorhandene Dateien überschreiben (auch die Quelle!)", "Overwrite existing files (including the source!)"));
     if p.overwrite {
         ui.label(RichText::new(lang.t("Achtung: Das Original kann ersetzt werden.", "Caution: the original may be replaced.")).small().color(style::ui().warning));

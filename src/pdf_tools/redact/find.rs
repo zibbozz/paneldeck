@@ -14,7 +14,7 @@ pub struct CharBox {
 }
 
 /// Fertige Muster.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Pattern {
     Email,
     Iban,
@@ -112,7 +112,7 @@ pub fn tax_id_valid(s: &str) -> bool {
 }
 
 /// Was gesucht wird.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Query {
     /// Wörtlich; `whole_word` = nur ganze Wörter.
     Text { text: String, case_sensitive: bool, whole_word: bool },
@@ -145,7 +145,7 @@ impl Query {
 }
 
 /// Ein Treffer auf einer Seite: gefundener Text und seine Rechtecke (eins je Zeile).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hit {
     pub text: String,
     pub rects: Vec<Rect>,

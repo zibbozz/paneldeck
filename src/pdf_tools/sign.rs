@@ -13,15 +13,15 @@
 //! * Prüfen ([`verify`]): nur lesend, offline – Unversehrtheit (ByteRange), CMS-Signatur, Kette gegen
 //!   System-Stammzertifikate plus eigene Vertrauensliste. Sperrstatus wird **nicht** geprüft (das bräuchte Internet).
 
+pub mod job;
 pub mod keys;
 #[cfg(windows)]
 pub mod winstore;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
@@ -56,9 +56,9 @@ pub enum SignError {
 impl std::fmt::Display for SignError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SignError::Key(e) => write!(f, "Schlüssel: {e}"),
-            SignError::Document(e) => write!(f, "Dokument: {e}"),
-            SignError::Sign(e) => write!(f, "Signieren: {e}"),
+            SignError::Key(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("Schlüssel", "Key")),
+            SignError::Document(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("Dokument", "Document")),
+            SignError::Sign(e) => write!(f, "{}: {e}", crate::pdf_tools::tr("Signieren", "Signing")),
         }
     }
 }
@@ -120,20 +120,6 @@ pub struct EmptyField {
     pub rect: Rect,
 }
 
-/// Standard-Dateiname der Ausgabe: `<name>-signiert.pdf` bzw. `<name>-signed.pdf`; nie überschreiben.
-pub fn output_path(source: &Path, german: bool) -> PathBuf {
-    let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "dokument".into());
-    let suffix = if german { "signiert" } else { "signed" };
-    let dir = source.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut p = dir.join(format!("{stem}-{suffix}.pdf"));
-    let mut n = 2;
-    while p.exists() {
-        p = dir.join(format!("{stem}-{suffix}-{n}.pdf"));
-        n += 1;
-    }
-    p
-}
-
 /// Führt einen Future ohne Laufzeitumgebung aus. Ohne die Netz-Features von `underskrift` wartet `sign` auf nichts
 /// und ist beim ersten Abfragen fertig; alles andere wäre ein Fehler (es soll nie im Hintergrund etwas laden).
 fn run_now<F: Future>(f: F) -> Result<F::Output, SignError> {
@@ -141,7 +127,7 @@ fn run_now<F: Future>(f: F) -> Result<F::Output, SignError> {
     let mut cx = Context::from_waker(Waker::noop());
     match f.as_mut().poll(&mut cx) {
         Poll::Ready(v) => Ok(v),
-        Poll::Pending => Err(SignError::Sign("Signieren wollte warten (Netz?) – abgebrochen".into())),
+        Poll::Pending => Err(SignError::Sign(crate::pdf_tools::tr("Signieren wollte warten (Netz?) – abgebrochen", "Signing wanted to wait (network?) – cancelled"))),
     }
 }
 
@@ -220,7 +206,7 @@ fn remove_empty_field(source: &[u8], name: &str) -> Result<(Vec<u8>, EmptyField)
             "Das Dokument ist schon signiert – vorhandene Felder lassen sich dann nur in einem neuen Kasten unterschreiben".into(),
         ));
     }
-    let field = empty_signature_fields(&doc).into_iter().find(|f| f.name == name).ok_or_else(|| SignError::Document(format!("Feld „{name}“ nicht gefunden")))?;
+    let field = empty_signature_fields(&doc).into_iter().find(|f| f.name == name).ok_or_else(|| SignError::Document(format!("{} „{name}“", crate::pdf_tools::tr("Feld nicht gefunden:", "Field not found:"))))?;
     let pid = doc.get_pages()[&(field.page + 1)];
     // Widget-Referenz(en) des Felds auf der Seite finden.
     let annots: Vec<Object> = doc
@@ -284,17 +270,17 @@ pub fn certificate_name(cert_der: &[u8]) -> Option<String> {
 pub fn sign(source: &[u8], signer: &dyn CryptoSigner, req: &SignRequest) -> Result<Vec<u8>, SignError> {
     let probe = Document::load_mem(source).map_err(|e| SignError::Document(e.to_string()))?;
     if probe.is_encrypted() || probe.was_encrypted() {
-        return Err(SignError::Document("verschlüsselte PDFs erst entsperren".into()));
+        return Err(SignError::Document(crate::pdf_tools::tr("Verschlüsselte PDFs erst entsperren", "Unlock encrypted PDFs first")));
     }
     let n_pages = probe.get_pages().len() as u32;
     let (data, page, rect, field_name) = match &req.appearance {
         Appearance::Invisible => (source.to_vec(), 0, None, unique_field_name(&probe)),
         Appearance::Visible { page, rect } => {
             if *page >= n_pages {
-                return Err(SignError::Document(format!("Seite {} gibt es nicht", page + 1)));
+                return Err(SignError::Document(format!("{} {}", crate::pdf_tools::tr("Diese Seite gibt es nicht:", "This page does not exist:"), page + 1)));
             }
             if rect.is_empty() || !rect.is_finite() {
-                return Err(SignError::Document("leerer Signaturkasten".into()));
+                return Err(SignError::Document(crate::pdf_tools::tr("Leerer Signaturkasten", "Empty signature box")));
             }
             (source.to_vec(), *page, Some(*rect), unique_field_name(&probe))
         }
@@ -395,7 +381,7 @@ fn visible_config(page: u32, r: Rect, name: &str, req: &SignRequest) -> VisibleS
 }
 
 /// Ergebnis der Prüfung einer Signatur.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SigStatus {
     /// Unverändert, Signatur gültig, Kette führt zu einem vertrauenswürdigen Stammzertifikat.
     Valid,
@@ -407,7 +393,7 @@ pub enum SigStatus {
     Indeterminate,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SigInfo {
     pub field: String,
     pub status: SigStatus,
@@ -420,6 +406,12 @@ pub struct SigInfo {
     pub trust_anchor: Option<String>,
     /// Hinweise der Prüfung (z. B. Integritätsprobleme).
     pub issues: Vec<String>,
+    /// Zertifikat des Unterzeichners (DER), wenn lesbar.
+    #[serde(default)]
+    pub signer_cert: Option<Vec<u8>>,
+    /// In der Signatur mitgelieferte weitere Zertifikate (DER).
+    #[serde(default)]
+    pub chain: Vec<Vec<u8>>,
 }
 
 /// Vertrauensanker für die Prüfung: System-Stammzertifikate plus eigene Liste (DER).
@@ -429,7 +421,7 @@ pub struct Trust {
 }
 
 impl Trust {
-    /// System-Stammzertifikate (nur lesend) plus `extra` (eigene Vertrauensliste).
+    /// System-Stammzertifikate (nur lesend) plus `extra` (eigene Vertrauensliste, [`super::trust::load`]).
     pub fn system_plus(extra: &[Vec<u8>]) -> Trust {
         let mut roots = system_roots();
         roots.extend(extra.iter().cloned());
@@ -448,25 +440,6 @@ pub fn system_roots() -> Vec<Vec<u8>> {
     {
         rustls_native_certs::load_native_certs().certs.into_iter().map(|c| c.as_ref().to_vec()).collect()
     }
-}
-
-/// Liest eine eigene Vertrauensliste: alle `.cer`/`.crt`/`.der`/`.pem`-Dateien eines Ordners (nicht rekursiv).
-pub fn load_trust_dir(dir: &Path) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else { return out };
-    for e in rd.flatten() {
-        let p = e.path();
-        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if !matches!(ext.as_str(), "cer" | "crt" | "der" | "pem") {
-            continue;
-        }
-        let Ok(b) = std::fs::read(&p) else { continue };
-        if b.len() > 1 << 20 {
-            continue;
-        }
-        out.extend(certs_from_bytes(&b));
-    }
-    out
 }
 
 /// DER-Zertifikate aus DER- oder PEM-Bytes.
@@ -528,6 +501,8 @@ pub fn verify(pdf: &[u8], trust: &Trust) -> Result<Vec<SigInfo>, String> {
                 modified_after: !s.covers_whole_document || s.modifications_after_signing,
                 trust_anchor: s.trust_anchor,
                 issues: s.integrity_issues,
+                signer_cert: s.signer_cert_der,
+                chain: s.chain_certs_der,
             }
         })
         .collect())

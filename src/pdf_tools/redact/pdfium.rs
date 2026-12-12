@@ -1,6 +1,7 @@
 //! Anbindung an PDFium (`pdfium-render`): Rasterung für [`PageRasterizer`] und Zeichen mit Rechtecken für die Suche
-//! ([`find`](super::find)). Das Laden der Bibliothek (gepinnter Build, absoluter Pfad, SHA-256-Prüfung) gehört zur
-//! PDF-Ansicht (#523); hier wird eine fertig gebundene [`Pdfium`]-Instanz übergeben.
+//! ([`find`](super::find)). Die Bibliothek lädt nur die eine Lade-Stelle der PDF-Werkzeuge
+//! ([`crate::pdf_tools::render::load`], absoluter Pfad, einmal je Prozess); hier wird die fertig gebundene
+//! [`Pdfium`]-Instanz übergeben.
 
 use pdfium_render::prelude::*;
 

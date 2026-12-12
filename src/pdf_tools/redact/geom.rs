@@ -4,7 +4,7 @@
 use lopdf::{Document, Object, ObjectId};
 
 /// Rechteck im PDF-Benutzerraum (Punkt, 1/72 Zoll), immer normalisiert (`x0 <= x1`, `y0 <= y1`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x0: f32,
     pub y0: f32,
@@ -177,12 +177,5 @@ impl PageGeom {
         let clamp = |v: f32, max: u32| v.max(0.0).min(max as f32) as u32;
         let (x0, x1, y0, y1) = (clamp(x0, size.0), clamp(x1, size.0), clamp(y0, size.1), clamp(y1, size.1));
         (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
-    }
-
-    /// Umkehrung von [`to_image`](Self::to_image): Bildpunkt → Benutzerraum (für OCR-Wörter auf gerasterten Seiten).
-    pub fn image_to_page_pt(&self, px: f32, py: f32, size: (u32, u32)) -> (f32, f32) {
-        // Die neue Bildseite hat MediaBox [0 0 W H] (angezeigte Größe in Punkt) ohne Drehung.
-        let (w, h) = self.display_size_pt();
-        (px * w / size.0 as f32, h - py * h / size.1 as f32)
     }
 }

@@ -51,12 +51,12 @@ fn cert_spki(cert: &[u8]) -> Option<Vec<u8>> {
 impl PfxSigner {
     /// Liest eine PKCS#12-Datei. Fehler nennen nie das Passwort.
     pub fn load(data: &[u8], password: &str) -> Result<PfxSigner, SignError> {
-        let pfx = p12::PFX::parse(data).map_err(|_| SignError::Key("keine gültige .pfx/.p12-Datei".into()))?;
+        let pfx = p12::PFX::parse(data).map_err(|_| SignError::Key(crate::pdf_tools::tr("Keine gültige .pfx/.p12-Datei", "Not a valid .pfx/.p12 file")))?;
         if !pfx.verify_mac(password) {
-            return Err(SignError::Key("falsches Passwort".into()));
+            return Err(SignError::Key(crate::pdf_tools::tr("Falsches Passwort", "Wrong password")));
         }
-        let mut keys = pfx.key_bags(password).map_err(|_| SignError::Key("Schlüssel nicht lesbar (Passwort?)".into()))?;
-        let certs = pfx.cert_x509_bags(password).map_err(|_| SignError::Key("Zertifikate nicht lesbar".into()))?;
+        let mut keys = pfx.key_bags(password).map_err(|_| SignError::Key(crate::pdf_tools::tr("Schlüssel nicht lesbar (Passwort?)", "Key not readable (password?)")))?;
+        let certs = pfx.cert_x509_bags(password).map_err(|_| SignError::Key(crate::pdf_tools::tr("Zertifikate nicht lesbar", "Certificates not readable")))?;
         let r = Self::from_parts(keys.first().map(|k| k.as_slice()), certs);
         for k in keys.iter_mut() {
             wipe(k);
@@ -65,7 +65,7 @@ impl PfxSigner {
     }
 
     fn from_parts(key_der: Option<&[u8]>, certs: Vec<Vec<u8>>) -> Result<PfxSigner, SignError> {
-        let key_der = key_der.ok_or_else(|| SignError::Key("kein privater Schlüssel in der Datei".into()))?;
+        let key_der = key_der.ok_or_else(|| SignError::Key(crate::pdf_tools::tr("Kein privater Schlüssel in der Datei", "No private key in the file")))?;
         let (key, spki) = if let Ok(k) = rsa::RsaPrivateKey::from_pkcs8_der(key_der) {
             use rsa::pkcs8::EncodePublicKey;
             let spki = k.to_public_key().to_public_key_der().map(|d| d.as_bytes().to_vec()).ok();
@@ -79,13 +79,13 @@ impl PfxSigner {
             let spki = k.verifying_key().to_public_key_der().map(|d| d.as_bytes().to_vec()).ok();
             (Key::P384(k), spki)
         } else {
-            return Err(SignError::Key("Schlüsseltyp nicht unterstützt (RSA, ECDSA P-256/P-384)".into()));
+            return Err(SignError::Key(crate::pdf_tools::tr("Schlüsseltyp nicht unterstützt (RSA, ECDSA P-256/P-384)", "Key type not supported (RSA, ECDSA P-256/P-384)")));
         };
-        let spki = spki.ok_or_else(|| SignError::Key("öffentlicher Schlüssel nicht bestimmbar".into()))?;
+        let spki = spki.ok_or_else(|| SignError::Key(crate::pdf_tools::tr("Öffentlicher Schlüssel nicht bestimmbar", "Public key cannot be determined")))?;
         let idx = certs
             .iter()
             .position(|c| cert_spki(c).as_deref() == Some(spki.as_slice()))
-            .ok_or_else(|| SignError::Key("kein Zertifikat zum Schlüssel in der Datei".into()))?;
+            .ok_or_else(|| SignError::Key(crate::pdf_tools::tr("Kein Zertifikat zum Schlüssel in der Datei", "No certificate for the key in the file")))?;
         let mut chain = certs;
         let cert = chain.remove(idx);
         chain.insert(0, cert.clone());

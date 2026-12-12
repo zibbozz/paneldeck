@@ -36,7 +36,7 @@ pub(crate) fn self_signed_p256(cn: &str, signing: bool) -> (Vec<u8>, Vec<u8>) {
     (cert.to_der().unwrap(), key.to_pkcs8_der().unwrap().as_bytes().to_vec())
 }
 
-fn test_pdf(with_empty_field: bool) -> Vec<u8> {
+pub(crate) fn test_pdf(with_empty_field: bool) -> Vec<u8> {
     let mut doc = Document::with_version("1.7");
     let pages = doc.new_object_id();
     let font = doc.add_object({
@@ -101,7 +101,7 @@ fn pfx_load_and_wrong_password() {
     let s = PfxSigner::load(&pfx, "richtig").unwrap();
     assert_eq!(s.certificate_der(), cert.as_slice());
     let e = PfxSigner::load(&pfx, "Verkehrt-42").unwrap_err();
-    assert!(matches!(e, SignError::Key(ref m) if m.contains("Passwort") && !m.contains("Verkehrt-42")));
+    assert!(matches!(e, SignError::Key(ref m) if (m.contains("Passwort") || m.contains("password")) && !m.contains("Verkehrt-42")));
     assert!(matches!(PfxSigner::load(b"kein pfx", "x"), Err(SignError::Key(_))));
     // Debug-Ausgabe verrät keinen Schlüssel.
     assert!(!format!("{s:?}").contains("Key"));
@@ -221,21 +221,10 @@ fn trust_list_parsing() {
     std::fs::write(dir.join("a.pem"), pem).unwrap();
     std::fs::write(dir.join("b.cer"), &cert).unwrap();
     std::fs::write(dir.join("c.txt"), "ignoriert").unwrap();
-    assert_eq!(load_trust_dir(&dir).len(), 2);
+    // Dasselbe Zertifikat als PEM und DER zählt einmal.
+    assert_eq!(crate::pdf_tools::trust::load(&dir), vec![cert.clone()]);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(certificate_name(&cert).as_deref(), Some("PEM"));
-}
-
-#[test]
-fn output_name() {
-    let dir = std::env::temp_dir().join(format!("paneldeck-sign-out-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("Vertrag.pdf");
-    assert_eq!(output_path(&src, true), dir.join("Vertrag-signiert.pdf"));
-    std::fs::write(dir.join("Vertrag-signiert.pdf"), b"x").unwrap();
-    assert_eq!(output_path(&src, true), dir.join("Vertrag-signiert-2.pdf"));
-    assert_eq!(output_path(&src, false), dir.join("Vertrag-signed.pdf"));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(windows)]

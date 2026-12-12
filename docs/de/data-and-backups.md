@@ -39,6 +39,8 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `crash.log` | Absturzprotokoll (nur wenn etwas schiefging) |
 | `mcp-log.jsonl` | Aufrufprotokoll der Agenten-Schnittstelle (nur wenn sie benutzt wurde) |
 | `hot-exit/` | ungespeicherte Änderungen von [Editor](editor.md)-Tabs als reiner Text für den nächsten Start (*Hot Exit*, seit 3.0.0); ein Puffer wird gelöscht, wenn sein Tab gespeichert oder geschlossen wird |
+| `pdf-chains.json` | gespeicherte Vorlagen der [PDF-Werkzeugkette](pdf-tools.md#werkzeuge) (ohne Passwörter; seit 3.11.0) |
+| `pdf-trust/` | eigene vertrauenswürdige Zertifikate für das [Prüfen von PDF-Signaturen](pdf-redact-sign.md#eigene-vertrauensliste-pdf-trust) (`.cer`/`.crt`/`.der`/`.pem`; eigene Dateien benennt Paneldeck `<SHA-256>.cer`; seit 3.11.0) |
 | `profiles/<name>/` | Datenordner der [Profile](command-line.md#profile-und-mehrere-instanzen), jeweils mit demselben Aufbau |
 | `editor-state.json` | offener Ordner, Tabs, Teilungen und zuletzt geöffnete Dateien des [Editor-Reiters](editor.md) (intern, seit 3.0.0) |
 | `ipc.json` | Port und Token der laufenden Instanz (intern) |
