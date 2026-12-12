@@ -69,6 +69,8 @@ With the level **Control** (area *General*) agents can run the PDF tools with th
 - Results are always **new files** next to the source (with the tool's suffix, or `name (2).pdf` if the name exists; *merge* next to the first file); nothing is overwritten and there is no target folder.
 - **Never** protect, unlock, redact or sign, and **never passwords** – password-protected PDFs fail.
 - Only files whose extension fits the tool (images, `.txt`/`.md`/… or `.pdf`). Files in Paneldeck's data folder, in locked projects and in projects the agent may only read are refused.
-- Every call is in the call log (*Settings → Agents*). For chats with local models the tool is off by default and can be ticked per model.
+- Only **local** files, with the same rules as `editor_open`: never network or UNC paths (`\\server\share`, `\\wsl.localhost\…`, mapped network drives), device paths (`\\.\…`, `\\?\…`, `CON`, `NUL` …, `/dev`, `/proc`) or data streams (`file.pdf:stream`) – `forbidden` or `bad_args`. The path text is checked before any file access, the resolved path again (a link to a share is refused).
+- In **chats** `pdf_tool` follows the chat's file rules: only files in the project folder and the chat's extra folders, never blocked paths (`.ssh`, Paneldeck's data folder …), no results next to a source in `.git` or the program folder, and a sensitive file (e.g. `secrets.txt`) only after you approved the call – like `read_file`, also without *Ask before write actions*.
+- Every call is in the call log (*Settings → Agents*) with the tool, the number of files and their names (without folders). For chats with local models the tool is off by default and can be ticked per model.
 
 See the [agent interface](agent-interface.md#pdf-tools).

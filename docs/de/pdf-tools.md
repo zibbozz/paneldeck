@@ -69,6 +69,8 @@ Mit der Stufe **Steuern** (Bereich *Allgemein*) können Agenten die PDF-Werkzeug
 - Ergebnisse sind immer **neue Dateien** neben der Quelle (mit dem Anhang des Werkzeugs bzw. `name (2).pdf`, wenn der Name schon existiert; *merge* neben der ersten Datei); nichts wird überschrieben, einen Zielordner gibt es nicht.
 - **Nie** Schützen, Entsperren, Schwärzen oder Signieren und **nie Passwörter** – passwortgeschützte PDFs scheitern.
 - Nur Dateien mit zum Werkzeug passender Endung (Bilder, `.txt`/`.md`/… oder `.pdf`). Dateien im Datenordner von Paneldeck, in gesperrten Projekten und in Projekten, die der Agent nur lesen darf, werden abgelehnt.
-- Jeder Aufruf steht im Aufrufprotokoll (*Einstellungen → Agenten*). Für Chats mit lokalen Modellen ist das Werkzeug standardmäßig aus und je Modell anhakbar.
+- Nur **lokale** Dateien, mit denselben Regeln wie `editor_open`: nie Netzwerk- oder UNC-Pfade (`\\server\freigabe`, `\\wsl.localhost\…`, verbundene Netzlaufwerke), Gerätepfade (`\\.\…`, `\\?\…`, `CON`, `NUL` …, `/dev`, `/proc`) oder Datenströme (`datei.pdf:strom`) – `forbidden` bzw. `bad_args`. Der Pfad wird erst als Text geprüft, bevor auf eine Datei zugegriffen wird, und nach dem Auflösen noch einmal (ein Link auf eine Freigabe wird abgelehnt).
+- In **Chats** folgt `pdf_tool` den Datei-Regeln des Chats: nur Dateien im Projektordner und in den Zusatzordnern des Chats, nie gesperrte Pfade (`.ssh`, Datenordner von Paneldeck …), keine Ergebnisse neben einer Quelle in `.git` oder im Programmordner, und eine sensible Datei (z. B. `secrets.txt`) erst nach deiner Freigabe – wie bei `read_file`, auch ohne *Vor Schreib-Aktionen nachfragen*.
+- Jeder Aufruf steht im Aufrufprotokoll (*Einstellungen → Agenten*) mit Werkzeug, Zahl der Dateien und ihren Namen (ohne Ordner). Für Chats mit lokalen Modellen ist das Werkzeug standardmäßig aus und je Modell anhakbar.
 
 Siehe [Agenten-Schnittstelle](agent-interface.md#pdf-werkzeuge).

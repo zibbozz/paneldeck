@@ -190,31 +190,89 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Atomar schreiben: Temp-Datei im Zielordner, dann umbenennen. `overwrite = false` lehnt vorhandene Ziele ab.
+/// Atomar schreiben: Temp-Datei im Zielordner, dann umbenennen. `overwrite = false` lehnt vorhandene Ziele ab – auch
+/// eins, das erst zwischen Prüfung und Umbenennen entsteht (Umbenennen ohne Ersetzen, Security-Review 3.11.0 N3).
+/// Die Temp-Datei hat einen zufälligen Namen und wird neu angelegt (`create_new`): ein vorbereiteter Link oder eine
+/// vorhandene Datei unter dem Namen wird nie geöffnet, gekürzt oder beschrieben.
 pub fn write_atomic(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
-    if !overwrite && path.exists() {
-        return Err(ToolError(format!("{}: {}", tr("Datei existiert schon", "File already exists"), path.display())));
+    let exists = || ToolError(format!("{}: {}", tr("Datei existiert schon", "File already exists"), path.display()));
+    if !overwrite && std::fs::symlink_metadata(path).is_ok() {
+        return Err(exists());
     }
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| ToolError(format!("{}: {e}", tr("Ordner nicht anlegbar", "Cannot create folder"))))?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let failed = |e: std::io::Error| ToolError(format!("{}: {e}", tr("Schreiben fehlgeschlagen", "Write failed")));
+    let (tmp, mut f) = create_temp(dir).map_err(failed)?;
     let w = (|| -> std::io::Result<()> {
         use std::io::Write;
-        let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         Ok(())
     })();
+    drop(f);
     if let Err(e) = w {
         let _ = std::fs::remove_file(&tmp);
-        return Err(ToolError(format!("{}: {e}", tr("Schreiben fehlgeschlagen", "Write failed"))));
+        return Err(failed(e));
     }
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    let moved = if overwrite { std::fs::rename(&tmp, path) } else { rename_noreplace(&tmp, path) };
+    if let Err(e) = moved {
         let _ = std::fs::remove_file(&tmp);
-        return Err(ToolError(format!("{}: {e}", tr("Schreiben fehlgeschlagen", "Write failed"))));
+        return Err(if e.kind() == std::io::ErrorKind::AlreadyExists { exists() } else { failed(e) });
     }
     Ok(())
+}
+
+/// Neue Temp-Datei mit zufälligem Namen in `dir` (`create_new`: nie eine vorhandene Datei oder einen Link öffnen).
+fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    for _ in 0..16 {
+        let mut r = [0u8; 12];
+        getrandom::fill(&mut r).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let tag: String = r.iter().map(|b| format!("{b:02x}")).collect();
+        let tmp = dir.join(format!(".pd-{tag}.tmp"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free temporary file name"))
+}
+
+/// `from` nach `to` umbenennen, ohne ein vorhandenes `to` zu ersetzen (dann `AlreadyExists`). Windows: `MoveFileExW`
+/// ohne `MOVEFILE_REPLACE_EXISTING`; sonst harter Link (scheitert an einem vorhandenen Ziel) und `from` löschen.
+pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (a, b) = (wide(from), wide(to));
+        // SAFETY: beide Puffer sind nullterminiert und leben bis nach dem Aufruf; Flags 0 = nie ersetzen, nur dasselbe Volume.
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(a.as_ptr(), b.as_ptr(), 0) };
+        if ok == 0 {
+            let e = std::io::Error::last_os_error();
+            // ERROR_FILE_EXISTS (80) / ERROR_ALREADY_EXISTS (183)
+            return Err(if matches!(e.raw_os_error(), Some(80) | Some(183)) { std::io::Error::new(std::io::ErrorKind::AlreadyExists, e) } else { e });
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        match std::fs::hard_link(from, to) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(from);
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+            // Dateisysteme ohne harte Links (FAT, manche Freigaben): prüfen und umbenennen (nicht atomar, aber nie
+            // wissentlich ersetzen).
+            Err(_) => {
+                if std::fs::symlink_metadata(to).is_ok() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "target exists"));
+                }
+                std::fs::rename(from, to)
+            }
+        }
+    }
 }
 
 /// Eingabedatei lesen (mit Größengrenze).

@@ -20,10 +20,22 @@ impl App {
     /// `pdf_tool` starten: prüfen, dann im Hilfsthread laufen lassen (Antwort in einem späteren Bild).
     pub(super) fn mcp_pdf_tool(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>, how: &'static str, reply: &SyncSender<R>, tool: &str) -> Out {
         let models = crate::pdf_tools::ocr_models::dir(&self.settings.image_gen.models_root(&self.dir));
-        let plan = match pdf_agent::plan(args, Some(models)) {
+        let mut plan = match pdf_agent::plan(args, Some(models)) {
             Ok(p) => p,
             Err(e) => return Out::Now(Err(e)),
         };
+        // Aus einem Chat (Security-Review 3.11.0 N6): dieselben Ordner-, Sperr- und Sensibel-Regeln wie die
+        // Datei-Werkzeuge des Chats; danach gelten die Regeln unten zusätzlich.
+        if how == "chat"
+            && let Some(chat) = caller
+        {
+            let env = self.agent_env(chat);
+            let memory_blocked = self.entries.get(&chat).and_then(|e| e.chat.as_ref()).is_some_and(|c| c.file.memory_blocked);
+            match crate::chat::tools::pdf_tool_paths(&plan.job.inputs, &env, memory_blocked) {
+                Ok(p) => plan.job.inputs = p,
+                Err(e) => return Out::Now(Err(e)),
+            }
+        }
         let locked = self.locked_folders(caller, how);
         let read_only = self.read_only_folders(caller, how);
         let data = self.dir.clone();
@@ -39,7 +51,7 @@ impl App {
             }
             None
         };
-        if let Err(e) = pdf_agent::check_inputs(&plan.job, &blocked) {
+        if let Err(e) = pdf_agent::check_inputs(&mut plan.job, &blocked) {
             return Out::Now(Err(e));
         }
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
