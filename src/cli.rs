@@ -547,6 +547,7 @@ mod tests {
         assert_eq!(paths, want);
     }
 
+    #[cfg(windows)] // Windows-Pfade (Laufwerksbuchstaben, `\`)
     #[test]
     fn positional_folder_means_open() {
         assert_eq!(p(&["C:\\Dev\\app"]).unwrap().open.as_deref(), Some("C:\\Dev\\app"));

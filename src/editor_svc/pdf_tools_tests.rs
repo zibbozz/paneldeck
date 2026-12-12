@@ -166,7 +166,8 @@ fn changes_are_refused_for_encrypted_data_folder_and_read_only() {
     // lesen geht trotzdem
     assert_eq!(code(read(&mut h, &json!({"doc": 2}))), "ok");
     let mut h = host();
-    h.protected = Some(PathBuf::from(r"C:\w"));
+    // Der Pfad des PDFs selbst (ein Ordner-Präfix mit `\` wäre unter Linux/macOS kein Pfad-Anfang).
+    h.protected = Some(PathBuf::from(r"C:\w\form.pdf"));
     assert_eq!(code(fill(&mut h, &on(), &json!({"doc": 2, "fields": {"name": "x"}}))), "forbidden");
     let mut h = host();
     h.doc_mut(2).info.read_only = true;

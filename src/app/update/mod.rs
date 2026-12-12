@@ -988,8 +988,10 @@ fn check_exe(b: &[u8], lang: Lang) -> Result<(), String> {
     Ok(())
 }
 
-/// Höchstens so viel wird aus dem macOS-ZIP entpackt (Universal-Binary + Ressourcen).
-const MAX_MAC_APP: usize = 256 << 20;
+/// Höchstens so viel wird aus dem macOS-ZIP entpackt (Universal-Binary + Ressourcen). Seit 3.11.0 512 MB: Mit PDFium
+/// (zwei Bibliotheken) und den neuen Ansichten passt das Bündel nicht mehr in die 256 MB von 3.10 – Macs mit 3.10
+/// lehnen das Update deshalb ab und brauchen einmal einen Download von Hand.
+pub(super) const MAX_MAC_APP: usize = 512 << 20;
 
 /// Wie lange auf das Setup gewartet wird (danach läuft es weiter, Paneldeck wartet nur nicht mehr; die Sperre für llama.cpp
 /// hält trotzdem bis zu seinem Ende, G13). Der Full-Installer schreibt gut 1 GB Sprachpaket (HDD, Virenscanner): länger.

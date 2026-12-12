@@ -990,7 +990,7 @@ mod macapp_tests {
         use std::os::unix::fs::PermissionsExt;
         let Some(zip) = std::env::var_os("PANELDECK_TEST_MACOS_ZIP") else { return };
         let data = std::fs::read(zip).unwrap();
-        let entries = super::super::zip::extract_tree(&data, super::super::release::MAC_APP_PREFIX, 256 << 20).unwrap();
+        let entries = super::super::zip::extract_tree(&data, super::super::release::MAC_APP_PREFIX, super::super::MAX_MAC_APP).unwrap();
         let d = std::env::temp_dir().join(format!("pd-macapp-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let exe = d.join("Paneldeck.app").join("Contents").join("MacOS").join("paneldeck");

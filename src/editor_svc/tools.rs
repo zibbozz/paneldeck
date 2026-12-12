@@ -1853,8 +1853,9 @@ mod tests {
         // Bildansicht aus: Bild öffnet als Text (wie früher)
         let mut off = FakeHost { next: 1, ..Default::default() };
         assert!(open(&mut off, &s, &json!({"path": svg.to_string_lossy()})).unwrap()["doc"].as_u64().is_some());
-        // Gesperrtes Projekt: auch Bilder nicht
-        h.hidden = Some(dir.clone());
+        // Gesperrtes Projekt: auch Bilder nicht. Ordner aus dem gespeicherten (aufgelösten) Pfad – auf CI-Runnern ist
+        // `temp_dir()` ein 8.3-Kurzname (`RUNNER~1`), der aufgelöste Pfad nicht.
+        h.hidden = h.images.as_ref().and_then(|v| v.first()).and_then(|i| i.path.parent()).map(Path::to_path_buf);
         assert_eq!(code(open(&mut h, &s, &json!({"path": png.to_string_lossy()}))), crate::access::LOCKED_CODE);
         assert!(list(&mut h, &s).unwrap()["images"].as_array().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).ok();
