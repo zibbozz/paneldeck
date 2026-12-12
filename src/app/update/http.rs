@@ -123,9 +123,25 @@ pub fn fetch(
     progress: &mut dyn FnMut(u64, Option<u64>),
     sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<u64, FetchError> {
+    fetch_from(t, url, accept, max, allowed_url, cancel, progress, sink)
+}
+
+/// Wie [`fetch`], aber mit eigener Prüfung der erlaubten Adressen (Start und jede Weiterleitung), z. B. für die
+/// OCR-Modelle der PDF-Werkzeuge (#524, nur Hugging Face).
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_from(
+    t: &dyn Transport,
+    url: &str,
+    accept: &str,
+    max: u64,
+    allowed: fn(&str) -> bool,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<u64, FetchError> {
     let mut url = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
-        if !allowed_url(&url) {
+        if !allowed(&url) {
             return Err(FetchError::Blocked(url));
         }
         if cancel.load(Ordering::Relaxed) {

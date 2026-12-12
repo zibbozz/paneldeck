@@ -9,7 +9,7 @@ Der Reiter **Editor** ist ein einfacher Texteditor in Paneldeck, unabhängig von
 ## Dateien und Ordner
 - **Ordner öffnen …** (**Strg+Umschalt+O**) zeigt einen Ordner links als Baum (**Ordnerbaum ein/aus** blendet ihn aus); **Ordner schließen** schließt ihn wieder. Im Baum öffnet ein Klick die Datei in der fokussierten Teilung; das Kontextmenü hat *Rechts daneben öffnen*, *Pfad kopieren*, *Im Explorer anzeigen* und *Als Wurzel öffnen*.
 - **Datei öffnen …**, **Neue Datei** und **Zuletzt geöffnet** (*Zuletzt geöffnete Dateien* / *Zuletzt geöffnete Ordner*, *Liste leeren*).
-- **Explorer:** Mit dem Schalter *In Paneldeck-Editor öffnen* unter *Einstellungen → Allgemein → Windows-Integration* öffnet ein Rechtsklick auf jede Datei sie hier ([Windows-Integration](windows-integration.md#in-paneldeck-editor-öffnen)); von der Kommandozeile: [`paneldeck.exe --edit <datei>`](command-line.md#--edit-datei).
+- **Explorer:** Mit dem Eintrag *In Paneldeck öffnen* des Kontextmenüs (*Einstellungen → Allgemein → Kontextmenü*) öffnet ein Rechtsklick auf eine Datei sie hier; *Ordner im Editor öffnen* und *Zwei Dateien vergleichen* gibt es dort auch ([Windows-Integration](windows-integration.md#explorer-kontextmenü)); von der Kommandozeile: [`paneldeck.exe --edit <datei>`](command-line.md#--edit-datei).
 - Paneldeck merkt sich den offenen Ordner, die Tabs (mit Cursor und Scrollposition), die Teilungen und die Listen „zuletzt geöffnet“ (`editor-state.json` im Datenordner).
 - **Dateien in WSL:** Du kannst Dateien in einer WSL-Distribution öffnen und speichern (`\\wsl.localhost\<Distro>\…`, z. B. über *Datei öffnen …* oder Strg+Klick auf einen Linux-Pfad im Terminal); sie werden im Hintergrund geladen. Für solche Dateien bieten die Kontextmenüs auch *Als Linux-Pfad kopieren*. `paneldeck.exe --edit /home/ich/x` aus einer WSL-Sitzung öffnet die Datei dieser Distribution. Agenten bleiben auf lokale Windows-Dateien beschränkt (siehe [Agenten](#agenten)).
 
@@ -251,6 +251,41 @@ Paneldeck bemerkt, wenn ein anderes Programm eine offene Datei ändert (z. B. Cl
 
 ![Suche in Dateien mit den Treffern nach Dateien gruppiert](../images/de/editor-search.png)
 
+## PDF-Dateien
+*Seit 3.11.0.* Eine Datei, deren Inhalt wie ein PDF beginnt (`%PDF-` in den ersten 1 024 Bytes, egal welche Endung), öffnet in einem eigenen PDF-Reiter statt als Text:
+- **Ansehen:** Seiten untereinander, Zoom (*Strg++*, *Strg+−*, *Seitenbreite*, *Ganze Seite*), eine Seitenleiste mit **Seiten** (Miniaturen), **Inhaltsverzeichnis**, **Formularfeldern** und **Anmerkungen**, Suche mit **Strg+F** (*Groß-/Kleinschreibung*), Text markieren und kopieren. Scrollstand und Zoom merkt sich Paneldeck je Datei.
+- **Formulare:** Textfelder, Kontrollkästchen, Optionsfelder und Listen ausfüllen (*Formularfelder hervorheben* markiert sie); das Werkzeug *Feld* legt neue Felder an (Text, Kontrollkästchen, Liste, Unterschriftsfeld). Schreibgeschützte Felder und schon signierte Unterschriftsfelder bleiben unberührt.
+- **Anmerkungen:** Notiz, Freitext, Hervorheben, Unterstreichen, Durchstreichen, Wellenlinie, Rechteck, Ellipse, Linie, Pfeil, Freihand, Stempel und Link, jeweils mit Farbe und dem Autor aus *Einstellungen → Editor → Allgemein → PDF: Autor von Anmerkungen* (Standard leer = ohne Namen). Links eines PDFs öffnen sich nie von selbst: Ein Klick zeigt erst das Ziel; öffnen lassen sich nur `http`, `https` und `mailto` (nach Rückfrage), Dateiziele werden nur kopiert.
+- **Seiten:** drehen, verschieben, löschen und Seiten aus einem anderen PDF einfügen (Rechtsklick auf eine Miniatur).
+- **Unterschrift als Bild:** zeichnen, tippen oder ein Bild laden und auf die Seite setzen. Das ist ein Bild einer Unterschrift, **keine** digitale Signatur; deine Unterschriften liegen in `pdf-signatures` im Datenordner. Eine digitale Signatur mit Zertifikat erstellt das PDF-Werkzeug [*Digital signieren (Zertifikat)*](pdf-redact-sign.md#digitale-signatur).
+- **Rückgängig/Wiederholen** für jede Änderung (bis 200 MB Schritte je Reiter).
+- **Speichern:** *Strg+S* schreibt immer die **ganze Datei neu** – nie inkrementell, damit gelöschte Seiten, Anmerkungen oder Feldwerte nicht in einer älteren Fassung versteckt bleiben. Ein **signiertes** PDF wird nie überschrieben: Speichern fragt nach einer neuen Datei (`<name>-bearbeitet.pdf`). Automatisches Speichern und Hot Exit lassen PDFs aus; beim Beenden fragt Paneldeck nach ungespeicherten PDF-Reitern.
+- **Passwörter:** Ein geschütztes PDF fragt nach seinem Passwort; es bleibt nur im Speicher. Verschlüsselte PDFs lassen sich ansehen, aber noch nicht bearbeiten.
+- **Sicherheit:** PDFs gelten als feindliche Eingabe – PDF-JavaScript läuft nie, Aktionen und eingebettete Dateien werden nie gestartet, es gelten Größen- und Rekursionsgrenzen. Die Seiten zeichnet die PDF-Engine [PDFium](../../THIRD_PARTY.md), die Paneldeck mitbringt und nur lädt, wenn ihr SHA-256 zum in Paneldeck eingebauten Wert passt; sonst steht im Reiter *Seiten können nicht angezeigt werden: PDFium fehlt oder passt nicht zum Pin*, und die Struktur (Felder, Anmerkungen) bleibt nutzbar.
+- **Agenten** lesen offene PDFs mit `pdf_read` und können – mit Stufe *Steuern* und dem Schalter *Agenten dürfen offene Dateien bearbeiten* – Felder ausfüllen (`pdf_fill`) und Anmerkungen setzen (`pdf_annotate`); ihre Änderungen bleiben ungespeichert, sind als *vom Agenten* markiert und lassen sich rückgängig machen. PDFs speicherst nur du. Siehe [Agenten-Schnittstelle](agent-interface.md). Umwandeln, Komprimieren, Schützen, OCR, Vergleichen, Schwärzen und digitales Signieren kommen später mit den PDF-Werkzeugen.
+
+## Bildansicht
+*(Ab 3.11.0.)* Bilddateien öffnen in einem **Bild-Reiter**, der das Bild nur zeigt – es wird nichts bearbeitet und nichts gespeichert.
+- **Zoomen:** Mausrad oder Zwei-Finger-Geste (um den Mauszeiger), `+`/`-`, **Einpassen** (`0`), **100 %** (`1`); ein Doppelklick wechselt zwischen *Einpassen* und 100 %. **Verschieben** durch Ziehen oder mit den Pfeiltasten. **Ansicht drehen** in 90°-Schritten mit ↺/↻ oder `R`/`Umschalt+R` – die Datei bleibt, wie sie ist.
+- **Formate** (nach dem Inhalt erkannt, die Endung ist nur ein Hinweis): PNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR und SVG. Nicht unterstützt: AVIF, HEIC, PSD, Kamera-RAW. Eine unbekannte oder kaputte Datei zeigt einen Fehler mit **Als Text öffnen**.
+- **Animationen** (GIF, APNG, animiertes WebP): Abspielen/Pause (`Leertaste`), voriges/nächstes Einzelbild, Geschwindigkeit 0,25×–4×. **Mehrseitiges TIFF** und die **Größen eines ICO** stehen in einer Seitenleiste.
+- **HDR/OpenEXR:** ein Regler **Belichtung** (−8 bis +8 EV) ändert nur die Ansicht.
+- **SVG** wird bei jedem Zoom scharf neu gezeichnet. Nur eingebettete `data:`-Bilder werden gezeigt – ein SVG lädt nie Dateien oder URLs und führt nie Skripte aus. **Als Text öffnen** öffnet das SVG in einem Text-Reiter.
+- **Große Bilder** werden im Hintergrund geladen und aus Vorschaustufen und Kacheln gezeichnet. Ein Bild über der **Speichergrenze** (*Einstellungen → Editor → Speichergrenze für Bilder*, 0 = automatisch: das Kleinere von 1 GB und einem Viertel des Arbeitsspeichers) öffnet nicht; die Meldung nennt, wie viel es bräuchte.
+- **Infos** zeigt Größe, Format, Farbart, Dateigröße, EXIF-Angaben und Bild-KI-Parameter aus PNG-Textblöcken (A1111 `parameters`, ComfyUI `prompt`/`workflow`, Paneldecks eigener Block) mit *Kopieren*. Die **GPS-Position** erscheint erst nach Klick auf *Standort anzeigen* und geht nie an Agenten.
+- Der Reiter lädt neu, wenn sich die Datei auf der Platte ändert (**Neu laden** macht es von Hand); Bild-Reiter kommen nach einem Neustart wieder. Mit dem Schalter **Bildansicht** aus (*Einstellungen → Editor*) öffnen Bilder wie vor 3.11.0 als Text.
+- Der Dialog **Datei öffnen …** des Editors gruppiert seine Filter: zuerst *Alle Dateien*, dann *Bilder*, *Dokumente*, *Markdown* und *Daten*.
+
+## Markdown-Ansicht
+Über jeder Markdown-Datei (`.md`, `.markdown` …) steht ein Umschalter **Text | Ansicht | Geteilt** (seit 3.11.0). *Ansicht* zeigt die gesetzte Seite, *Geteilt* Text und Ansicht nebeneinander: Scrollen im Text bewegt die Ansicht und umgekehrt. Der Modus wird je Datei gemerkt; neue Dateien starten mit *Einstellungen → Editor → Markdown-Ansicht* (Standard *Text*). Dateien über 4 MB erscheinen nur als Text.
+- **GitHub-Markdown**: Tabellen, Aufgabenlisten, ~~Durchgestrichen~~, Fußnoten, Hinweisboxen (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), Autolinks (auch nackte `www.`-Adressen), Anker an Überschriften und Emoji-Kürzel wie `:tada:` (Schalter *Emoji-Kürzel in Markdown*) sowie Farb-Chips hinter Farben in Backticks (`` `#0969da` ``, `` `rgb(9, 105, 218)` ``, `` `hsl(…)` ``). Roh-HTML erscheint in der Ansicht als Quelltext und wird nie ausgeführt. Codeblöcke tragen die Syntaxfarben des Editors und haben *Kopieren*; die **Sprachauswahl** über einem Block setzt die Sprache seines Zauns im Quelltext (ein Rückgängig-Schritt) – praktisch, wenn ein Block keine oder die falsche Sprache hat.
+- **Formeln** (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`) werden wie bei KaTeX gezeichnet (RaTeX, Schriften eingebaut); Formeln im Fließtext sitzen auf der Textzeile. Beträge wie `$5` bleiben Text. Eine fehlerhafte Formel zeigt ihren Quelltext und die Meldung.
+- **Mermaid**-Blöcke (```` ```mermaid ````) erscheinen als Diagramm auf einer hellen Karte – Flussdiagramm, Sequenz, Klassen, Zustände, ER, Gantt, Torte, Mindmap, Zeitleiste, Git-Graph u. a. (merman, ohne Browser). Gezeichnet wird im Hintergrund mit einer Grenze von 5 s je Diagramm; Links und `click`-Aufrufe in Diagrammen tun nichts. Rechtsklick auf Formel oder Diagramm kopiert den Quelltext.
+- Die Schalter *Formeln in Markdown* und *Mermaid-Diagramme in Markdown* schalten beides ab (dann Quelltext). Höchstens 1000 Formeln und 200 Diagramme je Datei, der Rest bleibt Quelltext.
+- **Bilder**: lokale Dateien (relativ zur Markdown-Datei) erscheinen verkleinert und laden im Hintergrund. Bilder aus dem Internet werden **nie** geladen – ein Platzhalter zeigt die Adresse; Netz- (UNC) und WSL-Pfade werden ebenfalls nie automatisch geladen.
+- **Links**: `#anker` springt in der Ansicht, relative Links (`docs/setup.md`) öffnen die Datei im Editor, Web-Links öffnen erst nach Rückfrage im Browser. HTML im Quelltext erscheint als Text und wird nie ausgeführt.
+- **Als HTML exportieren …** (in der Umschaltleiste) schreibt eine einzelne Seite, die ohne Internet funktioniert: lokale Bilder werden eingebettet (höchstens 10 MB je Bild, 50 MB je Seite) – nur Bilder im Ordner der Markdown-Datei oder darunter (*seit 3.11.0*; geprüft nach dem Auflösen von Verknüpfungen und Junctions); ein Bild von anderswo (absoluter Pfad wie `C:/Users/…/foto.png` oder `../`) wird ein Platzhalter mit Hinweis, damit eine geteilte Seite nie private Bilder von woanders enthält. Formeln und Diagramme kommen als vorgerenderte SVG-Bilder hinein (`<img>` mit `data:`-Adresse, darin läuft also nichts; LaTeX-Quelle als Tooltip), es gibt kein JavaScript und eine strenge Content-Security-Policy (`default-src 'none'`); die Seite folgt dem hellen oder dunklen Farbschema des Browsers. Roh-HTML aus dem Quelltext bleibt wie bei GitHub erhalten, aber nur nach einer Whitelist: Skripte, Ereignis-Attribute, Stile, Rahmen, Formulare und Einbettungen fallen weg (`<script>`, `<style>`, `<iframe>` und Ähnliches erscheinen als Text), Links nur auf `http(s)`, `mailto`, Anker und relative Pfade, Bilder nur eingebettet – ein `<img>` aus dem Internet oder von einem Netzwerkpfad verliert seine Quelle. Die Seite entsteht im Hintergrund; die Statusleiste meldet, wenn sie geschrieben ist.
+
 ## Große Dateien
 Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien ab*) öffnen im Modus für große Dateien: Der Editor bleibt auch bei mehreren hundert Megabyte flüssig, aber **Minimap, Zeilenumbruch und Syntaxfarben sind aus** (die [waagerechte Bildlaufleiste](#bearbeiten) bleibt), und eine Infoleiste sagt das. Die Suche in Dateien überspringt sie; Agenten können sie lesen, aber nicht bearbeiten.
 
@@ -261,6 +296,10 @@ Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien
 |---|---|---|
 | Schrift | die Terminalschrift | Schrift des Editors (eingebaute Cascadia Mono / Hack oder jede installierte Festbreitenschrift) |
 | Große Dateien ab | 20 MB | Schwelle des Modus für große Dateien |
+| Bildansicht | an (ab 3.11.0) | Bilder öffnen in der [Bildansicht](#bildansicht); aus = als Text |
+| Speichergrenze für Bilder | 0 = automatisch | größtes Bild, das die [Bildansicht](#bildansicht) öffnet |
+| Markdown-Ansicht | Text | wie Markdown-Dateien öffnen: *Text*, *Ansicht* oder *Geteilt* ([Markdown-Ansicht](#markdown-ansicht)); die Wahl über einer Datei wird je Datei gemerkt |
+| Emoji-Kürzel / Formeln / Mermaid-Diagramme in Markdown | an | was die [Markdown-Ansicht](#markdown-ansicht) erkennt |
 | Automatisch speichern / Verzögerung | aus / 1 s | vorhandene Dateien nach der letzten Änderung automatisch speichern |
 | Ignorierte einbeziehen | aus | Vorgabe des Such-Schalters |
 | Ausschlussmuster | – | eines je Zeile, Syntax wie `.gitignore` |
@@ -277,6 +316,7 @@ Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien
 | Kontextzeilen | 3 | unveränderte Zeilen um jede Änderung im Vergleich |
 | Leerraum ignorieren | aus | Vorgabe für neue Vergleiche |
 | KI-Vervollständigung | aus | siehe [KI-Inline-Vervollständigung](#ki-inline-vervollständigung) (Seite *Editor → KI-Vervollständigung*) |
+| PDF: Autor von Anmerkungen | leer (seit 3.11.0) | Name in neuen [PDF-Anmerkungen](#pdf-dateien) |
 | Emmet mit Tab | aus (seit 3.5.1) | Tab expandiert im Smart-Modus eine [Emmet-Abkürzung](#smart-modus) (braucht das Sprachpaket) |
 | **Agenten** | alle aus | siehe [Agenten](#agenten) |
 
@@ -295,6 +335,7 @@ Agenten (Claude Code und andere über die [Agenten-Schnittstelle](agent-interfac
   - **Agenten sehen die Auswahlen** *(seit 3.3.0)* – `editor_read` liefert auch deine Cursor und Auswahlen (`selections`); ab Stufe *Nur lesen*.
 - Agenten nehmen nie den Tastaturfokus: Eine Datei, die ein Agent öffnet oder zeigt, wird nicht fokussiert – was du gerade tippst, landet nie aus Versehen darin.
 - Diese Regeln gelten für den Textmodus und den späteren Hex-Modus gleichermaßen.
+- **Bilder** *(ab 3.11.0)*: Mit *Agenten dürfen Dateien öffnen* kann ein Agent dir eine Bilddatei zum Ansehen öffnen (`editor_open`; Screenshots, erzeugte Bilder). Sie öffnet in der [Bildansicht](#bildansicht) – der Agent bekommt Format und Größe, nie EXIF- oder GPS-Angaben, und kann sie nicht bearbeiten. `as_text: true` öffnet z. B. ein SVG als Text.
 
 ## Noch nicht
 Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) gibt es seit 3.3.0; die KI-Vervollständigung und das Sprachpaket kommen mit 3.5.0, Ausführen von Dateien und Projekten mit 3.7.0, ein Hex-Modus mit 3.8.0.

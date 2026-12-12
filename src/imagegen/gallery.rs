@@ -255,7 +255,7 @@ impl Gallery {
         let id = new_id();
         let label = match origin {
             Origin::User => String::new(),
-            Origin::Agent { label } => label.clone(),
+            Origin::Agent { label, .. } => label.clone(),
         };
         let params_json = serde_json::to_string(p).map_err(err)?;
         let r = self.conn.execute(
@@ -497,7 +497,7 @@ mod tests {
         let png = super::super::png::tests::tiny_png();
         let now = 1_765_000_000;
         let a = g.add(&png, &p("a red cat"), 42, "sd15.safetensors", &Origin::User, 1, now).unwrap();
-        let b = g.add(&png, &p("a blue dog"), 42, "sd15.safetensors", &Origin::Agent { label: "agent (chat)".into() }, 2, now).unwrap();
+        let b = g.add(&png, &p("a blue dog"), 42, "sd15.safetensors", &Origin::Agent { label: "agent (chat)".into(), caller: None }, 2, now).unwrap();
         assert_ne!(a.file, b.file, "gleicher Zeitpunkt und Seed: eigener Name");
         assert!(a.file.ends_with("-42.png") && b.file.ends_with("-42-1.png"), "{} {}", a.file, b.file);
         assert_eq!((a.width, a.height, a.origin.as_str(), b.origin.as_str(), b.origin_label.as_str()), (2, 1, "user", "agent", "agent (chat)"));

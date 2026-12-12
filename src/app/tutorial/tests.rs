@@ -165,6 +165,8 @@ enum Home {
     Time(super::super::time_ui::Sub),
     /// Dialog „Neue Sitzung“ ohne Claude (#422).
     NewDialog,
+    /// Editor einer neuen Terminal-Vorlage ohne Claude (#534).
+    TplEditor,
     /// Reiter „Local AI“ mit dieser Ansicht (#482).
     LocalAi(super::super::local_ai::View),
 }
@@ -172,7 +174,7 @@ enum Home {
 fn home(s: Spot) -> Home {
     use Spot::*;
     match s {
-        TabEditor => Home::Settings(Page::EditorGeneral),
+        TabEditor | EditorPdf => Home::Settings(Page::EditorGeneral),
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
@@ -186,7 +188,8 @@ fn home(s: Spot) -> Home {
         LocalAiModels => Home::LocalAi(super::super::local_ai::View::Models),
         LocalAiPrompts => Home::LocalAi(super::super::local_ai::View::Prompts),
         LocalAiKnowledge => Home::LocalAi(super::super::local_ai::View::Knowledge),
-        LocalAiImages | LocalAiGenerate | LocalAiImageQueue => Home::LocalAi(super::super::local_ai::View::Images),
+        LocalAiImages | LocalAiGenerate | LocalAiImageQueue | LocalAiControlNet | LocalAiImageChain => Home::LocalAi(super::super::local_ai::View::Images),
+        ImageGenAgents => Home::Settings(Page::ModelsImages),
         LocalAiGallery => Home::LocalAi(super::super::local_ai::View::Gallery),
         LocalAiImageStyles => Home::LocalAi(super::super::local_ai::View::Prompts),
         TimeSubTabs | TimeNewAlarm | TimeOptions => Home::Time(super::super::time_ui::Sub::Alarms),
@@ -212,10 +215,13 @@ fn home(s: Spot) -> Home {
         TabModels | ModelsServers => Home::Settings(Page::ModelsServers),
         ModelsCommands => Home::Settings(Page::ModelsTools),
         ModelsAgentPrompt => Home::Settings(Page::ModelsAgent),
+        ModelsMemory => Home::Settings(Page::ModelsMemory),
+        ModelsHooks => Home::Settings(Page::ModelsHooks),
         TodoInput | TodoList | ExpertToggle => Home::Tasks,
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
-        NewSessionStartup => Home::NewDialog,
+        NewSessionStartup | NewSessionAdmin => Home::NewDialog,
+        TemplateStartup => Home::TplEditor,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
     }
@@ -248,7 +254,9 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
                 assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
             }
+            Home::TplEditor => assert!(has(Prep::TplEditor) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Vorlagen-Editor im Terminal Hub", s.id),
         }
+        assert_eq!(has(Prep::TplEditor), home(spot) == Home::TplEditor, "{}: Vorlagen-Editor", s.id);
         // Nur Schritte mit dem Ziel im Dialog öffnen ihn (die Tour schließt ihn beim nächsten Schritt wieder).
         assert_eq!(has(Prep::NewDialog), home(spot) == Home::NewDialog, "{}: Dialog „Neue Sitzung“", s.id);
         // Ziele, die eine Sitzung brauchen
@@ -311,6 +319,15 @@ fn the_extra_folders_step_names_the_dialog_row_and_multi_edit() {
         }
     }
     assert!(steps::whats_new_steps("3.9.0", "3.10.0").iter().any(|s| s.id == "chat.local_ai_folders"));
+}
+
+/// #523: Der PDF-Schritt ist neu in 3.11.0 und zeigt auf die Einstellung „PDF: Autor von Anmerkungen“.
+#[test]
+fn the_pdf_step_is_new_in_3_11_and_points_to_the_author_setting() {
+    let s = step("editor.pdf");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::EditorPdf)));
+    assert!(s.body.de.contains("Strg+S") && s.body.en.contains("Ctrl+S"));
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "editor.pdf"));
 }
 
 /// #393: Der Schritt zur Stufe eines Modells erklärt die Werkzeugliste mit genau dem Kennzeichen, das die Liste in
@@ -409,7 +426,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0"].contains(&s.since))));
     // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
     let ai = ids("3.3.0", "3.5.0");
     assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
@@ -515,6 +532,80 @@ fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
         let seen = marks::seen(Spot::NewSessionStartup);
         if claude {
             assert!(seen.is_none(), "Claude-Sitzung: kein Feld, kein Ziel");
+        } else {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #533 (3.11.0): Der Schritt „Als Administrator starten“ steht hinter „Startbefehl je Sitzung“, ist in „Was ist neu“ ab
+/// 3.10.0 dabei und zeigt auf das Kästchen im Dialog „Neue Sitzung“ – auch unter Linux/macOS (dort ausgegraut), nie bei
+/// einer Claude-Sitzung.
+#[test]
+fn admin_step_points_at_the_checkbox_in_the_new_session_dialog() {
+    let s = step("data.admin");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::NewSessionAdmin)));
+    let data: Vec<&str> = steps::tour("data").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| data.iter().position(|s| *s == id);
+    assert_eq!(at("data.admin"), at("data.startup").map(|i| i + 1), "{data:?}");
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "data.admin"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let field = lang.t("Als Administrator starten", "Start as administrator");
+        assert!(text.contains(field), "{lang:?}: nennt das Kästchen: {text}");
+        assert!(text.contains("UAC") && text.contains("Admin"), "{lang:?}: UAC und Abzeichen: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::NewDialog::new("pwsh".into(), claude, crate::claude_opts::ClaudeOpts::default());
+        for i in 1..=3 {
+            marks::begin_frame(true, Some(Spot::NewSessionAdmin));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let target = super::super::folder_picker::Target::Windows;
+                let _ = super::super::dialogs::new_dialog_ui(ctx, &mut d, &shells, &[], true, &Default::default(), target, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::NewSessionAdmin);
+        if claude {
+            assert!(seen.is_none(), "Claude-Sitzung: kein Kästchen, kein Ziel");
+        } else {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+        assert!(!d.admin, "nur Anzeigen setzt nichts");
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #534 (3.11.0): Der Schritt „Startbefehle in Vorlagen“ steht im Kapitel „Profile, Kommandozeile & Datenordner“ direkt
+/// hinter „Als Administrator starten“ (#533, steht hinter „Startbefehl je Sitzung“) und zeigt auf das Feld „Startbefehle“
+/// im Vorlagen-Editor. Das Feld meldet sich nur bei einem Eintrag ohne Claude – darum öffnet `Prep::TplEditor` den Editor ohne Claude.
+#[test]
+fn template_start_commands_step_points_at_the_field_in_the_template_editor() {
+    let s = step("data.tpl_startup");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::TemplateStartup)));
+    let data: Vec<&str> = steps::tour("data").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| data.iter().position(|s| *s == id);
+    assert_eq!(at("data.tpl_startup"), at("data.admin").map(|i| i + 1), "{data:?}");
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "data.tpl_startup"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let field = lang.t("Startbefehl", "Start command");
+        assert!(text.to_lowercase().contains(&field.to_lowercase()), "{lang:?}: nennt das Feld: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut f = super::super::tpl_lib::TplForm::blank();
+        f.item.claude = claude;
+        for i in 1..=3 {
+            marks::begin_frame(true, Some(Spot::TemplateStartup));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let _ = super::super::tpl_lib::tpl_form_ui(ctx, &mut f, &shells, &[], &[], true, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::TemplateStartup);
+        if claude {
+            assert!(seen.is_none(), "Claude-Eintrag: kein Feld, kein Ziel");
         } else {
             assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
         }

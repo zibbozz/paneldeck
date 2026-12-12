@@ -15,14 +15,123 @@ pub enum RegOp {
 }
 
 #[cfg(windows)]
-pub use win::{apply, get_str, get_str_machine, install_location, values};
+pub use win::{apply, exists, get_str, get_str_machine, install_location, subkeys, values};
+
+/// Lesen und Schreiben unter HKCU hinter einer Schnittstelle (#525): Pläne und Übernahmen werden gegen die echte
+/// Registry ([`System`]) oder in den Tests gegen eine Attrappe im Speicher ([`Mem`]) ausgeführt – die Tests fassen die
+/// echte Registry nie an.
+pub trait Store {
+    /// Zeichenkette lesen (`name = None` = Standardwert); `None`, wenn nicht vorhanden.
+    fn get(&self, key: &str, name: Option<&str>) -> Option<String>;
+    /// Namen der direkten Unterschlüssel (leer, wenn es den Schlüssel nicht gibt).
+    fn subkeys(&self, key: &str) -> Vec<String>;
+    /// Gibt es den Schlüssel?
+    fn exists(&self, key: &str) -> bool;
+    /// Plan ausführen.
+    fn apply(&mut self, ops: &[RegOp]) -> Result<(), String>;
+}
+
+/// Die echte Registry unter HKCU (außerhalb von Windows: leer, Schreiben „nicht unterstützt“).
+pub struct System;
+
+impl Store for System {
+    fn get(&self, key: &str, name: Option<&str>) -> Option<String> {
+        get_str(key, name)
+    }
+    fn subkeys(&self, key: &str) -> Vec<String> {
+        subkeys(key)
+    }
+    fn exists(&self, key: &str) -> bool {
+        exists(key)
+    }
+    fn apply(&mut self, ops: &[RegOp]) -> Result<(), String> {
+        apply(ops)
+    }
+}
+
+/// Attrappe im Speicher (Tests): Schlüssel ohne Rücksicht auf Groß-/Kleinschreibung wie die Registry, Werte je
+/// Schlüssel (`None` = Standardwert). `RegOp::SetStr` legt fehlende Elternschlüssel an, `DeleteTree` löscht samt
+/// Unterschlüsseln.
+#[cfg(test)]
+#[derive(Default, Debug, Clone)]
+pub struct Mem {
+    /// Schlüssel (klein geschrieben) → (Schreibweise, Werte).
+    pub keys: std::collections::BTreeMap<String, (String, std::collections::BTreeMap<Option<String>, String>)>,
+}
+
+#[cfg(test)]
+impl Mem {
+    fn norm(key: &str) -> String {
+        key.trim_matches('\\').to_lowercase()
+    }
+
+    fn ensure(&mut self, key: &str) -> &mut std::collections::BTreeMap<Option<String>, String> {
+        // Elternschlüssel anlegen (wie RegCreateKeyExW).
+        let parts: Vec<&str> = key.trim_matches('\\').split('\\').collect();
+        for i in 1..parts.len() {
+            let k = parts[..i].join("\\");
+            self.keys.entry(Self::norm(&k)).or_insert_with(|| (k.clone(), Default::default()));
+        }
+        &mut self.keys.entry(Self::norm(key)).or_insert_with(|| (key.trim_matches('\\').to_string(), Default::default())).1
+    }
+
+    /// Alle Schlüssel unter `prefix` (einschließlich) in ihrer Schreibweise, sortiert – für Vergleiche in Tests.
+    pub fn dump(&self, prefix: &str) -> Vec<(String, Option<String>, String)> {
+        let p = Self::norm(prefix);
+        let mut out = Vec::new();
+        for (k, (orig, vals)) in &self.keys {
+            if *k == p || k.starts_with(&format!("{p}\\")) {
+                for (n, v) in vals {
+                    out.push((orig.clone(), n.clone(), v.clone()));
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+impl Store for Mem {
+    fn get(&self, key: &str, name: Option<&str>) -> Option<String> {
+        let vals = &self.keys.get(&Self::norm(key))?.1;
+        vals.iter().find(|(n, _)| n.as_deref().map(str::to_lowercase) == name.map(str::to_lowercase)).map(|(_, v)| v.clone())
+    }
+    fn subkeys(&self, key: &str) -> Vec<String> {
+        let p = format!("{}\\", Self::norm(key));
+        self.keys.iter().filter(|(k, _)| k.starts_with(&p) && !k[p.len()..].contains('\\')).map(|(_, (orig, _))| orig.rsplit('\\').next().unwrap_or_default().to_string()).collect()
+    }
+    fn exists(&self, key: &str) -> bool {
+        self.keys.contains_key(&Self::norm(key))
+    }
+    fn apply(&mut self, ops: &[RegOp]) -> Result<(), String> {
+        for op in ops {
+            match op {
+                RegOp::SetStr { key, name, value } => {
+                    let vals = self.ensure(key);
+                    vals.retain(|n, _| n.as_deref().map(str::to_lowercase) != name.as_deref().map(str::to_lowercase));
+                    vals.insert(name.clone(), value.clone());
+                }
+                RegOp::DeleteValue { key, name } => {
+                    if let Some((_, vals)) = self.keys.get_mut(&Self::norm(key)) {
+                        vals.retain(|n, _| n.as_deref().map(str::to_lowercase) != Some(name.to_lowercase()));
+                    }
+                }
+                RegOp::DeleteTree { key } => {
+                    let p = Self::norm(key);
+                    self.keys.retain(|k, _| *k != p && !k.starts_with(&format!("{p}\\")));
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 #[cfg(windows)]
 mod win {
     use super::RegOp;
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
+        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
         REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
     };
 
@@ -104,6 +213,45 @@ mod win {
         // SAFETY: `key` wurde oben erfolgreich geöffnet.
         unsafe { RegCloseKey(key) };
         out
+    }
+
+    /// Namen der direkten Unterschlüssel eines Schlüssels unter HKCU (leer, wenn es ihn nicht gibt).
+    pub fn subkeys(subkey: &str) -> Vec<String> {
+        let sk = wide(subkey);
+        let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: gültiger Schlüsselname; `key` wird nur bei Erfolg benutzt und danach geschlossen.
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_READ, &mut key) } != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut name = vec![0u16; 256];
+        for i in 0..4096u32 {
+            let mut len = name.len() as u32;
+            // SAFETY: `name` hat `len` Zeichen; die übrigen Ausgaben werden nicht gebraucht (null).
+            let rc = unsafe { RegEnumKeyExW(key, i, name.as_mut_ptr(), &mut len, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+            if rc == ERROR_NO_MORE_ITEMS {
+                break;
+            }
+            if rc == ERROR_SUCCESS {
+                out.push(String::from_utf16_lossy(&name[..len as usize]));
+            }
+        }
+        // SAFETY: `key` wurde oben erfolgreich geöffnet.
+        unsafe { RegCloseKey(key) };
+        out
+    }
+
+    /// Gibt es den Schlüssel unter HKCU?
+    pub fn exists(subkey: &str) -> bool {
+        let sk = wide(subkey);
+        let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: gültiger Schlüsselname; `key` wird nur bei Erfolg benutzt und danach geschlossen.
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_READ, &mut key) } != ERROR_SUCCESS {
+            return false;
+        }
+        // SAFETY: `key` wurde oben erfolgreich geöffnet.
+        unsafe { RegCloseKey(key) };
+        true
     }
 
     fn set_str(subkey: &str, name: Option<&str>, value: &str) -> Result<(), String> {
@@ -193,6 +341,18 @@ pub fn install_location() -> Option<String> {
     None
 }
 
+#[cfg(not(windows))]
+#[cfg_attr(unix, allow(dead_code))]
+pub fn subkeys(_subkey: &str) -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+#[cfg_attr(unix, allow(dead_code))]
+pub fn exists(_subkey: &str) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     /// Nur lesend: `HKCU\Environment\TEMP` ist üblicherweise `REG_EXPAND_SZ` – `get_str` muss ihn (erweitert) liefern,
@@ -206,6 +366,22 @@ mod tests {
         if let Some(g) = got {
             assert!(!g.contains("%USERPROFILE%"), "{g}");
         }
+    }
+
+    #[test]
+    fn mem_store_behaves_like_the_registry() {
+        use super::{Mem, RegOp, Store};
+        let mut m = Mem::default();
+        m.apply(&[RegOp::SetStr { key: r"Software\Classes\Directory\shell\Paneldeck\command".into(), name: None, value: "x".into() }]).unwrap();
+        assert!(m.exists(r"software\classes\directory\shell\paneldeck"), "Elternschlüssel angelegt, Schreibweise egal");
+        assert_eq!(m.get(r"Software\Classes\Directory\shell\PANELDECK\command", None).as_deref(), Some("x"));
+        assert_eq!(m.subkeys(r"Software\Classes\Directory\shell"), vec!["Paneldeck".to_string()]);
+        m.apply(&[RegOp::SetStr { key: r"Software\Classes\Directory\shell\Paneldeck".into(), name: Some("Icon".into()), value: "i".into() }]).unwrap();
+        m.apply(&[RegOp::DeleteValue { key: r"Software\Classes\Directory\shell\Paneldeck".into(), name: "icon".into() }]).unwrap();
+        assert_eq!(m.get(r"Software\Classes\Directory\shell\Paneldeck", Some("Icon")), None);
+        m.apply(&[RegOp::DeleteTree { key: r"Software\Classes\Directory\shell\Paneldeck".into() }]).unwrap();
+        assert!(!m.exists(r"Software\Classes\Directory\shell\Paneldeck\command"));
+        assert!(m.exists(r"Software\Classes\Directory\shell"), "nur der Baum selbst geht");
     }
 
     #[test]

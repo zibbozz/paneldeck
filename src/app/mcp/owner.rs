@@ -386,6 +386,14 @@ impl App {
         self.mcp.own.owner_of(id, &self.mcp.created)
     }
 
+    /// Hat ein Agent die Sitzung angelegt (auch wenn der Anleger inzwischen geschlossen ist) oder gehört sie gerade einem
+    /// Agenten? Für die Herkunft von `paneldeck --open`/`--ctx` aus einem Terminal (Security-Review 3.11.0, M1;
+    /// Klicktest): Ein Agent außerhalb von Paneldeck hat keine Agenten-Kette, kann in ein solches Terminal aber tippen.
+    /// Ein vom Agenten angelegtes Terminal bleibt es auch, wenn der Nutzer den Besitz zurücknimmt.
+    pub(in crate::app) fn mcp_agent_session(&self, id: u64) -> bool {
+        self.mcp.created.contains_key(&id) || !matches!(self.mcp_owner(id), AgentOwner::User | AgentOwner::Nobody)
+    }
+
     /// Gehört `id` dem gerade aufrufenden Agenten (`caller` + `McpState::own.cur_agent`)?
     pub(super) fn mcp_owns(&self, id: u64, caller: Option<u64>) -> bool {
         owns(&self.mcp_owner(id), caller, self.mcp.own.cur_agent.as_ref())

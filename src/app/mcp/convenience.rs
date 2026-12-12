@@ -96,8 +96,9 @@ pub(super) fn group_paths<'a>(groups: impl Iterator<Item = &'a str>) -> Vec<Stri
 
 /// Eine Sitzung einer Vorlage, nur was ein Agent wissen darf: Name, Shell, Ordner (leer, wenn in einem gesperrten
 /// Projekt), Gruppe, Claude mit Modell/Effort/Berechtigungsmodus, Tags, Namen der Variablen, ob es einen Start-Prompt
-/// gibt, Profil-Name, was für Agenten nie gilt (`agent_ignored`). Nie: Variablenwerte, Prompt-Text, `claude_args`,
-/// System-Prompts, MCP-Konfiguration, Startbefehle, Notizen.
+/// gibt, ob es Startbefehle gibt (`startup_commands`, #534 – solche Vorlagen starten Agenten nie), Profil-Name, was für
+/// Agenten nie gilt (`agent_ignored`). Nie: Variablenwerte, Prompt-Text, `claude_args`, System-Prompts,
+/// MCP-Konfiguration, Text der Startbefehle, Notizen.
 fn template_item_json(it: &crate::templates::TplItem, profiles: &[state::Profile], locked: &[String]) -> Value {
     let o = it.opts();
     let folder = if access_gate::cwd_hidden(&it.cwd, locked) { Value::Null } else { Value::String(it.cwd.clone()) };
@@ -115,6 +116,7 @@ fn template_item_json(it: &crate::templates::TplItem, profiles: &[state::Profile
         "tags": it.tags,
         "variables": it.env.iter().filter(|v| !v.name.trim().is_empty()).map(|v| v.name.clone()).collect::<Vec<_>>(),
         "start_prompt": it.claude && !it.prompt.trim().is_empty(),
+        "startup_commands": it.startup_lines().is_some(),
         "profile": profile.map(|p| p.name.clone()),
         "profile_admin": profile.is_some_and(|p| p.admin),
         "agent_ignored": it.agent_ignored(),
@@ -328,6 +330,20 @@ mod tests {
         assert_eq!(g["items"][1]["claude"], false);
         assert!(g["items"][1]["model"].is_null(), "ohne Claude keine Claude-Optionen");
         assert_eq!(v["p"][0]["custom"], true);
+        assert_eq!((t["startup_commands"].as_bool(), g["items"][1]["startup_commands"].as_bool()), (Some(false), Some(false)));
+    }
+
+    /// #534: `list_templates` sagt nur, ob ein Eintrag Startbefehle hat – nie deren Text; bei Claude-Einträgen gelten sie
+    /// nicht (laufen nie) und zählen darum nicht.
+    #[test]
+    fn list_templates_shows_only_whether_there_are_start_commands() {
+        let web = TplItem { name: "Web".into(), shell_id: "pwsh".into(), startup: "npm run STARTUP-SECRET".into(), ..Default::default() };
+        let claude = TplItem { claude: true, ..web.clone() };
+        let v = templates_json(&[Template::terminal("Web", web), Template::terminal("C", claude)], &[], &[]);
+        let s = serde_json::to_string(&v).unwrap();
+        assert!(!s.contains("SECRET") && !s.contains("npm"), "{s}");
+        assert_eq!(v[0]["startup_commands"], true);
+        assert_eq!(v[1]["startup_commands"], false);
     }
 
     #[test]

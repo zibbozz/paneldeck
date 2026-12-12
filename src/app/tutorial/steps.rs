@@ -123,6 +123,9 @@ pub(super) enum Prep {
     /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
     /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
     NewDialog,
+    /// Editor einer neuen Terminal-Vorlage ohne Claude offen, Reiter „Allgemein“ (#534: dort stehen die „Startbefehle“).
+    /// Den so geöffneten Editor schließt die Tour beim nächsten Schritt und am Ende wieder (gespeichert wird nichts).
+    TplEditor,
     /// Reiter „Local AI“ mit dieser Ansicht zeigen (#482).
     LocalAi(super::super::local_ai::View),
 }
@@ -790,6 +793,19 @@ const EDITOR: &[Step] = &[
             "Off by default: with this switch Tab expands an abbreviation before the cursor (e.g. ul>li.item*3 or, in CSS, m10) in HTML, XML, PHP, CSS, SCSS and Less. Without an abbreviation there, Tab stays a normal tab. It needs smart mode and the language pack.",
         ),
         prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.pdf",
+        since: "3.11.0",
+        spot: Some(Spot::EditorPdf),
+        title: tx("PDFs ansehen und bearbeiten", "View and edit PDFs"),
+        body: tx(
+            "PDF-Dateien öffnen im Editor in einem eigenen Reiter: Seiten, Miniaturen, Inhaltsverzeichnis, Suche (Strg+F). Formulare ausfüllen und Felder anlegen, Anmerkungen setzen, Seiten drehen, verschieben, löschen und einfügen, eine Unterschrift zeichnen, tippen oder als Bild laden. Strg+S schreibt immer die ganze Datei neu; signierte PDFs werden nur als neue Datei gespeichert. Hier steht der Name, der in neuen Anmerkungen steht (Standard leer).",
+            "PDF files open in the editor in their own tab: pages, thumbnails, outline, search (Ctrl+F). Fill in forms and create fields, add annotations, rotate, move, delete and insert pages, draw, type or load a signature as an image. Ctrl+S always rewrites the whole file; signed PDFs are saved only as a new file. Here you set the name written into new annotations (empty by default).",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorGeneral)],
         done: None,
         need: None,
     },
@@ -1535,6 +1551,45 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        id: "chat.local_ai_controlnet",
+        since: "3.11.0",
+        spot: Some(Spot::LocalAiControlNet),
+        title: tx("ControlNet", "ControlNet"),
+        body: tx(
+            "Neu: Unter „ControlNet“ gibst du dem Bild eine Vorlage – ein Steuerbild, ein ControlNet-Modell aus dem Ordner models\\controlnet und die Stärke (0–2). „Canny“ macht aus einem normalen Foto die Kanten; Posen und Tiefenkarten nimmst du als fertiges Steuerbild. Flux- und SD3-Dateien ohne eigene Text-Encoder holen sie aus models\\text_encoders (unter „Erweitert“ auch von Hand).",
+            "New: under “ControlNet” you give the image a template – a control image, a ControlNet model from the models\\controlnet folder and the strength (0–2). “Canny” turns a normal photo into edges; poses and depth maps are used as a ready-made control image. Flux and SD3 files without their own text encoders take them from models\\text_encoders (by hand under “Advanced”, too).",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_chain",
+        since: "3.11.0",
+        spot: Some(Spot::LocalAiImageChain),
+        title: tx("Stufen nach dem Erzeugen", "Stages after generating"),
+        body: tx(
+            "Neu: Jedes Bild kann danach durch Stufen laufen – Hochskalieren (ESRGAN oder Lanczos, beliebiger Faktor), Hires-Durchgang (Bild → Bild mit wenig Stärke, auf Wunsch mit eigenem Modell; große Bilder in Kacheln) und Details nachbessern (Bereiche von Hand ziehen, sie werden neu gemalt). Jede Stufe hat eigene Werte und ein eigenes ControlNet. „Vorlage ▾“ speichert die Kette, exportiert und importiert sie.",
+            "New: each image can then run through stages – upscale (ESRGAN or Lanczos, any factor), hires pass (image → image with low strength, with its own model if you like; large images in tiles) and detail fix (draw regions by hand, they are painted again). Each stage has its own values and its own ControlNet. “Template ▾” saves the chain, exports and imports it.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.image_agents",
+        since: "3.11.0",
+        spot: Some(Spot::ImageGenAgents),
+        title: tx("Bilder für Agenten und Chats", "Images for agents and chats"),
+        body: tx(
+            "Neu: Mit „Agenten dürfen Bilder erzeugen“ bekommen Agenten mit Stufe Steuern die Werkzeuge generate_image, list_image_models, get_image_job und read_image. Lokale Chats bekommen sie, wenn du sie beim Modell anhakst (standardmäßig aus). Ihre Aufträge stehen hinter deinen; im Chat erscheinen die Bilder mit Fortschritt, ein Klick öffnet sie in der Galerie.",
+            "New: with “Agents may generate images”, agents with level Control get the tools generate_image, list_image_models, get_image_job and read_image. Local chats get them when you tick them at the model (off by default). Their jobs queue behind yours; in the chat the images appear with progress, a click opens them in the gallery.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsImages)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.sysprompt",
         since: "3.6.0",
         spot: None,
@@ -1586,6 +1641,34 @@ const CHAT: &[Step] = &[
             "New: here you adapt the instructions the main agent gets in agent mode. Paneldeck saves your text as agent-prompt.md in the data folder; placeholders such as {max_steps} or {folder} are replaced when sending. “Reset to default” keeps your version as a .bak file.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::ModelsAgent)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Gedächtnis über Chats hinweg (#510, 3.11.0): Einstellungen → Modelle → Gedächtnis.
+        id: "chat.memory",
+        since: "3.11.0",
+        spot: Some(Spot::ModelsMemory),
+        title: tx("Gedächtnis über Chats hinweg", "Memory across chats"),
+        body: tx(
+            "Neu: Lokale Chats können sich Dinge je Ordner merken – etwa wie man baut und testet oder was du bevorzugst. Die Notizen liegen als Markdown im Datenordner; hier siehst, bearbeitest und löschst du sie. Schalte das Gedächtnis ein und erlaube Modellen auf Wunsch, Notizen hinzuzufügen – jede fragst du vorher ab. Standardmäßig ist alles aus.",
+            "New: local chats can remember things per folder – such as how to build and test, or what you prefer. The notes are Markdown files in the data folder; here you see, edit and delete them. Switch memory on and, if you like, let models add notes – you confirm each one first. Everything is off by default.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsMemory)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Hooks vor und nach Werkzeugaufrufen (#511, 3.11.0): Einstellungen → Modelle → Hooks der Chats.
+        id: "chat.hooks",
+        since: "3.11.0",
+        spot: Some(Spot::ModelsHooks),
+        title: tx("Hooks der Chats", "Hooks in chats"),
+        body: tx(
+            "Neu: Eigene Befehle laufen vor oder nach Werkzeugaufrufen lokaler Chats – z. B. formatiert ein Hook „Nachher“ eine Datei nach dem Bearbeiten. Der Befehl bekommt den Aufruf als JSON über die Standardeingabe; ein Hook „Vorher“ kann einen Aufruf mit Exit-Code 2 blockieren, aber nie etwas freigeben. Standardmäßig aus.",
+            "New: your own commands run before or after tool calls of local chats – for example an “After” hook formats a file after an edit. The command gets the call as JSON on standard input; a “Before” hook can block a call with exit code 2, but never approve anything. Off by default.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsHooks)],
         done: None,
         need: None,
     },
@@ -1816,6 +1899,34 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Terminal direkt als Administrator starten (#533, 3.11.0).
+        id: "data.admin",
+        since: "3.11.0",
+        spot: Some(Spot::NewSessionAdmin),
+        title: tx("Als Administrator starten", "Start as administrator"),
+        body: tx(
+            "Ein Terminal kann direkt als Administrator starten, ohne eigenes Profil: Hak „Als Administrator starten“ an. Es öffnet sich nach der UAC-Abfrage in einem eigenen Fenster und trägt in Reiter und Seitenleiste das Abzeichen „Admin“. Eine laufende Sitzung startest du über ihr Kontextmenü „Als Administrator neu starten“ neu. Agenten starten und steuern solche Terminals nie. Nur unter Windows.",
+            "A terminal can start as administrator directly, without its own profile: tick “Start as administrator”. It opens in its own window after the UAC prompt and carries the “Admin” badge in the tab and the sidebar. To restart a running session that way, use “Restart as administrator” in its context menu. Agents never start or control such terminals. Windows only.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialog],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Startbefehle je Terminal-Vorlage (#534, 3.11.0).
+        id: "data.tpl_startup",
+        since: "3.11.0",
+        spot: Some(Spot::TemplateStartup),
+        title: tx("Startbefehle in Vorlagen", "Start commands in templates"),
+        body: tx(
+            "Auch eine Terminal-Vorlage kann Startbefehle haben: Jede Zeile läuft beim Start einer Sitzung aus der Vorlage, nach dem Startbefehl des Profils. „Als Vorlage speichern“ übernimmt den Startbefehl der Sitzung. Für Claude-Einträge gibt es sie nicht, und Agenten starten eine Vorlage mit Startbefehlen nie. Keine Passwörter hier – dafür gibt es geheime Variablen im Reiter „Umgebung“.",
+            "A terminal template can have start commands too: each line runs when a session starts from the template, after the profile's start command. “Save as template” takes over the session's start command. Claude entries don't have them, and agents never start a template with start commands. No passwords here – use secret variables on the “Environment” tab.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::TplEditor],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "data.folder",
         since: "2.1.0",
         spot: Some(Spot::AboutInfo),
@@ -2020,7 +2131,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.10.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.11.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

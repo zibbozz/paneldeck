@@ -188,6 +188,14 @@ pub(super) fn reload_route(chat: bool, exited: bool, lingering: bool) -> ReloadR
     }
 }
 
+/// Was „Als Administrator“ bedeutet (#533; Dialog „Neue Sitzung“, Rückfrage beim Neustart, Tooltip).
+pub(super) fn admin_restart_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Startet nach der UAC-Abfrage in einem eigenen Fenster, nicht eingebettet in Paneldeck. Startbefehl, Umgebungsvariablen und Shell-Integration gelten dort nicht; Agenten steuern es nie. Beim Programmstart wartet es auf „Neu starten“.",
+        "Starts in its own window after the UAC prompt, not embedded in Paneldeck. Start command, environment variables and shell integration do not apply there; agents never control it. At program start it waits for “Restart”.",
+    )
+}
+
 /// Offene Rückfrage „Neu laden?“ (je Fenster).
 pub(super) struct ReloadAsk {
     pub(super) id: u64,
@@ -197,6 +205,9 @@ pub(super) struct ReloadAsk {
     pub(super) detached: bool,
     /// Hintergrundprozesse im Job der Sitzung beim Öffnen (#168): dann „Weiterlaufen lassen“ oder „Alle beenden“.
     pub(super) lingering: Vec<super::closing::Lingering>,
+    /// „Als Administrator neu starten“ (`Some(true)`) bzw. „Ohne Administrator neu starten“ (`Some(false)`, #533): die
+    /// Wahl gilt erst, wenn der Nutzer bestätigt; `None` = normales „Neu laden“.
+    pub(super) admin: Option<bool>,
 }
 
 /// Fehler im Einstellungsdialog (Speichern bleibt gesperrt).
@@ -942,7 +953,7 @@ impl App {
             ReloadRoute::Ask => {
                 // Einmal den Fokus abgeben, damit Enter nicht noch ins Terminal geht; danach hält „Abbrechen“ ihn.
                 models_ui::release_focus(ctx);
-                self.reload_ask = Some(ReloadAsk { id, after_settings: false, detached: self.detached.contains(&id), lingering });
+                self.reload_ask = Some(ReloadAsk { id, after_settings: false, detached: self.detached.contains(&id), lingering, admin: None });
             }
         }
     }
@@ -964,10 +975,11 @@ impl App {
         let Some(e) = self.entries.get(&ask.id) else { return };
         let Some(plan) = reload_plan(&e.meta) else { return };
         let name = e.display_name();
-        let (title, button) = if ask.after_settings {
-            (lang.t("Jetzt neu laden?", "Reload now?"), lang.t("Jetzt neu laden", "Reload now"))
-        } else {
-            (lang.t("Sitzung neu laden?", "Reload session?"), lang.t("Neu laden", "Reload"))
+        let (title, button) = match ask.admin {
+            Some(true) => (lang.t("Als Administrator neu starten?", "Restart as administrator?"), lang.t("Als Administrator neu starten", "Restart as administrator")),
+            Some(false) => (lang.t("Ohne Administrator neu starten?", "Restart without administrator?"), lang.t("Ohne Administrator neu starten", "Restart without administrator")),
+            None if ask.after_settings => (lang.t("Jetzt neu laden?", "Reload now?"), lang.t("Jetzt neu laden", "Reload now")),
+            None => (lang.t("Sitzung neu laden?", "Reload session?"), lang.t("Neu laden", "Reload")),
         };
         let running = !e.exited();
         // Hintergrundprozesse im Job (#168): „Neu laden, weiterlaufen lassen“ oder „Neu laden, alle beenden“.
@@ -988,12 +1000,20 @@ impl App {
                 ui.add_space(S1);
                 ui.label(RichText::new(lang.t("Sonst gelten die Änderungen beim nächsten Neu laden.", "Otherwise the changes apply on the next reload.")).small().color(style::dim(ui)));
             }
+            if ask.admin == Some(true) {
+                ui.add_space(S1);
+                ui.label(RichText::new(admin_restart_hint(lang)).small().color(style::dim(ui)));
+            }
             super::closing::lingering_section(ui, &ask.lingering, lang, false);
         });
         match o {
             Outcome::Go | Outcome::Keep => {
                 if o == Outcome::Go && jobs {
                     actions.push(Action::EndJobs(super::closing::job_refs(&ask.lingering)));
+                }
+                // „Als Administrator / Ohne Administrator neu starten“ (#533): erst jetzt, nach der Bestätigung.
+                if let (Some(on), Some(e)) = (ask.admin, self.entries.get_mut(&ask.id)) {
+                    e.meta.admin = on;
                 }
                 actions.push(Action::Restart(ask.id));
                 // Den Fokus nur holen, wenn die Sitzung hier im Layout steht (nicht minimiert, nicht in einem anderen Fenster).
@@ -1087,7 +1107,7 @@ impl App {
                 if reload {
                     models_ui::release_focus(ctx);
                     let lingering = self.lingering_of(&[id]);
-                    self.reload_ask = Some(ReloadAsk { id, after_settings: true, detached: false, lingering });
+                    self.reload_ask = Some(ReloadAsk { id, after_settings: true, detached: false, lingering, admin: None });
                 } else if let Some(old) = env_old {
                     // Nur Variablen geändert: läuft die Sitzung, *Neu starten / Jetzt setzen / Später* (#384).
                     models_ui::release_focus(ctx);

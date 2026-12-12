@@ -78,6 +78,9 @@ pub struct GenParams {
     pub model: String,
     pub prompt: String,
     pub negative: String,
+    /// Prompt vor dem Auflösen von Wildcards (#484): steht nur bei Bildern, deren `prompt` daraus aufgelöst wurde.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub prompt_template: String,
     pub width: u32,
     pub height: u32,
     pub steps: u32,
@@ -106,6 +109,9 @@ pub struct GenParams {
     /// Flux: eingebaute Führung (distilled guidance).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<f32>,
+    /// Verschiebung des Zeitplans bei Flow-Modellen (sd.cpp `flow_shift`; Qwen Image: 3). `None` = Vorgabe des Modells.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_shift: Option<f32>,
     /// Speicher sparen: sd-server mit `--offload-to-cpu` starten (Gewichte im Arbeitsspeicher halten). Standard aus.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub offload_to_cpu: bool,
@@ -120,11 +126,28 @@ pub struct GenParams {
     /// Maske (weiß = neu malen) bei Inpaint.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mask_image: String,
+    /// Inpaint „Nur maskierter Bereich“ (#484): Ausschnitt um die Maske mit diesem Rand (Pixel) in der Grundgröße des
+    /// Modells rechnen und zurücksetzen. `None` = das ganze Bild.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub masked_only: Option<u32>,
+    /// Vergleichsraster X/Y (#484): statt Varianten je Zelle ein Bild.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xy: Option<super::xy::Xy>,
     /// ESRGAN-Modell (vollständiger Pfad) für `Upscale`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub upscaler: String,
     /// Wie oft das ESRGAN-Modell läuft (1–4).
     pub upscale_repeats: u32,
+    // --- Welle 2 (#484)
+    /// Eigene Text-Encoder (Flux/SD3 ohne eigene; leer = automatisch aus dem Ordner `text_encoders`).
+    #[serde(skip_serializing_if = "super::encoders::Encoders::is_empty")]
+    pub encoders: super::encoders::Encoders,
+    /// ControlNet für die Erzeugung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control: Option<super::control::Control>,
+    /// Stufen nach dem Erzeugen (Hochskalieren, Hires-Durchgang, Details).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain: Option<super::chain::Chain>,
 }
 
 impl Default for GenParams {
@@ -134,6 +157,7 @@ impl Default for GenParams {
             model: String::new(),
             prompt: String::new(),
             negative: String::new(),
+            prompt_template: String::new(),
             width: 512,
             height: 512,
             steps: 20,
@@ -148,13 +172,19 @@ impl Default for GenParams {
             loras: Vec::new(),
             tiling: false,
             guidance: None,
+            flow_shift: None,
             offload_to_cpu: false,
             max_vram_gb: None,
             strength: 0.75,
             init_image: String::new(),
             mask_image: String::new(),
+            masked_only: None,
+            xy: None,
             upscaler: String::new(),
             upscale_repeats: 1,
+            encoders: Default::default(),
+            control: None,
+            chain: None,
         }
     }
 }
@@ -168,6 +198,12 @@ pub enum ParamError {
     Size,
     Steps,
     Cfg,
+    /// `flow_shift` außerhalb 0–20 (#484).
+    FlowShift,
+    /// Rand von „Nur maskierter Bereich“ außerhalb 0–512 (#484).
+    MaskPadding,
+    /// Vergleichsraster ungültig (#484).
+    Xy,
     Batch,
     Variants,
     Strength,
@@ -177,6 +213,12 @@ pub enum ParamError {
     Repeats,
     Loras,
     LoraStrength(String),
+    /// ControlNet ohne Modell bzw. ohne Steuerbild (#484).
+    NoControlModel,
+    NoControlImage,
+    ControlStrength,
+    /// Fehler einer Stufe der Kette (#484).
+    Chain(super::chain::ChainError),
     /// Datei, die Paneldeck nie lädt (Pickle-Endung oder Gerätepfad; Review 3.10.0); Wert = Feld.
     RefusedFile(&'static str),
 }
@@ -190,6 +232,9 @@ impl ParamError {
             ParamError::Size => "size",
             ParamError::Steps => "steps",
             ParamError::Cfg => "cfg",
+            ParamError::FlowShift => "flow_shift",
+            ParamError::MaskPadding => "masked_only",
+            ParamError::Xy => "xy",
             ParamError::Batch => "batch",
             ParamError::Variants => "variants",
             ParamError::Strength => "strength",
@@ -198,6 +243,8 @@ impl ParamError {
             ParamError::NoUpscaler => "upscaler",
             ParamError::Repeats => "upscale_repeats",
             ParamError::Loras | ParamError::LoraStrength(_) => "loras",
+            ParamError::NoControlModel | ParamError::NoControlImage | ParamError::ControlStrength => "control",
+            ParamError::Chain(_) => "chain",
             ParamError::RefusedFile(f) => *f,
         }
     }
@@ -214,6 +261,18 @@ impl ParamError {
             (ParamError::Steps, Lang::De) => format!("Schritte: 1–{MAX_STEPS}."),
             (ParamError::Steps, Lang::En) => format!("Steps: 1–{MAX_STEPS}."),
             (ParamError::Cfg, _) => lang.t("CFG: 0–30.", "CFG: 0–30.").into(),
+            (ParamError::FlowShift, _) => lang.t("Flow-Verschiebung: 0–20.", "Flow shift: 0–20.").into(),
+            (ParamError::MaskPadding, _) => lang.t("Rand um die Maske: 0–512 Pixel.", "Margin around the mask: 0–512 pixels.").into(),
+            (ParamError::Xy, Lang::De) => format!(
+                "Vergleichsraster: 1–{} Werte je Achse, höchstens {} Bilder, zwei verschiedene Parameter; Werte passend (Zahlen, Seed ≥ 0, Sampler-Namen), bei Prompt S/R steht der erste Wert im Prompt.",
+                super::xy::MAX_VALUES,
+                super::xy::MAX_CELLS
+            ),
+            (ParamError::Xy, Lang::En) => format!(
+                "Comparison grid: 1–{} values per axis, at most {} images, two different parameters; matching values (numbers, seed ≥ 0, sampler names), for prompt S/R the first value is in the prompt.",
+                super::xy::MAX_VALUES,
+                super::xy::MAX_CELLS
+            ),
             (ParamError::Batch, Lang::De) => format!("Bilder je Durchgang: 1–{MAX_BATCH}."),
             (ParamError::Batch, Lang::En) => format!("Images per run: 1–{MAX_BATCH}."),
             (ParamError::Variants, Lang::De) => format!("Varianten: 1–{MAX_VARIANTS}."),
@@ -227,6 +286,10 @@ impl ParamError {
             (ParamError::Loras, Lang::En) => format!("At most {MAX_LORAS} LoRAs."),
             (ParamError::LoraStrength(n), Lang::De) => format!("Stärke der LoRA „{n}“: −4 bis 4."),
             (ParamError::LoraStrength(n), Lang::En) => format!("Strength of the LoRA “{n}”: −4 to 4."),
+            (ParamError::NoControlModel, _) => lang.t("Kein ControlNet-Modell gewählt.", "No ControlNet model selected.").into(),
+            (ParamError::NoControlImage, _) => lang.t("Kein Steuerbild für ControlNet gewählt.", "No control image selected for ControlNet.").into(),
+            (ParamError::ControlStrength, _) => lang.t("ControlNet-Stärke: 0–2.", "ControlNet strength: 0–2.").into(),
+            (ParamError::Chain(c), _) => c.text(lang),
             (ParamError::RefusedFile(_), _) => lang
                 .t("Diese Datei lädt Paneldeck nicht (Pickle-Format .ckpt/.pt/.pth/.bin oder Gerätepfad).", "Paneldeck does not load this file (pickle format .ckpt/.pt/.pth/.bin or a device path).")
                 .into(),
@@ -239,7 +302,7 @@ impl GenParams {
     pub fn for_family(model: &str, f: super::meta::Family) -> GenParams {
         let (w, h) = f.sizes()[0];
         let (steps, cfg) = f.defaults();
-        GenParams { model: model.into(), width: w, height: h, steps, cfg, guidance: (f == super::meta::Family::Flux).then_some(3.5), ..Default::default() }
+        GenParams { model: model.into(), width: w, height: h, steps, cfg, guidance: (f == super::meta::Family::Flux).then_some(3.5), flow_shift: (f == super::meta::Family::QwenImage).then_some(3.0), ..Default::default() }
     }
 
     /// Alle Fehler (leer = in Ordnung).
@@ -282,6 +345,9 @@ impl GenParams {
         if !self.cfg.is_finite() || !(0.0..=30.0).contains(&self.cfg) {
             e.push(ParamError::Cfg);
         }
+        if self.flow_shift.is_some_and(|v| !v.is_finite() || !(0.0..=20.0).contains(&v)) {
+            e.push(ParamError::FlowShift);
+        }
         if !(1..=MAX_BATCH).contains(&self.batch) {
             e.push(ParamError::Batch);
         }
@@ -299,6 +365,9 @@ impl GenParams {
         if self.mode == Mode::Inpaint && self.mask_image.trim().is_empty() {
             e.push(ParamError::NoMask);
         }
+        if self.masked_only.is_some_and(|p| p > 512) {
+            e.push(ParamError::MaskPadding);
+        }
         if self.loras.len() > MAX_LORAS {
             e.push(ParamError::Loras);
         }
@@ -307,10 +376,53 @@ impl GenParams {
                 e.push(ParamError::LoraStrength(lora_name(&l.rel)));
             }
         }
+        if let Some(c) = &self.control {
+            if c.model.trim().is_empty() {
+                e.push(ParamError::NoControlModel);
+            }
+            if c.image.trim().is_empty() {
+                e.push(ParamError::NoControlImage);
+            }
+            if !c.strength_ok() {
+                e.push(ParamError::ControlStrength);
+            }
+        }
+        if let Some(ch) = &self.chain {
+            e.extend(ch.validate().into_iter().map(ParamError::Chain));
+        }
         if self.loras.iter().any(|l| !lora_rel_ok(&l.rel)) {
             e.push(ParamError::RefusedFile("loras"));
         }
+        // #484: dieselbe Grenze für Text-Encoder, ControlNet und die Modelle der Kette
+        if self.encoders.all().iter().any(|f| refused_file(f)) {
+            e.push(ParamError::RefusedFile("encoders"));
+        }
+        if self.control.as_ref().is_some_and(|c| refused_file(&c.model) || refused_file(&c.image)) {
+            e.push(ParamError::RefusedFile("control"));
+        }
+        if let Some(ch) = &self.chain {
+            let mut refused = false;
+            ch.clone().paths_mut(|_, v| refused |= refused_file(v));
+            if refused {
+                e.push(ParamError::RefusedFile("chain"));
+            }
+        }
+        if let Some(xy) = &self.xy {
+            for x in xy.validate(self) {
+                if !e.contains(&x) {
+                    e.push(x);
+                }
+            }
+        }
         e
+    }
+
+    /// Steuerbild (PNG, Base64) in die Anfrage setzen (#484, `control_image`, `control_strength`).
+    pub fn apply_control(&self, req: &mut Value, control: Option<(&super::control::Control, &str)>) {
+        if let Some((c, b64)) = control {
+            req["control_image"] = json!(b64);
+            req["control_strength"] = json!(r3(c.strength));
+        }
     }
 
     /// Kopie für die Textblöcke im PNG: nur Dateinamen statt voller Pfade (kein Benutzername, kein Ordner des Rechners).
@@ -324,6 +436,17 @@ impl GenParams {
         p.mask_image = file_name(&p.mask_image);
         for l in &mut p.loras {
             l.rel = file_name(&l.rel);
+        }
+        // #484: Text-Encoder, ControlNet und die Pfade der Kette ebenso
+        for e in p.encoders.all_mut() {
+            *e = file_name(e);
+        }
+        if let Some(c) = &mut p.control {
+            c.model = file_name(&c.model);
+            c.image = file_name(&c.image);
+        }
+        if let Some(ch) = &mut p.chain {
+            ch.paths_mut(|_, v| *v = file_name(v));
         }
         p
     }
@@ -352,6 +475,9 @@ impl GenParams {
         }
         if let Some(g) = self.guidance {
             sample["guidance"]["distilled_guidance"] = json!(r3(g));
+        }
+        if let Some(s) = self.flow_shift {
+            sample["flow_shift"] = json!(r3(s));
         }
         let mut r = json!({
             "prompt": without_lora_tags(&self.prompt),
@@ -430,6 +556,27 @@ impl GenParams {
         }
         if self.batch > 1 {
             kv.push(("Batch size".into(), self.batch.to_string()));
+        }
+        // #484: ControlNet und Kette (vollständig nur im JSON-Block; hier die Angaben, die A1111 kennt)
+        if let Some(c) = &self.control {
+            kv.push(("ControlNet 0".into(), format!("Module: {}, Model: {}, Weight: {}", c.preprocess.as_str(), lora_name(&c.model), fmt_num(c.strength))));
+        }
+        if let Some(ch) = &self.chain {
+            let (w, h) = ch.output_size(self.width, self.height);
+            if (w, h) != (self.width, self.height) {
+                kv.push(("Hires resize".into(), format!("{w}x{h}")));
+            }
+            for s in ch.active() {
+                match s {
+                    super::chain::Stage::Upscale(u) if !u.model.is_empty() => kv.push(("Hires upscaler".into(), lora_name(&u.model))),
+                    super::chain::Stage::Hires(hs) => {
+                        kv.push(("Hires steps".into(), hs.steps.to_string()));
+                        kv.push(("Hires denoising strength".into(), fmt_num(hs.strength)));
+                    }
+                    super::chain::Stage::Detail(d) => kv.push(("ADetailer denoising strength".into(), fmt_num(d.strength))),
+                    _ => {}
+                }
+            }
         }
         kv.push(("Version".into(), format!("Paneldeck {}", env!("CARGO_PKG_VERSION"))));
         let line = kv.into_iter().map(|(k, v)| format!("{k}: {}", quote_value(&v))).collect::<Vec<_>>().join(", ");
@@ -772,6 +919,14 @@ mod tests {
         assert_eq!(f, vec!["model", "prompt", "size", "steps", "cfg", "batch", "variants"]);
         let i = GenParams { mode: Mode::Inpaint, strength: 1.5, loras: vec![LoraRef { rel: "a/b.safetensors".into(), strength: 9.0 }], ..base() };
         assert_eq!(i.validate(), vec![ParamError::Strength, ParamError::NoInitImage, ParamError::NoMask, ParamError::LoraStrength("b".into())]);
+        // #484: ControlNet und Kette werden mitgeprüft
+        let c = GenParams { control: Some(crate::imagegen::control::Control { strength: 5.0, ..Default::default() }), chain: Some(crate::imagegen::chain::Chain { stages: vec![crate::imagegen::chain::Stage::Upscale(crate::imagegen::chain::UpscaleStage { factor: 0.5, ..Default::default() })] }), ..base() };
+        assert_eq!(c.validate(), vec![ParamError::NoControlModel, ParamError::NoControlImage, ParamError::ControlStrength, ParamError::Chain(crate::imagegen::chain::ChainError::Factor(0))]);
+        assert_eq!(c.validate().last().map(ParamError::field), Some("chain"));
+        assert!(ParamError::Chain(crate::imagegen::chain::ChainError::Factor(0)).text(Lang::De).starts_with("Stufe 1"));
+        let old: GenParams = serde_json::from_value(json!({"prompt": "x"})).unwrap();
+        assert!(old.control.is_none() && old.chain.is_none() && old.encoders.is_empty(), "ältere Fassungen lesen sich");
+        assert!(serde_json::to_value(base()).unwrap().get("chain").is_none());
         let u = GenParams { mode: Mode::Upscale, upscale_repeats: 5, ..Default::default() };
         assert_eq!(u.validate(), vec![ParamError::NoInitImage, ParamError::NoUpscaler, ParamError::Repeats], "Hochskalieren braucht kein Modell und keinen Prompt");
         for e in [ParamError::NoModel, ParamError::Size, ParamError::LoraStrength("x".into()), ParamError::PromptTooLong] {
@@ -781,6 +936,14 @@ mod tests {
         let f = GenParams::for_family("m", super::super::meta::Family::Sdxl);
         assert_eq!((f.width, f.height, f.steps), (1024, 1024, 25));
         assert_eq!(GenParams::for_family("m", super::super::meta::Family::Flux).guidance, Some(3.5));
+        // #484: Qwen Image mit flow_shift 3, Z-Image mit wenigen Schritten ohne CFG
+        let q = GenParams::for_family("m", super::super::meta::Family::QwenImage);
+        assert_eq!((q.flow_shift, q.width, q.guidance), (Some(3.0), 1328, None));
+        assert_eq!(q.request(1, None, None, 0)["sample_params"]["flow_shift"], json!(3.0));
+        assert!(GenParams::for_family("m", super::super::meta::Family::Sdxl).request(1, None, None, 0)["sample_params"].get("flow_shift").is_none());
+        let z = GenParams::for_family("m", super::super::meta::Family::ZImage);
+        assert_eq!((z.steps, z.cfg, z.flow_shift), (8, 1.0, None));
+        assert!(GenParams { flow_shift: Some(25.0), ..q.clone() }.validate().contains(&ParamError::FlowShift));
     }
 
     #[test]
@@ -836,6 +999,14 @@ mod tests {
         assert_eq!(r["vae_tiling_params"]["enabled"], true);
         let t = base().request(1, None, None, 0);
         assert!(t.get("init_image").is_none() && t.get("mask_image").is_none() && t["preview"] == "none");
+        // #484: ControlNet in der Anfrage
+        let c = crate::imagegen::control::Control { model: "/m/controlnet/canny.safetensors".into(), image: "/x/a.png".into(), strength: 0.5, ..Default::default() };
+        let mut r = base().request(1, None, None, 0);
+        base().apply_control(&mut r, Some((&c, "CCC")));
+        assert_eq!((r["control_image"].as_str(), r["control_strength"].as_f64()), (Some("CCC"), Some(0.5)));
+        let mut r2 = base().request(1, None, None, 0);
+        base().apply_control(&mut r2, None);
+        assert!(r2.get("control_image").is_none());
     }
 
     #[test]
@@ -896,6 +1067,35 @@ mod tests {
         assert!(!j.contains("\\\\") && !j.contains('/') && !j.contains("someone"), "{j}");
         assert_eq!((a.model.as_str(), a.loras[0].rel.as_str()), ("sd15.safetensors", "ink.safetensors"));
         assert_eq!(lora_name(&a.loras[0].rel), "ink");
+        // #484: Text-Encoder, ControlNet und Kette ebenso
+        use super::super::chain::{Chain, HiresStage, Stage, UpscaleStage};
+        use super::super::control::Control;
+        let ctl = || Some(Control { model: r"C:\Users\someone\cn\canny.safetensors".into(), image: "/home/someone/pose.png".into(), ..Default::default() });
+        let p = GenParams {
+            encoders: super::super::encoders::Encoders { clip_l: r"C:\Users\someone\te\clip_l.safetensors".into(), t5xxl: "/home/someone/t5.gguf".into(), ..Default::default() },
+            control: ctl(),
+            chain: Some(Chain { stages: vec![Stage::Upscale(UpscaleStage { model: r"D:\someone\4x.safetensors".into(), ..Default::default() }), Stage::Hires(HiresStage { model: "/home/someone/xl.safetensors".into(), control: ctl(), ..Default::default() })] }),
+            ..p
+        };
+        let a = p.anonymized();
+        let j = serde_json::to_string(&a).unwrap();
+        assert!(!j.contains("\\\\") && !j.contains('/') && !j.contains("someone"), "{j}");
+        assert_eq!((a.encoders.clip_l.as_str(), a.control.as_ref().unwrap().image.as_str()), ("clip_l.safetensors", "pose.png"));
+    }
+
+    #[test]
+    fn pickle_files_are_refused_in_encoders_control_and_chain() {
+        use super::super::chain::{Chain, Stage, UpscaleStage};
+        use super::super::control::Control;
+        let field = |p: &GenParams| p.validate().iter().filter_map(|e| if let ParamError::RefusedFile(f) = e { Some(*f) } else { None }).collect::<Vec<_>>();
+        let ok = base();
+        assert!(field(&ok).is_empty());
+        let p = GenParams { encoders: super::super::encoders::Encoders { t5xxl: "t5.pt".into(), ..Default::default() }, ..base() };
+        assert_eq!(field(&p), vec!["encoders"]);
+        let p = GenParams { control: Some(Control { model: "cn.pth".into(), image: "x.png".into(), ..Default::default() }), ..base() };
+        assert_eq!(field(&p), vec!["control"]);
+        let p = GenParams { chain: Some(Chain { stages: vec![Stage::Upscale(UpscaleStage { model: "4x.ckpt".into(), ..Default::default() })] }), ..base() };
+        assert_eq!(field(&p), vec!["chain"]);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! * [`git_base`]: Stände einer Datei in git (HEAD, Index, Commits) für Vergleich und Änderungsmarken (#385, nur lokal).
 //! * [`ai`]: KI-Inline-Vervollständigung (#397): Einstellungen `editor.ai`, Kontext kürzen, Vorschläge zuschneiden,
 //!   ausgeschlossene Dateien (Muster und `.gitignore`).
+//! * [`views`]: Einstellungen der Ansichten (Bild #522, Markdown #526).
 //! * [`watch`]: Änderungen geöffneter Dateien auf der Platte erkennen (Abfrage von Größe/Zeitstempel im Hintergrund).
 //!
 //! Der Kern des Editors (Dokument, Bearbeiten, Speichern, Hot-Exit) liegt in `crate::editor`, die Oberfläche in `app`.
@@ -19,6 +20,8 @@ pub mod ai;
 pub mod find;
 pub mod format_job;
 pub mod git_base;
+pub mod pdf_tools;
 pub mod settings;
 pub mod tools;
+pub mod views;
 pub mod watch;

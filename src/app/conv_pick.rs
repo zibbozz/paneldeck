@@ -197,7 +197,7 @@ impl App {
             return false;
         }
         // Administrator-Sitzungen starten in einem eigenen Fenster bzw. beim Programmstart gar nicht: keine Auswahl.
-        if self.profile(entry.meta.profile).is_some_and(|p| p.admin) || self.shell_by_id(&entry.meta.shell_id).is_none() {
+        if entry.meta.runs_as_admin(self.profile(entry.meta.profile)) || self.shell_by_id(&entry.meta.shell_id).is_none() {
             return false;
         }
         let lang = self.settings.language;

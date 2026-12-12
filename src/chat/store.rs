@@ -298,6 +298,10 @@ pub struct ChatFile {
     /// keine Wahl.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::knowledge::api::lenient_chat")]
     pub knowledge: Option<crate::knowledge::api::ChatKnowledge>,
+    /// Der Chat hat eine sensible Datei gelesen oder geändert (seit 3.11.0, #510): er darf nichts mehr ins Gedächtnis
+    /// schreiben (`save_memory`). Fehlt = nein; nur ein echtes `true` gilt.
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool")]
+    pub memory_blocked: bool,
     pub messages: Vec<ChatMsg>,
 }
 
@@ -317,6 +321,7 @@ impl Default for ChatFile {
             subagents: Vec::new(),
             parent: None,
             knowledge: None,
+            memory_blocked: false,
             messages: Vec::new(),
         }
     }
@@ -339,6 +344,7 @@ impl ChatFile {
             subagents: self.subagents.clone(),
             parent: self.parent,
             knowledge: self.knowledge.clone(),
+            memory_blocked: self.memory_blocked,
             messages: Vec::new(),
         }
     }

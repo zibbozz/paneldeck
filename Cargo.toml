@@ -1,8 +1,9 @@
-# Workspace (#368): das Programm selbst und der eigene Language Server `paneldeck-ls` (kommt ins Sprachpaket).
+# Workspace (#368): das Programm selbst und der eigene Language Server `paneldeck-ls` (kommt ins Sprachpaket); dazu
+# `paneldeck-shell` (#525): die DLL für das erste Windows-11-Kontextmenü.
 # `default-members`: `cargo build/test --release` bauen und testen beide.
 [workspace]
-members = [".", "crates/paneldeck-ls"]
-default-members = [".", "crates/paneldeck-ls"]
+members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell"]
+default-members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell"]
 
 [package]
 name = "paneldeck"
@@ -18,11 +19,54 @@ serde_json = "1"
 getrandom = "0.3"
 ttf-parser = "0.25"
 # Bilder in Chats (#357): PNG, JPEG (zune-jpeg steckt über tiff ohnehin im Baum) und BMP (ohne eigene Crate).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp", "gif", "ico", "tiff", "tga", "qoi", "pnm", "dds", "hdr", "exr"] }
+# Bildansicht im Editor (#522): weitere Rasterformate (Features von image, alle reines Rust), mehrseitiges TIFF, SVG (resvg, ohne Skripte und Netz),
+# EXIF-Angaben (kamadak-exif).
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+kamadak-exif = "0.6"
+# Markdown-Ansicht im Editor (#526): CommonMark + GitHub-Erweiterungen mit Quellpositionen (BSD-2-Clause); ohne CLI und
+# ohne syntect-Anbindung (Farben macht der Editor), Emoji-Kürzel über `shortcodes`.
+comrak = { version = "1", default-features = false, features = ["shortcodes"] }
+# Roh-HTML im HTML-Export der Markdown-Ansicht (#526): Whitelist wie GitHub (MIT oder Apache-2.0; html5ever wie bei merman).
+ammonia = "4.2"
+# Formeln in der Markdown-Ansicht (#526): RaTeX (KaTeX-kompatibel, MIT; KaTeX-Schriften OFL-1.1 eingebettet), SVG mit
+# Glyphen als Pfade; mit mhchem (`\ce`, `\pu`) wie bei GitHub.
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+# Mermaid-Diagramme (#526): merman (MIT/Apache-2.0) als SVG, Layout dagre und cytoscape, ohne ELK (EPL-2.0).
+merman = { version = "0.12.3", default-features = false, features = ["all-diagrams", "svg", "layout-dagre", "layout-cytoscape"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Wissensdatenbank (#458): Textebene und Bilder aus PDFs, reines Rust (MIT). Laeuft in einem eigenen Prozess (panic = abort).
 pdf-extract = "0.12"
 lopdf = { version = "0.42", default-features = false }
+# PDF im Editor (#523): Ansicht und Bearbeiten über PDFium (gepinnter Build aus bblanchon/pdfium-binaries, zur Laufzeit
+# per absolutem Pfad geladen und per SHA-256 geprüft, `src/pdf/engine.rs`). MIT OR Apache-2.0.
+pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_latest", "thread_safe", "image_025"] }
+# Digitale Signatur (#524, `src/pdf_tools/sign.rs`): PAdES B-B und Prüfen, BSD-2-Clause. Ohne Standard-Features: kein
+# Zeitstempel/LTV (Netz), kein tokio/reqwest – nur `verify` und `visual` (sichtbarer Signaturkasten).
+underskrift = { version = "0.1.4", default-features = false, features = ["verify", "visual"] }
+# Schlüssel aus .pfx/.p12 und Zertifikate lesen (alle schon über underskrift im Baum, gleiche Versionen; MIT/Apache-2.0).
+p12 = "0.6"
+rsa = { version = "0.9", features = ["sha2"] }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+pkcs8 = "0.10"
+sha2 = "0.10"
+x509-cert = "0.2"
+der = { version = "0.7", features = ["alloc", "oid"] }
+const-oid = { version = "0.9", features = ["db"] }
+base64 = "0.22"
+# PDF-Werkzeuge (#524, `src/pdf_tools/`): Schriften für Text/Markdown → PDF und die OCR-Textebene. Die Ubuntu-Schrift
+# steckt über eframe (`default_fonts`) ohnehin im Baum; `subsetter` (MIT OR Apache-2.0) bettet nur die benutzten Glyphen ein.
+epaint_default_fonts = "0.33"
+subsetter = { version = "0.2", default-features = false }
+# Eingebaute OCR der PDF-Werkzeuge (#524): ocrs + rten (MIT OR Apache-2.0), reines Rust. Die Modelle (CC-BY-SA 4.0)
+# lädt die App nur nach Klick, gepinnt in `src/pdf_tools/ocr_models.rs`. `rten_format` liest die `.rten`-Dateien.
+ocrs = "=0.14.0"
+rten = { version = "=0.28.0", default-features = false, features = ["rten_format"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # Kalender (#164): IANA-Name der Rechner-Zeitzone für den iCal-Export (TZID); steckt über chrono ohnehin im Baum.
 iana-time-zone = "0.1"
@@ -58,6 +102,10 @@ update-test-feed = []
 # Nur für den Smoke-Test des Tutorials (#143, tools/smoke-mcp.ps1 -TutorialExe): Zustand und Befehle über Dateien im Ordner
 # PANELDECK_TUTORIAL_TEST (src/app/tutorial/hook.rs). Nie im Release (tools/release.sh prüft das).
 tutorial-test = []
+
+[dev-dependencies]
+# Tests der digitalen Signatur (#524): selbst signierte Test-Zertifikate erzeugen.
+x509-cert = { version = "0.2", features = ["builder"] }
 
 [build-dependencies]
 embed-resource = "3"
@@ -114,3 +162,6 @@ panic = "abort"
 # statt per Name laden, Wahl je Sitzung, Rückfall auf die ConPTY von Windows.
 [patch.crates-io]
 portable-pty = { path = "vendor/portable-pty" }
+# underskrift ohne die Standard-Features von tsp-ltv (vendor/underskrift/PANELDECK-PATCH.md): sonst kämen reqwest/tokio
+# und der Code für Zeitstempel-/OCSP-/CRL-Abrufe mit – die PDF-Signatur arbeitet nur offline (#524).
+underskrift = { path = "vendor/underskrift" }

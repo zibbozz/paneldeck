@@ -34,15 +34,7 @@ All switches are under *Settings → General → Desktop integration*.
 - **Start at login** (off by default): a LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (instances with `--profile`/`--data-dir` get their own file) that starts Paneldeck minimized at the next login. macOS shows "Background item added" and lists it under *System Settings → General → Login Items*. Turning the switch off removes the file (a file without Paneldeck's marker is never touched). It cannot be turned on while Paneldeck runs from the disk image or a translocated location – move the app to *Applications* first.
 - **Notifications** (on by default) are shown through `osascript`. Because the app is not signed they appear under the name **"Script Editor"**; allow (or turn off) them in *System Settings → Notifications → Script Editor*.
 - **File dialogs** (export, import, choose a folder) are the native ones of macOS.
-- **Finder: "Open in Paneldeck"** is not set up by Paneldeck in 2.5.0. You can add it yourself as a Quick Action in two minutes:
-  1. Open *Automator* → *New Document* → **Quick Action**.
-  2. At the top: *Workflow receives current* **folders** in **Finder**.
-  3. Add the action **Run Shell Script**, *Pass input:* **as arguments**, and enter:
-     ```sh
-     for f in "$@"; do /Applications/Paneldeck.app/Contents/MacOS/paneldeck --open "$f"; done
-     ```
-     (with `--claude --open` instead for "Start with Claude").
-  4. Save it as "Open in Paneldeck". It appears on right-click → *Quick Actions* (or *Services*) on a folder. A running Paneldeck opens the folder as a new session.
+- **Finder: context menu** *(since 3.11.0, experimental until tested on a Mac)*: the switches of *Settings → General → Context menu* ([entries](windows-integration.md#explorer-context-menu)) write one **Quick Action** per entry into `~/Library/Services` (named "Paneldeck – …"; right-click → *Quick Actions* or *Services*). Differences: Finder shows no group – every entry stands on its own with the prefix "Paneldeck –"; the file types are set per Quick Action (folders, PDFs, images or all files), the number of files is checked by Paneldeck after the click. A Quick Action without Paneldeck's marker is never overwritten or removed. It cannot be turned on while Paneldeck runs from the disk image or a translocated location – move the app to *Applications* first. A Quick Action you created by hand before 3.11.0 (Automator, "Run Shell Script" with `--open`) is taken over on the first start if it starts this Paneldeck.
 
 ## API keys of chat servers
 API keys are never stored as plain text. Paneldeck keeps one random key in your **login Keychain** (item "Paneldeck", account "api-key-encryption") and stores the API keys encrypted with it in `settings.json`. Because the app is not signed, macOS may ask once whether Paneldeck may use this item – choose *Always Allow*. After an update the question can come again (the signature of the new version differs). If there is no usable Keychain, Paneldeck asks for a **master password** on the first access to a key (never at start), as on Linux.
@@ -67,7 +59,7 @@ The chain rules protect against steered agents (prompt injection), not against h
 - **Experimental**, not signed, not notarized.
 - Window: Paneldeck draws its own title bar with the window buttons on the right (as on Windows), not the macOS "traffic lights".
 - Keyboard: app shortcuts still use **Ctrl** (as on Windows/Linux), not Cmd.
-- Finder integration only by hand (see above).
+- Finder Quick Actions are untested on a real Mac (see above).
 - Clicking a path in the terminal never starts a program: apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, installers (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, shell scripts and every file with the execute bit are only shown in Finder.
 - Notifications appear as "Script Editor".
 - Installed monospace fonts are read from `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`.

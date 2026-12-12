@@ -9,7 +9,7 @@ The **Editor** tab is a plain text editor inside Paneldeck, independent of the t
 ## Files and folders
 - **Open folder …** (**Ctrl+Shift+O**) shows a folder as a tree on the left (**Toggle folder tree** hides it); **Close folder** closes it again. In the tree, a click opens a file in the focused split; the context menu has *Open to the side*, *Copy path*, *Show in Explorer* and *Open as root folder*.
 - **Open file …**, **New file** and **Recent** (*Recent files* / *Recent folders*, *Clear list*).
-- **Explorer:** with the switch *Open in Paneldeck editor* in *Settings → General → Windows integration* a right-click on any file opens it here ([Windows integration](windows-integration.md#open-in-paneldeck-editor)); from the command line: [`paneldeck.exe --edit <file>`](command-line.md#--edit-file).
+- **Explorer:** with the entry *Open in Paneldeck* of the context menu (*Settings → General → Context menu*) a right-click on a file opens it here; *Open folder in the editor* and *Compare two files* are there too ([Windows integration](windows-integration.md#explorer-context-menu)); from the command line: [`paneldeck.exe --edit <file>`](command-line.md#--edit-file).
 - Paneldeck remembers the open folder, the tabs (with cursor and scroll position), the split layout and the recent lists (`editor-state.json` in the data folder).
 - **Files in WSL:** you can open and save files in a WSL distribution (`\\wsl.localhost\<distro>\…`, e.g. via *Open file …* or Ctrl+click on a Linux path in a terminal); they are loaded in the background. For such files the context menus also offer *Copy as Linux path*. `paneldeck.exe --edit /home/me/x` from a WSL session opens the file of that distribution. Agents stay limited to local Windows files (see [Agents](#agents)).
 
@@ -251,6 +251,41 @@ Paneldeck notices when an open file is changed by another program (for example b
 
 ![Find in files with the matches grouped by file](../images/editor-search.png)
 
+## PDF files
+*Since 3.11.0.* A file whose content starts like a PDF (`%PDF-` in the first 1 024 bytes, whatever its extension) opens in its own PDF tab instead of as text:
+- **Viewing:** pages one below the other, zoom (*Ctrl++*, *Ctrl+−*, *Fit width*, *Fit page*), a sidebar with **pages** (thumbnails), **outline**, **form fields** and **annotations**, search with **Ctrl+F** (*Match case*), text selection and copying. Scroll position and zoom are remembered per file.
+- **Forms:** fill text fields, check boxes, radio buttons and lists (*Highlight form fields* marks them); the *Field* tool creates new fields (text, check box, list, signature field). Read-only fields and already signed signature fields stay untouched.
+- **Annotations:** note, free text, highlight, underline, strike-out, squiggly, rectangle, ellipse, line, arrow, freehand, stamp and link, each with colour and the author from *Settings → Editor → General → PDF: annotation author* (empty by default = no name). Links of a PDF never open by themselves: a click shows the target first; only `http`, `https` and `mailto` can be opened (after asking), file targets are only copied.
+- **Pages:** rotate, move, delete, and insert pages from another PDF (right-click a thumbnail).
+- **Signature image:** draw, type or load an image and place it on the page. It is a picture of a signature, **not** a digital signature; your signatures are kept in `pdf-signatures` in the data folder. A digital signature with a certificate is made by the PDF tool [*Digitally sign (certificate)*](pdf-redact-sign.md#digital-signature).
+- **Undo/redo** for every change (up to 200 MB of steps per tab).
+- **Saving:** *Ctrl+S* always writes the **whole file anew** – never an incremental update, so deleted pages, annotations or field values cannot hide in an older revision. A **signed** PDF is never overwritten: saving asks for a new file (`<name>-edited.pdf`). Autosave and hot exit skip PDFs; on quit you are asked about unsaved PDF tabs.
+- **Passwords:** a protected PDF asks for its password; it stays in memory only. Encrypted PDFs can be viewed but not edited yet.
+- **Security:** PDFs are treated as hostile input – PDF JavaScript never runs, actions and embedded files are never started, size and recursion limits apply. The pages are drawn by the PDF engine [PDFium](../../THIRD_PARTY.md), which ships with Paneldeck and is only loaded if its SHA-256 matches the value built into Paneldeck; otherwise the tab says *Pages cannot be shown: PDFium is missing or does not match the pin* and the structure (fields, annotations) stays usable.
+- **Agents** read open PDFs with `pdf_read` and – with level *Control* and the switch *Agents may edit open files* – fill fields (`pdf_fill`) and add annotations (`pdf_annotate`); their changes stay unsaved, are marked *by agent* and can be undone. Only you save PDFs. See [Agent interface](agent-interface.md). Converting, compressing, protecting, OCR, comparing, redacting and digital signing come later with the PDF tools.
+
+## Image view
+*(Since 3.11.0.)* Image files open in an **image tab** that only shows the image – nothing is edited and nothing is saved.
+- **Zoom:** mouse wheel or pinch (around the mouse pointer), `+`/`-`, **Fit** (`0`), **100 %** (`1`); a double-click switches between *Fit* and 100 %. **Pan** by dragging or with the arrow keys. **Rotate the view** in 90° steps with ↺/↻ or `R`/`Shift+R` – the file stays as it is.
+- **Formats** (detected by content, the extension is only a hint): PNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR and SVG. Not supported: AVIF, HEIC, PSD, camera RAW. An unknown or broken file shows an error with **Open as text**.
+- **Animations** (GIF, APNG, animated WebP): play/pause (`Space`), previous/next frame, speed 0.25×–4×. **Multi-page TIFF** and the **sizes of an ICO** are listed in a side bar.
+- **HDR/OpenEXR:** an **exposure** slider (−8 to +8 EV) changes only the view.
+- **SVG** is redrawn sharply at every zoom. Only embedded `data:` images are shown – an SVG never loads files or URLs and never runs scripts. **Open as text** opens the SVG in a text tab.
+- **Large images** are loaded in the background and drawn from preview levels and tiles. An image larger than the **memory limit** (*Settings → Editor → Memory limit for images*, 0 = automatic: the smaller of 1 GB and a quarter of the RAM) does not open; the message says how much it would need.
+- **Info** shows size, format, colour type, file size, EXIF data and image AI parameters from PNG text blocks (A1111 `parameters`, ComfyUI `prompt`/`workflow`, Paneldeck's own block) with *Copy*. The **GPS position** appears only after a click on *Show location* and is never passed to agents.
+- The tab reloads when the file changes on disk (**Reload** does it by hand); image tabs come back after a restart. With the switch **Image view** off (*Settings → Editor*), images open as text like before 3.11.0.
+- The editor's **Open file …** dialog groups its filters: *All files* first, then *Images*, *Documents*, *Markdown* and *Data*.
+
+## Markdown view
+Above every Markdown file (`.md`, `.markdown` …) there is a switch **Text | View | Split** (since 3.11.0). *View* shows the rendered page, *Split* shows text and view side by side: scrolling the text moves the view and the other way round. The mode is remembered per file; new files start with *Settings → Editor → Markdown view* (default *Text*). Files over 4 MB are only shown as text.
+- **GitHub Markdown**: tables, task lists, ~~strikethrough~~, footnotes, alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), autolinks (also bare `www.` addresses), anchors at headings and emoji shortcodes such as `:tada:` (switch *Emoji shortcodes in Markdown*) and colour chips behind colours in backticks (`` `#0969da` ``, `` `rgb(9, 105, 218)` ``, `` `hsl(…)` ``). Raw HTML is shown as source in the view, never interpreted. Code blocks use the editor's syntax colours and have *Copy*; the **language picker** above a block sets the language of its fence in the source (one undo step) – handy when a block has no or the wrong language.
+- **Formulas** (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`) are drawn like KaTeX (RaTeX, fonts built in); inline formulas sit on the text line. Amounts such as `$5` stay text. A broken formula shows its source and the error.
+- **Mermaid** blocks (```` ```mermaid ````) are drawn as diagrams on a light card – flowchart, sequence, class, state, ER, Gantt, pie, mindmap, timeline, git graph and more (merman, without a browser). Drawing runs in the background with a limit of 5 s per diagram; links and `click` callbacks in diagrams do nothing. Right-click on a formula or diagram copies its source.
+- Switches *Math in Markdown* and *Mermaid diagrams in Markdown* turn both off (then shown as source). At most 1000 formulas and 200 diagrams per file, the rest stays source.
+- **Images**: local files (relative to the Markdown file) are shown scaled down and load in the background. Images from the internet are **never** loaded – a placeholder shows the address; network (UNC) and WSL paths are never loaded automatically either.
+- **Links**: `#anchor` jumps within the view, relative links (`docs/setup.md`) open the file in the editor, web links open in the browser only after a confirmation. HTML in the source is shown as text and never executed.
+- **Export as HTML …** (in the switch bar) writes a single page that works without internet: local images are embedded (at most 10 MB per image, 50 MB per page) – only images in the folder of the Markdown file or below it (*since 3.11.0*; checked after resolving links and junctions); an image from anywhere else (an absolute path such as `C:/Users/…/photo.png` or `../`) becomes a placeholder with a hint, so a shared page never carries private pictures from elsewhere. Formulas and diagrams are embedded as pre-rendered SVG images (`<img>` with a `data:` address, so nothing in them can run; the LaTeX source is the tooltip), there is no JavaScript and a strict Content-Security-Policy (`default-src 'none'`); the page follows the light or dark scheme of the browser. Raw HTML from the source is kept like on GitHub, but only after a whitelist: scripts, event attributes, styles, frames, forms and embeds are removed (`<script>`, `<style>`, `<iframe>` and similar appear as text), links only to `http(s)`, `mailto`, anchors and relative paths, images only embedded – an `<img>` from the internet or a network path loses its source. The page is created in the background; the status bar says when it is written.
+
 ## Large files
 Files from **20 MB** (*Settings → Editor → General → Large files from*) open in large-file mode: the editor stays smooth with files of several hundred megabytes, but **minimap, word wrap and syntax colours are off** (the [horizontal scrollbar](#editing) stays), and an info bar says so. Search in files skips them; agents can read but not edit them.
 
@@ -261,6 +296,10 @@ Files from **20 MB** (*Settings → Editor → General → Large files from*) op
 |---|---|---|
 | Font | the terminal font | font of the editor (built-in Cascadia Mono / Hack or any installed monospace font) |
 | Large files from | 20 MB | threshold of the large-file mode |
+| Image view | on (since 3.11.0) | images open in the [image view](#image-view); off = as text |
+| Memory limit for images | 0 = automatic | largest image the [image view](#image-view) opens |
+| Markdown view | Text | how Markdown files open: *Text*, *View* or *Split* ([Markdown view](#markdown-view)); the choice above a file is remembered per file |
+| Emoji shortcodes / Math / Mermaid diagrams in Markdown | on | what the [Markdown view](#markdown-view) recognises |
 | Autosave / Delay | off / 1 s | save existing files automatically after the last change |
 | Include ignored | off | default of the search switch |
 | Exclude patterns | – | one per line, gitignore syntax |
@@ -277,6 +316,7 @@ Files from **20 MB** (*Settings → Editor → General → Large files from*) op
 | Context lines | 3 | unchanged lines around each change in a comparison |
 | Ignore whitespace | off | default for new comparisons |
 | AI completion | off | see [AI inline completion](#ai-inline-completion) (page *Editor → AI completion*) |
+| PDF: annotation author | empty (since 3.11.0) | name in new [PDF annotations](#pdf-files) |
 | Emmet with Tab | off (since 3.5.1) | Tab expands an [Emmet abbreviation](#smart-mode) in Smart mode (needs the language pack) |
 | **Agents** | all off | see [Agents](#agents) |
 
@@ -295,6 +335,7 @@ Agents (Claude Code and others via the [agent interface](agent-interface.md#edit
   - **Agents see the selections** *(since 3.3.0)* – `editor_read` also returns your cursors and selections (`selections`); from level *Read only*.
 - Agents never take the keyboard focus: a file an agent opens or shows is not focused, so what you are typing never lands in it by accident.
 - These rules apply to text mode and to the later hex mode alike.
+- **Images** *(since 3.11.0)*: with *Agents may open files* an agent can open an image file for you to look at (`editor_open`; screenshots, generated images). It opens in the [image view](#image-view) – the agent gets format and size, never EXIF or GPS data, and cannot edit it. `as_text: true` opens e.g. an SVG as text.
 
 ## Not yet
 Language servers (*Smart* mode: *Go to symbol*, formatting, diagnostics) are available since 3.3.0; AI inline completion and the language pack come with 3.5.0, running files and projects with 3.7.0, a hex mode with 3.8.0.

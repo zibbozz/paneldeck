@@ -25,6 +25,10 @@ fn compute_at(f: Family) -> (u64, u64) {
         Family::Sdxl => (1600 * MIB, 1024 * 1024),
         Family::Sd3 => (2000 * MIB, 1024 * 1024),
         Family::Flux => (2600 * MIB, 1024 * 1024),
+        // #484: grobe Werte nach Größe der Modelle (Z-Image 6B, FLUX.2 klein 4B/9B, Chroma 8.9B, Qwen Image 20B)
+        Family::ZImage | Family::Flux2 => (2200 * MIB, 1024 * 1024),
+        Family::Chroma => (2600 * MIB, 1024 * 1024),
+        Family::QwenImage => (3200 * MIB, 1328 * 1328),
     }
 }
 

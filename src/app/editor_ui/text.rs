@@ -121,6 +121,13 @@ impl View {
         self.restore_top.unwrap_or(self.top_line as f32)
     }
 
+    /// Oberste Zeile setzen (geteilte Markdown-Ansicht, #526); das Zeichnen begrenzt sie auf das Dokument.
+    pub fn set_top(&mut self, line: f32) {
+        self.restore_top = None;
+        self.top_line = line.max(0.0) as usize;
+        self.top_off = 0.0;
+    }
+
     /// Cursor (Zeile, Spalte) zum Merken.
     pub fn cursor_linecol(&self, d: &DocEntry) -> (usize, usize) {
         match (&self.sels, d.doc.as_ref()) {

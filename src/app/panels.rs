@@ -806,6 +806,11 @@ impl App {
             v.push((format!("Local AI: {}", view.label(lang)), String::new(), Action::LocalAiGoto(view)));
         }
         v.push((lang.t("Vorlagen …", "Templates …").into(), String::new(), Action::OpenTemplates));
+        // PDF-Werkzeuge (#524): das Fenster und jedes Werkzeug einzeln (wie *Werkzeuge → PDF* im Editor).
+        v.push((lang.t("PDF-Werkzeuge …", "PDF tools …").into(), String::new(), Action::PdfTools(None)));
+        for t in super::pdf_tools_ui::ToolKind::ALL {
+            v.push((format!("PDF: {} …", t.label(lang)), String::new(), Action::PdfTools(Some(t))));
+        }
         for (i, t) in self.templates.iter().enumerate() {
             v.push((format!("{} {}", lang.t("Vorlage starten:", "Start template:"), t.name), String::new(), Action::TemplateStart(i)));
         }

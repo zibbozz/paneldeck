@@ -5,9 +5,9 @@
 //!   at the next login; nothing is loaded or unloaded now (`launchctl bootout` would stop the running hub). Off by
 //!   default. macOS 13+ shows its own notice "Background item added" and lists it under *System Settings → General →
 //!   Login Items*.
-//! * **"Open in Paneldeck" in Finder:** not written by Paneldeck in 2.5.0 (a Quick Action/Automator workflow cannot be
-//!   tested without a Mac). The docs describe a Quick Action the user can create in two minutes; the switch in the
-//!   settings is replaced by that hint.
+//! * **Context menu in Finder** (#525, since 3.11.0, experimental until tested on a Mac): one Quick Action per switched-on
+//!   entry in `~/Library/Services` (plan: `crate::ctxmenu::macos`); [`apply_bundles`] writes or removes them and never
+//!   touches a bundle without the Paneldeck marker. Before 3.11.0 the docs only described a Quick Action to create by hand.
 //!
 //! The file content is a pure function ([`autostart_plist`], tested on every platform); [`apply`] writes or removes it
 //! and never touches a file without the Paneldeck marker.
@@ -159,17 +159,79 @@ pub fn set_autostart(on: bool, args: &[String]) -> Result<(), String> {
     }
 }
 
-/// Finder integration is not written by Paneldeck (see the module docs): always "off".
-pub fn context_stored() -> Option<String> {
-    None
+fn services_dir() -> Result<PathBuf, String> {
+    home().map(|h| h.join("Library").join("Services")).ok_or_else(|| crate::state::t("HOME ist nicht gesetzt", "HOME is not set").to_string())
 }
 
-pub fn context_expected(_args: &[String]) -> Result<String, String> {
-    Err(crate::platform::unsupported())
+/// Names of the Quick Action bundles in `dir` that carry the Paneldeck marker.
+fn our_bundles(dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| std::fs::read_to_string(e.path().join("Contents").join("Info.plist")).is_ok_and(|c| crate::ctxmenu::macos::is_ours(&c)))
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect()
 }
 
-pub fn set_context(_on: bool, _args: &[String]) -> Result<(), String> {
-    Err(crate::platform::unsupported())
+/// Write or remove Quick Action bundles. A bundle without the marker is never overwritten or removed.
+pub fn apply_bundles(ops: &[crate::ctxmenu::macos::BundleOp]) -> Result<(), String> {
+    for op in ops {
+        let info = op.dir.join("Contents").join("Info.plist");
+        let exists = op.dir.exists();
+        let ours = std::fs::read_to_string(&info).is_ok_and(|c| crate::ctxmenu::macos::is_ours(&c));
+        match &op.files {
+            Some(files) => {
+                if exists && !ours {
+                    return Err(format!("{}: {}", op.dir.display(), crate::state::t("gibt es schon (nicht von Paneldeck) – nicht überschrieben", "exists (not from Paneldeck) – not overwritten")));
+                }
+                for (rel, content) in files {
+                    let p = op.dir.join(rel);
+                    if let Some(d) = p.parent() {
+                        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+                    }
+                    crate::state::write_atomic(&p, content.as_bytes()).map_err(|e| format!("{}: {e}", p.display()))?;
+                }
+            }
+            None => {
+                if exists && ours {
+                    std::fs::remove_dir_all(&op.dir).map_err(|e| format!("{}: {e}", op.dir.display()))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Context menu (Quick Actions) of this instance: off, mine or written by another instance.
+pub fn context_status(exe: &Path, args: &[String]) -> crate::integration::Status {
+    let Ok(dir) = services_dir() else { return crate::integration::Status::Off };
+    let mut other = None;
+    for name in our_bundles(&dir) {
+        let Some(cmd) = std::fs::read_to_string(dir.join(&name).join("Contents").join("document.wflow")).ok().and_then(|w| crate::ctxmenu::macos::command_of(&w)) else { continue };
+        if crate::ctxmenu::macos::script_is_mine(&cmd, exe, args) {
+            return crate::integration::Status::Mine;
+        }
+        other.get_or_insert(cmd);
+    }
+    other.map(crate::integration::Status::Other).unwrap_or(crate::integration::Status::Off)
+}
+
+/// Write the Quick Actions for these settings (removing the others, also stale profile entries).
+pub fn set_context(s: &crate::ctxmenu::Settings, profiles: &[crate::ctxmenu::ProfileItem], exe: &Path, args: &[String], lang: crate::state::Lang) -> Result<(), String> {
+    if s.any_on() && transient_location(exe) {
+        return Err(crate::state::t("Paneldeck läuft aus dem Disk-Image oder einem vorübergehenden Ort – bitte zuerst nach „Programme“ ziehen.", "Paneldeck runs from the disk image or a temporary location – please drag it to Applications first.").to_string());
+    }
+    let dir = services_dir()?;
+    let mut ops = crate::ctxmenu::macos::plan(s, profiles, &dir, exe, args, lang)?;
+    ops.extend(crate::ctxmenu::macos::stale(&ops, &our_bundles(&dir), &dir));
+    apply_bundles(&ops)
+}
+
+/// Quick Actions of this instance that exist already (first start with 3.11.0).
+pub fn context_adopt(exe: &Path, args: &[String]) -> crate::ctxmenu::windows::Adopted {
+    match services_dir() {
+        Ok(dir) => crate::ctxmenu::macos::adopt(&|d| std::fs::read_to_string(d.join("Contents").join("document.wflow")).ok(), &dir, exe, args),
+        Err(_) => Default::default(),
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +256,30 @@ mod tests {
         assert!(autostart_plist(&PathBuf::from("/x\u{1}y"), &[]).is_err());
         assert_eq!(args_line(&s(&["/a b/it's", "--tray"])), "'/a b/it'\\''s' '--tray'");
         assert_eq!(program_args_of("<plist/>"), None);
+    }
+
+    #[test]
+    fn quick_action_bundles_respect_the_user() {
+        let d = std::env::temp_dir().join(format!("pd-services-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut s = crate::ctxmenu::Settings { adopted: true, ..Default::default() };
+        s.set("terminal", true);
+        let exe = Path::new("/Applications/Paneldeck.app/Contents/MacOS/paneldeck");
+        let ops = crate::ctxmenu::macos::plan(&s, &[], &d, exe, &[], crate::state::Lang::En).unwrap();
+        apply_bundles(&ops).unwrap();
+        let b = d.join("Paneldeck – Open terminal here.workflow");
+        assert!(b.join("Contents").join("document.wflow").is_file());
+        assert_eq!(our_bundles(&d), ["Paneldeck – Open terminal here.workflow"]);
+        // a bundle of the user with the same name stays
+        let mine = d.join("Paneldeck – Start Claude here.workflow");
+        std::fs::create_dir_all(mine.join("Contents")).unwrap();
+        std::fs::write(mine.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+        s.set("terminal", false);
+        apply_bundles(&crate::ctxmenu::macos::plan(&s, &[], &d, exe, &[], crate::state::Lang::En).unwrap()).unwrap();
+        assert!(!b.exists() && mine.exists());
+        s.set("claude", true);
+        assert!(apply_bundles(&crate::ctxmenu::macos::plan(&s, &[], &d, exe, &[], crate::state::Lang::En).unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

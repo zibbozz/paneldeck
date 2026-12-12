@@ -1,6 +1,6 @@
 //! Bildmodelle in den Modellordnern finden (#483): nur in den Wurzeln aus den Einstellungen (eigener Modellordner und
 //! die Ordner, die der Nutzer selbst hinzufügt), je Art im passenden Unterordner, bis [`MAX_DEPTH`] Ebenen tief, ohne
-//! Verknüpfungen zu folgen. `.safetensors` und `.gguf` gelten; Pickle-Dateien (`.ckpt`, `.pt`, `.pth`, `.bin`) werden
+//! Verknüpfungen zu folgen. `.safetensors` und `.gguf` gelten (im Ordner `detect` zusätzlich `.onnx`, #484); Pickle-Dateien (`.ckpt`, `.pt`, `.pth`, `.bin`) werden
 //! mit Grund gelistet, aber nie benutzt. Die Köpfe werden je Datei (Pfad, Größe, Änderungszeit) zwischengespeichert.
 
 use super::layout::{self, Category};
@@ -75,6 +75,26 @@ impl Found {
         self.of(Category::Checkpoint).filter(|f| f.usable()).collect()
     }
 
+    /// Benutzbare Datei dieser Art mit genau diesem Pfad (#484: Modelle aus Ketten, Vorlagen und von Agenten müssen in
+    /// einem Modellordner liegen – nie ein beliebiger Pfad).
+    pub fn usable_at(&self, path: &Path, cat: Category) -> Option<&ModelFile> {
+        self.find(path).filter(|f| f.category == cat && f.usable())
+    }
+
+    /// Benutzbare Datei dieser Art nach Kennung (`rel` wie in der Liste, mit `/`) oder Name (Dateiname ohne Endung, ohne
+    /// Groß-/Kleinschreibung). Mehrdeutig (gleicher Name in mehreren Ordnern) = `Err` mit allen Treffern; `folder` wählt
+    /// die Wurzel (0 = eigener Modellordner).
+    pub fn lookup(&self, cat: Category, key: &str, folder: Option<usize>) -> Result<&ModelFile, Vec<&ModelFile>> {
+        let key = key.trim().replace('\\', "/");
+        let all: Vec<&ModelFile> = self.of(cat).filter(|f| f.usable() && folder.is_none_or(|r| f.root == r)).collect();
+        let by_rel: Vec<&ModelFile> = all.iter().copied().filter(|f| f.rel.eq_ignore_ascii_case(&key)).collect();
+        let hits = if by_rel.is_empty() { all.iter().copied().filter(|f| f.name().eq_ignore_ascii_case(&key)).collect() } else { by_rel };
+        match hits.len() {
+            1 => Ok(hits[0]),
+            _ => Err(hits),
+        }
+    }
+
     pub fn find(&self, path: &Path) -> Option<&ModelFile> {
         let n = crate::launch::norm_path(&path.to_string_lossy());
         self.files.iter().find(|f| crate::launch::norm_path(&f.path.to_string_lossy()) == n)
@@ -89,14 +109,15 @@ pub fn scan(roots: &[PathBuf]) -> Found {
             out.missing_roots.push(root.clone());
             continue;
         }
-        for cat in Category::ALL.into_iter().filter(|c| !matches!(c, Category::Llm | Category::Detect)) {
+        for cat in Category::ALL.into_iter().filter(|c| *c != Category::Llm) {
             for dir in layout::dirs_for(root, cat, i == 0) {
                 let mut n = 0;
                 walk(&dir, &dir, 0, &mut |path, m| {
                     if n >= MAX_FILES {
                         return;
                     }
-                    let format = Format::of(path);
+                    // `.onnx` nur als Erkennungsmodell (#484), sonst wie eine fremde Datei übergangen.
+                    let format = Format::of(path).filter(|f| *f != Format::Onnx || cat == Category::Detect);
                     let refused = meta::is_pickle(path).then_some(Refused::Pickle);
                     if format.is_none() && refused.is_none() {
                         return;
@@ -230,6 +251,24 @@ mod tests {
         let i = info(&sd.path).unwrap();
         assert_eq!((i.kind, i.family), (meta::Kind::Checkpoint, meta::Family::Sd1));
         assert!(info(&own.join("checkpoints").join("xl").join("b.GGUF")).is_err(), "abgeschnittenes GGUF");
+        // #484: Text-Encoder, ControlNet und Erkennung (.onnx nur dort)
+        std::fs::write(own.join("text_encoders").join("t5xxl_fp16.safetensors"), b"x").unwrap();
+        std::fs::write(own.join("controlnet").join("canny.safetensors"), b"x").unwrap();
+        std::fs::write(own.join("detect").join("face_yolov8n.onnx"), b"x").unwrap();
+        std::fs::write(own.join("checkpoints").join("stray.onnx"), b"x").unwrap();
+        let f = scan(&[own.clone()]);
+        assert_eq!(f.of(Category::TextEncoder).map(|m| m.rel.as_str()).collect::<Vec<_>>(), vec!["t5xxl_fp16.safetensors"]);
+        assert_eq!(f.of(Category::ControlNet).count(), 1);
+        let det: Vec<_> = f.of(Category::Detect).collect();
+        assert_eq!((det.len(), det[0].format), (1, Some(Format::Onnx)));
+        assert!(!f.files.iter().any(|m| m.rel == "stray.onnx"), ".onnx nur im Ordner detect");
+        assert_eq!(f.lookup(Category::Checkpoint, "SD15", None).map(|m| m.rel.as_str()), Ok("sd15.safetensors"));
+        assert_eq!(f.lookup(Category::Checkpoint, "xl/b.gguf", Some(0)).map(|m| m.rel.as_str()), Ok("xl/b.GGUF"));
+        assert!(f.lookup(Category::Checkpoint, "old", None).is_err(), "Pickle nie");
+        assert!(f.lookup(Category::Checkpoint, "sd15", Some(1)).is_err());
+        assert!(f.usable_at(&own.join("controlnet").join("canny.safetensors"), Category::ControlNet).is_some());
+        assert!(f.usable_at(&own.join("controlnet").join("canny.safetensors"), Category::Lora).is_none());
+        assert!(f.usable_at(&base.join("elsewhere.safetensors"), Category::Checkpoint).is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

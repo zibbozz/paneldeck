@@ -17,6 +17,7 @@ Options with a value can also be written as `--option=value` (`--profile=work`).
 | `--open <folder>` | Open a new session in `<folder>` (a file opens its folder) |
 | `--claude` | With `--open`: start Claude Code in the new session |
 | `--edit <file>` | Open `<file>` in a new tab of the [Editor tab](editor.md) (since 3.0.0) |
+| `--ctx <action> <path…>` | Run an entry of the context menu with these paths (since 3.11.0) |
 | `--tray` | Start minimized in the tray |
 | `--no-tray` | No tray icon for this start |
 | `--data-dir <folder>` | Use `<folder>` as the data folder |
@@ -47,9 +48,14 @@ Together with `--open`: the new session starts Claude Code (needs Claude mode).
 The session uses your default [Claude start options](claude-code.md#start-options). Typed in a Paneldeck terminal, `--open … --claude` never applies your defaults for extra folders, allowed tools, an MCP config or `--safe-mode`, and the new session is marked with an [agent chain](agent-interface.md#security) only if that terminal has one.
 
 ### --edit \<file\>
-*(Since 3.0.0.)* Opens `<file>` in a new tab of the [Editor tab](editor.md) of the running Paneldeck (or starts it); a file that is already open is brought to the front instead of being opened twice. A relative path is resolved against the caller's current folder; a Linux path (`/home/me/x`) from a WSL session opens that distribution's file (otherwise the default distribution's). `--edit` cannot be combined with `--open`, `--claude` or a folder without an option (exit code 2), only with the instance options (`--profile`, `--data-dir`, `--lang` …). The Explorer entry *Open in Paneldeck editor* uses this (off by default, see [Windows integration](windows-integration.md#open-in-paneldeck-editor)). Opening a file this way is no agent action, even when it is typed in a Paneldeck terminal.
+*(Since 3.0.0.)* Opens `<file>` in a new tab of the [Editor tab](editor.md) of the running Paneldeck (or starts it); a file that is already open is brought to the front instead of being opened twice. A relative path is resolved against the caller's current folder; a Linux path (`/home/me/x`) from a WSL session opens that distribution's file (otherwise the default distribution's). `--edit` cannot be combined with `--open`, `--claude` or a folder without an option (exit code 2), only with the instance options (`--profile`, `--data-dir`, `--lang` …). The context menu entry *Open in Paneldeck* uses this (see [Windows integration](windows-integration.md#explorer-context-menu)). Opening a file this way is no agent action, even when it is typed in a Paneldeck terminal.
 
     paneldeck.exe --edit "C:\Dev\my-app\README.md"
+
+### --ctx \<action\> \<path…\>
+*(Since 3.11.0.)* Runs an entry of the context menu in the running Paneldeck (or starts it) with all following paths: `chat`, `editor_folder`, `project`, `compare`, `img2img`, `to_chat`, `terminal:<profile id>` (and the PDF entries `pdf_merge`, `pdf_compress`, `images_to_pdf`, `pdf_to_images`, `pdf_tools`, which only show a notice until the PDF tools are included). Paneldeck collects calls of the same action within 300 ms into one (Explorer starts one process per selected file) and checks type and count of the paths (e.g. exactly two files for `compare`). Relative paths are resolved against the caller's current folder. Every word after the action is a path – also one that starts with `-` –, so options such as `--profile` or `--data-dir` must come before `--ctx`. `--ctx` needs at least one path and cannot be combined with `--open`, `--claude` or `--edit` (exit code 2). The entries are described in [Windows integration](windows-integration.md#explorer-context-menu).
+
+    paneldeck.exe --ctx compare "C:\Dev\a.txt" "C:\Dev\b.txt"
 
 ### --tray
 Starts minimized to the tray icon (used by *Start with Windows*). If Paneldeck already runs, it is shown instead.
@@ -131,7 +137,7 @@ The data folder is chosen in this order (the first match wins):
 ## Profiles and several instances
 - Only **one Paneldeck runs per data folder** (instance lock). A second start with the same folder hands over to the running one (and brings its window to the front).
 - Profiles and other data folders run **side by side**: each has its own instance, settings, sessions and database.
-- Integrations follow the instance: autostart, the Explorer context menu and the MCP registration of a profile instance carry its `--profile`/`--data-dir` (see [Windows integration](windows-integration.md) and [Agent interface](agent-interface.md#instances-with-their-own-data-folder-or-profile)).
+- Integrations follow the instance: autostart, the context menu and the MCP registration of a profile instance carry its `--profile`/`--data-dir` (see [Windows integration](windows-integration.md) and [Agent interface](agent-interface.md#instances-with-their-own-data-folder-or-profile)).
 - A further *window* (Ctrl+click on a tab) is not a new instance: it belongs to the same process and data folder (see [Multiple windows](windows.md)).
 
 ## What is handed over to a running instance

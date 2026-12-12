@@ -131,6 +131,13 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "delete_comment",
     // llama.cpp (#404): Modelle laden
     "load_model",
+    // Bildgenerierung (#484): zusätzlich nur mit dem Schalter image_gen.agents
+    "list_image_models",
+    "generate_image",
+    "get_image_job",
+    "read_image",
+    // PDF-Werkzeuge (#524): neue Dateien neben der Quelle
+    "pdf_tool",
     // Besitz von Sitzungen (#460, D32): nur angehakt; die lesenden Teile (owner, handle) haben Chats immer.
     "request_ownership",
     "release_ownership",
@@ -140,6 +147,10 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "list_knowledge_bases",
     "search_knowledge",
     "read_knowledge",
+    // PDFs im Editor (#523, 3.11.0): lesen, ausfüllen, Anmerkungen (die beiden letzten mit dem Schalter „bearbeiten“)
+    "pdf_read",
+    "pdf_fill",
+    "pdf_annotate",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
@@ -428,7 +439,8 @@ impl ToolPolicy {
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
-        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        // `save_memory` (#510) nur, wenn der Nutzer Notizen von Agenten erlaubt hat (`agent::listed`).
+        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name) && agent::listed(d, &self.agent)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`. Die
         // Werkzeuge der Wissensdatenbank (#458) kommen über [`ToolPolicy::checked`] (nur Hauptagent, Explore und Plan).
         if let Some(role) = self.agent_role {
@@ -602,10 +614,14 @@ impl ToolPolicy {
     /// [`ToolPolicy::needs_approval`] mit schon ermittelter Antwort auf „sensibel“ (`agent::file_check`, Review 3.2.0);
     /// `None` = selbst prüfen (blockiert).
     pub fn needs_approval_with(&self, ask: bool, call: &ToolCall, always: &[AllowRule], sensitive: Option<bool>) -> bool {
+        // `pdf_tool` (#524) mit einer sensiblen Datei fragt wie `read_file` (Security-Review 3.11.0 N6).
         let must = match sensitive {
-            Some(s) => agent::is_local(call) && s,
-            None => agent::must_ask(call, &self.agent),
+            Some(s) => (agent::is_local(call) || needs_pdf_check(call)) && s,
+            None => agent::must_ask(call, &self.agent) || (needs_pdf_check(call) && pdf_sensitive(&call.arguments, &self.agent)),
         };
+        // Notizen ins Gedächtnis (#510): mit „Jede Notiz bestätigen“ (Standard an) immer fragen – auch ohne „Vor
+        // Schreib-Aktionen nachfragen“.
+        let must = must || (call.name == super::memory::TOOL && self.agent.memory.as_ref().is_none_or(|m| m.confirm));
         if ask && must {
             return true;
         }
@@ -836,6 +852,69 @@ pub fn compact_schema(mut schema: Value) -> Value {
     schema
 }
 
+/// Braucht dieser Aufruf die Prüfung „sensible Datei?“ von `pdf_tool` (#524, Security-Review 3.11.0 N6)? Sie läuft wie
+/// die der Datei-Werkzeuge im Hintergrund ([`file_check`]).
+pub fn needs_pdf_check(call: &ToolCall) -> bool {
+    call.name == crate::pdf_tools::agent::NAME
+}
+
+/// Prüfung mit Plattenzugriff vor der Freigabe-Frage (blockiert: im Hintergrund aufrufen): die Datei-Werkzeuge des Chats
+/// (`agent::file_check`) und `pdf_tool` (sensible Eingaben, ohne Vorschau).
+pub fn file_check(call: &ToolCall, env: &agent::AgentEnv) -> agent::FileCheck {
+    if needs_pdf_check(call) {
+        return agent::FileCheck { sensitive: pdf_sensitive(&call.arguments, env), preview: None };
+    }
+    agent::file_check(call, env)
+}
+
+/// Ist eine Eingabe von `pdf_tool` eine sensible Datei (Liste in den Einstellungen, z. B. `secrets.txt`)? Aufgelöst wie
+/// bei `read_file`; gesperrte Pfade und Pfade außerhalb der Ordner des Chats scheitern ohnehin bei der Ausführung.
+pub fn pdf_sensitive(args: &Value, env: &agent::AgentEnv) -> bool {
+    use agent::paths::{self, Access};
+    let Some(files) = args.get("files").and_then(Value::as_array) else { return false };
+    let root = paths::root(env).ok();
+    files.iter().filter_map(Value::as_str).any(|f| {
+        let rel = match root.as_ref().map(|r| paths::resolve(r, env, f, Access::Read)) {
+            Some(Ok(r)) => r.rel,
+            Some(Err((code, _))) if code == "blocked" || code == "outside_project" => return false,
+            _ => f.trim().replace('\\', "/"),
+        };
+        paths::is_sensitive(&rel, &env.settings.sensitive)
+    })
+}
+
+/// Eingaben von `pdf_tool` aus einem Chat (Security-Review 3.11.0 N6): dieselben Regeln wie die Datei-Werkzeuge des
+/// Chats – nur im Projektordner oder einem Zusatzordner, Sperrliste (`.ssh`, Datenordner …), Schreiben neben der Quelle
+/// nur, wo der Chat schreiben darf (nie in `.git`, nie im Programmordner). Eine sensible Datei nur nach der Freigabe des
+/// Nutzers, die den Chat für das Gedächtnis sperrt (`memory_blocked` ist dann gesetzt). Liefert die aufgelösten Pfade.
+pub fn pdf_tool_paths(files: &[std::path::PathBuf], env: &agent::AgentEnv, memory_blocked: bool) -> Result<Vec<std::path::PathBuf>, (String, String)> {
+    use agent::paths::{self, Access};
+    let root = paths::root(env)?;
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        let shown = f.to_string_lossy();
+        let r = paths::resolve(&root, env, &shown, Access::Read)?;
+        if !r.exists {
+            return Err(("not_found".into(), format!("File not found: {}", mcp::short(&shown, 200))));
+        }
+        if r.is_dir {
+            return Err(("bad_args".into(), format!("“{}” is a folder; pdf_tool works on files.", mcp::short(&shown, 200))));
+        }
+        // Ausgabe neben der Quelle: der Ordner muss für den Chat beschreibbar sein.
+        let mut comps: Vec<String> = r.sub.split('/').filter(|c| !c.is_empty() && *c != ".").map(str::to_string).collect();
+        comps.pop();
+        if let Some(why) = r.path.parent().and_then(|dir| paths::blocked(dir, &comps, Access::Write, env)) {
+            return Err(("blocked".into(), format!("pdf_tool cannot write next to “{}”: {why}.", mcp::short(&shown, 200))));
+        }
+        if paths::is_sensitive(&r.rel, &env.settings.sensitive) && !memory_blocked {
+            return Err(("forbidden".into(), format!("“{}” is a sensitive file; pdf_tool only processes it after the user approved the call.", mcp::short(&shown, 200))));
+        }
+        // Ohne `\\?\` (ein Netz-/WSL-Pfad wird dabei abgelehnt – die Regeln von `pdf_tool` gelten danach weiter).
+        out.push(crate::editor_svc::agent_path::canonical_rules(&r.path.to_string_lossy(), cfg!(windows))?);
+    }
+    Ok(out)
+}
+
 /// Argumente für den Ausführer: `null` wird zu `{}`.
 pub fn exec_args(call: &ToolCall) -> Value {
     match &call.arguments {
@@ -868,8 +947,8 @@ pub fn interrupted() -> (ToolStatus, String) {
 pub fn result_message(tool: &str, r: ToolResult, max: usize) -> (ToolStatus, String) {
     match r {
         Ok(mut v) => {
-            // Bilder kann das Modell hier nicht sehen; Base64 würde nur den Kontext füllen.
-            if tool == "screenshot" {
+            // Bilder kann das Modell hier nicht sehen; Base64 würde nur den Kontext füllen (auch `read_image`, #484).
+            if tool == "screenshot" || tool == "read_image" {
                 if let Some(o) = v.as_object_mut() {
                     if o.remove("image_png_base64").is_some() {
                         o.insert("image".into(), json!("omitted – images are not passed to chat models"));
@@ -1105,6 +1184,45 @@ mod tests {
         ToolCall { id: "c".into(), name: name.into(), arguments: args }
     }
 
+    /// Security-Review 3.11.0 N6: `pdf_tool` aus einem Chat hält sich an die Regeln der Datei-Werkzeuge des Chats –
+    /// Projekt-/Zusatzordner, Sperrliste, Schreiben neben der Quelle, sensible Dateien nur nach Freigabe.
+    #[test]
+    fn pdf_tool_in_chats_follows_the_chat_file_rules() {
+        use std::path::Path;
+        let (d, env) = agent::paths::tests::tmp_root("pdfchat");
+        for (dir, f) in [("", "a.pdf"), ("", "secrets.txt"), (".ssh", "k.pdf"), (".git", "x.pdf"), ("data", "x.pdf")] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+            std::fs::write(d.join(dir).join(f), b"x").unwrap();
+        }
+        let outside = std::env::temp_dir().join(format!("pd-agent-pdfchat-out-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("o.pdf"), b"x").unwrap();
+        let code = |f: &Path, env: &agent::AgentEnv, mb: bool| pdf_tool_paths(&[f.to_path_buf()], env, mb).unwrap_err().0;
+        let ok = pdf_tool_paths(&[d.join("a.pdf")], &env, false).unwrap();
+        assert!(ok[0].ends_with("a.pdf") && !ok[0].to_string_lossy().starts_with('\\'), "{ok:?}");
+        assert_eq!(code(&outside.join("o.pdf"), &env, false), "outside_project");
+        assert_eq!(code(&d.join(".ssh").join("k.pdf"), &env, false), "blocked");
+        assert_eq!(code(&d.join(".git").join("x.pdf"), &env, false), "blocked", "nie neben die Quelle in .git schreiben");
+        assert_eq!(code(&d.join("fehlt.pdf"), &env, false), "not_found");
+        let with_data = agent::AgentEnv { data_dir: Some(d.join("data")), ..env.clone() };
+        assert_eq!(code(&d.join("data").join("x.pdf"), &with_data, false), "blocked", "Datenordner");
+        // Sensible Datei: nur nach der Freigabe (die setzt `memory_blocked`).
+        assert_eq!(code(&d.join("secrets.txt"), &env, false), "forbidden");
+        assert!(pdf_tool_paths(&[d.join("secrets.txt")], &env, true).is_ok());
+        // Die Freigabe-Frage: immer bei sensiblen Eingaben, auch ohne „Vor Schreib-Aktionen nachfragen“ und trotz Regel.
+        let mut quiet = all_checked(policy(McpLevel::Control, &[], false)).with_agent(env.clone());
+        quiet.cfg.ask_write = false;
+        let sec = call("pdf_tool", json!({"tool": "text_to_pdf", "files": [d.join("secrets.txt").to_string_lossy()]}));
+        let plain = call("pdf_tool", json!({"tool": "compress", "files": [d.join("a.pdf").to_string_lossy()]}));
+        assert!(needs_pdf_check(&sec) && file_check(&sec, &env).sensitive && !file_check(&plain, &env).sensitive);
+        assert!(quiet.needs_approval(true, &sec, &[]));
+        assert!(quiet.needs_approval(true, &sec, &[AllowRule::for_call(&sec)]), "keine Regel für sensible Dateien");
+        assert!(quiet.needs_approval_with(true, &sec, &[], Some(true)));
+        assert!(!quiet.needs_approval(true, &plain, &[]));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
     /// #381: `format_file` mit `validate` gilt als Lesen (ohne Freigabe, ohne Schalter), alles andere als Steuern (mit
     /// Freigabe) und nur mit dem Schalter „Agenten dürfen formatieren“ – wie bei externen Agenten. Für Chats ist es
     /// standardmäßig aus (#393) und erst angehakt da.
@@ -1230,8 +1348,8 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 30, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458)");
-        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "request_ownership", "release_ownership", "cancel_queued"].iter()) {
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 38, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523)");
+        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }
         let mut seen = std::collections::HashSet::new();
@@ -2128,5 +2246,34 @@ mod tests {
         assert_eq!(general.check(&call("list_sessions", json!({}))), Ok(false), "lesend, ohne Freigabe");
         let main = base.with_agent_role(Some(AgentRole::Main), false);
         assert!(names(&main).contains(&RUN_SUBAGENT.to_string()));
+    }
+
+    /// #510: `save_memory` steht nur in der Liste, wenn der Nutzer Notizen von Modellen erlaubt hat, und fragt mit
+    /// „Jede Notiz vorher bestätigen“ immer – auch ohne „Vor Schreib-Aktionen nachfragen“.
+    #[test]
+    fn save_memory_is_listed_only_when_allowed_and_asks_when_confirm_is_on() {
+        use crate::chat::memory::MemoryEnv;
+        let base = || {
+            let cfg = LlmModel { level: McpLevel::Control, level_chosen: true, ask_write: false, ..LlmModel::named("m") };
+            ToolPolicy::new(cfg, None, false)
+        };
+        let with = |m: Option<MemoryEnv>| {
+            let p = base();
+            let agent = AgentEnv { memory: m, ..p.agent.clone() };
+            p.with_agent(agent)
+        };
+        assert!(!names(&with(None)).contains(&"save_memory".to_string()), "Gedächtnis aus");
+        assert!(!names(&with(Some(MemoryEnv { write: false, ..Default::default() }))).contains(&"save_memory".to_string()), "nur lesen");
+        let on = MemoryEnv { write: true, confirm: true, folder: "C:\\p".into(), ..Default::default() };
+        let p = with(Some(on.clone()));
+        assert!(names(&p).contains(&"save_memory".to_string()));
+        let c = call("save_memory", json!({"note": "Tests run with cargo test"}));
+        let ask = p.check(&c).expect("erlaubt");
+        assert!(p.needs_approval_with(ask, &c, &[], None), "Bestätigung erzwungen");
+        let p = with(Some(MemoryEnv { confirm: false, ..on.clone() }));
+        assert!(!p.needs_approval_with(p.check(&c).unwrap(), &c, &[], None), "ohne Bestätigung und ohne ask_write");
+        // Gesperrt nach sensibler Datei: abgelehnt mit Grund.
+        let p = with(Some(MemoryEnv { blocked: true, ..on }));
+        assert!(p.check(&c).unwrap_err().1.contains("sensitive file"));
     }
 }

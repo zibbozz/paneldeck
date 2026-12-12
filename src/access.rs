@@ -413,7 +413,7 @@ const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "s
 
 /// Einteilung der Werkzeuge (für die Prüfung vor der Ausführung, siehe `App::mcp_access_gate`). Alles, was weder eine
 /// Ziel-Sitzung hat noch in [`OWN_TOOLS`], bei den Todo-/Ticket- oder den Kalender-Werkzeugen steht, gehört zu
-/// „Allgemein“ (Editor, Zeit, Themes, Modelle, Verlauf, Aktionen beim Speichern, `get_usage` ohne Sitzung – und jedes
+/// „Allgemein“ (Editor, Zeit, Themes, Modelle, Bildgenerierung, Verlauf, Aktionen beim Speichern, `get_usage` ohne Sitzung – und jedes
 /// künftige Werkzeug, bis es ausdrücklich eingeteilt ist).
 pub fn tool_scope(tool: &str, args: &Value) -> ToolScope {
     let has_session = args.get("session").is_some_and(|s| !s.is_null());
@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn every_tool_is_classified_and_unknown_tools_fall_into_general() {
         use serde_json::json;
-        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates"];
+        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "pdf_tool", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates"];
         for def in crate::mcp::tools() {
             let n = def.name;
             let explicit = SESSION_TOOLS.contains(&n)
@@ -648,10 +648,12 @@ mod tests {
                 || crate::knowledge::agent::TOOLS.contains(&n)
                 || general.contains(&n)
                 || crate::editor_svc::tools::TOOLS.contains(&n)
-                || crate::time::agent::TOOLS.contains(&n);
+                || crate::time::agent::TOOLS.contains(&n)
+                || crate::imagegen::agent::TOOLS.contains(&n);
             assert!(explicit, "{n}: nicht eingeteilt");
             let scope = tool_scope(n, &json!({}));
-            if general.contains(&n) || crate::editor_svc::tools::TOOLS.contains(&n) || crate::time::agent::TOOLS.contains(&n) {
+            // Bildgenerierung (#484): Bereich „Allgemein“ (keine Sitzung, kein Projekt)
+            if general.contains(&n) || crate::editor_svc::tools::TOOLS.contains(&n) || crate::time::agent::TOOLS.contains(&n) || crate::imagegen::agent::TOOLS.contains(&n) {
                 assert_eq!(scope, ToolScope::General, "{n}");
             }
         }

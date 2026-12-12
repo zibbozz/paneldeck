@@ -105,6 +105,16 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/paneldeck.icns"
 
 install -m644 LICENSE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md README.de.md Changelog.md Changelog.de.md "$APP/Contents/Resources/"
 install -m644 assets/fonts/LICENSE-*.txt "$APP/Contents/Resources/licenses/"
+# PDF-Engine (#523): beide gepinnten Bibliotheken (libpdfium-arm64.dylib, libpdfium-x86_64.dylib) nach Resources/pdfium –
+# nicht nach Frameworks, weil codesign --deep sie dort neu signieren und damit ihren SHA-256 (den Pin) ändern würde. Das
+# Archiv wird nur hier auf dem Build-Rechner geladen und gegen den GitHub-Digest bzw. files[].sha256 geprüft.
+for pf in macos-arm64 macos-x64; do
+  { PYTHONUTF8=1 python3 -I tools/pdfium.py fetch "$pf" >/dev/null && PYTHONUTF8=1 python3 -I tools/pdfium.py stage "$pf" "$STAGE/pdfium-$pf" >/dev/null; } \
+    || { echo "PDFium ($pf) konnte nicht geholt oder geprüft werden (tools/pdfium.py)"; exit 1; }
+done
+install -d "$APP/Contents/Resources/pdfium"
+install -m644 "$STAGE/pdfium-macos-arm64/libpdfium-arm64.dylib" "$STAGE/pdfium-macos-x64/libpdfium-x86_64.dylib" "$APP/Contents/Resources/pdfium/"
+install -m644 "$STAGE/pdfium-macos-arm64/LICENSE-PDFium.txt" "$APP/Contents/Resources/licenses/"
 
 # Ad-hoc-Signatur des ganzen Bündels (kostenlos, ohne Apple-Konto); danach darf am Bündel nichts mehr geändert werden.
 codesign --force --deep --sign - --timestamp=none "$APP"

@@ -66,6 +66,12 @@ pub struct TplItem {
     /// verschlüsselt (auf einem anderen Rechner nicht lesbar – dann neu eingeben). Die Sitzung kopiert sie beim Start.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::session_env::lenient_list")]
     pub env: Vec<crate::session_env::EnvVar>,
+    /// Eigene Startbefehle der Sitzung (seit 3.11.0, #534), wie `state.json` `sessions[].startup` (#422): eine Zeile je
+    /// Befehl, beim Start nach dem Startbefehl des Profils eingegeben. Nur für Terminals ohne Claude (bei Claude-Einträgen
+    /// gespeichert nie, geladen wirkungslos – [`TplItem::startup_lines`]). Fehlt in der Datei, wenn leer; ein falscher
+    /// Typ lädt als leer, der Text wird wie bei Sitzungen bereinigt (`state::clean_session_startup`).
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "crate::state::lenient_startup")]
+    pub startup: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Debug)]
@@ -82,6 +88,13 @@ pub struct Template {
 }
 
 impl TplItem {
+    /// Startbefehle, die beim Start einer Sitzung aus diesem Eintrag laufen (#534): nur ohne Claude und nicht leer –
+    /// dieselbe Regel wie `claude_status::session_startup` für Sitzungen (#422).
+    pub fn startup_lines(&self) -> Option<&str> {
+        let s = self.startup.as_str();
+        (!self.claude && !s.trim().is_empty()).then_some(s)
+    }
+
     /// Wirksames „Fortsetzen nach Neustart“ (#302).
     pub fn resume_mode(&self) -> crate::state::ResumeMode {
         self.claude_resume_mode.unwrap_or(crate::state::ResumeMode::from_bool(self.claude_continue != Some(false)))
@@ -306,6 +319,13 @@ pub fn agent_profile_issue(program: &str, args: &str, startup: &str, is_project_
     (!is_project_default && fields.iter().any(|f| !f.trim().is_empty())).then_some(AgentProfileIssue::Custom)
 }
 
+/// Warum ein Agent diesen Vorlagen-Eintrag nicht starten darf, weil er eigene Startbefehle hat (#534): dieselbe Regel wie
+/// ein Profil mit Startbefehl ([`agent_profile_issue`]), nur ohne Ausnahme – Startbefehle der Vorlage hat kein Projekt
+/// als Standard. Ohne wirksame Startbefehle ([`TplItem::startup_lines`], z. B. bei Claude-Einträgen) `None`.
+pub fn agent_startup_issue(it: &TplItem) -> Option<AgentProfileIssue> {
+    agent_profile_issue("", "", it.startup_lines()?, false)
+}
+
 /// Gruppen-Vorlage speichern (Ordner → „Als Vorlage speichern …“): eine Gruppen-Vorlage gleichen Namens (ohne
 /// Groß-/Kleinschreibung) wird ersetzt; heißt eine Terminal-Vorlage so, bekommt die neue einen freien Namen
 /// (`Name #2`), statt sie still zu überschreiben. Gibt den verwendeten Namen zurück.
@@ -403,7 +423,8 @@ mod tests {
         let it = &old[0].items[0];
         assert_eq!((it.color, it.tags.len(), it.notes.as_str(), it.claude_opts.is_empty(), it.continue_last), (None, 0, "", true, false));
         let s = serde_json::to_string(&old).unwrap();
-        for k in ["terminal", "color", "tags", "notes", "claude_opts", "continue_last", "model"] {
+        assert_eq!(it.startup, "", "#534: fehlt = keine Startbefehle");
+        for k in ["terminal", "color", "tags", "notes", "claude_opts", "continue_last", "model", "startup"] {
             assert!(!s.contains(k), "{k} nicht geschrieben: {s}");
         }
     }
@@ -679,5 +700,43 @@ mod tests {
         let a = TplItem { claude: true, ..TplItem::default() }.agent_opts(&ClaudeOpts::default(), &defaults);
         assert!(a.extra.add_dirs.is_empty());
         assert_eq!(a.extra.flags, vec!["verbose".to_string()]);
+    }
+
+    /// #534: Startbefehle je Vorlagen-Eintrag – optional (ältere Dateien laden unverändert), Roundtrip, nachsichtig bei
+    /// falschem Typ, bereinigt wie bei Sitzungen; wirksam nur ohne Claude.
+    #[test]
+    fn startup_commands_are_optional_round_trip_and_only_apply_without_claude() {
+        let old: TplItem = serde_json::from_str(r#"{"name":"x","shell_id":"pwsh","cwd":"C:\\a"}"#).unwrap();
+        assert_eq!((old.startup.as_str(), old.startup_lines()), ("", None));
+        assert!(!serde_json::to_string(&old).unwrap().contains("startup"), "leer wird nicht geschrieben");
+        let it = TplItem { name: "Web".into(), startup: "cd frontend\nnpm run dev".into(), ..TplItem::default() };
+        let s = serde_json::to_string(&vec![Template::terminal("Web", it.clone())]).unwrap();
+        assert!(s.contains(r#""startup":"cd frontend\nnpm run dev""#), "{s}");
+        let back: Vec<Template> = serde_json::from_str(&s).unwrap();
+        assert_eq!(back[0].item(), Some(&it));
+        assert_eq!(back[0].items[0].startup_lines(), Some("cd frontend\nnpm run dev"));
+        // Falscher Typ: leer statt Ladefehler der ganzen Datei.
+        for bad in [r#"{"name":"x","startup":7}"#, r#"{"name":"x","startup":["a"]}"#, r#"{"name":"x","startup":null}"#] {
+            let t: TplItem = serde_json::from_str(bad).unwrap();
+            assert_eq!(t.startup, "", "{bad}");
+        }
+        // Bereinigt wie `state.json`: Zeilenenden, Steuerzeichen, leere Zeilen.
+        let t: TplItem = serde_json::from_str(r#"{"startup":"echo a  \r\n\r\n\u001b[31mecho b\u0003"}"#).unwrap();
+        assert_eq!(t.startup, "echo a\n[31mecho b");
+        // Claude-Einträge: nie wirksam (wie Sitzungen, #422), auch wenn eine Datei es mitbringt.
+        let c = TplItem { claude: true, ..it.clone() };
+        assert_eq!(c.startup_lines(), None);
+        assert_eq!(TplItem { startup: " \n ".into(), ..TplItem::default() }.startup_lines(), None);
+    }
+
+    /// #534: Ein Agent startet keine Vorlage mit Startbefehlen (wie ein Profil mit Startbefehl, ohne Ausnahme).
+    #[test]
+    fn agents_never_start_template_startup_commands() {
+        let it = TplItem { startup: "npm run dev".into(), ..TplItem::default() };
+        assert_eq!(agent_startup_issue(&it), Some(AgentProfileIssue::Custom));
+        let it = TplItem { startup: "claude --dangerously-skip-permissions".into(), ..TplItem::default() };
+        assert_eq!(agent_startup_issue(&it), Some(AgentProfileIssue::Dangerous));
+        assert_eq!(agent_startup_issue(&TplItem::default()), None);
+        assert_eq!(agent_startup_issue(&TplItem { claude: true, startup: "npm run dev".into(), ..TplItem::default() }), None, "Claude-Einträge: die Zeilen laufen nie");
     }
 }

@@ -34,15 +34,7 @@ Alle Schalter stehen unter *Einstellungen → Allgemein → Desktop-Integration*
 - **Bei der Anmeldung starten** (standardmäßig aus): ein LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (Instanzen mit `--profile`/`--data-dir` bekommen eine eigene Datei), der Paneldeck bei der nächsten Anmeldung minimiert startet. macOS meldet „Hintergrundobjekt hinzugefügt“ und führt ihn unter *Systemeinstellungen → Allgemein → Anmeldeobjekte*. Ausschalten entfernt die Datei wieder (eine Datei ohne die Paneldeck-Markierung wird nie angefasst). Solange Paneldeck aus dem Disk-Image oder einem verschobenen Ort (App Translocation) läuft, lässt er sich nicht einschalten – die App zuerst nach *Programme* ziehen.
 - **Benachrichtigungen** (standardmäßig an) laufen über `osascript`. Weil die App nicht signiert ist, erscheinen sie unter dem Namen **„Skript-Editor“**; erlauben (oder abschalten) unter *Systemeinstellungen → Mitteilungen → Skript-Editor*.
 - **Dateidialoge** (Export, Import, Ordner wählen) sind die von macOS.
-- **Finder: „In Paneldeck öffnen“** richtet Paneldeck in 2.5.0 nicht selbst ein. Als Schnellaktion lässt es sich in zwei Minuten anlegen:
-  1. *Automator* öffnen → *Neues Dokument* → **Schnellaktion**.
-  2. Oben: *Arbeitsablauf empfängt aktuelle* **Ordner** in **Finder**.
-  3. Die Aktion **Shell-Skript ausführen** hinzufügen, *Eingabe übergeben:* **als Argumente**, und eintragen:
-     ```sh
-     for f in "$@"; do /Applications/Paneldeck.app/Contents/MacOS/paneldeck --open "$f"; done
-     ```
-     (für „Mit Claude starten“ stattdessen `--claude --open`).
-  4. Als „In Paneldeck öffnen“ sichern. Es erscheint per Rechtsklick auf einen Ordner unter *Schnellaktionen* (bzw. *Dienste*). Ein laufendes Paneldeck öffnet den Ordner als neue Sitzung.
+- **Finder: Kontextmenü** *(seit 3.11.0, experimentell, bis es auf einem Mac getestet ist)*: Die Schalter unter *Einstellungen → Allgemein → Kontextmenü* ([Einträge](windows-integration.md#explorer-kontextmenü)) schreiben je Eintrag eine **Schnellaktion** nach `~/Library/Services` (Name „Paneldeck – …“; Rechtsklick → *Schnellaktionen* bzw. *Dienste*). Unterschiede: Der Finder zeigt keine Gruppe – jeder Eintrag steht einzeln mit dem Präfix „Paneldeck –“; die Dateiarten legt jede Schnellaktion fest (Ordner, PDFs, Bilder oder alle Dateien), die Anzahl prüft Paneldeck nach dem Klick. Eine Schnellaktion ohne Paneldeck-Markierung wird nie überschrieben oder entfernt. Solange Paneldeck aus dem Disk-Image oder einem verschobenen Ort läuft, lässt sich nichts einschalten – die App zuerst nach *Programme* ziehen. Eine vor 3.11.0 von Hand angelegte Schnellaktion (Automator, „Shell-Skript ausführen“ mit `--open`) übernimmt der erste Start, wenn sie dieses Paneldeck startet.
 
 ## API-Schlüssel von Chat-Servern
 API-Schlüssel werden nie im Klartext gespeichert. Paneldeck legt einen zufälligen Schlüssel in deinem **Anmelde-Schlüsselbund** ab (Objekt „Paneldeck“, Account „api-key-encryption“) und speichert die API-Schlüssel damit verschlüsselt in `settings.json`. Weil die App nicht signiert ist, fragt macOS evtl. einmal, ob Paneldeck dieses Objekt verwenden darf – *Immer erlauben* wählen. Nach einem Update kann die Frage wiederkommen (die Signatur der neuen Version ist eine andere). Gibt es keinen nutzbaren Schlüsselbund, fragt Paneldeck beim ersten Zugriff auf einen Schlüssel (nie beim Start) nach einem **Master-Passwort**, wie unter Linux.
@@ -67,7 +59,7 @@ Die Ketten-Regeln schützen vor gelenkten Agenten (Prompt Injection), nicht vor 
 - **Experimentell**, nicht signiert, nicht notarisiert.
 - Fenster: Paneldeck zeichnet seine eigene Titelleiste mit den Fensterknöpfen rechts (wie unter Windows), nicht die macOS-„Ampel“.
 - Tastatur: App-Kürzel nutzen weiterhin **Ctrl** (wie unter Windows/Linux), nicht Cmd.
-- Finder-Integration nur von Hand (siehe oben).
+- Finder-Schnellaktionen sind auf einem echten Mac noch ungetestet (siehe oben).
 - Ein Klick auf einen Pfad im Terminal startet nie ein Programm: Apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, Installer (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, Shell-Skripte und jede Datei mit Ausführungsrecht werden nur im Finder gezeigt.
 - Benachrichtigungen erscheinen als „Skript-Editor“.
 - Installierte Festbreitenschriften werden aus `/System/Library/Fonts`, `/Library/Fonts` und `~/Library/Fonts` gelesen.

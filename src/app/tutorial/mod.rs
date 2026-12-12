@@ -84,6 +84,8 @@ pub(super) struct Tut {
     /// Die Tour hat den Dialog „Neue Sitzung“ geöffnet (`Prep::NewDialog`, #422): beim nächsten Schritt ohne diese
     /// Vorbereitung und am Ende wieder schließen.
     new_dialog: bool,
+    /// Die Tour hat den Editor einer neuen Terminal-Vorlage geöffnet (`Prep::TplEditor`, #534): wie `new_dialog`.
+    tpl_form: bool,
     #[cfg(feature = "tutorial-test")]
     hook: hook::Hook,
 }
@@ -203,6 +205,7 @@ impl App {
             && !self.prompts_open
             && !self.templates_open
             && self.session_settings.is_none()
+            && self.tpl.form.is_none()
     }
 
     fn tut_load(&mut self) {
@@ -397,6 +400,10 @@ impl App {
         if std::mem::take(&mut self.tut.new_dialog) {
             self.new_dialog = None;
         }
+        // Von der Tour geöffneten Vorlagen-Editor schließen (#534; gespeichert wird nichts).
+        if std::mem::take(&mut self.tut.tpl_form) {
+            self.tpl.form = None;
+        }
         // Beispieldatei des Editors: ohne eigene Änderungen gleich weg, sonst entscheidet die Rückfrage.
         self.tut_drop_sample(false);
         self.tut_save();
@@ -556,6 +563,11 @@ impl App {
         if ours && !preps.contains(&Prep::NewDialog) {
             self.new_dialog = None;
         }
+        // Ebenso den Vorlagen-Editor (#534).
+        let ours_tpl = std::mem::take(&mut self.tut.tpl_form);
+        if ours_tpl && !preps.contains(&Prep::TplEditor) {
+            self.tpl.form = None;
+        }
         for p in preps {
             match *p {
                 Prep::Terminals => self.set_mode(titlebar::Mode::Terminals),
@@ -646,6 +658,25 @@ impl App {
                         None => {
                             self.new_dialog = Some(NewDialog::new(self.settings.default_shell.clone(), false, self.dialog_claude_opts()));
                             self.tut.new_dialog = true;
+                        }
+                    }
+                }
+                Prep::TplEditor => {
+                    // Wie „Neue Terminal-Vorlage“, immer ohne Claude: nur dann zeigt der Editor die „Startbefehle“. Ein schon
+                    // offener Editor bleibt (mit seinen Eingaben); einen, den der Nutzer selbst geöffnet hat, schließt die
+                    // Tour später nicht. Bei einem Claude-Eintrag zeigt der Schritt kein Ziel (nichts wird umgestellt).
+                    match self.tpl.form.as_mut() {
+                        Some(f) => {
+                            if f.terminal && !f.item.claude {
+                                super::opts_tabs::set(ctx, "tpled", super::opts_tabs::Tab::General);
+                            }
+                            self.tut.tpl_form = ours_tpl;
+                        }
+                        None => {
+                            let mut f = super::tpl_lib::TplForm::blank();
+                            f.item.claude = false;
+                            self.tpl.form = Some(f);
+                            self.tut.tpl_form = true;
                         }
                     }
                 }

@@ -32,6 +32,11 @@ Svr Options:
 
 Context Options:
   -m, --model <string>          path to full model
+  --diffusion-model <string>    path to the standalone diffusion model
+  --clip_l <string>             path to the clip-l text encoder
+  --clip_g <string>             path to the clip-g text encoder
+  --t5xxl <string>              path to the t5xxl text encoder
+  --control-net <string>        path to control net model
   --vae <string>                path to standalone vae model
   --embd-dir <string>           textual inversion embeddings directory
   --hires-upscalers-dir <string>
@@ -85,6 +90,8 @@ struct Server {
     next: Mutex<u64>,
     loras: Vec<(String, String)>,
     model: String,
+    /// Mit `--control-net` gestartet (#484): nur dann nimmt der Server `control_image` an.
+    control: bool,
 }
 
 fn respond(s: &mut TcpStream, code: u16, body: &str) {
@@ -139,6 +146,9 @@ fn handle(mut s: TcpStream, srv: Arc<Server>) {
         let Ok(req) = serde_json::from_slice::<serde_json::Value>(&body) else { return respond(&mut s, 400, r#"{"error":"invalid json","code":"invalid_request"}"#) };
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("fake-sd-requests.jsonl") {
             let _ = writeln!(f, "{req}");
+        }
+        if req.get("control_image").is_some_and(|c| !c.is_null()) && !srv.control {
+            return respond(&mut s, 400, r#"{"error":"control_image needs --control-net","code":"invalid_request"}"#);
         }
         for l in req["lora"].as_array().cloned().unwrap_or_default() {
             let p = l["path"].as_str().unwrap_or("");
@@ -256,7 +266,11 @@ fn main() {
     if let Some(m) = arg(&args, &["-M", "--mode"]) {
         return cli(&args, &m);
     }
-    let model = arg(&args, &["-m", "--model"]).unwrap_or_default();
+    let model = arg(&args, &["-m", "--model", "--diffusion-model"]).unwrap_or_default();
+    // Startargumente für die Tests (#484: Text-Encoder, ControlNet)
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("fake-sd-args.txt") {
+        let _ = writeln!(f, "{}", args.join(" "));
+    }
     let name = std::path::Path::new(&model).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     println!("[INFO ] loading model from '{model}'");
     if name.contains("crash") {
@@ -281,7 +295,7 @@ fn main() {
             }
         }
     }
-    let srv = Arc::new(Server { key, jobs: Arc::default(), next: Mutex::new(0), loras, model: name });
+    let srv = Arc::new(Server { key, jobs: Arc::default(), next: Mutex::new(0), loras, model: name, control: arg(&args, &["--control-net"]).is_some() });
     let l = TcpListener::bind((ip.as_str(), port)).expect("bind");
     println!("[INFO ] listening on {ip}:{port}");
     for s in l.incoming().flatten() {

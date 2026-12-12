@@ -333,7 +333,8 @@ mod tests {
                 let opts = FieldOpts { known_prefix: Some(&prefix), max_height: Some(200.0), ..Default::default() };
                 frame(|ui| {
                     let out = rich_text_field_ex(ui, "f", &mut t, &mut m, &opts);
-                    assert_eq!(out.render, RenderOutput::default());
+                    // Ohne Eingabe kein Klick (Blockpositionen und Anker füllt die Darstellung seit #526 immer).
+                    assert!(out.render.clicked_ticket.is_none() && out.render.clicked_url.is_none() && out.render.clicked_link.is_none(), "{:?}", out.render);
                 });
                 assert_eq!(t, text, "ohne Eingabe bleibt der Text unverändert");
                 assert_eq!(m, mode);

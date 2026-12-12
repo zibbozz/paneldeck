@@ -674,7 +674,7 @@ impl App {
                 if lingering.is_empty() {
                     actions.push(Action::Restart(id));
                 } else {
-                    self.reload_ask = Some(session_settings::ReloadAsk { id, after_settings: true, detached: false, lingering });
+                    self.reload_ask = Some(session_settings::ReloadAsk { id, after_settings: true, detached: false, lingering, admin: None });
                 }
             }
             LiveOut::SetNow => {

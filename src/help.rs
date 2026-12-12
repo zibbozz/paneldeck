@@ -18,6 +18,7 @@ Options:
   --open <folder>         Open a new session in <folder> (a file opens its folder).
   --claude                With --open: start Claude Code in the new session.
   --edit <file>           Open <file> in a new tab of the Editor tab.
+  --ctx <action> <path…>  Run an entry of the context menu with the given paths.
   --tray                  Start minimized in the tray.
   --no-tray               No tray icon for this start.
   --data-dir <folder>     Use <folder> as the data folder.
@@ -65,8 +66,18 @@ Details and examples:
   --edit <file>
     Opens <file> in a new tab of the Editor tab of the running Paneldeck (or starts
     it); a file that is already open gets the focus instead. Not together with --open
-    or --claude. The Explorer entry "Open in Paneldeck editor" uses this.
+    or --claude. The context menu entry "Open in Paneldeck" uses this.
       paneldeck.exe --edit "C:\Dev\my-app\README.md"
+
+  --ctx <action> <path…>
+    Runs an entry of the context menu (Settings → General → Context menu) in the
+    running Paneldeck (or starts it) with all following paths. Single calls of the
+    same action within 300 ms are combined (Explorer starts one process per file).
+    Actions: chat, editor_folder, project, compare, img2img, to_chat, pdf_merge,
+    pdf_compress, images_to_pdf, pdf_to_images, pdf_tools, terminal:<profile id>.
+    Every word after the action is a path (also one starting with -): put options
+    such as --profile before --ctx.
+      paneldeck.exe --ctx compare "C:\Dev\a.txt" "C:\Dev\b.txt"
 
   --tray
     Starts minimized to the tray icon (used by "Start with Windows"). If Paneldeck
@@ -142,6 +153,7 @@ Optionen:
   --open <ordner>         Neue Sitzung in <ordner> öffnen (eine Datei öffnet ihren Ordner).
   --claude                Mit --open: Claude Code in der neuen Sitzung starten.
   --edit <datei>          <datei> in einem neuen Tab des Editor-Reiters öffnen.
+  --ctx <aktion> <pfad…>  Eintrag des Kontextmenüs mit den Pfaden ausführen.
   --tray                  Minimiert im Tray starten.
   --no-tray               Kein Tray-Symbol für diesen Start.
   --data-dir <ordner>     <ordner> als Datenordner verwenden.
@@ -189,8 +201,18 @@ Einzelheiten und Beispiele:
   --edit <datei>
     Öffnet <datei> im laufenden Paneldeck (oder nach dem Start) in einem neuen Tab des
     Editor-Reiters; eine schon offene Datei bekommt stattdessen den Fokus. Nicht zusammen
-    mit --open oder --claude. Der Explorer-Eintrag „In Paneldeck-Editor öffnen“ nutzt das.
+    mit --open oder --claude. Der Kontextmenü-Eintrag „In Paneldeck öffnen“ nutzt das.
       paneldeck.exe --edit "C:\Dev\meine-app\README.md"
+
+  --ctx <aktion> <pfad…>
+    Führt einen Eintrag des Kontextmenüs (Einstellungen → Allgemein → Kontextmenü) im
+    laufenden Paneldeck (oder nach dem Start) mit allen folgenden Pfaden aus. Einzelne
+    Aufrufe derselben Aktion innerhalb von 300 ms werden zusammengefasst (der Explorer
+    startet je Datei einen Prozess). Aktionen: chat, editor_folder, project, compare,
+    img2img, to_chat, pdf_merge, pdf_compress, images_to_pdf, pdf_to_images, pdf_tools,
+    terminal:<Profil-ID>. Jedes Wort nach der Aktion ist ein Pfad (auch eines mit -
+    am Anfang): Optionen wie --profile stehen vor --ctx.
+      paneldeck.exe --ctx compare "C:\Dev\a.txt" "C:\Dev\b.txt"
 
   --tray
     Startet minimiert im Tray (so startet „Mit Windows starten“). Läuft Paneldeck
@@ -265,7 +287,7 @@ mod tests {
 
     #[test]
     fn every_option_in_both_languages() {
-        let opts = ["--open", "--claude", "--edit", "--tray", "--no-tray", "--data-dir", "--profile", "--backup-dir", "--lang", "--reset-settings", "--no-update-check", "--version", "--help", "-h", "-?", "mcp", "PANELDECK_DATA", "%APPDATA%", "paneldeck-data"];
+        let opts = ["--open", "--claude", "--edit", "--ctx", "--tray", "--no-tray", "--data-dir", "--profile", "--backup-dir", "--lang", "--reset-settings", "--no-update-check", "--version", "--help", "-h", "-?", "mcp", "PANELDECK_DATA", "%APPDATA%", "paneldeck-data"];
         for l in [Lang::En, Lang::De] {
             let t = text(l);
             assert!(t.contains(env!("CARGO_PKG_VERSION")));

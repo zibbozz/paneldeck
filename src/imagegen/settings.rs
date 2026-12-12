@@ -11,7 +11,8 @@
 //!   "memory_check": false,                 // Speicherkonflikt mit Sprachmodellen nicht prüfen (Standard: prüfen)
 //!   "reload_llm": false,                   // vorübergehend entladenes Sprachmodell danach nicht wieder laden (Standard: laden)
 //!   "backup_gallery": true,                // Galerie-Bilder in die Vollsicherung (Standard: nein; gallery.db immer)
-//!   "notify_done": true                    // Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard: nein)
+//!   "notify_done": true,                   // Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard: nein)
+//!   "wildcards": true                      // Wildcards/dynamische Prompts in eigenen Aufträgen (#484; Standard: nein)
 //! }
 //! ```
 
@@ -110,9 +111,17 @@ pub struct ImageGenSettings {
     /// Bilder der Galerie in die Vollsicherung aufnehmen (die Datenbank `gallery.db` immer).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub backup_gallery: bool,
+    /// Agenten (MCP und Chats) dürfen Bilder erzeugen und ihre eigenen Bilder lesen (#484, Welle 2). Eingreifend, darum
+    /// standardmäßig aus; ohne den Schalter liefern die Bild-Werkzeuge `forbidden` (Grund `switch_off`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agents: bool,
     /// Systembenachrichtigung, wenn ein Bildauftrag fertig ist (Standard aus).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub notify_done: bool,
+    /// Wildcards und dynamische Prompts (`__name__`, `{a|b}`; #484). Standard aus: sonst änderten Klammern in
+    /// bestehenden Prompts ihre Bedeutung.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wildcards: bool,
 }
 
 fn is_cpu(b: &Build) -> bool {
@@ -125,7 +134,7 @@ fn is_true(b: &bool) -> bool {
 
 impl Default for ImageGenSettings {
     fn default() -> Self {
-        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, notify_done: false }
+        ImageGenSettings { program: String::new(), build: Build::Cpu, idle_minutes: None, models_dir: String::new(), extra_dirs: Vec::new(), memory_check: true, reload_llm: true, backup_gallery: false, agents: false, notify_done: false, wildcards: false }
     }
 }
 
@@ -145,7 +154,9 @@ impl ImageGenSettings {
             reload_llm: o.get("reload_llm").and_then(Value::as_bool).unwrap_or(true),
             // Nur ein echtes `true` schaltet ein.
             backup_gallery: o.get("backup_gallery").and_then(Value::as_bool).unwrap_or(false),
+            agents: o.get("agents").and_then(Value::as_bool).unwrap_or(false),
             notify_done: o.get("notify_done").and_then(Value::as_bool).unwrap_or(false),
+            wildcards: o.get("wildcards").and_then(Value::as_bool).unwrap_or(false),
         };
         s.sanitize();
         s
@@ -251,6 +262,13 @@ mod tests {
         assert_eq!(j, json!({"build": "cuda", "idle_minutes": 0, "memory_check": false, "reload_llm": false, "backup_gallery": true, "notify_done": true}));
         assert!(!ImageGenSettings::from_value(&json!({"notify_done": 1})).notify_done);
         assert!(!ImageGenSettings::from_value(&json!({"backup_gallery": "yes"})).backup_gallery, "nur ein echtes true");
+        // #484: Agenten standardmäßig aus, nur ein echtes true schaltet ein
+        assert!(!d.agents && !ImageGenSettings::from_value(&json!({"agents": 1})).agents);
+        let a = ImageGenSettings { agents: true, ..Default::default() };
+        assert_eq!(serde_json::to_value(&a).unwrap(), json!({"agents": true}));
+        assert_eq!(ImageGenSettings::from_value(&json!({"agents": true})), a);
+        // Wildcards: Standard aus, nur ein echtes true
+        assert!(!d.wildcards && !ImageGenSettings::from_value(&json!({"wildcards": "yes"})).wildcards && ImageGenSettings::from_value(&json!({"wildcards": true})).wildcards);
         assert_eq!(ImageGenSettings::from_value(&j), s);
         assert_eq!(Build::Cuda.effective(), if cfg!(windows) { Build::Cuda } else { Build::Cpu });
     }

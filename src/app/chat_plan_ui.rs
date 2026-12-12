@@ -115,7 +115,7 @@ pub(super) fn plan_card(ui: &mut Ui, session: u64, p: &Plan, doc: &markdown::Doc
             ui.label(RichText::new(st).small().color(col));
         });
         ui.add_space(4.0);
-        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")) };
+        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
         let o = markdown::render(ui, doc, &opts);
         if let Some(u) = o.clicked_url {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));

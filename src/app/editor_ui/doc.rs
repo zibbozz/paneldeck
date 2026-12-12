@@ -38,6 +38,8 @@ pub(crate) struct DocInfo {
     pub disk_deleted: bool,
     /// Schon gelesen (sonst stehen Kodierung/Zeilen noch nicht fest).
     pub loaded: bool,
+    /// PDF (#523): geladen als PDF-Reiter, oder noch nicht geladen mit Endung `.pdf`.
+    pub pdf: bool,
 }
 
 /// Anzeige der Statusleiste.
@@ -165,6 +167,8 @@ pub(crate) struct DocEntry {
     pub(super) width: super::hscroll::DocWidth,
     /// Speichern bzw. Neu laden einer WSL-Datei im Hilfsthread (#392; langsames Dateisystem, nie im UI-Thread).
     disk_job: Option<DiskJob>,
+    /// PDF-Reiter (#523): ist die Datei ein PDF (nach dem Inhalt), liegt hier sein Zustand und `doc` bleibt leer.
+    pub pdf: Option<Box<super::pdf_tab::PdfTab>>,
 }
 
 /// Lesen bzw. Schreiben einer WSL-Datei im Hilfsthread (#392).
@@ -344,7 +348,7 @@ pub(super) const BACKGROUND_BYTES: u64 = 4 * 1024 * 1024;
 
 impl DocEntry {
     fn blank(path: Option<PathBuf>, untitled: u32) -> Self {
-        DocEntry { path, untitled, doc: None, load_error: None, pending_hot: None, initial_text: None, hot: Default::default(), opened_by_agent: false, agent_edited: false, agent_note_dismissed: false, large_dismissed: false, disk_conflict: false, disk_deleted: false, edited_at: None, touched: false, loading: None, restoring: None, scratch: Selections::default(), syntax: SyntaxDoc::default(), marks: Default::default(), width: Default::default(), disk_job: None }
+        DocEntry { path, untitled, doc: None, load_error: None, pending_hot: None, initial_text: None, hot: Default::default(), opened_by_agent: false, agent_edited: false, agent_note_dismissed: false, large_dismissed: false, disk_conflict: false, disk_deleted: false, edited_at: None, touched: false, loading: None, restoring: None, scratch: Selections::default(), syntax: SyntaxDoc::default(), marks: Default::default(), width: Default::default(), disk_job: None, pdf: None }
     }
 
     /// Noch nicht gelesenes Dokument (Datei und/oder Hot-Exit-Inhalt).
@@ -391,7 +395,7 @@ impl DocEntry {
     }
 
     fn load(&mut self, prefs: &super::EditorPrefs, wait: bool) {
-        if self.doc.is_some() || self.load_error.is_some() {
+        if self.doc.is_some() || self.load_error.is_some() || self.pdf.is_some() {
             return;
         }
         if let Some(rx) = &self.loading {
@@ -430,6 +434,20 @@ impl DocEntry {
                     self.pending_hot = None;
                 }
             }
+        }
+        // PDF (#523): nach dem Inhalt erkannt (`%PDF-` in den ersten 1024 Bytes). Nicht für WSL-Dateien (die liest der
+        // UI-Thread nie) und nicht, wenn ungespeicherter Text aus dem Hot-Exit-Speicher wartet.
+        if self.pending_hot.is_none()
+            && let Some(p) = self.path.clone().filter(|p| !is_wsl_path(p) && crate::pdf::sniff_file(p))
+        {
+            match super::pdf_tab::PdfTab::open(&p, Some(&crate::paths::get().path)) {
+                Ok(t) => {
+                    self.pdf = Some(Box::new(t));
+                    self.touched = true;
+                }
+                Err(e) => self.load_error = Some(e),
+            }
+            return;
         }
         let opts = open_options(prefs);
         // Ungespeicherter Inhalt aus dem letzten Lauf (Hot Exit) geht vor der Datei. Bei WSL-Dateien (#392) im
@@ -494,6 +512,9 @@ impl DocEntry {
     }
 
     pub fn dirty(&self) -> bool {
+        if let Some(p) = &self.pdf {
+            return p.dirty();
+        }
         match &self.doc {
             Some(d) => d.is_dirty() || (self.path.is_none() && d.len_chars() > 0),
             None => self.pending_hot.is_some() || self.initial_text.as_ref().is_some_and(|t| !t.is_empty()),
@@ -530,7 +551,7 @@ impl DocEntry {
                 let eol = if d.load_info().eol_stats.is_mixed() && !d.is_dirty() { "mixed" } else if d.eol() == core::LineEnding::CrLf { "crlf" } else { "lf" };
                 (d.encoding().id().to_string(), eol.to_string(), d.len_lines(), d.len_bytes())
             }
-            None => (String::new(), String::new(), 0, 0),
+            None => (String::new(), String::new(), 0, self.pdf.as_ref().map(|p| p.bytes.len()).unwrap_or(0)),
         };
         let read_only = self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| m.permissions().readonly());
         DocInfo {
@@ -550,7 +571,8 @@ impl DocEntry {
             read_only,
             disk_changed: self.disk_conflict,
             disk_deleted: self.disk_deleted,
-            loaded: self.doc.is_some(),
+            loaded: self.doc.is_some() || self.pdf.is_some(),
+            pdf: self.pdf.is_some() || (self.doc.is_none() && self.load_error.is_none() && self.path.as_deref().is_some_and(crate::pdf::has_pdf_extension)),
         }
     }
 
