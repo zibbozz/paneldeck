@@ -601,9 +601,9 @@ fn filter_ocr_words(words: Vec<OcrWord>, px_rects: &[(u32, u32, u32, u32)], term
 /// Legt eine reine Bildseite an (MediaBox = angezeigte Größe in Punkt, keine Drehung), optional mit unsichtbarer
 /// Textebene (Helvetica, Darstellungsmodus 3).
 fn add_image_page(dst: &mut Document, img: &Bitmap, (w_pt, h_pt): (f32, f32), words: &[OcrWord]) -> ObjectId {
-    let gray = img.rgb.chunks_exact(3).all(|p| p[0] == p[1] && p[1] == p[2]);
+    let gray = img.rgb.as_chunks::<3>().0.iter().all(|p| p[0] == p[1] && p[1] == p[2]);
     let (cs, samples): (&[u8], Vec<u8>) = if gray {
-        (b"DeviceGray", img.rgb.chunks_exact(3).map(|p| p[0]).collect())
+        (b"DeviceGray", img.rgb.as_chunks::<3>().0.iter().map(|p| p[0]).collect())
     } else {
         (b"DeviceRGB", img.rgb.clone())
     };

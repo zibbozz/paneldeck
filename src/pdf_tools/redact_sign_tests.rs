@@ -132,7 +132,7 @@ fn trust_candidate_follows_the_chain() {
     let (ca, _) = self_signed_p256("Test-CA", false);
     let leaf = issued_by("Test-CA", "Erika");
     // Stammzertifikat in der Signatur mitgeliefert → es ist der Kandidat.
-    assert_eq!(trust::candidate(&leaf, &[ca.clone()]), Some(ca));
+    assert_eq!(trust::candidate(&leaf, std::slice::from_ref(&ca)), Some(ca));
     // Fehlt es, gibt es keinen Kandidaten (Datei von Hand hinzufügen).
     assert_eq!(trust::candidate(&leaf, &[]), None);
     assert_eq!(trust::candidate(b"kaputt", &[]), None);

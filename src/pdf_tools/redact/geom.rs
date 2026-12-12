@@ -63,7 +63,7 @@ impl Rect {
         r.is_finite().then_some(r)
     }
 
-    pub fn to_pdf(&self) -> Object {
+    pub fn to_pdf(self) -> Object {
         Object::Array(vec![self.x0.into(), self.y0.into(), self.x1.into(), self.y1.into()])
     }
 }
@@ -154,7 +154,7 @@ impl PageGeom {
 
     /// Punkt im Benutzerraum → Bildkoordinaten (Ursprung oben links, y nach unten) für ein Bild der Größe
     /// `size` (Pixel), das die ganze angezeigte Seite zeigt.
-    pub fn to_image(&self, x: f32, y: f32, size: (u32, u32)) -> (f32, f32) {
+    pub fn to_image(self, x: f32, y: f32, size: (u32, u32)) -> (f32, f32) {
         let (cw, ch) = (self.crop.width(), self.crop.height());
         let (u, v) = (x - self.crop.x0, y - self.crop.y0);
         // Ungedrehte Anzeige: (u, ch - v); danach im Uhrzeigersinn drehen.
@@ -169,7 +169,7 @@ impl PageGeom {
 
     /// Rechteck im Benutzerraum → ganzzahliges Pixelrechteck `(x0, y0, x1, y1)` (x1/y1 exklusiv), nach außen gerundet
     /// plus `pad` Pixel Rand, auf das Bild beschnitten. `None`, wenn es außerhalb liegt.
-    pub fn to_pixels(&self, r: &Rect, size: (u32, u32), pad: u32) -> Option<(u32, u32, u32, u32)> {
+    pub fn to_pixels(self, r: &Rect, size: (u32, u32), pad: u32) -> Option<(u32, u32, u32, u32)> {
         let (ax, ay) = self.to_image(r.x0, r.y0, size);
         let (bx, by) = self.to_image(r.x1, r.y1, size);
         let (x0, x1) = (ax.min(bx).floor() - pad as f32, ax.max(bx).ceil() + pad as f32);

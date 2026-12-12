@@ -186,7 +186,7 @@ fn key_kind(key: NCRYPT_KEY_HANDLE) -> Result<Kind, SignError> {
     };
     // NCRYPT_ALGORITHM_GROUP_PROPERTY heißt "Algorithm Group" (mit Leerzeichen).
     let group: String = get("Algorithm Group")
-        .map(|b| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|u| *u != 0).collect::<Vec<_>>()))
+        .map(|b| String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect::<Vec<_>>()))
         .unwrap_or_default();
     let bits = get("Length").filter(|b| b.len() == 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0);
     match (group.as_str(), bits) {

@@ -46,7 +46,7 @@ impl PageRasterizer for PdfiumRasterizer<'_> {
             return Err("PDFium-Bild hat eine unerwartete Länge".into());
         }
         let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-        for p in rgba.chunks_exact(4) {
+        for p in rgba.as_chunks::<4>().0 {
             // Auf Weiß zusammensetzen (der Hintergrund ist schon weiß, Alpha sollte 255 sein).
             let a = p[3] as u32;
             for c in &p[..3] {
