@@ -1,4 +1,5 @@
-//! PDF-Werkzeuge (#524): Umwandeln, Komprimieren, Schützen/Entsperren, Vergleichen, OCR und Stapel (Teil 1) sowie
+//! PDF-Werkzeuge (#524): Umwandeln, Komprimieren, Schützen/Entsperren, Vergleichen, OCR, Zusammenfügen ([`merge`]) und
+//! Stapel (Teil 1) sowie
 //! Schwärzen ([`redact`]) und digitale Signatur ([`sign`], PAdES B-B, offline) (Teil 2).
 //!
 //! **Reine Funktionen ohne egui:** Eingabedatei(en) + Optionen → Ausgabedatei(en) + Bericht. Die Oberfläche
@@ -25,6 +26,7 @@ pub mod convert;
 pub mod font;
 pub mod job;
 pub mod markdown;
+pub mod merge;
 pub mod ocr;
 pub mod ocr_models;
 pub mod protect;
@@ -35,6 +37,8 @@ pub mod streams;
 pub mod trust;
 pub mod worker;
 
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod redact_sign_tests;
 #[cfg(test)]

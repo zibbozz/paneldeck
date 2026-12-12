@@ -2,11 +2,13 @@
 
 # PDF tools
 
-The window **PDF tools** converts, compresses, protects, compares, recognizes, redacts and digitally signs PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). *(Since 3.11.0.)*
+The window **PDF tools** converts, merges, compresses, protects, compares, recognizes, redacts and digitally signs PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). *(Since 3.11.0.)*
 
 On the left is the tool list with a search field. On the right: the files, the options of the tool, the output and **Start**. Below, a line per file shows the result, the files written (click = show in folder) and notes.
 
 Several files are a **batch**: every file is processed on its own, a failing file does not stop the others, and the report says which ones failed and why.
+
+The **file list** keeps the order you choose: drag a row by its grip (the three lines on the left) or use ↑/↓; ✕ removes a file. The order matters for *Merge PDFs* and *Images → PDF* (one PDF).
 
 ## Tools
 
@@ -18,6 +20,7 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 | PDF → Markdown | Like PDF → text, plus a heuristic: larger font sizes become headings (up to four levels), bullets and numbers become lists, hyphenated words at line ends are joined. |
 | PDF → images | Every page (or a page range) as PNG or JPEG at 72–600 dpi. Very large pages get a lower resolution so an image stays below 120 megapixels. Needs PDFium. |
 | Extract images | Embedded images as files: JPEG and JPEG 2000 unchanged, everything else as PNG. Images Paneldeck cannot decode (e.g. CCITT, JBIG2) are counted as skipped. |
+| Merge PDFs | Two or more PDFs into **one new PDF**, in the order of the file list; the same file may appear more than once (e.g. a cover page at the front and the back). *Bookmark per file* (on by default): a bookmark with the file name that jumps to the file's first page, with the file's own bookmarks below it; off: the existing bookmarks one after another. Named link targets are resolved per file, so links and bookmarks keep pointing at the right page. Form fields whose name already appears in an earlier file are renamed (`name_2`, …) – in one PDF equal names would share one value. Password-protected or permission-locked PDFs must be unlocked first; such files and damaged files are reported per file and then **nothing** is written. Digital signatures of the inputs are not valid in the result (the report says so; the originals stay valid). Not carried over: tags (accessibility structure), file attachments, page labels, the layer list (all layers stay visible), document scripts and open actions – the report names what was there. The result is `<first file>-merged.pdf` next to the first file (or in the target folder), never overwritten. |
 | Compress | *Lossless*: remove unused objects, compress streams, merge identical streams. *Screen* (96 dpi), *Standard* (150 dpi), *Print* (300 dpi): additionally, colour and grey images that have more pixels than needed for their size on the page are scaled down and stored as JPEG – only when that makes them smaller. If the whole file does not get smaller, nothing is written and the report says so. |
 | Protect | AES-256 (PDF 2.0 / Acrobat X and later). *Open password*: needed to open the file. *Owner password*: needed to change the permissions; without it a random one is used. Without an open password the file opens freely and only the permissions apply – they are only a hint, many readers ignore them. An already protected file cannot be protected again: unlock it first. |
 | Unlock | Removes the protection when you know a password. A file that only has permissions (opens without a password) needs the **owner password**. |
@@ -32,7 +35,7 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 
 - **Next to the source** (default) or in a **target folder**.
 - A **suffix** is added to the file name (default per tool, e.g. `-compressed`). Converted files keep the name with the new extension (`report.md` → `report.pdf`); pages and images get `-p1`, `-p2` …
-- Paneldeck **never overwrites** an existing file or the source: it picks `name (2).pdf` instead. Only with *Overwrite existing files (including the source!)* ticked does it replace files – the file is written to a temporary file first and then swapped in.
+- Paneldeck **never overwrites** an existing file or the source: it picks `name (2).pdf` instead. Only with *Overwrite existing files (including the source!)* ticked does it replace files – the file is written to a temporary file first and then swapped in. *Merge PDFs*, *Redact* and *Digitally sign* have no such option: their result is always a new file.
 
 ## Passwords
 
@@ -61,9 +64,9 @@ PDFs from elsewhere are treated as hostile input:
 
 ## Agents (MCP)
 
-With the level **Control** (area *General*) agents can run the PDF tools with the MCP tool `pdf_tool`: images/text → PDF, PDF → text/Markdown/images, extract images, compress, compare and OCR – on up to 50 files per call; the call waits for the result (`timeout_seconds`, default 600). The rules:
+With the level **Control** (area *General*) agents can run the PDF tools with the MCP tool `pdf_tool`: images/text → PDF, PDF → text/Markdown/images, extract images, compress, compare, OCR and merge – on up to 50 files per call; the call waits for the result (`timeout_seconds`, default 600). The rules:
 
-- Results are always **new files** next to the source (with the tool's suffix, or `name (2).pdf` if the name exists); nothing is overwritten and there is no target folder.
+- Results are always **new files** next to the source (with the tool's suffix, or `name (2).pdf` if the name exists; *merge* next to the first file); nothing is overwritten and there is no target folder.
 - **Never** protect, unlock, redact or sign, and **never passwords** – password-protected PDFs fail.
 - Only files whose extension fits the tool (images, `.txt`/`.md`/… or `.pdf`). Files in Paneldeck's data folder, in locked projects and in projects the agent may only read are refused.
 - Every call is in the call log (*Settings → Agents*). For chats with local models the tool is off by default and can be ticked per model.

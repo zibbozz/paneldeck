@@ -2,8 +2,8 @@
 //!
 //! Regeln (nicht aufweichen):
 //! - **Nie** Schützen, Entsperren, Schwärzen oder Signieren – und **nie Passwörter** über MCP (geschützte PDFs scheitern).
-//! - Ergebnis **immer neue Dateien** neben der Quelle (Anhang wie im Fenster, bei vorhandenem Namen ` (2)` …); nie
-//!   überschreiben, kein eigener Zielordner.
+//! - Ergebnis **immer neue Dateien** neben der Quelle (Anhang wie im Fenster, bei vorhandenem Namen ` (2)` …; beim
+//!   Zusammenfügen neben der ersten Datei); nie überschreiben, kein eigener Zielordner.
 //! - Nur passende Dateiendungen je Werkzeug (Bilder / Text / PDF) – so liest kein Agent über *Text → PDF* beliebige
 //!   Dateien (z. B. `ipc.json`) aus. Pfade im Datenordner, in gesperrten und in nur lesbaren Projekten prüft der Hub
 //!   (`app/mcp/pdf.rs`), bevor der Auftrag startet.
@@ -18,6 +18,7 @@ use super::convert::pdf_images::{RasterFormat, RenderOpts};
 use super::convert::pdf_text::PdfTextOpts;
 use super::convert::text_pdf::TextOpts;
 use super::job::{Event, FileReport, Job, Tool};
+use super::merge::MergeOpts;
 use super::ocr::{EngineChoice, OcrOpts, TextOut};
 use super::OutputOpts;
 use serde_json::{json, Map, Value};
@@ -32,7 +33,7 @@ pub const MAX_FILES: usize = 50;
 pub const DEFAULT_TIMEOUT: u64 = 600;
 pub const MAX_TIMEOUT: u64 = 3600;
 /// Werkzeuge für Agenten.
-pub const TOOLS: [&str; 9] = ["images_to_pdf", "text_to_pdf", "pdf_to_text", "pdf_to_markdown", "pdf_to_images", "extract_images", "compress", "compare", "ocr"];
+pub const TOOLS: [&str; 10] = ["images_to_pdf", "text_to_pdf", "pdf_to_text", "pdf_to_markdown", "pdf_to_images", "extract_images", "compress", "compare", "ocr", "merge"];
 /// Für Agenten nie (Entscheidung M): Passwörter bzw. nicht umkehrbar.
 pub const REFUSED: [&str; 4] = ["protect", "unlock", "redact", "sign"];
 /// Endungen für Text/Markdown → PDF (wie im Fenster).
@@ -66,6 +67,7 @@ pub fn suffix(tool: &str) -> String {
     match tool {
         "compress" => super::tr("-komprimiert", "-compressed"),
         "ocr" => "-ocr".into(),
+        "merge" => super::tr("-zusammengefügt", "-merged"),
         _ => String::new(),
     }
 }
@@ -142,7 +144,8 @@ pub fn plan(args: &Value, models_dir: Option<PathBuf>) -> Result<Plan, AgentErro
             return Err(bad(&format!("{}: Endung passt nicht zu {tool} (erlaubt: {})", f.display(), exts.join(", ")), &format!("{}: extension does not fit {tool} (allowed: {})", f.display(), exts.join(", "))));
         }
     }
-    if files.iter().enumerate().any(|(i, f)| files[..i].contains(f)) {
+    // Beim Zusammenfügen darf eine Datei mehrfach vorkommen (z. B. ein Deckblatt vorne und hinten).
+    if tool != "merge" && files.iter().enumerate().any(|(i, f)| files[..i].contains(f)) {
         return Err(bad("Eine Datei steht doppelt in files", "A file appears twice in files"));
     }
     let timeout = Duration::from_secs(opt_int(a, "timeout_seconds", 10, MAX_TIMEOUT)?.unwrap_or(DEFAULT_TIMEOUT));
@@ -199,6 +202,12 @@ pub fn plan(args: &Value, models_dir: Option<PathBuf>) -> Result<Plan, AgentErro
             Tool::Compare { opts: CompareOpts { text, visual, dpi: opt_int(a, "dpi", 50, 300)?.map(|v| v as u32).unwrap_or(d.dpi), ..d } }
         }
         "ocr" => Tool::Ocr { opts: ocr(a)? },
+        "merge" => {
+            if files.len() < 2 {
+                return Err(bad("merge braucht mindestens zwei PDFs", "merge needs at least two PDFs"));
+            }
+            Tool::Merge { opts: MergeOpts { bookmarks: opt_bool(a, "bookmarks")?.unwrap_or(true) } }
+        }
         _ => unreachable!("checked against TOOLS"),
     };
     if !t.allowed_for_agent() {

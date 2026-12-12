@@ -2694,6 +2694,25 @@ otiz.pdf"
   Remove-Item -LiteralPath "$data\smoke-x.pdf" -Force -ErrorAction SilentlyContinue
   Check 'pdf_tool: fehlende Datei -> not_found' ((Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @("$pdfDir\fehlt.pdf") })) -eq 'not_found')
   Check 'pdf_tool: compare mit einer Datei -> bad_args' ((Code (Tool 'pdf_tool' @{ tool = 'compare'; files = @($pdf) })) -eq 'bad_args')
+  # Zusammenfuegen (#524): dieselbe Datei zweimal erlaubt, Ergebnis neben der ersten Datei, nie ueberschreiben
+  $r = Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, $pdf) } 120000
+  $mrg = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool merge: neue Datei notiz-merged/-zusammengefuegt.pdf' (-not $r.err -and $r.data.ok -eq 1 -and $mrg -and (Test-Path -LiteralPath $mrg) -and (Split-Path -Leaf $mrg) -like 'notiz-*.pdf' -and (Split-Path -Parent $mrg) -eq $pdfDir.FullName) $r.text
+  $r = Tool 'pdf_tool' @{ tool = 'pdf_to_text'; files = @($mrg) } 120000
+  $mtxt = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool merge: Text zweimal enthalten' (-not $r.err -and $mtxt -and (Test-Path -LiteralPath $mtxt) -and ([regex]::Matches([IO.File]::ReadAllText($mtxt), 'Titel Smoke').Count -eq 2)) $r.text
+  $r = Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, $pdf); bookmarks = $false } 120000
+  $mrg2 = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool merge: zweiter Lauf ueberschreibt nicht ( (2).pdf)' (-not $r.err -and $mrg2 -like '* (2).pdf' -and (Test-Path -LiteralPath $mrg)) $r.text
+  Check 'pdf_tool merge: eine Datei -> bad_args' ((Code (Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf) })) -eq 'bad_args')
+  $kaputt = "$pdfDir\kaputt.pdf"
+  [IO.File]::WriteAllText($kaputt, "%PDF-1.4`nkaputt`n%%EOF")
+  $before = @(Get-ChildItem -LiteralPath $pdfDir).Count
+  $r = Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, $kaputt) } 120000
+  Check 'pdf_tool merge: defekte Datei -> Fehler je Datei, keine Ausgabe' (-not $r.err -and $r.data.ok -eq 0 -and $r.data.failed -eq 1 -and @($r.data.files)[0].input -eq $kaputt -and @(Get-ChildItem -LiteralPath $pdfDir).Count -eq $before) $r.text
+  Copy-Item -LiteralPath $pdf "$data\smoke-m.pdf" -Force
+  Check 'pdf_tool merge: PDF im Datenordner -> forbidden' ((Code (Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, "$data\smoke-m.pdf") })) -eq 'forbidden')
+  Remove-Item -LiteralPath "$data\smoke-m.pdf" -Force -ErrorAction SilentlyContinue
 
   Write-Host "== Aufraeumen (#307): cleanup_sizes und vorgemerkter Lauf im Test-Datenordner" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
