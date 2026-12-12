@@ -623,6 +623,8 @@ mod tests {
     }
 
     #[test]
+    // `2..1` ist absichtlich ein umgekehrter (leerer) Bereich: die Formatierung muss eine solche Auswahl aushalten.
+    #[allow(clippy::reversed_empty_ranges)]
     fn unicode_and_bounds() {
         // Zeichenindizes, keine Bytes
         assert_eq!(run("äö ‹ü€›", Format::Bold), "äö **‹ü€›**");
