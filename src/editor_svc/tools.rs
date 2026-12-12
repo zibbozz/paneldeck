@@ -1840,7 +1840,8 @@ mod tests {
         // SVG als Bild, mit as_text als Text
         assert_eq!(open(&mut h, &s, &json!({"path": svg.to_string_lossy()})).unwrap()["format"], "SVG");
         let v = open(&mut h, &s, &json!({"path": svg.to_string_lossy(), "as_text": true})).unwrap();
-        assert!(v["doc"].as_u64().is_some() && v.get("kind").is_none());
+        // Text-Dokumente tragen seit #523 `kind` = "text" (PDF-Reiter: "pdf"), nie "image".
+        assert!(v["doc"].as_u64().is_some() && v["kind"] == "text", "{v}");
         assert_eq!(code(open(&mut h, &s, &json!({"path": svg.to_string_lossy(), "as_text": "ja"}))), "bad_args");
         // Endung .png, Inhalt Text: Text-Tab
         assert!(open(&mut h, &s, &json!({"path": txt.to_string_lossy()})).unwrap()["doc"].as_u64().is_some());
