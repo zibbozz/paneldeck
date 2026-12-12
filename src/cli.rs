@@ -332,13 +332,29 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
                 c.tools = (!f.is_full()).then(|| f.spec().to_string());
             }
             // Kontextmenü (#525): Aktion, danach nur noch Pfade (Explorer übergibt je Aufruf einen, Windows 11 und Linux alle).
+            // Nach der Aktion wird nichts mehr als Option gelesen (Security-Review 3.11.0, M2): Ein Dateiname wie
+            // `--data-dir=x` oder `--reset-settings` (Dateimanager übergeben teils relative Namen) bleibt ein Pfad.
+            // Die Einträge schreiben Optionen der Instanz (`--profile`, `--data-dir`) deshalb immer vor `--ctx`.
             "--ctx" => {
                 if c.ctx.is_some() || c.mcp {
                     return Err(CliError::Unexpected(raw));
                 }
                 let v = value(&mut rest)?;
                 let call = crate::ctxmenu::Call::parse(&v).ok_or(CliError::BadCtx(v))?;
-                c.ctx = Some((call, Vec::new()));
+                let mut paths = Vec::new();
+                while let Some(raw) = rest.pop_front() {
+                    // Eine Laufwerkswurzel `"C:\"` wie bei --open (der Rest des Arguments sind weitere Pfade).
+                    let (v, more) = split_quoted(&raw);
+                    for m in more.into_iter().rev() {
+                        rest.push_front(m);
+                    }
+                    if v.trim().is_empty() {
+                        continue;
+                    }
+                    // Relativ zum Ordner dieses Aufrufs; Linux-Pfade löst der Hub nach der Sitzung des Aufrufs auf (#392).
+                    paths.push(if crate::wsl::looks_linux(v.trim()) { v } else { abs(&v).display().to_string() });
+                }
+                c.ctx = Some((call, paths));
             }
             "--claude" => c.claude = true,
             "--tray" => c.tray = true,
@@ -349,17 +365,6 @@ pub fn parse(args: &[String], abs: &dyn Fn(&str) -> PathBuf, kind: &dyn Fn(&std:
             "--help" | "-h" | "-?" | "/?" => c.help = true,
             "--uninstall-hooks" => c.uninstall_hooks = true,
             o if o.starts_with('-') => return Err(CliError::Unknown(raw)),
-            _ if c.ctx.is_some() => {
-                // Pfade des Kontextmenüs: relativ zum Ordner dieses Aufrufs; eine Laufwerkswurzel `"C:\"` wie bei --open.
-                let (v, more) = split_quoted(&raw);
-                for m in more.into_iter().rev() {
-                    rest.push_front(m);
-                }
-                let p = if crate::wsl::looks_linux(v.trim()) { v } else { abs(&v).display().to_string() };
-                if let Some((_, paths)) = c.ctx.as_mut() {
-                    paths.push(p);
-                }
-            }
             _ => {
                 if positional || open_opt || c.mcp {
                     return Err(CliError::Unexpected(raw));
@@ -514,15 +519,32 @@ mod tests {
         let (call, paths) = c.ctx.unwrap();
         assert_eq!(call.action, "compare");
         assert_eq!(paths, ["C:\\cwd\\a.txt", "C:\\x\\b.txt"]);
-        let (call, paths) = p(&["--profile", "w", "--ctx=terminal:4", "C:\\\" --tray"]).unwrap().ctx.unwrap();
-        assert_eq!((call.profile, paths), (Some(4), vec!["C:\\".to_string()]));
+        // Laufwerkswurzel `"C:\"`: der Rest des Arguments sind weitere Pfade
+        let (call, paths) = p(&["--profile", "w", "--ctx=terminal:4", "C:\\\" D:\\y"]).unwrap().ctx.unwrap();
+        assert_eq!((call.profile, paths), (Some(4), vec!["C:\\".to_string(), "D:\\y".to_string()]));
         assert!(matches!(p(&["--ctx", "rm", "x"]), Err(CliError::BadCtx(_))));
         assert!(matches!(p(&["--ctx", "compare"]), Err(CliError::CtxUsage)));
-        assert!(matches!(p(&["--ctx", "compare", "a", "--open", "b"]), Err(CliError::CtxUsage)));
-        assert!(matches!(p(&["--ctx", "compare", "a", "--edit", "b"]), Err(CliError::CtxUsage)));
-        assert!(matches!(p(&["--ctx", "compare", "a", "--ctx", "open", "b"]), Err(CliError::Unexpected(_))));
+        assert!(matches!(p(&["--open", "b", "--ctx", "compare", "a"]), Err(CliError::CtxUsage)));
+        assert!(matches!(p(&["--edit", "b", "--ctx", "compare", "a"]), Err(CliError::CtxUsage)));
+        assert!(matches!(p(&["--claude", "--ctx", "compare", "a"]), Err(CliError::CtxUsage)));
         assert!(p(&["mcp", "--ctx", "compare", "a"]).is_err());
+        // Nach `--ctx <aktion>` sind alle Wörter Pfade (Security-Review 3.11.0, M2), auch `--open`/`--ctx`.
+        let (_, paths) = p(&["--ctx", "compare", "a", "--ctx", "open"]).unwrap().ctx.unwrap();
+        assert_eq!(paths, ["C:\\cwd\\a", "C:\\cwd\\--ctx", "C:\\cwd\\open"]);
         assert!(CliError::BadCtx("x".into()).message(Lang::En).contains("pdf_merge"));
+    }
+
+    /// Security-Review 3.11.0, M2: Dateinamen nach `--ctx <aktion>` sind nie Optionen (sonst öffnete ein Rechtsklick auf
+    /// eine Datei `--data-dir=x` eine Instanz mit fremdem Datenordner).
+    #[test]
+    fn context_menu_file_names_are_never_options() {
+        let c = p(&["--profile", "w", "--ctx", "pdf_merge", "--data-dir=evil", "--reset-settings", "-x", "--tray"]).unwrap();
+        assert_eq!(c.data_dir, None);
+        assert!(!c.reset_settings && !c.tray);
+        assert_eq!(c.profile.as_deref(), Some("w"), "Optionen vor --ctx gelten weiter");
+        let (_, paths) = c.ctx.unwrap();
+        let want: Vec<String> = ["--data-dir=evil", "--reset-settings", "-x", "--tray"].iter().map(|n| PathBuf::from(CWD).join(n).display().to_string()).collect();
+        assert_eq!(paths, want);
     }
 
     #[test]

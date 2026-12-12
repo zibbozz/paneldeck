@@ -7,7 +7,7 @@
 use super::settings_items::{self as items, block, note, srow_hint, RowCx};
 use super::*;
 use super::pdf_tools_ui::ToolKind;
-use crate::ctxmenu::{self, Call, Sub, Target};
+use crate::ctxmenu::{self, Call, Origin, Sub, Target};
 use crate::platform::process::PeerChain;
 use std::time::Instant;
 
@@ -115,9 +115,13 @@ impl App {
         }
     }
 
-    /// Aufruf vom zweiten Start (`--ctx`) bzw. vom Programmstart: sammeln.
+    /// Aufruf vom zweiten Start (`--ctx`) bzw. vom Programmstart: sammeln. Die Herkunft wird sofort aufgelöst (Sitzung
+    /// des Absenders bzw. nicht zuzuordnen) und gehört zum Schlüssel des Bündels (Security-Review 3.11.0, M1).
+    /// `origin = None` nur beim Programmstart (`paneldeck --ctx` ohne laufenden Hub) – dann gibt es keine Sitzung, aus
+    /// der der Aufruf stammen könnte; über IPC weist der Hub einen Aufruf ohne Absender ab (`hooks::attach_origin`).
     pub(super) fn ctx_push(&mut self, ctx: &egui::Context, call: Call, paths: Vec<String>, origin: Option<PeerChain>, window: std::time::Duration) {
-        self.ctx_collect.push(call, paths, origin, Instant::now(), window);
+        let (session, orphan) = self.open_origin(origin.as_ref());
+        self.ctx_collect.push(call, paths, Origin { session, orphan }, Instant::now(), window);
         ctx.request_repaint_after(window);
     }
 
@@ -139,9 +143,9 @@ impl App {
         }
     }
 
-    fn ctx_run(&mut self, ctx: &egui::Context, call: Call, paths: Vec<String>, origin: Option<PeerChain>) {
+    fn ctx_run(&mut self, ctx: &egui::Context, call: Call, paths: Vec<String>, origin: Origin) {
         let lang = self.settings.language;
-        let (from, orphan) = self.open_origin(origin.as_ref());
+        let from = origin.session;
         // Linux-Pfade (#392) in der Sitzung des Aufrufs bzw. der WSL-Standard-Distribution.
         let paths: Vec<String> = paths.into_iter().map(|p| self.cli_path(&p, from).unwrap_or(p)).collect();
         let e = call.entry();
@@ -155,8 +159,8 @@ impl App {
         match e.id {
             "terminal" | "claude" => {
                 let claude = e.id == "claude";
-                if orphan && claude {
-                    self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
+                // Losgelöst + Claude, oder Agenten-Herkunft + Admin-/eigenes Profil (Security-Review 3.11.0, M1).
+                if self.launch_refused(origin, claude, call.profile, e.label(lang)) {
                     return;
                 }
                 let id = self.open_folder(ctx, &first, claude, from, call.profile);
@@ -208,6 +212,35 @@ impl App {
                     self.notify_text(format!("{}: {}", e.label(lang), lang.t("Dafür gibt es in dieser Version noch kein PDF-Werkzeug.", "There is no PDF tool for this in this version yet.")));
                 }
             },
+        }
+    }
+
+    /// Start einer Sitzung über `paneldeck --open` bzw. das Kontextmenü (Terminal/Claude) prüfen ([`launch_refusal`]);
+    /// abgelehnt = Hinweis an den Nutzer (`what` = Eintrag bzw. `--open`) und `true`. Das Profil ist dasselbe wie in
+    /// `open_folder`/`new_session`: `profile` (`terminal:<id>`) bzw. das Standardprofil des Projekts, in dem die Sitzung
+    /// entsteht.
+    pub(super) fn launch_refused(&mut self, origin: Origin, claude: bool, profile: Option<u64>, what: &str) -> bool {
+        let home = origin.session.map(|o| mcp::access_gate::open_home(self.entries.get(&o).map(|e| (e.meta.window, e.meta.project)), self.active_project));
+        let (_, project) = self.session_home(home.map(|h| h.0), home.map(|h| h.1));
+        let project_profile = self.projects.iter().find(|p| p.id == project).map(|p| p.profile).unwrap_or(0);
+        let pid = profile.unwrap_or(project_profile);
+        let lang = self.settings.language;
+        match launch_refusal(&self.entries, origin, claude, self.profile(pid), pid == project_profile) {
+            None => false,
+            Some(LaunchRefusal::Orphan) => {
+                self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
+                true
+            }
+            Some(LaunchRefusal::Profile) => {
+                self.notify_text(format!(
+                    "{what} {}",
+                    lang.t(
+                        "– abgelehnt: Der Aufruf kam aus einer Agenten-Sitzung (oder einem nicht zuzuordnenden Prozess). Ein Profil, das als Administrator startet oder ein eigenes Programm, eigene Argumente oder einen Startbefehl hat, öffnet sich so nicht – öffne es selbst.",
+                        "– refused: the call came from an agent session (or a process that cannot be attributed). A profile that starts as administrator or has its own program, arguments or startup command does not open this way – open it yourself.",
+                    )
+                ));
+                true
+            }
         }
     }
 
@@ -332,6 +365,50 @@ impl App {
     }
 }
 
+/// Stammt ein Aufruf des Kontextmenüs möglicherweise von einem Agenten (#152, Security-Review 3.11.0, M1)? Ein nicht
+/// zuzuordnender Absender, eine Sitzung mit Agenten-Kette, ein Agent selbst (Claude-Sitzung, Chat) oder eine Sitzung,
+/// die es nicht mehr gibt (übrig gebliebener Prozess). Ein vom Nutzer gestartetes Terminal und Aufrufe von außen
+/// (Explorer, Dateimanager) nicht.
+fn agent_origin(entries: &std::collections::BTreeMap<u64, Entry>, o: Origin) -> bool {
+    if o.orphan {
+        return true;
+    }
+    let Some(s) = o.session else { return false };
+    if !taint::ancestors(entries, Some(s)).is_empty() {
+        return true;
+    }
+    entries.get(&s).is_none_or(|e| e.is_chat() || e.is_claude() || e.meta.claude || e.hook_seen)
+}
+
+/// Profil, das ein Aufruf aus einer Agenten-Herkunft nicht öffnen darf – dieselben Regeln wie `create_session` über MCP:
+/// nie als Administrator; ein anderes als das Standardprofil des Projekts nie mit eigenem Programm, eigenen Argumenten
+/// oder Startbefehl, das Standardprofil nie mit `dangerously`/`bypassPermissions` (`templates::agent_profile_issue`).
+/// `None` (kein Profil, Standard-Shell) ist erlaubt.
+fn profile_refused_for_agent(p: Option<&crate::state::Profile>, is_project_default: bool) -> bool {
+    p.is_some_and(|p| p.admin || crate::templates::agent_profile_issue(&p.program, &p.args, &p.startup, is_project_default).is_some())
+}
+
+/// Warum ein Start über `--open` bzw. das Kontextmenü abgelehnt wird.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LaunchRefusal {
+    /// Nicht zuzuordnender Absender will eine Claude-Sitzung starten (#152, #218).
+    Orphan,
+    /// Agenten-Herkunft und ein Profil, das Agenten nie starten ([`profile_refused_for_agent`]).
+    Profile,
+}
+
+/// Gemeinsame Regel für `paneldeck --open` (IPC `Open`) und die Einträge Terminal/Claude des Kontextmenüs (Security-Review
+/// 3.11.0, M1): ein losgelöster Absender startet nie Claude; aus einer Agenten-Herkunft ([`agent_origin`]) nie ein
+/// Administrator-Profil (auch nicht das Standardprofil des Projekts) und nie ein Profil mit eigenem Programm, eigenen
+/// Argumenten oder Startbefehl – dieselben Regeln wie `create_session` über MCP. `profile` = Profil der neuen Sitzung,
+/// `is_project_default` = es ist das Standardprofil ihres Projekts.
+pub(super) fn launch_refusal(entries: &std::collections::BTreeMap<u64, Entry>, origin: Origin, claude: bool, profile: Option<&crate::state::Profile>, is_project_default: bool) -> Option<LaunchRefusal> {
+    if origin.orphan && claude {
+        return Some(LaunchRefusal::Orphan);
+    }
+    (agent_origin(entries, origin) && profile_refused_for_agent(profile, is_project_default)).then_some(LaunchRefusal::Profile)
+}
+
 /// Werkzeug des Fensters „PDF-Werkzeuge“ für einen Eintrag der Untergruppe „PDF ▸“ (`None` = kein Werkzeug in diesem
 /// Stand). „Weitere PDF-Werkzeuge …“ wählt bei reinen Bildern, die *Bilder → PDF* lesen kann
 /// (JPG, JPEG, PNG, BMP, WebP), dieses Werkzeug, sonst bleibt die
@@ -355,6 +432,74 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// Security-Review 3.11.0, M1: Herkunft aus einer Agenten-Kette, einem Agenten oder einem losgelösten Prozess.
+    #[test]
+    fn agent_origins_are_recognized() {
+        use crate::state::{SessionKind, SessionMeta};
+        let mut entries = std::collections::BTreeMap::new();
+        let term = |id: u64| SessionMeta { id, kind: SessionKind::Terminal, ..SessionMeta::default() };
+        entries.insert(1, Entry::new(term(1)));
+        entries.insert(2, Entry::new(SessionMeta { agent_chain: vec![1], ..term(2) }));
+        entries.insert(3, Entry::new(SessionMeta { claude: true, ..term(3) }));
+        let o = |session: Option<u64>, orphan: bool| Origin { session, orphan };
+        assert!(!agent_origin(&entries, o(None, false)), "Explorer/Dateimanager");
+        assert!(!agent_origin(&entries, o(Some(1), false)), "vom Nutzer gestartetes Terminal");
+        assert!(agent_origin(&entries, o(None, true)), "nicht zuzuordnen");
+        assert!(agent_origin(&entries, o(Some(2), false)), "Glied einer Agenten-Kette");
+        assert!(agent_origin(&entries, o(Some(3), false)), "Claude-Sitzung");
+        assert!(agent_origin(&entries, o(Some(99), false)), "geschlossene Sitzung");
+    }
+
+    /// Security-Review 3.11.0, M1: Profile, die ein Aufruf aus Agenten-Herkunft nicht öffnen darf (wie MCP).
+    #[test]
+    fn agent_origin_profile_rules() {
+        use crate::state::Profile;
+        let plain = Profile { id: 1, name: "a".into(), ..Profile::default() };
+        let admin = Profile { id: 2, admin: true, ..plain.clone() };
+        let start = Profile { id: 3, startup: "npm run dev".into(), ..plain.clone() };
+        let prog = Profile { id: 4, program: "C:\\x\\evil.exe".into(), ..plain.clone() };
+        let danger = Profile { id: 5, startup: "claude --dangerously-skip-permissions".into(), ..plain.clone() };
+        assert!(!profile_refused_for_agent(None, true), "Standard-Shell");
+        assert!(!profile_refused_for_agent(Some(&plain), false));
+        for default in [false, true] {
+            assert!(profile_refused_for_agent(Some(&admin), default), "Administrator, nie");
+            assert!(profile_refused_for_agent(Some(&danger), default), "dangerously, nie");
+        }
+        assert!(profile_refused_for_agent(Some(&start), false) && profile_refused_for_agent(Some(&prog), false), "terminal:<id> mit Startbefehl/Programm");
+        assert!(!profile_refused_for_agent(Some(&start), true), "Standardprofil des Projekts wie bei create_session");
+    }
+
+    /// Security-Review 3.11.0, M1 (auch `--open`): gemeinsame Regel für `--open` und das Kontextmenü.
+    #[test]
+    fn launch_refusal_for_open_and_context_menu() {
+        use crate::state::{Profile, SessionKind, SessionMeta};
+        let mut entries = std::collections::BTreeMap::new();
+        let term = |id: u64| SessionMeta { id, kind: SessionKind::Terminal, ..SessionMeta::default() };
+        entries.insert(1, Entry::new(term(1)));
+        entries.insert(2, Entry::new(SessionMeta { agent_chain: vec![1], ..term(2) }));
+        entries.insert(3, Entry::new(SessionMeta { claude: true, ..term(3) }));
+        let admin = Profile { id: 2, admin: true, ..Profile::default() };
+        let start = Profile { id: 3, startup: "npm run dev".into(), ..Profile::default() };
+        let o = |session: Option<u64>, orphan: bool| Origin { session, orphan };
+        // `--open` aus einer Agenten-Herkunft in ein Projekt mit Admin-Standardprofil → abgelehnt
+        for agent in [o(Some(2), false), o(Some(3), false), o(Some(99), false), o(None, true)] {
+            for claude in [false, true] {
+                let want = if agent.orphan && claude { LaunchRefusal::Orphan } else { LaunchRefusal::Profile };
+                assert_eq!(launch_refusal(&entries, agent, claude, Some(&admin), true), Some(want), "{agent:?} claude={claude}");
+            }
+            assert_eq!(launch_refusal(&entries, agent, false, Some(&start), false), Some(LaunchRefusal::Profile), "terminal:<id> mit Startbefehl");
+            assert_eq!(launch_refusal(&entries, agent, false, Some(&start), true), None, "Standardprofil mit Startbefehl wie create_session");
+            assert_eq!(launch_refusal(&entries, agent, false, None, true), None, "Standard-Shell");
+        }
+        // Nutzer: Explorer bzw. vom Nutzer gestartetes Terminal – alles erlaubt
+        for user in [o(None, false), o(Some(1), false)] {
+            for claude in [false, true] {
+                assert_eq!(launch_refusal(&entries, user, claude, Some(&admin), true), None);
+                assert_eq!(launch_refusal(&entries, user, claude, Some(&start), false), None);
+            }
+        }
     }
 
     #[test]
