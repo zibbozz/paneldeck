@@ -221,7 +221,8 @@ pub fn is_read_only(name: &str) -> bool {
     if READ_ONLY_TOOLS.contains(&name) {
         return true;
     }
-    if PLAN_LOCKED_TOOLS.contains(&name) || super::agent::is_agent_tool(name) {
+    // `run_app_command` (#527) kennt seine Stufe erst aus den Argumenten: in der Plan-Runde immer schreibend.
+    if PLAN_LOCKED_TOOLS.contains(&name) || super::agent::is_agent_tool(name) || name == crate::commands::RUN_TOOL {
         return false;
     }
     crate::mcp::tool_level(name) == Some(McpLevel::Read)
@@ -232,7 +233,7 @@ pub fn is_read_only(name: &str) -> bool {
 /// `plan_mode` bzw. `plan_budget`).
 pub fn gate(level: PlanLevel, call: &ToolCall, research: u32, grants: u32) -> Result<(), (ToolStatus, String)> {
     // Werkzeuge mit lesender und schreibender Form (`format_file`, #381): nur die lesende Form läuft im Plan-Modus.
-    if !is_read_only(&call.name) || crate::mcp::call_level(&call.name, &call.arguments) == Some(McpLevel::Control) {
+    if !is_read_only(&call.name) || crate::mcp::call_level(&call.name, &call.arguments).is_some_and(|l| l >= McpLevel::Control) {
         let msg = format!(
             "Plan mode: {} changes something and is locked until the user approves the plan (Execute). Use only read-only tools now, then write the plan.",
             crate::mcp::short(&call.name, 60)

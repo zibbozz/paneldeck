@@ -96,6 +96,7 @@ pub fn profile_tools(profile: &str) -> Option<Vec<&'static str>> {
         "planning" => {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend(crate::planning::agent::TOOLS.iter().copied());
+            v.extend([crate::commands::LIST_TOOL, crate::commands::RUN_TOOL]);
             v.extend(crate::time::agent::TOOLS.iter().copied());
             v.extend(crate::calendar::agent::TOOLS.iter().copied());
             pick(&v)

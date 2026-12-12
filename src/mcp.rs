@@ -20,16 +20,22 @@ pub enum McpLevel {
     Read,
     /// Zusätzlich Eingaben senden, Befehle ausführen, Sitzungen anlegen/schließen.
     Control,
+    /// Zusätzlich Struktur verwalten (#527, 3.12.0): Tickettypen, Felder, Quick Actions, Relationen, Workflows/Status,
+    /// Projekte – nur über die Befehls-Schicht (`commands`, `run_app_command`). In einem Bereich wirkt Verwalten nur, wenn
+    /// der Bereich ausdrücklich auf Verwalten steht (`access::AreaLevel::Manage`, „wie global“ reicht höchstens bis
+    /// Steuern); Chats mit lokalen Modellen erreichen höchstens Steuern.
+    Manage,
 }
 
 /// Tolerant einlesen: ein Tippfehler in der von Hand bearbeiteten `settings.json` ergibt „Aus“, nicht eine
-/// unlesbare Datei (die dann komplett durch Standardwerte ersetzt würde).
+/// unlesbare Datei (die dann komplett durch Standardwerte ersetzt würde). Ältere Versionen lesen `Manage` als „Aus“.
 impl<'de> Deserialize<'de> for McpLevel {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
         Ok(match v.as_str().map(|s| s.to_lowercase()).as_deref() {
             Some("read") => McpLevel::Read,
             Some("control") => McpLevel::Control,
+            Some("manage") => McpLevel::Manage,
             _ => McpLevel::Off,
         })
     }
@@ -41,13 +47,25 @@ impl McpLevel {
             McpLevel::Off => 0,
             McpLevel::Read => 1,
             McpLevel::Control => 2,
+            McpLevel::Manage => 3,
         }
     }
     pub fn from_u8(v: u8) -> McpLevel {
         match v {
             1 => McpLevel::Read,
             2 => McpLevel::Control,
+            3 => McpLevel::Manage,
             _ => McpLevel::Off,
+        }
+    }
+
+    /// Kurzname für Antworten (`off`, `read`, `control`, `manage`) – öffentliche API wie in `whoami.access`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            McpLevel::Off => "off",
+            McpLevel::Read => "read",
+            McpLevel::Control => "control",
+            McpLevel::Manage => "manage",
         }
     }
 }
@@ -841,6 +859,36 @@ pub fn tools() -> Vec<ToolDef> {
             description: "Expert mode: move a comment written by an agent (origin agent) to the trash. Only when the user allowed it (Settings -> Agents -> Access -> \"Delete\", else forbidden). Comments of the user cannot be deleted (forbidden); only the user can restore or permanently delete trashed comments.",
             schema: schema(json!({"comment": {"type": "integer", "description": "Comment id from get_ticket"}}), &["comment"]),
         },
+        // ---- Befehls-Schicht (#527, 3.12.0): Aktionen der Oberfläche als Befehle (`commands`); `run_command` bleibt das
+        // Shell-Werkzeug, darum eigene Namen.
+        ToolDef {
+            name: crate::commands::LIST_TOOL,
+            level: Read,
+            group: Group::Always,
+            description: "List Paneldeck's app commands: actions of the user interface that you can run with run_app_command (not shell commands - for those use run_command). Each command has an id (e.g. tickets.type.create), area, the level it needs (read, control or manage), expert_only (needs the to-do expert mode), a summary, its parameters (name, type, required, description) and available (true when your global level and the to-do mode allow it; the level of the target project still applies). Filter with query (words in id or summary), area and level (only commands up to that level). Level manage is a level above control that the user sets explicitly per project (Settings -> Agents -> Access): it changes structure (ticket types, fields, quick actions, link types, workflows and statuses, projects). never_for_agents lists what no level allows: changing your own rights (level, project access, locks, approval rules, private), permanent deletion, switching off safety features (hooks, approval prompts, administrator profiles, autostart, context menu, installer, updates, data folder), reading secrets and changing app settings.",
+            schema: schema(
+                json!({
+                    "query": {"type": "string", "description": "Words that must appear in the id or summary"},
+                    "area": {"type": "string", "description": "Only this area, e.g. tickets"},
+                    "level": {"type": "string", "enum": ["read", "control", "manage"], "description": "Only commands that need at most this level"},
+                    "include_params": {"type": "boolean", "description": "Include the parameter descriptions (default true)"}
+                }),
+                &[],
+            ),
+        },
+        ToolDef {
+            name: crate::commands::RUN_TOOL,
+            level: Read,
+            group: Group::Always,
+            description: "Run one of Paneldeck's app commands (see list_app_commands; this is not run_command, which types a shell command into a terminal). Pass the command id and its parameters in args. The call needs the command's level in the target area: read commands need Read, changes of structure need Manage in that project (link types are global and need Manage in General); otherwise forbidden (reason manage_level) or project_locked. Unknown ids return not_found (reason unknown_command); things no agent may ever do return forbidden (reason never_for_agents). Every change is recorded with you as the source and shown to the user; nothing is deleted. Answers of update commands carry undo: the command and args that restore the previous state.",
+            schema: schema(
+                json!({
+                    "command": {"type": "string", "description": "Command id from list_app_commands, e.g. tickets.status.create"},
+                    "args": {"type": "object", "description": "Parameters of the command (see list_app_commands)"}
+                }),
+                &["command"],
+            ),
+        },
     ]
     .into_iter()
     // ---- Editor-Reiter (#54, 3.0.0): lesen bei Stufe Lesen, öffnen/bearbeiten/speichern bei Steuern + Schalter
@@ -864,6 +912,11 @@ pub fn tool_level(name: &str) -> Option<McpLevel> {
 /// schreibender Form – `format_file` (#381) liest nur mit `op` = `validate`, alles andere braucht Steuern.
 pub fn call_level(name: &str, args: &Value) -> Option<McpLevel> {
     let l = tool_level(name)?;
+    // Befehls-Schicht (#527): `run_app_command` braucht die Stufe des Befehls (unbekannte Befehle: die des Werkzeugs, sie
+    // laufen nie – die Ausführung meldet `not_found`).
+    if name == crate::commands::RUN_TOOL {
+        return Some(crate::commands::call_level(args).map_or(l, |c| c.max(l)));
+    }
     Some(if crate::editor_svc::tools::read_only_call(name, args) { l } else { l.max(McpLevel::Control) })
 }
 
@@ -871,6 +924,7 @@ pub fn call_level(name: &str, args: &Value) -> Option<McpLevel> {
 /// den Namen kennt.
 pub fn check_call_level(name: &str, args: &Value, level: McpLevel) -> Result<(), (String, String)> {
     match call_level(name, args) {
+        Some(l) if l > level && name == crate::commands::RUN_TOOL => Err(crate::commands::level_error(l)),
         Some(l) if l > level => Err(errors::er(
             "forbidden",
             "level",

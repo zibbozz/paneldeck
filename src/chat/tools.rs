@@ -151,6 +151,9 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "pdf_read",
     "pdf_fill",
     "pdf_annotate",
+    // Befehls-Schicht (#527, 3.12.0): App-Befehle; Chats erreichen höchstens Steuern (nie Verwalten).
+    "list_app_commands",
+    "run_app_command",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?

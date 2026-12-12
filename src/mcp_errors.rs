@@ -46,6 +46,8 @@ pub const TABLE: &[Reason] = &[
     r("forbidden", "forbidden", false, "Not allowed for you. Read the message; do not repeat the same call – tell the user what you could not do.", "Für dich nicht erlaubt. Lies die Meldung; wiederhole den Aufruf nicht – sag dem Nutzer, was du nicht tun konntest."),
     r("forbidden", "level", false, "The tool needs a higher level (Control). Only the user can raise it (Settings → Agents → Access); tell the user.", "Das Werkzeug braucht eine höhere Stufe (Steuern). Nur der Nutzer kann sie erhöhen (Einstellungen → Agenten → Zugriff); sag es ihm."),
     r("forbidden", "project_level", false, "The level of this project is too low for this call. Only the user can change it (Settings → Agents → Access → Access per project).", "Die Stufe dieses Projekts reicht für diesen Aufruf nicht. Nur der Nutzer kann sie ändern (Einstellungen → Agenten → Zugriff → Zugriff je Projekt)."),
+    r("forbidden", "manage_level", false, "This changes structure and needs the level Manage, globally and in the target project (General for link types). Only the user sets it; tell the user, do not retry.", "Das ändert Struktur und braucht die Stufe Verwalten, global und im Zielprojekt (bei Verknüpfungstypen „Allgemein“). Nur der Nutzer setzt sie; sag es ihm, nicht erneut versuchen."),
+    r("forbidden", "never_for_agents", false, "No level allows this for agents (own rights, permanent deletion, safety features, secrets, app settings, quick actions that start sessions). Only the user can do it; never try another way.", "Keine Stufe erlaubt das Agenten (eigene Rechte, endgültiges Löschen, Sicherheitsfunktionen, Geheimnisse, App-Einstellungen, Quick Actions, die Sitzungen starten). Nur der Nutzer kann das; versuch nie einen anderen Weg."),
     r("forbidden", "switch_off", false, "A switch only the user controls is off for this action (the message names it). Tell the user; do not retry.", "Ein Schalter, den nur der Nutzer stellt, ist für diese Aktion aus (die Meldung nennt ihn). Sag es dem Nutzer; nicht erneut versuchen."),
     r("forbidden", "not_own_entry", false, "The queue entry belongs to the user or another agent. You can only cancel your own entries; leave it or ask the user.", "Der Eintrag gehört dem Nutzer oder einem anderen Agenten. Du kannst nur eigene Einträge zurücknehmen; lass ihn oder frag den Nutzer."),
     r("forbidden", "own_session", false, "You must never write into or close your own session. Use another session.", "Du darfst nie in deine eigene Sitzung schreiben oder sie schließen. Nimm eine andere Sitzung."),
@@ -62,6 +64,7 @@ pub const TABLE: &[Reason] = &[
     // ---- Aufruf und Argumente
     r("not_found", "not_found", false, "The id or name does not exist or is not visible to you. Look it up with the matching list tool instead of guessing.", "Die Kennung oder der Name existiert nicht oder ist für dich nicht sichtbar. Schlag ihn mit dem passenden Listen-Werkzeug nach, statt zu raten."),
     r("not_found", "unknown_tool", false, "There is no tool with that name. Search the tools with find_tool (keywords) or reload tools/list.", "Ein Werkzeug mit diesem Namen gibt es nicht. Such mit find_tool (Stichwörter) oder lade tools/list neu."),
+    r("not_found", "unknown_command", false, "There is no app command with that id. List them with list_app_commands (query, area, level).", "Einen App-Befehl mit dieser Kennung gibt es nicht. Liste sie mit list_app_commands auf (query, area, level)."),
     r("not_found", "unknown_handle", false, "No session has this handle. Handles match exactly (case, no prefixes); look them up with list_sessions or use the numeric id.", "Keine Sitzung hat diesen Kurznamen. Kurznamen gelten nur exakt (Groß-/Kleinschreibung, kein Anfang); schlag sie mit list_sessions nach oder nimm die Nummer."),
     r("not_found", "unknown_queue_id", false, "No waiting queue entry with this queue_id (the user removed it, or it was never given). Check the queue with get_session or list_sessions.", "Kein wartender Eintrag mit dieser queue_id (der Nutzer hat ihn entfernt, oder sie wurde nie vergeben). Prüfe die Warteschlange mit get_session oder list_sessions."),
     r("not_found", "already_sent", false, "The queue entry was already sent to the session; it cannot be taken back. Wait for the result or tell the user.", "Der Eintrag ist schon an die Sitzung gegangen und lässt sich nicht zurücknehmen. Warte auf das Ergebnis oder sag es dem Nutzer."),
@@ -274,6 +277,7 @@ mod tests {
             ("app/mcp/sessinfo.rs", include_str!("app/mcp/sessinfo.rs")),
             ("app/mcp/convenience.rs", include_str!("app/mcp/convenience.rs")),
             ("app/taint.rs", include_str!("app/taint.rs")),
+            ("commands/mod.rs", include_str!("commands/mod.rs")),
         ];
         let lit = |s: &str| -> Option<(String, usize)> {
             let s0 = s.trim_start();

@@ -246,11 +246,7 @@ pub(in crate::app) fn chat_cap(m: &AccessMap, who: Caller, project: u64) -> McpL
 }
 
 pub(in crate::app) fn level_name(l: McpLevel) -> &'static str {
-    match l {
-        McpLevel::Off => "off",
-        McpLevel::Read => "read",
-        McpLevel::Control => "control",
-    }
+    l.as_str()
 }
 
 impl App {
@@ -276,7 +272,7 @@ impl App {
     }
 
     /// Obergrenze dieses Aufrufs: bei Chats die Stufe des Modells („wie global“ = wie das Modell), sonst die globale Stufe.
-    fn access_global(&self, caller: Option<u64>, how: &str) -> McpLevel {
+    pub(in crate::app) fn access_global(&self, caller: Option<u64>, how: &str) -> McpLevel {
         match caller.filter(|_| how == "chat") {
             Some(chat) => self.chat_policy(chat).cfg.level,
             None => self.settings.mcp_level,

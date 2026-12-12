@@ -28,10 +28,13 @@ pub enum AreaLevel {
     Off,
     Read,
     Control,
+    /// Verwalten (#527, 3.12.0): Struktur ändern (Tickettypen, Felder, Quick Actions, Relationen, Workflows, Projekte).
+    /// Nur ausdrücklich je Bereich – „wie global“ reicht höchstens bis Steuern.
+    Manage,
 }
 
 impl AreaLevel {
-    pub const ALL: [AreaLevel; 4] = [AreaLevel::Global, AreaLevel::Off, AreaLevel::Read, AreaLevel::Control];
+    pub const ALL: [AreaLevel; 5] = [AreaLevel::Global, AreaLevel::Off, AreaLevel::Read, AreaLevel::Control, AreaLevel::Manage];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -39,6 +42,7 @@ impl AreaLevel {
             AreaLevel::Off => "off",
             AreaLevel::Read => "read",
             AreaLevel::Control => "control",
+            AreaLevel::Manage => "manage",
         }
     }
 
@@ -48,17 +52,20 @@ impl AreaLevel {
             "global" | "as_global" => AreaLevel::Global,
             "read" => AreaLevel::Read,
             "control" => AreaLevel::Control,
+            "manage" => AreaLevel::Manage,
             _ => AreaLevel::Off,
         }
     }
 
-    /// Wirksame Stufe unter der Obergrenze `global`.
+    /// Wirksame Stufe unter der Obergrenze `global`. „Wie global“ reicht höchstens bis Steuern (#527): Verwalten gilt nur in
+    /// Bereichen, die der Nutzer ausdrücklich auf Verwalten stellt (Standard bleibt Aus, eingreifend = ausdrücklich).
     pub fn effective(self, global: McpLevel) -> McpLevel {
         match self {
-            AreaLevel::Global => global,
+            AreaLevel::Global => global.min(McpLevel::Control),
             AreaLevel::Off => McpLevel::Off,
             AreaLevel::Read => McpLevel::Read.min(global),
             AreaLevel::Control => McpLevel::Control.min(global),
+            AreaLevel::Manage => McpLevel::Manage.min(global),
         }
     }
 
@@ -68,6 +75,7 @@ impl AreaLevel {
             AreaLevel::Off => lang.t("Aus", "Off"),
             AreaLevel::Read => lang.t("Nur lesen", "Read only"),
             AreaLevel::Control => lang.t("Steuern", "Control"),
+            AreaLevel::Manage => lang.t("Verwalten", "Manage"),
         }
     }
 }
@@ -313,6 +321,10 @@ pub fn gate(have: McpLevel, need: McpLevel) -> Result<(), (String, String)> {
         return Err(locked_error());
     }
     if have < need {
+        // Verwalten (#527): eigener Grund, damit der Agent weiß, dass nur der Nutzer die Stufe des Projekts erhöhen kann.
+        if need >= McpLevel::Manage {
+            return Err(too_low_for_manage());
+        }
         return Err(too_low_error());
     }
     Ok(())
@@ -329,6 +341,18 @@ pub fn locked_error() -> (String, String) {
             "This project is locked for agents (Settings → Agents → Access → Access per project). Only the user can release it.",
         )
         .to_string(),
+    )
+}
+
+/// Stufe des Bereichs unter Verwalten (#527).
+pub fn too_low_for_manage() -> (String, String) {
+    crate::mcp::errors::er(
+        "forbidden",
+        "manage_level",
+        crate::state::t(
+            "Das ändert Struktur und braucht in diesem Projekt die Stufe „Verwalten“ – nur der Nutzer kann sie setzen (Einstellungen → Agenten → Zugriff → Zugriff je Projekt).",
+            "This changes structure and needs the level “Manage” in this project – only the user can set it (Settings → Agents → Access → Access per project).",
+        ),
     )
 }
 
@@ -406,6 +430,10 @@ const OWN_TOOLS: &[&str] = &[
     "restart_process",
     // Mit `process` (#460): prüft den Prozess wie `read_process_output`; mit `session` gilt die Sitzung (`tool_scope`).
     "wait_for_output",
+    // Befehls-Schicht (#527): die Liste beschreibt nur Befehle; die Ausführung prüft das Ziel (Projekt bzw. „Allgemein“)
+    // im Bereich des Befehls selbst (`planning::agent::run_app_command`).
+    crate::commands::LIST_TOOL,
+    crate::commands::RUN_TOOL,
 ];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
@@ -583,6 +611,37 @@ mod tests {
         for l in AreaLevel::ALL {
             assert_eq!(AreaLevel::parse(l.as_str()), l);
         }
+    }
+
+    #[test]
+    fn manage_only_where_the_user_sets_it_explicitly() {
+        use McpLevel::Manage;
+        // „Wie global“ reicht nie bis Verwalten, auch wenn global Verwalten erlaubt (#527).
+        assert_eq!(AreaLevel::Global.effective(Manage), Control);
+        assert_eq!(AreaLevel::Control.effective(Manage), Control);
+        assert_eq!(AreaLevel::Manage.effective(Manage), Manage);
+        // Die globale Stufe bleibt Obergrenze.
+        assert_eq!(AreaLevel::Manage.effective(Control), Control);
+        assert_eq!(AreaLevel::Manage.effective(Read), Read);
+        assert_eq!(AreaLevel::parse("Manage"), AreaLevel::Manage);
+        let a: AgentAccess = serde_json::from_str(r#"{"level":"manage","for_all":false}"#).unwrap();
+        assert_eq!(serde_json::to_string(&a).unwrap(), r#"{"level":"manage","for_all":false}"#);
+        // Nach dem Update (alles „wie global“) hat niemand Verwalten.
+        let mut m = map(Manage);
+        assert_eq!(m.highest(), Control);
+        m.projects.insert(4, acc(AreaLevel::Manage, false));
+        assert_eq!(m.sidebar(Caller::Home(4), 4), Manage);
+        assert_eq!(m.sidebar(Caller::External, 4), Off, "ohne „Für alle“ nur im Heimatprojekt");
+        // Gesperrt bleibt gesperrt; zu niedrig ergibt den eigenen Grund.
+        assert_eq!(gate(Off, Manage).unwrap_err().0, LOCKED_CODE);
+        let e = gate(Control, Manage).unwrap_err();
+        assert_eq!((e.0.as_str(), crate::mcp::errors::split(&e.1).0), ("forbidden", Some("manage_level")));
+        assert!(gate(Manage, Manage).is_ok() && gate(Manage, Control).is_ok());
+        // Alte Stufen lesen sich unverändert; `settings.json` `mcp_level` "Manage" liest sich als Verwalten.
+        assert_eq!(serde_json::from_str::<McpLevel>(r#""Control""#).unwrap(), Control);
+        assert_eq!(serde_json::from_str::<McpLevel>(r#""Manage""#).unwrap(), Manage);
+        assert_eq!(serde_json::from_str::<McpLevel>(r#""manager""#).unwrap(), Off);
+        assert_eq!(McpLevel::from_u8(Manage.as_u8()), Manage);
     }
 
     #[test]

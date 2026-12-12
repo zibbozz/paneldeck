@@ -436,6 +436,8 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `forbidden` | `forbidden` | nein | Für dich nicht erlaubt. Lies die Meldung; wiederhole den Aufruf nicht – sag dem Nutzer, was du nicht tun konntest. |
 | `forbidden` | `level` | nein | Das Werkzeug braucht eine höhere Stufe (Steuern). Nur der Nutzer kann sie erhöhen (Einstellungen → Agenten → Zugriff); sag es ihm. |
 | `forbidden` | `project_level` | nein | Die Stufe dieses Projekts reicht für diesen Aufruf nicht. Nur der Nutzer kann sie ändern (Einstellungen → Agenten → Zugriff → Zugriff je Projekt). |
+| `forbidden` | `manage_level` | nein | Das ändert Struktur und braucht die Stufe Verwalten, global und im Zielprojekt (bei Verknüpfungstypen „Allgemein“). Nur der Nutzer setzt sie; sag es ihm, nicht erneut versuchen. |
+| `forbidden` | `never_for_agents` | nein | Keine Stufe erlaubt das Agenten (eigene Rechte, endgültiges Löschen, Sicherheitsfunktionen, Geheimnisse, App-Einstellungen, Quick Actions, die Sitzungen starten). Nur der Nutzer kann das; versuch nie einen anderen Weg. |
 | `forbidden` | `switch_off` | nein | Ein Schalter, den nur der Nutzer stellt, ist für diese Aktion aus (die Meldung nennt ihn). Sag es dem Nutzer; nicht erneut versuchen. |
 | `forbidden` | `own_session` | nein | Du darfst nie in deine eigene Sitzung schreiben oder sie schließen. Nimm eine andere Sitzung. |
 | `forbidden` | `not_own_entry` | nein | Der Eintrag gehört dem Nutzer oder einem anderen Agenten. Du kannst nur eigene Einträge zurücknehmen; lass ihn oder frag den Nutzer. |
@@ -451,6 +453,7 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `ownership_denied` | `ownership_denied` | ja | Der Nutzer hat deine Besitz-Frage für diese Sitzung abgelehnt. Frag nicht vor details.retry_after_ms erneut; arbeite ohne oder sag dem Nutzer, wozu du sie brauchst. |
 | `not_found` | `not_found` | nein | Die Kennung oder der Name existiert nicht oder ist für dich nicht sichtbar. Schlag ihn mit dem passenden Listen-Werkzeug nach, statt zu raten. |
 | `not_found` | `unknown_tool` | nein | Ein Werkzeug mit diesem Namen gibt es nicht. Such mit find_tool (Stichwörter) oder lade tools/list neu. |
+| `not_found` | `unknown_command` | nein | Einen App-Befehl mit dieser Kennung gibt es nicht. Liste sie mit list_app_commands auf (query, area, level). |
 | `not_found` | `unknown_handle` | nein | Keine Sitzung hat diesen Kurznamen. Kurznamen gelten nur exakt (Groß-/Kleinschreibung, kein Anfang); schlag sie mit list_sessions nach oder nimm die Nummer. |
 | `not_found` | `unknown_queue_id` | nein | Kein wartender Eintrag mit dieser queue_id (der Nutzer hat ihn entfernt, oder sie wurde nie vergeben). Prüfe die Warteschlange mit get_session oder list_sessions. |
 | `not_found` | `already_sent` | nein | Der Eintrag ist schon an die Sitzung gegangen und lässt sich nicht zurücknehmen. Warte auf das Ergebnis oder sag es dem Nutzer. |

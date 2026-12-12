@@ -436,6 +436,8 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `forbidden` | `forbidden` | no | Not allowed for you. Read the message; do not repeat the same call – tell the user what you could not do. |
 | `forbidden` | `level` | no | The tool needs a higher level (Control). Only the user can raise it (Settings → Agents → Access); tell the user. |
 | `forbidden` | `project_level` | no | The level of this project is too low for this call. Only the user can change it (Settings → Agents → Access → Access per project). |
+| `forbidden` | `manage_level` | no | This changes structure and needs the level Manage, globally and in the target project (General for link types). Only the user sets it; tell the user, do not retry. |
+| `forbidden` | `never_for_agents` | no | No level allows this for agents (own rights, permanent deletion, safety features, secrets, app settings, quick actions that start sessions). Only the user can do it; never try another way. |
 | `forbidden` | `switch_off` | no | A switch only the user controls is off for this action (the message names it). Tell the user; do not retry. |
 | `forbidden` | `own_session` | no | You must never write into or close your own session. Use another session. |
 | `forbidden` | `not_own_entry` | no | The queue entry belongs to the user or another agent. You can only cancel your own entries; leave it or ask the user. |
@@ -451,6 +453,7 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `ownership_denied` | `ownership_denied` | yes | The user denied your ownership request for this session. Do not ask again before details.retry_after_ms; work without it or tell the user why you need it. |
 | `not_found` | `not_found` | no | The id or name does not exist or is not visible to you. Look it up with the matching list tool instead of guessing. |
 | `not_found` | `unknown_tool` | no | There is no tool with that name. Search the tools with find_tool (keywords) or reload tools/list. |
+| `not_found` | `unknown_command` | no | There is no app command with that id. List them with list_app_commands (query, area, level). |
 | `not_found` | `unknown_handle` | no | No session has this handle. Handles match exactly (case, no prefixes); look them up with list_sessions or use the numeric id. |
 | `not_found` | `unknown_queue_id` | no | No waiting queue entry with this queue_id (the user removed it, or it was never given). Check the queue with get_session or list_sessions. |
 | `not_found` | `already_sent` | no | The queue entry was already sent to the session; it cannot be taken back. Wait for the result or tell the user. |

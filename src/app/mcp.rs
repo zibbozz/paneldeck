@@ -1656,6 +1656,10 @@ impl App {
             "request_ownership" => self.mcp_request_ownership(ctx, args, caller, how, reply, tool),
             "release_ownership" => Out::Now(self.mcp_release_ownership(args, caller, how)),
             t if agent::TOOLS.contains(&t) => Out::Now(self.mcp_planning(t, args, caller, how)),
+            // Befehls-Schicht (#527): Liste mit der globalen Stufe des Aufrufers (Chats: Stufe des Modells), Ausführung im
+            // Bereich des Befehls (zuerst Ticket-Schema über die Datenbank der Anwendung).
+            crate::commands::LIST_TOOL => Out::Now(crate::commands::list(args, self.access_global(caller, how), self.plan.expert)),
+            crate::commands::RUN_TOOL => Out::Now(self.mcp_app_command(tool, args, caller, how)),
             _ => Out::Now(Err(er("not_found", tr("Unbekanntes Werkzeug", "Unknown tool")))),
         }
     }
@@ -1713,6 +1717,17 @@ impl App {
         Ok(hidden)
     }
 
+    /// Befehls-Schicht (#527): vorprüfen (nie für Agenten, unbekannt, Modus, Parameter) und an den Bereich des Befehls
+    /// geben. **Je Bereich eine Zeile** (`commands::AREAS`); der Bereich prüft Ziel und Stufe (Projekt, „Allgemein“) selbst.
+    fn mcp_app_command(&mut self, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> R {
+        let call = crate::commands::resolve(args, self.plan.expert)?;
+        match call.command.area {
+            crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            // weitere Bereiche hier eintragen
+            _ => Err(er("not_found", tr("Unbekannter Befehl", "Unknown command"))),
+        }
+    }
+
     /// Todo-Liste und Tickets (`planning::agent`): läuft kurz in der UI-Schleife auf der Datenbank der Anwendung. Jede Änderung
     /// geht mit der Quelle „Agent (Sitzungsname)“ in den Verlauf, löst einen kurzen Hinweis aus und lässt die Ansichten neu laden.
     fn mcp_planning(&mut self, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> R {
@@ -1728,7 +1743,7 @@ impl App {
             .unwrap_or_default();
         let source = Source::agent(&who);
         // Während eine Wartungsaktion schreibt (#308), warten schreibende Werkzeuge: Code `busy` mit `retry_after_ms`.
-        if mcp::tool_level(tool) == Some(mcp::McpLevel::Control) {
+        if mcp::call_level(tool, args).is_some_and(|l| l >= mcp::McpLevel::Control) {
             if let Some(ms) = crate::planning::maintenance::busy() {
                 return Err(tool_err(agent::ToolError {
                     code: "busy",
@@ -1757,6 +1772,9 @@ impl App {
                 }
                 agent::link_terminal(&ctx, &key, sid, &e.display_name())
             })()
+        } else if tool == crate::commands::RUN_TOOL {
+            // Befehle des Ticket-Schemas (#527): Stufe je Projekt (Verwalten) und „nie für Agenten“ prüft `run_app_command`.
+            agent::run_app_command(&ctx, args, self.plan.expert)
         } else {
             agent::call(&ctx, tool, args, self.plan.expert)
         };
@@ -3146,8 +3164,18 @@ impl App {
                 // Sofort sichern: die Stufe ist eine Sicherheitseinstellung und darf nicht bis zum nächsten Zeitgeber warten.
                 state::save_json(&self.dir.join("settings.json"), &self.settings);
             }
-            if self.settings.mcp_level == McpLevel::Control {
+            if self.settings.mcp_level >= McpLevel::Control {
                 ui.label(RichText::new(lang.t("Achtung: Terminalinhalt kann Anweisungen enthalten, denen ein Agent fälschlich folgt. Nutze „Steuern“ nur mit Agenten, denen du vertraust.", "Warning: terminal content may contain instructions an agent follows by mistake. Use “Control” only with agents you trust.")).small().color(crate::style::ui().warning));
+            }
+            if self.settings.mcp_level == McpLevel::Manage {
+                ui.label(
+                    RichText::new(lang.t(
+                        "„Verwalten“ wirkt nur in Projekten, die du ausdrücklich auf „Verwalten“ stellst (Zugriff je Projekt); „Wie global“ bleibt dort „Steuern“. Rechte, Einstellungen, Sicherheitsfunktionen und Geheimnisse ändern oder lesen Agenten nie.",
+                        "“Manage” only applies in projects you set to “Manage” explicitly (access per project); “As global” stays “Control” there. Agents never change or read rights, settings, safety features or secrets.",
+                    ))
+                    .small()
+                    .color(crate::style::ui().warning),
+                );
             }
         });
         super::tutorial::spot_since(ui, Spot::McpLevel, top);
@@ -3367,6 +3395,7 @@ impl App {
         }
         let (label, level_txt) = match self.settings.mcp_level {
             McpLevel::Read => ("MCP · ◔", lang.t("nur lesen", "read only")),
+            McpLevel::Manage => ("MCP · ◆", lang.t("verwalten", "manage")),
             _ => ("MCP · ●", lang.t("steuern", "control")),
         };
         let col = if active { crate::style::brand() } else { crate::style::ui().success };
@@ -3401,6 +3430,14 @@ pub(super) fn level_selector(ui: &mut egui::Ui, level: &mut McpLevel, lang: Lang
             McpLevel::Control,
             lang.t("Steuern", "Control"),
             lang.t("Zusätzlich Text eingeben, Befehle ausführen, Sitzungen anlegen und schließen; Todo-Karten anlegen und abhaken bzw. Tickets anlegen und ändern. Der Agent tippt dann in deine echten Terminals.", "Also type text, run commands, create and close sessions; add and tick off to-do cards or create and change tickets. The agent then types into your real terminals."),
+        ),
+        (
+            McpLevel::Manage,
+            lang.t("Verwalten", "Manage"),
+            lang.t(
+                "Zusätzlich Struktur ändern: Tickettypen, Felder, Quick Actions, Relationen, Workflows und Projekte – nur in Projekten, die du ausdrücklich auf „Verwalten“ stellst. Nie: eigene Rechte, Einstellungen, Sicherheitsfunktionen, Geheimnisse, endgültiges Löschen.",
+                "Also change structure: ticket types, fields, quick actions, relations, workflows and projects – only in projects you set to “Manage” explicitly. Never: own rights, settings, safety features, secrets, permanent deletion.",
+            ),
         ),
     ] {
         ui.horizontal(|ui| {
@@ -3562,10 +3599,10 @@ mod tests {
                 shapes.push((r.rect, r.fill));
             }
         }
-        // Drei gleich breite Knopf-Flächen (auch die beiden nicht gewählten sind gefüllt).
+        // Vier gleich breite Knopf-Flächen (auch die nicht gewählten sind gefüllt; „Verwalten“ seit #527).
         let inactive = ctx.style().visuals.widgets.inactive.weak_bg_fill;
         let buttons: Vec<egui::Rect> = shapes.iter().filter(|(r, f)| r.width() >= 96.0 && r.width() < 140.0 && *f != Color32::TRANSPARENT).map(|(r, _)| *r).collect();
-        assert_eq!(buttons.len(), 3, "drei Knopf-Flächen: {shapes:?}");
+        assert_eq!(buttons.len(), 4, "vier Knopf-Flächen: {shapes:?}");
         assert!(shapes.iter().filter(|(_, f)| *f == inactive).count() >= 2, "nicht gewählte Stufen haben die Knopf-Fläche");
         let read = buttons[1];
         let mut f = |ui: &mut egui::Ui| level_selector(ui, &mut McpLevel::Off, Lang::En);
