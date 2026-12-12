@@ -24,8 +24,6 @@ pub(super) struct EditorServices {
     pub find: find::Results,
     /// Dateien, die im Editor geöffnet werden sollen (`--edit` beim Start und von einer zweiten Instanz).
     pub open_queue: Vec<PathBuf>,
-    /// Explorer-Eintrag „In Paneldeck-Editor öffnen“ (Stand der Registry, unter *Einstellungen → Allgemein → Windows-Integration*).
-    pub edit_context: crate::integration::Status,
     /// Text des Feldes „Ausschlussmuster“, solange der Tab offen ist (gespeichert wird bereinigt).
     pub(super) excludes_buf: Option<String>,
     /// Zeilen der eigenen Sprach-Zuordnungen (Muster, Sprache), solange sie bearbeitet werden (#312).
@@ -37,7 +35,7 @@ pub(super) struct EditorServices {
 
 impl Default for EditorServices {
     fn default() -> Self {
-        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), edit_context: crate::integration::Status::Off, excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
+        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
     }
 }
 
@@ -187,6 +185,23 @@ impl App {
         r
     }
 
+    /// MCP `pdf_read` (#523): Struktur jetzt, den Text (PDFium, mit Frist) im Hilfsthread – die Oberfläche wartet nie darauf.
+    pub(super) fn mcp_pdf_read(&mut self, ctx: &egui::Context, args: &Value, hidden: Vec<String>) -> Result<std::sync::mpsc::Receiver<Result<Value, (String, String)>>, (String, String)> {
+        let (plan, job) = {
+            let mut host = BridgeHost { app: self, hidden };
+            crate::editor_svc::pdf_tools::read_plan(&mut host, args)?
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let pages = plan.pages.clone();
+            let texts = job.map(|j| j(pages));
+            let _ = tx.send(Ok(crate::editor_svc::pdf_tools::read_finish(plan, texts)));
+            c.request_repaint();
+        });
+        Ok(rx)
+    }
+
     /// MCP `format_file` (#381) starten: Regeln prüfen (`tools::plan_format`; die Stufe nach `op` prüft der Hub bzw. die
     /// Werkzeug-Regeln des Chats), dann den Lauf im Hilfsthread. Liefert Lauf, Dokument und Befehl.
     pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<FormatStart, (String, String)> {
@@ -288,6 +303,33 @@ impl App {
         srow(ui, cx, "large_file_mb", |ui| {
             ui.add(egui::DragValue::new(&mut self.settings.editor.large_file_mb).range(crate::editor_svc::settings::LARGE_FILE_MB_RANGE.0..=crate::editor_svc::settings::LARGE_FILE_MB_RANGE.1).speed(1.0).suffix(" MB"));
         });
+        srow(ui, cx, "image_view", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.image_view);
+        });
+        srow(ui, cx, "image_memory_mb", |ui| {
+            let auto = crate::imageview::default_memory_limit() >> 20;
+            ui.add(egui::DragValue::new(&mut self.settings.editor.views.image_memory_mb).range(0..=crate::editor_svc::views::IMAGE_MEMORY_MB_RANGE.1).speed(16.0).suffix(" MB"));
+            if self.settings.editor.views.image_memory_mb == 0 {
+                ui.label(RichText::new(format!("= {auto} MB")).color(style::dim(ui)));
+            }
+        });
+        srow(ui, cx, "md_mode", |ui| {
+            use crate::editor_svc::views::MdMode;
+            let lang = self.settings.language;
+            let m = &mut self.settings.editor.views.md_mode;
+            for (v, de, en) in [(MdMode::Text, "Text", "Text"), (MdMode::View, "Ansicht", "View"), (MdMode::Split, "Geteilt", "Split")] {
+                ui.selectable_value(m, v, lang.t(de, en));
+            }
+        });
+        srow(ui, cx, "md_emoji", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_emoji);
+        });
+        srow(ui, cx, "md_math", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_math);
+        });
+        srow(ui, cx, "md_mermaid", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_mermaid);
+        });
         srow(ui, cx, "autosave", |ui| {
             style::toggle(ui, &mut self.settings.editor.autosave);
         });
@@ -302,6 +344,12 @@ impl App {
         srow(ui, cx, "menu_bar", |ui| {
             style::toggle(ui, &mut self.settings.editor.menu_bar);
         });
+        // PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer).
+        let pdf_top = ui.cursor().min.y;
+        srow(ui, cx, "pdf_author", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.settings.editor.pdf.author).desired_width(200.0).char_limit(200));
+        });
+        super::tutorial::spot_since(ui, Spot::EditorPdf, pdf_top);
         // Mehrere Cursor (#394): alles standardmäßig aus, Mausgesten mit eigenen Schaltern.
         let (next, all, soft) = (self.binding_text("ed_next_occurrence"), self.binding_text("ed_all_occurrences"), self.binding_text("ed_soft_undo"));
         let k = |s: &str| if s.is_empty() { lang.t("(kein Kürzel)", "(no shortcut)").to_string() } else { crate::keys::pretty(s, lang == crate::state::Lang::De) };
@@ -321,7 +369,7 @@ impl App {
         });
         // Tutorial (#143): Ziel „Editor-Einstellungen“ liegt im Baum; hier nur der Inhalt der Seite.
         let _ = top;
-        link(ui, cx, lang.t("Explorer: „In Paneldeck-Editor öffnen“:", "Explorer: “Open in Paneldeck editor”:"), Page::GeneralIntegration);
+        link(ui, cx, lang.t("Kontextmenü „In Paneldeck öffnen“:", "Context menu “Open in Paneldeck”:"), Page::GeneralContextMenu);
         link(ui, cx, lang.t("Was Agenten im Editor dürfen:", "What agents may do in the editor:"), Page::AgentsEditor);
     }
 
@@ -785,38 +833,6 @@ impl App {
         link(ui, cx, lang.t("Stufe der Agenten-Schnittstelle:", "Level of the agent interface:"), Page::AgentsAccess);
     }
 
-    /// Zeile „In Paneldeck-Editor öffnen“ unter *Einstellungen → Allgemein → Windows-Integration* (nur Windows). Fehler
-    /// gehen an den Aufrufer.
-    pub(super) fn edit_context_row(&mut self, ui: &mut Ui, cx: &RowCx, exe: &Path) -> Option<String> {
-        if !cfg!(windows) {
-            return None;
-        }
-        let lang = cx.lang;
-        let mut err = None;
-        srow(ui, cx, "edit_context", |ui| {
-            let mut v = self.editor_svc.edit_context.is_mine();
-            if style::toggle(ui, &mut v).changed() {
-                // Der Menütext landet in der Registry: in der gespeicherten Sprache, nicht in der von `--lang`.
-                let shown = state::lang();
-                state::set_lang(state::persisted_lang(self.settings.language));
-                let r = crate::integration::set_edit_context(v, exe);
-                state::set_lang(shown);
-                match r {
-                    Ok(()) => self.editor_svc.edit_context = if v { crate::integration::Status::Mine } else { crate::integration::Status::Off },
-                    Err(e) => err = Some(e),
-                }
-            }
-            if let Some(cmd) = self.editor_svc.edit_context.other() {
-                let text = match lang {
-                    Lang::De => format!("Der Eintrag zeigt auf ein anderes Paneldeck:\n{cmd}\n\nEinschalten übernimmt ihn für diese Instanz."),
-                    Lang::En => format!("The entry points to another Paneldeck:\n{cmd}\n\nTurning it on takes it over for this instance."),
-                };
-                ui.label(RichText::new(lang.t("→ anderes Paneldeck", "→ another Paneldeck")).small().color(crate::style::ui().warning)).on_hover_text(text);
-            }
-        });
-        err
-    }
-
     // ───────────────────────── Brücke zum Editor (Oberfläche des Editor-Reiters) ─────────────────────────
     //
     // Diese Funktionen verbinden die Dienste mit den Dokumenten des Editors (`app::editor_ui`, Schnittstelle dort).
@@ -866,6 +882,8 @@ impl App {
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
             smart_emmet: e.smart.emmet,
+            pdf: e.pdf.clone(),
+            views: e.views.clone(),
         }
     }
 
@@ -1023,6 +1041,7 @@ fn doc_info(d: super::editor_ui::DocInfo) -> DocInfo {
             DiskState::InSync
         },
         active: d.active,
+        pdf: d.pdf,
     }
 }
 
@@ -1037,6 +1056,14 @@ impl EditorHost for BridgeHost<'_> {
 
     fn open_file(&mut self, path: &Path, show: bool) -> Result<u64, String> {
         self.app.editor_open(path, show, true)
+    }
+
+    fn open_image(&mut self, path: &Path, show: bool) -> Option<Result<tools::ImageOpened, String>> {
+        self.app.editor_open_image_agent(path, show)
+    }
+
+    fn images(&self) -> Vec<tools::ImageOpened> {
+        self.app.editor_images().into_iter().filter(|i| !super::mcp::access_gate::path_hidden(&i.path, &self.hidden)).collect()
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
@@ -1096,6 +1123,18 @@ impl EditorHost for BridgeHost<'_> {
 
     fn hidden(&self, path: &Path) -> bool {
         super::mcp::access_gate::path_hidden(path, &self.hidden)
+    }
+
+    fn pdf_state(&mut self, doc: u64) -> Option<crate::editor_svc::pdf_tools::PdfState> {
+        self.app.editor_pdf_state(doc)
+    }
+
+    fn pdf_apply(&mut self, doc: u64, label: &str, edit: crate::editor_svc::pdf_tools::PdfEdit) -> Result<Value, crate::pdf::PdfError> {
+        self.app.editor_pdf_apply(doc, label, edit)
+    }
+
+    fn pdf_text_job(&mut self, doc: u64) -> Option<crate::editor_svc::pdf_tools::TextJob> {
+        self.app.editor_pdf_text_job(doc)
     }
 }
 

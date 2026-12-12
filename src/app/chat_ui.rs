@@ -45,6 +45,8 @@ pub(super) struct ChatOut {
     pub knowledge: Option<Option<crate::knowledge::api::ChatKnowledge>>,
     /// Textstelle aus der Quellenliste öffnen (Datenbank, Abschnitt).
     pub passage: Option<(String, i64)>,
+    /// Bild von `generate_image` angeklickt (#484): Kennung in der Galerie.
+    pub gallery: Option<String>,
 }
 
 /// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
@@ -136,7 +138,7 @@ pub(super) fn input_id(session: u64) -> Id {
 }
 
 /// Darstellung von [`chat_body_with`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct BodyOpts {
     /// Reiter „Local AI“ (#482): Modell, Systemprompt, Wissen und Füllstand zeichnet die Ansicht im eigenen Kopf; im
     /// Agentenmodus steht oben die To-do-Leiste mit „Im Projektordner ohne Nachfrage“ und über der Eingabe die Statuszeile
@@ -299,6 +301,8 @@ struct RowCx<'a> {
     images: &'a [crate::chat::images::ImageEntry],
     /// llama.cpp ohne Jinja (#404): ein Fehler „try using --jinja“ bietet an, Jinja einzuschalten.
     jinja_off: bool,
+    /// Kennung des Chats (Herkunft seiner Bildaufträge, #484): damit zeigt die Werkzeugzeile Fortschritt und Vorschau.
+    gen_chat: u64,
 }
 
 /// Ab so vielen Sekunden ohne Daten zeigt eine leere Antwort, wie lange schon gewartet wird (#299).
@@ -422,6 +426,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
         first_compacted: msgs.iter().position(|m| m.compacted),
         images: &file.images,
         jinja_off,
+        gen_chat: session,
     };
     // Am Ende kleben, solange der Nutzer nicht hochscrollt; nach dem Öffnen und nach dem Senden einmal ganz nach unten.
     let jump = std::mem::take(follow);
@@ -608,6 +613,9 @@ fn row(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut UiCache
         Role::Tool => {
             tool_line(ui, Id::new(("chat_tool_r", rc.session, i)), m.tool_name.as_deref().unwrap_or("?"), None, Some(m), None, (None, None), None, lang, out);
             super::chat_images_ui::links(ui, rc.session, &m.images, rc.images, lang);
+            if super::chat_gen_images::is_gen_tool(m.tool_name.as_deref().unwrap_or("")) {
+                super::chat_gen_images::show_images(ui, &super::chat_gen_images::parse(&m.content), lang, out);
+            }
         }
         Role::System if m.summary.is_some() => summary_card(ui, i, m, cache, rc),
         Role::System if m.event.is_some() => {
@@ -755,7 +763,7 @@ fn summary_card(ui: &mut Ui, i: usize, m: &ChatMsg, cache: &mut UiCache, rc: &Ro
         }
         ui.label(RichText::new(lang.t("Das sieht das Modell statt der älteren Nachrichten:", "The model sees this instead of the older messages:")).small().color(style::dim(ui)));
         let doc = cache.md.entry(i).or_insert_with(|| markdown::parse_plain(&m.content));
-        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")) };
+        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
         let o = markdown::render(ui, doc, &opts);
         if let Some(u) = o.clicked_url {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));
@@ -892,7 +900,7 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
         if let Some(p) = rc.plan.filter(|_| rc.plan_msg == Some(i)) {
             super::chat_plan_ui::plan_card(ui, session, p, doc, rc.plan_decidable, lang, out);
         } else {
-            let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")) };
+            let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
             let o = markdown::render(ui, doc, &opts);
             if let Some(u) = o.clicked_url {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(u));
@@ -908,6 +916,12 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
         tool_line(ui, Id::new(("chat_tool", session, i, k)), &c.name, Some((c.id.as_str(), &c.arguments)), result, state, (target, preview), note.as_deref(), lang, out);
         if let Some(r) = result {
             super::chat_images_ui::links(ui, session, &r.images, rc.images, lang);
+            if super::chat_gen_images::is_gen_tool(&c.name) {
+                super::chat_gen_images::show_images(ui, &super::chat_gen_images::parse(&r.content), lang, out);
+            }
+        } else if c.name == "generate_image" && state == Some(CallState::Running) {
+            // Der Auftrag läuft (oder wartet hinter denen des Nutzers): Fortschritt statt leerer Zeile.
+            super::chat_gen_images::show_pending(ui, rc.gen_chat, lang);
         }
     }
 }
@@ -1065,6 +1079,7 @@ pub(super) fn approval(ui: &mut Ui, id: Id, call_id: &str, name: &str, args: &se
             "web_fetch" | "web_search" => lang.t("Das Modell möchte auf das Internet zugreifen:", "The model wants to access the internet:"),
             "run_command" => lang.t("Das Modell möchte einen Befehl im Terminal des Chats ausführen:", "The model wants to run a command in the chat's terminal:"),
             "delete_file" => lang.t("Das Modell möchte etwas in den Papierkorb legen:", "The model wants to move something to the recycle bin:"),
+            "save_memory" => lang.t("Das Modell möchte sich etwas für spätere Chats in diesem Ordner merken (Gedächtnis):", "The model wants to remember something for later chats in this folder (memory):"),
             _ => lang.t("Das Modell möchte Dateien im Projektordner ändern:", "The model wants to change files in the project folder:"),
         };
         ui.label(RichText::new(what).small());

@@ -20,6 +20,15 @@ EXTRA_MAP = {
     "glrs-Apache.txt": "gl_generator khronos_api",
     "clipboardwin-BSL.txt": "clipboard-win",
     "hexf-CC0.txt": "hexf-parse",
+    # underskrift (#524): geänderte Fassung in vendor/underskrift ([patch.crates-io]); cargo metadata liefert sie als
+    # Pfad-Abhängigkeit mit manifest_path im vendor-Ordner, daher greift dieselbe Zuordnung. Upstream ohne Lizenzdatei.
+    "underskrift-BSD-2-Clause.txt": "underskrift",
+    # tsp-ltv (#524, von underskrift genutzt): Crate ohne Lizenzdatei, Text aus dem Upstream-Repo.
+    "tsp-ltv-BSD-2-Clause.txt": "tsp-ltv",
+    # KaTeX-Schriften (OFL-1.1) aus dem Crate-Archiv von ratex-katex-fonts (fonts/OFL.txt), Formeln der Markdown-Ansicht (#526).
+    "katex-fonts-OFL.txt ratex-MIT.txt": "ratex-katex-fonts",
+    # RaTeX (MIT) ohne Lizenzdatei im Crate-Archiv: Text aus dem Upstream-Repo github.com/erweixin/RaTeX (Commit 9085bdd).
+    "ratex-MIT.txt": "ratex-font ratex-font-loader ratex-layout ratex-lexer ratex-parser ratex-svg ratex-types ratex-unicode-font",
 }
 EXTRA_BY_PKG = {pkg: files.split() for files, pkgs in EXTRA_MAP.items() for pkg in pkgs.split()}
 # In die Programmdatei eingebettete Bestandteile, die keine Crates sind (Name, Version, Lizenz, Dateien in tools/license-extra/).
@@ -47,7 +56,7 @@ def collect():
             cwd=ROOT, capture_output=True, text=True, check=True, encoding="utf-8").stdout)
         for p in meta["packages"]:
             packages.setdefault(p["id"], p)
-    own = {i for i, p in packages.items() if p["name"] in ("paneldeck", "paneldeck-ls")}
+    own = {i for i, p in packages.items() if p["name"] in ("paneldeck", "paneldeck-ls", "paneldeck-shell")}
     entries = []  # (name, version, license, [(dateiname, text)])
     for p in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
         if p["id"] in own:

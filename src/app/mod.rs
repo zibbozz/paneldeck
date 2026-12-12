@@ -36,14 +36,19 @@ use std::time::{Duration, Instant};
 pub(crate) mod calendar_ui;
 mod access_ui;
 mod chat_plan_ui;
+mod chat_gen_images;
 mod chat_images;
 mod chat_images_ui;
 mod chat_ask_ui;
 mod agent_prompt_ui;
+mod chat_hooks_ui;
+mod chat_memory_ui;
 mod chat_agent_mode;
 mod chat_agent_ui;
 mod chat_ui;
 mod cleanup_ui;
+mod pdf_tools_ui;
+mod ctxmenu;
 mod claude_status;
 mod data;
 mod dialogs;
@@ -494,6 +499,8 @@ enum Action {
     SaveActions(SaPaletteCmd),
     OpenTemplates,
     OpenCosts,
+    /// Fenster „PDF-Werkzeuge“ (#524), optional mit vorgewähltem Werkzeug (Befehls-Palette).
+    PdfTools(Option<pdf_tools_ui::ToolKind>),
     TemplateStart(usize),
     /// Vorlage starten, mit Ziel (Ordner, Bereich; #244).
     TemplateStartAt(usize, tpl_lib::TplAt),
@@ -594,6 +601,10 @@ enum Action {
     ConvPickShow,
     /// „Neu laden“ (#169): Rückfrage, solange ein Prozess läuft, dann `Restart`. Chats: nichts.
     RequestReload(u64),
+    /// „Als Administrator neu starten“ (`true`) bzw. „Ohne Administrator neu starten“ (`false`, #533): nur aus dem
+    /// Kontextmenü des Nutzers (Kopf des Bereichs, Seitenleiste), nie über MCP. Wie „Neu laden“ mit Rückfrage, solange
+    /// ein Prozess läuft; die Wahl gilt erst mit dem Neustart.
+    RestartAdmin(u64, bool),
     /// Dialog „Einstellungen der Sitzung“ (#170) öffnen.
     OpenSessionSettings(u64),
     Duplicate(u64),
@@ -641,6 +652,8 @@ enum Action {
     ChatCompact(u64),
     /// Bild in den Chat (#357): Strg+V oder Büroklammer.
     ChatImage(u64, chat_images_ui::ImageReq),
+    /// Klick auf ein Bild von `generate_image` im Chat (#484): in Local AI → Galerie zeigen.
+    GalleryShow(String),
     /// Knopf im Hinweis zu llama.cpp (#404).
     ChatLlama(u64, chat_ui::LlamaAct),
     /// Agentenmodus (#328): „Kontext auf 64K“ (llama.cpp, `-c` dauerhaft, Neustart sobald nichts mehr antwortet).
@@ -695,6 +708,8 @@ struct NewDialog {
     env: env_ui::EnvEditor,
     /// Eigener Startbefehl (#422, nur ohne Claude; mehrzeilig, jede Zeile mit Enter).
     startup: String,
+    /// Als Administrator starten (#533, nur ohne Claude und nur unter Windows); startet aus.
+    admin: bool,
 }
 
 #[derive(Default)]
@@ -741,6 +756,40 @@ struct NewOpts {
     /// Zusatzordner eines neuen Chats (#508): nur aus dem Dialog „Neuer Chat“ und beim Duplizieren – nie von einem
     /// Agenten. Bei Terminals verworfen.
     extra_dirs: Vec<String>,
+    /// Als Administrator starten (#533): nur aus dem Dialog „Neue Sitzung“ – nie von einem Agenten (MCP, Vorlagen,
+    /// Chat-Befehle, Duplizieren setzen es nicht). Bei Claude-Sitzungen und Chats verworfen.
+    admin: bool,
+}
+
+/// „Als Administrator“ einer neuen Sitzung (#533): nur Terminals ohne Claude und nur, wo es den Weg gibt (Windows).
+fn new_session_admin(admin: bool, claude: bool, chat: bool) -> bool {
+    admin && !claude && !chat && crate::platform::process::ELEVATED
+}
+
+/// Eintrag im Kontextmenü einer Sitzung (#533, Kopf des Bereichs und Seitenleiste): `Some(true)` = „Als Administrator
+/// neu starten“, `Some(false)` = „Ohne Administrator neu starten“ (auch ohne Windows), `None` = keiner (Chat,
+/// Claude-Sitzung, kein Windows, oder das Profil bestimmt es – „Als Administrator“ in den Einstellungen des Profils).
+fn admin_menu_item(meta: &SessionMeta, profiles: &[Profile], elevated: bool) -> Option<bool> {
+    let profile_admin = meta.profile != 0 && profiles.iter().any(|p| p.id == meta.profile && p.admin);
+    if meta.kind != state::SessionKind::Terminal || profile_admin {
+        return None;
+    }
+    if meta.admin {
+        // Zurück geht immer – auch ohne Windows (z. B. eine von Windows kopierte `state.json`).
+        Some(false)
+    } else if meta.claude || !elevated {
+        None
+    } else {
+        Some(true)
+    }
+}
+
+fn admin_menu_label(on: bool, lang: Lang) -> &'static str {
+    if on {
+        lang.t("Als Administrator neu starten …", "Restart as administrator …")
+    } else {
+        lang.t("Ohne Administrator neu starten …", "Restart without administrator …")
+    }
 }
 
 /// Startbefehl einer neuen Sitzung (#422): bereinigt; Claude-Sitzungen und Chats bekommen keinen.
@@ -792,6 +841,7 @@ impl NewDialog {
             tag_values: Vec::new(),
             env: Default::default(),
             startup: String::new(),
+            admin: false,
         }
     }
 
@@ -1098,6 +1148,8 @@ pub struct App {
     backups_cache: Option<Vec<crate::backup::BackupInfo>>,
     /// Fenster „Aufräumen …“ bzw. Ergebnis eines beim Start ausgeführten Aufräumens (#307).
     cleanup: Option<cleanup_ui::CleanupUi>,
+    /// Fenster „PDF-Werkzeuge“ (#524).
+    pdf_tools: Option<pdf_tools_ui::PdfToolsUi>,
     backups_dirty: bool,
     confirm_restore: Option<PathBuf>,
     restore_error: Option<String>,
@@ -1181,8 +1233,14 @@ pub struct App {
     pending_actions: Vec<Action>,
     start_in_tray: bool,
     win_autostart: crate::integration::Status,
-    win_context: crate::integration::Status,
     win_probed: bool,
+    /// Kontextmenü (#525): Zustand auf dem System, schon geprüft, Windows-11-Paket, gesammelte Aufrufe.
+    ctx_status: crate::integration::Status,
+    ctx_probed: bool,
+    ctx_win11: crate::ctxmenu::win11::State,
+    /// Laufende Registrierung bzw. Entfernung des Windows-11-Pakets (#525): Ergebnis = neuer Zustand oder Fehler.
+    ctx_win11_job: Option<std::sync::mpsc::Receiver<Result<crate::ctxmenu::win11::State, String>>>,
+    ctx_collect: crate::ctxmenu::Collector,
     composer_open: bool,
     composer_text: String,
     composer_keep: bool,
@@ -1548,6 +1606,7 @@ impl App {
             backup_msg: None,
             backups_cache: None,
             cleanup: cleanup_report.map(cleanup_ui::CleanupUi::with_report),
+            pdf_tools: None,
             backups_dirty: true,
             confirm_restore: None,
             restore_error: None,
@@ -1614,8 +1673,12 @@ impl App {
             pending_actions: Vec::new(),
             start_in_tray: crate::cli::get().tray,
             win_autostart: crate::integration::Status::Off,
-            win_context: crate::integration::Status::Off,
             win_probed: false,
+            ctx_status: crate::integration::Status::Off,
+            ctx_probed: false,
+            ctx_win11: crate::ctxmenu::win11::State::Unsupported,
+            ctx_win11_job: None,
+            ctx_collect: Default::default(),
             composer_open: false,
             composer_text: saved.composer_draft.clone(),
             composer_keep: false,
@@ -1776,7 +1839,13 @@ impl App {
         // Start aus dem Explorer-Kontextmenü: Sitzung im übergebenen Ordner öffnen.
         let cli = crate::cli::get();
         if let Some(p) = &cli.open {
-            let _ = app.open_folder(&cc.egui_ctx, p, cli.claude, None);
+            let _ = app.open_folder(&cc.egui_ctx, p, cli.claude, None, None);
+        }
+        // Kontextmenü (#525): Übernahme beim ersten Start mit 3.11.0 bzw. ein eigenes Menü nachziehen; ein Aufruf, der
+        // diesen Start ausgelöst hat, sammelt etwas länger (weitere Prozesse des Explorers kommen beim Start hinzu).
+        app.ctx_startup();
+        if let Some((call, paths)) = &cli.ctx {
+            app.ctx_push(&cc.egui_ctx, call.clone(), paths.clone(), None, crate::ctxmenu::STARTUP_WINDOW);
         }
         app.want_focus = Some(app.focused);
         if let Some(n) = startup_note {
@@ -1832,7 +1901,8 @@ impl App {
     /// `from_hub` = angestoßen aus einem Hub-Terminal (`paneldeck --open` dort, möglicherweise von einem Agenten): dann
     /// Optionen wie bei Sitzungen über MCP (#182): ohne die Rechte erweiternden Wertoptionen der Standards und mit
     /// ausdrücklichem Permission-Mode (`ClaudeOpts::for_agent`).
-    fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>) -> u64 {
+    /// `profile`: Terminal-Profil (Kontextmenü „Terminal hier öffnen ▸“, #525); None = Standardprofil des Projekts.
+    fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>) -> u64 {
         let from_hub = origin.is_some();
         // Aus einer Sitzung heraus (#386): Fenster und Projekt dieser Sitzung (wie Kinder über `create_session`), nicht das
         // gerade angezeigte Projekt – sonst landete ein Agent über `paneldeck --open` in einem für ihn gesperrten Projekt.
@@ -1854,13 +1924,19 @@ impl App {
         };
         let claude_opts = from_hub.then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
         let home = from_hub.then_some((Some(window), Some(project)));
-        self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
+        self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, profile, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
     }
 
     fn handle_ipc(&mut self, ctx: &egui::Context) {
+        self.ctx_poll(ctx);
         let cmds: Vec<IpcCmd> = self.hook_server.as_ref().map(|h| h.cmd_rx.try_iter().collect()).unwrap_or_default();
         for c in cmds {
             self.from_tray(ctx);
+            if let IpcCmd::Ctx { call, paths, origin } = c {
+                // Kontextmenü (#525): sammeln (Explorer startet je Datei einen Prozess), ausgeführt in `ctx_poll`.
+                self.ctx_push(ctx, call, paths, origin, crate::ctxmenu::WINDOW);
+                continue;
+            }
             if let IpcCmd::Edit { path, origin } = c {
                 // `paneldeck --edit <datei>` (#54): im Editor-Reiter öffnen (keine Sitzung, keine Agenten-Kette). Ein
                 // Linux-Pfad gilt in der Sitzung, aus der der Aufruf kam (sonst in der WSL-Standard-Distribution, #392).
@@ -1877,14 +1953,16 @@ impl App {
                 // Nutzer tippt es) bleibt sie frei (`taint::on_create`). Absender nur über Job Object bzw. Prozessbaum
                 // (#168); ein losgelöster, nicht zuzuordnender Absender darf keine Claude-Sitzung öffnen.
                 let (origin, orphan) = self.open_origin(origin.as_ref());
-                if orphan && claude {
-                    self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
+                // Losgelöst + Claude, oder Agenten-Herkunft + Admin-Profil (auch das Standardprofil des Projekts) bzw.
+                // Profil mit eigenem Programm/Startbefehl: abgelehnt (Security-Review 3.11.0, M1, gemeinsam mit dem
+                // Kontextmenü, `ctxmenu::launch_refusal`).
+                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open") {
                     continue;
                 }
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
                 // `C:\…`; `open_folder` wählt dann die passende Shell.
                 let path = self.cli_path(&path, origin).unwrap_or(path);
-                let id = self.open_folder(ctx, &path, claude, origin);
+                let id = self.open_folder(ctx, &path, claude, origin, None);
                 if origin.is_some() && taint::on_create(&mut self.entries, origin, id) {
                     self.save_state();
                 }
@@ -2164,6 +2242,35 @@ impl App {
 
     fn profile(&self, id: u64) -> Option<&Profile> {
         if id == 0 { None } else { self.settings.profiles.iter().find(|p| p.id == id) }
+    }
+
+    /// Läuft diese Sitzung als Administrator (eigene Wahl oder Administrator-Profil, #533)? Dann startet sie nur auf Klick
+    /// des Nutzers (UAC), und Agenten steuern sie nie.
+    fn session_admin(&self, id: u64) -> bool {
+        self.entries.get(&id).is_some_and(|e| e.meta.runs_as_admin(self.profile(e.meta.profile)))
+    }
+
+    /// „Als Administrator neu starten“ bzw. „Ohne Administrator neu starten“ (#533): wie „Neu laden“ – beendet gleich
+    /// neu, sonst erst nach der Rückfrage; die Wahl wird erst mit dem Neustart übernommen (Abbrechen ändert nichts).
+    fn request_restart_admin(&mut self, ctx: &egui::Context, id: u64, on: bool) {
+        let Some(e) = self.entries.get(&id) else { return };
+        if e.is_chat() || (on && !crate::platform::process::ELEVATED) {
+            return;
+        }
+        let exited = e.exited();
+        let lingering = self.lingering_of(&[id]);
+        match session_settings::reload_route(false, exited, !lingering.is_empty()) {
+            session_settings::ReloadRoute::Now => {
+                if let Some(e) = self.entries.get_mut(&id) {
+                    e.meta.admin = on;
+                }
+                self.apply(ctx, Action::Restart(id));
+            }
+            _ => {
+                models_ui::release_focus(ctx);
+                self.reload_ask = Some(session_settings::ReloadAsk { id, after_settings: false, detached: self.detached.contains(&id), lingering, admin: Some(on) });
+            }
+        }
     }
 
     /// Shell-Kennung, die eine neue Sitzung mit diesem Profil ohne ausdrückliche Shell bekommt (wie `new_session`).
@@ -2577,8 +2684,9 @@ impl App {
         // Schlüssel an zweiter Stelle: er landet so auch in WSLENV (siehe unten, alles ab Index 1 wird durchgereicht).
         entry.session_key = hooks::random_hex();
         let mut env = vec![(hooks::ENV_SESSION.to_string(), entry.meta.id.to_string()), (hooks::ENV_SESSION_KEY.to_string(), entry.session_key.clone())];
-        if let Some(p) = &profile {
-            if p.admin && l.restore {
+        // Administrator: Profil mit „Als Administrator“ oder eigene Wahl der Sitzung (#533) – derselbe Weg für beide.
+        if entry.meta.runs_as_admin(profile.as_ref()) {
+            if l.restore {
                 // Beim Programmstart (auch Autostart im Tray) nicht für jede gespeicherte Admin-Sitzung eine UAC-Abfrage öffnen.
                 entry.error = Some(self.settings.language.t(
                     "Administrator-Sitzung – über „Neu starten“ öffnen (UAC-Abfrage).",
@@ -2587,14 +2695,12 @@ impl App {
                 entry.live = None;
                 return;
             }
-            if p.admin {
-                // Erhöhte Rechte: eine ConPTY kann nicht in einen höheren Sicherheitskontext eingebettet werden;
-                // die Shell startet deshalb (nach UAC-Abfrage) in einem eigenen Fenster.
-                let msg = launch_elevated(&shell, &cwd);
-                entry.error = Some(msg);
-                entry.live = None;
-                return;
-            }
+            // Erhöhte Rechte: eine ConPTY kann nicht in einen höheren Sicherheitskontext eingebettet werden;
+            // die Shell startet deshalb (nach UAC-Abfrage) in einem eigenen Fenster.
+            let msg = launch_elevated(&shell, &cwd);
+            entry.error = Some(msg);
+            entry.live = None;
+            return;
         }
         // Umgebungsvariablen (#384): Profil < Sitzung (die Vorlage ist beim Anlegen in die Sitzung kopiert). Geschützte
         // Namen (`PANELDECK_*`, intern) fallen weg – ein Profil überschreibt `PANELDECK_SESSION`/`_KEY` nicht mehr.
@@ -2811,6 +2917,7 @@ impl App {
             env: if chat_meta.is_some() { Vec::new() } else { crate::session_env::clean(o.env.clone()) },
             // Eigener Startbefehl (#422) nur für Terminals ohne Claude.
             startup: new_session_startup(&o.startup, o.claude, chat_meta.is_some()),
+            admin: new_session_admin(o.admin, o.claude, chat_meta.is_some()),
             ..SessionMeta::default()
         };
         meta.set_resume_mode(o.resume_mode.unwrap_or_default());
@@ -4525,7 +4632,7 @@ impl App {
             }
             Action::NewSessionAt(dir) => {
                 // Wie „Hier öffnen“ (#392): ein WSL-Ordner bekommt die WSL-Shell seiner Distribution.
-                self.open_folder(ctx, &dir, false, None);
+                self.open_folder(ctx, &dir, false, None, None);
             }
             Action::OpenPalette => self.palette = Some(Palette { query: String::new(), sel: 0 }),
             Action::EditorFormat(op) => self.editor_format_active(ctx, op),
@@ -4803,6 +4910,10 @@ impl App {
                 self.templates_open = true;
             }
             Action::OpenCosts => self.cost_open = true,
+            Action::PdfTools(tool) => {
+                self.want_focus = None;
+                self.pdf_tools_open(tool, Vec::new());
+            }
             Action::TemplateDeleteAsk(i) => {
                 if let Some(t) = self.templates.get(i) {
                     self.confirm_close = Some(closing::CloseAsk::new(closing::CloseTarget::DeleteTemplate(i, t.name.clone())));
@@ -4966,8 +5077,14 @@ impl App {
                 // Wie „Neu laden“ (#213): Hat eine beendete Sitzung noch Hintergrundprozesse im Job, wird erst gefragt
                 // (eine Rückfrage zur Zeit; weitere solche Sitzungen bleiben und werden gemeldet).
                 let mut skipped = 0;
+                let mut admin_skipped = 0;
                 for id in self.folder_sessions(&path) {
                     if !self.entries.get(&id).is_some_and(|e| !e.is_chat() && e.exited()) {
+                        continue;
+                    }
+                    // Administrator-Sitzungen (#533) nur einzeln: keine Flut von UAC-Abfragen.
+                    if self.session_admin(id) {
+                        admin_skipped += 1;
                         continue;
                     }
                     if self.lingering_of(&[id]).is_empty() {
@@ -4985,6 +5102,13 @@ impl App {
                         Lang::En => format!("{skipped} more ended session(s) with background processes not restarted – please restart them one by one."),
                     });
                 }
+                if admin_skipped > 0 {
+                    let lang = self.settings.language;
+                    self.notify_text(match lang {
+                        Lang::De => format!("{admin_skipped} Administrator-Sitzung(en) nicht neu gestartet (je eine UAC-Abfrage) – bitte einzeln über „Neu laden“ starten."),
+                        Lang::En => format!("{admin_skipped} administrator session(s) not restarted (one UAC prompt each) – please start them one by one via “Reload”."),
+                    });
+                }
             }
             Action::CloseAll(scope) => self.request_close_many(scope),
             Action::CloseMany(ids) => self.close_many(&ids),
@@ -4998,6 +5122,7 @@ impl App {
                 }
             }
             Action::RequestReload(id) => self.request_reload(ctx, id),
+            Action::RestartAdmin(id, on) => self.request_restart_admin(ctx, id, on),
             Action::ConvPickFresh(id) => self.pick_fresh(ctx, id),
             Action::ConvPickShow => self.show_pick_window(ctx),
             Action::OpenSessionSettings(id) => self.open_session_settings(id),
@@ -5137,6 +5262,7 @@ impl App {
             Action::LocalAiSelect(id) => self.local_ai_select(id),
             Action::LocalAiWindow(id) => self.local_ai_window(ctx, id),
             Action::LocalAiGoto(v) => self.local_ai_goto(v),
+            Action::GalleryShow(id) => self.local_ai_show_image(&id),
             Action::ChatKnowledge(id, sel) => self.knowledge_chat_select(id, sel),
             Action::KnowledgePassage(base, chunk) => self.knowledge_open_passage(ctx, &base, chunk),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
@@ -5166,6 +5292,9 @@ fn chat_out_actions(id: u64, o: chat_ui::ChatOut, actions: &mut Vec<Action>) {
     }
     if let Some(req) = o.image {
         actions.push(Action::ChatImage(id, req));
+    }
+    if let Some(g) = o.gallery {
+        actions.push(Action::GalleryShow(g));
     }
     if let Some(act) = o.llama {
         actions.push(Action::ChatLlama(id, act));
@@ -5353,6 +5482,7 @@ impl eframe::App for App {
             self.restore_dialog(ctx);
         }
         self.cleanup_ui(ctx);
+        self.pdf_tools_ui(ctx);
         self.update_frame(ctx);
         // Tutorial (#143) zuletzt: liest die in diesem Bild gemeldeten Ziele und zeichnet über allem.
         self.tut_frame(ctx, &mut actions);
@@ -5687,10 +5817,21 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     let all_btns = pane_buttons(cx.detached, reload.is_some(), tl_enabled);
     let fit = if cx.detached { all_btns.len() } else { pane_buttons_fit(header.width(), all_btns.len()) };
     let (shown_btns, hidden_btns) = all_btns.split_at(fit);
+    // Administrator (#533): Abzeichen im Kopf, Neustart mit/ohne erhöhte Rechte im Kontextmenü.
+    let admin_menu = admin_menu_item(&entry.meta, cx.profiles, crate::platform::process::ELEVATED);
+    let is_admin = entry.meta.runs_as_admin(cx.profiles.iter().find(|p| p.id == entry.meta.profile && p.id != 0));
     hresp.context_menu(|ui| {
         if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
             cx.actions.push(Action::MinimizePane(id));
             ui.close();
+        }
+        if let Some(on) = admin_menu {
+            let b = ui.button(admin_menu_label(on, lang));
+            let b = if on { b.on_hover_text(session_settings::admin_restart_hint(lang)) } else { b };
+            if b.clicked() {
+                cx.actions.push(Action::RestartAdmin(id, on));
+                ui.close();
+            }
         }
         if tl_enabled && ui.button(lang.t("Ticket verknüpfen …", "Link ticket …")).clicked() {
             cx.actions.push(Action::LinkTicket(id));
@@ -5728,6 +5869,11 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     if claude {
         style::paint_icon(ui.painter(), SIcon::SparkSmall, Pos2::new(hx + 4.0, cy), style::brand());
         hx += 14.0;
+    }
+    if is_admin {
+        // Abzeichen „Admin“ (#533) vor dem Namen, in der Warnfarbe.
+        let r = style::admin_badge(ui.painter(), Pos2::new(hx, cy), lang);
+        hx = r.max.x + 6.0;
     }
     let name_col = mix_col(text_c, strong_c, fo);
     // Breite des Knopfbereichs rechts: die gezeigten Knöpfe (je 22) und etwas Luft.
@@ -6615,6 +6761,46 @@ mod tests {
         assert!(d.startup.is_empty(), "Dialog startet leer");
     }
 
+    /// #533: „Als Administrator“ bekommt eine neue Sitzung nur aus dem Dialog, nur als Terminal ohne Claude und nur dort,
+    /// wo es den Weg gibt (Windows). Alle übrigen Wege (MCP, Vorlagen, Chat-Befehle, Duplizieren, `--open`) legen nie
+    /// erhöhte Sitzungen an.
+    #[test]
+    fn new_sessions_run_as_admin_only_when_the_user_ticks_it() {
+        let elevated = crate::platform::process::ELEVATED;
+        assert_eq!(new_session_admin(true, false, false), elevated, "Terminal ohne Claude (nur Windows)");
+        assert!(!new_session_admin(true, true, false), "Claude-Sitzung");
+        assert!(!new_session_admin(true, false, true), "Chat");
+        assert!(!new_session_admin(false, false, false));
+        assert!(!NewOpts::default().admin, "Standard (alle Wege außer Dialog): nie Administrator");
+        let d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        assert!(!d.admin, "Dialog startet ohne");
+    }
+
+    /// #533: Kontextmenü „Als Administrator neu starten“ / „Ohne Administrator neu starten“ – nie für Chats, Claude-
+    /// Sitzungen (außer zurück), ohne Windows oder wenn das Profil es bestimmt.
+    #[test]
+    fn the_admin_menu_item_fits_the_session() {
+        let profiles = [Profile { id: 5, admin: true, ..Profile::default() }, Profile { id: 6, ..Profile::default() }];
+        let term = SessionMeta { id: 1, ..SessionMeta::default() };
+        assert_eq!(admin_menu_item(&term, &profiles, true), Some(true), "normales Terminal: als Administrator");
+        assert_eq!(admin_menu_item(&term, &profiles, false), None, "ohne Windows nie");
+        let own = SessionMeta { admin: true, ..term.clone() };
+        assert_eq!(admin_menu_item(&own, &profiles, true), Some(false), "eigene Wahl: zurück ohne Administrator");
+        assert_eq!(admin_menu_item(&own, &profiles, false), Some(false), "zurück auch ohne Windows");
+        let normal_profile = SessionMeta { profile: 6, ..term.clone() };
+        assert_eq!(admin_menu_item(&normal_profile, &profiles, true), Some(true));
+        let by_profile = SessionMeta { profile: 5, ..term.clone() };
+        assert_eq!(admin_menu_item(&by_profile, &profiles, true), None, "das Profil bestimmt es");
+        assert_eq!(admin_menu_item(&SessionMeta { admin: true, ..by_profile.clone() }, &profiles, true), None);
+        let claude = SessionMeta { claude: true, ..term.clone() };
+        assert_eq!(admin_menu_item(&claude, &profiles, true), None, "Claude läuft im erhöhten Fenster nicht");
+        assert_eq!(admin_menu_item(&SessionMeta { admin: true, ..claude }, &profiles, true), Some(false));
+        let chat = SessionMeta { kind: state::SessionKind::Chat, ..term.clone() };
+        assert_eq!(admin_menu_item(&chat, &profiles, true), None, "Chats nie");
+        assert_ne!(admin_menu_label(true, Lang::En), admin_menu_label(false, Lang::En));
+        assert_ne!(admin_menu_label(true, Lang::De), admin_menu_label(true, Lang::En));
+    }
+
     #[test]
     fn return_focus_goes_to_the_last_focused_pane_or_the_top_left_one() {
         let row = Node::grid(&[4, 7, 9], Dir::Horizontal).unwrap();
@@ -6991,8 +7177,8 @@ impl chatmod::driver::ChatToolHost for ChatHost<'_> {
             let max = self.app.entries.get(&chat).and_then(|e| e.chat.as_ref()).map_or(0, |c| c.result_cap_for(&call.name));
             return self.app.agent_call(self.ctx, chat, call, max);
         }
-        // `screenshot` für ein Modell mit Bildverständnis (#357): das Bild kommt in den Chat.
-        let sink = if call.name == "screenshot" { self.app.chat_tool_image_sink(chat, call) } else { None };
+        // `screenshot` (#357) und `read_image` (#484) für ein Modell mit Bildverständnis: das Bild kommt in den Chat.
+        let sink = if call.name == "screenshot" || call.name == "read_image" { self.app.chat_tool_image_sink(chat, call) } else { None };
         let rx = self.app.mcp_call_chat(self.ctx, chat, &call.name, &call.arguments);
         match sink {
             Some(s) => chatmod::images::forward_screenshot(rx, s),

@@ -29,15 +29,28 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | unicode-segmentation, unicode-width | Graphem-Grenzen und Spaltenbreiten im Editor | MIT oder Apache-2.0 |
 | ignore (mit globset, walkdir, same-file) | Suche in Dateien im Editor: Ordner durchlaufen mit `.gitignore`-Regeln | Unlicense oder MIT |
 | pdf-extract, lopdf (mit adobe-cmap-parser, cff-parser, type1-encoding-parser, postscript, euclid, nom, pom, rangemap, unicode-normalization und den RustCrypto-Crates aes, cbc, ecb, md-5, sha2 für verschlüsselte PDFs) | Text und Bilder aus PDFs für die Wissensdatenbank (#458) | MIT (die Hilfs-Crates: MIT oder Apache-2.0; tinyvec auch Zlib) |
+| pdfium-render (mit byteorder, console_error_panic_hook, console_log, either, itertools, maybe-owned, piston-float, utf16string, vecmath) | Anbindung der PDF-Engine PDFium für die PDF-Ansicht im Editor (#523; lopdf bearbeitet dort die Struktur: Formulare, Anmerkungen, Seiten) und die PDF-Werkzeuge (#524: PDF → Bilder, optischer Vergleich, OCR, Rastern beim Schwärzen) | MIT oder Apache-2.0 (piston-float, vecmath: MIT; byteorder: MIT oder Unlicense) |
+| subsetter (mit rustc-hash) | PDF-Werkzeuge (#524): nur die benutzten Glyphen der eingebetteten Schriften in erzeugte PDFs schreiben | MIT oder Apache-2.0 |
+| ocrs, rten (mit rten-base, rten-gemm, rten-imageproc, rten-model-file, rten-onnx, rten-parallel, rten-sequence, rten-shape-inference, rten-simd, rten-tensor, rten-vecmath, flatbuffers, rayon, typeid) | Eingebaute Texterkennung (OCR) der PDF-Werkzeuge (#524) | MIT oder Apache-2.0 |
+| epaint_default_fonts | Schriften Ubuntu-Light und Hack für Text/Markdown → PDF und die OCR-Textebene (#524, dieselben Dateien wie die Standardschriften von egui) | MIT oder Apache-2.0 (die Schriften: siehe unten) |
 | chrono-tz (mit phf) | Weltuhren im Reiter „Zeit“: Zeitzonen aus der IANA-Datenbank | MIT oder Apache-2.0 |
 | rodio, cpal, hound | Klänge im Reiter „Zeit“ (nur Windows): Wiedergabe über WASAPI, WAV lesen | MIT oder Apache-2.0 (hound, cpal: Apache-2.0) |
 | symphonia (symphonia-core, -metadata, -bundle-mp3) | MP3 lesen für eigene Klangdateien im Reiter „Zeit“ (nur Windows) | MPL-2.0 |
 | syntect (mit fancy-regex, yaml-rust, bincode, flate2) | Syntaxfarben im Editor (Sublime-Grammatiken, reines Rust ohne Oniguruma) | MIT (Abhängigkeiten: MIT oder Apache-2.0) |
 | two-face | Grammatiken des Projekts bat für syntect (eingebettet) | MIT oder Apache-2.0; die einzelnen Grammatiken: siehe unten |
+| underskrift 0.1.4 (**geänderte Fassung** in `vendor/underskrift`: `Cargo.toml`, `src/verify/cms_verify.rs` und das Abschneiden der Null-Auffüllung von `/Contents` angepasst, ohne Netzcode; Änderungen in `vendor/underskrift/PANELDECK-PATCH.md`. Upstream github.com/kushaldas/underskrift ohne Lizenzdatei – Text mit Inhaber in `tools/license-extra/underskrift-BSD-2-Clause.txt`), tsp-ltv 0.2.0 (ohne Standard-Features; Lizenztext aus dem Upstream-Repo in `tools/license-extra/tsp-ltv-BSD-2-Clause.txt`) | Digitale Signatur von PDFs (PAdES B-B) und Prüfen von Signaturen (#524) | BSD-2-Clause |
+| p12, rsa, p256, p384, p521, ecdsa, ed25519-dalek, curve25519-dalek, x509-cert, cms, der, spki, pkcs1, pkcs8, sha1, sha3, const-oid, subsetter (mit skrifa, read-fonts, write-fonts) | Schlüssel aus .pfx/.p12, Zertifikate, Signaturalgorithmen, Schrift-Teilmenge im Signaturkasten (#524) | MIT oder Apache-2.0 (curve25519-dalek, ed25519-dalek: BSD-3-Clause) |
+| image (weitere Formate: GIF, ICO, TIFF, TGA, QOI, PNM, DDS, HDR, OpenEXR), tiff | Bildansicht im Editor (#522) | MIT oder Apache-2.0 (tiff: MIT) |
+| resvg, usvg (mit tiny-skia, fontdb, rustybuzz) | SVG in der Bildansicht des Editors (#522) | Apache-2.0 oder MIT |
+| kamadak-exif | Ausrichtung und Aufnahmedaten von Fotos in der Bildansicht (#522) | BSD-2-Clause |
+| comrak (mit caseless, entities, typed-arena) | Markdown-Parser (GitHub Markdown) für die Markdown-Ansicht, Chats und Tickets (#526) | BSD-2-Clause (Abhängigkeiten: MIT oder Apache-2.0) |
+| ammonia (mit html5ever, maplit) | Bereinigt Roh-HTML im HTML-Export der Markdown-Ansicht nach einer Whitelist wie GitHub (#526) | MIT oder Apache-2.0 |
+| RaTeX (ratex-parser, -lexer, -layout, -types, -svg, -font, -font-loader, -unicode-font, -katex-fonts) | Formeln in der Markdown-Ansicht (#526), KaTeX-kompatibel | MIT (die Crates liefern keinen Lizenztext mit; Text aus dem Upstream-Repository github.com/erweixin/RaTeX in `tools/license-extra/ratex-MIT.txt`); die eingebetteten KaTeX-Schriften: siehe unten |
+| merman (mit dugong, manatee, roughr-merman, html5ever, cssparser, palette u. a.) | Mermaid-Diagramme in der Markdown-Ansicht (#526), ohne Browser | MIT oder Apache-2.0 (cssparser, cssparser-macros, dtoa-short: MPL-2.0; approx, unicode-general-category, merman-unicode-linebreak: Apache-2.0) |
 
 **Grammatiken der Syntaxfarben:** Die Grammatiken aus bat (über two-face) stehen unter ihren eigenen Lizenzen (überwiegend MIT, dazu die freie Lizenz von Sublime HQ, BSD, Apache-2.0, Unlicense); die Texte der Lizenzen, die eine Nennung verlangen, stehen in `THIRD_PARTY_LICENSES.txt` (Quelle: `tools/license-extra/two-face-syntaxes.md`, erzeugt aus den Angaben von two-face und per Test aktuell gehalten). Die Grammatiken für AutoIt, Inno Setup, Visual Basic und PowerShell (`src/editor/syntax/grammars/`) sind eigene Arbeit von Paneldeck (MIT).
 
-Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zlib, ISC, BSL-1.0, Unicode, CC0 oder Unlicense (teils wahlweise); Ausnahmen sind `option-ext` und `symphonia` (mit seinen Teil-Crates) unter der MPL-2.0 (Copyleft nur für die Dateien selbst; Paneldeck bindet sie unverändert ein, der Quelltext liegt bei crates.io). `r-efi` bietet LGPL-2.1 nur als Wahloption neben MIT/Apache an. Die **vollständigen Lizenztexte** aller Pakete stehen in `THIRD_PARTY_LICENSES.txt` (erzeugt mit `python tools/gen_licenses.py`), die genaue Liste ergibt sich aus `Cargo.lock`.
+Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zlib, ISC, BSL-1.0, Unicode, CC0 oder Unlicense (teils wahlweise); Ausnahmen sind `option-ext`, `symphonia` (mit seinen Teil-Crates) sowie `cssparser`, `cssparser-macros` und `dtoa-short` (über merman) unter der MPL-2.0 (Copyleft nur für die Dateien selbst; Paneldeck bindet sie unverändert ein, der Quelltext liegt bei crates.io). `r-efi` bietet LGPL-2.1 nur als Wahloption neben MIT/Apache an. Die **vollständigen Lizenztexte** aller Pakete stehen in `THIRD_PARTY_LICENSES.txt` (erzeugt mit `python tools/gen_licenses.py`), die genaue Liste ergibt sich aus `Cargo.lock`.
 
 ## Schriften (eingebettet)
 | Schrift | Lizenz |
@@ -45,9 +58,19 @@ Alle weiteren transitiven Abhängigkeiten stehen unter MIT, Apache-2.0, BSD, Zli
 | Cascadia Mono (Microsoft) | SIL Open Font License 1.1 |
 | Noto Color Emoji (Google) | SIL Open Font License 1.1 |
 | Lucide-Icons (`lucide.ttf` aus dem npm-Paket `lucide-static` 1.66.0, https://lucide.dev; Icon-Explorer, Icons `lucide:<name>`) | ISC (aus Feather Icons abgeleitete Icons: MIT) |
+| KaTeX-Schriften (`KaTeX_*.ttf`, über das Crate ratex-katex-fonts; Formeln der Markdown-Ansicht) | SIL Open Font License 1.1 (Text in `THIRD_PARTY_LICENSES.txt`) |
 | Standardschriften von egui (Hack, Ubuntu-Light, Noto Emoji, emoji-icon-font) | siehe egui-Projekt: Hack (MIT/Bitstream Vera), Ubuntu Font Licence, SIL OFL |
 
+Die PDF-Werkzeuge (#524) betten Ubuntu-Light und Hack als Teilmenge in PDFs ein, die sie erzeugen (Text/Markdown → PDF, OCR-Textebene); beide Lizenzen erlauben das Einbetten in Dokumente.
+
 Die Lizenztexte der eingebetteten Schriften liegen unter `assets/fonts/`.
+
+## Herunterladbare Modelle (nur nach Klick)
+| Bestandteil | Verwendung | Lizenz |
+|---|---|---|
+| ocrs-Modelle `text-detection.rten` und `text-recognition.rten` (Robert Knight, huggingface.co/robertknight/ocrs, Stand `df0edd1`; trainiert auf HierText) | Texterkennung der PDF-Werkzeuge (#524), Ablage `<Modellordner>\ocr\` | CC-BY-SA 4.0 |
+
+Paneldeck liefert die Modelle nicht mit; sie werden erst nach Klick in den PDF-Werkzeugen geladen und vor jeder Nutzung per SHA-256 geprüft (Adressen, Größen und Prüfsummen in `src/pdf_tools/ocr_models.rs`).
 
 ## Mitgelieferte Programmdateien
 | Bestandteil | Verwendung | Lizenz |
@@ -152,6 +175,15 @@ Eigene Release-Datei `paneldeck-<version>-cuda-pack-sd.zip`, nur auf Klick gelad
 | NVIDIA-CUDA-Laufzeit 12.8: nur `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` (`sdcpp\cuda\`) | NVIDIA CUDA Toolkit EULA (weitergebbare Dateien, Attachment A) – https://docs.nvidia.com/cuda/eula/index.html |
 
 Kein weiterer Teil des CUDA-Toolkits und nicht der NVIDIA-Treiber. Die Texte stehen im Paket als `sdcpp\cuda\LICENSES.txt` (`tools/sdcpp.py cuda-licenses --check` in `release.sh`).
+
+## PDF-Engine PDFium (ab 3.11.0, #523)
+Für die PDF-Ansicht im Editor: `pdfium.dll` neben `paneldeck.exe` (Linux: `libpdfium.so` in `/usr/lib/paneldeck/` bzw. im Tarball neben dem Programm; macOS: `libpdfium-arm64.dylib` und `libpdfium-x86_64.dylib` in `Contents/Resources/pdfium/`), unverändert aus den Release-Archiven (V8-Variante) des gepinnten Builds `chromium/8193` von https://github.com/bblanchon/pdfium-binaries (Adressen, GitHub-Digests und der SHA-256 der Bibliothek in `tools/pdfium.json`, bereitgestellt mit `tools/pdfium.py`). Paneldeck lädt die Bibliothek nur per absolutem Pfad und nur, wenn ihr SHA-256 zum eingebauten Wert passt; PDF-JavaScript (V8) wird nie gestartet. `LICENSE-PDFium.txt` im Ordner `licenses/` (macOS `Contents/Resources/licenses/`, Linux-Pakete `/usr/share/doc/paneldeck/licenses/`) enthält die Lizenz von pdfium-binaries und alle Lizenztexte aus dem `licenses/`-Ordner des Archivs (PDFium und die eingebauten Bibliotheken).
+
+| Bestandteil | Lizenz |
+|---|---|
+| PDFium (https://pdfium.googlesource.com/pdfium/) | BSD-3-Clause (Teile Apache-2.0) |
+| pdfium-binaries (Build-Skripte) | MIT |
+| Eingebaute Drittbibliotheken (FreeType, HarfBuzz, libjpeg-turbo, OpenJPEG, libtiff, Little CMS, zlib, libpng, ICU, V8, Abseil, Highway, simdutf, fast_float, fp16, AGG 2.3, BigInt, fdlibm, dragonbox, LLVM libc, Strongtalk, inspector_protocol) | FreeType License (Wahl FTL statt GPL-2.0), MIT, IJG/BSD-3-Clause, BSD-2-Clause, libtiff, Zlib, libpng, Unicode/ICU, BSD-3-Clause, Apache-2.0 (mit LLVM-Ausnahme), Boost, Public Domain – alle Texte in `LICENSE-PDFium.txt` |
 
 ## Installer
 Das Setup wird mit NSIS erstellt (zlib/libpng-Lizenz).

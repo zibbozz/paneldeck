@@ -792,6 +792,9 @@ pub enum IpcCmd {
     /// `--edit <datei>` (#54): Datei im Editor-Reiter öffnen (schreibt in keine Sitzung, keine Agenten-Kette).
     /// `origin`: Absender (nur bei einem Linux-Pfad ermittelt, #392 – er wird nach dessen Sitzung aufgelöst).
     Edit { path: String, origin: Option<crate::platform::process::PeerChain> },
+    /// `--ctx <aktion> <pfade…>` (#525): Eintrag des Kontextmenüs. Der Hub sammelt Einzelaufrufe ([`crate::ctxmenu::Collector`]).
+    /// `origin` wie bei `Open` (eine neue Terminal-Sitzung erbt die Agenten-Kette des Absenders).
+    Ctx { call: crate::ctxmenu::Call, paths: Vec<String>, origin: Option<crate::platform::process::PeerChain> },
 }
 
 pub struct HookServer {
@@ -982,21 +985,9 @@ fn handle_connection(
         }
     }
     if let Some(mut cmd) = parse_cmd(&buf, ipc_token) {
-        if let IpcCmd::Edit { path, origin } = &mut cmd {
-            // Linux-Pfad (`paneldeck --edit /home/u/x` aus WSL): Absender bestimmen, um die Distribution zu kennen.
-            if crate::wsl::looks_linux(path.trim()) {
-                *origin = peer_chain(&s);
-            }
-        }
-        if let IpcCmd::Open { origin, .. } = &mut cmd {
-            // Absender sofort bestimmen; ist er nicht zu ermitteln (schon beendet …), wird nichts geöffnet (#152).
-            match peer_chain(&s) {
-                Some(p) => *origin = Some(p),
-                None => {
-                    let _ = s.write_all(b"refused");
-                    return;
-                }
-            }
+        if !attach_origin(&mut cmd, || peer_chain(&s)) {
+            let _ = s.write_all(b"refused");
+            return;
         }
         let _ = cmd_tx.send(cmd);
         let _ = s.write_all(b"ok");
@@ -1004,6 +995,30 @@ fn handle_connection(
     } else if let Some(msg) = parse_message(&buf, token) {
         let _ = tx.send(msg);
         ctx.request_repaint();
+    }
+}
+
+/// Absender eines Befehls eintragen (`peer` = Prozessbaum am anderen Ende der Verbindung). `false` = abweisen.
+/// * `Open` und `Ctx`: Absender sofort bestimmen; ist er nicht zu ermitteln (schon beendet …), wird nichts geöffnet
+///   (#152; für `--ctx` seit Security-Review 3.11.0, M1 – sonst entstünde über das Kontextmenü eine Sitzung ohne die
+///   Agenten-Kette des Absenders).
+/// * `Edit`: nur bei einem Linux-Pfad (`paneldeck --edit /home/u/x` aus WSL), um die Distribution zu kennen; nie abgewiesen.
+fn attach_origin(cmd: &mut IpcCmd, peer: impl FnOnce() -> Option<crate::platform::process::PeerChain>) -> bool {
+    match cmd {
+        IpcCmd::Open { origin, .. } | IpcCmd::Ctx { origin, .. } => match peer() {
+            Some(p) => {
+                *origin = Some(p);
+                true
+            }
+            None => false,
+        },
+        IpcCmd::Edit { path, origin } => {
+            if crate::wsl::looks_linux(path.trim()) {
+                *origin = peer();
+            }
+            true
+        }
+        IpcCmd::Show => true,
     }
 }
 
@@ -1021,6 +1036,11 @@ fn parse_cmd(raw: &str, token: &str) -> Option<IpcCmd> {
         "show" => Some(IpcCmd::Show),
         "open" => Some(IpcCmd::Open { path: v.get("path")?.as_str()?.to_string(), claude: v.get("claude").and_then(|c| c.as_bool()).unwrap_or(false), origin: None }),
         "edit" => Some(IpcCmd::Edit { path: v.get("path")?.as_str()?.to_string(), origin: None }),
+        "ctx" => {
+            let call = crate::ctxmenu::Call::parse(v.get("action")?.as_str()?)?;
+            let paths: Vec<String> = v.get("paths")?.as_array()?.iter().filter_map(|p| p.as_str().map(str::to_string)).take(1000).collect();
+            (!paths.is_empty()).then_some(IpcCmd::Ctx { call, paths, origin: None })
+        }
         _ => None,
     }
 }
@@ -1042,6 +1062,7 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
         IpcCmd::Show => json!({"token": token, "cmd": "show"}),
         IpcCmd::Open { path, claude, .. } => json!({"token": token, "cmd": "open", "path": path, "claude": claude}),
         IpcCmd::Edit { path, .. } => json!({"token": token, "cmd": "edit", "path": path}),
+        IpcCmd::Ctx { call, paths, .. } => json!({"token": token, "cmd": "ctx", "action": call.spec(), "paths": paths}),
     };
     if stream.write_all(body.to_string().as_bytes()).is_err() {
         return false;
@@ -2463,6 +2484,16 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(parse_cmd(r#"{"token":"t","cmd":"edit"}"#, "t"), None, "ohne Pfad");
+        // Kontextmenü (#525): Aktion und Pfade; unbekannte Aktion oder keine Pfade = nichts
+        let call = crate::ctxmenu::Call::parse("terminal:3").unwrap();
+        assert!(forward_to_running(&dir, &IpcCmd::Ctx { call: call.clone(), paths: vec!["C:\\a".into(), "C:\\b".into()], origin: None }));
+        match srv.cmd_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+            IpcCmd::Ctx { call: c, paths, .. } => assert!(c == call && paths == ["C:\\a", "C:\\b"]),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(parse_cmd(r#"{"token":"t","cmd":"ctx","action":"rm","paths":["x"]}"#, "t"), None);
+        assert_eq!(parse_cmd(r#"{"token":"t","cmd":"ctx","action":"open","paths":[]}"#, "t"), None);
+        assert_eq!(parse_cmd(r#"{"token":"x","cmd":"ctx","action":"open","paths":["a"]}"#, "t"), None);
         assert_eq!(parse_cmd(r#"{"token":"u","cmd":"edit","path":"C:\\y"}"#, "t"), None, "falscher Token");
         // veraltete Datei (falscher Port) → keine Bestätigung
         write_ipc_file(&dir, 1, "x");
@@ -2493,6 +2524,39 @@ mod tests {
         let mut reply = String::new();
         let _ = c.read_to_string(&mut reply);
         assert_eq!(reply, "ok");
+    }
+
+    /// Security-Review 3.11.0, M1: `--ctx` ohne ermittelbaren Absender wird abgewiesen wie `--open` (sonst entstünde über
+    /// das Kontextmenü eine Sitzung ohne die Agenten-Kette des Absenders); `--edit` und `show` nie.
+    #[test]
+    fn ctx_without_known_caller_is_refused() {
+        use crate::platform::process::PeerChain;
+        let call = crate::ctxmenu::Call::parse("claude").unwrap();
+        let mut ctx = IpcCmd::Ctx { call, paths: vec!["C:\\x".into()], origin: None };
+        assert!(!attach_origin(&mut ctx, || None), "Ctx ohne Absender");
+        let mut open = IpcCmd::Open { path: "C:\\x".into(), claude: true, origin: None };
+        assert!(!attach_origin(&mut open, || None), "Open ohne Absender");
+        let peer = PeerChain { chain: vec![7, 1], orphan: false, job: Some(3) };
+        assert!(attach_origin(&mut ctx, || Some(peer.clone())));
+        assert!(matches!(&ctx, IpcCmd::Ctx { origin: Some(p), .. } if *p == peer));
+        let mut edit = IpcCmd::Edit { path: "C:\\x\\a.txt".into(), origin: None };
+        assert!(attach_origin(&mut edit, || panic!("Windows-Pfad: Absender wird nicht gebraucht")));
+        let mut edit = IpcCmd::Edit { path: "/home/u/a.txt".into(), origin: None };
+        assert!(attach_origin(&mut edit, || None), "Edit wird nie abgewiesen");
+        assert!(attach_origin(&mut IpcCmd::Show, || None));
+    }
+
+    /// Wie [`unknown_open_caller_is_refused`] für `--ctx` (Security-Review 3.11.0, M1): über den echten Server.
+    #[cfg(unix)]
+    #[test]
+    fn unknown_ctx_caller_is_refused() {
+        let ctx = egui::Context::default();
+        let srv = HookServer::start(&ctx).unwrap();
+        let body = json!({"token": srv.ipc_token, "cmd": "ctx", "action": "claude", "paths": ["/tmp"]}).to_string();
+        let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, srv.port)).unwrap();
+        c.write_all(body.as_bytes()).unwrap();
+        drop(c);
+        assert!(srv.cmd_rx.recv_timeout(Duration::from_millis(1500)).is_err(), "unattributable caller must not reach the context menu");
     }
 
     /// Zugriffsprüfung der Agenten-Schnittstelle im Hub (ohne UI): Token, Stufe, unbekanntes Werkzeug.

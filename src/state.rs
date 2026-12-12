@@ -342,6 +342,16 @@ pub struct Settings {
     /// das Feld, gelten die Standards; Unlesbares ergibt je Wert den Standard.
     #[serde(skip_serializing_if = "crate::chat::agent_mode::AgentSettings::is_default")]
     pub chat_agent: crate::chat::agent_mode::AgentSettings,
+    /// Gedächtnis über Chats hinweg (seit 3.11.0, #510): `enabled` (Standard aus), `agent_write` (Agenten dürfen Notizen
+    /// anlegen, Standard aus), `confirm` (jede Notiz bestätigen, Standard an). Fehlt das Feld, gelten die Standards;
+    /// Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::memory::MemorySettings::is_default")]
+    pub chat_memory: crate::chat::memory::MemorySettings,
+    /// Hooks vor und nach Werkzeugaufrufen lokaler Chats (seit 3.11.0, #511): `enabled` (Hauptschalter, Standard aus) und
+    /// `hooks` (`event` `pre_tool_use`/`post_tool_use`, `matcher`, `command`, `timeout_secs`, `enabled`). Nur der Nutzer
+    /// legt sie an. Unlesbare Einträge fallen weg.
+    #[serde(skip_serializing_if = "crate::chat::hooks::HookSettings::is_default")]
+    pub chat_hooks: crate::chat::hooks::HookSettings,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -373,6 +383,11 @@ pub struct Settings {
     /// Sprachmodell danach wieder laden, Galerie sichern. Fehlt = Standard; Unlesbares je Wert der Standard.
     #[serde(deserialize_with = "crate::imagegen::settings::ImageGenSettings::lenient", skip_serializing_if = "crate::imagegen::settings::ImageGenSettings::is_default")]
     pub image_gen: crate::imagegen::settings::ImageGenSettings,
+    /// Kontextmenü im Dateimanager (seit 3.11.0, #525, `ctxmenu::Settings`): `adopted` (Zustand des Systems schon
+    /// übernommen), `on` (eingeschaltete Einträge), `profile_submenu`, `win11`. Fehlt = beim nächsten Start vom System
+    /// übernehmen (bisherige Einträge an, alles Neue aus); Unlesbares ebenso.
+    #[serde(deserialize_with = "crate::ctxmenu::Settings::lenient")]
+    pub context_menu: crate::ctxmenu::Settings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -526,6 +541,8 @@ impl Default for Settings {
             chat_compact: Default::default(),
             chat_user_name: String::new(),
             chat_agent: Default::default(),
+            chat_memory: Default::default(),
+            chat_hooks: Default::default(),
             editor: Default::default(),
 
             tutorial_whats_new: false,
@@ -534,6 +551,7 @@ impl Default for Settings {
             data_backup: Default::default(),
             knowledge: Default::default(),
             image_gen: Default::default(),
+            context_menu: Default::default(),
         }
     }
 }
@@ -656,6 +674,25 @@ pub struct SessionMeta {
     /// Texte sind, laden als leer bzw. fallen weg.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_extra_dirs")]
     pub extra_dirs: Vec<String>,
+    /// Terminal als Administrator starten (seit 3.11.0, #533), unabhängig vom Profil: externes Fenster nach der
+    /// UAC-Abfrage wie bei einem Administrator-Profil. Nur der Nutzer setzt es (Dialog „Neue Sitzung“, Kontextmenü
+    /// „Als Administrator neu starten“), nie ein Agent, keine Vorlage, kein Duplikat. Fehlt in der Datei, wenn aus; nur ein
+    /// echtes `true` schaltet es ein (falscher Typ lädt als aus).
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool_false")]
+    pub admin: bool,
+}
+
+impl SessionMeta {
+    /// Startet die Sitzung als Administrator (#533)? Eigene Wahl der Sitzung oder ein Administrator-Profil; Chats nie.
+    pub fn runs_as_admin(&self, profile: Option<&Profile>) -> bool {
+        self.kind == SessionKind::Terminal && (self.admin || profile.is_some_and(|p| p.admin))
+    }
+}
+
+/// Nur ein echtes `true` schaltet ein; ein falscher Typ lädt als aus (das Engere).
+fn lenient_bool_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_bool().unwrap_or(false))
 }
 
 /// Höchstzahl der Zusatzordner eines Chats (#508).
@@ -803,8 +840,8 @@ pub fn clean_session_startup(s: &str) -> String {
     s.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-/// `startup` nachsichtig lesen: nur ein Text zählt (bereinigt), alles andere lädt als leer.
-fn lenient_startup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+/// `startup` nachsichtig lesen: nur ein Text zählt (bereinigt), alles andere lädt als leer (auch `templates.json`, #534).
+pub(crate) fn lenient_startup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(v.as_str().map(clean_session_startup).unwrap_or_default())
 }
@@ -974,6 +1011,7 @@ impl Default for SessionMeta {
             agent_owner: None,
             handle: None,
             extra_dirs: Vec::new(),
+            admin: false,
         }
     }
 }
@@ -2272,6 +2310,33 @@ mod kind_tests {
         assert_eq!(clean_extra_dirs(&[long, r"D:\ok".into()]), [r"D:\ok"]);
         let edge = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN - 3));
         assert_eq!(clean_extra_dirs(std::slice::from_ref(&edge)), [edge]);
+    }
+
+    /// #533: „Als Administrator“ je Sitzung – alte Dateien ohne Feld laden als aus, aus wird nicht geschrieben, nur ein
+    /// echtes `true` schaltet ein; wirksam ist die Wahl der Sitzung oder ein Administrator-Profil, bei Chats nie.
+    #[test]
+    fn session_admin_is_optional_strict_and_combines_with_the_profile() {
+        let old: SessionMeta = serde_json::from_str(r#"{"id":1,"name":"a","shell_id":"pwsh"}"#).unwrap();
+        assert!(!old.admin);
+        assert!(!serde_json::to_string(&old).unwrap().contains("admin"), "aus wird nicht geschrieben");
+        let m = SessionMeta { id: 2, admin: true, ..SessionMeta::default() };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""admin":true"#), "{s}");
+        assert!(serde_json::from_str::<SessionMeta>(&s).unwrap().admin);
+        for bad in [r#"{"id":3,"admin":"true"}"#, r#"{"id":3,"admin":1}"#, r#"{"id":3,"admin":null}"#, r#"{"id":3,"admin":[true]}"#] {
+            let m: SessionMeta = serde_json::from_str(bad).unwrap();
+            assert!(m.id == 3 && !m.admin, "{bad}");
+        }
+        let admin_profile = Profile { id: 7, admin: true, ..Profile::default() };
+        let plain_profile = Profile { id: 8, ..Profile::default() };
+        let plain = SessionMeta::default();
+        assert!(!plain.runs_as_admin(None));
+        assert!(!plain.runs_as_admin(Some(&plain_profile)));
+        assert!(plain.runs_as_admin(Some(&admin_profile)), "Administrator-Profil");
+        assert!(m.runs_as_admin(None), "eigene Wahl der Sitzung ohne Profil");
+        assert!(m.runs_as_admin(Some(&plain_profile)), "eigene Wahl schlägt ein normales Profil");
+        let chat = SessionMeta { kind: SessionKind::Chat, admin: true, ..SessionMeta::default() };
+        assert!(!chat.runs_as_admin(Some(&admin_profile)), "Chats nie");
     }
 
     /// #422: eigener Startbefehl der Sitzung – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen

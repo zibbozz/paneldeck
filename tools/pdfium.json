@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "comment": "Bundled PDFium (#523, PDF view and editing): the V8 builds (decision: PDFium with V8, PDF JavaScript off by default) of one pinned weekly build from github.com/bblanchon/pdfium-binaries. archives[].sha256 = the GitHub asset digest, verified by tools/pdfium.py fetch. files[].sha256 = SHA-256 of the library inside the archive; the app compiles this file in (src/pdf/engine.rs) and loads the library only by absolute path from its program folder and only if the hash matches (an empty hash means: not pinned yet, nothing is loaded). Downloaded only on the build machine (tools/pdfium.py fetch); Paneldeck itself never downloads anything. Renew the pin with every Paneldeck release (decision M): tools/pdfium.py pin <build> updates archives from the GitHub API, tools/pdfium.py fetch --update-files fills files[].sha256 after the download.",
+  "build": "chromium/8193",
+  "release": "PDFium 160.0.8193.0 (2026-11-30)",
+  "source_url": "https://github.com/bblanchon/pdfium-binaries",
+  "license": "BSD-3-Clause (PDFium) and the third-party licenses in the archive's licenses/ folder",
+  "variant": "v8",
+  "archives": [
+    {
+      "platform": "windows-x64",
+      "asset": "pdfium-v8-win-x64.tgz",
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-v8-win-x64.tgz",
+      "size": 13328134,
+      "sha256": "54417c9d6dd95bb3ece1afe752201e976b4156db1b4e82657bffc1592df12778",
+      "member": "bin/pdfium.dll"
+    },
+    {
+      "platform": "linux-x64",
+      "asset": "pdfium-v8-linux-x64.tgz",
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-v8-linux-x64.tgz",
+      "size": 14532350,
+      "sha256": "df6c08b35000f99d01b03bdcffdf2c80cf3300f5cf4f52151debd4cdfd6182a2",
+      "member": "lib/libpdfium.so"
+    },
+    {
+      "platform": "linux-arm64",
+      "asset": "pdfium-v8-linux-arm64.tgz",
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-v8-linux-arm64.tgz",
+      "size": 14164681,
+      "sha256": "9d0332db1417e37e188496543a6b89b1d90dbec929b79dbec2c262b360443493",
+      "member": "lib/libpdfium.so"
+    },
+    {
+      "platform": "macos-arm64",
+      "asset": "pdfium-v8-mac-arm64.tgz",
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-v8-mac-arm64.tgz",
+      "size": 13228147,
+      "sha256": "83406f773bba98a9edeb42babf70c3f1056e1047536810314e0277f5d1ebf92a",
+      "member": "lib/libpdfium.dylib"
+    },
+    {
+      "platform": "macos-x64",
+      "asset": "pdfium-v8-mac-x64.tgz",
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-v8-mac-x64.tgz",
+      "size": 14952343,
+      "sha256": "9dc9d4db0648253bf5e517a25f18df4653971bf6ad768437f7886d81ba643033",
+      "member": "lib/libpdfium.dylib"
+    }
+  ],
+  "files": {
+    "windows-x64": {
+      "file": "pdfium.dll",
+      "sha256": "6cf59b4767a7c6a324e30fc95f9e333c565e73083fc3a9034b04285ab378a32d"
+    },
+    "linux-x64": {
+      "file": "libpdfium.so",
+      "sha256": "ea01fe30f90c4d251f4981b2947af3a4b9e124a88dc08177e934cf1d715d3c6c"
+    },
+    "linux-arm64": {
+      "file": "libpdfium.so",
+      "sha256": "1acd490d663c80b9a370c65d4dc679f373fe73d9c7d2082d4acdb74c5a856faf"
+    },
+    "macos-arm64": {
+      "file": "libpdfium-arm64.dylib",
+      "sha256": "2cf758111d5b0adcee3a7cf940d5a62eb3edfc767982a3c84ae23bbe5106e19e"
+    },
+    "macos-x64": {
+      "file": "libpdfium-x86_64.dylib",
+      "sha256": "dd8815b2e7092bdff98ddd582b3c6ac459d7ffc369082c30a83e50fc2cb2d449"
+    }
+  }
+}

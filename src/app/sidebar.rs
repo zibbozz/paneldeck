@@ -471,6 +471,9 @@ impl App {
         let is_chat = e.is_chat();
         // Agenten-Chats tragen die Marke „Agent“ (#482, wie im Entwurf: 18 hoch, Akzent 18 %).
         let agent_tag = ai && e.chat.as_ref().is_some_and(|c| c.agent_on());
+        // Administrator (#533): Abzeichen „Admin“ und Eintrag im Kontextmenü.
+        let admin = e.meta.runs_as_admin(self.profile(e.meta.profile));
+        let admin_menu = super::admin_menu_item(&e.meta, &self.settings.profiles, crate::platform::process::ELEVATED);
         let claude = e.is_claude() && self.settings.claude_mode;
         let focused = if ai { self.local_ai.chat == Some(id) } else { self.focused == id };
         let attention = e.attention || e.needs_you();
@@ -647,6 +650,11 @@ impl App {
                 lang.t("Nicht im Layout – klicken zeigt die Sitzung im fokussierten Bereich.", "Not in the layout – click to show it in the focused pane.")
             };
         }
+        if admin {
+            status_tip.push('\n');
+            status_tip += lang.t("Administrator: ", "Administrator: ");
+            status_tip += super::session_settings::admin_restart_hint(lang);
+        }
         // Markierte Sitzung (#152): woher sie stammt; zurücksetzen über das Kontextmenü.
         if let Some(h) = super::taint::hint(&self.entries, id) {
             status_tip.push('\n');
@@ -674,6 +682,11 @@ impl App {
             // Strich unten (wie „minimiert“), gleiche Breite wie die Marke „sichtbar“
             p.line_segment([Pos2::new(mark_x - 8.5, name_y + 3.0), Pos2::new(mark_x + 0.5, name_y + 3.0)], Stroke::new(1.6_f32, weak_c));
             mark_x -= 18.0;
+        }
+        if admin {
+            // Abzeichen „Admin“ (#533) rechts bei den Markierungen.
+            let r = style::admin_badge(&p, Pos2::new(mark_x - style::admin_badge_width(&p, lang), name_y), lang);
+            mark_x = r.min.x - 6.0;
         }
         if agent_tag {
             let g = p.layout_no_wrap("Agent".to_string(), FontId::proportional(11.5), style::accent());
@@ -921,6 +934,15 @@ impl App {
             if !is_chat && ui.button(lang.t("Neu laden …", "Reload …")).clicked() {
                 actions.push(Action::RequestReload(id));
                 ui.close();
+            }
+            // Administrator (#533): nur der Nutzer startet erhöhte Terminals (nie über MCP).
+            if let Some(on) = admin_menu {
+                let b = ui.button(super::admin_menu_label(on, lang));
+                let b = if on { b.on_hover_text(super::session_settings::admin_restart_hint(lang)) } else { b };
+                if b.clicked() {
+                    actions.push(Action::RestartAdmin(id, on));
+                    ui.close();
+                }
             }
             if ui.button(lang.t("Duplizieren", "Duplicate")).clicked() {
                 actions.push(Action::Duplicate(id));

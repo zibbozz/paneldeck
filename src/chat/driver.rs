@@ -42,9 +42,11 @@ pub trait ChatToolHost {
 }
 
 /// Aufruf ausführen: über den Hub, Aufrufer ist der Chat (auch für Subagenten). Die Wissensdatenbank (#458) läuft dort
-/// wie im Chat – nur lesend, privat und Projekte nach der Sicht des Chats.
-fn execute(host: &mut dyn ChatToolHost, id: u64, call: &ToolCall) -> Receiver<ToolResult> {
-    host.execute(id, call)
+/// wie im Chat – nur lesend, privat und Projekte nach der Sicht des Chats. Hooks „nachher“ des Nutzers (#511) laufen nach
+/// einem gelungenen Aufruf, bevor das Ergebnis ankommt (`hooks::wrap_post`).
+fn execute(host: &mut dyn ChatToolHost, id: u64, call: &ToolCall, policy: &ToolPolicy) -> Receiver<ToolResult> {
+    let rx = host.execute(id, call);
+    super::hooks::wrap_post(rx, &policy.agent.hooks, &call.name, &call.arguments, policy.agent.hook_roots())
 }
 
 /// `run_subagent` (#328): Subagent(en) anlegen. Direkt folgende `run_subagent`-Aufrufe derselben Antwort starten mit,
@@ -160,7 +162,7 @@ pub fn drive_subs(host: &mut dyn ChatToolHost, id: u64) -> Driven {
                 }
 
                 ToolStep::Execute(call) => {
-                    let rx = execute(host, id, &call);
+                    let rx = execute(host, id, &call, &policy);
                     if let Some(c) = host.chat(id) {
                         c.agent.subs[i].chat.tool_started(rx);
                     }
@@ -174,6 +176,12 @@ pub fn drive_subs(host: &mut dyn ChatToolHost, id: u64) -> Driven {
             }
         }
         let Some(c) = host.chat(id) else { return out };
+        // Las der Subagent eine sensible Datei, schreibt auch der Hauptagent nichts mehr ins Gedächtnis (#510): ihr
+        // Inhalt kann in seinem Bericht stehen.
+        if c.agent.subs[i].chat.file.memory_blocked && !c.file.memory_blocked {
+            c.file.memory_blocked = true;
+            c.touch();
+        }
         c.count_sub_tokens();
         if c.sub_done(i) {
             c.finish_sub(i, None);
@@ -269,7 +277,7 @@ pub fn drive(host: &mut dyn ChatToolHost, id: u64) -> Driven {
                 return out;
             }
             ToolStep::Execute(call) => {
-                let rx = execute(host, id, &call);
+                let rx = execute(host, id, &call, &policy);
                 if let Some(c) = host.chat(id) {
                     c.tool_started(rx);
                 }

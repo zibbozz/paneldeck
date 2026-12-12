@@ -178,7 +178,6 @@ pub(super) fn on_page(p: Page) -> impl Iterator<Item = &'static Item> {
 fn build() -> Vec<Item> {
     use Page::*;
     let win = cfg!(windows);
-    let mac = cfg!(target_os = "macos");
     let mut v = vec![
         // ---- Allgemein › Sprache & Start
         it(GeneralStart, "language", ("Sprache", "Language"), NO, &["deutsch", "english", "englisch", "german", "language"], Def::None),
@@ -231,32 +230,38 @@ fn build() -> Vec<Item> {
         )
         .risky(),
     ];
-    if !mac {
-        v.push(
-            it(
-                GeneralIntegration,
-                "context_menu",
-                if win { ("Explorer-Kontextmenü", "Explorer context menu") } else { ("Dateimanager: „In Paneldeck öffnen“", "File manager: “Open in Paneldeck”") },
-                if win {
-                    ("Rechtsklick auf Ordner: „In Paneldeck öffnen“ / „Mit Claude starten“", "Right-click a folder: “Open in Paneldeck” / “Start with Claude”")
-                } else {
-                    ("Rechtsklick auf Ordner in Dolphin und Nemo; in Nautilus unter „Skripte“. Ausschalten entfernt die Dateien wieder.", "Right-click a folder in Dolphin and Nemo; in Nautilus under “Scripts”. Turning it off removes the files again.")
-                },
-                &["rechtsklick", "right-click", "ordner", "folder", "kontextmenü", "context menu", "explorer"],
-                Def::A { modified: |a| a.win_context.is_mine(), reset: Some(App::reset_context_menu) },
-            )
-            .risky(),
-        );
-    }
+    // ---- Allgemein › Kontextmenü (#525)
+    v.push(
+        it(
+            GeneralContextMenu,
+            "context_menu",
+            ("Einträge der Gruppe „Paneldeck ▸“", "Entries of the group “Paneldeck ▸”"),
+            ("Jeder Eintrag einzeln; ein Eintrag erscheint nur, wenn er zur Auswahl passt. Neue Einträge sind aus.", "Each entry on its own; an entry only appears when it fits the selection. New entries are off."),
+            &["rechtsklick", "right-click", "ordner", "folder", "datei", "file", "kontextmenü", "context menu", "explorer", "finder", "dolphin", "nautilus", "nemo", "thunar", "vergleichen", "compare", "editor", "chat", "projekt", "project", "img2img", "pdf"],
+            Def::A { modified: |a| a.settings.context_menu.any_on(), reset: Some(App::reset_context_menu) },
+        )
+        .risky(),
+    );
+    v.push(
+        it(
+            GeneralContextMenu,
+            "ctx_profile_submenu",
+            ("„Terminal hier öffnen“ mit Profilen", "“Open terminal here” with profiles"),
+            ("Als Untermenü: Standard und jedes Terminal-Profil", "As a submenu: default and every terminal profile"),
+            &["profil", "profile", "untermenü", "submenu", "kontextmenü", "context menu"],
+            Def::A { modified: |a| a.settings.context_menu.profile_submenu, reset: Some(App::reset_ctx_profile_submenu) },
+        )
+        .risky(),
+    );
     if win {
         v.push(
             it(
-                GeneralIntegration,
-                "edit_context",
-                ("Explorer: „In Paneldeck-Editor öffnen“", "Explorer: “Open in Paneldeck editor”"),
-                ("Rechtsklick auf eine Datei öffnet sie in einem neuen Editor-Tab (alle Dateiarten)", "Right-click a file to open it in a new editor tab (all file types)"),
-                &["editor", "datei", "file", "kontextmenü", "context menu", "rechtsklick", "right-click"],
-                Def::A { modified: |a| a.editor_svc.edit_context.is_mine(), reset: Some(App::reset_edit_context) },
+                GeneralContextMenu,
+                "ctx_win11",
+                ("Im ersten Windows-11-Menü (experimentell)", "In the first Windows 11 menu (experimental)"),
+                ("Gruppe direkt im neuen Rechtsklickmenü statt unter „Weitere Optionen anzeigen“ (Paket, auf diesem Rechner signiert; Administratorrechte)", "Group directly in the new right-click menu instead of under “Show more options” (package signed on this computer; admin rights)"),
+                &["windows 11", "kontextmenü", "context menu", "weitere optionen", "more options", "experimentell", "experimental"],
+                Def::A { modified: |a| a.settings.context_menu.win11, reset: Some(App::reset_ctx_win11) },
             )
             .risky(),
         );
@@ -413,9 +418,16 @@ fn build() -> Vec<Item> {
         // ---- Editor › Allgemein
         it(EditorGeneral, "editor_font", ("Schrift", "Font"), ("Standard: die Terminalschrift", "Default: the terminal font"), &["font", "schriftart", "monospace"], f!(editor.font)),
         it(EditorGeneral, "large_file_mb", ("Große Dateien ab", "Large files from"), ("Ohne Minimap, Umbruch und Syntaxfarben; die Suche in Dateien überspringt sie", "Without minimap, wrapping and syntax colours; search in files skips them"), &["mb", "groß", "large", "minimap"], f!(editor.large_file_mb)),
+        it(EditorGeneral, "image_view", ("Bildansicht", "Image view"), ("Bilder (PNG, JPEG, GIF, WebP, SVG, TIFF …) öffnen in einer Ansicht zum Zoomen, Verschieben und Drehen statt als Text; es wird nichts verändert", "Open images (PNG, JPEG, GIF, WebP, SVG, TIFF …) in a view for zooming, panning and rotating instead of as text; nothing is changed"), &["bild", "image", "png", "jpg", "svg", "zoom", "gif"], f!(editor.views.image_view)),
+        it(EditorGeneral, "image_memory_mb", ("Speichergrenze für Bilder", "Memory limit for images"), ("0 = automatisch (kleinerer Wert aus 1 GB und einem Viertel des Arbeitsspeichers); größere Bilder öffnen nicht", "0 = automatic (the smaller of 1 GB and a quarter of the RAM); larger images do not open"), &["bild", "image", "speicher", "memory", "ram", "limit"], f!(editor.views.image_memory_mb)),
+        it(EditorGeneral, "md_mode", ("Markdown-Ansicht", "Markdown view"), ("Wie Markdown-Dateien öffnen: als Text, als Ansicht oder geteilt (Text und Ansicht nebeneinander); die Wahl über der Datei gilt je Datei und wird gemerkt", "How Markdown files open: as text, as a view or split (text and view side by side); the choice above the file applies per file and is remembered"), &["markdown", "md", "vorschau", "preview", "ansicht", "view", "geteilt", "split"], f!(editor.views.md_mode)),
+        it(EditorGeneral, "md_emoji", ("Emoji-Kürzel in Markdown", "Emoji shortcodes in Markdown"), ("`:smile:` und Co. erscheinen in der Markdown-Ansicht als Emoji", "`:smile:` and the like appear as emoji in the Markdown view"), &["markdown", "emoji", "shortcode", "kürzel"], f!(editor.views.md_emoji)),
+        it(EditorGeneral, "md_math", ("Formeln in Markdown", "Math in Markdown"), ("`$…$`, `$$…$$`, ```` ```math ````, `\\(…\\)` und `\\[…\\]` als Formeln erkennen (Geldbeträge wie $5 bleiben Text)", "Recognise `$…$`, `$$…$$`, ```` ```math ````, `\\(…\\)` and `\\[…\\]` as math (amounts like $5 stay text)"), &["markdown", "formel", "math", "latex", "tex", "katex"], f!(editor.views.md_math)),
+        it(EditorGeneral, "md_mermaid", ("Mermaid-Diagramme in Markdown", "Mermaid diagrams in Markdown"), ("```` ```mermaid ````-Blöcke als Diagramme erkennen", "Recognise ```` ```mermaid ```` blocks as diagrams"), &["markdown", "mermaid", "diagramm", "diagram", "flowchart"], f!(editor.views.md_mermaid)),
         it(EditorGeneral, "autosave", ("Automatisch speichern", "Autosave"), ("Nur Dateien, die es schon gibt; unbenannte Tabs nie", "Only files that already exist; never untitled tabs"), &["speichern", "save", "auto"], f!(editor.autosave)),
         it(EditorGeneral, "autosave_delay", ("Verzögerung", "Delay"), ("Nach der letzten Eingabe", "After the last change"), &["autosave", "automatisch speichern", "sekunden", "seconds"], f!(editor.autosave_delay_ms)),
         it(EditorGeneral, "menu_bar", ("Menüleiste", "Menu bar"), ("Datei · Bearbeiten · Auswahl · Ansicht · Format über jeder Teilung", "File · Edit · Selection · View · Format above every split"), &["menü", "menu"], f!(editor.menu_bar)),
+        it(EditorGeneral, "pdf_author", ("PDF: Autor von Anmerkungen", "PDF: annotation author"), ("Name in neuen PDF-Anmerkungen; leer = ohne Namen", "Name in new PDF annotations; empty = no name"), &["pdf", "autor", "author", "anmerkung", "annotation", "kommentar", "comment"], f!(editor.pdf.author)),
         it(
             EditorGeneral,
             "multi_cursor",
@@ -744,6 +756,24 @@ fn build() -> Vec<Item> {
             &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig", "agent-prompt.md", "prompt", "vorlage", "template", "platzhalter", "placeholder"],
             f!(chat_agent),
         ),
+        it(
+            ModelsMemory,
+            "chat_memory",
+            ("Gedächtnis über Chats hinweg", "Memory across chats"),
+            ("Notizen je Ordner für spätere lokale Chats (chat-memory im Datenordner): ansehen, bearbeiten, löschen; Modelle dürfen Notizen hinzufügen. Standardmäßig aus.", "Notes per folder for later local chats (chat-memory in the data folder): view, edit, delete; models may add notes. Off by default."),
+            &["memory", "gedächtnis", "notizen", "notes", "save_memory", "erinnern", "remember", "claude.md", "chat-memory"],
+            fm!(chat_memory),
+        )
+        .risky(),
+        it(
+            ModelsHooks,
+            "chat_hooks",
+            ("Hooks vor und nach Werkzeugaufrufen", "Hooks before and after tool calls"),
+            ("Eigene Befehle vor oder nach Werkzeugaufrufen lokaler Chats (JSON über stdin, Zeitgrenze); blockieren kann ein Hook, freigeben nie. Standardmäßig aus.", "Your own commands before or after tool calls of local chats (JSON on stdin, time limit); a hook can block, never approve. Off by default."),
+            &["hooks", "hook", "pretooluse", "posttooluse", "vorher", "before", "nachher", "after", "formatieren", "format", "befehl", "command"],
+            fm!(chat_hooks),
+        )
+        .risky(),
         it(
             ModelsKnowledge,
             "knowledge",

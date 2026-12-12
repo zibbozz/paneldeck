@@ -750,6 +750,23 @@ pub fn status_pill(p: &Painter, right_center: Pos2, label: &str, color: Color32)
     w
 }
 
+/// Abzeichen „Admin“ einer Sitzung, die als Administrator läuft (#533): kleine Pille in der Warnfarbe, linke Kante bei
+/// `left_center`. Gibt ihr Rechteck zurück (Kopf des Bereichs, Seitenleiste).
+pub fn admin_badge(p: &Painter, left_center: Pos2, lang: crate::state::Lang) -> Rect {
+    let col = ui().warning;
+    let g = p.layout_no_wrap(lang.t("Admin", "Admin").to_string(), FontId::proportional(11.0), col);
+    let rect = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - 9.0), Vec2::new(admin_badge_width(p, lang), 18.0));
+    p.rect_filled(rect, 9.0, col.gamma_multiply(0.18));
+    p.rect_stroke(rect, 9.0, Stroke::new(1.0_f32, col.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    p.galley(Pos2::new(rect.min.x + 6.0, rect.center().y - g.size().y / 2.0), g, col);
+    rect
+}
+
+/// Breite des Abzeichens „Admin“ (zum Ausrichten am rechten Rand).
+pub fn admin_badge_width(p: &Painter, lang: crate::state::Lang) -> f32 {
+    p.layout_no_wrap(lang.t("Admin", "Admin").to_string(), FontId::proportional(11.0), Color32::WHITE).size().x + 12.0
+}
+
 /// Animierter Ein/Aus-Schalter.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());

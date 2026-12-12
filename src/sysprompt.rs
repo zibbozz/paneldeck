@@ -117,6 +117,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "stop_chat" => ("Antwort bzw. Agenten-Lauf eines Chats anhalten (samt Subagenten).", "Stop the answer or agent run of a chat (subagents too)."),
         "list_models" => ("Eingerichtete LLM-Server und Modelle für Chats (ohne Schlüssel).", "Configured LLM servers and models for chats (without keys)."),
         "load_model" => ("Eingerichtetes llama.cpp-Modell laden (gleiche Grenzen wie für den Nutzer, Argumente nie änderbar).", "Load an added llama.cpp model (same limits as for the user, arguments never changeable)."),
+        "pdf_tool" => ("PDF-Werkzeug auf Dateien anwenden (Umwandeln, Komprimieren, Vergleichen, OCR, Zusammenfügen); Ergebnis immer neue Dateien, nie Schützen oder Passwörter.", "Run a PDF tool on files (convert, compress, compare, OCR, merge); results are always new files, never protect or passwords."),
         "cleanup_sizes" => ("Größen und Anzahlen der Paneldeck-Daten je Bereich (nur lesend, löschen kann nur der Nutzer).", "Sizes and counts of Paneldeck's data per area (read-only; only the user can delete)."),
         "list_processes" => ("Einträge der Prozessliste (Entwicklungsserver) mit Status, Adressen und Fehlerzahl.", "Entries of the process list (dev servers) with status, addresses and error count."),
         "read_process_output" => ("Ausgabe eines Prozesses der Prozessliste lesen.", "Read the output of a process-list entry."),
@@ -158,6 +159,8 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "read_knowledge" => ("Einen Abschnitt mit Nachbarn und Kapitel-Zusammenfassung lesen.", "Read a chunk with its neighbours and the chapter summary."),
         // Reiter „Zeit“ (#164: Wecker … Geburtstage, Kalender) und Editor-Reiter (#54): Texte bei den Werkzeugen selbst.
         n if crate::time::agent::TOOLS.contains(&n) => return crate::time::agent::short_desc(n),
+        // Bildgenerierung (#484)
+        n if crate::imagegen::agent::TOOLS.contains(&n) => return crate::imagegen::agent::short_desc(n),
         n => return crate::editor_svc::tools::short_desc(n).or_else(|| crate::calendar::agent::short_desc(n)),
     })
 }

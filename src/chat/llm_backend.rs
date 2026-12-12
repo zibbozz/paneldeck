@@ -69,6 +69,9 @@ pub struct Prepared {
     /// Agentenmodus (#328): Datenordner mit `agent-prompt.md` – `run` liest die Vorlage im Hintergrund neu (gilt ab der
     /// nächsten Anfrage).
     pub prompt_dir: Option<std::path::PathBuf>,
+    /// Gedächtnis über Chats hinweg (#510): Datei, Ordner und der Abschnitt, der im Systemprompt steht – `run` liest vor
+    /// dem Senden neu und tauscht ihn bei einer Änderung aus.
+    pub memory: Option<(std::path::PathBuf, String, Option<String>)>,
     /// Wissensdatenbank im Modus „automatisch“ (#458): Auszüge zur Frage (Text der letzten Nutzer-Nachricht) werden erst im
     /// Thread gesucht und an den Systemprompt gehängt (Platz dafür ist in `sys_tokens` reserviert).
     pub knowledge: Option<(crate::knowledge::api::TurnKnowledge, String)>,
@@ -160,6 +163,10 @@ pub fn system_prompt_variant(policy: &ToolPolicy, model: &str, cx: &TurnContext,
     if let Some(part) = cx.knowledge.as_ref().and_then(|k| k.prompt_part()) {
         text = format!("{}\n\n{part}", text.trim_end());
     }
+    // Gedächtnis über Chats hinweg (#510): Notizen des Ordners, die von Modellen als nicht vertrauenswürdig gekennzeichnet.
+    if let Some(part) = cx.agent.memory.as_ref().and_then(super::memory::cached_part) {
+        text = format!("{}\n\n{part}", text.trim_end());
+    }
     let line = context_line(cx);
     let text = if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) };
     // Eigener Systemprompt (#479): vor dem Master-Prompt; die Durchsetzung der Regeln im Code bleibt davon unberührt.
@@ -192,6 +199,23 @@ fn notes_folder(cx: &TurnContext) -> Option<std::path::PathBuf> {
 fn refresh_notes(p: &mut Prepared) {
     let Some((folder, claude, max, used)) = p.notes.take() else { return };
     let fresh = super::agent_mode::project_notes(&folder, claude, max).map(|n| n.text);
+    if fresh == used {
+        return;
+    }
+    let Some(sys) = p.request.messages.first_mut().filter(|m| m.role == Role::System) else { return };
+    match (&used, &fresh) {
+        (Some(old), Some(new)) => sys.content = sys.content.replacen(old.as_str(), new, 1),
+        (Some(old), None) => sys.content = sys.content.replacen(old.as_str(), "", 1),
+        (None, Some(new)) => sys.content = format!("{}\n\n{new}", sys.content.trim_end()),
+        (None, None) => {}
+    }
+}
+
+/// Im Hintergrund vor dem Senden (#510): hat sich das Gedächtnis geändert (Nutzer, anderer Chat), kommt der neue Stand in
+/// den Systemprompt.
+fn refresh_memory(p: &mut Prepared) {
+    let Some((file, folder, used)) = p.memory.take() else { return };
+    let fresh = super::memory::fresh_part(&file, &folder);
     if fresh == used {
         return;
     }
@@ -467,6 +491,8 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         };
         notes_folder(cx).map(|f| (f, a.claude_md, max, notes.as_ref().map(|n| n.text.clone())))
     });
+    // Gedächtnis (#510): der Abschnitt im Systemprompt (aus dem Zwischenspeicher); `run` prüft vor dem Senden auf Änderungen.
+    let memory_key = cx.agent.memory.as_ref().map(|m| (m.file.clone(), m.folder.clone(), super::memory::cached_part(m)));
     // Bilder (#357): an alle Modelle außer denen, die sicher keine lesen (unbekannt = versuchen; lehnt der Server ab,
     // merkt sich die App „keine Bilder“). Ohne Bildverständnis ein Hinweis, wenn die laufende Runde Bilder hat.
     let vision = server.vision_supported(model);
@@ -556,7 +582,7 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
         let q = history.get(round).filter(|m| m.role == store::Role::User).map(|m| m.content.trim().to_string()).filter(|q| !q.is_empty())?;
         Some((k, q))
     });
-    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed, notes: notes_key, prompt_dir: cx.agent_mode.as_ref().and(cx.agent.data_dir.clone()), knowledge })
+    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed, notes: notes_key, prompt_dir: cx.agent_mode.as_ref().and(cx.agent.data_dir.clone()), knowledge, memory: memory_key })
 }
 
 /// Zusammenfassungs-Anfrage beim Kompaktieren (#359): dasselbe Modell und dieselbe Kontextlänge wie der Chat (Ollama lädt
@@ -585,7 +611,7 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         max_tokens: (!ollama).then_some(req.max_answer),
         id_slot: None,
     };
-    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed, notes: None, prompt_dir: None, knowledge: None })
+    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed, notes: None, prompt_dir: None, knowledge: None, memory: None })
 }
 
 /// llama.cpp (#404): Server laden bzw. auf ihn warten, dann Adresse und Schlüssel in den Endpunkt. `Err` = Text für
@@ -724,6 +750,7 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
     let loaded_ms = load_start.elapsed().as_millis() as u64;
     // Agentenmodus (#328): hat sich `AGENTS.md` geändert, geht die neue Fassung mit (hier im Hintergrund gelesen).
     refresh_notes(&mut p);
+    refresh_memory(&mut p);
     if let Some(d) = p.prompt_dir.take() {
         super::agent_mode::load_prompt(&d);
     }

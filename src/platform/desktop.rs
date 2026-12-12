@@ -2,12 +2,9 @@
 //!
 //! * **Autostart:** an XDG autostart entry `~/.config/autostart/<name>.desktop` (`<name>` = `paneldeck` or
 //!   `paneldeck-<instance>`, like the MCP server name of the instance), `Exec=… --tray`. Off by default.
-//! * **"Open in Paneldeck" in the file manager** (#149 decision: Nautilus, Dolphin, Nemo), off by default; turning it
-//!   on writes the files below, turning it off removes them (only files that carry the Paneldeck marker):
-//!   - Nautilus: scripts in `~/.local/share/nautilus/scripts/` (right-click → Scripts),
-//!   - Dolphin: a service menu in `~/.local/share/kio/servicemenus/` (KF6) and `~/.local/share/kservices5/ServiceMenus/`
-//!     (KF5),
-//!   - Nemo: actions in `~/.local/share/nemo/actions/`.
+//! * **Context menu of the file manager** (#525, since 3.11.0; before: "Open in Paneldeck" for Nautilus, Dolphin, Nemo):
+//!   one group "Paneldeck" with switchable entries for Dolphin, Nemo, Nautilus (scripts or nautilus-python) and Thunar
+//!   (merged into `uca.xml`). The plan is `crate::ctxmenu::linux`; this module reads the system and carries it out.
 //!
 //!   Like the Explorer context menu on Windows there is one set for all instances; the instance that writes last is in
 //!   the command.
@@ -19,14 +16,7 @@ use std::path::{Path, PathBuf};
 /// Marker in every file Paneldeck writes; only files with it are removed again.
 pub const MARKER: &str = "X-Paneldeck-Integration";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileOp {
-    pub path: PathBuf,
-    /// `None` = remove (if it carries the marker).
-    pub content: Option<String>,
-    /// Make it executable (scripts, KF6 service menus).
-    pub exec: bool,
-}
+pub use crate::ctxmenu::linux::{exec_arg, exec_line, exec_of, sh_quote, FileOp};
 
 /// The program to put into the entries: the `.AppImage` file itself (the running binary lives in a temporary mount),
 /// otherwise this executable.
@@ -35,44 +25,6 @@ pub fn this_exe() -> PathBuf {
         return PathBuf::from(a);
     }
     std::env::current_exe().unwrap_or_default()
-}
-
-/// One argument for the `Exec` key of a desktop entry: quoted in double quotes when it contains reserved characters
-/// (`"`, `` ` ``, `$`, `\` escaped inside), `%` doubled. Control characters are refused.
-pub fn exec_arg(a: &str) -> Result<String, String> {
-    if a.chars().any(|c| c.is_control()) {
-        return Err(crate::state::t("Ungültiges Zeichen im Pfad", "Invalid character in the path").to_string());
-    }
-    let a = a.replace('%', "%%");
-    let reserved = |c: char| " \t\n\"'\\><~|&;$*?#()`".contains(c);
-    if !a.is_empty() && !a.chars().any(reserved) {
-        return Ok(a);
-    }
-    let mut out = String::from("\"");
-    for c in a.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    // The value of a desktop-entry key is itself an escaped string: a literal backslash is written as `\\`.
-    Ok(out.replace('\\', "\\\\"))
-}
-
-/// `Exec` line: program, instance arguments, then `extra` (already in their final form, e.g. `%f`).
-pub fn exec_line(exe: &Path, args: &[String], extra: &[&str]) -> Result<String, String> {
-    let mut parts = vec![exec_arg(&exe.to_string_lossy())?];
-    for a in args {
-        parts.push(exec_arg(a)?);
-    }
-    parts.extend(extra.iter().map(|s| s.to_string()));
-    Ok(parts.join(" "))
-}
-
-/// Single-quote a word for `sh`.
-pub fn sh_quote(a: &str) -> String {
-    format!("'{}'", a.replace('\'', "'\\''"))
 }
 
 fn home() -> Option<PathBuf> {
@@ -96,106 +48,43 @@ pub fn autostart_file(config: &Path, args: &[String]) -> PathBuf {
 pub fn autostart_plan(on: bool, config: &Path, exe: &Path, args: &[String]) -> Result<Vec<FileOp>, String> {
     let path = autostart_file(config, args);
     if !on {
-        return Ok(vec![FileOp { path, content: None, exec: false }]);
+        return Ok(vec![FileOp::remove(path)]);
     }
     let exec = exec_line(exe, args, &["--tray"])?;
     let content = format!(
         "[Desktop Entry]\nType=Application\nName=Paneldeck\nComment={}\nExec={exec}\nIcon=paneldeck\nTerminal=false\nX-GNOME-Autostart-enabled=true\n{MARKER}=autostart\n",
         crate::state::t("Terminal-Manager (minimiert im Tray)", "Terminal manager (minimized in the tray)")
     );
-    Ok(vec![FileOp { path, content: Some(content), exec: false }])
+    Ok(vec![FileOp::write(path, content, false)])
 }
 
-/// `Exec=` value of a desktop entry (first one).
-pub fn exec_of(content: &str) -> Option<&str> {
-    content.lines().find_map(|l| l.strip_prefix("Exec="))
+fn dirs() -> Result<crate::ctxmenu::linux::Dirs, String> {
+    Ok(crate::ctxmenu::linux::Dirs { data: need(data_home())?, config: need(config_home())? })
 }
 
-/// Labels in the current language (the menu entries are written in the saved language, like on Windows).
-fn labels() -> (&'static str, &'static str) {
-    (crate::state::t("In Paneldeck öffnen", "Open in Paneldeck"), crate::state::t("Mit Claude in Paneldeck starten", "Start with Claude in Paneldeck"))
+/// Plan of the file-manager context menu (#525) for these settings, with the current `uca.xml` of Thunar.
+pub fn context_plan(s: &crate::ctxmenu::Settings, profiles: &[crate::ctxmenu::ProfileItem], exe: &Path, args: &[String], lang: crate::state::Lang) -> Result<Vec<FileOp>, String> {
+    let d = dirs()?;
+    let uca = d.config.join("Thunar").join("uca.xml");
+    let thunar = crate::ctxmenu::linux::Thunar { existing: std::fs::read_to_string(&uca).ok(), backup_exists: d.config.join("Thunar").join("uca.xml.paneldeck-backup").exists() };
+    let _ = exe;
+    crate::ctxmenu::linux::plan(s, profiles, &d, &this_exe(), args, lang, crate::ctxmenu::linux::nautilus_python_installed(), &thunar)
 }
 
-/// Every label any language may have used (to remove Nautilus scripts written in the other language).
-const ALL_LABELS: [&str; 4] = ["In Paneldeck öffnen", "Open in Paneldeck", "Mit Claude in Paneldeck starten", "Start with Claude in Paneldeck"];
-
-fn nautilus_script(exe: &Path, args: &[String], claude: bool) -> String {
-    let mut cmd = vec![sh_quote(&exe.to_string_lossy())];
-    cmd.extend(args.iter().map(|a| sh_quote(a)));
-    if claude {
-        cmd.push("--claude".into());
-    }
-    format!(
-        "#!/bin/sh\n# {MARKER}: Paneldeck file-manager integration (Settings → Desktop integration).\n# Nautilus runs scripts in the current folder; a selected folder wins.\nd=\"$PWD\"\nfor f in \"$@\"; do\n  if [ -d \"$f\" ]; then d=\"$f\"; break; fi\ndone\nexec {} --open \"$d\"\n",
-        cmd.join(" ")
-    )
+/// Is the plan already on disk (written files equal, files to remove gone or not ours)?
+pub fn in_sync(ops: &[FileOp]) -> bool {
+    ops.iter().all(|op| match &op.content {
+        Some(c) => std::fs::read_to_string(&op.path).is_ok_and(|x| x == *c),
+        None => !std::fs::read_to_string(&op.path).is_ok_and(|x| x.contains(MARKER)),
+    })
 }
 
-fn dolphin_menu(exe: &Path, args: &[String]) -> Result<String, String> {
-    let (open, claude) = labels();
-    Ok(format!(
-        "[Desktop Entry]\nType=Service\nMimeType=inode/directory;\nActions=paneldeckOpen;paneldeckClaude;\nX-KDE-Priority=TopLevel\n{MARKER}=dolphin\n\n[Desktop Action paneldeckOpen]\nName={open}\nIcon=utilities-terminal\nExec={}\n\n[Desktop Action paneldeckClaude]\nName={claude}\nIcon=utilities-terminal\nExec={}\n",
-        exec_line(exe, args, &["--open", "%f"])?,
-        exec_line(exe, args, &["--claude", "--open", "%f"])?
-    ))
-}
-
-fn nemo_action(exe: &Path, args: &[String], claude: bool, background: bool) -> Result<String, String> {
-    // Nemo expands its own %-tokens and does not know `%%`: refuse a literal `%` instead of guessing.
-    if exe.to_string_lossy().contains('%') || args.iter().any(|a| a.contains('%')) {
-        return Err(crate::state::t("„%“ im Programmpfad oder in den Argumenten wird von Nemo nicht unterstützt", "“%” in the program path or the arguments is not supported by Nemo").to_string());
+/// Entries of this instance that exist already (first start with 3.11.0).
+pub fn context_adopt(_exe: &Path, args: &[String]) -> crate::ctxmenu::windows::Adopted {
+    match data_home() {
+        Some(d) => crate::ctxmenu::linux::adopt(&|p| std::fs::read_to_string(p).ok(), &d, &this_exe(), args),
+        None => Default::default(),
     }
-    let (open, with_claude) = labels();
-    let name = if claude { with_claude } else { open };
-    let mut extra: Vec<&str> = Vec::new();
-    if claude {
-        extra.push("--claude");
-    }
-    extra.push("--open");
-    extra.push(if background { "%P" } else { "%F" });
-    let selection = if background { "None" } else { "s" };
-    Ok(format!(
-        "[Nemo Action]\nName={name}\nComment={name}\nExec={}\nIcon-Name=utilities-terminal\nSelection={selection}\nExtensions=dir;\n{MARKER}=nemo\n",
-        exec_line(exe, args, &extra)?
-    ))
-}
-
-const NEMO_FILES: [(&str, bool, bool); 4] = [
-    ("paneldeck-open.nemo_action", false, false),
-    ("paneldeck-open-here.nemo_action", false, true),
-    ("paneldeck-claude.nemo_action", true, false),
-    ("paneldeck-claude-here.nemo_action", true, true),
-];
-
-/// Dolphin service-menu files (KF6, KF5) under the data home.
-pub fn dolphin_files(data: &Path) -> [PathBuf; 2] {
-    [data.join("kio").join("servicemenus").join("paneldeck.desktop"), data.join("kservices5").join("ServiceMenus").join("paneldeck.desktop")]
-}
-
-pub fn context_plan(on: bool, data: &Path, exe: &Path, args: &[String]) -> Result<Vec<FileOp>, String> {
-    let mut ops = Vec::new();
-    let scripts = data.join("nautilus").join("scripts");
-    let (open, claude) = labels();
-    for label in ALL_LABELS {
-        // the scripts of the current language are (re)written below; the others go away
-        if !on || (label != open && label != claude) {
-            ops.push(FileOp { path: scripts.join(label), content: None, exec: false });
-        }
-    }
-    if on {
-        ops.push(FileOp { path: scripts.join(open), content: Some(nautilus_script(exe, args, false)), exec: true });
-        ops.push(FileOp { path: scripts.join(claude), content: Some(nautilus_script(exe, args, true)), exec: true });
-    }
-    let menu = if on { Some(dolphin_menu(exe, args)?) } else { None };
-    for f in dolphin_files(data) {
-        ops.push(FileOp { path: f, content: menu.clone(), exec: true });
-    }
-    let actions = data.join("nemo").join("actions");
-    for (file, claude, background) in NEMO_FILES {
-        let content = if on { Some(nemo_action(exe, args, claude, background)?) } else { None };
-        ops.push(FileOp { path: actions.join(file), content, exec: false });
-    }
-    Ok(ops)
 }
 
 /// Carry out a plan. A file to remove is only removed if it carries [`MARKER`], and a file is only (over)written if it
@@ -205,8 +94,9 @@ pub fn apply(ops: &[FileOp]) -> Result<(), String> {
     for op in ops {
         match &op.content {
             Some(c) => {
-                // never overwrite a file of the user (same name, without our marker)
-                if std::fs::symlink_metadata(&op.path).is_ok() && !std::fs::read_to_string(&op.path).is_ok_and(|x| x.contains(MARKER)) {
+                // never overwrite a file of the user (same name, without our marker); a merged file (Thunar `uca.xml`)
+                // already carries the user's part
+                if !op.merged && std::fs::symlink_metadata(&op.path).is_ok() && !std::fs::read_to_string(&op.path).is_ok_and(|x| x.contains(MARKER)) {
                     return Err(format!("{}: {}", op.path.display(), crate::state::t("Datei gibt es schon (nicht von Paneldeck) – nicht überschrieben", "file exists (not from Paneldeck) – not overwritten")));
                 }
                 if let Some(dir) = op.path.parent() {
@@ -244,20 +134,9 @@ pub fn set_autostart(on: bool, args: &[String]) -> Result<(), String> {
     apply(&autostart_plan(on, &need(config_home())?, &this_exe(), args)?)
 }
 
-/// Stored "open" command of the file-manager integration (from the Dolphin menu, else a Nemo action).
+/// Stored command of the file-manager context menu (Dolphin menu of an entry, else the old menu up to 3.10).
 pub fn context_stored() -> Option<String> {
-    let data = data_home()?;
-    let mut files: Vec<PathBuf> = dolphin_files(&data).into();
-    files.push(data.join("nemo").join("actions").join(NEMO_FILES[0].0));
-    files.into_iter().find_map(|f| exec_of(&std::fs::read_to_string(f).ok()?).map(str::to_string))
-}
-
-pub fn context_expected(args: &[String]) -> Result<String, String> {
-    exec_line(&this_exe(), args, &["--open", "%f"])
-}
-
-pub fn set_context(on: bool, args: &[String]) -> Result<(), String> {
-    apply(&context_plan(on, &need(data_home())?, &this_exe(), args)?)
+    crate::ctxmenu::linux::stored_exec(&|p| std::fs::read_to_string(p).ok(), &data_home()?)
 }
 
 #[cfg(test)]
@@ -266,17 +145,6 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
-    }
-
-    #[test]
-    fn exec_quoting() {
-        assert_eq!(exec_arg("/usr/bin/paneldeck").unwrap(), "/usr/bin/paneldeck");
-        assert_eq!(exec_arg("/home/a b/Paneldeck.AppImage").unwrap(), "\"/home/a b/Paneldeck.AppImage\"");
-        assert_eq!(exec_arg("100%").unwrap(), "100%%");
-        assert_eq!(exec_arg("a\"$b").unwrap(), "\"a\\\\\"\\\\$b\"");
-        assert!(exec_arg("x\ny").is_err());
-        assert_eq!(exec_arg("").unwrap(), "\"\"");
-        assert_eq!(sh_quote("it's"), "'it'\\''s'");
     }
 
     #[test]
@@ -294,27 +162,14 @@ mod tests {
         assert_eq!(autostart_plan(false, &cfg, &exe, &[]).unwrap()[0].content, None);
     }
 
-    #[test]
-    fn file_manager_entries() {
-        let data = PathBuf::from("/home/a/.local/share");
-        let exe = PathBuf::from("/home/a/Apps/Paneldeck x.AppImage");
-        let on = context_plan(true, &data, &exe, &[]).unwrap();
-        let get = |p: &str| on.iter().find(|o| o.path == data.join(p)).and_then(|o| o.content.clone());
-        let dolphin = get("kio/servicemenus/paneldeck.desktop").unwrap();
-        assert!(dolphin.contains("Exec=\"/home/a/Apps/Paneldeck x.AppImage\" --open %f\n"));
-        assert!(dolphin.contains("Exec=\"/home/a/Apps/Paneldeck x.AppImage\" --claude --open %f\n"));
-        assert_eq!(get("kservices5/ServiceMenus/paneldeck.desktop"), Some(dolphin));
-        let nemo_here = get("nemo/actions/paneldeck-open-here.nemo_action").unwrap();
-        assert!(nemo_here.contains("--open %P") && nemo_here.contains("Selection=None"));
-        let (open, _) = labels();
-        let script = get(&format!("nautilus/scripts/{open}")).unwrap();
-        assert!(script.starts_with("#!/bin/sh\n") && script.contains("exec '/home/a/Apps/Paneldeck x.AppImage' --open \"$d\""));
-        assert!(on.iter().filter(|o| o.content.is_some()).all(|o| o.content.as_deref().unwrap().contains(MARKER)));
-        // scripts and KF6 menus are executable
-        assert!(on.iter().filter(|o| o.path.to_string_lossy().contains("scripts") && o.content.is_some()).all(|o| o.exec));
-        let off = context_plan(false, &data, &exe, &[]).unwrap();
-        assert!(off.iter().all(|o| o.content.is_none()));
-        assert_eq!(off.len(), 4 + 2 + 4);
+    fn plan_in(on: bool, t: &Path, exe: &Path) -> Result<Vec<FileOp>, String> {
+        let mut s = crate::ctxmenu::Settings { adopted: true, ..Default::default() };
+        if on {
+            s.set("terminal", true);
+            s.set("claude", true);
+        }
+        let d = crate::ctxmenu::linux::Dirs { data: t.to_path_buf(), config: t.join("cfg") };
+        crate::ctxmenu::linux::plan(&s, &[], &d, exe, &[], crate::state::Lang::En, false, &Default::default())
     }
 
     #[test]
@@ -322,16 +177,17 @@ mod tests {
         let t = std::env::temp_dir().join(format!("pd-desktop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         let exe = PathBuf::from("/usr/bin/paneldeck");
+        let context_plan = |on: bool, t: &Path, exe: &Path, _: &[String]| plan_in(on, t, exe);
         apply(&context_plan(true, &t, &exe, &[]).unwrap()).unwrap();
-        let script = t.join("nautilus/scripts").join(labels().0);
+        let script = t.join("nautilus/scripts/Paneldeck/Open terminal here");
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
         // a foreign file with the same name stays
-        let foreign = t.join("nemo/actions/paneldeck-open.nemo_action");
+        let foreign = t.join("nemo/actions/paneldeck-terminal.nemo_action");
         std::fs::write(&foreign, "[Nemo Action]\nName=mine\n").unwrap();
         apply(&context_plan(false, &t, &exe, &[]).unwrap()).unwrap();
         assert!(!script.exists());
-        assert!(!t.join("kio/servicemenus/paneldeck.desktop").exists());
+        assert!(!t.join("kio/servicemenus/paneldeck-terminal.desktop").exists());
         assert!(foreign.exists(), "files without the marker are never removed");
         // … and never overwritten
         assert!(apply(&context_plan(true, &t, &exe, &[]).unwrap()).is_err());

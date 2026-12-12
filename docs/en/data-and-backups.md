@@ -39,6 +39,8 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `crash.log` | crash log (only if something went wrong) |
 | `mcp-log.jsonl` | call log of the agent interface (only if it was used) |
 | `hot-exit/` | unsaved changes of [editor](editor.md) tabs as plain text, kept for the next start (*hot exit*, since 3.0.0); a buffer is deleted when its tab is saved or closed |
+| `pdf-chains.json` | saved templates of the [PDF tool chain](pdf-tools.md#tools) (no passwords; since 3.11.0) |
+| `pdf-trust/` | your own trusted certificates for [verifying PDF signatures](pdf-redact-sign.md#own-trust-list-pdf-trust) (`.cer`/`.crt`/`.der`/`.pem`; Paneldeck names its own files `<SHA-256>.cer`; since 3.11.0) |
 | `profiles/<name>/` | data folders of the [profiles](command-line.md#profiles-and-several-instances), each with the same structure |
 | `editor-state.json` | open folder, tabs, splits and recent files of the [Editor tab](editor.md) (internal, since 3.0.0) |
 | `ipc.json` | port and token of the running instance (internal) |
@@ -349,6 +351,12 @@ All fields are optional and the format version of the chat files stays 1; older 
 - `chats/<id>.sub-<n>.json` – the history of subagent `n` of chat `<id>` (same format as a chat file); deleted together with the chat.
 - `agent-prompt.md` – the editable template of the agent part of the system prompt (placeholders `{max_steps}`, `{project}`, `{folder}`, `{date}`); missing or empty = the built-in default. Paneldeck writes it only when you save in the editor (*Settings → Models → Agent mode*, at most 32 KB); *Reset to default* renames it to `agent-prompt.md.bak`.
 - `settings.json` → `chat_agent` (only written when different from the default): `claude_md` (`false`), `parallel` (2, 1–4) and `models` (model per subagent type, e.g. `{"explore": "qwen3:8b"}`); per model in `llm_servers[].models[]` → `agent_max_steps` (50, 1–500; only written when set).
+
+## New fields in 3.11.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `templates.json` → per item `startup` (text, default empty, only written when set): the [start commands](terminals.md#organization) of a terminal entry – one command per line (`\n`); each line is typed into the shell with Enter when a session starts from the template, after the profile's start command, and the new session keeps them as its own start command (`state.json` `startup`). Only used for entries without Claude (`claude: false`). Cleaned like the session field (line ends, control characters, empty lines, at most 4000 characters); a value that is not a text loads as empty. `list_templates` only says whether there are some (`startup_commands`), never the text, and agents cannot start such a template. Older versions drop the field when they save the templates.
+- `settings.json` → `chat_hooks.hooks[].cwd` (default `"chat"`, only written when not the default): the [working folder of a hook](chat.md#hooks-before-and-after-tool-calls) – `"chat"` = the chat's folder, `"neutral"` = an empty temporary folder of its own for each run. Only `"neutral"` (case ignored) selects the neutral folder; any other value or type loads as `"chat"`. Older versions ignore the field and run the hook in the chat's folder.
+- `state.json` → `sessions[].admin` (default `false`, only written when on): the terminal [starts as administrator](terminals.md#start-as-administrator) by its own choice, independent of its profile. Only an explicit `true` switches it on (another type loads as off). Older versions ignore the field and start such a session normally (not elevated).
 
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
