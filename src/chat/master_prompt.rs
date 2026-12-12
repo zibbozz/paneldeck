@@ -289,10 +289,10 @@ pub const DOCS: &[ToolDoc] = &[
     },
     ToolDoc {
         name: "pdf_tool",
-        purpose: "Runs one of Paneldeck's PDF tools (images/text to PDF, PDF to text/Markdown/images, extract images, compress, compare, OCR) on files and returns the new output files.",
+        purpose: "Runs one of Paneldeck's PDF tools (images/text to PDF, PDF to text/Markdown/images, extract images, compress, compare, OCR, merge) on files and returns the new output files.",
         usage: &[
             "Results are always new files next to the source; nothing is overwritten. Protect, unlock, redact and sign are never available, and passwords are never accepted.",
-            "`files` are absolute paths whose extension fits the tool; compare needs exactly two PDFs. Files in locked or read-only projects and in Paneldeck's data folder are refused.",
+            "`files` are absolute paths whose extension fits the tool; compare needs exactly two PDFs, merge two or more in the wanted order (written next to the first file). Files in locked or read-only projects and in Paneldeck's data folder are refused.",
         ],
         examples: &[(r#"{"tool": "compress", "files": ["C:\\Users\\me\\scan.pdf"], "level": "screen"}"#, "a smaller copy scan-compressed.pdf"), (r#"{"tool": "ocr", "files": ["C:\\Users\\me\\scan.pdf"], "text_out": "txt"}"#, "a searchable PDF plus the text")],
     },

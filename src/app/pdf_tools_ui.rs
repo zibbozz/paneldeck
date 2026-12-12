@@ -19,6 +19,7 @@ use crate::pdf_tools::convert::pdf_text::PdfTextOpts;
 use crate::pdf_tools::convert::text_pdf::TextOpts;
 use crate::pdf_tools::convert::PageSize;
 use crate::pdf_tools::job::{Event, FileReport, Job, Step, Tool};
+use crate::pdf_tools::merge::MergeOpts;
 use crate::pdf_tools::ocr::{EngineChoice, OcrOpts, TextOut};
 use crate::pdf_tools::protect::{ProtectOpts, Rights};
 use crate::pdf_tools::worker::{self, Running};
@@ -43,6 +44,7 @@ pub(crate) enum ToolKind {
     PdfToMarkdown,
     PdfToImages,
     ExtractImages,
+    Merge,
     Compress,
     Protect,
     Unlock,
@@ -55,13 +57,14 @@ pub(crate) enum ToolKind {
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 15] = [
+    pub const ALL: [ToolKind; 16] = [
         ToolKind::ImagesToPdf,
         ToolKind::TextToPdf,
         ToolKind::PdfToText,
         ToolKind::PdfToMarkdown,
         ToolKind::PdfToImages,
         ToolKind::ExtractImages,
+        ToolKind::Merge,
         ToolKind::Compress,
         ToolKind::Protect,
         ToolKind::Unlock,
@@ -81,6 +84,7 @@ impl ToolKind {
             ToolKind::PdfToMarkdown => lang.t("PDF → Markdown (.md)", "PDF → Markdown (.md)"),
             ToolKind::PdfToImages => lang.t("PDF → Bilder", "PDF → images"),
             ToolKind::ExtractImages => lang.t("Bilder herausziehen", "Extract images"),
+            ToolKind::Merge => lang.t("PDFs zusammenfügen", "Merge PDFs"),
             ToolKind::Compress => lang.t("Komprimieren", "Compress"),
             ToolKind::Protect => lang.t("Schützen (Passwort)", "Protect (password)"),
             ToolKind::Unlock => lang.t("Entsperren", "Unlock"),
@@ -101,6 +105,7 @@ impl ToolKind {
             ToolKind::PdfToMarkdown => lang.t("Überschriften nach Schriftgröße, Listen und Absätze werden erkannt (Heuristik).", "Headings by font size, lists and paragraphs are detected (heuristic)."),
             ToolKind::PdfToImages => lang.t("Jede Seite als Bild (braucht PDFium).", "Every page as an image (needs PDFium)."),
             ToolKind::ExtractImages => lang.t("Eingebettete Bilder speichern (JPEG unverändert, sonst PNG).", "Save embedded images (JPEG unchanged, otherwise PNG)."),
+            ToolKind::Merge => lang.t("Mehrere PDFs in der Reihenfolge der Liste zu einer neuen PDF. Formularfelder mit gleichem Namen werden umbenannt; digitale Signaturen gelten im Ergebnis nicht mehr.", "Several PDFs in the order of the list into one new PDF. Form fields with equal names are renamed; digital signatures are no longer valid in the result."),
             ToolKind::Compress => lang.t("Wird das Ergebnis nicht kleiner, bleibt das Original und es entsteht keine Datei.", "If the result is not smaller, the original is kept and no file is written."),
             ToolKind::Protect => lang.t("AES-256. Die Rechte sind nur ein Hinweis – PDF-Reader können sie ignorieren.", "AES-256. The permissions are only a hint – PDF readers may ignore them."),
             ToolKind::Unlock => lang.t("Nur mit bekanntem Passwort. Eine reine Rechte-Sperre braucht das Besitzer-Passwort.", "Only with a known password. A permissions-only lock needs the owner password."),
@@ -126,6 +131,7 @@ impl ToolKind {
     fn suffix(self, lang: Lang) -> &'static str {
         match self {
             ToolKind::Compress => lang.t("-komprimiert", "-compressed"),
+            ToolKind::Merge => lang.t("-zusammengefügt", "-merged"),
             ToolKind::Protect => lang.t("-geschützt", "-protected"),
             ToolKind::Unlock => lang.t("-entsperrt", "-unlocked"),
             ToolKind::Ocr => "-ocr",
@@ -137,7 +143,8 @@ impl ToolKind {
     }
 
     fn needs_password_input(self) -> bool {
-        !matches!(self, ToolKind::ImagesToPdf | ToolKind::TextToPdf | ToolKind::Sign | ToolKind::Verify)
+        // Zusammenfügen: geschützte PDFs erst entsperren (ein Passwort für alle Dateien wäre missverständlich).
+        !matches!(self, ToolKind::ImagesToPdf | ToolKind::TextToPdf | ToolKind::Merge | ToolKind::Sign | ToolKind::Verify)
     }
 
     /// Schreibt das Werkzeug Dateien? (*Signaturen prüfen* nicht.)
@@ -145,9 +152,9 @@ impl ToolKind {
         self != ToolKind::Verify
     }
 
-    /// Ergebnis immer eine neue Datei – kein Haken „Überschreiben“ (Schwärzen, Signieren).
+    /// Ergebnis immer eine neue Datei – kein Haken „Überschreiben“ (Zusammenfügen, Schwärzen, Signieren).
     fn never_overwrite(self) -> bool {
-        matches!(self, ToolKind::Redact | ToolKind::Sign | ToolKind::Verify)
+        matches!(self, ToolKind::Merge | ToolKind::Redact | ToolKind::Sign | ToolKind::Verify)
     }
 }
 
@@ -173,6 +180,7 @@ pub(crate) struct PdfToolsUi {
     owner_pw: String,
     input_pw: String,
     compare: CompareOpts,
+    merge: MergeOpts,
     ocr: OcrOpts,
     chain_compress: Option<Level>,
     chain_ocr: bool,
@@ -201,6 +209,8 @@ pub(crate) struct PdfToolsUi {
     chain_msg: Option<(bool, String)>,
     /// Schwärzen, Signieren, Prüfen (Teil 2).
     rs: redact_sign::RedactSignUi,
+    /// Gezogene Zeile der Dateiliste (Umsortieren).
+    drag: Option<usize>,
 }
 
 /// Laufender Download der ocrs-Modelle (nur nach Klick).
@@ -236,6 +246,7 @@ impl PdfToolsUi {
             owner_pw: String::new(),
             input_pw: String::new(),
             compare: CompareOpts::default(),
+            merge: MergeOpts::default(),
             ocr: OcrOpts::default(),
             chain_compress: Some(Level::Standard),
             chain_ocr: false,
@@ -259,6 +270,7 @@ impl PdfToolsUi {
             chain_name: String::new(),
             chain_msg: None,
             rs: redact_sign::RedactSignUi::default(),
+            drag: None,
         }
     }
 
@@ -347,6 +359,12 @@ impl PdfToolsUi {
                     return Err(lang.t("Text oder optisch wählen", "Choose text or visual").into());
                 }
                 Tool::Compare { opts: self.compare.clone() }
+            }
+            ToolKind::Merge => {
+                if self.files.len() < 2 {
+                    return Err(lang.t("Mindestens zwei PDFs wählen", "Select at least two PDFs").into());
+                }
+                Tool::Merge { opts: self.merge.clone() }
             }
             ToolKind::Ocr => Tool::Ocr { opts: self.ocr_opts() },
             ToolKind::Chain => {
@@ -597,30 +615,63 @@ fn job_is_info(job: &Job) -> bool {
 
 fn files_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang, busy: bool) {
     ui.label(RichText::new(lang.t("Dateien", "Files")).strong());
+    let n = p.files.len();
     let mut remove = None;
-    let mut up = None;
+    let mut swap = None;
+    let mut rows = Vec::with_capacity(n);
+    let mut drag_start = None;
     for (i, f) in p.files.iter().enumerate() {
-        ui.horizontal(|ui| {
+        let r = ui.horizontal(|ui| {
+            // Ziehgriff: Reihenfolge per Maus (wichtig für Zusammenfügen und Bilder → PDF)
+            if n > 1 && !busy && super::save_actions_dialog::grip(ui, lang.t("Ziehen zum Umsortieren", "Drag to reorder")).drag_started() {
+                drag_start = Some(i);
+            }
             if ui.add_enabled(!busy, egui::Button::new("✕").small()).on_hover_text(lang.t("Entfernen", "Remove")).clicked() {
                 remove = Some(i);
             }
-            if i > 0 && ui.add_enabled(!busy, egui::Button::new("↑").small()).on_hover_text(lang.t("Nach oben", "Move up")).clicked() {
-                up = Some(i);
+            if n > 1 {
+                if ui.add_enabled(!busy && i > 0, egui::Button::new("↑").small()).on_hover_text(lang.t("Nach oben", "Move up")).clicked() {
+                    swap = Some((i, i - 1));
+                }
+                if ui.add_enabled(!busy && i + 1 < n, egui::Button::new("↓").small()).on_hover_text(lang.t("Nach unten", "Move down")).clicked() {
+                    swap = Some((i, i + 1));
+                }
             }
-            ui.label(RichText::new(f.display().to_string()).monospace().small());
+            let text = RichText::new(format!("{}. {}", i + 1, f.display())).monospace().small();
+            ui.label(if p.drag == Some(i) { text.strong() } else { text });
         });
+        rows.push(r.response.rect);
+    }
+    if let Some(i) = drag_start {
+        p.drag = Some(i);
+    }
+    if let Some(from) = p.drag {
+        let ptr = ui.ctx().pointer_interact_pos();
+        if let (Some(pos), Some(first)) = (ptr, rows.first()) {
+            // Einfügestelle als Linie
+            let to = super::save_actions_dialog::drop_index(&rows, pos.y);
+            let y = rows.get(to).map(|r| r.top()).unwrap_or_else(|| rows.last().map_or(first.bottom(), |r| r.bottom()));
+            ui.painter().hline(first.x_range(), y, egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if busy || from >= n || ui.input(|i| i.pointer.any_released()) {
+            if !busy && let Some(pos) = ptr {
+                super::save_actions_dialog::move_item(&mut p.files, from, super::save_actions_dialog::drop_index(&rows, pos.y));
+            }
+            p.drag = None;
+        }
     }
     if let Some(i) = remove {
         p.files.remove(i);
-    }
-    if let Some(i) = up {
-        p.files.swap(i, i - 1);
+    } else if let Some((a, b)) = swap {
+        p.files.swap(a, b);
     }
     ui.horizontal(|ui| {
         if ui.add_enabled(!busy, egui::Button::new(lang.t("Dateien hinzufügen …", "Add files …"))).clicked() {
             let (name, exts) = p.tool.filter();
             for f in crate::platform::notify::pick_files_filtered(name, exts) {
-                if !p.files.contains(&f) {
+                // Zusammenfügen: dieselbe Datei darf mehrfach vorkommen (z. B. ein Deckblatt vorne und hinten)
+                if p.tool == ToolKind::Merge || !p.files.contains(&f) {
                     p.files.push(f);
                 }
             }
@@ -736,6 +787,11 @@ fn options_ui(ui: &mut egui::Ui, p: &mut PdfToolsUi, lang: Lang, busy: bool) {
             pages_field(ui, &mut p.render.pages, lang);
         }
         ToolKind::ExtractImages => pages_field(ui, &mut p.extract_pages, lang),
+        ToolKind::Merge => {
+            ui.checkbox(&mut p.merge.bookmarks, lang.t("Lesezeichen je Datei", "Bookmark per file"))
+                .on_hover_text(lang.t("Je Datei ein Lesezeichen mit dem Dateinamen (Sprung zur ersten Seite), die vorhandenen Lesezeichen der Datei darunter. Aus: die vorhandenen Lesezeichen hintereinander.", "One bookmark per file with the file name (jumps to its first page), the file's own bookmarks below it. Off: the existing bookmarks one after another."));
+            ui.label(RichText::new(lang.t("Reihenfolge: Zeilen am Griff ziehen oder ↑/↓. Dieselbe Datei darf mehrfach vorkommen. Geschützte PDFs vorher entsperren.", "Order: drag rows by the grip or use ↑/↓. The same file may appear more than once. Unlock protected PDFs first.")).small().color(style::dim(ui)));
+        }
         ToolKind::Compress => level_ui(ui, &mut p.level, lang),
         ToolKind::Protect => protect_ui(ui, p, lang),
         ToolKind::Unlock => {}

@@ -2,11 +2,13 @@
 
 # PDF-Werkzeuge
 
-Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht, erkennt Text, schwärzt und signiert PDFs digital – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). Aus dem Explorer bzw. Dateimanager: Die Kontextmenü-Gruppe *Paneldeck ▸ PDF ▸* öffnet das Fenster mit Werkzeug und markierten Dateien vorbelegt – die Einträge schaltest du unter *Einstellungen → Allgemein → Kontextmenü* ein ([Windows-Integration](windows-integration.md)). Der Lauf startet immer erst mit deinem Klick auf **Start**. *(Seit 3.11.0.)*
+Das Fenster **PDF-Werkzeuge** wandelt um, fügt zusammen, komprimiert, schützt, vergleicht, erkennt Text, schwärzt und signiert PDFs digital – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). Aus dem Explorer bzw. Dateimanager: Die Kontextmenü-Gruppe *Paneldeck ▸ PDF ▸* öffnet das Fenster mit Werkzeug und markierten Dateien vorbelegt – die Einträge schaltest du unter *Einstellungen → Allgemein → Kontextmenü* ein ([Windows-Integration](windows-integration.md)). Der Lauf startet immer erst mit deinem Klick auf **Start**. *(Seit 3.11.0.)*
 
 Links steht die Werkzeugliste mit Suchfeld. Rechts: die Dateien, die Optionen des Werkzeugs, die Ausgabe und **Start**. Darunter zeigt eine Zeile je Datei das Ergebnis, die geschriebenen Dateien (Klick = im Ordner zeigen) und Hinweise.
 
 Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine fehlerhafte hält die anderen nicht auf, und der Bericht sagt, welche fehlgeschlagen sind und warum.
+
+Die **Dateiliste** behält die gewählte Reihenfolge: eine Zeile am Griff (die drei Striche links) ziehen oder ↑/↓ verwenden; ✕ entfernt eine Datei. Die Reihenfolge zählt bei *PDFs zusammenfügen* und *Bilder → PDF* (ein PDF).
 
 ## Werkzeuge
 
@@ -18,6 +20,7 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 | PDF → Markdown | Wie PDF → Text, dazu eine Heuristik: größere Schriftgrößen werden Überschriften (bis vier Ebenen), Aufzählungszeichen und Nummern Listen, getrennte Wörter am Zeilenende werden zusammengefügt. |
 | PDF → Bilder | Jede Seite (oder ein Seitenbereich) als PNG oder JPEG mit 72–600 dpi. Sehr große Seiten bekommen eine kleinere Auflösung, damit ein Bild unter 120 Megapixeln bleibt. Braucht PDFium. |
 | Bilder herausziehen | Eingebettete Bilder als Dateien: JPEG und JPEG 2000 unverändert, alles andere als PNG. Bilder, die Paneldeck nicht entschlüsseln kann (z. B. CCITT, JBIG2), werden als übersprungen gezählt. |
+| PDFs zusammenfügen | Zwei oder mehr PDFs zu **einer neuen PDF**, in der Reihenfolge der Dateiliste; dieselbe Datei darf mehrfach vorkommen (z. B. ein Deckblatt vorne und hinten). *Lesezeichen je Datei* (Standard an): ein Lesezeichen mit dem Dateinamen, das zur ersten Seite der Datei springt, die eigenen Lesezeichen der Datei darunter; aus: die vorhandenen Lesezeichen hintereinander. Benannte Sprungziele werden je Datei aufgelöst, damit Links und Lesezeichen auf die richtige Seite zeigen. Formularfelder, deren Name schon in einer früheren Datei vorkommt, werden umbenannt (`name_2`, …) – in einem PDF teilen sich gleichnamige Felder sonst einen Wert. Passwortgeschützte PDFs oder solche mit Rechte-Sperre vorher entsperren; sie und defekte Dateien werden je Datei gemeldet, und dann wird **nichts** geschrieben. Digitale Signaturen der Eingaben gelten im Ergebnis nicht mehr (der Bericht sagt das; die Originale bleiben gültig). Nicht übernommen werden Tags (Struktur für Barrierefreiheit), Dateianhänge, Seitenbeschriftungen, die Ebenen-Liste (alle Ebenen bleiben sichtbar), Dokument-Skripte und Startaktionen – der Bericht nennt, was vorhanden war. Ergebnis ist `<erste Datei>-zusammengefügt.pdf` neben der ersten Datei (oder im Zielordner), nie überschrieben. |
 | Komprimieren | *Verlustfrei*: ungenutzte Objekte entfernen, Ströme komprimieren, gleiche Ströme zusammenlegen. *Bildschirm* (96 dpi), *Standard* (150 dpi), *Druck* (300 dpi): zusätzlich werden Farb- und Graustufenbilder, die mehr Pixel haben als für ihre Größe auf der Seite nötig, verkleinert und als JPEG gespeichert – nur wenn sie dadurch kleiner werden. Wird die ganze Datei nicht kleiner, entsteht keine Datei und der Bericht sagt das. |
 | Schützen | AES-256 (PDF 2.0 / ab Acrobat X). *Öffnen-Passwort*: nötig zum Öffnen. *Besitzer-Passwort*: nötig, um die Rechte zu ändern; ohne wird ein zufälliges verwendet. Ohne Öffnen-Passwort öffnet sich die Datei frei, es gelten nur die Rechte – die sind nur ein Hinweis, viele Reader ignorieren sie. Eine schon geschützte Datei lässt sich nicht erneut schützen: erst entsperren. |
 | Entsperren | Entfernt den Schutz, wenn du ein Passwort kennst. Eine Datei mit reiner Rechte-Sperre (öffnet ohne Passwort) braucht das **Besitzer-Passwort**. |
@@ -32,7 +35,7 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 
 - **Neben der Quelle** (Standard) oder in einem **Zielordner**.
 - An den Dateinamen kommt ein **Anhang** (Standard je Werkzeug, z. B. `-komprimiert`). Umgewandelte Dateien behalten den Namen mit neuer Endung (`bericht.md` → `bericht.pdf`); Seiten und Bilder bekommen `-p1`, `-p2` …
-- Paneldeck **überschreibt nie** eine vorhandene Datei oder die Quelle, sondern wählt `name (2).pdf`. Nur mit Haken bei *Vorhandene Dateien überschreiben (auch die Quelle!)* werden Dateien ersetzt – geschrieben wird erst in eine temporäre Datei, die dann getauscht wird.
+- Paneldeck **überschreibt nie** eine vorhandene Datei oder die Quelle, sondern wählt `name (2).pdf`. Nur mit Haken bei *Vorhandene Dateien überschreiben (auch die Quelle!)* werden Dateien ersetzt – geschrieben wird erst in eine temporäre Datei, die dann getauscht wird. *PDFs zusammenfügen*, *Schwärzen* und *Digital signieren* haben diese Option nicht: ihr Ergebnis ist immer eine neue Datei.
 
 ## Passwörter
 
@@ -61,9 +64,9 @@ PDFs von außen gelten als feindliche Eingabe:
 
 ## Agenten (MCP)
 
-Mit der Stufe **Steuern** (Bereich *Allgemein*) können Agenten die PDF-Werkzeuge über das MCP-Werkzeug `pdf_tool` starten: Bilder/Text → PDF, PDF → Text/Markdown/Bilder, Bilder herausziehen, Komprimieren, Vergleichen und OCR – auf bis zu 50 Dateien je Aufruf; der Aufruf wartet auf das Ergebnis (`timeout_seconds`, Standard 600). Die Regeln:
+Mit der Stufe **Steuern** (Bereich *Allgemein*) können Agenten die PDF-Werkzeuge über das MCP-Werkzeug `pdf_tool` starten: Bilder/Text → PDF, PDF → Text/Markdown/Bilder, Bilder herausziehen, Komprimieren, Vergleichen, OCR und Zusammenfügen – auf bis zu 50 Dateien je Aufruf; der Aufruf wartet auf das Ergebnis (`timeout_seconds`, Standard 600). Die Regeln:
 
-- Ergebnisse sind immer **neue Dateien** neben der Quelle (mit dem Anhang des Werkzeugs bzw. `name (2).pdf`, wenn der Name schon existiert); nichts wird überschrieben, einen Zielordner gibt es nicht.
+- Ergebnisse sind immer **neue Dateien** neben der Quelle (mit dem Anhang des Werkzeugs bzw. `name (2).pdf`, wenn der Name schon existiert; *merge* neben der ersten Datei); nichts wird überschrieben, einen Zielordner gibt es nicht.
 - **Nie** Schützen, Entsperren, Schwärzen oder Signieren und **nie Passwörter** – passwortgeschützte PDFs scheitern.
 - Nur Dateien mit zum Werkzeug passender Endung (Bilder, `.txt`/`.md`/… oder `.pdf`). Dateien im Datenordner von Paneldeck, in gesperrten Projekten und in Projekten, die der Agent nur lesen darf, werden abgelehnt.
 - Jeder Aufruf steht im Aufrufprotokoll (*Einstellungen → Agenten*). Für Chats mit lokalen Modellen ist das Werkzeug standardmäßig aus und je Modell anhakbar.

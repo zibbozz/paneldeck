@@ -7,6 +7,7 @@
 
 use super::compare::{self, CompareOpts};
 use super::compress::{self, Level};
+use super::merge::{self, MergeError, MergeOpts};
 use super::convert::images_pdf::{self, ImagesOpts};
 use super::convert::pdf_images::{self, RenderOpts};
 use super::convert::pdf_text::{self, PdfTextOpts};
@@ -51,6 +52,9 @@ pub enum Tool {
     Redact { opts: RedactOpts },
     /// Digital signieren (PAdES B-B, offline). Ergebnis immer eine neue Datei.
     Sign { opts: SignOpts },
+    /// Mehrere PDFs in der Reihenfolge von `inputs` zu einer neuen PDF zusammenfügen (dieselbe Datei darf mehrfach
+    /// vorkommen). Ergebnis immer eine neue Datei neben der ersten Eingabe bzw. im Zielordner.
+    Merge { opts: MergeOpts },
     /// Signaturen prüfen und leere Signaturfelder auflisten (Meldung [`Event::Signatures`]). `trust_dir` = eigene
     /// Vertrauensliste (`<Datenordner>/pdf-trust`).
     SignInfo { trust_dir: Option<PathBuf> },
@@ -140,6 +144,19 @@ pub fn run_job(job: &Job, emit: &mut dyn FnMut(Event)) {
             let first = job.inputs[0].clone();
             let r = compare_files(job, opts);
             report(file_report(&first, r), emit);
+        }
+        Tool::Merge { opts } => {
+            let first = job.inputs[0].clone();
+            match merge_files(job, opts, emit) {
+                Ok(r) => report(file_report(&first, Ok(r)), emit),
+                // Je Datei ein Fehler; es entsteht keine Ausgabe.
+                Err(MergeError::Files(list)) => {
+                    for (i, message) in list {
+                        report(FileReport { input: job.inputs[i].clone(), ok: false, outputs: Vec::new(), message, notes: Vec::new() }, emit);
+                    }
+                }
+                Err(MergeError::Other(e)) => report(file_report(&first, Err(e)), emit),
+            }
         }
         Tool::RedactFind { .. } | Tool::Redact { .. } if job.inputs.len() != 1 => {
             emit(Event::Error { message: tr("Zum Schwärzen genau ein PDF wählen", "Select exactly one PDF to redact") });
@@ -318,7 +335,7 @@ fn run_one(job: &Job, input: &Path) -> Outcome {
             let out = write(job, input, "", "pdf", &bytes)?;
             Ok((vec![out], format!("{} → {}", human_size(original.len() as u64), human_size(bytes.len() as u64)), notes))
         }
-        Tool::Compare { .. } => unreachable!("handled in run_job"),
+        Tool::Compare { .. } | Tool::Merge { .. } => unreachable!("handled in run_job"),
         Tool::RedactFind { .. } | Tool::Redact { .. } | Tool::Sign { .. } | Tool::SignInfo { .. } => unreachable!("handled in run_secure"),
     }
 }
@@ -396,6 +413,35 @@ fn images_combined(job: &Job, opts: &ImagesOpts) -> Outcome {
     let (pdf, notes) = images_pdf::images_to_pdf(&imgs, opts)?;
     let out = write(job, &job.inputs[0], "", "pdf", &pdf)?;
     Ok((vec![out], format!("{} {}", imgs.len(), tr("Bild(er) → PDF", "image(s) → PDF")), notes))
+}
+
+/// Zusammenfügen: alle Eingaben lesen und prüfen, erst dann eine neue Datei schreiben (nie überschreiben; leerer Anhang
+/// → `-zusammengefügt` bzw. `-merged`).
+fn merge_files(job: &Job, opts: &MergeOpts, emit: &mut dyn FnMut(Event)) -> std::result::Result<(Vec<PathBuf>, String, Vec<String>), MergeError> {
+    let n = job.inputs.len();
+    let mut total = 0u64;
+    let mut next = |i: usize| -> Result<(String, Vec<u8>)> {
+        let p = &job.inputs[i];
+        let name = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        emit(Event::Progress { file: i, files: n, text: name.clone() });
+        let b = read_input(p, MAX_FILE)?;
+        total += b.len() as u64;
+        if total > MAX_FILE * 2 {
+            return super::err("Zusammen zu viele Daten (höchstens 1 GB)", "Too much data in total (at most 1 GB)");
+        }
+        let stem = p.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or(name);
+        Ok((stem, b))
+    };
+    let m = merge::merge(n, &mut next, opts)?;
+    let mut o = job.output.clone();
+    o.overwrite = false;
+    if o.suffix.trim().is_empty() {
+        o.suffix = tr("-zusammengefügt", "-merged");
+    }
+    let p = output_path(&job.inputs[0], "", "pdf", &o)?;
+    write_atomic(&p, &m.bytes, false)?;
+    let msg = format!("{} {} {n} {}", m.pages, tr("Seite(n) aus", "page(s) from"), tr("Dateien", "files"));
+    Ok((vec![p], msg, m.notes))
 }
 
 fn compare_files(job: &Job, opts: &CompareOpts) -> Outcome {
