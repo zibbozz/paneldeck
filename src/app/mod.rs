@@ -1953,8 +1953,10 @@ impl App {
                 // Nutzer tippt es) bleibt sie frei (`taint::on_create`). Absender nur über Job Object bzw. Prozessbaum
                 // (#168); ein losgelöster, nicht zuzuordnender Absender darf keine Claude-Sitzung öffnen.
                 let (origin, orphan) = self.open_origin(origin.as_ref());
-                if orphan && claude {
-                    self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
+                // Losgelöst + Claude, oder Agenten-Herkunft + Admin-Profil (auch das Standardprofil des Projekts) bzw.
+                // Profil mit eigenem Programm/Startbefehl: abgelehnt (Security-Review 3.11.0, M1, gemeinsam mit dem
+                // Kontextmenü, `ctxmenu::launch_refusal`).
+                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open") {
                     continue;
                 }
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
