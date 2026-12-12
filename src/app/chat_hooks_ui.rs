@@ -3,7 +3,7 @@
 //! Nur hier entstehen Hooks – nie durch Agenten oder MCP (Entscheidung „Nie für Agenten: … Sicherheitsfunktionen“).
 //! Ausgeführt werden sie in `crate::chat::hooks`.
 
-use crate::chat::hooks::{self, ChatHook, HookEvent, HookSettings};
+use crate::chat::hooks::{self, ChatHook, HookCwd, HookEvent, HookSettings};
 use crate::state::Lang;
 use crate::style::{self, S1, S2};
 use eframe::egui::{self, RichText, Ui};
@@ -25,6 +25,22 @@ pub(super) fn problem_text(h: &ChatHook, lang: Lang) -> Option<String> {
     })
 }
 
+/// Name eines Arbeitsordners in der Auswahl.
+fn cwd_label(c: HookCwd, lang: Lang) -> &'static str {
+    match c {
+        HookCwd::Chat => lang.t("Chat-Ordner", "Chat folder"),
+        HookCwd::Neutral => lang.t("Neutraler Ordner", "Neutral folder"),
+    }
+}
+
+/// Warnung zum Arbeitsordner (Review 3.11.0, M4).
+pub(super) fn chat_folder_warning(lang: Lang) -> &'static str {
+    lang.t(
+        "Achtung: Ein Hook im Chat-Ordner kann Code ausführen, den das Modell dort abgelegt hat – z. B. über .git/config (git), node_modules (npx), Build-Skripte oder Werkzeug-Konfigurationen. Hooks „vorher“ laufen sogar vor der Freigabe-Frage. Für Befehle, die keine Projektdateien brauchen, „Neutraler Ordner“ wählen.",
+        "Warning: a hook in the chat folder can run code that the model put there – e.g. through .git/config (git), node_modules (npx), build scripts or tool configurations. “Before” hooks even run before the approval question. For commands that do not need project files, choose “Neutral folder”.",
+    )
+}
+
 /// Die Seite. `true` = Einstellungen geändert.
 pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bool {
     let before = s.clone();
@@ -33,8 +49,8 @@ pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bo
     ui.label(RichText::new(lang.t("Hooks der Chats", "Hooks in chats")).strong());
     ui.label(
         RichText::new(lang.t(
-            "Eigene Befehle vor oder nach Werkzeugaufrufen lokaler Chats und Agenten, z. B. eine Datei nach dem Bearbeiten formatieren. Der Befehl läuft in der Shell des Systems im Ordner des Chats und bekommt den Aufruf als JSON über die Standardeingabe (wie bei Claude Code: hook_event_name, tool_name, tool_input, cwd, file_path; nachher auch tool_response). Text des Modells landet nie in der Befehlszeile. Standardmäßig aus.",
-            "Your own commands before or after tool calls of local chats and agents, for example to format a file after an edit. The command runs in the system shell in the chat's folder and gets the call as JSON on standard input (as in Claude Code: hook_event_name, tool_name, tool_input, cwd, file_path; afterwards also tool_response). Text from the model never goes into the command line. Off by default.",
+            "Eigene Befehle vor oder nach Werkzeugaufrufen lokaler Chats und Agenten, z. B. eine Datei nach dem Bearbeiten formatieren. Der Befehl läuft in der Shell des Systems im Ordner des Chats (oder je Hook in einem neutralen, leeren Ordner) und bekommt den Aufruf als JSON über die Standardeingabe (wie bei Claude Code: hook_event_name, tool_name, tool_input, cwd, file_path; nachher auch tool_response). Text des Modells landet nie in der Befehlszeile. Standardmäßig aus.",
+            "Your own commands before or after tool calls of local chats and agents, for example to format a file after an edit. The command runs in the system shell in the chat's folder (or, per hook, in a neutral empty folder) and gets the call as JSON on standard input (as in Claude Code: hook_event_name, tool_name, tool_input, cwd, file_path; afterwards also tool_response). Text from the model never goes into the command line. Off by default.",
         ))
         .small()
         .color(style::dim(ui)),
@@ -47,6 +63,8 @@ pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bo
         .small()
         .color(style::dim(ui)),
     );
+    // Review 3.11.0, M4: Was ein Befehl aus dem Ordner des Chats lädt, kann das Modell vorher abgelegt haben.
+    ui.label(RichText::new(chat_folder_warning(lang)).small().color(style::ui().warning));
     ui.add_space(S1);
     ui.checkbox(&mut s.enabled, lang.t("Hooks ausführen", "Run hooks"));
     let mut remove: Option<usize> = None;
@@ -67,6 +85,18 @@ pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bo
                         });
                     ui.label(lang.t("Werkzeuge:", "Tools:"));
                     ui.add(egui::TextEdit::singleline(&mut h.matcher).desired_width(200.0).hint_text(lang.t("leer = alle, z. B. edit_file|write_file", "empty = all, e.g. edit_file|write_file")));
+                    ui.label(lang.t("Arbeitsordner:", "Working folder:"));
+                    egui::ComboBox::from_id_salt(("chat_hook_cwd", i))
+                        .selected_text(cwd_label(h.cwd, lang))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut h.cwd, HookCwd::Chat, cwd_label(HookCwd::Chat, lang));
+                            ui.selectable_value(&mut h.cwd, HookCwd::Neutral, cwd_label(HookCwd::Neutral, lang));
+                        })
+                        .response
+                        .on_hover_text(lang.t(
+                            "Chat-Ordner: der Befehl läuft im Ordner des Chats und liest, was dort liegt (Konfiguration, aber auch vom Modell Abgelegtes). Neutraler Ordner: ein leerer, eigener Temp-Ordner je Lauf, danach gelöscht; cwd im JSON und PANELDECK_PROJECT_DIR nennen weiter den Ordner des Chats.",
+                            "Chat folder: the command runs in the chat's folder and reads what is there (settings, but also what the model put there). Neutral folder: an empty temporary folder of its own for each run, deleted afterwards; cwd in the JSON and PANELDECK_PROJECT_DIR still name the chat's folder.",
+                        ));
                     ui.label(lang.t("Zeitgrenze", "Time limit"));
                     ui.add(egui::DragValue::new(&mut h.timeout_secs).range(hooks::TIMEOUT_MIN..=hooks::TIMEOUT_MAX).suffix(" s"));
                     if ui.small_button(lang.t("Entfernen", "Remove")).clicked() {
@@ -123,6 +153,15 @@ mod tests {
         h.matcher = String::new();
         h.command = "x".repeat(hooks::COMMAND_MAX + 1);
         assert!(problem_text(&h, Lang::De).unwrap().contains("länger als"));
+    }
+
+    /// M4 (Review 3.11.0): Warnung in beiden Sprachen; die Auswahl des Arbeitsordners hat beide Werte.
+    #[test]
+    fn chat_folder_warning_names_the_risk_in_both_languages() {
+        assert!(chat_folder_warning(Lang::En).contains(".git/config") && chat_folder_warning(Lang::En).contains("before the approval"));
+        assert!(chat_folder_warning(Lang::De).contains(".git/config") && chat_folder_warning(Lang::De).contains("vor der Freigabe"));
+        assert_ne!(cwd_label(HookCwd::Chat, Lang::En), cwd_label(HookCwd::Neutral, Lang::En));
+        assert_eq!(cwd_label(HookCwd::Neutral, Lang::De), "Neutraler Ordner");
     }
 
     #[test]
