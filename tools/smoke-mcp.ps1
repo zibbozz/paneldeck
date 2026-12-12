@@ -2679,14 +2679,12 @@ c.close()
   Set-Level 'Control' -Empty
   Check 'pdf_tool: in tools/list bei Steuern' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'pdf_tool')
   $pdfDir = New-Item -ItemType Directory -Force "$work\pdf"
-  $md = "$pdfDir
-otiz.md"
+  $md = "$pdfDir\notiz.md"
   [IO.File]::WriteAllText($md, "# Titel Smoke`n`nAbsatz mit **fett** und einem [Link](https://example.org).`n`n- eins`n- zwei`n", (New-Object Text.UTF8Encoding $false))
   $r = Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @($md) } 120000
   $out = if ($r.data) { @($r.data.files)[0].outputs } else { @() }
   Check 'pdf_tool text_to_pdf: neue Datei notiz.pdf' (-not $r.err -and $r.data.ok -eq 1 -and @($out).Count -eq 1 -and (Test-Path -LiteralPath @($out)[0]) -and @($out)[0] -like '*notiz.pdf') $r.text
-  $pdf = "$pdfDir
-otiz.pdf"
+  $pdf = "$pdfDir\notiz.pdf"
   $r = Tool 'pdf_tool' @{ tool = 'pdf_to_text'; files = @($pdf) } 120000
   $txt = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
   Check 'pdf_tool pdf_to_text: Text mit Titel' (-not $r.err -and $txt -and (Test-Path -LiteralPath $txt) -and ([IO.File]::ReadAllText($txt) -match 'Titel Smoke')) $r.text
