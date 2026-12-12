@@ -416,6 +416,7 @@ fn build() -> Vec<Item> {
         it(EditorGeneral, "autosave", ("Automatisch speichern", "Autosave"), ("Nur Dateien, die es schon gibt; unbenannte Tabs nie", "Only files that already exist; never untitled tabs"), &["speichern", "save", "auto"], f!(editor.autosave)),
         it(EditorGeneral, "autosave_delay", ("Verzögerung", "Delay"), ("Nach der letzten Eingabe", "After the last change"), &["autosave", "automatisch speichern", "sekunden", "seconds"], f!(editor.autosave_delay_ms)),
         it(EditorGeneral, "menu_bar", ("Menüleiste", "Menu bar"), ("Datei · Bearbeiten · Auswahl · Ansicht · Format über jeder Teilung", "File · Edit · Selection · View · Format above every split"), &["menü", "menu"], f!(editor.menu_bar)),
+        it(EditorGeneral, "pdf_author", ("PDF: Autor von Anmerkungen", "PDF: annotation author"), ("Name in neuen PDF-Anmerkungen; leer = ohne Namen", "Name in new PDF annotations; empty = no name"), &["pdf", "autor", "author", "anmerkung", "annotation", "kommentar", "comment"], f!(editor.pdf.author)),
         it(
             EditorGeneral,
             "multi_cursor",
@@ -744,6 +745,24 @@ fn build() -> Vec<Item> {
             &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig", "agent-prompt.md", "prompt", "vorlage", "template", "platzhalter", "placeholder"],
             f!(chat_agent),
         ),
+        it(
+            ModelsMemory,
+            "chat_memory",
+            ("Gedächtnis über Chats hinweg", "Memory across chats"),
+            ("Notizen je Ordner für spätere lokale Chats (chat-memory im Datenordner): ansehen, bearbeiten, löschen; Modelle dürfen Notizen hinzufügen. Standardmäßig aus.", "Notes per folder for later local chats (chat-memory in the data folder): view, edit, delete; models may add notes. Off by default."),
+            &["memory", "gedächtnis", "notizen", "notes", "save_memory", "erinnern", "remember", "claude.md", "chat-memory"],
+            fm!(chat_memory),
+        )
+        .risky(),
+        it(
+            ModelsHooks,
+            "chat_hooks",
+            ("Hooks vor und nach Werkzeugaufrufen", "Hooks before and after tool calls"),
+            ("Eigene Befehle vor oder nach Werkzeugaufrufen lokaler Chats (JSON über stdin, Zeitgrenze); blockieren kann ein Hook, freigeben nie. Standardmäßig aus.", "Your own commands before or after tool calls of local chats (JSON on stdin, time limit); a hook can block, never approve. Off by default."),
+            &["hooks", "hook", "pretooluse", "posttooluse", "vorher", "before", "nachher", "after", "formatieren", "format", "befehl", "command"],
+            fm!(chat_hooks),
+        )
+        .risky(),
         it(
             ModelsKnowledge,
             "knowledge",

@@ -225,6 +225,8 @@ impl TplForm {
         it.tags = TplItem::clean_tags(&session_settings::parse_tags(&self.tags));
         it.color = self.own_color.then_some(self.color);
         it.notes = it.notes.trim_end().to_string();
+        // Startbefehle (#534) nur ohne Claude, bereinigt wie bei Sitzungen (#422).
+        it.startup = if it.claude { String::new() } else { state::clean_session_startup(&it.startup) };
         if it.claude {
             it.claude_opts = self.opts.sanitized(false);
             it.continue_last = self.conv.continue_last();
@@ -549,7 +551,27 @@ fn tpl_general(ui: &mut Ui, f: &mut TplForm, shells: &[ShellSpec], profiles: &[P
         ui.label(lang.t("Notizen", "Notes"));
         super::opts_tabs::notes_edit(ui, "tpled", &mut f.item.notes, dialogs::FIELD_W);
         ui.end_row();
+        if !f.item.claude {
+            // Startbefehle je Terminal (#534): nur ohne Claude, wie das Feld „Startbefehl“ einer Sitzung (#422).
+            ui.label(lang.t("Startbefehle", "Start commands"));
+            let r = dialogs::startup_edit(ui, "tpled", &mut f.item.startup, lang);
+            mark(ui, "startup", &r);
+            // Ziel des Tutorial-Schritts `data.tpl_startup` (#534).
+            let _ = r.spot(Spot::TemplateStartup);
+            ui.end_row();
+            ui.label("");
+            dialogs::hint_label(ui, tpl_startup_hint(lang), style::dim(ui));
+            ui.end_row();
+        }
     });
+}
+
+/// Erklärung unter dem Feld „Startbefehle“ einer Terminal-Vorlage (#534): Reihenfolge, Klartext, Agenten.
+pub(super) fn tpl_startup_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Jede Zeile wird beim Start einer Sitzung aus der Vorlage in die Shell getippt und mit Enter abgeschickt – nach dem Startbefehl des Profils, auch nach einem Neustart von Paneldeck. Sie stehen im Klartext in templates.json: keine Passwörter oder Tokens hier, dafür geheime Variablen im Reiter „Umgebung“. Agenten (MCP) starten eine Vorlage mit Startbefehlen nie.",
+        "Each line is typed into the shell and sent with Enter when a session starts from the template – after the profile's start command, also after Paneldeck restarts. They are stored as plain text in templates.json: no passwords or tokens here, use secret variables on the “Environment” tab instead. Agents (MCP) never start a template with start commands.",
+    )
 }
 
 /// Rechteck eines Elements für Tests merken.
@@ -580,6 +602,8 @@ impl App {
             color: Some(e.meta.color),
             tags: e.meta.tags.clone(),
             notes: e.meta.notes.clone(),
+            // Eigener Startbefehl der Sitzung (#422) wird zu den Startbefehlen der Vorlage (#534); Claude-Sitzungen haben keinen.
+            startup: if e.meta.claude { String::new() } else { state::clean_session_startup(&e.meta.startup) },
             claude_opts: if e.meta.claude { o } else { ClaudeOpts::default() },
             continue_last: false,
             // Umgebungsvariablen (#384): geheime nur als Name (Gruppen-Vorlagen fragen nicht nach, siehe
@@ -685,6 +709,9 @@ impl App {
                     resume_mode: Some(it.resume_mode()),
                     quiet: pane.is_some(),
                     env,
+                    // Startbefehle des Eintrags (#534): nur bei Einträgen ohne Claude – auch wenn Claude gerade nicht startet
+                    // (ausgeschalteter Claude-Modus), bleibt ein Claude-Eintrag ohne sie.
+                    startup: it.startup_lines().unwrap_or_default().to_string(),
                     ..NewOpts::default()
                 },
             );

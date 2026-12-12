@@ -48,7 +48,7 @@ Mehrere Dateien sind ein **Stapel**: Jede Datei wird für sich bearbeitet, eine 
 
 ## PDFium
 
-*PDF → Bilder*, der optische Vergleich und OCR von Seiten, die keine reinen Scans sind, zeichnen Seiten mit PDFium (dieselbe Bibliothek wie die PDF-Ansicht). Gesucht wird sie neben `paneldeck.exe`. Ohne sie melden diese Werkzeuge je Datei einen Fehler; die anderen Werkzeuge gehen ohne.
+*PDF → Bilder*, der optische Vergleich und OCR von Seiten, die keine reinen Scans sind, zeichnen Seiten mit PDFium (dieselbe Bibliothek wie die PDF-Ansicht). Sie wird mit Paneldeck geliefert und genauso geladen: nur aus dem Programmordner und nur, wenn ihr SHA-256 zum in Paneldeck eingebauten Wert passt. Ohne sie (oder mit einer nicht passenden Datei) melden diese Werkzeuge je Datei einen Fehler; die anderen Werkzeuge gehen ohne.
 
 ## Sicherheit
 

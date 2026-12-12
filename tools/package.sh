@@ -27,6 +27,9 @@ for f in ('LICENSE-Cascadia.txt','LICENSE-NotoColorEmoji.txt','LICENSE-Lucide.tx
 z.write('tools/license-extra/conpty-MIT.txt', d+'licenses/LICENSE-ConPTY.txt')
 z.write('tools/license-extra/conpty-NOTICE.md', d+'licenses/NOTICE-ConPTY.md')   # Hinweise Dritter (Fremdcode in OpenConsole)
 import glob,os
+if os.path.isfile('dist/pdfium/pdfium.dll'):   # PDF-Engine (#523), gepinnt; release.sh legt sie mit stage_pdfium an
+    z.write('dist/pdfium/pdfium.dll', d+'pdfium.dll'); z.write('dist/pdfium/LICENSE-PDFium.txt', d+'licenses/LICENSE-PDFium.txt')
+else: print('Hinweis: dist/pdfium fehlt – ZIP ohne PDF-Engine (Probe-Build, nicht zum Veröffentlichen)')
 for f in sorted(glob.glob('docs/en/*.md') + glob.glob('docs/de/*.md')): z.write(f, d+f.replace(os.sep, '/'))   # Anleitungen (Bilder liegen online im Repository)
 z.close()" "$V" "$LS"
 # llama.cpp (#404) ist ab 3.5.0 Teil des normalen portablen ZIPs: paneldeck-<v>/llamacpp/ (CPU- und Vulkan-Build, leere CUDA-Ordner,

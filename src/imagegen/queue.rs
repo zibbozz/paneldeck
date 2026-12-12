@@ -19,8 +19,9 @@ pub const KEEP_DONE: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     User,
-    /// Ein Agent bzw. lokaler Chat (Welle 2); `label` = Anzeige („agent (<chat>)“).
-    Agent { label: String },
+    /// Ein Agent bzw. lokaler Chat (Welle 2); `label` = Anzeige („agent (<chat>)“), `caller` = Kennung der aufrufenden
+    /// Sitzung bzw. des Chats (eindeutig; damit findet der Chat seinen Auftrag für Fortschritt und Vorschau).
+    Agent { label: String, caller: Option<u64> },
 }
 
 impl Origin {
@@ -329,7 +330,7 @@ mod tests {
     }
 
     fn agent() -> Origin {
-        Origin::Agent { label: "agent (chat)".into() }
+        Origin::Agent { label: "agent (chat)".into(), caller: None }
     }
 
     #[test]

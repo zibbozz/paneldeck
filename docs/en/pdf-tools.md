@@ -48,7 +48,7 @@ Several files are a **batch**: every file is processed on its own, a failing fil
 
 ## PDFium
 
-*PDF → images*, the visual comparison and OCR of pages that are not plain scans render pages with PDFium (the same library as the PDF view). It is looked for next to `paneldeck.exe`. Without it these tools report an error per file; the other tools work without it.
+*PDF → images*, the visual comparison and OCR of pages that are not plain scans render pages with PDFium (the same library as the PDF view). It ships with Paneldeck and is loaded the same way: only from the program folder and only if its SHA-256 matches the value built into Paneldeck. Without it (or with a file that does not match) these tools report an error per file; the other tools work without it.
 
 ## Safety
 

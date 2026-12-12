@@ -79,6 +79,9 @@ spots! {
     ModelsCommands = "settings.models.commands",
     // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)
     ModelsAgentPrompt = "settings.models.agent_prompt",
+    // Gedächtnis über Chats hinweg und Hooks der Chats (#510/#511, 3.11.0)
+    ModelsMemory = "settings.models.memory",
+    ModelsHooks = "settings.models.hooks",
     DataBackups = "settings.data.backups",
     DataCleanup = "settings.data.cleanup",
     // Komplett-Sicherung und ihre Wiederherstellung (#468/#471, 3.5.2)
@@ -129,8 +132,12 @@ spots! {
     EditorProjectServers = "settings.editor.project_servers",
     // Schalter „Emmet mit Tab“ (#444, 3.5.1)
     EditorEmmet = "settings.editor.emmet",
+    // PDF im Editor (#523, 3.11.0): Zeile „PDF: Autor von Anmerkungen“
+    EditorPdf = "settings.editor.pdf_author",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
+    // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“
+    NewSessionAdmin = "dialog.new_session.admin",
     // Reiter „Local AI“ (#482, 3.9.0)
     TitlebarLocalAi = "titlebar.local_ai",
     LocalAiViews = "local_ai.views",
@@ -146,6 +153,12 @@ spots! {
     LocalAiImageQueue = "local_ai.images.queue",
     LocalAiGallery = "local_ai.gallery",
     LocalAiImageStyles = "local_ai.prompts.image_styles",
+    // Bildgenerierung, Welle 2 (#484, 3.11.0)
+    LocalAiControlNet = "local_ai.images.controlnet",
+    LocalAiImageChain = "local_ai.images.chain",
+    ImageGenAgents = "settings.models.images.agents",
+    // Startbefehle je Terminal-Vorlage (#534, 3.11.0): Feld im Vorlagen-Editor
+    TemplateStartup = "dialog.template.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

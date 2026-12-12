@@ -199,6 +199,10 @@ pub struct AgentEnv {
     /// `read_knowledge` nur lesend, auch ohne Haken am Modell; General nicht (`AgentRole::permits`). Privat und Zugriff
     /// je Projekt prüft die Ausführung wie bei jedem anderen Aufruf des Chats.
     pub knowledge_agent: bool,
+    /// Gedächtnis über Chats hinweg (#510): Datei des Ordners und Schalter; `None` = aus oder kein Ordner.
+    pub memory: Option<super::memory::MemoryEnv>,
+    /// Hooks vor und nach Werkzeugaufrufen (#511): die aktiven Hooks des Nutzers (leer = keine).
+    pub hooks: super::hooks::HookEnv,
 }
 
 impl AgentEnv {
@@ -209,6 +213,11 @@ impl AgentEnv {
 
     fn has_root(&self) -> bool {
         self.root.as_ref().is_some_and(|r| !r.as_os_str().is_empty())
+    }
+
+    /// Ordner des Chats für Hooks (#511): Arbeitsordner zuerst, dann die Zusatzordner.
+    pub fn hook_roots(&self) -> Vec<PathBuf> {
+        self.root.iter().filter(|r| !r.as_os_str().is_empty()).chain(self.extra_dirs.iter()).cloned().collect()
     }
 }
 
@@ -236,6 +245,8 @@ enum Needs {
     WebSearch,
     /// Hintergrund-Befehle des Chats (#355).
     Background,
+    /// Gedächtnis mit „Agenten dürfen Notizen anlegen“ (#510).
+    Memory,
 }
 
 pub struct AgentDef {
@@ -254,7 +265,7 @@ fn schema(props: Value, required: &[&str]) -> Value {
 /// Namen aller Agenten-Werkzeuge (Reihenfolge wie in [`defs`]).
 pub const NAMES: &[&str] = &[
     "read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "ask_user", "web_fetch", "web_search", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command",
-    "command_status", "command_output", "stop_command",
+    "command_status", "command_output", "stop_command", "save_memory",
 ];
 
 /// Werkzeuge ohne eigenen Schalter (Häkchen je Modell): sie folgen dem Schalter eines anderen Werkzeugs. `multi_edit`
@@ -493,6 +504,20 @@ pub fn defs() -> Vec<AgentDef> {
             description: "Stop one of this chat's background commands (Ctrl+C; if it does not end within 5 s, its terminal is closed).",
             schema: schema(json!({"id": {"type": "string", "description": "The id from run_command, e.g. bg1"}}), &["id"]),
         },
+        AgentDef {
+            name: "save_memory",
+            level: Control,
+            approval: Approval::Ask,
+            needs: Needs::Memory,
+            description: "Save one short, lasting note to the memory of this chat's folder; later chats there see it. Only facts that help later (conventions, commands, the user's preferences) – never secrets or file contents. You can only add notes.",
+            schema: schema(
+                json!({
+                    "note": {"type": "string", "description": "One line, at most 500 characters, e.g. Tests run with cargo test --release"},
+                    "source": {"type": "string", "enum": ["user", "own", "tool_output"], "description": "Who it comes from: user, own (default) or tool_output (files, terminal, web; unverified)"}
+                }),
+                &["note"],
+            ),
+        },
     ]
 }
 
@@ -537,7 +562,18 @@ pub fn offered(d: &AgentDef, env: &AgentEnv) -> Result<(), String> {
         Needs::WebSearch => web::search_ready(&env.settings),
         Needs::Background if env.background => Ok(()),
         Needs::Background => Err(format!("{} works on background commands, and this chat has none – start one with run_command and background: true.", d.name)),
+        Needs::Memory => match &env.memory {
+            Some(m) => m.writable(),
+            None => Err("Memory is switched off or this chat has no folder; only the user can switch it on (Settings → Models → Memory).".into()),
+        },
     }
+}
+
+/// Steht das Werkzeug überhaupt in der Liste des Modells? Alle, außer `save_memory`, solange der Nutzer Notizen von
+/// Agenten nicht erlaubt hat (#510: Gedächtnis ist standardmäßig aus – kein Platz im Prompt für ein Werkzeug, das nie
+/// laufen kann; wie die Werkzeuge der Wissensdatenbank).
+pub fn listed(d: &AgentDef, env: &AgentEnv) -> bool {
+    d.needs != Needs::Memory || env.memory.as_ref().is_some_and(|m| m.write)
 }
 
 /// Was einem Agenten-Werkzeug fehlt, wenn [`offered`] es ablehnt – als kurze Überschrift ohne Werkzeugnamen (#414: die
@@ -549,6 +585,7 @@ pub fn missing_label(d: &AgentDef) -> &'static str {
         Needs::WebFetch => "Switched off in Settings → Models → Tools in chats (only the user can switch it on)",
         Needs::WebSearch => "Need a search service (only the user can set one up)",
         Needs::Background => "Need a background command (start one with run_command and background: true)",
+        Needs::Memory => "Need memory with notes by agents switched on (only the user can switch it on)",
     }
 }
 
@@ -565,12 +602,19 @@ const MOVE_SCAN_MAX: usize = 5000;
 fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
     let rel = match paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)) {
         Ok(r) => r.rel,
-        // Gesperrt (`.ssh`, `.gnupg` …): der Aufruf scheitert beim Ausführen an derselben Prüfung – keine Freigabe-Frage
-        // für etwas, das nie gelesen wird (3.10.0, TESTPLAN 143: auch mit absolutem Pfad in einem Zusatzordner).
-        Err((code, _)) if code == "blocked" => return false,
+        // Gesperrt (`.ssh`, `.gnupg` …) oder außerhalb des Projektordners und der Zusatzordner: der Aufruf scheitert beim
+        // Ausführen an derselben Prüfung mit seinem Fehlercode – keine Freigabe-Frage für etwas, das nie gelesen oder
+        // geschrieben wird (3.10.0, TESTPLAN 143: auch mit absolutem Pfad in einem Zusatzordner; #519: `outside_project`).
+        Err((code, _)) if code == "blocked" || code == "outside_project" => return false,
         Err(_) => p.trim().replace('\\', "/"),
     };
     paths::is_sensitive(&rel, &env.settings.sensitive)
+}
+
+/// Scheitert ein Aufruf mit dem Pfad `p` ohnehin, weil er gesperrt ist oder außerhalb des Projektordners und der
+/// Zusatzordner liegt (#519)? Dann keine Freigabe-Frage – auch nicht wegen des anderen Pfads von `move_file`.
+fn path_refused(p: &str, env: &AgentEnv) -> bool {
+    matches!(paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)), Err((code, _)) if code == "blocked" || code == "outside_project")
 }
 
 /// Enthält der Ordner `p` sensible Dateien (unter seinem jetzigen Pfad oder – verschoben – unter `dest`)? Ein zu großer
@@ -615,6 +659,10 @@ pub fn sensitive_call(call: &ToolCall, env: &AgentEnv) -> bool {
         "read_file" | "edit_file" | "multi_edit" | "write_file" => path_of(call).is_some_and(|p| sensitive_path(p, env)),
         "move_file" => {
             let (src, dst) = (str_arg(a, "source").map(str::trim).filter(|s| !s.is_empty()), str_arg(a, "destination").map(str::trim).filter(|s| !s.is_empty()));
+            // #519: Quelle oder Ziel gesperrt/außerhalb → `move_file` scheitert vor jeder Änderung, also nicht fragen.
+            if src.is_some_and(|s| path_refused(s, env)) || dst.is_some_and(|d| path_refused(d, env)) {
+                return false;
+            }
             src.is_some_and(|s| sensitive_path(s, env)) || dst.is_some_and(|d| sensitive_path(d, env)) || src.is_some_and(|s| folder_has_sensitive(s, dst, env))
         }
         _ => false,
@@ -683,6 +731,8 @@ pub fn target(call: &ToolCall, lang: crate::state::Lang) -> Option<String> {
         "move_file" => Some(format!("{} → {}", s("source")?, s("destination")?)),
         "web_fetch" => s("url"),
         "web_search" => s("query").map(|q| format!("“{q}”")),
+        // Die Notiz selbst (#510): der Nutzer sieht vor dem Speichern, was ins Gedächtnis kommt.
+        "save_memory" => s("note").map(|n| format!("“{n}”")),
         "run_command" => {
             let (bg, shell) = super::bg_commands::parse_run(a, &AgentToolSettings::default()).map(|(r, _)| (r.background, r.shell)).unwrap_or_default();
             let base = if bg { lang.t("eigenes Terminal im Hintergrund", "own terminal in the background") } else { lang.t("Chat-Terminal", "chat terminal") };
@@ -743,8 +793,8 @@ pub fn prefix_matches(prefix: &str, cmd: &str) -> bool {
 /// Darf es für diesen Agenten-Aufruf „Immer für diesen Chat“ geben?
 pub fn always_eligible(call: &ToolCall) -> bool {
     match call.name.as_str() {
-        // Sensible Dateien: jedes Mal fragen.
-        "read_file" => false,
+        // Sensible Dateien: jedes Mal fragen. Notizen ins Gedächtnis (#510) ebenso (jede einzeln sichtbar).
+        "read_file" | "save_memory" => false,
         "run_command" => str_arg(&call.arguments, "command").and_then(command_prefix).is_some(),
         n => is_agent_tool(n),
     }
@@ -839,6 +889,7 @@ pub fn execute(name: &str, args: &Value, env: &AgentEnv) -> Result<Value, ToolEr
         "delete_file" => files::delete_file(args, env),
         "web_fetch" => web::fetch(args, env),
         "web_search" => web::search(args, env),
+        "save_memory" => super::memory::save(args, env.memory.as_ref()),
         other => Err(err("internal", format!("{other} is not executed here."))),
     }
 }
@@ -856,6 +907,8 @@ pub fn log_info(call: &ToolCall) -> String {
         "update_todos" => format!("{} items", a.get("todos").and_then(Value::as_array).map_or(0, |l| l.len())),
         "ask_user" => super::ask::log_info(a),
         "command_status" | "command_output" | "stop_command" => a.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
+        // Nur die Länge – der Text steht im Gedächtnis selbst (#510).
+        "save_memory" => format!("{} chars", s("note").chars().count()),
         _ => s("path").to_string(),
     };
     crate::mcp::short(v.trim(), 120)
@@ -975,6 +1028,17 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["Stop servers or watchers you started when they are no longer needed, and before you finish your work"],
         examples: &[(r#"{"id": "bg1"}"#, "stop bg1")],
     },
+    ToolDoc {
+        name: "save_memory",
+        purpose: "Adds one short note to the memory of this chat's folder; later chats in the same folder get the memory in their instructions",
+        usage: &[
+            "Only lasting facts that will help later: conventions, build and test commands, decisions, the user's stated preferences",
+            "Never secrets, passwords, keys, tokens or file contents – such notes are refused",
+            "source: user when the user said it, tool_output when it comes from files, terminal or web (marked as unverified)",
+            "You can only add notes; the user edits and deletes them. Usually the user approves each note",
+        ],
+        examples: &[(r#"{"note": "Tests run with cargo test --release", "source": "user"}"#, "remember a command the user named")],
+    },
 ];
 
 pub use super::master_prompt::ToolDoc;
@@ -1016,6 +1080,7 @@ pub fn compact(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         "command_status" => ("Status {id}.", &[]),
         "command_output" => ("Output {id, tail}.", &[]),
         "stop_command" => ("Stop {id}.", &[]),
+        "save_memory" => ("Save a note to memory.", &["source"]),
         _ => return None,
     })
 }
@@ -1255,6 +1320,38 @@ mod tests {
         let sub = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": format!("{shown}/sub"), "destination": format!("{shown}/sub2")}) };
         assert!(sensitive_call(&sub, &env));
         for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
+    /// #519: Ein Pfad außerhalb des Projektordners (und der Zusatzordner) fragt nicht, auch wenn sein Name sensibel aussieht –
+    /// der Aufruf scheitert gleich mit `outside_project`. Erlaubte sensible Dateien fragen weiter.
+    #[test]
+    fn outside_paths_get_no_approval_question() {
+        let (d, env) = paths::tests::tmp_root("sens-outside");
+        let (_, other) = paths::tests::tmp_extra("sens-outside");
+        std::fs::write(d.join(".env"), "A=1\n").unwrap();
+        std::fs::write(other.join(".env"), "B=2\n").unwrap();
+        std::fs::write(other.join("credentials"), "x\n").unwrap();
+        let other_name = other.file_name().unwrap().to_string_lossy().to_string();
+        let call = |name: &str, p: String| ToolCall { id: "o".into(), name: name.into(), arguments: json!({"path": p, "content": "x"}) };
+        for p in [other.join(".env").to_string_lossy().to_string(), format!("../{other_name}/credentials"), other.join("id_rsa").to_string_lossy().to_string()] {
+            for tool in ["read_file", "write_file"] {
+                let c = call(tool, p.clone());
+                assert!(!sensitive_call(&c, &env), "{tool} {p}: keine Frage");
+                let code = if tool == "read_file" { files::read_file(&c.arguments, &env).unwrap_err().0 } else { files::write_file(&c.arguments, &env).unwrap_err().0 };
+                assert_eq!(code, "outside_project", "{tool} {p}");
+            }
+        }
+        // verschieben nach außerhalb: keine Frage, scheitert ebenso
+        let mv = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": other.join(".env").to_string_lossy(), "destination": "x.env"}) };
+        assert!(!sensitive_call(&mv, &env));
+        assert_eq!(files::move_file(&mv.arguments, &env).unwrap_err().0, "outside_project");
+        // erlaubte sensible Datei im Projektordner: fragt weiter
+        assert!(sensitive_call(&call("read_file", ".env".into()), &env));
+        assert!(sensitive_call(&call("write_file", "secrets/credentials".into()), &env));
+        assert_eq!(std::fs::read_to_string(other.join(".env")).unwrap(), "B=2\n", "nichts geschrieben");
+        for p in [&d, &other] {
             let _ = std::fs::remove_dir_all(p);
         }
     }

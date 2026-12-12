@@ -843,6 +843,10 @@ impl App {
     ///
     /// Die Datei wird immer gespeichert, auch wenn eine Aktion scheitert. Hot Exit speichert nie (geht hier nicht durch).
     pub(crate) fn editor_save_with(&mut self, id: u64, path: Option<PathBuf>, origin: SaveOrigin) -> Result<(), String> {
+        // PDF-Reiter (#523): ganze Datei, atomar, keine Aktionen beim Speichern.
+        if let Some(r) = self.pdf_save_with(id, path.clone(), origin) {
+            return r;
+        }
         let lang = self.settings.language;
         let prefs = self.editor_prefs();
         let without = std::mem::take(&mut self.save_actions.without_next);

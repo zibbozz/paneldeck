@@ -696,7 +696,10 @@ do_build() {
   # ebenso das CUDA-Paket (#482): Pins vollständig, gleicher llama.cpp-Build, Aufteilung, Größenentscheidung, Inhalts-Hash
   # (das CUDA-Paket für Bilder prüft schon sdcpp.py selftest: Pins, Laufzeit-DLLs, Treiber, Lizenz, Größe, Inhalts-Hash)
   PYTHONUTF8=1 "$PY" tools/cudapack.py selftest
+  # PDF-Engine (#523): Aufbau von tools/pdfium.json, Quellen, Plattformnamen wie in src/pdf/engine.rs
+  PYTHONUTF8=1 "$PY" tools/pdfium.py selftest
   fetch_conpty   # dist/conpty/{conpty.dll,OpenConsole.exe} für Tests, Installer und ZIP (geprüft per SHA-256)
+  rm -rf dist/pdfium; stage_pdfium windows-x64 dist/pdfium   # dist/pdfium/{pdfium.dll,LICENSE-PDFium.txt} für Installer und ZIP
 
   stage tests "cargo test"
   local s
@@ -879,6 +882,8 @@ do_build() {
     if [ -n "$LLAMA_DIR" ]; then LITE_DEFS+=(-DLLAMACPP="$(abspath "$LLAMA_DIR")"); fi
     # paneldeck-ls gehört in beide Installer (Hauptkomponente, W4)
     [ -f "dist/paneldeck-ls-$V.exe" ] && LITE_DEFS+=(-DLS_EXE="$(abspath "dist/paneldeck-ls-$V.exe")")
+    # PDF-Engine (#523) in beide Installer
+    [ -f dist/pdfium/pdfium.dll ] && LITE_DEFS+=(-DPDFIUM_DIR="$(abspath dist/pdfium)")
     "$MAKENSIS" -V1 -DVERSION="$V" -DEXE="$(abspath "dist/paneldeck-$V.exe")" -DCONPTY_DIR="$(abspath dist/conpty)"     ${LITE_DEFS[@]+"${LITE_DEFS[@]}"} -DOUTFILE="$(abspath "dist/Paneldeck-Setup-$V.exe")" installer/paneldeck.nsi
     OUT+=("dist/Paneldeck-Setup-$V.exe")
     if [ -n "$PACK_DIR" ]; then

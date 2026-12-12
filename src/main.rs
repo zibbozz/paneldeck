@@ -38,6 +38,7 @@ mod osc;
 mod palette;
 mod panelsize;
 mod paths;
+mod pdf;
 mod pdf_tools;
 mod planning;
 mod platform;

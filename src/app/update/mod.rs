@@ -930,7 +930,7 @@ fn install_llama(exe: &Path, file: &Path, want: &pack::Want, v: &Version, lang: 
 fn swap_companions(exe: &Path, zip_data: &[u8], v: &Version) {
     let found = install::COMPANIONS
         .iter()
-        .chain([&install::LS_COMPANION])
+        .chain([&install::LS_COMPANION, &install::PDFIUM_COMPANION])
         .filter_map(|name| zip::extract(zip_data, &release::zip_entry(v, name), release::MAX_ASSET as usize).ok().map(|b| (name.to_string(), b)))
         .collect();
     swap_companion_files(exe, found);
@@ -941,6 +941,13 @@ fn swap_companions(exe: &Path, zip_data: &[u8], v: &Version) {
 fn swap_companion_files(exe: &Path, files: Vec<(String, Vec<u8>)>) {
     let Some(dir) = exe.parent() else { return };
     let usable = |b: &[u8]| b.len() >= 1024 && b.starts_with(b"MZ");
+    // PDF-Engine (#523): für sich, nur wenn das ZIP sie enthält.
+    let (pdfium, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|(n, _)| n == install::PDFIUM_COMPANION);
+    if let Some((_, bytes)) = pdfium.into_iter().next()
+        && usable(&bytes)
+    {
+        let _ = install::swap_files(&[(dir.join(install::PDFIUM_COMPANION), bytes)]);
+    }
     let (ls, conpty): (Vec<_>, Vec<_>) = files.into_iter().partition(|(n, _)| n == install::LS_COMPANION);
     if let Some((_, bytes)) = ls.into_iter().next()
         && usable(&bytes)
@@ -960,10 +967,10 @@ fn swap_companion_files(exe: &Path, files: Vec<(String, Vec<u8>)>) {
 fn program_files_from(f: &std::fs::File, v: &Version, tmp: &Path) -> Result<(Vec<u8>, Vec<(String, Vec<u8>)>), String> {
     let src = zip::FileSource::new(f.try_clone().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(tmp);
-    let wanted = |rel: &str| rel == "paneldeck.exe" || rel == install::LS_COMPANION || install::COMPANIONS.contains(&rel);
+    let wanted = |rel: &str| rel == "paneldeck.exe" || rel == install::LS_COMPANION || rel == install::PDFIUM_COMPANION || install::COMPANIONS.contains(&rel);
     let res = zip::extract_tree_filtered(&src, &format!("paneldeck-{v}/"), tmp, release::MAX_ASSET, pack::MAX_ENTRIES, &|rel| !wanted(rel)).and_then(|_| {
         let exe = std::fs::read(tmp.join("paneldeck.exe")).map_err(|_| format!("zip: paneldeck-{v}/paneldeck.exe not found"))?;
-        let comps = install::COMPANIONS.iter().chain([&install::LS_COMPANION]).filter_map(|n| std::fs::read(tmp.join(n)).ok().map(|b| (n.to_string(), b))).collect();
+        let comps = install::COMPANIONS.iter().chain([&install::LS_COMPANION, &install::PDFIUM_COMPANION]).filter_map(|n| std::fs::read(tmp.join(n)).ok().map(|b| (n.to_string(), b))).collect();
         Ok((exe, comps))
     });
     let _ = std::fs::remove_dir_all(tmp);

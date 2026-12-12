@@ -1699,8 +1699,10 @@ c.close()
     sessions = @(
       [ordered]@{ id = 950; name = 'Smoke-Chat'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } },
       [ordered]@{ id = 951; name = 'Smoke-Term'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1 },
-      [ordered]@{ id = 952; name = 'Smoke-Big'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } })
-    next_id = 953; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+      [ordered]@{ id = 952; name = 'Smoke-Big'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } },
+      # #533: als Administrator gespeichert - beim Programmstart wartet sie (keine UAC-Abfrage), Agenten steuern sie nie.
+      [ordered]@{ id = 953; name = 'Smoke-Admin'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; admin = $true })
+    next_id = 954; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
   }
   New-Item -ItemType Directory -Force "$data\chats" | Out-Null
   $hist = [ordered]@{ version = 1; messages = @([ordered]@{ role = 'user'; content = 'hi'; ts = 1 }, [ordered]@{ role = 'assistant'; content = 'smoke-answer'; ts = 2 }) }
@@ -1718,6 +1720,11 @@ c.close()
   Check 'list_sessions: wiederhergestelltes Terminal hat kind = terminal' ($te.kind -eq 'terminal' -and $null -eq $te.model) ($te | ConvertTo-Json -Compress)
   Check 'read_terminal auf einem Chat -> not_a_terminal' ((Code (Tool 'read_terminal' @{ session = 950 })) -eq 'not_a_terminal')
   Check 'send_text auf einem Chat -> not_a_terminal' ((Code (Tool 'send_text' @{ session = 950; text = 'x' })) -eq 'not_a_terminal')
+  $ad = $ss | Where-Object { $_.id -eq 953 }
+  Check 'list_sessions: Administrator-Sitzung (#533) admin = true, wartet (kein Start beim Programmstart)' ($ad.admin -eq $true -and $ad.status -eq 'exited' -and $te.admin -eq $false) ($ad | ConvertTo-Json -Compress)
+  Check 'send_text auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'send_text' @{ session = 953; text = 'x' })) -eq 'admin_profile')
+  Check 'send_keys auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'send_keys' @{ session = 953; keys = @('enter') })) -eq 'admin_profile')
+  Check 'close_session auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'close_session' @{ session = 953 })) -eq 'admin_profile')
   Check 'Chatverlauf chats/950.json bleibt beim Start erhalten' ([IO.File]::ReadAllText("$data\chats\950.json") -match 'smoke-answer')
 
   Write-Host "== Fortsetzen nach Neustart (#302): Programmstart mit Fortsetzen/Aus/Auswaehlen" -ForegroundColor Cyan
@@ -1929,6 +1936,8 @@ c.close()
     $f = "$data\settings.json"
     $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
     foreach ($p in @('llm_servers', 'last_chat_model')) { if ($j.PSObject.Properties.Name -contains $p) { $j.PSObject.Properties.Remove($p) } }
+    # Bildgenerierung (#484): Schalter image_gen.agents nur fuer den Block mit $script:imgAgents
+    if ($script:imgAgents) { $j | Add-Member -Force image_gen ([pscustomobject]@{ agents = $true }) } elseif ($j.PSObject.Properties.Name -contains 'image_gen') { $j.PSObject.Properties.Remove('image_gen') }
     $t = ($j | ConvertTo-Json -Depth 10) -replace '^\s*\{', ('{"llm_servers":[' + $srvJson + $llamaPart + '],')
     [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding $false))
   }
@@ -1937,6 +1946,16 @@ c.close()
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'tools/list (Steuern): read_chat, send_chat_message, list_models' ($names -contains 'read_chat' -and $names -contains 'send_chat_message' -and $names -contains 'list_models')
+  # Bildgenerierung (#484): vier Werkzeuge; der Schalter image_gen.agents ist standardmaessig aus -> forbidden/switch_off
+  Check 'Bilder (Steuern): list_image_models, generate_image, get_image_job, read_image in tools/list (#484)' ($names -contains 'list_image_models' -and $names -contains 'generate_image' -and $names -contains 'get_image_job' -and $names -contains 'read_image') ($names -join ',')
+  $gi = Tool 'generate_image' @{ prompt = 'smoke' }
+  Check 'Bilder: generate_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $gi) -eq 'forbidden' -and $gi.data.error.reason -eq 'switch_off' -and $gi.text -match 'image_gen.agents') $gi.text
+  $li = Tool 'list_image_models'
+  Check 'Bilder: list_image_models ohne Schalter -> forbidden/switch_off (#484)' ((Code $li) -eq 'forbidden' -and $li.data.error.reason -eq 'switch_off') $li.text
+  $ri = Tool 'read_image' @{ image = 'x' }
+  Check 'Bilder: read_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $ri) -eq 'forbidden' -and $ri.data.error.reason -eq 'switch_off') $ri.text
+  $gt = Tool 'get_instructions' @{ topic = 'images' }
+  Check 'get_instructions: Thema images nennt die Bild-Werkzeuge (#484)' (-not $gt.err -and $gt.text -match 'generate_image' -and $gt.text -match 'switch_off') $gt.text
   $lm = Tool 'list_models'
   $fs = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-smoke' }
   Check 'list_models: Fake-Server mit Modell und Host:Port, ohne Schluessel und Adresse' ($fs.name -eq 'Fake' -and $fs.host -eq "127.0.0.1:$fakePort" -and @($fs.models).Count -eq 2 -and $fs.models[0].name -eq 'fake-model' -and $fs.models[0].level -eq 'Control' -and $fs.models[0].level_chosen -eq $true -and $fs.models[1].level_chosen -eq $false -and $lm.text -notmatch 'http://' -and $lm.text -notmatch 'api_key') $lm.text
@@ -2302,11 +2321,33 @@ c.close()
   Check 'wait_for_status bei offener Frage: Zeitlimit mit needs_you' ($wq.data.timed_out -eq $true -and $wq.data.needs_you -eq $true -and $wq.data.status -eq 'approval') $wq.text
   [void](Tool 'close_session' @{ session = $raw.data.id })
   Check 'close_session: selbst angelegter Chat' (-not (Tool 'close_session' @{ session = $C }).err)
+  # Bildgenerierung mit Schalter (#484, 3.11.0): ohne Bildmodell im Arbeitsordner -> leere Listen, nie Pfade; Auftraege und
+  # Bilder des Nutzers bzw. unbekannte Kennungen -> not_found. Nichts wird erzeugt (kein Modell, kein sd-server).
+  $script:imgAgents = $true
+  Set-Level 'Control' -Tray
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 2
+  $li = Tool 'list_image_models'
+  Check 'Bilder mit Schalter: list_image_models ohne Modelle -> leere Listen, keine Pfade (#484)' (-not $li.err -and @($li.data.models).Count -eq 0 -and @($li.data.controlnets).Count -eq 0 -and @($li.data.text_encoders).Count -eq 0 -and $null -ne $li.data.chain_templates -and $li.text -notmatch '"path"') $li.text
+  $gi = Tool 'generate_image' @{ prompt = 'smoke'; timeout_secs = 0 }
+  Check 'Bilder mit Schalter: generate_image ohne Bildmodell -> not_found (#484)' ((Code $gi) -eq 'not_found') $gi.text
+  $gb = Tool 'generate_image' @{ prompt = 'smoke'; model = 'C:\Windows\x.safetensors'; timeout_secs = 0 }
+  Check 'Bilder mit Schalter: generate_image mit Pfad als Modell -> not_found (#484)' ((Code $gb) -eq 'not_found') $gb.text
+  $gj = Tool 'get_image_job' @{ job = 999999 }
+  Check 'Bilder mit Schalter: get_image_job unbekannt -> not_found (#484)' ((Code $gj) -eq 'not_found') $gj.text
+  $ri = Tool 'read_image' @{ image = 'nope' }
+  Check 'Bilder mit Schalter: read_image unbekannt -> not_found (#484)' ((Code $ri) -eq 'not_found') $ri.text
+  $script:imgAgents = $false
   Set-Level 'Read' -Tray
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Nur lesen: read_chat und list_models ja, send_chat_message nein' ($names -contains 'read_chat' -and $names -contains 'list_models' -and $names -notcontains 'send_chat_message')
+  Check 'Nur lesen: keins der vier Bild-Werkzeuge (nur Steuern, #484)' ($names -notcontains 'list_image_models' -and $names -notcontains 'get_image_job' -and $names -notcontains 'read_image' -and $names -notcontains 'generate_image') ($names -join ',')
+  $gr = Tool 'generate_image' @{ prompt = 'x' }
+  Check 'Nur lesen: generate_image verboten (forbidden/level) (#484)' ((Code $gr) -eq 'forbidden' -and $gr.data.error.reason -eq 'level') $gr.text
+  $lr = Tool 'list_image_models'
+  Check 'Nur lesen: list_image_models verboten (forbidden/level) (#484)' ((Code $lr) -eq 'forbidden' -and $lr.data.error.reason -eq 'level') $lr.text
   Check 'Nur lesen: send_chat_message verboten (forbidden)' ((Code (Tool 'send_chat_message' @{ session = 950; text = 'x' })) -eq 'forbidden')
   Check 'Nur lesen: create_session kind=chat verboten (forbidden)' ((Code (Tool 'create_session' @{ kind = 'chat' })) -eq 'forbidden')
   # Themes (#309): nur lesen, Stufe Lesen.
@@ -2823,6 +2864,24 @@ otiz.pdf"
   $edJc = Join-Path $edDir 'tsconfig.json'; [IO.File]::WriteAllText($edJc, "{`n  // keep me`n  `"x`": 1,`n}`n", $utf8)
   $edBad = Join-Path $edDir 'bad.json'; [IO.File]::WriteAllText($edBad, "{`"a`": 1,,}`n", $utf8)
   $edX = Join-Path $edDir 'doc.xml'; [IO.File]::WriteAllText($edX, "<a><b>1</b><!-- c --></a>`n", $utf8)
+  # PDF (#523): eine Seite mit einem Textfeld "name", Querverweistabelle mit echten Offsets.
+  $edP = Join-Path $edDir 'form.pdf'
+  $pdfObjs = @(
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [4 0 R] >>',
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 700 300 720] /P 3 0 R /F 4 >>'
+  )
+  $pdfSb = New-Object Text.StringBuilder
+  [void]$pdfSb.Append("%PDF-1.7`n")
+  $pdfOff = @()
+  for ($i = 0; $i -lt $pdfObjs.Count; $i++) { $pdfOff += $pdfSb.Length; [void]$pdfSb.Append("$($i + 1) 0 obj`n$($pdfObjs[$i])`nendobj`n") }
+  $pdfX = $pdfSb.Length
+  [void]$pdfSb.Append("xref`n0 $($pdfObjs.Count + 1)`n0000000000 65535 f `n")
+  foreach ($o in $pdfOff) { [void]$pdfSb.Append(('{0:D10} 00000 n `n' -f $o)) }
+  [void]$pdfSb.Append("trailer`n<< /Size $($pdfObjs.Count + 1) /Root 1 0 R >>`nstartxref`n$pdfX`n%%EOF`n")
+  [IO.File]::WriteAllText($edP, $pdfSb.ToString(), [Text.Encoding]::ASCII)
+  $edPBytes = [IO.File]::ReadAllBytes($edP)
   $edBig = Join-Path $edDir 'big.log'
   $sw = New-Object IO.StreamWriter($edBig, $false, $utf8)
   for ($i = 1; $i -le 40000; $i++) { $sw.WriteLine("line $i of a large file generated at runtime for the editor smoke test") }
@@ -2845,6 +2904,8 @@ otiz.pdf"
   $el = Tool 'editor_list'
   Check 'Editor, Nur lesen: editor_list ohne offene Dokumente, Schalter gemeldet' (-not $el.err -and @($el.data.docs).Count -eq 0 -and $el.data.agents.open -eq $true) $el.text
   Check 'Editor, Nur lesen: editor_open verboten (Stufe)' ((Code (Tool 'editor_open' @{ path = $edA })) -eq 'forbidden')
+  Check 'PDF, Nur lesen: pdf_read in tools/list, pdf_fill/pdf_annotate nicht (#523)' ($names -contains 'pdf_read' -and $names -notcontains 'pdf_fill' -and $names -notcontains 'pdf_annotate') ($names -join ',')
+  Check 'PDF, Nur lesen: pdf_fill verboten (Stufe)' ((Code (Tool 'pdf_fill' @{ doc = 1; fields = @{ name = 'x' } })) -eq 'forbidden')
   # format_file (#381): validate ab Lesen, alles andere erst bei Steuern.
   Check 'Format, Nur lesen: format_file in tools/list' ($names -contains 'format_file') ($names -join ',')
   Check 'Format, Nur lesen: format_file op=format verboten (Stufe)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'format' })) -eq 'forbidden')
@@ -2865,6 +2926,9 @@ otiz.pdf"
   Check 'Editor, Schalter aus: editor_open forbidden mit Hinweis auf den Schalter' ((Code $eo) -eq 'forbidden' -and $eo.text -match 'Agents may open files|Agenten d') $eo.text
   Check 'Editor, Schalter aus: editor_edit forbidden' ((Code (Tool 'editor_edit' @{ doc = 1; old_text = 'a'; new_text = 'b' })) -eq 'forbidden')
   Check 'Editor, Schalter aus: editor_save forbidden' ((Code (Tool 'editor_save' @{ doc = 1 })) -eq 'forbidden')
+  $pf0 = Tool 'pdf_fill' @{ doc = 1; fields = @{ name = 'x' } }
+  Check 'PDF, Schalter aus: pdf_fill forbidden mit Hinweis auf den Schalter (#523)' ((Code $pf0) -eq 'forbidden' -and $pf0.text -match 'Agents may edit open files|Agenten d') $pf0.text
+  Check 'PDF, Schalter aus: pdf_annotate forbidden' ((Code (Tool 'pdf_annotate' @{ doc = 1; page = 1; type = 'note'; rect = @(10, 10, 30, 30) })) -eq 'forbidden')
   $ff = Tool 'format_file' @{ path = $edJ; op = 'format' }
   Check 'Format, Schalter aus: format_file op=format forbidden mit Hinweis auf den Schalter' ((Code $ff) -eq 'forbidden' -and $ff.text -match 'Agents may format|Agenten d') $ff.text
   Check 'Format: format_file ohne op -> bad_args' ((Code (Tool 'format_file' @{ path = $edJ })) -eq 'bad_args')
@@ -2966,6 +3030,25 @@ otiz.pdf"
   Check 'Format: XML format behaelt den Kommentar' (-not $fx.err -and $fx.data.kind -eq 'xml' -and (Tool 'editor_read' @{ doc = $edX }).data.text -match '<!-- c -->') $fx.text
   Check 'Format: XML sort_keys -> bad_args' ((Code (Tool 'format_file' @{ path = $edX; op = 'sort_keys' })) -eq 'bad_args')
   Check 'Format: Text ist weder JSON noch XML -> not_supported' ((Code (Tool 'format_file' @{ path = $edA; op = 'validate' })) -eq 'not_supported')
+  # PDF (#523): lesen, ausfuellen, Anmerkung - ungespeichert; Text-Werkzeuge lehnen PDFs ab, speichern nur der Nutzer.
+  $op = Tool 'editor_open' @{ path = $edP }
+  $P = $op.data.doc
+  Check 'PDF: editor_open oeffnet das PDF (kind = pdf)' (-not $op.err -and $op.data.kind -eq 'pdf') $op.text
+  Check 'PDF: editor_read auf PDF -> not_supported mit Hinweis auf pdf_read' ((Code (Tool 'editor_read' @{ doc = $P })) -eq 'not_supported')
+  Check 'PDF: pdf_read auf Textdatei -> not_supported' ((Code (Tool 'pdf_read' @{ doc = $A })) -eq 'not_supported')
+  $pr = Tool 'pdf_read' @{ doc = $P; text = $false }
+  Check 'PDF: pdf_read liefert Seiten, Feld und Hinweis untrusted' (-not $pr.err -and $pr.data.pages -eq 1 -and @($pr.data.fields | Where-Object { $_.name -eq 'name' -and $_.type -eq 'text' }).Count -eq 1 -and $pr.data.page_info[0].width -eq 595 -and $pr.data.note -match 'untrusted|vertrauensw') $pr.text
+  $prt = Tool 'pdf_read' @{ doc = $P }
+  Check 'PDF: pdf_read mit Text -> text oder text_error (ohne PDF-Engine)' (-not $prt.err -and ($null -ne $prt.data.text -or $prt.data.text_error)) $prt.text
+  Check 'PDF: pdf_fill unbekanntes Feld -> not_found' ((Code (Tool 'pdf_fill' @{ doc = $P; fields = @{ nope = 'x' } })) -eq 'not_found')
+  $pf = Tool 'pdf_fill' @{ doc = $P; fields = @{ name = 'SmokeValue42' } }
+  Check 'PDF: pdf_fill ungespeichert, vom Agenten markiert' (-not $pf.err -and $pf.data.dirty -eq $true -and $pf.data.agent_edited -eq $true) $pf.text
+  Check 'PDF: pdf_read zeigt den neuen Wert' (@((Tool 'pdf_read' @{ doc = $P; text = $false }).data.fields | Where-Object { $_.name -eq 'name' })[0].value[0] -eq 'SmokeValue42')
+  $pa = Tool 'pdf_annotate' @{ doc = $P; page = 1; type = 'note'; rect = @(500, 760, 520, 780); contents = 'smoke note' }
+  Check 'PDF: pdf_annotate setzt eine Notiz' (-not $pa.err -and $pa.data.annotations_on_page -eq 1 -and $pa.data.page -eq 1) $pa.text
+  Check 'PDF: pdf_annotate type link -> bad_args' ((Code (Tool 'pdf_annotate' @{ doc = $P; page = 1; type = 'link'; rect = @(0, 0, 10, 10) })) -eq 'bad_args')
+  Check 'PDF: editor_save auf PDF -> not_supported (nur der Nutzer speichert)' ((Code (Tool 'editor_save' @{ doc = $P })) -eq 'not_supported')
+  Check 'PDF: Datei auf der Platte unveraendert' ([Convert]::ToBase64String([IO.File]::ReadAllBytes($edP)) -eq [Convert]::ToBase64String($edPBytes))
   # Grosse Datei (zur Laufzeit erzeugt): lesen ja (gedeckelt), bearbeiten nein.
   $og = Tool 'editor_open' @{ path = $edBig }
   Check 'Editor: grosse Datei geoeffnet (large)' (-not $og.err -and $og.data.large -eq $true -and $og.data.lines -ge 40000) $og.text
@@ -2987,6 +3070,7 @@ otiz.pdf"
   Check 'Editor: mcp-log.jsonl nennt editor_*, aber keinen Dateiinhalt' ($log -match 'editor_edit' -and $log -notmatch 'BETA' -and $log -notmatch 'draft') ''
   Check 'Format: mcp-log.jsonl nennt format_file, aber keinen Dateiinhalt' ($log -match 'format_file' -and $log -notmatch 'keep me') ''
   Check 'Diagnosen: mcp-log.jsonl nennt get_diagnostics und fix_all' ($log -match 'get_diagnostics' -and $log -match 'fix_all') ''
+  Check 'PDF: mcp-log.jsonl nennt pdf_fill, aber keinen Feldwert' ($log -match 'pdf_fill' -and $log -notmatch 'SmokeValue42' -and $log -notmatch 'smoke note') ''
   $script:prestart = $null
 
   Write-Host "== Reiter Zeit (#164): Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage ueber MCP" -ForegroundColor Cyan

@@ -53,6 +53,33 @@ struct MaskEdit {
     erase: bool,
     /// Striche (Punkte in Bildkoordinaten, Radius, Radieren?).
     strokes: Vec<(Vec<Pos2>, f32, bool)>,
+    /// Maske umkehren (#484): das Ungemalte wird neu erzeugt.
+    invert: bool,
+    /// Weicher Rand in Pixeln (#484).
+    feather: u32,
+}
+
+/// „Vergleichsraster …“ (#484): Achsen als Text, wie eingegeben.
+#[derive(Clone, Debug, Default)]
+struct XyEdit {
+    x: crate::imagegen::xy::XyParam,
+    x_values: String,
+    y: Option<crate::imagegen::xy::XyParam>,
+    y_values: String,
+}
+
+impl XyEdit {
+    fn grid(&self) -> crate::imagegen::xy::Xy {
+        use crate::imagegen::xy::Axis;
+        crate::imagegen::xy::Xy { x: Axis::parse(self.x, &self.x_values), y: self.y.map(|y| Axis::parse(y, &self.y_values)) }
+    }
+}
+
+/// „Bild erweitern …“ (Outpainting, #484): Ränder je Seite und Überlappung ins Bild.
+#[derive(Clone, Debug)]
+struct OutpaintEdit {
+    margins: crate::imagegen::outpaint::Margins,
+    overlap: u32,
 }
 
 /// Zustand der Ansichten Bilder und Galerie.
@@ -72,6 +99,10 @@ pub(crate) struct ImgUi {
     improve_undo: Option<String>,
     pub(crate) thumbs: Thumbs,
     mask: Option<MaskEdit>,
+    outpaint: Option<OutpaintEdit>,
+    xy: Option<XyEdit>,
+    /// Zuletzt benutzte Achsen (für das nächste Öffnen).
+    xy_last: XyEdit,
     tick_at: Option<Instant>,
     cfg_sig: Option<crate::imagegen::settings::ImageGenSettings>,
     /// Höchste fertige Auftragsnummer, die der Nutzer gesehen hat (Punkt am Reiter, Entscheidung 25).
@@ -85,6 +116,8 @@ pub(crate) struct ImgUi {
     pub(crate) st: super::styles_ui::StylesState,
     pub(crate) convert: Option<Convert>,
     pub(crate) convert_quant: crate::imagegen::cli::Quant,
+    /// Stufenkette, Vorlagen und „Bereiche ziehen“ (#484).
+    pub(crate) chain: super::image_chain::ChainUi,
     /// Komponente stable-diffusion.cpp (#483): wann gelesen, Summe der fertigen Installationsläufe, Stand (höchstens alle 10 s).
     pub(crate) sd_comp: Option<(Instant, u64, crate::imagegen::program::Installed)>,
 }
@@ -118,6 +151,9 @@ impl Default for ImgUi {
             improve_undo: None,
             thumbs: Thumbs::default(),
             mask: None,
+            outpaint: None,
+            xy: None,
+            xy_last: XyEdit { x_values: "4, 6, 8".into(), ..Default::default() },
             tick_at: None,
             cfg_sig: None,
             seen_done: 0,
@@ -128,6 +164,7 @@ impl Default for ImgUi {
             st: Default::default(),
             convert: None,
             convert_quant: crate::imagegen::cli::Quant::Q8_0,
+            chain: Default::default(),
             sd_comp: None,
         }
     }
@@ -179,6 +216,9 @@ fn meta_col_static() -> Color32 {
 
 /// Stufe von sd-server als Text.
 fn stage_label(stage: &str, lang: Lang) -> String {
+    if let Some(t) = super::image_chain::chain_stage_label(stage, lang) {
+        return t;
+    }
     match stage {
         "loading" => lang.t("Modell wird geladen", "Loading the model").into(),
         "conditioning" => lang.t("Prompt wird gelesen", "Reading the prompt").into(),
@@ -188,6 +228,25 @@ fn stage_label(stage: &str, lang: Lang) -> String {
         "" => lang.t("Wird vorbereitet", "Preparing").into(),
         s => s.replace('_', " "),
     }
+}
+
+/// Fortschritt eines Auftrags als Text: Stufe, Schritt, Bild und geschätzte Restzeit (Bilder-Ansicht und Chat, #484).
+pub(crate) fn progress_text(pr: &crate::imagegen::queue::Progress, lang: Lang) -> String {
+    let mut text = stage_label(&pr.stage, lang);
+    if pr.total_steps > 0 && pr.stage == "sampling" {
+        text.push_str(&format!(" · {} {}/{}", lang.t("Schritt", "step"), pr.step, pr.total_steps));
+    }
+    if pr.images * pr.variants.max(1) > 1 {
+        let n = (pr.variant.max(1) - 1) * pr.images.max(1) + pr.image.max(1);
+        text.push_str(&format!(" · {} {n}/{}", lang.t("Bild", "image"), pr.images.max(1) * pr.variants.max(1)));
+    }
+    if let Some(r) = pr.remaining() {
+        text.push_str(&format!(" · {} {}", lang.t("noch etwa", "about"), fmt_dur(r)));
+        if lang == Lang::En {
+            text.push_str(" left");
+        }
+    }
+    text
 }
 
 /// Dauer als „1 min 05 s“ bzw. „12 s“.
@@ -290,6 +349,34 @@ pub(crate) fn adopt(found: &Found, parsed: params::Parsed, keep_model: &str, own
         if !own_file(f, own) {
             f.clear();
         }
+    }
+    // #484: Text-Encoder, ControlNet und die Kette genauso – Modelle nur aus `found`, Steuerbilder nur aus den eigenen
+    // Ordnern; was fehlt, wird genannt.
+    let mut map = |cat: Option<Category>, v: &mut String| {
+        if v.trim().is_empty() {
+            return;
+        }
+        match cat {
+            Some(c) => {
+                let hit = known(c, v);
+                if hit.is_empty() {
+                    missing.push(params::file_name(v));
+                }
+                *v = hit;
+            }
+            None if !own_file(v, own) => v.clear(),
+            None => {}
+        }
+    };
+    for e in p.encoders.all_mut() {
+        map(Some(Category::TextEncoder), e);
+    }
+    if let Some(c) = &mut p.control {
+        map(Some(Category::ControlNet), &mut c.model);
+        map(None, &mut c.image);
+    }
+    if let Some(ch) = &mut p.chain {
+        ch.paths_mut(&mut map);
     }
     if let Some(s) = parsed.seed {
         p.seed = s;
@@ -474,16 +561,22 @@ impl App {
 
     /// Auftrag einreihen (Erzeugen = vorn, Warteschlange = hinten).
     pub(in crate::app) fn img_submit(&mut self, place: Placement) {
-        let lang = self.settings.language;
         let p = self.img.form.clone();
+        self.img_submit_params(p, place);
+    }
+
+    /// Bestimmte Parameter einreihen (Formular oder Vergleichsraster).
+    fn img_submit_params(&mut self, p: GenParams, place: Placement) -> bool {
+        let lang = self.settings.language;
         self.img.errors = p.validate();
         if !self.img.errors.is_empty() {
-            return;
+            return false;
         }
         match runner::runner().submit(p, Origin::User, place) {
             Ok(_) => {
                 self.img.notice = None;
                 self.img.shown_job = None;
+                true
             }
             Err(AddError::Full) => {
                 let t = match lang {
@@ -491,8 +584,12 @@ impl App {
                     Lang::En => format!("The queue is full (at most {} jobs).", crate::imagegen::queue::MAX_QUEUED),
                 };
                 self.img.notice = Some((t, true));
+                false
             }
-            Err(AddError::Invalid(e)) => self.img.errors = e,
+            Err(AddError::Invalid(e)) => {
+                self.img.errors = e;
+                false
+            }
         }
     }
 
@@ -583,6 +680,9 @@ impl App {
                 });
             });
             self.img_mask_window(&ctx);
+            self.img_outpaint_window(&ctx);
+            self.img_xy_window(&ctx);
+            self.img_regions_window(&ctx);
             return;
         }
         egui::SidePanel::left(style::salted(Id::new("img_inputs")))
@@ -613,6 +713,9 @@ impl App {
             self.img_preview(ui, h.max(200.0));
         });
         self.img_mask_window(&ctx);
+        self.img_outpaint_window(&ctx);
+        self.img_xy_window(&ctx);
+        self.img_regions_window(&ctx);
         let _ = lang;
     }
 
@@ -794,7 +897,8 @@ impl App {
                 if ui.small_button("🎲").on_hover_text(lang.t("Zufälliger Seed bei jedem Auftrag", "Random seed for every job")).clicked() {
                     self.img.form.seed = -1;
                 }
-                let last = runner::runner().view().done.iter().rev().find(|j| j.state == State::Done && j.origin.is_user()).map(|j| j.params.seed);
+                // `done` ist neueste zuerst (queue::push_done), also ohne rev().
+                let last = runner::runner().view().done.iter().find(|j| j.state == State::Done && j.origin.is_user()).map(|j| j.params.seed);
                 if ui.add_enabled(last.is_some(), egui::Button::new(lang.t("Fixieren", "Fix")).small()).on_hover_text(lang.t("Seed des letzten Bildes übernehmen", "Keep the seed of the last image")).clicked() {
                     if let Some(s) = last {
                         self.img.form.seed = s.max(0);
@@ -815,6 +919,11 @@ impl App {
         ui.add_space(S1);
         egui::CollapsingHeader::new(lang.t("Erweitert", "Advanced")).id_salt("img_adv").default_open(false).show(ui, |ui| self.img_advanced(ui, fam));
         show_err(ui, "loras");
+        // Zweite Welle (#484): ControlNet des Auftrags und Stufen nach dem Erzeugen (beide zugeklappt, standardmäßig aus).
+        ui.add_space(S1);
+        self.img_control_section(ui);
+        show_err(ui, "control");
+        self.img_chain_section(ui);
         ui.add_space(S3);
         self.img_buttons(ui);
     }
@@ -860,6 +969,29 @@ impl App {
                     self.img.form.mask_image.clear();
                 }
             });
+            // Nur maskierter Bereich (#484): Ausschnitt um die Maske in der Grundgröße des Modells rechnen
+            ui.horizontal(|ui| {
+                let mut on = self.img.form.masked_only.is_some();
+                if ui
+                    .checkbox(&mut on, lang.t("Nur maskierter Bereich", "Only masked area"))
+                    .on_hover_text(lang.t("Rechnet nur den Ausschnitt um die Maske (mit Rand) in der Grundgröße des Modells und setzt ihn zurück – mehr Details bei kleinen Bereichen.", "Renders only the area around the mask (with a margin) at the model's base size and pastes it back – more detail for small areas."))
+                    .changed()
+                {
+                    self.img.form.masked_only = on.then_some(32);
+                }
+                if let Some(pad) = self.img.form.masked_only.as_mut() {
+                    ui.label(lang.t("Rand", "Margin"));
+                    ui.add(egui::DragValue::new(pad).range(0..=512).suffix(" px"));
+                }
+            });
+            // Bild erweitern (#484): neue Ränder + Maske, gerechnet mit Inpainting
+            if ui
+                .add_enabled(!self.img.form.init_image.is_empty(), egui::Button::new(lang.t("Bild erweitern …", "Extend image …")))
+                .on_hover_text(lang.t("Leinwand an den Seiten vergrößern und den neuen Rand malen lassen (Outpainting). Am besten mit einem Inpainting-Modell.", "Enlarge the canvas at the sides and let the new border be painted (outpainting). Works best with an inpainting model."))
+                .clicked()
+            {
+                self.img.outpaint = Some(OutpaintEdit { margins: crate::imagegen::outpaint::Margins { left: 0, right: 256, top: 0, bottom: 0 }, overlap: 32 });
+            }
         }
     }
 
@@ -928,6 +1060,24 @@ impl App {
                 }
                 ui.end_row();
             }
+            // Flow-Verschiebung (#484): für Qwen Image nötig (Vorgabe 3), sonst nur, wenn schon gesetzt
+            if fam == Family::QwenImage || self.img.form.flow_shift.is_some() {
+                ui.label(lang.t("Flow-Verschiebung", "Flow shift"));
+                ui.horizontal(|ui| {
+                    let mut on = self.img.form.flow_shift.is_some();
+                    if ui.checkbox(&mut on, "").changed() {
+                        self.img.form.flow_shift = on.then_some(3.0);
+                    }
+                    if let Some(v) = self.img.form.flow_shift.as_mut() {
+                        ui.add(egui::DragValue::new(v).range(0.0..=20.0).speed(0.1));
+                    } else {
+                        ui.label(RichText::new(auto).color(meta_col(ui)));
+                    }
+                })
+                .response
+                .on_hover_text(lang.t("sd.cpp flow_shift – Qwen Image braucht 3; leer = Vorgabe des Modells.", "sd.cpp flow_shift – Qwen Image needs 3; empty = the model's default."));
+                ui.end_row();
+            }
         });
         ui.checkbox(&mut self.img.form.tiling, lang.t("VAE in Kacheln (weniger Speicher bei großen Bildern)", "VAE in tiles (less memory for large images)"));
         ui.horizontal_wrapped(|ui| {
@@ -977,6 +1127,8 @@ impl App {
         if !emb.is_empty() {
             ui.label(RichText::new(format!("{} {}", lang.t("Embeddings (Name im Prompt):", "Embeddings (name in the prompt):"), emb.join(", "))).small().color(meta_col(ui)));
         }
+        // Text-Encoder für Flux/SD3-Dateien ohne eigene (#484).
+        self.img_encoder_rows(ui, fam);
     }
 
     /// Erzeugen / In Warteschlange (+ Fehler und Hinweise).
@@ -988,6 +1140,12 @@ impl App {
             }
             if ui.button(lang.t("In Warteschlange", "Queue")).on_hover_text(lang.t("Ans Ende der Warteschlange (Strg+Umschalt+Eingabe)", "At the end of the queue (Ctrl+Shift+Enter)")).clicked() {
                 self.img_submit(Placement::Back);
+            }
+            // Vergleichsraster X/Y (#484, eigener Knopf)
+            if self.img.form.mode != Mode::Upscale
+                && ui.button(lang.t("Vergleichsraster …", "Comparison grid …")).on_hover_text(lang.t("Dasselbe Bild mit verschiedenen Werten (z. B. CFG × Schritte) als Raster", "The same image with different values (e.g. CFG × steps) as a grid")).clicked()
+            {
+                self.img.xy = Some(self.img.xy_last.clone());
             }
         });
         tutorial::spot_rect(ui, Spot::LocalAiGenerate, r.response.rect);
@@ -1131,20 +1289,7 @@ impl App {
                 }
             }
             ui.add_space(S2);
-            let mut text = stage_label(&pr.stage, lang);
-            if pr.total_steps > 0 && pr.stage == "sampling" {
-                text.push_str(&format!(" · {} {}/{}", lang.t("Schritt", "step"), pr.step, pr.total_steps));
-            }
-            if pr.images * pr.variants.max(1) > 1 {
-                let n = (pr.variant.max(1) - 1) * pr.images.max(1) + pr.image.max(1);
-                text.push_str(&format!(" · {} {n}/{}", lang.t("Bild", "image"), pr.images.max(1) * pr.variants.max(1)));
-            }
-            if let Some(r) = pr.remaining() {
-                text.push_str(&format!(" · {} {}", lang.t("noch etwa", "about"), fmt_dur(r)));
-                if lang == Lang::En {
-                    text.push_str(" left");
-                }
-            }
+            let text = progress_text(pr, lang);
             ui.add(egui::ProgressBar::new(pr.fraction()).text(text).desired_height(18.0));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(job_title(&j, lang)).small().color(meta));
@@ -1159,7 +1304,7 @@ impl App {
         // Kein laufender Auftrag: das Bild des gewählten bzw. neuesten fertigen Auftrags.
         let job = match self.img.shown_job {
             Some(id) => v.done.iter().find(|j| j.id == id).cloned(),
-            None => v.done.iter().rev().find(|j| j.origin.is_user()).cloned(),
+            None => v.done.iter().find(|j| j.origin.is_user()).cloned(), // neueste zuerst
         };
         let Some(job) = job else {
             empty_state(ui, "images", lang.t("Noch keine Bilder", "No images yet"), lang.t(
@@ -1189,11 +1334,60 @@ impl App {
             let g = self.img_gallery();
             job.images.iter().filter_map(|id| g.and_then(|g| g.get(id)).map(|img| (id.clone(), g.map(|g| g.path_of(&img)).unwrap_or_default()))).collect()
         };
+        let mut open: Option<String> = None;
+        // Vergleichsraster (#484): Bilder in Zeilen/Spalten mit den Werten als Beschriftung
+        if let Some(xy) = job.params.xy.clone() {
+            let (cols, rows) = (xy.cols().max(1), xy.rows().max(1));
+            let label_w = if xy.y.is_some() { 90.0 } else { 0.0 };
+            let side = ((room.x - label_w - cols as f32 * 6.0) / cols as f32).min((room.y - 24.0 - rows as f32 * 6.0) / rows as f32).max(48.0);
+            ui.label(RichText::new(match &xy.y {
+                Some(y) => format!("X: {} · Y: {}", xy.x.param.label(lang), y.param.label(lang)),
+                None => format!("X: {}", xy.x.param.label(lang)),
+            }).small().color(meta));
+            egui::Grid::new(("img_xy_view", job.id)).spacing([6.0, 6.0]).show(ui, |ui| {
+                if xy.y.is_some() {
+                    ui.label("");
+                }
+                for v in &xy.x.values {
+                    ui.add_sized([side, 16.0], egui::Label::new(RichText::new(v).small().strong()).truncate());
+                }
+                ui.end_row();
+                for r in 0..rows {
+                    if let Some(y) = &xy.y {
+                        ui.add_sized([label_w, side], egui::Label::new(RichText::new(y.values.get(r).cloned().unwrap_or_default()).small().strong()).truncate());
+                    }
+                    for c in 0..cols {
+                        match paths.get(r * cols + c) {
+                            Some((id, p)) => {
+                                let p2 = p.clone();
+                                match self.img.thumbs.get(&ctx, &format!("big:{id}"), 1024, || Src::File(p2)) {
+                                    Some(t) => {
+                                        let s = thumbs::fit(t.size_vec2(), Vec2::splat(side), 1.0);
+                                        if ui.add(egui::Image::new((t.id(), s)).sense(Sense::click())).on_hover_text(lang.t("Klick: in der Galerie zeigen", "Click: show in the gallery")).clicked() {
+                                            open = Some(id.clone());
+                                        }
+                                    }
+                                    None => {
+                                        ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                                    }
+                                }
+                            }
+                            None => {
+                                ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        }
         let n = paths.len().max(1) as f32;
         let cols = if n <= 1.0 { 1.0 } else if n <= 4.0 { 2.0 } else { 3.0 };
         let cell = Vec2::new((room.x - (cols - 1.0) * 6.0) / cols, if n <= 1.0 { room.y } else { (room.y / (n / cols).ceil()).max(120.0) });
-        let mut open: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
+            if job.params.xy.is_some() {
+                return;
+            }
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             for (id, p) in &paths {
                 let key = format!("big:{id}");
@@ -1279,7 +1473,7 @@ impl App {
         if !v.done.is_empty() {
             ui.add_space(S2);
             ui.label(RichText::new(lang.t("Fertig", "Finished")).small().strong().color(meta));
-            for j in v.done.iter().rev().take(20) {
+            for j in v.done.iter().take(20) {
                 let (w, c) = state_word(&j.state, lang);
                 let sel = self.img.shown_job == Some(j.id);
                 let r = ui.horizontal(|ui| {
@@ -1315,6 +1509,155 @@ impl App {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // Vergleichsraster X/Y (#484)
+
+    fn img_xy_window(&mut self, ctx: &egui::Context) {
+        use crate::imagegen::xy::XyParam;
+        let lang = self.settings.language;
+        let Some(mut e) = self.img.xy.clone() else { return };
+        let mut close = false;
+        let mut submit: Option<Placement> = None;
+        let err = self.img.errors.iter().find(|x| x.field() == "xy").map(|x| x.text(lang));
+        let others = self.img.errors.iter().filter(|x| x.field() != "xy").map(|x| x.text(lang)).collect::<Vec<_>>();
+        egui::Modal::new(Id::new("img_xy_modal")).show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.label(RichText::new(lang.t("Vergleichsraster", "Comparison grid")).size(16.0).strong());
+            ui.label(RichText::new(lang.t(
+                "Rechnet die Eingaben einmal je Wert (bzw. je Wertepaar) mit demselben Seed. Werte mit Komma trennen; bei Prompt S/R steht der erste Wert im Prompt und wird ersetzt (Trenner | erlaubt Kommas im Text).",
+                "Renders the inputs once per value (or pair of values) with the same seed. Separate values with commas; for prompt S/R the first value is in the prompt and gets replaced (separator | keeps commas in the text).",
+            )).small().color(meta_col(ui)));
+            ui.add_space(S2);
+            egui::Grid::new("img_xy_grid").num_columns(3).spacing([8.0, 6.0]).show(ui, |ui| {
+                ui.label("X");
+                egui::ComboBox::from_id_salt("img_xy_x").selected_text(e.x.label(lang)).show_ui(ui, |ui| {
+                    for p in XyParam::ALL {
+                        ui.selectable_value(&mut e.x, p, p.label(lang));
+                    }
+                });
+                ui.add(egui::TextEdit::singleline(&mut e.x_values).desired_width(300.0));
+                ui.end_row();
+                ui.label("Y");
+                let cur = e.y.map_or(lang.t("– keine –", "– none –"), |y| y.label(lang));
+                egui::ComboBox::from_id_salt("img_xy_y").selected_text(cur).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut e.y, None, lang.t("– keine –", "– none –"));
+                    for p in XyParam::ALL {
+                        ui.selectable_value(&mut e.y, Some(p), p.label(lang));
+                    }
+                });
+                ui.add_enabled(e.y.is_some(), egui::TextEdit::singleline(&mut e.y_values).desired_width(300.0));
+                ui.end_row();
+            });
+            let g = e.grid();
+            ui.label(RichText::new(match lang {
+                Lang::De => format!("{} × {} = {} Bilder", g.cols(), g.rows(), g.cols() * g.rows()),
+                Lang::En => format!("{} × {} = {} images", g.cols(), g.rows(), g.cols() * g.rows()),
+            }).color(meta_col(ui)));
+            if let Some(t) = &err {
+                ui.label(RichText::new(t).small().color(style::ui().error));
+            }
+            for t in &others {
+                ui.label(RichText::new(t).small().color(style::ui().error));
+            }
+            ui.add_space(S2);
+            ui.horizontal(|ui| {
+                if primary_button(ui, lang.t("Raster erzeugen", "Generate grid"), true).clicked() {
+                    submit = Some(Placement::Front);
+                }
+                if ui.button(lang.t("In Warteschlange", "Queue")).clicked() {
+                    submit = Some(Placement::Back);
+                }
+                if ui.button(lang.t("Abbrechen", "Cancel")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        self.img.xy_last = e.clone();
+        if let Some(place) = submit {
+            let mut p = self.img.form.clone();
+            p.xy = Some(e.grid());
+            if self.img_submit_params(p, place) {
+                self.img.xy = None;
+                return;
+            }
+        }
+        if close {
+            self.img.xy = None;
+            self.img.errors.clear();
+        } else {
+            self.img.xy = Some(e);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Bild erweitern (Outpainting, #484)
+
+    fn img_outpaint_window(&mut self, ctx: &egui::Context) {
+        let lang = self.settings.language;
+        let Some(mut o) = self.img.outpaint.clone() else { return };
+        let size = image::image_dimensions(&self.img.form.init_image).ok();
+        let mut close = false;
+        let mut apply = false;
+        egui::Modal::new(Id::new("img_outpaint_modal")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.label(RichText::new(lang.t("Bild erweitern", "Extend image")).size(16.0).strong());
+            ui.label(RichText::new(lang.t("Der neue Rand wird mit Inpainting gemalt; die Überlappung lässt ihn ins Bild übergehen.", "The new border is painted with inpainting; the overlap blends it into the image.")).small().color(meta_col(ui)));
+            ui.add_space(S2);
+            egui::Grid::new("img_outpaint_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                for (label, v) in [(lang.t("Links", "Left"), &mut o.margins.left), (lang.t("Rechts", "Right"), &mut o.margins.right), (lang.t("Oben", "Top"), &mut o.margins.top), (lang.t("Unten", "Bottom"), &mut o.margins.bottom)] {
+                    ui.label(label);
+                    ui.add(egui::DragValue::new(v).range(0..=2048).speed(8).suffix(" px"));
+                    ui.end_row();
+                }
+                ui.label(lang.t("Überlappung", "Overlap"));
+                ui.add(egui::DragValue::new(&mut o.overlap).range(0..=256).suffix(" px"));
+                ui.end_row();
+            });
+            let too_big = match size {
+                Some((w, h)) => {
+                    let (nw, nh) = crate::imagegen::outpaint::new_size(w, h, o.margins);
+                    ui.label(RichText::new(format!("{w}×{h} → {nw}×{nh}")).color(meta_col(ui)));
+                    nw > params::MAX_SIDE || nh > params::MAX_SIDE
+                }
+                None => true,
+            };
+            if too_big {
+                ui.label(RichText::new(match lang {
+                    Lang::De => format!("Zu groß oder nicht lesbar (höchstens {} Pixel je Seite).", params::MAX_SIDE),
+                    Lang::En => format!("Too large or unreadable (at most {} pixels per side).", params::MAX_SIDE),
+                }).color(ui.visuals().error_fg_color));
+            }
+            ui.add_space(S2);
+            ui.horizontal(|ui| {
+                if primary_button(ui, lang.t("Übernehmen", "Apply"), !too_big && !o.margins.is_empty()).clicked() {
+                    apply = true;
+                }
+                if ui.button(lang.t("Abbrechen", "Cancel")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if apply {
+            self.img.outpaint = None;
+            let dir = self.dir.join(runner::WORK_DIR).join("masks");
+            match write_outpaint(Path::new(&self.img.form.init_image), &o, &dir) {
+                Ok((img, mask, w, h)) => {
+                    self.img.form.init_image = img.to_string_lossy().to_string();
+                    self.img.form.mask_image = mask.to_string_lossy().to_string();
+                    self.img.form.width = w;
+                    self.img.form.height = h;
+                    self.img.form.mode = Mode::Inpaint;
+                    self.img.form.strength = 1.0;
+                }
+                Err(e) => self.img.notice = Some((format!("{} {e}", lang.t("Bild nicht erweitert:", "Image not extended:")), true)),
+            }
+        } else if close {
+            self.img.outpaint = None;
+        } else {
+            self.img.outpaint = Some(o);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // Maske malen (Inpainting)
 
     fn img_open_mask(&mut self) {
@@ -1322,7 +1665,7 @@ impl App {
         let size = image::image_dimensions(&path).ok().map(|(w, h)| [w, h]);
         let lang = self.settings.language;
         match size {
-            Some(size) => self.img.mask = Some(MaskEdit { image: path, size, radius: (size[0].max(size[1]) as f32 / 24.0).max(8.0), erase: false, strokes: Vec::new() }),
+            Some(size) => self.img.mask = Some(MaskEdit { image: path, size, radius: (size[0].max(size[1]) as f32 / 24.0).max(8.0), erase: false, strokes: Vec::new(), invert: false, feather: 0 }),
             None => self.img.notice = Some((lang.t("Das Eingabebild lässt sich nicht lesen.", "The input image cannot be read.").into(), true)),
         }
     }
@@ -1355,6 +1698,12 @@ impl App {
                 if ui.button(lang.t("Alles leeren", "Clear all")).clicked() {
                     m.strokes.clear();
                 }
+            });
+            // #484: Maske umkehren und weicher Rand
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut m.invert, lang.t("Umkehren (Ungemaltes neu erzeugen)", "Invert (regenerate what is not painted)"));
+                ui.label(lang.t("Weicher Rand", "Soft edge"));
+                ui.add(egui::Slider::new(&mut m.feather, 0..=64).suffix(" px"));
             });
             let img_size = Vec2::new(m.size[0] as f32, m.size[1] as f32);
             let shown = thumbs::fit(img_size, Vec2::new(720.0, 520.0), 4.0);
@@ -1394,7 +1743,7 @@ impl App {
             }
             ui.add_space(S2);
             ui.horizontal(|ui| {
-                if primary_button(ui, lang.t("Übernehmen", "Apply"), !m.strokes.is_empty()).clicked() {
+                if primary_button(ui, lang.t("Übernehmen", "Apply"), !m.strokes.is_empty() || m.invert).clicked() {
                     apply = true;
                 }
                 if ui.button(lang.t("Abbrechen", "Cancel")).clicked() {
@@ -1416,9 +1765,26 @@ impl App {
     }
 }
 
-/// Maske rastern (weiß = neu malen) und als PNG im Arbeitsordner ablegen.
+/// Erweitertes Bild und Maske im Arbeitsordner ablegen: (Bild, Maske, Breite, Höhe).
+fn write_outpaint(src: &Path, o: &OutpaintEdit, dir: &Path) -> Result<(PathBuf, PathBuf, u32, u32), String> {
+    let img = image::open(src).map_err(|e| e.to_string())?.to_rgba8();
+    let (out, mask) = crate::imagegen::outpaint::extend(&img, o.margins, o.overlap, params::MAX_SIDE)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stamp = now_secs();
+    let ip = dir.join(format!("outpaint-{stamp}.png"));
+    let mp = dir.join(format!("outpaint-{stamp}-mask.png"));
+    out.save(&ip).map_err(|e| e.to_string())?;
+    mask.save(&mp).map_err(|e| e.to_string())?;
+    Ok((ip, mp, out.width(), out.height()))
+}
+
+/// Maske rastern (weiß = neu malen; umgekehrt und mit weichem Rand, #484) und als PNG im Arbeitsordner ablegen.
 fn write_mask(m: &MaskEdit, dir: &Path) -> Result<PathBuf, String> {
-    let img = rasterize_mask(m.size, &m.strokes);
+    let mut img = rasterize_mask(m.size, &m.strokes);
+    if m.invert {
+        img = crate::imagegen::outpaint::invert(&img);
+    }
+    img = crate::imagegen::outpaint::feather(&img, m.feather);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let p = dir.join(format!("mask-{}-{}.png", now_secs(), m.strokes.len()));
     img.save(&p).map_err(|e| e.to_string())?;
@@ -1539,6 +1905,40 @@ mod tests {
             assert_eq!(take(GenParams { init_image: bad.clone(), mask_image: bad.clone(), ..Default::default() }, &own_dirs).init_image, "", "{bad}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn foreign_encoders_controlnet_and_chain_paths_are_mapped_or_dropped() {
+        // #484: dieselben Regeln für Text-Encoder, ControlNet und die Pfade der Kette
+        use crate::imagegen::chain::{Chain, HiresStage, Stage, UpscaleStage};
+        use crate::imagegen::control::Control;
+        let dir = std::env::temp_dir().join(format!("paneldeck-test-img-foreign484-{}", std::process::id()));
+        let mk = |p: &Path, cat: Category, rel: &str| ModelFile { path: p.to_path_buf(), category: cat, root: 0, rel: rel.into(), size: 1, modified: None, format: crate::imagegen::meta::Format::of(p), refused: None };
+        let clip = dir.join("text_encoders").join("clip_l.safetensors");
+        let cn = dir.join("controlnet").join("canny.safetensors");
+        let found = Found { files: vec![mk(&clip, Category::TextEncoder, "clip_l.safetensors"), mk(&cn, Category::ControlNet, "canny.safetensors")], missing_roots: vec![] };
+        let gallery = dir.join("gallery");
+        let inside = gallery.join("c.png").to_string_lossy().to_string();
+        let ctl = |image: &str| Some(Control { model: r"\\attacker\share\canny.safetensors".into(), image: image.into(), ..Default::default() });
+        let gp = GenParams {
+            encoders: crate::imagegen::encoders::Encoders { clip_l: r"\\attacker\share\clip_l.safetensors".into(), t5xxl: "/elsewhere/t5xxl.gguf".into(), ..Default::default() },
+            control: ctl(r"\\attacker\share\pose.png"),
+            chain: Some(Chain { stages: vec![Stage::Upscale(UpscaleStage { model: "/x/4x.safetensors".into(), ..Default::default() }), Stage::Hires(HiresStage { control: ctl(&inside), ..Default::default() })] }),
+            ..Default::default()
+        };
+        let (p, missing) = adopt(&found, params::Parsed { params: gp.clone(), seed: None, model_name: None, lora_names: vec![] }, "keep", &[]);
+        assert_eq!((p.encoders.clip_l.as_str(), p.encoders.t5xxl.as_str()), (clip.to_string_lossy().as_ref(), ""));
+        let c = p.control.clone().unwrap();
+        assert_eq!((c.model.as_str(), c.image.as_str()), (cn.to_string_lossy().as_ref(), ""), "Steuerbild aus fremden Daten nie");
+        let ch = p.chain.clone().unwrap();
+        let Stage::Upscale(u) = &ch.stages[0] else { panic!() };
+        let Stage::Hires(h) = &ch.stages[1] else { panic!() };
+        assert_eq!((u.model.as_str(), h.control.as_ref().unwrap().image.as_str()), ("", ""));
+        assert!(missing.contains(&"t5xxl.gguf".to_string()) && missing.contains(&"4x.safetensors".to_string()), "{missing:?}");
+        // eigene Galerie: Steuerbild aus den eigenen Ordnern bleibt
+        let (p, _) = adopt(&found, params::Parsed { params: gp, seed: None, model_name: None, lora_names: vec![] }, "keep", &[gallery]);
+        let Stage::Hires(h) = &p.chain.unwrap().stages[1] else { panic!() };
+        assert_eq!(h.control.as_ref().unwrap().image, inside);
     }
 
     #[test]

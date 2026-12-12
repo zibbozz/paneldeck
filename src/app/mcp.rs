@@ -1124,7 +1124,11 @@ impl App {
                     Ok(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r),
                     Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < p.deadline => self.mcp.pending.push(p),
                     Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        let r = Err(er("timeout", tr("Der Vergleich dauerte zu lange.", "The comparison took too long.")));
+                        let r = if crate::imagegen::agent::TOOLS.contains(&p.tool.as_str()) {
+                            Err(er("timeout", tr("Die Bildgenerierung hat nicht rechtzeitig geantwortet – später get_image_job aufrufen.", "Image generation did not answer in time – call get_image_job later.")))
+                        } else {
+                            Err(er("timeout", tr("Der Vergleich dauerte zu lange.", "The comparison took too long.")))
+                        };
                         self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r);
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1333,6 +1337,8 @@ impl App {
             (_, t) if crate::time::agent::TOOLS.contains(&t) => crate::time::agent::log_info(t, args),
             // Kalender (#164): Zeitraum bzw. Kennung und Kurztitel, nie die Notiz.
             (_, t) if crate::calendar::agent::TOOLS.contains(&t) => crate::calendar::agent::log_info(t, args),
+            // Bildgenerierung (#484): Kurzprompt bzw. Kennung, nie Bilddaten.
+            (_, t) if crate::imagegen::agent::TOOLS.contains(&t) => crate::imagegen::agent::log_info(t, args),
             _ => String::new(),
         };
         let (log_how, model) = self.log_origin(how, caller);
@@ -1401,6 +1407,17 @@ impl App {
         if write {
             if let Some(e) = self.chain_blocked(caller, id) {
                 return Err(e);
+            }
+            // Administrator-Sitzungen (Profil oder eigene Wahl, #533) steuert nie ein Agent: kein Text, keine Tasten, keine
+            // Befehle, keine Warteschlange, nicht schließen, kein Besitz – auch wenn der Agent sie selbst angelegt hat.
+            if self.session_admin(id) {
+                return Err(er(
+                    "admin_profile",
+                    tr(
+                        "Diese Sitzung läuft als Administrator – Agenten steuern sie nie (nur der Nutzer).",
+                        "This session runs as administrator – agents never control it (only the user does).",
+                    ),
+                ));
             }
         }
         Ok(id)
@@ -1577,6 +1594,15 @@ impl App {
                     Out::Later
                 }
             },
+            // PDF lesen (#523): Struktur jetzt, Text über PDFium im Hilfsthread (mit Frist) – die Oberfläche wartet nie.
+            "pdf_read" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_pdf_read(ctx, args, hidden)) {
+                Err(e) => Out::Now(Err(e)),
+                Ok(rx) => {
+                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(30), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx } });
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    Out::Later
+                }
+            },
             // Editor-Reiter (#54): Schalter und Pfadregeln in `editor_svc::tools`.
             // `format_file` (#381): im Hilfsthread, die Antwort kommt in einem späteren Bild.
             "format_file" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_format_start(ctx, args, &hidden)) {
@@ -1614,6 +1640,8 @@ impl App {
             t if crate::time::agent::TOOLS.contains(&t) => Out::Now(self.mcp_time(t, args, caller, how)),
             // Kalender (#164): `calendar::agent`, Oberfläche `calendar_ui`.
             t if crate::calendar::agent::TOOLS.contains(&t) => Out::Now(self.mcp_calendar(t, args, caller, how)),
+            // Bildgenerierung (#484, `imagegen::agent`): im Hilfsthread (Ordner durchsuchen, auf den Auftrag warten).
+            t if crate::imagegen::agent::TOOLS.contains(&t) => self.mcp_image(t, args, caller, how, reply),
             "send_text" => Out::Now(self.mcp_send_text(args, caller)),
             "send_keys" => Out::Now(self.mcp_send_keys(args, caller)),
             "run_command" => self.mcp_run(args, caller, reply, tool, how),
@@ -1752,6 +1780,37 @@ impl App {
                 Err(tool_err(e))
             }
         }
+    }
+
+    /// Bildgenerierung für Agenten (#484, `imagegen::agent`): nur mit dem Schalter `image_gen.agents`; läuft im Hilfsthread
+    /// (Modellordner durchsuchen, auf den Auftrag warten) und meldet sich über `Pend::Job`. Aufträge von Agenten stehen
+    /// immer hinter denen des Nutzers (`imagegen::queue`).
+    fn mcp_image(&mut self, tool: &str, args: &Value, caller: Option<u64>, how: &'static str, reply: &SyncSender<R>) -> Out {
+        if !self.settings.image_gen.agents {
+            return Out::Now(Err(crate::imagegen::agent::switch_error()));
+        }
+        let label = match (caller.and_then(|c| self.entries.get(&c)), &self.mcp.own.cur_agent) {
+            (Some(e), _) => e.display_name(),
+            (None, Some(owner::AgentId::Bridge(b))) => owner::ext_label(&b.key),
+            _ => "agent".to_string(),
+        };
+        let env = crate::imagegen::agent::Env { data_dir: self.dir.clone(), settings: self.settings.image_gen.clone(), label, caller, runner: crate::imagegen::runner::runner(), stop: self.mcp.cur_cancel.clone() };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (t, a) = (tool.to_string(), args.clone());
+        let spawned = std::thread::Builder::new().name("mcp-image".into()).spawn(move || {
+            let _ = tx.send(crate::imagegen::agent::call(&t, &a, &env));
+        });
+        if spawned.is_err() {
+            return Out::Now(Err(er("internal", "thread")));
+        }
+        // Frist knapp unter der des Hubs (`hooks::handle_mcp`: Wartezeit + 10 s, sonst 30 s); die Werkzeuge rechnen das
+        // Durchsuchen der Modellordner in ihre Wartezeit ein, also kommt die Antwort (mit Auftragsnummer) vorher.
+        let wait = match args.get("timeout_secs").and_then(Value::as_u64).or_else(|| mcp::default_wait_secs(tool)) {
+            Some(t) => t.clamp(1, mcp::MAX_WAIT_SECS) + 8,
+            None => 28,
+        };
+        self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(wait), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx } });
+        Out::Later
     }
 
     /// Kalender (#164, `calendar::agent`): kurz in der UI-Schleife auf der Datenbank. Änderungen zeigen einen Hinweis und
@@ -1918,6 +1977,8 @@ impl App {
                     "shell": e.eff_shell(),
                     "claude": e.is_claude(),
                     "kind": if e.is_chat() { "chat" } else { "terminal" },
+                    // Läuft als Administrator (#533; Profil oder eigene Wahl): Agenten steuern sie nie (`admin_profile`).
+                    "admin": e.meta.runs_as_admin(self.profile(e.meta.profile)),
                     // Konsolen-Host des Terminals (Windows): "bundled" (mitgelieferte ConPTY) oder "system"; sonst null.
                     "console_host": e.live.as_ref().and_then(|s| s.console_host),
                     "model": e.meta.chat.as_ref().map(|c| c.model.clone()),
@@ -2134,6 +2195,24 @@ impl App {
             None => None,
         };
         let item = tpl.as_ref().map(|(_, it)| it);
+        // Startbefehle der Vorlage (#534) sind eigene Befehle in der Shell: Agenten starten eine solche Vorlage nie (wie ein
+        // Profil mit Startbefehl, das nicht das Standardprofil des Projekts ist). Die Zeilen gehen nie in eine Agenten-Sitzung.
+        if let Some(issue) = item.and_then(crate::templates::agent_startup_issue) {
+            use crate::templates::AgentProfileIssue;
+            return Err(er(
+                "bad_args",
+                match issue {
+                    AgentProfileIssue::Dangerous => tr(
+                        "Die Startbefehle dieser Vorlage enthalten „dangerously“ oder „bypassPermissions“ – über MCP nicht erlaubt.",
+                        "This template's start commands contain “dangerously” or “bypassPermissions” – not allowed via MCP.",
+                    ),
+                    AgentProfileIssue::Custom => tr(
+                        "Diese Vorlage hat eigene Startbefehle – über MCP nicht erlaubt (Agenten führen nie eigene Programme oder Befehle aus einer Vorlage aus). Der Nutzer kann die Vorlage selbst starten.",
+                        "This template has its own start commands – not allowed via MCP (agents never run custom programs or commands from a template). The user can start the template themselves.",
+                    ),
+                },
+            ));
+        }
         // Umgebungsvariablen eines Agenten (#384): nur mit Schalter, nur für Terminals, geprüft (Sperrliste, eigene Muster,
         // Grenzen, nie geheim). Werte stehen nie in Fehlertexten oder im Protokoll.
         let agent_env = agent_env_of(args, chat, self.settings.mcp_session_env, &self.settings.mcp_env_allow)?;

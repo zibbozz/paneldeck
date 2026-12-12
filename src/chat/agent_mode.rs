@@ -402,12 +402,13 @@ impl SubType {
         }
     }
     /// Darf dieser Subagent das Werkzeug `name` nutzen? (Tiefe 1: nie `run_subagent`.) Die Werkzeuge der
-    /// Wissensdatenbank (#458) nur, wenn er sie lesen darf ([`SubType::may_search_knowledge`]).
+    /// Wissensdatenbank (#458) nur, wenn er sie lesen darf ([`SubType::may_search_knowledge`]). Ins Gedächtnis (#510)
+    /// schreibt nie ein Subagent – nur der Chat bzw. Hauptagent selbst.
     pub fn permits(&self, name: &str) -> bool {
         if crate::knowledge::agent::TOOLS.contains(&name) {
             return self.may_search_knowledge();
         }
-        name != RUN_SUBAGENT && self.allowed().is_none_or(|a| a.contains(&name))
+        name != RUN_SUBAGENT && name != super::memory::TOOL && self.allowed().is_none_or(|a| a.contains(&name))
     }
     /// Höchstens so viel von `AGENTS.md`.
     pub fn agents_md_max(&self) -> usize {

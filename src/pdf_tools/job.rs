@@ -16,7 +16,7 @@ use super::protect::{self, ProtectOpts};
 use super::redact::job::{self as redact_job, FindOpts, Preview, RedactOpts};
 use super::render;
 use super::sign::job::{self as sign_job, SignInfo, SignOpts};
-use super::{human_size, load_pdf, output_path, read_input, require_unlocked_for_edit, tr, write_atomic, OutputOpts, Password, Result, ToolError, MAX_FILE, MAX_TEXT};
+use super::{human_size, load_pdf, output_path, read_input, require_unlocked_for_edit, tr, write_atomic, OutputOpts, Password, Result, MAX_FILE, MAX_TEXT};
 use std::path::{Path, PathBuf};
 
 /// Ein Schritt einer Werkzeugkette (PDF → PDF).
@@ -81,7 +81,8 @@ pub struct Job {
     /// Sprache der Meldungen (`de`/`en`).
     #[serde(default)]
     pub lang: String,
-    /// Pfad der PDFium-Bibliothek (`None` = neben dem Programm).
+    /// Anderer Ort der gepinnten PDFium-Bibliothek (`None` = Programmordner); wird nur mit passendem SHA-256 geladen
+    /// ([`crate::pdf::engine::bind`]).
     #[serde(default)]
     pub pdfium: Option<PathBuf>,
 }
@@ -176,8 +177,7 @@ fn write(job: &Job, src: &Path, extra: &str, ext: &str, bytes: &[u8]) -> Result<
 }
 
 fn pdfium(job: &Job) -> Result<&'static pdfium_render::prelude::Pdfium> {
-    let lib = job.pdfium.clone().or_else(render::default_library).ok_or_else(|| ToolError(tr("PDFium nicht gefunden", "PDFium not found")))?;
-    render::load(&lib)
+    render::load(job.pdfium.as_deref())
 }
 
 fn run_one(job: &Job, input: &Path) -> Outcome {

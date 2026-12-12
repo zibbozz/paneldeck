@@ -131,6 +131,11 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "delete_comment",
     // llama.cpp (#404): Modelle laden
     "load_model",
+    // Bildgenerierung (#484): zusätzlich nur mit dem Schalter image_gen.agents
+    "list_image_models",
+    "generate_image",
+    "get_image_job",
+    "read_image",
     // PDF-Werkzeuge (#524): neue Dateien neben der Quelle
     "pdf_tool",
     // Besitz von Sitzungen (#460, D32): nur angehakt; die lesenden Teile (owner, handle) haben Chats immer.
@@ -142,6 +147,10 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "list_knowledge_bases",
     "search_knowledge",
     "read_knowledge",
+    // PDFs im Editor (#523, 3.11.0): lesen, ausfüllen, Anmerkungen (die beiden letzten mit dem Schalter „bearbeiten“)
+    "pdf_read",
+    "pdf_fill",
+    "pdf_annotate",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
@@ -430,7 +439,8 @@ impl ToolPolicy {
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
-        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
+        // `save_memory` (#510) nur, wenn der Nutzer Notizen von Agenten erlaubt hat (`agent::listed`).
+        v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name) && agent::listed(d, &self.agent)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`. Die
         // Werkzeuge der Wissensdatenbank (#458) kommen über [`ToolPolicy::checked`] (nur Hauptagent, Explore und Plan).
         if let Some(role) = self.agent_role {
@@ -608,6 +618,9 @@ impl ToolPolicy {
             Some(s) => agent::is_local(call) && s,
             None => agent::must_ask(call, &self.agent),
         };
+        // Notizen ins Gedächtnis (#510): mit „Jede Notiz bestätigen“ (Standard an) immer fragen – auch ohne „Vor
+        // Schreib-Aktionen nachfragen“.
+        let must = must || (call.name == super::memory::TOOL && self.agent.memory.as_ref().is_none_or(|m| m.confirm));
         if ask && must {
             return true;
         }
@@ -870,8 +883,8 @@ pub fn interrupted() -> (ToolStatus, String) {
 pub fn result_message(tool: &str, r: ToolResult, max: usize) -> (ToolStatus, String) {
     match r {
         Ok(mut v) => {
-            // Bilder kann das Modell hier nicht sehen; Base64 würde nur den Kontext füllen.
-            if tool == "screenshot" {
+            // Bilder kann das Modell hier nicht sehen; Base64 würde nur den Kontext füllen (auch `read_image`, #484).
+            if tool == "screenshot" || tool == "read_image" {
                 if let Some(o) = v.as_object_mut() {
                     if o.remove("image_png_base64").is_some() {
                         o.insert("image".into(), json!("omitted – images are not passed to chat models"));
@@ -1232,8 +1245,8 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 31, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458)");
-        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued"].iter()) {
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 38, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523)");
+        for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }
         let mut seen = std::collections::HashSet::new();
@@ -2130,5 +2143,34 @@ mod tests {
         assert_eq!(general.check(&call("list_sessions", json!({}))), Ok(false), "lesend, ohne Freigabe");
         let main = base.with_agent_role(Some(AgentRole::Main), false);
         assert!(names(&main).contains(&RUN_SUBAGENT.to_string()));
+    }
+
+    /// #510: `save_memory` steht nur in der Liste, wenn der Nutzer Notizen von Modellen erlaubt hat, und fragt mit
+    /// „Jede Notiz vorher bestätigen“ immer – auch ohne „Vor Schreib-Aktionen nachfragen“.
+    #[test]
+    fn save_memory_is_listed_only_when_allowed_and_asks_when_confirm_is_on() {
+        use crate::chat::memory::MemoryEnv;
+        let base = || {
+            let cfg = LlmModel { level: McpLevel::Control, level_chosen: true, ask_write: false, ..LlmModel::named("m") };
+            ToolPolicy::new(cfg, None, false)
+        };
+        let with = |m: Option<MemoryEnv>| {
+            let p = base();
+            let agent = AgentEnv { memory: m, ..p.agent.clone() };
+            p.with_agent(agent)
+        };
+        assert!(!names(&with(None)).contains(&"save_memory".to_string()), "Gedächtnis aus");
+        assert!(!names(&with(Some(MemoryEnv { write: false, ..Default::default() }))).contains(&"save_memory".to_string()), "nur lesen");
+        let on = MemoryEnv { write: true, confirm: true, folder: "C:\\p".into(), ..Default::default() };
+        let p = with(Some(on.clone()));
+        assert!(names(&p).contains(&"save_memory".to_string()));
+        let c = call("save_memory", json!({"note": "Tests run with cargo test"}));
+        let ask = p.check(&c).expect("erlaubt");
+        assert!(p.needs_approval_with(ask, &c, &[], None), "Bestätigung erzwungen");
+        let p = with(Some(MemoryEnv { confirm: false, ..on.clone() }));
+        assert!(!p.needs_approval_with(p.check(&c).unwrap(), &c, &[], None), "ohne Bestätigung und ohne ask_write");
+        // Gesperrt nach sensibler Datei: abgelehnt mit Grund.
+        let p = with(Some(MemoryEnv { blocked: true, ..on }));
+        assert!(p.check(&c).unwrap_err().1.contains("sensitive file"));
     }
 }

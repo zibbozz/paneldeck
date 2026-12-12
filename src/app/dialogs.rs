@@ -1486,6 +1486,31 @@ pub(super) fn startup_hint(lang: Lang) -> &'static str {
     )
 }
 
+/// Kästchen „Als Administrator starten“ (#533). Bestimmt das Profil es schon, ist es angehakt und gesperrt; ohne den Weg
+/// (Linux/macOS) gesperrt.
+fn admin_checkbox(ui: &mut Ui, admin: &mut bool, prof_admin: bool, elevated: bool, lang: Lang) -> egui::Response {
+    let enabled = elevated && !prof_admin;
+    let mut v = (*admin && elevated) || prof_admin;
+    let r = ui.add_enabled(enabled, egui::Checkbox::new(&mut v, lang.t("Als Administrator starten", "Start as administrator")));
+    if enabled {
+        *admin = v;
+    }
+    r
+}
+
+/// Hinweis unter dem Kästchen „Als Administrator starten“ (#533); `None` = keiner (nicht angehakt).
+fn admin_hint(admin: bool, prof_admin: bool, elevated: bool, lang: Lang) -> Option<&'static str> {
+    if !elevated {
+        Some(lang.t("Nur unter Windows (UAC-Abfrage).", "Windows only (UAC prompt)."))
+    } else if prof_admin {
+        Some(lang.t("Das gewählte Profil startet als Administrator.", "The selected profile starts as administrator."))
+    } else if admin {
+        Some(session_settings::admin_restart_hint(lang))
+    } else {
+        None
+    }
+}
+
 /// Anlage-Optionen aus dem Dialog „Neue Sitzung“ (mit Farbe, Tags und Notizen, #292).
 fn new_dialog_opts(d: &NewDialog) -> NewOpts {
     NewOpts {
@@ -1505,6 +1530,8 @@ fn new_dialog_opts(d: &NewDialog) -> NewOpts {
         notes: d.notes.trim_end().to_string(),
         // Eigener Startbefehl (#422): nur ohne Claude (das Feld ist dann ausgeblendet).
         startup: if d.claude { String::new() } else { d.startup.clone() },
+        // Als Administrator (#533): nur ohne Claude (das Kästchen ist dann ausgeblendet).
+        admin: d.admin && !d.claude,
         ..NewOpts::default()
     }
 }
@@ -1567,6 +1594,21 @@ fn new_dialog_general(ui: &mut Ui, d: &mut NewDialog, shells: &[ShellSpec], prof
         }
         d.cwd = d.picker.value();
         ui.end_row();
+        if !d.claude {
+            // Als Administrator starten (#533): nur Terminals ohne Claude; unter Linux/macOS ausgegraut mit Hinweis.
+            let prof_admin = profiles.iter().any(|p| p.id == d.profile && p.admin);
+            ui.label("");
+            ui.vertical(|ui| {
+                let r = admin_checkbox(ui, &mut d.admin, prof_admin, crate::platform::process::ELEVATED, lang);
+                dlg_mark(ui, "admin", &r);
+                // Ziel des Tutorial-Schritts `data.admin` (#533).
+                let _ = r.spot(Spot::NewSessionAdmin);
+                if let Some(h) = admin_hint(d.admin, prof_admin, crate::platform::process::ELEVATED, lang) {
+                    hint_label(ui, h, style::dim(ui));
+                }
+            });
+            ui.end_row();
+        }
         ui.label(lang.t("Ordner im Baum", "Tree folder"));
         ui.add(egui::TextEdit::singleline(&mut d.group).hint_text(lang.t("z. B. Backend/API (leer = keiner)", "e.g. Backend/API (empty = none)")).desired_width(FIELD_W));
         ui.end_row();
@@ -1827,6 +1869,46 @@ mod layout_tests {
         frame(&ctx, &mut c, size, 0.1, vec![]);
         assert!(mark(&ctx, "startup", 0).is_none(), "Claude-Sitzung: kein Feld");
         assert_eq!(new_dialog_opts(&c).startup, "", "Claude-Sitzung: kein Startbefehl");
+    }
+
+    /// #533: Kästchen „Als Administrator starten“ nur für Terminals ohne Claude; ein Klick setzt es nur unter Windows,
+    /// der Wert erreicht die Anlage, bei Claude nie. Kein UAC: der Test legt keine Sitzung an.
+    #[test]
+    fn admin_checkbox_only_for_terminals_without_claude() {
+        let size = Vec2::new(1280.0, 720.0);
+        let ctx = egui::Context::default();
+        let mut d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        frame(&ctx, &mut d, size, 0.0, vec![]);
+        frame(&ctx, &mut d, size, 0.1, vec![]);
+        let r = mark(&ctx, "admin", 0).expect("Terminal: Kästchen sichtbar");
+        assert!(!new_dialog_opts(&d).admin, "Standard aus");
+        let p = r.left_center() + Vec2::new(8.0, 0.0);
+        frame(&ctx, &mut d, size, 0.2, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        frame(&ctx, &mut d, size, 0.3, vec![Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        let elevated = crate::platform::process::ELEVATED;
+        assert_eq!(d.admin, elevated, "Klick setzt es nur, wo es den Weg gibt");
+        assert_eq!(new_dialog_opts(&d).admin, elevated);
+        d.admin = true;
+        d.claude = true;
+        assert!(!new_dialog_opts(&d).admin, "mit Claude nie");
+        let ctx = egui::Context::default();
+        let mut c = NewDialog::new("pwsh".into(), true, ClaudeOpts::default());
+        frame(&ctx, &mut c, size, 0.0, vec![]);
+        frame(&ctx, &mut c, size, 0.1, vec![]);
+        assert!(mark(&ctx, "admin", 0).is_none(), "Claude-Sitzung: kein Kästchen");
+    }
+
+    /// #533: Hinweise unter dem Kästchen – ohne Windows, Profil bestimmt es, angehakt; sonst keiner. Zweisprachig.
+    #[test]
+    fn admin_hint_explains_the_choice() {
+        for lang in [Lang::De, Lang::En] {
+            assert!(admin_hint(false, false, false, lang).is_some_and(|h| h.contains("Windows")));
+            assert!(admin_hint(true, false, false, lang).is_some_and(|h| h.contains("Windows")), "ohne Windows immer dieser Hinweis");
+            assert!(admin_hint(false, true, true, lang).is_some(), "Profil");
+            assert!(admin_hint(true, false, true, lang).is_some_and(|h| h.contains("UAC")), "angehakt: UAC und eigenes Fenster");
+            assert_eq!(admin_hint(false, false, true, lang), None);
+        }
+        assert_ne!(admin_hint(true, false, true, Lang::De), admin_hint(true, false, true, Lang::En));
     }
 
     #[test]

@@ -6,7 +6,8 @@
 //! Eingaben, ein Absturz (Release: `panic = "abort"`) oder ein Speicherfresser trifft so nur diesen Prozess.
 //!
 //! Abhängigkeiten: nur `lopdf`, `pdf-extract`, `image`, `ttf-parser`/`subsetter` (Schriften) und für Rendern/OCR
-//! `pdfium-render` (Bibliothek zur Laufzeit per absolutem Pfad, [`render`]) – kein Code aus der PDF-Ansicht (#523).
+//! `pdfium-render` ([`render`]; geladen nur über die gemeinsame, gepinnte Lade-Stelle der PDF-Ansicht
+//! [`crate::pdf::engine::bind`], #523) – sonst kein Code aus der PDF-Ansicht.
 //!
 //! Sicherheitsregeln:
 //! - Grenzen für Dateigröße ([`MAX_FILE`]), Seiten ([`MAX_PAGES`]), Bildpunkte ([`MAX_PIXELS`]) und entpackte Ströme

@@ -1,16 +1,15 @@
 //! Seiten rendern über PDFium (`pdfium-render`, Bibliothek zur Laufzeit). Gebraucht für PDF → Bilder, den optischen
 //! Vergleich und OCR von Seiten, die kein einzelnes Scanbild sind.
 //!
-//! Die Bibliothek wird nur per **absolutem Pfad** geladen (nie über den Suchpfad, DLL-Hijacking). Standard ist die
-//! Datei neben `paneldeck.exe` ([`default_library`]). Die SHA-256-Prüfung des gepinnten Builds übernimmt beim
-//! Zusammenführen die gemeinsame PDFium-Schicht der PDF-Ansicht (#523); bis dahin prüft [`load`] nur, dass der Pfad
-//! absolut ist und die Datei existiert. JavaScript führt das Rendern nie aus.
+//! Geladen wird die Bibliothek nur über die gemeinsame Lade-Stelle der PDF-Ansicht ([`crate::pdf::engine::bind`], #523):
+//! per **absolutem Pfad** aus dem Programmordner (nie über den Suchpfad, DLL-Hijacking) und nur mit dem SHA-256 des
+//! gepinnten Builds (`tools/pdfium.json`). JavaScript führt das Rendern nie aus.
 //!
 //! Läuft im Helferprozess ([`super::worker`]): PDFium ist C++ und verarbeitet feindliche Dateien.
 
 use super::{tr, Password, Result, ToolError, MAX_PIXELS};
 use pdfium_render::prelude::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 /// Eine Quelle für gerenderte Seiten (PDFium oder in Tests eine Attrappe).
@@ -22,39 +21,12 @@ pub trait PageRenderer {
     fn render(&mut self, index: usize, dpi: f32) -> Result<image::RgbaImage>;
 }
 
-/// Standardort der PDFium-Bibliothek: neben dem Programm (`pdfium.dll`, `libpdfium.so`, `libpdfium.dylib`;
-/// macOS-App: `Contents/Frameworks`).
-pub fn default_library() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let name = Pdfium::pdfium_platform_library_name();
-    let here = dir.join(&name);
-    if here.is_file() {
-        return Some(here);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let fw = dir.parent()?.join("Frameworks").join(&name);
-        if fw.is_file() {
-            return Some(fw);
-        }
-    }
-    Some(here)
-}
-
 static PDFIUM: OnceLock<std::result::Result<Pdfium, String>> = OnceLock::new();
 
-/// PDFium einmal je Prozess laden.
-pub fn load(lib: &Path) -> Result<&'static Pdfium> {
-    let r = PDFIUM.get_or_init(|| {
-        if !lib.is_absolute() {
-            return Err("PDFium: path is not absolute".into());
-        }
-        if !lib.is_file() {
-            return Err(format!("PDFium not found: {}", lib.display()));
-        }
-        Pdfium::bind_to_library(lib).map(Pdfium::new).map_err(|e| format!("PDFium: {e:?}"))
-    });
+/// PDFium einmal je Prozess laden – über [`crate::pdf::engine::bind`] (Pin + SHA-256). `lib` = anderer Ort der
+/// gepinnten Datei (gilt nur mit passendem Hash), `None` = Programmordner.
+pub fn load(lib: Option<&Path>) -> Result<&'static Pdfium> {
+    let r = PDFIUM.get_or_init(|| crate::pdf::engine::bind(lib).map_err(|s| format!("{s:?}")));
     r.as_ref().map_err(|e| ToolError(format!("{} ({e})", tr("PDFium ist nicht verfügbar", "PDFium is not available"))))
 }
 
