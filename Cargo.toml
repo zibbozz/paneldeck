@@ -27,6 +27,8 @@ kamadak-exif = "0.6"
 # Markdown-Ansicht im Editor (#526): CommonMark + GitHub-Erweiterungen mit Quellpositionen (BSD-2-Clause); ohne CLI und
 # ohne syntect-Anbindung (Farben macht der Editor), Emoji-Kürzel über `shortcodes`.
 comrak = { version = "1", default-features = false, features = ["shortcodes"] }
+# Roh-HTML im HTML-Export der Markdown-Ansicht (#526): Whitelist wie GitHub (MIT oder Apache-2.0; html5ever wie bei merman).
+ammonia = "4.2"
 # Formeln in der Markdown-Ansicht (#526): RaTeX (KaTeX-kompatibel, MIT; KaTeX-Schriften OFL-1.1 eingebettet), SVG mit
 # Glyphen als Pfade; mit mhchem (`\ce`, `\pu`) wie bei GitHub.
 ratex-parser = "0.1.16"

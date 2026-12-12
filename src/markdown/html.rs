@@ -1,13 +1,21 @@
 //! Markdown → HTML (#526, 3.11.0): eine statische Einzelseite, die ohne Internet funktioniert.
 //!
-//! Die Seite entsteht aus dem AST ([`Doc`]), nicht aus fremdem HTML: jeder Text wird maskiert, HTML aus dem Quelltext
-//! erscheint nur als Text (nie als Markup), es gibt **kein JavaScript** und eine strenge Sicherheitsregel
-//! (`Content-Security-Policy: default-src 'none'`; Bilder nur als `data:`, Stile nur eingebettet). Lokale Bilder werden als
-//! `data:`-Adresse eingebettet (mit Größengrenzen), Bilder aus dem Internet nie geladen (Platzhalter mit Link).
+//! Die Seite entsteht aus dem AST ([`Doc`]): jeder Text wird maskiert, es gibt **kein JavaScript** und eine strenge
+//! Sicherheitsregel (`Content-Security-Policy: default-src 'none'`; Bilder nur als `data:`, Stile nur eingebettet). Lokale
+//! Bilder werden als `data:`-Adresse eingebettet (mit Größengrenzen), Bilder aus dem Internet nie geladen (Platzhalter mit Link).
 //! Formeln und Diagramme: als SVG, wenn der Aufrufer sie zeichnen kann ([`HtmlOpts::svg`]), sonst als Quelltext.
+//!
+//! HTML aus dem Quelltext (Roh-HTML) wird wie bei GitHub übernommen, aber nur nach einer Whitelist: zuerst die GFM-Regel
+//! „Disallowed Raw HTML“ ([`tagfilter`]), dann bereinigt ammonia den ganzen Seiteninhalt ([`sanitize`]) – keine Skripte,
+//! keine Ereignis-Attribute, keine Formulare/Rahmen/Einbettungen, Links nur `http(s)`/`mailto`/Anker/relativ, Bilder nur
+//! eingebettet (`data:`), Stile nur die eigenen. Vertrauenswürdige Teile (SVG, eingebettete Bilder) stehen währenddessen als
+//! Platzhalter mit Zufallsanteil im Text und werden erst danach eingesetzt.
 
 use super::parse::{Align, AlertKind, Block, Doc, Footnote, Inline, ListItem, inline_text, is_safe_url, slug, unique_slugs};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Größtes einzelnes Bild, das eingebettet wird (Bytes).
 pub const MAX_IMAGE_BYTES: u64 = 10 << 20;
@@ -73,7 +81,6 @@ ul.tasks{list-style:none;padding-left:1.2em}
 .warning{border-color:#d29922}.warning>.t{color:#d29922}
 .caution{border-color:#f85149}.caution>.t{color:#f85149}
 .ph{display:inline-block;border:1px dashed var(--line);padding:4px 8px;color:var(--dim)}
-.raw{color:var(--dim)}
 .math-d,.mermaid{text-align:center;margin:1em 0;overflow:auto}
 .mermaid svg{background:#fff;border-radius:6px;padding:8px;max-width:100%;height:auto}
 .fn{font-size:.9em;color:var(--dim)}
@@ -88,22 +95,53 @@ struct W<'a> {
     slugs: Vec<String>,
     next_slug: usize,
     images_total: u64,
+    /// Vertrauenswürdige Stücke (SVG, eingebettete Bilder); im Text bis nach dem Bereinigen nur als Platzhalter.
+    keep: Vec<String>,
+    /// Zufallsanteil der Platzhalter (je Export neu, damit der Quelltext keinen nachbauen kann).
+    nonce: String,
 }
 
 /// Ganze Seite erzeugen.
 pub fn export(doc: &Doc, opts: &HtmlOpts) -> String {
     let titles: Vec<String> = doc.blocks.iter().filter_map(|b| if let Block::Heading { inlines, .. } = b { Some(inline_text(inlines)) } else { None }).collect();
-    let mut w = W { o: String::new(), opts, slugs: unique_slugs(titles.iter().map(String::as_str)), next_slug: 0, images_total: 0 };
-    w.o.push_str("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
-    w.o.push_str(&format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\">\n"));
-    w.o.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"referrer\" content=\"no-referrer\">\n");
-    w.o.push_str(&format!("<title>{}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<main>\n", esc(&opts.title)));
+    let nonce = {
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        format!("pdkeep{:016x}{:016x}n", h.finish(), std::collections::hash_map::RandomState::new().build_hasher().finish())
+    };
+    let mut w = W { o: String::new(), opts, slugs: unique_slugs(titles.iter().map(String::as_str)), next_slug: 0, images_total: 0, keep: Vec::new(), nonce };
     w.blocks(&doc.blocks, true);
-    w.o.push_str("</main>\n</body>\n</html>\n");
-    w.o
+    let body = sanitize(&w.o, opts.base, w.images_total);
+    let body = w.restore(body);
+    let mut o = String::with_capacity(body.len() + CSS.len() + 512);
+    o.push_str("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
+    o.push_str(&format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\">\n"));
+    o.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"referrer\" content=\"no-referrer\">\n");
+    o.push_str(&format!("<title>{}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<main>\n", esc(&opts.title)));
+    o.push_str(&body);
+    o.push_str("</main>\n</body>\n</html>\n");
+    o
 }
 
 impl W<'_> {
+    /// Vertrauenswürdiges HTML vormerken und an seiner Stelle einen Platzhalter schreiben.
+    fn keep(&mut self, html: String) {
+        self.o.push_str(&format!("{}{}z", self.nonce, self.keep.len()));
+        self.keep.push(html);
+    }
+
+    /// Platzhalter nach dem Bereinigen durch die vorgemerkten Stücke ersetzen.
+    fn restore(&mut self, mut body: String) -> String {
+        for (i, html) in std::mem::take(&mut self.keep).into_iter().enumerate() {
+            let token = format!("{}{i}z", self.nonce);
+            if let Some(p) = body.find(&token) {
+                body.replace_range(p..p + token.len(), &html);
+            }
+        }
+        body
+    }
+
     fn blocks(&mut self, list: &[Block], top: bool) {
         for b in list {
             self.block(b, top);
@@ -172,14 +210,26 @@ impl W<'_> {
                 self.o.push_str("</div>\n");
             }
             Block::Math(tex) => match self.svg(SvgKind::MathDisplay, tex) {
-                Some(svg) => self.o.push_str(&format!("<div class=\"math-d\" title=\"{}\">{svg}</div>\n", esc(tex))),
+                Some(svg) => {
+                    self.o.push_str(&format!("<div class=\"math-d\" title=\"{}\">", esc(tex)));
+                    self.keep(svg);
+                    self.o.push_str("</div>\n");
+                }
                 None => self.o.push_str(&format!("<pre><code class=\"language-math\">{}</code></pre>\n", esc(tex))),
             },
             Block::Mermaid(src) => match self.svg(SvgKind::Mermaid, src) {
-                Some(svg) => self.o.push_str(&format!("<div class=\"mermaid\">{svg}</div>\n")),
+                Some(svg) => {
+                    self.o.push_str("<div class=\"mermaid\">");
+                    self.keep(svg);
+                    self.o.push_str("</div>\n");
+                }
                 None => self.o.push_str(&format!("<pre><code class=\"language-mermaid\">{}</code></pre>\n", esc(src))),
             },
-            Block::Html(h) => self.o.push_str(&format!("<pre class=\"raw\"><code>{}</code></pre>\n", esc(h))),
+            // Roh-HTML: erst Tag-Filter, dann bereinigt [`sanitize`] die ganze Seite.
+            Block::Html(h) => {
+                self.o.push_str(&tagfilter(h));
+                self.o.push('\n');
+            }
             Block::Footnotes(notes) => self.footnotes(notes),
         }
     }
@@ -252,20 +302,23 @@ impl W<'_> {
             Inline::TicketRef(t) => self.o.push_str(&esc(t)),
             Inline::SoftBreak => self.o.push('\n'),
             Inline::HardBreak => self.o.push_str("<br>\n"),
-            Inline::Html(h) => self.o.push_str(&format!("<code class=\"raw\">{}</code>", esc(h))),
+            Inline::Html(h) => self.o.push_str(&tagfilter(h)),
             Inline::Math(tex) => match self.svg(SvgKind::MathInline, tex) {
-                Some(svg) => self.o.push_str(&format!("<span class=\"math\" title=\"{}\">{svg}</span>", esc(tex))),
+                Some(svg) => {
+                    self.o.push_str(&format!("<span class=\"math\" title=\"{}\">", esc(tex)));
+                    self.keep(svg);
+                    self.o.push_str("</span>");
+                }
                 None => self.o.push_str(&format!("<code class=\"math\">{}</code>", esc(tex))),
             },
             Inline::FootnoteRef { label, n } => {
                 let s = esc(&slug(label));
                 self.o.push_str(&format!("<sup id=\"fnref-{s}\"><a href=\"#fn-{s}\">{n}</a></sup>"));
             }
+            // `rel="noopener noreferrer"` setzt [`sanitize`] an jeden Link.
             Inline::Link { text, url } => match link_href(url) {
                 Some(h) => {
-                    let ext = is_safe_url(url) && !url.trim().to_ascii_lowercase().starts_with("mailto:");
-                    let rel = if ext { " rel=\"noopener noreferrer\"" } else { "" };
-                    self.o.push_str(&format!("<a href=\"{}\"{rel}>", esc(&h)));
+                    self.o.push_str(&format!("<a href=\"{}\">", esc(&h)));
                     self.inlines(text);
                     self.o.push_str("</a>");
                 }
@@ -286,19 +339,102 @@ impl W<'_> {
             let link = if is_safe_url(url) { format!(" <a href=\"{}\" rel=\"noopener noreferrer\">{}</a>", esc(url), esc(url)) } else { String::new() };
             w.o.push_str(&format!("<span class=\"ph\">🖼 {} – {}{link}</span>", esc(if alt.is_empty() { url } else { alt }), esc(why)));
         };
-        let path = match resolve_image(self.opts.base, url) {
-            Ok(p) => p,
-            Err(why) => return placeholder(self, &why),
-        };
-        let Some(mime) = image_mime(&path) else { return placeholder(self, crate::state::t("kein bekanntes Bildformat", "not a known image format")) };
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
-        if size > MAX_IMAGE_BYTES || self.images_total.saturating_add(size) > MAX_IMAGES_TOTAL {
-            return placeholder(self, crate::state::t("zu groß zum Einbetten", "too large to embed"));
+        match embed_image(self.opts.base, url, &mut self.images_total) {
+            Ok(data) => self.keep(format!("<img alt=\"{}\" src=\"{data}\">", esc(alt))),
+            Err(why) => placeholder(self, &why),
         }
-        let Ok(bytes) = std::fs::read(&path) else { return placeholder(self, crate::state::t("nicht lesbar", "not readable")) };
-        self.images_total += bytes.len() as u64;
-        self.o.push_str(&format!("<img alt=\"{}\" src=\"data:{mime};base64,{}\">", esc(alt), crate::mcp::base64(&bytes)));
     }
+}
+
+/// Bild aus dem Quelltext als `data:`-Adresse (lokale Datei, Größengrenzen über `total`); sonst der Grund, warum nicht.
+fn embed_image(base: Option<&Path>, url: &str, total: &mut u64) -> Result<String, String> {
+    let path = resolve_image(base, url)?;
+    let Some(mime) = image_mime(&path) else { return Err(crate::state::t("kein bekanntes Bildformat", "not a known image format").to_string()) };
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
+    if size > MAX_IMAGE_BYTES || total.saturating_add(size) > MAX_IMAGES_TOTAL {
+        return Err(crate::state::t("zu groß zum Einbetten", "too large to embed").to_string());
+    }
+    let Ok(bytes) = std::fs::read(&path) else { return Err(crate::state::t("nicht lesbar", "not readable").to_string()) };
+    *total += bytes.len() as u64;
+    Ok(format!("data:{mime};base64,{}", crate::mcp::base64(&bytes)))
+}
+
+/// GFM-Regel „Disallowed Raw HTML“ (tagfilter, wie GitHub): Tags, deren Inhalt der HTML-Parser roh liest (und die so den
+/// Rest der Seite verschlucken oder Skripte enthalten können), werden zu Text – `<` wird `&lt;`. Zusätzlich `<template>`.
+pub fn tagfilter(s: &str) -> String {
+    const BAD: [&str; 10] = ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext", "template"];
+    let mut o = String::with_capacity(s.len() + 8);
+    let mut rest = s;
+    while let Some(p) = rest.find('<') {
+        o.push_str(&rest[..p]);
+        let after = &rest[p + 1..];
+        let name = after.strip_prefix('/').unwrap_or(after);
+        let hit = BAD.iter().any(|t| {
+            name.get(..t.len()).is_some_and(|n| n.eq_ignore_ascii_case(t)) && name[t.len()..].chars().next().is_none_or(|c| c.is_ascii_whitespace() || c == '>' || c == '/')
+        });
+        o.push_str(if hit { "&lt;" } else { "<" });
+        rest = after;
+    }
+    o.push_str(rest);
+    o
+}
+
+/// Erlaubte Tags für den Seiteninhalt: die Whitelist von GitHub (ohne `h7`/`h8`/`picture`/`source`) plus `section` für die
+/// Fußnoten.
+const TAGS: &[&str] = &[
+    "h1", "h2", "h3", "h4", "h5", "h6", "br", "b", "i", "strong", "em", "a", "pre", "code", "img", "tt", "div", "ins", "del", "sup", "sub", "p", "ol", "ul", "table", "thead", "tbody", "tfoot", "blockquote", "dl", "dt", "dd", "kbd", "q", "samp", "var", "hr", "ruby", "rt", "rp", "li", "tr", "td", "th", "s", "strike", "summary", "details", "caption", "figure", "figcaption", "abbr", "bdo", "cite", "dfn", "mark", "small", "span", "time", "wbr", "input", "section",
+];
+/// Erlaubte Attribute an allen Tags (GitHub ohne Formular-Attribute; dazu `class`, `id` und `style`, Werte siehe [`sanitize`]).
+const ATTRS: &[&str] = &[
+    "abbr", "align", "alt", "aria-describedby", "aria-hidden", "aria-label", "aria-labelledby", "axis", "border", "cellpadding", "cellspacing", "char", "charoff", "checked", "class", "clear", "colspan", "color", "compact", "datetime", "dir", "disabled", "headers", "height", "hreflang", "hspace", "id", "itemprop", "lang", "name", "nowrap", "open", "role", "rowspan", "rules", "scope", "span", "start", "style", "summary", "title", "type", "valign", "value", "vspace", "width",
+];
+
+/// Seiteninhalt nach der Whitelist bereinigen (ammonia). Nur `style`-Werte, die der Export selbst schreibt (Ausrichtung,
+/// Farb-Chip); Links nur über [`link_href`]; Bilder aus Roh-HTML nur eingebettet (`data:image/…` oder lokale Datei über
+/// [`embed_image`], Budget `used` geht weiter), sonst ohne `src`; Kontrollkästchen immer gesperrt.
+pub fn sanitize(body: &str, base: Option<&Path>, used: u64) -> String {
+    let base = base.map(Path::to_path_buf);
+    let used = Mutex::new(used);
+    let mut b = ammonia::Builder::empty();
+    b.tags(TAGS.iter().copied().collect::<HashSet<_>>())
+        .generic_attributes(ATTRS.iter().copied().collect::<HashSet<_>>())
+        .tag_attributes(HashMap::from([("a", HashSet::from(["href"])), ("img", HashSet::from(["src"]))]))
+        .url_schemes(HashSet::from(["http", "https", "mailto", "data"]))
+        .link_rel(Some("noopener noreferrer"))
+        .strip_comments(true)
+        .set_tag_attribute_value("input", "disabled", "")
+        .attribute_filter(move |el, attr, v| match (el, attr) {
+            (_, "style") => style_ok(v).then_some(Cow::Borrowed(v)),
+            ("a", "href") => link_href(v).map(Cow::Owned),
+            ("img", "src") => {
+                let l = v.trim_start().to_ascii_lowercase();
+                if l.starts_with("data:image/") {
+                    return Some(Cow::Borrowed(v));
+                }
+                let mut total = used.lock().map(|g| *g).unwrap_or(MAX_IMAGES_TOTAL);
+                let r = embed_image(base.as_deref(), v, &mut total).ok().map(Cow::Owned);
+                if let Ok(mut g) = used.lock() {
+                    *g = total;
+                }
+                r
+            }
+            ("input", "type") => v.trim().eq_ignore_ascii_case("checkbox").then_some(Cow::Borrowed(v)),
+            _ => Some(Cow::Borrowed(v)),
+        });
+    b.clean(body).to_string()
+}
+
+/// `style` nur, wie der Export ihn selbst schreibt: `text-align:left|center|right` oder `background:rgb(r,g,b)`.
+fn style_ok(v: &str) -> bool {
+    let v = v.trim().trim_end_matches(';');
+    if let Some(a) = v.strip_prefix("text-align:") {
+        return matches!(a, "left" | "center" | "right");
+    }
+    if let Some(c) = v.strip_prefix("background:rgb(").and_then(|r| r.strip_suffix(')')) {
+        let p: Vec<&str> = c.split(',').collect();
+        return p.len() == 3 && p.iter().all(|x| (1..=3).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_digit()));
+    }
+    false
 }
 
 fn align_attr(a: Option<Align>) -> &'static str {
@@ -455,8 +591,95 @@ mod tests {
         ]);
         let h = export(&d, &opts());
         assert!(h.contains("id=\"setup\"") && h.contains("id=\"setup-1\""));
-        assert!(h.contains("<sup id=\"fnref-n1\"><a href=\"#fn-n1\">1</a></sup>"));
-        assert!(h.contains("<li id=\"fn-n1\">Fuß <a href=\"#fnref-n1\">↩</a></li>"));
+        assert!(h.contains("<sup id=\"fnref-n1\"><a href=\"#fn-n1\" rel=\"noopener noreferrer\">1</a></sup>"), "{h}");
+        assert!(h.contains("<li id=\"fn-n1\">Fuß <a href=\"#fnref-n1\" rel=\"noopener noreferrer\">↩</a></li>"), "{h}");
+    }
+
+    fn body(h: &str) -> &str {
+        &h[h.find("<main>").unwrap()..]
+    }
+
+    /// Roh-HTML aus echtem Markdown (comrak): Whitelist wie GitHub, nichts Ausführbares, nichts von außen.
+    #[test]
+    fn raw_html_is_whitelisted_and_inert() {
+        let dir = std::env::temp_dir().join(format!("pd-mdraw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2]).unwrap();
+        let src = "\
+<script>alert(1)</script>
+
+Text <script>alert(2)</script> und <b onclick=\"x()\">fett</b> <img src=\"x\" onerror=\"alert(3)\"> <img src=\"http://evil.example/x.png\"> <img src=\"//cdn.example/y.png\"> <img src=\"\\\\srv\\s\\z.png\"> <img alt=\"lokal\" src=\"a.png\">
+
+<a href=\"javascript:alert(4)\">j</a> <a href=\"https://ok.example\" onmouseover=\"x()\">ok</a> <a href=\"data:text/html,x\">d</a> <a href=\"vbscript:x\">v</a>
+
+<iframe src=\"x.html\"></iframe>
+
+<details open><summary>Mehr</summary>
+
+Innen **fett**
+
+</details>
+
+<meta http-equiv=\"refresh\" content=\"0;url=x\"><link rel=\"stylesheet\" href=\"s.css\"><base href=\"x\">
+
+<style>body{background:url(s.png)}</style>
+
+<p style=\"background:url(s.png)\" align=\"center\">s</p><svg onload=\"x()\"><image href=\"s.png\"/></svg><object data=\"o.swf\"></object><embed src=\"e.swf\">
+
+<form action=\"f\"><input type=\"text\" name=\"q\"><input type=\"checkbox\" checked><button formaction=\"g\">b</button></form>
+
+<img src=\"data:image/png;base64,AAAA\"> <kbd>Strg</kbd>+<kbd>C</kbd> <sub>u</sub>
+
+Ende
+";
+        let d = super::super::gfm::parse(src, &Default::default());
+        let o = HtmlOpts { title: "x".into(), base: Some(&dir), svg: None };
+        let h = export(&d, &o);
+        let b = body(&h);
+        let l = b.to_ascii_lowercase();
+        for bad in ["<script", "<iframe", "<style", "<meta", "<link", "<base", "<svg", "<object", "<embed", "<form", "<button", "onclick", "onerror", "onmouseover", "onload", "javascript:", "vbscript:", "data:text", "src=\"x\"", "src=\"http", "src=\"//", "src=\"\\\\", "style=\"background:url", "type=\"text\"", "formaction", "http-equiv"] {
+            assert!(!l.contains(bad), "{bad} in {b}");
+        }
+        // Gefährliche Tags bleiben als Text sichtbar (GFM-tagfilter), der Rest der Seite geht nicht verloren.
+        assert!(b.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{b}");
+        assert!(b.contains("&lt;iframe src=\"x.html\"&gt;"), "{b}");
+        assert!(b.contains("Ende"));
+        // Erlaubtes bleibt Markup.
+        assert!(b.contains("<b>fett</b>"), "{b}");
+        assert!(b.contains("<details open=\"\"><summary>Mehr</summary>"), "{b}");
+        assert!(b.contains("<strong>fett</strong>"));
+        assert!(b.contains("<a href=\"https://ok.example\" rel=\"noopener noreferrer\">ok</a>"), "{b}");
+        assert!(b.contains("<a rel=\"noopener noreferrer\">j</a>"), "{b}");
+        assert!(b.contains("<p align=\"center\">s</p>"), "{b}");
+        assert!(b.contains("<kbd>Strg</kbd>+<kbd>C</kbd> <sub>u</sub>"));
+        assert!(b.contains("<img src=\"data:image/png;base64,AAAA\">"), "{b}");
+        // Lokales Bild aus Roh-HTML wird eingebettet; Kontrollkästchen gesperrt.
+        assert!(b.contains("<img alt=\"lokal\" src=\"data:image/png;base64,"), "{b}");
+        assert!(b.contains("<input type=\"checkbox\" checked=\"\" disabled=\"\">"), "{b}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn tagfilter_and_styles() {
+        assert_eq!(tagfilter("<SCRIPT>x</script >"), "&lt;SCRIPT>x&lt;/script >");
+        assert_eq!(tagfilter("<scripts> <b> <title/> <textareax> <plaintext"), "<scripts> <b> &lt;title/> <textareax> &lt;plaintext");
+        assert_eq!(tagfilter("ä<xmp>ö"), "ä&lt;xmp>ö");
+        assert!(style_ok("text-align:center") && style_ok("background:rgb(1,22,255)"));
+        for bad in ["color:red", "background:url(x)", "background:rgb(1,2)", "text-align:center;background:url(x)", "background:rgb(1,2,3);x:y"] {
+            assert!(!style_ok(bad), "{bad}");
+        }
+    }
+
+    /// Ein Platzhalter im Quelltext ohne den Zufallsanteil bleibt Text; SVG kommt nur über den Platzhalter in die Seite.
+    #[test]
+    fn trusted_svg_survives_sanitizing() {
+        let svg = |_k: SvgKind, _s: &str| Some("<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg>".to_string());
+        let d = doc(vec![Block::Math("x^2".into()), Block::Paragraph(vec![Inline::Text("pdkeep0n0z".into())])]);
+        let o = HtmlOpts { title: "x".into(), base: None, svg: Some(&svg) };
+        let h = export(&d, &o);
+        assert!(h.contains("<div class=\"math-d\" title=\"x^2\"><svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg></div>"), "{h}");
+        assert!(h.contains("<p>pdkeep0n0z</p>"));
+        assert_eq!(h.matches("<svg").count(), 1);
     }
 
     #[test]

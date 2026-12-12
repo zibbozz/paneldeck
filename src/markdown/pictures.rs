@@ -82,10 +82,49 @@ pub fn mermaid_svg(src: &str) -> Result<String, String> {
     };
     let r = std::panic::catch_unwind(|| merman::Renderer::new().render_svg(&src).map(|o| o.svg().to_string()));
     match r {
-        Ok(Ok(svg)) => Ok(svg),
+        // Links aus `click …` (merman lässt `<a href="https://…">` stehen) fallen weg – Diagramme sind Bilder, im Export
+        // und in der Ansicht soll nichts dorthin führen; der Inhalt der Links bleibt.
+        Ok(Ok(svg)) => Ok(strip_svg_links(&svg)),
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err(crate::state::t("Diagramm konnte nicht gezeichnet werden", "The diagram could not be drawn").to_string()),
     }
+}
+
+/// Start- und End-Tags `<a …>`/`</a>` (auch `<svg:a`) aus einem SVG entfernen; Anführungszeichen in Attributen werden
+/// beachtet, der Inhalt bleibt stehen.
+pub fn strip_svg_links(svg: &str) -> String {
+    let mut o = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(p) = rest.find('<') {
+        o.push_str(&rest[..p]);
+        let after = &rest[p + 1..];
+        let name = after.strip_prefix('/').unwrap_or(after);
+        let name = name.strip_prefix("svg:").unwrap_or(name);
+        let is_a = name.starts_with(['a', 'A']) && name[1..].chars().next().is_none_or(|c| c.is_whitespace() || c == '>' || c == '/');
+        if !is_a {
+            o.push('<');
+            rest = after;
+            continue;
+        }
+        // bis zum schließenden `>` außerhalb von Anführungszeichen überspringen
+        let mut quote: Option<char> = None;
+        let mut end = after.len();
+        for (i, c) in after.char_indices() {
+            match (quote, c) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(c),
+                (None, '>') => {
+                    end = i + 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rest = &after[end..];
+    }
+    o.push_str(rest);
+    o
 }
 
 /// [`mermaid_svg`] in einem eigenen Thread mit Zeitgrenze [`MERMAID_TIMEOUT`]. Läuft die Zeit ab, rechnet der Thread im
@@ -128,10 +167,17 @@ mod tests {
     }
 
     #[test]
+    fn svg_links_are_stripped() {
+        assert_eq!(strip_svg_links(r#"<svg><a href="https://x" title='a>b'><text>t</text></a><animate x="1"/><svg:a xlink:href="y">u</svg:a></svg>"#), r#"<svg><text>t</text><animate x="1"/>u</svg>"#);
+    }
+
+    #[test]
     fn mermaid_flowchart_becomes_inert_svg() {
         let svg = mermaid_svg_timeout("flowchart TD\n  A[Start] --> B{Ok?}\n  B -->|ja| C[Fertig]\n  B -->|nein| A\n  click A \"https://example.org\"\n").expect("Diagramm");
         assert!(svg.contains("<svg"));
-        assert!(super::super::html::svg_is_inert(&svg), "{}", &svg[..svg.len().min(400)]);
+        let around: Vec<&str> = svg.match_indices("href").chain(svg.match_indices(" on")).chain(svg.match_indices("url(")).map(|(i, _)| svg.get(i.saturating_sub(40)..(i + 60).min(svg.len())).unwrap_or("?")).collect();
+        assert!(super::super::html::svg_is_inert(&svg), "{around:?}");
+        assert!(!svg.contains("example.org"), "Link aus `click` entfernt");
         let doc = crate::imageview::svg::parse_str(&svg).expect("resvg liest es");
         let (w, h) = doc.size();
         assert!(w > 10.0 && h > 10.0);

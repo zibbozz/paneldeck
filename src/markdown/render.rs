@@ -886,7 +886,9 @@ mod tests {
         let doc = crate::markdown::sample_doc();
         frame(|ui| {
             let out = render(ui, &doc, &RenderOpts::default());
-            assert_eq!(out, RenderOutput::default());
+            // ohne Eingabe kein Klick; Blockpositionen und Anker (#526) sind gefüllt
+            assert!(out.clicked_ticket.is_none() && out.clicked_url.is_none() && out.clicked_link.is_none(), "{:?}", out);
+            assert!(!out.block_tops.is_empty() && !out.anchors.is_empty());
         });
         frame(|ui| {
             render(ui, &doc, &RenderOpts { soft_breaks_as_newlines: true, ..RenderOpts::default() });
@@ -1014,6 +1016,31 @@ mod tests {
             let laid = layout(ui, &look, &RenderOpts::default(), inl, 14.0, false, 600.0, false, &InlinePics::new());
             let urls: Vec<_> = laid.links.iter().map(|(_, t)| t.clone()).collect();
             assert_eq!(urls, vec![Target::Url("https://ok.org".into()), Target::Url("mailto:a@b.c".into())]);
+        });
+    }
+
+    /// Roh-HTML zeigt die Vorschau nur als Quelltext: kein Bild wird angefragt (auch nicht `<img src=http…>`), kein Link
+    /// aus `<a href=javascript:…>`; Markdown-Bilder fragt sie beim Aufrufer an (der lädt nie aus dem Internet).
+    #[test]
+    fn raw_html_in_preview_loads_and_links_nothing() {
+        struct Spy(Vec<String>);
+        impl RenderExt for Spy {
+            fn image(&mut self, _ui: &Ui, url: &str) -> ImageSlot {
+                self.0.push(url.to_string());
+                ImageSlot::Placeholder(url.to_string())
+            }
+        }
+        let src = "<img src=\"http://evil.example/a.png\" onerror=\"x()\">\n\nText <img src=\"http://evil.example/b.png\"> <a href=\"javascript:alert(1)\">j</a> <iframe src=\"x\"></iframe>\n\n<script>alert(1)</script>\n\n![lokal](a.png)\n";
+        let doc = crate::markdown::gfm::parse(src, &Default::default());
+        assert!(matches!(&doc.blocks[0], Block::Html(h) if h.contains("evil.example/a.png")));
+        frame(|ui| {
+            let mut spy = Spy(Vec::new());
+            let out = render_ext(ui, &doc, &RenderOpts { local_links: true, ..RenderOpts::default() }, &mut spy);
+            assert!(!spy.0.is_empty() && spy.0.iter().all(|u| u == "a.png"), "nur das Markdown-Bild: {:?}", spy.0);
+            assert!(out.clicked_ticket.is_none() && out.clicked_url.is_none() && out.clicked_link.is_none(), "{:?}", out);
+            let Block::Paragraph(inl) = &doc.blocks[1] else { panic!("{:?}", doc.blocks[1]) };
+            let laid = layout(ui, &Look::from_ui(ui), &RenderOpts::default(), inl, 14.0, false, 600.0, false, &InlinePics::new());
+            assert!(laid.links.is_empty());
         });
     }
 }
