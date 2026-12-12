@@ -75,6 +75,8 @@ Details and examples:
     same action within 300 ms are combined (Explorer starts one process per file).
     Actions: chat, editor_folder, project, compare, img2img, to_chat, pdf_merge,
     pdf_compress, images_to_pdf, pdf_to_images, pdf_tools, terminal:<profile id>.
+    Every word after the action is a path (also one starting with -): put options
+    such as --profile before --ctx.
       paneldeck.exe --ctx compare "C:\Dev\a.txt" "C:\Dev\b.txt"
 
   --tray
@@ -208,7 +210,8 @@ Einzelheiten und Beispiele:
     Aufrufe derselben Aktion innerhalb von 300 ms werden zusammengefasst (der Explorer
     startet je Datei einen Prozess). Aktionen: chat, editor_folder, project, compare,
     img2img, to_chat, pdf_merge, pdf_compress, images_to_pdf, pdf_to_images, pdf_tools,
-    terminal:<Profil-ID>.
+    terminal:<Profil-ID>. Jedes Wort nach der Aktion ist ein Pfad (auch eines mit -
+    am Anfang): Optionen wie --profile stehen vor --ctx.
       paneldeck.exe --ctx compare "C:\Dev\a.txt" "C:\Dev\b.txt"
 
   --tray

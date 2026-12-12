@@ -171,11 +171,16 @@ fn nautilus_script(e: &Entry, e_args: &[String], exe: &Path, args: &[String]) ->
     cmd.extend(args.iter().map(|a| sh_quote(a)));
     cmd.extend(e_args.iter().map(|a| sh_quote(a)));
     let cmd = cmd.join(" ");
+    // Nautilus übergibt bei lokalen Ordnern Namen relativ zum aktuellen Ordner: immer absolut machen (Security-Review
+    // 3.11.0, M2 – ein Name wie `--data-dir=x` darf nie wie eine Option aussehen). Die Namen bleiben einzelne Argumente
+    // (keine Zeilenliste wie `NAUTILUS_SCRIPT_SELECTED_FILE_PATHS`), Zeilenumbrüche in Namen gehen also nicht verloren.
+    const ABS: &str = "case \"$f\" in /*) ;; *) f=\"$PWD/$f\" ;; esac";
     let body = match e.target {
         // Nautilus startet Skripte im aktuellen Ordner; ein markierter Ordner gewinnt.
-        Target::Folder => format!("d=\"$PWD\"\nfor f in \"$@\"; do\n  if [ -d \"$f\" ]; then d=\"$f\"; break; fi\ndone\nexec {cmd} \"$d\"\n"),
-        Target::Files if e.multi() => format!("[ $# -gt 0 ] || exit 0\nexec {cmd} \"$@\"\n"),
-        Target::Files => format!("for f in \"$@\"; do\n  {cmd} \"$f\"\ndone\n"),
+        Target::Folder => format!("d=\"$PWD\"\nfor f in \"$@\"; do\n  {ABS}\n  if [ -d \"$f\" ]; then d=\"$f\"; break; fi\ndone\nexec {cmd} \"$d\"\n"),
+        // Liste in "$@" durch die absoluten Pfade ersetzen (die Schleife liest die ursprüngliche Liste).
+        Target::Files if e.multi() => format!("[ $# -gt 0 ] || exit 0\nn=$#\nfor f in \"$@\"; do\n  {ABS}\n  set -- \"$@\" \"$f\"\ndone\nshift \"$n\"\nexec {cmd} \"$@\"\n"),
+        Target::Files => format!("for f in \"$@\"; do\n  {ABS}\n  {cmd} \"$f\"\ndone\n"),
     };
     format!("#!/bin/sh\n# {MARKER}: Paneldeck file-manager integration (Settings → Context menu).\n{body}")
 }
@@ -556,7 +561,13 @@ mod tests {
         let script = get(&ops, "/home/a/.local/share/nautilus/scripts/Paneldeck/Open terminal here").unwrap();
         assert!(script.contains("exec '/home/a/Apps/Paneldeck x.AppImage' '--open' \"$d\""));
         let open = get(&ops, "/home/a/.local/share/nautilus/scripts/Paneldeck/Open in Paneldeck").unwrap();
-        assert!(open.contains("for f in \"$@\"; do\n  '/home/a/Apps/Paneldeck x.AppImage' '--edit' \"$f\""), "--edit nimmt eine Datei je Aufruf");
+        assert!(open.contains("for f in \"$@\"; do\n  case \"$f\" in /*) ;; *) f=\"$PWD/$f\" ;; esac\n  '/home/a/Apps/Paneldeck x.AppImage' '--edit' \"$f\""), "--edit nimmt eine Datei je Aufruf");
+        // Security-Review 3.11.0, M2: Nautilus übergibt relative Namen – jedes Skript macht sie absolut.
+        let cmp = get(&ops, "/home/a/.local/share/nautilus/scripts/Paneldeck/Compare two files").unwrap();
+        for sc in [&script, &open, &cmp] {
+            assert!(sc.contains("case \"$f\" in /*) ;; *) f=\"$PWD/$f\" ;; esac"), "{sc}");
+        }
+        assert!(cmp.contains("set -- \"$@\" \"$f\"\ndone\nshift \"$n\"\nexec '/home/a/Apps/Paneldeck x.AppImage' '--ctx' 'compare' \"$@\""));
         assert!(ops.iter().filter(|o| o.content.is_some() && !o.merged).all(|o| o.content.as_deref().unwrap().contains(MARKER)));
         // Altes wird entfernt, die deutschen Skriptnamen auch
         assert!(ops.iter().any(|o| o.path.ends_with("nautilus/scripts/In Paneldeck öffnen") && o.content.is_none()));
@@ -566,6 +577,31 @@ mod tests {
         let w = plan(&on(&["terminal"]), &[], &dirs(), &PathBuf::from("/usr/bin/paneldeck"), &s(&["--profile", "work"]), Lang::En, false, &Thunar::default()).unwrap();
         assert!(get(&w, "/home/a/.local/share/kio/servicemenus/paneldeck-terminal.desktop").unwrap().contains("Exec=/usr/bin/paneldeck --profile work --open %f"));
         assert!(plan(&on(&["terminal"]), &[], &dirs(), &PathBuf::from("/opt/100%/paneldeck"), &[], Lang::En, false, &Thunar::default()).is_err(), "Nemo kann % nicht");
+    }
+
+    /// Security-Review 3.11.0, M2: Das Nautilus-Skript übergibt absolute Pfade – auch bei Namen, die wie Optionen aussehen
+    /// oder Zeilenumbrüche enthalten.
+    #[cfg(unix)]
+    #[test]
+    fn nautilus_scripts_pass_absolute_paths() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pd-naut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let exe = dir.join("fake");
+        std::fs::write(&exe, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done > \"$OUT\"\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = crate::ctxmenu::entry("compare").unwrap();
+        let script = dir.join("script");
+        std::fs::write(&script, nautilus_script(e, &e.args(), &exe, &[])).unwrap();
+        let out = dir.join("out");
+        let st = std::process::Command::new("sh").arg(&script).args(["--data-dir=x", "a\nb", "/abs/c"]).current_dir(&dir).env("OUT", &out).status().unwrap();
+        assert!(st.success());
+        let got = std::fs::read_to_string(&out).unwrap();
+        let got: Vec<&str> = got.split('\0').filter(|s| !s.is_empty()).collect();
+        let d = dir.to_string_lossy();
+        assert_eq!(got, ["--ctx", "compare", &format!("{d}/--data-dir=x"), &format!("{d}/a\nb"), "/abs/c"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

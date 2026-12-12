@@ -497,16 +497,26 @@ pub const WINDOW: Duration = Duration::from_millis(300);
 /// erst auf ihn (bis zu 5 s, `main.rs`).
 pub const STARTUP_WINDOW: Duration = Duration::from_millis(2500);
 
+/// Herkunft eines Aufrufs, vom Hub aus dem Absender aufgelöst (#152): die Sitzung, aus der er kam, und ob er sich
+/// keiner Sitzung zuordnen ließ (losgelöster Prozess). `Default` = außerhalb von Paneldeck (Explorer, Dateimanager).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
+    pub session: Option<u64>,
+    pub orphan: bool,
+}
+
 #[derive(Debug)]
 struct Batch {
     call: Call,
     paths: Vec<String>,
-    /// Absender (Sitzung), wenn ermittelt – nur beim ersten Aufruf gemerkt.
-    origin: Option<crate::platform::process::PeerChain>,
+    /// Herkunft – gehört zum Schlüssel des Bündels.
+    origin: Origin,
     due: Instant,
 }
 
-/// Sammelt Aufrufe im Hub: gleiche Aktion innerhalb von [`WINDOW`] → ein Aufruf mit allen Pfaden (doppelte fallen weg).
+/// Sammelt Aufrufe im Hub: gleiche Aktion und gleiche Herkunft innerhalb von [`WINDOW`] → ein Aufruf mit allen Pfaden
+/// (doppelte fallen weg). Aufrufe verschiedener Herkunft werden nie gebündelt (Security-Review 3.11.0, M1: sonst landeten
+/// Pfade eines Agenten im Bündel eines Explorer-Aufrufs und liefen mit dessen Herkunft).
 #[derive(Debug, Default)]
 pub struct Collector {
     pending: Vec<Batch>,
@@ -514,8 +524,8 @@ pub struct Collector {
 
 impl Collector {
     /// Aufruf aufnehmen. `window`: Wartezeit nach diesem Aufruf (normal [`WINDOW`]).
-    pub fn push(&mut self, call: Call, paths: Vec<String>, origin: Option<crate::platform::process::PeerChain>, now: Instant, window: Duration) {
-        if let Some(b) = self.pending.iter_mut().find(|b| b.call == call) {
+    pub fn push(&mut self, call: Call, paths: Vec<String>, origin: Origin, now: Instant, window: Duration) {
+        if let Some(b) = self.pending.iter_mut().find(|b| b.call == call && b.origin == origin) {
             for p in paths {
                 if !b.paths.contains(&p) {
                     b.paths.push(p);
@@ -534,7 +544,7 @@ impl Collector {
     }
 
     /// Fällige Aufrufe (in Eingangsreihenfolge) herausnehmen.
-    pub fn take_due(&mut self, now: Instant) -> Vec<(Call, Vec<String>, Option<crate::platform::process::PeerChain>)> {
+    pub fn take_due(&mut self, now: Instant) -> Vec<(Call, Vec<String>, Origin)> {
         let (due, rest): (Vec<Batch>, Vec<Batch>) = std::mem::take(&mut self.pending).into_iter().partition(|b| b.due <= now);
         self.pending = rest;
         due.into_iter().map(|b| (b.call, b.paths, b.origin)).collect()
@@ -667,9 +677,10 @@ mod tests {
         let t0 = Instant::now();
         let mut c = Collector::default();
         let merge = Call::parse("pdf_merge").unwrap();
-        c.push(merge.clone(), vec!["a.pdf".into()], None, t0, WINDOW);
-        c.push(Call::parse("open").unwrap(), vec!["x.txt".into()], None, t0, WINDOW);
-        c.push(merge.clone(), vec!["b.pdf".into(), "a.pdf".into()], None, t0 + Duration::from_millis(200), WINDOW);
+        let user = Origin::default();
+        c.push(merge.clone(), vec!["a.pdf".into()], user, t0, WINDOW);
+        c.push(Call::parse("open").unwrap(), vec!["x.txt".into()], user, t0, WINDOW);
+        c.push(merge.clone(), vec!["b.pdf".into(), "a.pdf".into()], user, t0 + Duration::from_millis(200), WINDOW);
         assert!(c.take_due(t0 + Duration::from_millis(299)).is_empty());
         let due = c.take_due(t0 + Duration::from_millis(300));
         assert_eq!(due.len(), 1, "„Öffnen“ ist fällig, das Zusammenfügen wartet noch (letzter Aufruf + 300 ms)");
@@ -680,8 +691,29 @@ mod tests {
         assert_eq!(due[0].1, ["a.pdf", "b.pdf"], "doppelte fallen weg, Reihenfolge bleibt");
         assert!(c.is_empty());
         // verschiedene Profile sind verschiedene Aufrufe
-        c.push(Call::parse("terminal:1").unwrap(), vec!["d".into()], None, t0, WINDOW);
-        c.push(Call::parse("terminal:2").unwrap(), vec!["d".into()], None, t0, WINDOW);
+        c.push(Call::parse("terminal:1").unwrap(), vec!["d".into()], user, t0, WINDOW);
+        c.push(Call::parse("terminal:2").unwrap(), vec!["d".into()], user, t0, WINDOW);
         assert_eq!(c.take_due(t0 + WINDOW).len(), 2);
+    }
+
+    /// Security-Review 3.11.0, M1: Aufrufe verschiedener Herkunft werden nie gebündelt – Pfade eines Agenten laufen nie mit
+    /// der Herkunft eines Explorer-Aufrufs (und umgekehrt).
+    #[test]
+    fn collector_keeps_origins_apart() {
+        let t0 = Instant::now();
+        let mut c = Collector::default();
+        let claude = Call::parse("claude").unwrap();
+        let user = Origin::default();
+        let agent = Origin { session: Some(7), orphan: false };
+        let orphan = Origin { session: None, orphan: true };
+        c.push(claude.clone(), vec!["C:\\u".into()], user, t0, WINDOW);
+        c.push(claude.clone(), vec!["C:\\a".into()], agent, t0 + Duration::from_millis(10), WINDOW);
+        c.push(claude.clone(), vec!["C:\\o".into()], orphan, t0 + Duration::from_millis(20), WINDOW);
+        c.push(claude.clone(), vec!["C:\\a2".into()], agent, t0 + Duration::from_millis(30), WINDOW);
+        let due = c.take_due(t0 + Duration::from_secs(1));
+        assert_eq!(due.len(), 3);
+        assert_eq!(due[0], (claude.clone(), vec!["C:\\u".to_string()], user));
+        assert_eq!(due[1], (claude.clone(), vec!["C:\\a".to_string(), "C:\\a2".to_string()], agent));
+        assert_eq!(due[2], (claude, vec!["C:\\o".to_string()], orphan));
     }
 }

@@ -160,9 +160,20 @@ pub fn needs_machine_trust(err: &str) -> bool {
     e.contains("0x800b01") || e.contains("0x800b0109") || e.contains("untrusted root") || e.contains("nicht vertrauenswürdig")
 }
 
-/// PowerShell-Zeichenkette in einfachen Anführungszeichen (`'` verdoppelt; nichts wird ersetzt).
+/// PowerShell-Zeichenkette in einfachen Anführungszeichen. PowerShell behandelt in `'…'` auch die typografischen
+/// Anführungszeichen ‘ ’ ‚ ‛ als Begrenzer (Security-Review 3.11.0, N1: ein Ordner „Bob’s Tools“ beendete sonst die
+/// Zeichenkette) – sie werden wie `'` verdoppelt (wie `elevated_script`); sonst wird nichts ersetzt.
 pub fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            o.push(c);
+        }
+        o.push(c);
+    }
+    o.push('\'');
+    o
 }
 
 /// PowerShell: Paket mit externem Ort (Programmordner) für den angemeldeten Benutzer registrieren.
@@ -274,6 +285,10 @@ mod tests {
         let c = add_command(Path::new(r"C:\Users\O'Neil\AppData\shell\paneldeck-shell.msix"), Path::new(r"C:\P q"));
         assert_eq!(c, r"$ErrorActionPreference='Stop'; Add-AppxPackage -Path 'C:\Users\O''Neil\AppData\shell\paneldeck-shell.msix' -ExternalLocation 'C:\P q'");
         assert!(remove_command().ends_with("Get-AppxPackage -Name 'Paneldeck.ShellMenu' | Remove-AppxPackage"));
+        // Security-Review 3.11.0, N1: typografische Anführungszeichen beenden in PowerShell `'…'` ebenfalls – verdoppeln.
+        assert_eq!(ps_quote("Bob\u{2019}s ‘x‚y‛'"), "'Bob\u{2019}\u{2019}s ‘‘x‚‚y‛‛'''");
+        let c = add_command(Path::new(r"C:\Users\Bob’s Tools\p.msix"), Path::new(r"C:\Bob’s; calc;’"));
+        assert!(c.ends_with(r"-Path 'C:\Users\Bob’’s Tools\p.msix' -ExternalLocation 'C:\Bob’’s; calc;’’'"), "{c}");
         assert!(needs_machine_trust("Deployment failed with HRESULT: 0x800B0109, A certificate chain processed, but terminated in a root certificate which is not trusted"));
         assert!(!needs_machine_trust("Deployment failed with HRESULT: 0x80073CF3"));
     }

@@ -10,7 +10,9 @@
 //!    neben das Paket legen.
 //! 5. `Add-AppxPackage -Path … -ExternalLocation <Programmordner>` (PowerShell, nur für diesen Benutzer).
 //!    Lehnt Windows das Zertifikat ab (`0x800B01xx`), wird es nach einer Rückfrage von Windows (UAC) mit
-//!    `certutil -addstore TrustedPeople` unter `LocalMachine` eingetragen und die Registrierung wiederholt.
+//!    `certutil -addstore TrustedPeople` unter `LocalMachine` eingetragen und die Registrierung wiederholt
+//!    (`certutil.exe` absolut aus System32, die `.cer` direkt davor neu geschrieben, geprüft und gesperrt, danach wird
+//!    geprüft, dass genau dieses Zertifikat eingetragen ist).
 //!
 //! Nicht in den Tests ausgeführt (würde das System verändern); die reinen Teile (Befehle, DER, Fehlerklassen) stehen
 //! in [`super::win11`] und sind dort getestet.
@@ -371,12 +373,84 @@ fn trust_user(der: Option<&[u8]>) -> Result<(), String> {
     }
 }
 
+/// Programm im Systemordner (`%SystemRoot%\System32`, über `GetSystemDirectoryW`) – nie über Suchpfad oder aktuellen
+/// Ordner (Security-Review 3.11.0, N2).
+fn system32(name: &str) -> Result<PathBuf, String> {
+    let mut buf = [0u16; 520];
+    // SAFETY: Puffer mit der angegebenen Länge; die Funktion schreibt höchstens so viele Zeichen.
+    let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return Err(format!("GetSystemDirectoryW {}", unsafe { GetLastError() }));
+    }
+    Ok(PathBuf::from(String::from_utf16_lossy(&buf[..n])).join(name))
+}
+
+/// `.cer` für certutil unmittelbar vor dem Aufruf neu schreiben, dann nur lesend und ohne Schreib-/Lösch-Freigabe
+/// öffnen und den Inhalt mit `der` vergleichen (Security-Review 3.11.0, N2). Solange der zurückgegebene Griff lebt,
+/// kann kein anderer Prozess die Datei ändern, ersetzen, umbenennen oder löschen – zwischen Prüfung und UAC-Abfrage
+/// lässt sich also kein fremdes Zertifikat unterschieben.
+fn pin_cer(path: &Path, der: &[u8]) -> Result<std::fs::File, String> {
+    use std::io::Write;
+    let _ = std::fs::remove_file(path);
+    // `create_new`: folgt keiner Verknüpfung, die inzwischen dort liegt.
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(der).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", path.display()))?;
+    drop(f);
+    open_pinned(path, der)
+}
+
+/// `path` nur lesend öffnen (andere dürfen nur lesen) und prüfen, dass genau `der` darin steht.
+fn open_pinned(path: &Path, der: &[u8]) -> Result<std::fs::File, String> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut got = Vec::new();
+    f.read_to_end(&mut got).map_err(|e| format!("{}: {e}", path.display()))?;
+    if got != der {
+        return Err(format!("{}: {}", path.display(), crate::state::t("Zertifikatsdatei wurde verändert – abgebrochen", "certificate file was changed – aborted")));
+    }
+    Ok(f)
+}
+
+/// Steht genau dieses Zertifikat (`der`) unter `LocalMachine\TrustedPeople`? (Nur lesen, ohne Administratorrechte.)
+fn machine_trusts(der: &[u8]) -> Result<bool, String> {
+    let name = wide("TrustedPeople");
+    // SAFETY: Speicher nur lesend geöffnet und geschlossen; beide Kontexte werden freigegeben.
+    unsafe {
+        let store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_READONLY_FLAG, name.as_ptr().cast());
+        if store.is_null() {
+            return Err(format!("CertOpenStore LocalMachine\\TrustedPeople {}", GetLastError()));
+        }
+        let want = CertCreateCertificateContext(X509_ASN_ENCODING, der.as_ptr(), der.len() as u32);
+        if want.is_null() {
+            CertCloseStore(store, 0);
+            return Err(format!("CertCreateCertificateContext {}", GetLastError()));
+        }
+        let found = CertFindCertificateInStore(store, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING, want.cast(), std::ptr::null());
+        let ok = !found.is_null();
+        if ok {
+            CertFreeCertificateContext(found);
+        }
+        CertFreeCertificateContext(want);
+        CertCloseStore(store, 0);
+        Ok(ok)
+    }
+}
+
 /// `certutil -addstore TrustedPeople <cer>` mit Administratorrechten (UAC-Abfrage von Windows); wartet auf das Ende.
-fn trust_machine(cer: &Path) -> Result<(), String> {
+/// `certutil.exe` kommt absolut aus dem Systemordner; die `.cer` wird direkt davor neu geschrieben, geprüft und bis zum
+/// Ende gesperrt ([`pin_cer`]); danach muss genau dieses Zertifikat unter `LocalMachine` stehen (Security-Review N2).
+fn trust_machine(cer: &Path, der: &[u8]) -> Result<(), String> {
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let certutil = system32("certutil.exe")?;
+    let pinned = pin_cer(cer, der)?;
     let verb = wide("runas");
-    let file = wide("certutil.exe");
+    let file = wide(&certutil.to_string_lossy());
     let params = wide(&format!("-addstore TrustedPeople \"{}\"", cer.to_string_lossy()));
     // SAFETY: Struktur vollständig initialisiert; der Prozessgriff wird geschlossen.
     unsafe {
@@ -398,12 +472,17 @@ fn trust_machine(cer: &Path) -> Result<(), String> {
             return Err(format!("certutil -addstore TrustedPeople: {code}"));
         }
     }
+    drop(pinned);
+    // Fingerabdruck danach prüfen: genau unser Zertifikat muss eingetragen sein.
+    if !machine_trusts(der)? {
+        return Err(crate::state::t("certutil: das Zertifikat steht danach nicht unter LocalMachine\\TrustedPeople", "certutil: the certificate is not in LocalMachine\\TrustedPeople afterwards").to_string());
+    }
     Ok(())
 }
 
-/// PowerShell ohne Fenster; Fehlertext bei Misserfolg.
+/// PowerShell ohne Fenster (absolut aus dem Systemordner); Fehlertext bei Misserfolg.
 fn powershell(script: &str) -> Result<(), String> {
-    let mut cmd = std::process::Command::new("powershell.exe");
+    let mut cmd = std::process::Command::new(system32(r"WindowsPowerShell\v1.0\powershell.exe")?);
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
     crate::platform::process::hide_window(&mut cmd);
     let out = cmd.output().map_err(|e| format!("powershell: {e}"))?;
@@ -447,7 +526,7 @@ pub fn register(exe: &Path, data: &Path, machine_trust: bool) -> Result<String, 
     let add = win11::add_command(&msix, dir);
     let r = match powershell(&add) {
         Err(e) if machine_trust && win11::needs_machine_trust(&e) => {
-            trust_machine(&cer)?;
+            trust_machine(&cer, &der)?;
             powershell(&add)
         }
         r => r,
@@ -467,4 +546,48 @@ pub fn unregister(data: Option<&Path>) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(work_dir(d));
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Security-Review 3.11.0, N2: certutil (und PowerShell) kommen absolut aus dem Systemordner.
+    #[test]
+    fn system_programs_are_absolute() {
+        let c = system32("certutil.exe").unwrap();
+        assert!(c.is_absolute(), "{}", c.display());
+        assert!(c.to_string_lossy().to_ascii_lowercase().ends_with(r"\system32\certutil.exe"), "{}", c.display());
+        assert!(c.is_file(), "{}", c.display());
+        assert!(system32(r"WindowsPowerShell\v1.0\powershell.exe").unwrap().is_file());
+    }
+
+    /// Security-Review 3.11.0, N2: Die `.cer` wird neu geschrieben und geprüft; solange sie gesperrt ist, kann sie niemand
+    /// austauschen, und eine veränderte Datei wird abgelehnt.
+    #[test]
+    fn certificate_file_is_pinned() {
+        let dir = std::env::temp_dir().join(format!("pd-cer-{}-{}", std::process::id(), random_suffix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cer = dir.join("paneldeck-shell.cer");
+        // eine alte (fremde) Datei an dieser Stelle wird ersetzt
+        std::fs::write(&cer, b"old").unwrap();
+        let der = b"\x30\x03\x02\x01\x01".to_vec();
+        let pinned = pin_cer(&cer, &der).unwrap();
+        assert_eq!(std::fs::read(&cer).unwrap(), der, "andere dürfen lesen (certutil)");
+        assert!(std::fs::write(&cer, b"evil").is_err(), "kein Schreiben, solange gesperrt");
+        assert!(std::fs::remove_file(&cer).is_err(), "kein Löschen, solange gesperrt");
+        assert!(std::fs::rename(&cer, dir.join("x.cer")).is_err(), "kein Umbenennen, solange gesperrt");
+        assert!(std::fs::rename(&dir, dir.with_extension("moved")).is_err(), "Ordner nicht austauschbar, solange gesperrt");
+        drop(pinned);
+        // nach dem Schreiben ausgetauscht → abgelehnt
+        std::fs::write(&cer, b"evil").unwrap();
+        assert!(open_pinned(&cer, &der).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn random_suffix() -> String {
+        let mut b = [0u8; 4];
+        getrandom::fill(&mut b).unwrap();
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
 }
