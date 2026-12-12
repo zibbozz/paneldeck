@@ -42,7 +42,7 @@ Starts Paneldeck minimized in the tray after login (`"<exe>" --tray`, Run value 
 | PDF ▸ Images → PDF | JPG, JPEG, PNG, BMP, WebP | `--ctx images_to_pdf` – window *PDF tools* with *Images → PDF* |
 | PDF ▸ PDF → images | PDFs | `--ctx pdf_to_images` – window *PDF tools* with *PDF → images* |
 | PDF ▸ More PDF tools … | PDFs/images | `--ctx pdf_tools` – window *PDF tools* with the files (only JPG/PNG/BMP/WebP images: *Images → PDF*) |
-| PDF ▸ Merge PDFs | at least two PDFs | not available yet (there is no merge tool yet); cannot be switched on |
+| PDF ▸ Merge PDFs | at least two PDFs | `--ctx pdf_merge` – window *PDF tools* with *Merge PDFs* and the files in the order Explorer passes them (usually the order of the selection; reorder in the window by dragging or ↑/↓) |
 
 All entries are **off by default** except the ones you had before 3.11.0 (see below). The commands are `"<exe>" [instance options] <call> "<path>"`. Explorer starts one process per selected file; Paneldeck collects the calls of the same entry within 300 ms (2.5 s right after its own start) and runs them once with all paths. Only Paneldeck checks the type and count again – a wrong call shows a notice.
 

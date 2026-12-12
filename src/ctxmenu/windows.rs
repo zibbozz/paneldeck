@@ -393,7 +393,7 @@ mod tests {
     fn files_group_filters_by_type_and_count() {
         let mut st = on(&["open", "compare", "img2img"]);
         st.on.push("pdf_compress".into()); // PDF-Einträge: eigene Untergruppe
-        st.on.push("pdf_merge".into()); // noch ohne Werkzeug: erscheint nie
+        st.on.push("pdf_merge".into()); // nur bei mindestens zwei PDFs (#524)
         let ops = plan(&st, &[], &exe(), &s(&["--profile", "work"]), Lang::De).unwrap();
         let mut m = Mem::default();
         m.apply(&ops).unwrap();
@@ -409,7 +409,8 @@ mod tests {
         assert_eq!(m.get(&format!(r"{FILES_KEY}\shell\06open\command"), None).unwrap(), format!(r#"{E} --profile work --edit "%1""#));
         let pdf = format!(r"{FILES_KEY}\shell\50pdf");
         assert_eq!(m.exists(&pdf), super::super::PDF_TOOLS_READY);
-        assert_eq!(m.subkeys(&format!(r"{pdf}\shell")), ["11pdf_compress"], "„Zusammenfügen“ wartet noch auf sein Werkzeug");
+        assert_eq!(m.subkeys(&format!(r"{pdf}\shell")), ["10pdf_merge", "11pdf_compress"], "„Zusammenfügen“ hat sein Werkzeug (#524)");
+        assert_eq!(m.get(&format!(r"{pdf}\shell\10pdf_merge"), Some("MultiSelectModel")).as_deref(), Some("Player"));
         assert_eq!(m.get(&format!(r"{pdf}\shell\11pdf_compress\command"), None).unwrap(), format!(r#"{E} --profile work --ctx pdf_compress "%1""#));
         assert_eq!(m.get(&pdf, Some("AppliesTo")).as_deref(), Some("System.FileExtension:=.pdf"));
         // nur PDF-/Bild-Einträge: die Gruppe erscheint nur für passende Dateien

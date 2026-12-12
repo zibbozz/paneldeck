@@ -359,9 +359,9 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
 /// öffnen die Einträge das Fenster „PDF-Werkzeuge“ mit Werkzeug und Dateien vorbelegt (`app/ctxmenu.rs`).
 pub const PDF_TOOLS_READY: bool = true;
 
-/// PDF-Einträge, für die es noch kein Werkzeug gibt: „Zusammenfügen“ gehört nicht zu #524 Teil 1. Sie lassen sich nicht
-/// einschalten (die Einstellung zeigt den Grund), ein Aufruf über `--ctx` meldet es nur.
-pub const PDF_PENDING: &[&str] = &["pdf_merge"];
+/// PDF-Einträge, für die es noch kein Werkzeug gibt. Sie lassen sich nicht einschalten (die Einstellung zeigt den Grund),
+/// ein Aufruf über `--ctx` meldet es nur. Seit dem Werkzeug *PDFs zusammenfügen* (#524) leer.
+pub const PDF_PENDING: &[&str] = &[];
 
 /// Lässt sich der Eintrag in diesem Stand einschalten?
 pub fn available(e: &Entry) -> bool {
@@ -603,17 +603,19 @@ mod tests {
         }
         assert_eq!(serde_json::from_str::<W>(r#"{"c": 5}"#).unwrap().c, Settings::default());
         assert_eq!(serde_json::from_str::<W>(r#"{"c": {"adopted": true, "on": ["claude"]}}"#).unwrap().c.on, ["claude"]);
-        // PDF-Einträge mit den PDF-Werkzeugen (#524 Teil 1); „Zusammenfügen“ hat noch kein Werkzeug
+        // PDF-Einträge mit den PDF-Werkzeugen (#524), seit dem Werkzeug auch „Zusammenfügen“
         s.set("pdf_compress", true);
         s.set("pdf_merge", true);
         assert!(s.is_on("pdf_compress"));
-        assert!(!s.is_on("pdf_merge"), "ohne Werkzeug nie aktiv");
-        assert_eq!(s.enabled().iter().filter(|e| e.sub == Sub::Pdf).count(), 1);
+        assert!(s.is_on("pdf_merge"));
+        assert_eq!(s.enabled().iter().filter(|e| e.sub == Sub::Pdf).count(), 2);
     }
 
     #[test]
     fn pdf_entries_follow_the_pdf_tools() {
-        // #524 Teil 1 ist eingebaut: alle PDF-Einträge außer den wartenden lassen sich einschalten.
+        // #524 ist eingebaut: alle PDF-Einträge lassen sich einschalten (keiner wartet mehr, auch nicht „Zusammenfügen“).
+        assert!(PDF_PENDING.is_empty());
+        assert!(available(entry("pdf_merge").unwrap()));
         for e in ENTRIES.iter().filter(|e| e.sub == Sub::Pdf) {
             assert_eq!(available(e), !PDF_PENDING.contains(&e.id), "{}", e.id);
         }

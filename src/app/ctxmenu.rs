@@ -333,13 +333,15 @@ impl App {
 }
 
 /// Werkzeug des Fensters „PDF-Werkzeuge“ für einen Eintrag der Untergruppe „PDF ▸“ (`None` = kein Werkzeug in diesem
-/// Stand, z. B. „Zusammenfügen“). „Weitere PDF-Werkzeuge …“ wählt bei reinen Bildern, die *Bilder → PDF* lesen kann
+/// Stand). „Weitere PDF-Werkzeuge …“ wählt bei reinen Bildern, die *Bilder → PDF* lesen kann
 /// (JPG, JPEG, PNG, BMP, WebP), dieses Werkzeug, sonst bleibt die
 /// Auswahl des Fensters (Standard *Komprimieren*) – die Dateien sind in beiden Fällen vorbelegt.
 fn pdf_tool(id: &str, paths: &[String]) -> Option<Option<ToolKind>> {
     let only_images = !paths.is_empty() && paths.iter().all(|p| ctxmenu::Kinds::PdfImages.matches(p));
     match id {
         "pdf_compress" => Some(Some(ToolKind::Compress)),
+        // Reihenfolge = Reihenfolge der Auswahl, wie Explorer/Dateimanager sie übergeben (im Fenster änderbar)
+        "pdf_merge" => Some(Some(ToolKind::Merge)),
         "images_to_pdf" => Some(Some(ToolKind::ImagesToPdf)),
         "pdf_to_images" => Some(Some(ToolKind::PdfToImages)),
         "pdf_tools" => Some(only_images.then_some(ToolKind::ImagesToPdf)),
@@ -364,8 +366,8 @@ mod tests {
         assert_eq!(pdf_tool("pdf_tools", &s(&["a.pdf", "b.png"])), Some(None), "gemischt: Auswahl des Fensters bleibt");
         assert_eq!(pdf_tool("pdf_tools", &s(&["a.png", "b.gif"])), Some(None), "GIF kann Bilder → PDF nicht lesen");
         assert_eq!(pdf_tool("pdf_tools", &s(&["a.pdf"])), Some(None));
-        // „Zusammenfügen“ hat noch kein Werkzeug – passend dazu lässt es sich nicht einschalten.
-        assert_eq!(pdf_tool("pdf_merge", &s(&["a.pdf", "b.pdf"])), None);
+        // „Zusammenfügen“ (#524): Werkzeug Zusammenfügen, Dateien in der übergebenen Reihenfolge
+        assert_eq!(pdf_tool("pdf_merge", &s(&["b.pdf", "a.pdf"])), Some(Some(ToolKind::Merge)));
         // Jeder einschaltbare PDF-Eintrag führt zu den PDF-Werkzeugen, jeder gesperrte nicht.
         for e in ctxmenu::ENTRIES.iter().filter(|e| e.sub == Sub::Pdf) {
             assert_eq!(pdf_tool(e.id, &s(&["x.pdf"])).is_some(), ctxmenu::available(e), "{}", e.id);
