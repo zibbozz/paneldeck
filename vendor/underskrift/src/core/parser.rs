@@ -8,6 +8,45 @@ use lopdf::{Document, Object, ObjectId};
 
 use crate::error::CoreError;
 
+/// Paneldeck patch: the CMS bytes of a `/Contents` hex string without the zero padding of the placeholder.
+///
+/// Upstream popped every trailing `0x00` byte. A DER-encoded CMS whose last content byte is `0x00` (the end of the
+/// signature value – about one signature in 256) lost that byte and could no longer be parsed, so a valid signature
+/// was reported as invalid. The length is now taken from the outer DER header (`SEQUENCE`, definite length); only if
+/// that is not possible (BER indefinite length, broken header) the old trimming is used.
+pub fn cms_without_padding(contents: &[u8]) -> Vec<u8> {
+    if let Some(len) = der_total_len(contents) {
+        if len <= contents.len() && contents[len..].iter().all(|&b| b == 0) {
+            return contents[..len].to_vec();
+        }
+    }
+    let mut data = contents.to_vec();
+    while data.last() == Some(&0) {
+        data.pop();
+    }
+    data
+}
+
+/// Total length (header + content) of the DER `SEQUENCE` at the start of `b`, if it has a definite length.
+fn der_total_len(b: &[u8]) -> Option<usize> {
+    if *b.first()? != 0x30 {
+        return None;
+    }
+    let first = *b.get(1)? as usize;
+    if first < 0x80 {
+        return Some(2 + first);
+    }
+    let n = first & 0x7f;
+    if n == 0 || n > 4 {
+        return None; // indefinite length (BER) or absurdly long
+    }
+    let mut len = 0usize;
+    for i in 0..n {
+        len = (len << 8) | *b.get(2 + i)? as usize;
+    }
+    Some(2 + n + len)
+}
+
 /// Structural metadata extracted from a parsed PDF, needed to initialize
 /// the [`IncrementalWriter`](super::incremental::IncrementalWriter).
 #[derive(Debug, Clone)]
@@ -155,14 +194,8 @@ pub fn extract_signatures(doc: &Document) -> Result<Vec<ExistingSignature>, Core
         // The Contents value is zero-padded to fill the reserved space,
         // so we trim trailing zero bytes to get the actual DER-encoded CMS.
         let contents = match sig_dict.get(b"Contents").and_then(Object::as_str) {
-            Ok(bytes) => {
-                let mut data = bytes.to_vec();
-                // Trim trailing zeros (padding)
-                while data.last() == Some(&0) {
-                    data.pop();
-                }
-                data
-            }
+            // Paneldeck patch: strip the padding by the DER length, not by popping every trailing zero.
+            Ok(bytes) => cms_without_padding(bytes),
             Err(_) => continue,
         };
 

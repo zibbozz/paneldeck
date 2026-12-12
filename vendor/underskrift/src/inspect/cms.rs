@@ -46,11 +46,8 @@ pub fn extract_cms_by_object(pdf_data: &[u8], obj_num: u32) -> Result<Vec<u8>, I
         .map_err(|_| InspectError::NoContents(obj_num))?;
 
     // lopdf already decodes the hex string to raw bytes.
-    // Strip trailing zero-padding.
-    let mut data = contents.to_vec();
-    while data.last() == Some(&0) {
-        data.pop();
-    }
+    // Paneldeck patch: strip the zero padding by the DER length, not by popping every trailing zero.
+    let data = crate::core::parser::cms_without_padding(contents);
 
     if data.is_empty() {
         return Err(InspectError::EmptyContents(obj_num));

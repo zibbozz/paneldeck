@@ -18,6 +18,11 @@ Changes (marked "Paneldeck patch" in the source):
   The two time helpers only used by that code (`chrono_to_der_datetime`, `parse_generalized_time_bytes`) carry
   `#[cfg_attr(not(feature = "tsp"), allow(dead_code))]`.
 - `[[example]]`/`[[test]]`/`[[bench]]` targets are removed (their files are not copied).
+- Zero padding of `/Contents` (`src/core/parser.rs` `cms_without_padding`, used by `core/parser.rs`,
+  `verify/extractor.rs` and `inspect/cms.rs`): upstream popped every trailing `0x00`, which also removed the last byte
+  of a CMS whose signature value ends with `0x00` (about 1 in 256 signatures) – the signature then could not be parsed
+  and was reported as invalid. The CMS length is now read from the outer DER header; the old trimming is only the
+  fallback for an indefinite (BER) length.
 
 To update: copy the new crate source (`src/`, `Cargo.toml`, `README.md`) over this folder, re-apply the
 `Cargo.toml` changes, rebuild and check that `cargo tree -i reqwest` finds nothing.

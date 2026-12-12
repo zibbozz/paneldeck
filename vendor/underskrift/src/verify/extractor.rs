@@ -157,14 +157,8 @@ pub fn extract_signatures_from_doc(doc: &Document) -> Result<Vec<ExtractedSignat
         // lopdf parses the hex string into raw bytes for us.
         // We strip trailing zero padding to get the actual DER.
         let cms_bytes = match sig_dict.get(b"Contents").and_then(Object::as_str) {
-            Ok(bytes) => {
-                let mut data = bytes.to_vec();
-                // Trim trailing zeros (padding from the hex placeholder)
-                while data.last() == Some(&0) {
-                    data.pop();
-                }
-                data
-            }
+            // Paneldeck patch: strip the padding by the DER length, not by popping every trailing zero.
+            Ok(bytes) => crate::core::parser::cms_without_padding(bytes),
             Err(_) => continue,
         };
 

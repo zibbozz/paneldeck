@@ -248,3 +248,22 @@ fn run_now_rejects_waiting_futures() {
     assert_eq!(run_now(async { 5 }).unwrap(), 5);
     assert!(run_now(std::future::pending::<()>()).is_err());
 }
+
+#[test]
+fn cms_padding_is_stripped_by_der_length() {
+    // Paneldeck-Patch in vendor/underskrift: Eine CMS, deren letztes Byte 0x00 ist (Ende des Signaturwerts, etwa jede
+    // 256. Signatur), darf beim Abschneiden der Null-Auffüllung kein Byte verlieren – sonst gilt die Signatur als
+    // ungültig (zeigte sich als seltener Fehlschlag der Signier-Tests).
+    use underskrift::core::parser::cms_without_padding;
+    let short = [0x30, 0x03, 0x02, 0x01, 0x00];
+    assert_eq!(cms_without_padding(&[&short[..], &[0u8; 16]].concat()), short.to_vec());
+    assert_eq!(cms_without_padding(&short), short.to_vec());
+    let mut long = vec![0x30, 0x81, 0x81];
+    long.extend(std::iter::repeat_n(0x5a, 0x80));
+    long.push(0x00);
+    assert_eq!(cms_without_padding(&[&long[..], &[0u8; 300]].concat()), long);
+    // Unbestimmte Länge (BER) oder kaputter Kopf: wie bisher alle Nullen am Ende weg.
+    assert_eq!(cms_without_padding(&[0x30, 0x80, 0x01, 0x00, 0x00]), vec![0x30, 0x80, 0x01]);
+    assert_eq!(cms_without_padding(&[0x30, 0x10, 0x01, 0x00]), vec![0x30, 0x10, 0x01]);
+    assert!(cms_without_padding(&[0u8; 8]).is_empty());
+}
