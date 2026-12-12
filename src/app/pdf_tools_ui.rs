@@ -360,6 +360,21 @@ impl App {
         }
     }
 
+    /// Aus dem Kontextmenü (#525): wie [`App::pdf_tools_open`], aber die Explorer-Auswahl ersetzt die Dateiliste eines
+    /// ruhenden Fensters (samt Bericht des letzten Laufs); läuft gerade ein Auftrag, werden die Dateien nur angehängt.
+    /// `tool = None` lässt das gewählte Werkzeug stehen. Gestartet wird nie von selbst.
+    pub(crate) fn pdf_tools_open_ctx(&mut self, tool: Option<ToolKind>, files: Vec<PathBuf>) {
+        if let Some(ui) = self.pdf_tools.as_mut()
+            && ui.running.is_none()
+        {
+            ui.files.clear();
+            ui.log.clear();
+            ui.error = None;
+            ui.done = None;
+        }
+        self.pdf_tools_open(tool, files);
+    }
+
     pub(super) fn pdf_tools_ui(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.pdf_tools.take() else { return };
         let lang = self.settings.language;

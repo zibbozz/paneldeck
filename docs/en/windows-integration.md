@@ -38,7 +38,11 @@ Starts Paneldeck minimized in the tray after login (`"<exe>" --tray`, Run value 
 | Compare two files | exactly two files | `--ctx compare` – diff in the editor |
 | Use as input image (img2img) | one image | `--ctx img2img` – *Local AI → Images* |
 | Hand to a chat | files | `--ctx to_chat` – dialog *New chat*, the paths are in the input field |
-| PDF ▸ (merge, compress, images ↔ PDF, more PDF tools …) | PDFs/images | prepared; can be switched on once the PDF tools are included |
+| PDF ▸ Compress PDF | PDFs | `--ctx pdf_compress` – window [PDF tools](pdf-tools.md) with *Compress* and the files filled in |
+| PDF ▸ Images → PDF | images | `--ctx images_to_pdf` – window *PDF tools* with *Images → PDF* |
+| PDF ▸ PDF → images | PDFs | `--ctx pdf_to_images` – window *PDF tools* with *PDF → images* |
+| PDF ▸ More PDF tools … | PDFs/images | `--ctx pdf_tools` – window *PDF tools* with the files (only images: *Images → PDF*) |
+| PDF ▸ Merge PDFs | at least two PDFs | not available yet (there is no merge tool yet); cannot be switched on |
 
 All entries are **off by default** except the ones you had before 3.11.0 (see below). The commands are `"<exe>" [instance options] <call> "<path>"`. Explorer starts one process per selected file; Paneldeck collects the calls of the same entry within 300 ms (2.5 s right after its own start) and runs them once with all paths. Only Paneldeck checks the type and count again – a wrong call shows a notice.
 

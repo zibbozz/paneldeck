@@ -2,7 +2,7 @@
 
 # PDF-Werkzeuge
 
-Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht und erkennt Text in PDFs – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). *(Seit 3.11.0.)*
+Das Fenster **PDF-Werkzeuge** wandelt um, komprimiert, schützt, vergleicht und erkennt Text in PDFs – eine Datei oder viele auf einmal. Geöffnet wird es im Reiter Editor: Menü *Werkzeuge → PDF-Werkzeuge …* – oder gleich mit einem Werkzeug: *Werkzeuge → PDF: Komprimieren …* usw. Die Befehlspalette hat dieselben Einträge (`PDF: …`). Aus dem Explorer bzw. Dateimanager: Die Kontextmenü-Gruppe *Paneldeck ▸ PDF ▸* öffnet das Fenster mit Werkzeug und markierten Dateien vorbelegt – die Einträge schaltest du unter *Einstellungen → Allgemein → Kontextmenü* ein ([Windows-Integration](windows-integration.md)). Der Lauf startet immer erst mit deinem Klick auf **Start**. *(Seit 3.11.0.)*
 
 Links steht die Werkzeugliste mit Suchfeld. Rechts: die Dateien, die Optionen des Werkzeugs, die Ausgabe und **Start**. Darunter zeigt eine Zeile je Datei das Ergebnis, die geschriebenen Dateien (Klick = im Ordner zeigen) und Hinweise.
 

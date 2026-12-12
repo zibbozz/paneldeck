@@ -1285,6 +1285,15 @@ $wait
   Set-Level 'Control'
   $sp = @((Rpc 'tools/list').result.tools | Where-Object { ($_.name -match 'system_?prompt') -or ($_.inputSchema.properties.PSObject.Properties.Name -contains 'system_prompt') -or ($_.inputSchema.properties.PSObject.Properties.Name -contains 'user_prompt') })
   Check '#479: kein MCP-Werkzeug setzt einen Chat-Systemprompt (weder Name noch Parameter system_prompt)' ($sp.Count -eq 0) (($sp | ForEach-Object name) -join ',')
+  # #525: kein MCP-Werkzeug aendert das Kontextmenue (Sicherheitsfunktion, nur die Einstellungsseite schreibt es): kein
+  # Werkzeugname und kein Parameter dafuer, auch nicht auf Stufe Steuern; settings.json -> context_menu bleibt aus.
+  $cmTools = @((Rpc 'tools/list').result.tools | Where-Object { ($_.name -match 'ctx|context_?menu|shell_?menu|explorer|win11') -or (@($_.inputSchema.properties.PSObject.Properties.Name) | Where-Object { $_ -match '^(ctx|context_?menu|shell_?menu|win11|profile_submenu)$' }) })
+  Check '#525: kein MCP-Werkzeug aendert das Kontextmenue (weder Name noch Parameter)' ($cmTools.Count -eq 0) (($cmTools | ForEach-Object name) -join ',')
+  $cmFt = Tool 'find_tool' @{ query = 'context menu explorer'; limit = 10 }
+  $cmHits = @($cmFt.data.tools | Where-Object { $_.name -match 'ctx|context_?menu|shell_?menu|explorer|win11' })
+  Check '#525: find_tool findet kein Kontextmenue-Werkzeug' ((-not $cmFt.err) -and $cmHits.Count -eq 0) (($cmHits | ForEach-Object name) -join ',')
+  $cmSj = [IO.File]::ReadAllText("$data\settings.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
+  Check '#525: settings.json context_menu der Testkopie: nichts an, kein Windows-11-Menue' (($cmSj.PSObject.Properties.Name -contains 'context_menu') -and @($cmSj.context_menu.on).Count -eq 0 -and -not $cmSj.context_menu.win11) ($cmSj.context_menu | ConvertTo-Json -Compress)
   Set-Level 'Read'
 
   Write-Host "== Aufgaben-Werkzeuge: Projekte und Tickets (Expertenmodus an)" -ForegroundColor Cyan

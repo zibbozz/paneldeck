@@ -350,12 +350,17 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
 }
 
 /// Sind die PDF-Werkzeuge (#524) in diesem Stand eingebaut? Solange nicht, lassen sich die Einträge der Untergruppe
-/// „PDF ▸“ nicht einschalten (die Einstellung zeigt den Grund) und ein Aufruf meldet es nur.
-pub const PDF_TOOLS_READY: bool = false;
+/// „PDF ▸“ nicht einschalten (die Einstellung zeigt den Grund) und ein Aufruf meldet es nur. Seit 3.11.0 (#524 Teil 1)
+/// öffnen die Einträge das Fenster „PDF-Werkzeuge“ mit Werkzeug und Dateien vorbelegt (`app/ctxmenu.rs`).
+pub const PDF_TOOLS_READY: bool = true;
+
+/// PDF-Einträge, für die es noch kein Werkzeug gibt: „Zusammenfügen“ gehört nicht zu #524 Teil 1. Sie lassen sich nicht
+/// einschalten (die Einstellung zeigt den Grund), ein Aufruf über `--ctx` meldet es nur.
+pub const PDF_PENDING: &[&str] = &["pdf_merge"];
 
 /// Lässt sich der Eintrag in diesem Stand einschalten?
 pub fn available(e: &Entry) -> bool {
-    e.sub != Sub::Pdf || PDF_TOOLS_READY
+    e.sub != Sub::Pdf || (PDF_TOOLS_READY && !PDF_PENDING.contains(&e.id))
 }
 
 /// Einstellung `context_menu` in `settings.json` (seit 3.11.0). Fehlt sie (Update von einer älteren Version), übernimmt
@@ -593,9 +598,28 @@ mod tests {
         }
         assert_eq!(serde_json::from_str::<W>(r#"{"c": 5}"#).unwrap().c, Settings::default());
         assert_eq!(serde_json::from_str::<W>(r#"{"c": {"adopted": true, "on": ["claude"]}}"#).unwrap().c.on, ["claude"]);
-        // PDF-Einträge erst mit den PDF-Werkzeugen
+        // PDF-Einträge mit den PDF-Werkzeugen (#524 Teil 1); „Zusammenfügen“ hat noch kein Werkzeug
+        s.set("pdf_compress", true);
         s.set("pdf_merge", true);
-        assert_eq!(s.is_on("pdf_merge"), PDF_TOOLS_READY);
+        assert!(s.is_on("pdf_compress"));
+        assert!(!s.is_on("pdf_merge"), "ohne Werkzeug nie aktiv");
+        assert_eq!(s.enabled().iter().filter(|e| e.sub == Sub::Pdf).count(), 1);
+    }
+
+    #[test]
+    fn pdf_entries_follow_the_pdf_tools() {
+        // #524 Teil 1 ist eingebaut: alle PDF-Einträge außer den wartenden lassen sich einschalten.
+        for e in ENTRIES.iter().filter(|e| e.sub == Sub::Pdf) {
+            assert_eq!(available(e), !PDF_PENDING.contains(&e.id), "{}", e.id);
+        }
+        for id in PDF_PENDING {
+            assert_eq!(entry(id).map(|e| e.sub), Some(Sub::Pdf), "{id}");
+        }
+        assert!(ENTRIES.iter().filter(|e| e.sub == Sub::Main).all(available));
+        // Kein Eintrag für Schwärzen/Signieren/Schützen/OCR (Entscheidung Kontextmenü-Interview Runde 1).
+        for id in ["pdf_redact", "pdf_sign", "pdf_protect", "pdf_ocr"] {
+            assert!(entry(id).is_none(), "{id}");
+        }
     }
 
     #[test]

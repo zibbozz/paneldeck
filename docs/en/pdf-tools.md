@@ -2,7 +2,7 @@
 
 # PDF tools
 
-The window **PDF tools** converts, compresses, protects, compares and recognizes PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). *(Since 3.11.0.)*
+The window **PDF tools** converts, compresses, protects, compares and recognizes PDFs – one file or many at once. Open it from the Editor tab: menu *Tools → PDF tools …* – or pick a tool directly: *Tools → PDF: Compress …* and so on. The command palette has the same entries (`PDF: …`). From Explorer or the file manager: the context menu group *Paneldeck ▸ PDF ▸* opens the window with the tool and the selected files filled in – switch the entries on under *Settings → General → Context menu* ([Windows integration](windows-integration.md)). The run always starts with your click on **Start**. *(Since 3.11.0.)*
 
 On the left is the tool list with a search field. On the right: the files, the options of the tool, the output and **Start**. Below, a line per file shows the result, the files written (click = show in folder) and notes.
 

@@ -6,6 +6,7 @@
 
 use super::settings_items::{self as items, block, note, srow_hint, RowCx};
 use super::*;
+use super::pdf_tools_ui::ToolKind;
 use crate::ctxmenu::{self, Call, Sub, Target};
 use crate::platform::process::PeerChain;
 use std::time::Instant;
@@ -196,10 +197,17 @@ impl App {
                 self.set_mode(titlebar::Mode::LocalAi);
                 self.img_set_input(std::path::Path::new(&first));
             }
-            _ => {
-                // PDF ▸ (#524): erst mit den PDF-Werkzeugen.
-                self.notify_text(format!("{}: {}", e.label(lang), lang.t("Die PDF-Werkzeuge sind in dieser Version noch nicht enthalten.", "The PDF tools are not part of this version yet.")));
-            }
+            id => match pdf_tool(id, &paths) {
+                // PDF ▸ (#524 Teil 1): Fenster „PDF-Werkzeuge“ mit Werkzeug und Dateien vorbelegt; gestartet wird dort per
+                // Klick (Ausgabe, Optionen und Überschreiben sieht der Nutzer vorher).
+                Some(tool) => {
+                    self.want_focus = None;
+                    self.pdf_tools_open_ctx(tool, paths.iter().map(std::path::PathBuf::from).collect());
+                }
+                None => {
+                    self.notify_text(format!("{}: {}", e.label(lang), lang.t("Dafür gibt es in dieser Version noch kein PDF-Werkzeug.", "There is no PDF tool for this in this version yet.")));
+                }
+            },
         }
     }
 
@@ -259,7 +267,13 @@ impl App {
                             changed = true;
                         }
                         ui.label(e.label(lang));
-                        let hint = if ok { e.hint(lang) } else { lang.t("Kommt mit den PDF-Werkzeugen.", "Comes with the PDF tools.") };
+                        let hint = if ok {
+                            e.hint(lang)
+                        } else if !ctxmenu::PDF_TOOLS_READY {
+                            lang.t("Kommt mit den PDF-Werkzeugen.", "Comes with the PDF tools.")
+                        } else {
+                            lang.t("Kommt später – das Werkzeug dafür gibt es noch nicht.", "Comes later – there is no tool for it yet.")
+                        };
                         ui.label(RichText::new(hint).small().color(style::dim(ui)));
                     });
                 }
@@ -314,6 +328,49 @@ impl App {
         }
         if !self.hooks_msg.is_empty() && cx.plain() {
             ui.colored_label(Color32::LIGHT_RED, &self.hooks_msg);
+        }
+    }
+}
+
+/// Werkzeug des Fensters „PDF-Werkzeuge“ für einen Eintrag der Untergruppe „PDF ▸“ (`None` = kein Werkzeug in diesem
+/// Stand, z. B. „Zusammenfügen“). „Weitere PDF-Werkzeuge …“ wählt bei reinen Bildern *Bilder → PDF*, sonst bleibt die
+/// Auswahl des Fensters (Standard *Komprimieren*) – die Dateien sind in beiden Fällen vorbelegt.
+fn pdf_tool(id: &str, paths: &[String]) -> Option<Option<ToolKind>> {
+    let only_images = !paths.is_empty() && paths.iter().all(|p| ctxmenu::Kinds::Images.matches(p));
+    match id {
+        "pdf_compress" => Some(Some(ToolKind::Compress)),
+        "images_to_pdf" => Some(Some(ToolKind::ImagesToPdf)),
+        "pdf_to_images" => Some(Some(ToolKind::PdfToImages)),
+        "pdf_tools" => Some(only_images.then_some(ToolKind::ImagesToPdf)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn pdf_entries_open_the_pdf_tools() {
+        assert_eq!(pdf_tool("pdf_compress", &s(&["a.pdf", "b.PDF"])), Some(Some(ToolKind::Compress)));
+        assert_eq!(pdf_tool("images_to_pdf", &s(&["a.png", "b.jpg"])), Some(Some(ToolKind::ImagesToPdf)));
+        assert_eq!(pdf_tool("pdf_to_images", &s(&["a.pdf"])), Some(Some(ToolKind::PdfToImages)));
+        assert_eq!(pdf_tool("pdf_tools", &s(&["a.png", "B.JPEG"])), Some(Some(ToolKind::ImagesToPdf)), "nur Bilder");
+        assert_eq!(pdf_tool("pdf_tools", &s(&["a.pdf", "b.png"])), Some(None), "gemischt: Auswahl des Fensters bleibt");
+        assert_eq!(pdf_tool("pdf_tools", &s(&["a.pdf"])), Some(None));
+        // „Zusammenfügen“ hat noch kein Werkzeug – passend dazu lässt es sich nicht einschalten.
+        assert_eq!(pdf_tool("pdf_merge", &s(&["a.pdf", "b.pdf"])), None);
+        // Jeder einschaltbare PDF-Eintrag führt zu den PDF-Werkzeugen, jeder gesperrte nicht.
+        for e in ctxmenu::ENTRIES.iter().filter(|e| e.sub == Sub::Pdf) {
+            assert_eq!(pdf_tool(e.id, &s(&["x.pdf"])).is_some(), ctxmenu::available(e), "{}", e.id);
+        }
+        // Einträge außerhalb von „PDF ▸“ gehen nie hierher.
+        for e in ctxmenu::ENTRIES.iter().filter(|e| e.sub == Sub::Main) {
+            assert_eq!(pdf_tool(e.id, &s(&["x.pdf"])), None, "{}", e.id);
         }
     }
 }
