@@ -1590,6 +1590,15 @@ impl App {
                     Out::Later
                 }
             },
+            // PDF lesen (#523): Struktur jetzt, Text über PDFium im Hilfsthread (mit Frist) – die Oberfläche wartet nie.
+            "pdf_read" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_pdf_read(ctx, args, hidden)) {
+                Err(e) => Out::Now(Err(e)),
+                Ok(rx) => {
+                    self.mcp.pending.push(PendingMcp { reply: reply.clone(), tool: tool.to_string(), args: args.clone(), caller, how, session: 0, deadline: Instant::now() + Duration::from_secs(30), req: self.mcp.cur_req.clone(), cancel: self.mcp.cur_cancel.clone(), kind: Pend::Job { rx } });
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    Out::Later
+                }
+            },
             // Editor-Reiter (#54): Schalter und Pfadregeln in `editor_svc::tools`.
             // `format_file` (#381): im Hilfsthread, die Antwort kommt in einem späteren Bild.
             "format_file" => match self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_format_start(ctx, args, &hidden)) {

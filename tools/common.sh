@@ -66,6 +66,14 @@ fetch_conpty() {
     || { echo "ConPTY konnte nicht geholt oder geprüft werden (tools/fetch-conpty.ps1)"; exit 1; }
 }
 
+# PDF-Engine (#523): gepinnte PDFium-Bibliothek und LICENSE-PDFium.txt nach <ordner>. Lädt das Archiv nur auf dem Build-Rechner
+# (Cache, sonst Download), prüft es gegen den GitHub-Digest und die Bibliothek gegen files[].sha256 in tools/pdfium.json.
+stage_pdfium() { # stage_pdfium <plattform> <ordner>
+  mkdir -p "$2"
+  PYTHONUTF8=1 "$PY" -I tools/pdfium.py fetch "$1" >/dev/null || { echo "PDFium ($1) konnte nicht geholt oder geprüft werden (tools/pdfium.py)"; exit 1; }
+  PYTHONUTF8=1 "$PY" -I tools/pdfium.py stage "$1" "$(abspath "$2")"
+}
+
 # Absoluter Pfad in der Schreibweise des Zielprogramms (Windows-Programme wollen C:/..., nicht /c/...).
 abspath() {
   # (NSIS' `File` findet Pfade mit Schrägstrichen nicht → unter Windows Backslashes liefern.)

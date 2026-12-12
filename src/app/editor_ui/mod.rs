@@ -33,6 +33,12 @@ mod select_tests;
 mod menu;
 mod marks;
 mod panes;
+// PDF-Reiter (#523)
+mod pdf_app;
+pub(crate) mod pdf_dialogs;
+pub(crate) mod pdf_sign;
+pub(crate) mod pdf_tab;
+pub(crate) mod pdf_view;
 mod persist;
 pub(crate) mod smart;
 pub(crate) mod smart_agent;
@@ -116,6 +122,8 @@ pub(crate) struct EditorPrefs {
     pub smart_format: SmartFormatPrefs,
     /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
     pub smart_emmet: bool,
+    /// PDF im Editor (#523): Autor neuer Anmerkungen.
+    pub pdf: crate::pdf::PdfSettings,
 }
 
 /// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
@@ -194,6 +202,7 @@ impl Default for EditorPrefs {
             smart_bulb: Some(std::time::Duration::from_millis(250)),
             smart_format: SmartFormatPrefs::default(),
             smart_emmet: false,
+            pdf: Default::default(),
         }
     }
 }

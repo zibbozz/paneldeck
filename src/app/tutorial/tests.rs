@@ -174,7 +174,7 @@ enum Home {
 fn home(s: Spot) -> Home {
     use Spot::*;
     match s {
-        TabEditor => Home::Settings(Page::EditorGeneral),
+        TabEditor | EditorPdf => Home::Settings(Page::EditorGeneral),
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
@@ -321,6 +321,15 @@ fn the_extra_folders_step_names_the_dialog_row_and_multi_edit() {
     assert!(steps::whats_new_steps("3.9.0", "3.10.0").iter().any(|s| s.id == "chat.local_ai_folders"));
 }
 
+/// #523: Der PDF-Schritt ist neu in 3.11.0 und zeigt auf die Einstellung „PDF: Autor von Anmerkungen“.
+#[test]
+fn the_pdf_step_is_new_in_3_11_and_points_to_the_author_setting() {
+    let s = step("editor.pdf");
+    assert_eq!((s.since, s.spot), ("3.11.0", Some(Spot::EditorPdf)));
+    assert!(s.body.de.contains("Strg+S") && s.body.en.contains("Ctrl+S"));
+    assert!(steps::whats_new_steps("3.10.0", "3.11.0").iter().any(|s| s.id == "editor.pdf"));
+}
+
 /// #393: Der Schritt zur Stufe eines Modells erklärt die Werkzeugliste mit genau dem Kennzeichen, das die Liste in
 /// *Einstellungen → Modelle → Server & Modelle* neben standardmäßig ausgeschalteten Werkzeugen zeigt.
 /// #482: Der Schritt zur Build-Wahl zeigt auf *Einstellungen → Modelle → Server & Modelle*, nennt CPU als Standard, CUDA nur
@@ -417,7 +426,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0"].contains(&s.since))));
     // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
     let ai = ids("3.3.0", "3.5.0");
     assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");

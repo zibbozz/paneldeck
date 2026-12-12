@@ -2833,6 +2833,24 @@ c.close()
   $edJc = Join-Path $edDir 'tsconfig.json'; [IO.File]::WriteAllText($edJc, "{`n  // keep me`n  `"x`": 1,`n}`n", $utf8)
   $edBad = Join-Path $edDir 'bad.json'; [IO.File]::WriteAllText($edBad, "{`"a`": 1,,}`n", $utf8)
   $edX = Join-Path $edDir 'doc.xml'; [IO.File]::WriteAllText($edX, "<a><b>1</b><!-- c --></a>`n", $utf8)
+  # PDF (#523): eine Seite mit einem Textfeld "name", Querverweistabelle mit echten Offsets.
+  $edP = Join-Path $edDir 'form.pdf'
+  $pdfObjs = @(
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [4 0 R] >>',
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 700 300 720] /P 3 0 R /F 4 >>'
+  )
+  $pdfSb = New-Object Text.StringBuilder
+  [void]$pdfSb.Append("%PDF-1.7`n")
+  $pdfOff = @()
+  for ($i = 0; $i -lt $pdfObjs.Count; $i++) { $pdfOff += $pdfSb.Length; [void]$pdfSb.Append("$($i + 1) 0 obj`n$($pdfObjs[$i])`nendobj`n") }
+  $pdfX = $pdfSb.Length
+  [void]$pdfSb.Append("xref`n0 $($pdfObjs.Count + 1)`n0000000000 65535 f `n")
+  foreach ($o in $pdfOff) { [void]$pdfSb.Append(('{0:D10} 00000 n `n' -f $o)) }
+  [void]$pdfSb.Append("trailer`n<< /Size $($pdfObjs.Count + 1) /Root 1 0 R >>`nstartxref`n$pdfX`n%%EOF`n")
+  [IO.File]::WriteAllText($edP, $pdfSb.ToString(), [Text.Encoding]::ASCII)
+  $edPBytes = [IO.File]::ReadAllBytes($edP)
   $edBig = Join-Path $edDir 'big.log'
   $sw = New-Object IO.StreamWriter($edBig, $false, $utf8)
   for ($i = 1; $i -le 40000; $i++) { $sw.WriteLine("line $i of a large file generated at runtime for the editor smoke test") }
@@ -2855,6 +2873,8 @@ c.close()
   $el = Tool 'editor_list'
   Check 'Editor, Nur lesen: editor_list ohne offene Dokumente, Schalter gemeldet' (-not $el.err -and @($el.data.docs).Count -eq 0 -and $el.data.agents.open -eq $true) $el.text
   Check 'Editor, Nur lesen: editor_open verboten (Stufe)' ((Code (Tool 'editor_open' @{ path = $edA })) -eq 'forbidden')
+  Check 'PDF, Nur lesen: pdf_read in tools/list, pdf_fill/pdf_annotate nicht (#523)' ($names -contains 'pdf_read' -and $names -notcontains 'pdf_fill' -and $names -notcontains 'pdf_annotate') ($names -join ',')
+  Check 'PDF, Nur lesen: pdf_fill verboten (Stufe)' ((Code (Tool 'pdf_fill' @{ doc = 1; fields = @{ name = 'x' } })) -eq 'forbidden')
   # format_file (#381): validate ab Lesen, alles andere erst bei Steuern.
   Check 'Format, Nur lesen: format_file in tools/list' ($names -contains 'format_file') ($names -join ',')
   Check 'Format, Nur lesen: format_file op=format verboten (Stufe)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'format' })) -eq 'forbidden')
@@ -2875,6 +2895,9 @@ c.close()
   Check 'Editor, Schalter aus: editor_open forbidden mit Hinweis auf den Schalter' ((Code $eo) -eq 'forbidden' -and $eo.text -match 'Agents may open files|Agenten d') $eo.text
   Check 'Editor, Schalter aus: editor_edit forbidden' ((Code (Tool 'editor_edit' @{ doc = 1; old_text = 'a'; new_text = 'b' })) -eq 'forbidden')
   Check 'Editor, Schalter aus: editor_save forbidden' ((Code (Tool 'editor_save' @{ doc = 1 })) -eq 'forbidden')
+  $pf0 = Tool 'pdf_fill' @{ doc = 1; fields = @{ name = 'x' } }
+  Check 'PDF, Schalter aus: pdf_fill forbidden mit Hinweis auf den Schalter (#523)' ((Code $pf0) -eq 'forbidden' -and $pf0.text -match 'Agents may edit open files|Agenten d') $pf0.text
+  Check 'PDF, Schalter aus: pdf_annotate forbidden' ((Code (Tool 'pdf_annotate' @{ doc = 1; page = 1; type = 'note'; rect = @(10, 10, 30, 30) })) -eq 'forbidden')
   $ff = Tool 'format_file' @{ path = $edJ; op = 'format' }
   Check 'Format, Schalter aus: format_file op=format forbidden mit Hinweis auf den Schalter' ((Code $ff) -eq 'forbidden' -and $ff.text -match 'Agents may format|Agenten d') $ff.text
   Check 'Format: format_file ohne op -> bad_args' ((Code (Tool 'format_file' @{ path = $edJ })) -eq 'bad_args')
@@ -2976,6 +2999,25 @@ c.close()
   Check 'Format: XML format behaelt den Kommentar' (-not $fx.err -and $fx.data.kind -eq 'xml' -and (Tool 'editor_read' @{ doc = $edX }).data.text -match '<!-- c -->') $fx.text
   Check 'Format: XML sort_keys -> bad_args' ((Code (Tool 'format_file' @{ path = $edX; op = 'sort_keys' })) -eq 'bad_args')
   Check 'Format: Text ist weder JSON noch XML -> not_supported' ((Code (Tool 'format_file' @{ path = $edA; op = 'validate' })) -eq 'not_supported')
+  # PDF (#523): lesen, ausfuellen, Anmerkung - ungespeichert; Text-Werkzeuge lehnen PDFs ab, speichern nur der Nutzer.
+  $op = Tool 'editor_open' @{ path = $edP }
+  $P = $op.data.doc
+  Check 'PDF: editor_open oeffnet das PDF (kind = pdf)' (-not $op.err -and $op.data.kind -eq 'pdf') $op.text
+  Check 'PDF: editor_read auf PDF -> not_supported mit Hinweis auf pdf_read' ((Code (Tool 'editor_read' @{ doc = $P })) -eq 'not_supported')
+  Check 'PDF: pdf_read auf Textdatei -> not_supported' ((Code (Tool 'pdf_read' @{ doc = $A })) -eq 'not_supported')
+  $pr = Tool 'pdf_read' @{ doc = $P; text = $false }
+  Check 'PDF: pdf_read liefert Seiten, Feld und Hinweis untrusted' (-not $pr.err -and $pr.data.pages -eq 1 -and @($pr.data.fields | Where-Object { $_.name -eq 'name' -and $_.type -eq 'text' }).Count -eq 1 -and $pr.data.page_info[0].width -eq 595 -and $pr.data.note -match 'untrusted|vertrauensw') $pr.text
+  $prt = Tool 'pdf_read' @{ doc = $P }
+  Check 'PDF: pdf_read mit Text -> text oder text_error (ohne PDF-Engine)' (-not $prt.err -and ($null -ne $prt.data.text -or $prt.data.text_error)) $prt.text
+  Check 'PDF: pdf_fill unbekanntes Feld -> not_found' ((Code (Tool 'pdf_fill' @{ doc = $P; fields = @{ nope = 'x' } })) -eq 'not_found')
+  $pf = Tool 'pdf_fill' @{ doc = $P; fields = @{ name = 'SmokeValue42' } }
+  Check 'PDF: pdf_fill ungespeichert, vom Agenten markiert' (-not $pf.err -and $pf.data.dirty -eq $true -and $pf.data.agent_edited -eq $true) $pf.text
+  Check 'PDF: pdf_read zeigt den neuen Wert' (@((Tool 'pdf_read' @{ doc = $P; text = $false }).data.fields | Where-Object { $_.name -eq 'name' })[0].value[0] -eq 'SmokeValue42')
+  $pa = Tool 'pdf_annotate' @{ doc = $P; page = 1; type = 'note'; rect = @(500, 760, 520, 780); contents = 'smoke note' }
+  Check 'PDF: pdf_annotate setzt eine Notiz' (-not $pa.err -and $pa.data.annotations_on_page -eq 1 -and $pa.data.page -eq 1) $pa.text
+  Check 'PDF: pdf_annotate type link -> bad_args' ((Code (Tool 'pdf_annotate' @{ doc = $P; page = 1; type = 'link'; rect = @(0, 0, 10, 10) })) -eq 'bad_args')
+  Check 'PDF: editor_save auf PDF -> not_supported (nur der Nutzer speichert)' ((Code (Tool 'editor_save' @{ doc = $P })) -eq 'not_supported')
+  Check 'PDF: Datei auf der Platte unveraendert' ([Convert]::ToBase64String([IO.File]::ReadAllBytes($edP)) -eq [Convert]::ToBase64String($edPBytes))
   # Grosse Datei (zur Laufzeit erzeugt): lesen ja (gedeckelt), bearbeiten nein.
   $og = Tool 'editor_open' @{ path = $edBig }
   Check 'Editor: grosse Datei geoeffnet (large)' (-not $og.err -and $og.data.large -eq $true -and $og.data.lines -ge 40000) $og.text
@@ -2997,6 +3039,7 @@ c.close()
   Check 'Editor: mcp-log.jsonl nennt editor_*, aber keinen Dateiinhalt' ($log -match 'editor_edit' -and $log -notmatch 'BETA' -and $log -notmatch 'draft') ''
   Check 'Format: mcp-log.jsonl nennt format_file, aber keinen Dateiinhalt' ($log -match 'format_file' -and $log -notmatch 'keep me') ''
   Check 'Diagnosen: mcp-log.jsonl nennt get_diagnostics und fix_all' ($log -match 'get_diagnostics' -and $log -match 'fix_all') ''
+  Check 'PDF: mcp-log.jsonl nennt pdf_fill, aber keinen Feldwert' ($log -match 'pdf_fill' -and $log -notmatch 'SmokeValue42' -and $log -notmatch 'smoke note') ''
   $script:prestart = $null
 
   Write-Host "== Reiter Zeit (#164): Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage ueber MCP" -ForegroundColor Cyan

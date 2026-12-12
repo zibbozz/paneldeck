@@ -323,6 +323,11 @@ Section "$(NAME_Main)" SecMain
   ; paneldeck-ls läuft ggf. als Sprachserver: wie die übrigen Programmdateien per Umbenennen ersetzen
   !insertmacro InstallBusyFile "${LS_EXE}" "paneldeck-ls.exe"
 !endif
+!ifdef PDFIUM_DIR
+  ; PDF-Engine (#523): vor der .exe – die neue .exe lädt nur die Bibliothek, deren SHA-256 zu ihrem Pin passt; die bisherige
+  ; .exe meldet mit der neuen Bibliothek nur „PDFium fehlt“, bis sie ersetzt ist.
+  !insertmacro InstallBusyFile "${PDFIUM_DIR}\pdfium.dll" "pdfium.dll"
+!endif
   !insertmacro InstallBusyFile "${EXE}" "paneldeck.exe"
   File "..\README.md"
   File "..\README.de.md"
@@ -337,6 +342,9 @@ Section "$(NAME_Main)" SecMain
   File "..\assets\fonts\LICENSE-Lucide.txt"
   File "/oname=LICENSE-ConPTY.txt" "..\tools\license-extra\conpty-MIT.txt"
   File "/oname=NOTICE-ConPTY.md" "..\tools\license-extra\conpty-NOTICE.md"
+!ifdef PDFIUM_DIR
+  File "${PDFIUM_DIR}\LICENSE-PDFium.txt"
+!endif
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -830,6 +838,8 @@ Section "un.$(NAME_UnMain)" SecUnMain
   Delete /REBOOTOK "$INSTDIR\OpenConsole.exe.old*"
   Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe"
   Delete /REBOOTOK "$INSTDIR\paneldeck-ls.exe.old*"
+  Delete /REBOOTOK "$INSTDIR\pdfium.dll"
+  Delete /REBOOTOK "$INSTDIR\pdfium.dll.old*"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\README.de.md"
   Delete "$INSTDIR\Changelog.md"
@@ -842,6 +852,7 @@ Section "un.$(NAME_UnMain)" SecUnMain
   Delete "$INSTDIR\licenses\LICENSE-Lucide.txt"
   Delete "$INSTDIR\licenses\LICENSE-ConPTY.txt"
   Delete "$INSTDIR\licenses\NOTICE-ConPTY.md"
+  Delete "$INSTDIR\licenses\LICENSE-PDFium.txt"
   RMDir "$INSTDIR\licenses"
   ; Sprachpaket (#368): der Ordner gehört Paneldeck, ebenso Reste eines abgebrochenen bzw. nicht aufgeräumten Tauschs (G4)
   RMDir /r /REBOOTOK "$INSTDIR\langpack"

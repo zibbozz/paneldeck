@@ -29,6 +29,7 @@ Paneldeck ist aus freier Software aufgebaut. Die wichtigsten Bestandteile und ih
 | unicode-segmentation, unicode-width | Graphem-Grenzen und Spaltenbreiten im Editor | MIT oder Apache-2.0 |
 | ignore (mit globset, walkdir, same-file) | Suche in Dateien im Editor: Ordner durchlaufen mit `.gitignore`-Regeln | Unlicense oder MIT |
 | pdf-extract, lopdf (mit adobe-cmap-parser, cff-parser, type1-encoding-parser, postscript, euclid, nom, pom, rangemap, unicode-normalization und den RustCrypto-Crates aes, cbc, ecb, md-5, sha2 für verschlüsselte PDFs) | Text und Bilder aus PDFs für die Wissensdatenbank (#458) | MIT (die Hilfs-Crates: MIT oder Apache-2.0; tinyvec auch Zlib) |
+| pdfium-render (mit byteorder, console_error_panic_hook, console_log, either, itertools, maybe-owned, piston-float, utf16string, vecmath) | Anbindung der PDF-Engine PDFium für die PDF-Ansicht im Editor (#523); lopdf bearbeitet dort die Struktur (Formulare, Anmerkungen, Seiten) | MIT oder Apache-2.0 (piston-float, vecmath: MIT; byteorder: MIT oder Unlicense) |
 | chrono-tz (mit phf) | Weltuhren im Reiter „Zeit“: Zeitzonen aus der IANA-Datenbank | MIT oder Apache-2.0 |
 | rodio, cpal, hound | Klänge im Reiter „Zeit“ (nur Windows): Wiedergabe über WASAPI, WAV lesen | MIT oder Apache-2.0 (hound, cpal: Apache-2.0) |
 | symphonia (symphonia-core, -metadata, -bundle-mp3) | MP3 lesen für eigene Klangdateien im Reiter „Zeit“ (nur Windows) | MPL-2.0 |
@@ -152,6 +153,15 @@ Eigene Release-Datei `paneldeck-<version>-cuda-pack-sd.zip`, nur auf Klick gelad
 | NVIDIA-CUDA-Laufzeit 12.8: nur `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` (`sdcpp\cuda\`) | NVIDIA CUDA Toolkit EULA (weitergebbare Dateien, Attachment A) – https://docs.nvidia.com/cuda/eula/index.html |
 
 Kein weiterer Teil des CUDA-Toolkits und nicht der NVIDIA-Treiber. Die Texte stehen im Paket als `sdcpp\cuda\LICENSES.txt` (`tools/sdcpp.py cuda-licenses --check` in `release.sh`).
+
+## PDF-Engine PDFium (ab 3.11.0, #523)
+Für die PDF-Ansicht im Editor: `pdfium.dll` neben `paneldeck.exe` (Linux: `libpdfium.so` in `/usr/lib/paneldeck/` bzw. im Tarball neben dem Programm; macOS: `libpdfium-arm64.dylib` und `libpdfium-x86_64.dylib` in `Contents/Resources/pdfium/`), unverändert aus den Release-Archiven (V8-Variante) des gepinnten Builds `chromium/8193` von https://github.com/bblanchon/pdfium-binaries (Adressen, GitHub-Digests und der SHA-256 der Bibliothek in `tools/pdfium.json`, bereitgestellt mit `tools/pdfium.py`). Paneldeck lädt die Bibliothek nur per absolutem Pfad und nur, wenn ihr SHA-256 zum eingebauten Wert passt; PDF-JavaScript (V8) wird nie gestartet. `LICENSE-PDFium.txt` im Ordner `licenses/` (macOS `Contents/Resources/licenses/`, Linux-Pakete `/usr/share/doc/paneldeck/licenses/`) enthält die Lizenz von pdfium-binaries und alle Lizenztexte aus dem `licenses/`-Ordner des Archivs (PDFium und die eingebauten Bibliotheken).
+
+| Bestandteil | Lizenz |
+|---|---|
+| PDFium (https://pdfium.googlesource.com/pdfium/) | BSD-3-Clause (Teile Apache-2.0) |
+| pdfium-binaries (Build-Skripte) | MIT |
+| Eingebaute Drittbibliotheken (FreeType, HarfBuzz, libjpeg-turbo, OpenJPEG, libtiff, Little CMS, zlib, libpng, ICU, V8, Abseil, Highway, simdutf, fast_float, fp16, AGG 2.3, BigInt, fdlibm, dragonbox, LLVM libc, Strongtalk, inspector_protocol) | FreeType License (Wahl FTL statt GPL-2.0), MIT, IJG/BSD-3-Clause, BSD-2-Clause, libtiff, Zlib, libpng, Unicode/ICU, BSD-3-Clause, Apache-2.0 (mit LLVM-Ausnahme), Boost, Public Domain – alle Texte in `LICENSE-PDFium.txt` |
 
 ## Installer
 Das Setup wird mit NSIS erstellt (zlib/libpng-Lizenz).

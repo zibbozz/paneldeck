@@ -187,6 +187,23 @@ impl App {
         r
     }
 
+    /// MCP `pdf_read` (#523): Struktur jetzt, den Text (PDFium, mit Frist) im Hilfsthread – die Oberfläche wartet nie darauf.
+    pub(super) fn mcp_pdf_read(&mut self, ctx: &egui::Context, args: &Value, hidden: Vec<String>) -> Result<std::sync::mpsc::Receiver<Result<Value, (String, String)>>, (String, String)> {
+        let (plan, job) = {
+            let mut host = BridgeHost { app: self, hidden };
+            crate::editor_svc::pdf_tools::read_plan(&mut host, args)?
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let pages = plan.pages.clone();
+            let texts = job.map(|j| j(pages));
+            let _ = tx.send(Ok(crate::editor_svc::pdf_tools::read_finish(plan, texts)));
+            c.request_repaint();
+        });
+        Ok(rx)
+    }
+
     /// MCP `format_file` (#381) starten: Regeln prüfen (`tools::plan_format`; die Stufe nach `op` prüft der Hub bzw. die
     /// Werkzeug-Regeln des Chats), dann den Lauf im Hilfsthread. Liefert Lauf, Dokument und Befehl.
     pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<FormatStart, (String, String)> {
@@ -302,6 +319,12 @@ impl App {
         srow(ui, cx, "menu_bar", |ui| {
             style::toggle(ui, &mut self.settings.editor.menu_bar);
         });
+        // PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer).
+        let pdf_top = ui.cursor().min.y;
+        srow(ui, cx, "pdf_author", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.settings.editor.pdf.author).desired_width(200.0).char_limit(200));
+        });
+        super::tutorial::spot_since(ui, Spot::EditorPdf, pdf_top);
         // Mehrere Cursor (#394): alles standardmäßig aus, Mausgesten mit eigenen Schaltern.
         let (next, all, soft) = (self.binding_text("ed_next_occurrence"), self.binding_text("ed_all_occurrences"), self.binding_text("ed_soft_undo"));
         let k = |s: &str| if s.is_empty() { lang.t("(kein Kürzel)", "(no shortcut)").to_string() } else { crate::keys::pretty(s, lang == crate::state::Lang::De) };
@@ -866,6 +889,7 @@ impl App {
             smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
             smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
             smart_emmet: e.smart.emmet,
+            pdf: e.pdf.clone(),
         }
     }
 
@@ -1023,6 +1047,7 @@ fn doc_info(d: super::editor_ui::DocInfo) -> DocInfo {
             DiskState::InSync
         },
         active: d.active,
+        pdf: d.pdf,
     }
 }
 
@@ -1096,6 +1121,18 @@ impl EditorHost for BridgeHost<'_> {
 
     fn hidden(&self, path: &Path) -> bool {
         super::mcp::access_gate::path_hidden(path, &self.hidden)
+    }
+
+    fn pdf_state(&mut self, doc: u64) -> Option<crate::editor_svc::pdf_tools::PdfState> {
+        self.app.editor_pdf_state(doc)
+    }
+
+    fn pdf_apply(&mut self, doc: u64, label: &str, edit: crate::editor_svc::pdf_tools::PdfEdit) -> Result<Value, crate::pdf::PdfError> {
+        self.app.editor_pdf_apply(doc, label, edit)
+    }
+
+    fn pdf_text_job(&mut self, doc: u64) -> Option<crate::editor_svc::pdf_tools::TextJob> {
+        self.app.editor_pdf_text_job(doc)
     }
 }
 
