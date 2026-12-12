@@ -2904,7 +2904,7 @@ c.close()
   for ($i = 0; $i -lt $pdfObjs.Count; $i++) { $pdfOff += $pdfSb.Length; [void]$pdfSb.Append("$($i + 1) 0 obj`n$($pdfObjs[$i])`nendobj`n") }
   $pdfX = $pdfSb.Length
   [void]$pdfSb.Append("xref`n0 $($pdfObjs.Count + 1)`n0000000000 65535 f `n")
-  foreach ($o in $pdfOff) { [void]$pdfSb.Append(('{0:D10} 00000 n `n' -f $o)) }
+  foreach ($o in $pdfOff) { [void]$pdfSb.Append(("{0:D10} 00000 n `n" -f $o)) }
   [void]$pdfSb.Append("trailer`n<< /Size $($pdfObjs.Count + 1) /Root 1 0 R >>`nstartxref`n$pdfX`n%%EOF`n")
   [IO.File]::WriteAllText($edP, $pdfSb.ToString(), [Text.Encoding]::ASCII)
   $edPBytes = [IO.File]::ReadAllBytes($edP)
