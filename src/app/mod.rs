@@ -47,6 +47,7 @@ mod chat_agent_mode;
 mod chat_agent_ui;
 mod chat_ui;
 mod cleanup_ui;
+mod pdf_tools_ui;
 mod claude_status;
 mod data;
 mod dialogs;
@@ -497,6 +498,8 @@ enum Action {
     SaveActions(SaPaletteCmd),
     OpenTemplates,
     OpenCosts,
+    /// Fenster „PDF-Werkzeuge“ (#524), optional mit vorgewähltem Werkzeug (Befehls-Palette).
+    PdfTools(Option<pdf_tools_ui::ToolKind>),
     TemplateStart(usize),
     /// Vorlage starten, mit Ziel (Ordner, Bereich; #244).
     TemplateStartAt(usize, tpl_lib::TplAt),
@@ -1144,6 +1147,8 @@ pub struct App {
     backups_cache: Option<Vec<crate::backup::BackupInfo>>,
     /// Fenster „Aufräumen …“ bzw. Ergebnis eines beim Start ausgeführten Aufräumens (#307).
     cleanup: Option<cleanup_ui::CleanupUi>,
+    /// Fenster „PDF-Werkzeuge“ (#524).
+    pdf_tools: Option<pdf_tools_ui::PdfToolsUi>,
     backups_dirty: bool,
     confirm_restore: Option<PathBuf>,
     restore_error: Option<String>,
@@ -1594,6 +1599,7 @@ impl App {
             backup_msg: None,
             backups_cache: None,
             cleanup: cleanup_report.map(cleanup_ui::CleanupUi::with_report),
+            pdf_tools: None,
             backups_dirty: true,
             confirm_restore: None,
             restore_error: None,
@@ -4878,6 +4884,10 @@ impl App {
                 self.templates_open = true;
             }
             Action::OpenCosts => self.cost_open = true,
+            Action::PdfTools(tool) => {
+                self.want_focus = None;
+                self.pdf_tools_open(tool, Vec::new());
+            }
             Action::TemplateDeleteAsk(i) => {
                 if let Some(t) = self.templates.get(i) {
                     self.confirm_close = Some(closing::CloseAsk::new(closing::CloseTarget::DeleteTemplate(i, t.name.clone())));
@@ -5446,6 +5456,7 @@ impl eframe::App for App {
             self.restore_dialog(ctx);
         }
         self.cleanup_ui(ctx);
+        self.pdf_tools_ui(ctx);
         self.update_frame(ctx);
         // Tutorial (#143) zuletzt: liest die in diesem Bild gemeldeten Ziele und zeichnet über allem.
         self.tut_frame(ctx, &mut actions);

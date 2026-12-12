@@ -52,6 +52,7 @@ A tool above the current level returns `forbidden`. The level is checked in the 
 | `list_processes`, `read_process_output` | Read | The [process list](#process-list): entries with status, detected local addresses and error count; the output of an entry |
 | `start_process`, `stop_process`, `restart_process` | Control | Start, stop (Ctrl+C, after 5 s the whole tree) and restart an entry or a group of the process list |
 | `load_model` | Control | Load an added llama.cpp model (since 3.4.0) |
+| `pdf_tool` | Control | Run a [PDF tool](#pdf-tools) on files; results are always new files (since 3.11.0) |
 | `list_knowledge_bases`, `search_knowledge`, `read_knowledge` | Read | The [knowledge base](#knowledge-base): bases with documents, hybrid search, a chunk with neighbours (since 3.8.0) |
 | `list_image_models`, `get_image_job`, `read_image` | Control | Local image generation: installed image models, LoRAs, ControlNets, upscalers, text encoders and chain templates (ids, never paths), the state of an own image job, an image an agent generated (since 3.11.0; only with *Agents may generate images*) |
 | `generate_image` | Control | Generate images locally, queued behind the user's jobs (since 3.11.0; only with *Agents may generate images*) |
@@ -295,6 +296,15 @@ Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are a
 - **`create_stopwatch`** (Control): optional `name`, `start` (default `true`) → `stopwatch`.
 - **`control_stopwatch`** (Control): `stopwatch` (id) and `action` (`start`, `stop`, `lap`, `reset`) and/or `name` → `stopwatch`. `lap` on a stopped stopwatch gives `not_running`.
 - Errors: `bad_args` (unreadable time, weekday, duration, sound, range, `limit` or `offset`), `not_found` (unknown id or preset), `not_running`, `db_unavailable`, `db_error`. A stop or reset by an agent never asks the user about [time tracking](time.md#time-tracking-on-tickets).
+
+## PDF tools
+
+**`pdf_tool`** (Control, area *General*, since 3.11.0) runs one of the [PDF tools](pdf-tools.md) in the helper process and waits for the result. Parameters: `tool` – `images_to_pdf`, `text_to_pdf`, `pdf_to_text`, `pdf_to_markdown`, `pdf_to_images`, `extract_images`, `compress`, `compare` or `ocr` –, `files` (1–50 absolute paths whose extension fits the tool; `compare` exactly two PDFs), and depending on the tool `pages`, `dpi`, `format`, `quality`, `combine`, `markdown`, `page_separators`, `level` (`lossless`, `screen`, `standard`, `print`), `compare_text`, `compare_visual`, `engine` (`auto`, `ocrs`, `tesseract`), `languages`, `force`, `text_out` (`none`, `txt`, `md`) and `timeout_seconds` (10–3600, default 600; then the helper is stopped and the call returns `timeout`). The answer has `ok`, `failed` and `files` with `input`, `ok`, `outputs`, `message` and `notes` per file (plus `error` when the helper failed).
+
+- Results are always **new files** next to the source with the tool's suffix (`-compressed`, `-ocr`; conversions get the new extension, pages `-p1` …); an existing name gets ` (2)`. Nothing is overwritten, there is no target folder.
+- **Never** `protect`, `unlock`, `redact` or `sign` (`forbidden`), and a `password` is never accepted (`forbidden`) – password-protected PDFs fail per file.
+- Files in Paneldeck's data folder: `forbidden`; in a locked project: `project_locked`; in a project you may only read: `forbidden` / `project_level`. A missing file: `not_found`. The paths are checked as given and after resolving links.
+- For chats with local models the tool is off by default (tick it per model). PDF contents and messages are untrusted data.
 
 ## Knowledge base
 Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported, changed or deleted over MCP.

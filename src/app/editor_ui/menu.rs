@@ -1,4 +1,4 @@
-//! Menüleiste je Teilung (#381, 3.2.0): *Datei · Bearbeiten · Auswahl (#394, 3.3.0) · Ansicht · Format* (wie
+//! Menüleiste je Teilung (#381, 3.2.0): *Datei · Bearbeiten · Auswahl (#394, 3.3.0) · Ansicht · Format · Werkzeuge (#524)* (wie
 //! Notepad++/Sublime Text) über der
 //! Reiterleiste jeder Teilung. Die Einträge rufen die vorhandenen Befehle des Editors auf; Kürzel stehen rechtsbündig,
 //! nicht passende Einträge sind ausgegraut und sagen beim Überfahren warum. In schmalen Teilungen klappen die vier Menüs
@@ -288,14 +288,29 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     }
     format.push(Entry::Item(fos));
 
+    // ---- Werkzeuge (#524): *PDF-Werkzeuge …* und jedes PDF-Werkzeug einzeln (öffnet das Fenster mit dem Werkzeug).
+    let mut tools = Vec::new();
+    let mut pdf = item("pdf_tools", lang.t("PDF-Werkzeuge …", "PDF tools …"), String::new(), f(Cmd::OpenPdfTools(None)));
+    pdf.tip = Some(lang.t("Umwandeln, Komprimieren, Schützen, Vergleichen, OCR – auch für viele Dateien", "Convert, compress, protect, compare, OCR – also for many files").to_string());
+    tools.push(Entry::Item(pdf));
+    tools.push(Entry::Sep);
+    for (t, id) in super::super::pdf_tools_ui::ToolKind::ALL.into_iter().zip(PDF_TOOL_IDS) {
+        tools.push(Entry::Item(item(id, format!("PDF: {} …", t.label(lang)), String::new(), f(Cmd::OpenPdfTools(Some(t))))));
+    }
+
     vec![
         Menu { id: "file", title: lang.t("Datei", "File"), entries: file },
         Menu { id: "edit", title: lang.t("Bearbeiten", "Edit"), entries: edit },
         Menu { id: "selection", title: lang.t("Auswahl", "Selection"), entries: selection_menu },
         Menu { id: "view", title: lang.t("Ansicht", "View"), entries: view },
         Menu { id: "format", title: lang.t("Format", "Format"), entries: format },
+        Menu { id: "tools", title: lang.t("Werkzeuge", "Tools"), entries: tools },
     ]
 }
+
+/// Kennungen der Einträge *PDF: …* im Menü *Werkzeuge*, in der Reihenfolge von `ToolKind::ALL` (Tests, Tutorial).
+const PDF_TOOL_IDS: [&str; 12] =
+    ["pdf_images_to_pdf", "pdf_text_to_pdf", "pdf_to_text", "pdf_to_markdown", "pdf_to_images", "pdf_extract_images", "pdf_compress", "pdf_protect", "pdf_unlock", "pdf_compare", "pdf_ocr", "pdf_chain"];
 
 /// *Kommentar umschalten* (#394) mit dem Zeilenkommentar der Sprache; ohne einen ausgegraut.
 fn toggle_comment(g: u64, prefix: Option<&'static str>, need_text: Option<String>, prefs: &super::EditorPrefs, lang: Lang) -> Item {

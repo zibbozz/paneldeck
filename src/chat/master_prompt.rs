@@ -288,6 +288,15 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[(r#"{"model": "Llama-3.1-8B-Instruct-Q4_K_M"}"#, "load that model")],
     },
     ToolDoc {
+        name: "pdf_tool",
+        purpose: "Runs one of Paneldeck's PDF tools (images/text to PDF, PDF to text/Markdown/images, extract images, compress, compare, OCR) on files and returns the new output files.",
+        usage: &[
+            "Results are always new files next to the source; nothing is overwritten. Protect, unlock, redact and sign are never available, and passwords are never accepted.",
+            "`files` are absolute paths whose extension fits the tool; compare needs exactly two PDFs. Files in locked or read-only projects and in Paneldeck's data folder are refused.",
+        ],
+        examples: &[(r#"{"tool": "compress", "files": ["C:\\Users\\me\\scan.pdf"], "level": "screen"}"#, "a smaller copy scan-compressed.pdf"), (r#"{"tool": "ocr", "files": ["C:\\Users\\me\\scan.pdf"], "text_out": "txt"}"#, "a searchable PDF plus the text")],
+    },
+    ToolDoc {
         name: "cleanup_sizes",
         purpose: "Read-only overview of how much space Paneldeck's data uses per area, as in its Clean up window (Settings → Data & backup → Care & clean-up → Clean up).",
         usage: &["There is no tool to delete anything: only the user can clean up, in the Clean up window."],

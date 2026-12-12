@@ -39,6 +39,7 @@ mod palette;
 mod panelsize;
 mod paths;
 mod pdf;
+mod pdf_tools;
 mod planning;
 mod platform;
 mod procs;
@@ -188,6 +189,10 @@ fn main() -> eframe::Result<()> {
     // öffentlichen Kommandozeile; ein Absturz des PDF-Lesers (panic = abort) trifft so nur diesen Prozess.
     {
         let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        // Helferprozess der PDF-Werkzeuge (#524): Auftrag als JSON auf stdin, Meldungen als JSON-Zeilen auf stdout.
+        if raw.len() == 2 && raw[1] == pdf_tools::worker::CHILD_FLAG {
+            std::process::exit(pdf_tools::worker::run_child());
+        }
         if raw.len() == 3 && raw[1] == knowledge::extract::pdf::CHILD_FLAG {
             std::process::exit(knowledge::extract::pdf::run_child(std::path::Path::new(&raw[2])));
         }

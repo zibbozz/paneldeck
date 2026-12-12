@@ -5,7 +5,8 @@
 //! Sicherheit:
 //! - Die Bibliothek wird nur per absolutem Pfad aus dem Programmordner geladen (nie über den Suchpfad, DLL-Hijacking) und
 //!   vorher per SHA-256 gegen den in das Programm eingebauten Pin (`tools/pdfium.json`) geprüft. Fehlt der Pin oder passt
-//!   der Hash nicht, wird nichts geladen.
+//!   der Hash nicht, wird nichts geladen. [`bind`] ist die einzige Lade-Stelle – auch der Helferprozess der
+//!   PDF-Werkzeuge (#524, `crate::pdf_tools::render`) lädt PDFium nur darüber.
 //! - JavaScript läuft nie: `FPDF_InitLibrary` ohne V8-Konfiguration (V8 bleibt uninitialisiert, PDFium nimmt dann den
 //!   JS-Stummel), das Formular-Umfeld hat keine JS-Plattform, und Dokument-/Seitenaktionen (`FORM_DoDocumentOpenAction`
 //!   usw.) werden nie aufgerufen. Es gibt keinen Schalter dafür (Entscheidung des Nutzers für 3.11.0).
@@ -181,6 +182,34 @@ pub fn locate() -> Result<(PathBuf, Pin), Status> {
     Err(Status::Missing(tried))
 }
 
+/// PDFium suchen, prüfen und binden – die einzige Lade-Stelle der Bibliothek (Ansicht im Hub #523, PDF-Werkzeuge im
+/// Helferprozess #524). Ohne `path` sucht [`locate`] im Programmordner. Ein ausdrücklicher `path` (anderer Ort derselben
+/// Datei) gilt nur, wenn er absolut ist und denselben SHA-256 wie der Pin hat – ein Auftrag kann so keine beliebige
+/// Bibliothek laden. JavaScript bleibt aus (keine V8-Konfiguration).
+pub fn bind(path: Option<&std::path::Path>) -> Result<pdfium_render::prelude::Pdfium, Status> {
+    let path = match path {
+        None => locate()?.0,
+        Some(p) => {
+            if !p.is_absolute() || !p.is_file() {
+                return Err(Status::Missing(vec![p.to_path_buf()]));
+            }
+            let pin = pin().ok_or(Status::NoPin)?;
+            if !verify(p, &pin) {
+                return Err(Status::HashMismatch(p.to_path_buf()));
+            }
+            std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+        }
+    };
+    bind_path(&path)
+}
+
+/// Bibliothek binden, deren Pfad [`locate`] schon geprüft hat.
+fn bind_path(path: &std::path::Path) -> Result<pdfium_render::prelude::Pdfium, Status> {
+    use pdfium_render::prelude::*;
+    // Ohne Konfiguration: V8 wird nie initialisiert (kein JavaScript).
+    Pdfium::bind_to_library(path).map(Pdfium::new).map_err(|e| Status::LoadFailed(e.to_string()))
+}
+
 /// Zustand (startet den Thread beim ersten Aufruf).
 pub fn status() -> Status {
     match engine() {
@@ -223,15 +252,17 @@ pub fn reply_channel() -> (Sender<Resp>, Receiver<Resp>) {
 
 fn worker(path: PathBuf, rx: Receiver<Job>, ready: Sender<Result<(), String>>) {
     use pdfium_render::prelude::*;
-    let bindings = match Pdfium::bind_to_library(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            let _ = ready.send(Err(e.to_string()));
+    let pdfium = match bind_path(&path) {
+        Ok(p) => p,
+        Err(Status::LoadFailed(e)) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+        Err(s) => {
+            let _ = ready.send(Err(format!("{s:?}")));
             return;
         }
     };
-    // Ohne Konfiguration: V8 wird nie initialisiert (kein JavaScript).
-    let pdfium = Pdfium::new(bindings);
     let _ = ready.send(Ok(()));
     let mut docs: HashMap<u64, (u64, PdfDocument<'_>)> = HashMap::new();
     let mut pending: Vec<Job> = Vec::new();
