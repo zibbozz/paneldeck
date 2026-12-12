@@ -17,6 +17,17 @@
 //!   stderr geht als `hook_feedback` an das Modell (gekennzeichnet); andere Fehler als kurzer Hinweis.
 //! * Ein Hook, dessen Befehl auf eine Datei im Ordner des Chats zeigt, läuft nicht ([`points_into`]): die könnte der
 //!   Agent geändert haben, der Hook würde dann seinen Code ohne Freigabe ausführen.
+//!
+//! **Nur ein Teilschutz** (Security-Review 3.11.0, M4): [`points_into`] erkennt nur Dateien, die der Befehl selbst
+//! nennt. Läuft ein Hook im Ordner des Chats ([`HookCwd::Chat`], Standard), lesen übliche Befehle Konfiguration und Code
+//! von dort – `git` die `.git/config` (z. B. `core.fsmonitor`), `npx` `node_modules/.bin`, `cargo` `rust-toolchain.toml`
+//! und `build.rs`, `python -m` den Ordner im Suchpfad. Hat das Modell dort etwas abgelegt, führt der Hook es mit den
+//! Rechten des Nutzers ohne Freigabe aus; Hooks „vorher“ laufen sogar vor der Freigabe-Frage. Dagegen hilft nur
+//! [`HookCwd::Neutral`] (leerer, eigener Temp-Ordner je Lauf) bzw. ein Befehl, der nichts aus dem Projekt lädt – die
+//! Oberfläche warnt deutlich.
+//! * Windows: Der Hook startet angehalten (`CREATE_SUSPENDED`), kommt in sein Job Object und läuft erst dann los – so
+//!   entkommt kein Enkelprozess aus den ersten Millisekunden. Scheitert das, wird er beendet und gilt als nicht
+//!   gestartet (Review 3.11.0, N9).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,6 +69,33 @@ impl HookEvent {
     }
 }
 
+/// Arbeitsordner eines Hooks (`settings.json` → `chat_hooks.hooks[].cwd`, seit 3.11.0; nur geschrieben, wenn nicht
+/// der Standard).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HookCwd {
+    /// Der Ordner des Chats (Standard: Formatierer finden dort ihre Konfiguration). Der Hook liest dann auch, was das
+    /// Modell dort abgelegt hat.
+    #[default]
+    Chat,
+    /// Ein leerer, eigener Temp-Ordner je Lauf, danach gelöscht.
+    Neutral,
+}
+
+impl HookCwd {
+    pub fn is_chat(&self) -> bool {
+        *self == HookCwd::Chat
+    }
+
+    /// Nachsichtig lesen: nur `"neutral"` ist der neutrale Ordner, alles andere der Standard.
+    fn from_value(v: Option<&Value>) -> HookCwd {
+        match v.and_then(Value::as_str).map(str::trim) {
+            Some(s) if s.eq_ignore_ascii_case("neutral") => HookCwd::Neutral,
+            _ => HookCwd::Chat,
+        }
+    }
+}
+
 /// Ein Hook (`settings.json` → `chat_hooks.hooks[]`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ChatHook {
@@ -71,11 +109,14 @@ pub struct ChatHook {
     pub timeout_secs: u32,
     /// Einzeln abschaltbar.
     pub enabled: bool,
+    /// Arbeitsordner des Befehls (Standard: Ordner des Chats).
+    #[serde(skip_serializing_if = "HookCwd::is_chat")]
+    pub cwd: HookCwd,
 }
 
 impl Default for ChatHook {
     fn default() -> Self {
-        ChatHook { event: HookEvent::PreToolUse, matcher: String::new(), command: String::new(), timeout_secs: TIMEOUT_DEFAULT, enabled: true }
+        ChatHook { event: HookEvent::PreToolUse, matcher: String::new(), command: String::new(), timeout_secs: TIMEOUT_DEFAULT, enabled: true, cwd: HookCwd::Chat }
     }
 }
 
@@ -147,6 +188,7 @@ impl<'de> Deserialize<'de> for HookSettings {
                             command,
                             timeout_secs: h.get("timeout_secs").and_then(Value::as_u64).map_or(TIMEOUT_DEFAULT, |t| t.clamp(TIMEOUT_MIN as u64, TIMEOUT_MAX as u64) as u32),
                             enabled: h.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                            cwd: HookCwd::from_value(h.get("cwd")),
                         })
                     })
                     .take(MAX_HOOKS)
@@ -280,6 +322,16 @@ fn shell(cmd: &str) -> std::process::Command {
     }
 }
 
+/// Windows: den Prozess angehalten starten (`CREATE_SUSPENDED`, dazu ohne Konsolenfenster wie [`shell`]); erst
+/// [`Tree::catch`] lässt ihn los, wenn er im Job Object steckt.
+#[cfg(windows)]
+fn suspended(c: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    c.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+}
+
 /// Den ganzen Prozessbaum eines Hooks einfangen: Windows – Job Object mit `KILL_ON_JOB_CLOSE` (endet spätestens mit
 /// dem Hook-Lauf), sonst eigene Prozessgruppe.
 struct Tree {
@@ -290,21 +342,41 @@ struct Tree {
 }
 
 impl Tree {
+    /// Windows: Der Hook wurde angehalten gestartet ([`suspended`]). Erst in den Job, dann fortsetzen – so kann er vorher
+    /// nichts starten, was dem Job entkommt (Review 3.11.0, N9). Gelingt eins davon nicht, wird er beendet: `Err` =
+    /// Meldung, der Hook gilt als nicht gestartet (ein Hook „vorher“ blockiert dann).
     #[cfg(windows)]
-    fn catch(child: &std::process::Child) -> Tree {
+    fn catch(child: &mut std::process::Child) -> Result<Tree, String> {
+        Tree::catch_in(child, crate::platform::process::SessionJob::new().filter(|j| j.kill_on_close()))
+    }
+
+    #[cfg(windows)]
+    fn catch_in(child: &mut std::process::Child, job: Option<crate::platform::process::SessionJob>) -> Result<Tree, String> {
         use std::os::windows::io::AsRawHandle;
-        let job = crate::platform::process::SessionJob::new().filter(|j| j.kill_on_close() && j.adopt(child.as_raw_handle(), child.id()));
-        Tree { _job: job }
+        let abort = |child: &mut std::process::Child| {
+            let _ = child.kill();
+            let _ = child.wait();
+        };
+        let Some(job) = job.filter(|j| j.adopt(child.as_raw_handle(), child.id())) else {
+            abort(child);
+            return Err("its process could not be put into a job object".into());
+        };
+        if !crate::platform::process::resume_suspended(child.id()) {
+            job.terminate_all();
+            abort(child);
+            return Err("its process could not be resumed".into());
+        }
+        Ok(Tree { _job: Some(job) })
     }
 
     #[cfg(unix)]
-    fn catch(child: &std::process::Child) -> Tree {
-        Tree { pid: child.id() }
+    fn catch(child: &mut std::process::Child) -> Result<Tree, String> {
+        Ok(Tree { pid: child.id() })
     }
 
     #[cfg(not(any(windows, unix)))]
-    fn catch(_child: &std::process::Child) -> Tree {
-        Tree {}
+    fn catch(_child: &mut std::process::Child) -> Result<Tree, String> {
+        Ok(Tree {})
     }
 
     /// Alle Prozesse des Hooks beenden (Zeitgrenze; am Ende eines Laufs auch die übrig gebliebenen).
@@ -354,11 +426,16 @@ pub fn run(command: &str, input: &[u8], cwd: Option<&Path>, timeout: Duration, e
     // sondern nur über PATH – sonst liefe z. B. ein `cargo.bat` aus dem Projekt statt `cargo` (Windows-Eigenheit von cmd).
     #[cfg(windows)]
     c.env("NoDefaultCurrentDirectoryInExePath", "1");
+    #[cfg(windows)]
+    suspended(&mut c);
     let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(ch) => ch,
         Err(e) => return HookRun { spawn_error: Some(e.to_string()), ..HookRun::default() },
     };
-    let tree = Tree::catch(&child);
+    let tree = match Tree::catch(&mut child) {
+        Ok(t) => t,
+        Err(e) => return HookRun { spawn_error: Some(e), ..HookRun::default() },
+    };
     let mut stdin = child.stdin.take();
     let data = input.to_vec();
     let writer = std::thread::spawn(move || {
@@ -418,6 +495,71 @@ pub fn run(command: &str, input: &[u8], cwd: Option<&Path>, timeout: Duration, e
     HookRun { code: if timed_out { None } else { code }, timed_out, spawn_error: None, stdout: String::from_utf8_lossy(&out).into_owned(), stderr: String::from_utf8_lossy(&errb).into_owned() }
 }
 
+/// Arbeitsordner eines Hook-Laufs: der Ordner des Chats oder ([`HookCwd::Neutral`]) ein frisch angelegter, leerer
+/// Temp-Ordner nur für diesen Lauf, der mit dem Wert gelöscht wird (Review 3.11.0, M4).
+struct WorkDir {
+    neutral: Option<PathBuf>,
+}
+
+impl WorkDir {
+    /// Für den Hook `h`; `Err` = der neutrale Ordner ließ sich nicht anlegen (Meldung).
+    fn new(h: &ChatHook) -> Result<WorkDir, String> {
+        match h.cwd {
+            HookCwd::Chat => Ok(WorkDir { neutral: None }),
+            HookCwd::Neutral => neutral_dir().map(|d| WorkDir { neutral: Some(d) }),
+        }
+    }
+
+    /// Der Ordner für den Prozess (`chat` = Ordner des Chats).
+    fn path<'a>(&'a self, chat: Option<&'a Path>) -> Option<&'a Path> {
+        match &self.neutral {
+            Some(d) => Some(d.as_path()),
+            None => chat,
+        }
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let Some(d) = self.neutral.take() else { return };
+        // Der Prozessbaum ist schon beendet; Windows gibt Dateien manchmal einen Augenblick später frei.
+        for _ in 0..10 {
+            if std::fs::remove_dir_all(&d).is_ok() || !d.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Neuer, leerer Ordner unter dem Temp-Ordner (Name mit Prozess, Zähler und Zufall; `create_dir` scheitert an einem
+/// schon vorhandenen, es wird also nie ein fremder Ordner benutzt). Unix: nur für den Nutzer (0700).
+fn neutral_dir() -> Result<PathBuf, String> {
+    use std::hash::{BuildHasher, Hasher};
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let base = std::env::temp_dir();
+    let mut last = String::new();
+    for _ in 0..8 {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(n);
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        let d = base.join(format!("paneldeck-hook-{}-{n}-{:016x}", std::process::id(), h.finish()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        match b.create(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(format!("no neutral working folder could be created ({})", crate::mcp::short(&last, 80)))
+}
+
 /// Text gekürzt auf [`FEEDBACK_MAX`] Zeichen (ohne Steuerzeichen außer Zeilenumbrüchen).
 pub fn feedback(text: &str) -> String {
     let t: String = text.trim().chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
@@ -440,7 +582,7 @@ pub fn input(event: HookEvent, chat: u64, tool: &str, args: &Value, cwd: Option<
         "hook_event_name": event.wire(),
         "chat_id": chat,
         "tool_name": tool,
-        "tool_input": args,
+        "tool_input": public_args(args),
         "cwd": cwd.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
     });
     // Bequem für Formatierer: der Pfad des Aufrufs als absoluter Pfad (nur zusammengesetzt, nicht geprüft – das tut das
@@ -459,6 +601,14 @@ pub fn input(event: HookEvent, chat: u64, tool: &str, args: &Value, cwd: Option<
         }
     }
     v
+}
+
+/// Argumente ohne Paneldecks eigene Schlüssel (`_paneldeck_…`, z. B. `agent::UNASKED_KEY`), so wie das Modell sie schickte.
+fn public_args(args: &Value) -> Value {
+    match args {
+        Value::Object(o) if o.keys().any(|k| k.starts_with("_paneldeck_")) => Value::Object(o.iter().filter(|(k, _)| !k.starts_with("_paneldeck_")).map(|(k, v)| (k.clone(), v.clone())).collect()),
+        v => v.clone(),
+    }
 }
 
 /// Umgebung eines Hooks: nur feste Werte, nie Text des Modells.
@@ -501,7 +651,12 @@ pub fn run_pre(env: &HookEnv, tool: &str, args: &Value, roots: &[PathBuf]) -> Pr
                 crate::mcp::short(&f.to_string_lossy(), 120)
             ));
         }
-        let r = run(&h.command, data.as_bytes(), cwd, h.timeout(), &env_vars(HookEvent::PreToolUse, env.chat, tool, cwd));
+        let work = match WorkDir::new(h) {
+            Ok(w) => w,
+            Err(e) => return PreOutcome::Block(format!("The user's {} could not start ({}), so the call was not run.", label(i, h), crate::mcp::short(&e, 120))),
+        };
+        let r = run(&h.command, data.as_bytes(), work.path(cwd), h.timeout(), &env_vars(HookEvent::PreToolUse, env.chat, tool, cwd));
+        drop(work);
         match (r.code, r.timed_out, &r.spawn_error) {
             (Some(0), _, _) => {}
             (Some(2), _, _) => {
@@ -542,7 +697,15 @@ pub fn run_post(env: &HookEnv, tool: &str, args: &Value, response: &Value, roots
             notes.push(format!("The user's {} was skipped: it uses the file {} inside this chat's folder, which agents can change.", label(i, h), crate::mcp::short(&f.to_string_lossy(), 120)));
             continue;
         }
-        let r = run(&h.command, data.as_bytes(), cwd, h.timeout(), &env_vars(HookEvent::PostToolUse, env.chat, tool, cwd));
+        let work = match WorkDir::new(h) {
+            Ok(w) => w,
+            Err(e) => {
+                notes.push(format!("The user's {} could not start ({}).", label(i, h), crate::mcp::short(&e, 120)));
+                continue;
+            }
+        };
+        let r = run(&h.command, data.as_bytes(), work.path(cwd), h.timeout(), &env_vars(HookEvent::PostToolUse, env.chat, tool, cwd));
+        drop(work);
         match (r.code, r.timed_out, &r.spawn_error) {
             (Some(0), _, _) => {}
             (Some(2), _, _) => {
@@ -614,7 +777,7 @@ mod tests {
     }
 
     fn hook(event: HookEvent, matcher: &str, command: &str) -> ChatHook {
-        ChatHook { event, matcher: matcher.into(), command: command.into(), timeout_secs: 10, enabled: true }
+        ChatHook { event, matcher: matcher.into(), command: command.into(), timeout_secs: 10, enabled: true, cwd: HookCwd::Chat }
     }
 
     /// Harmloser Test-Befehl: Exit-Code `code`, optional Text auf stderr.
@@ -715,6 +878,83 @@ mod tests {
         let r = run("pdhookprobe", b"", Some(&d), Duration::from_secs(10), &[]);
         assert!(!d.join("planted.txt").exists(), "Programm aus dem Arbeitsordner gestartet: {r:?}");
         assert_ne!(r.code, Some(0), "{r:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// M4 (Review 3.11.0): Arbeitsordner je Hook – nachsichtig gelesen, nur `neutral` geschrieben.
+    #[test]
+    fn working_folder_is_read_leniently_and_written_only_when_neutral() {
+        let s: HookSettings = serde_json::from_str(
+            r#"{"enabled": true, "hooks": [
+                {"event": "pre_tool_use", "command": "a", "cwd": "neutral"},
+                {"event": "pre_tool_use", "command": "b", "cwd": "somewhere"},
+                {"event": "pre_tool_use", "command": "c", "cwd": 5},
+                {"event": "pre_tool_use", "command": "d", "cwd": "chat"},
+                {"event": "pre_tool_use", "command": "e"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.hooks.iter().map(|h| h.cwd).collect::<Vec<_>>(), [HookCwd::Neutral, HookCwd::Chat, HookCwd::Chat, HookCwd::Chat, HookCwd::Chat]);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["hooks"][0]["cwd"], "neutral");
+        assert!(v["hooks"][1].get("cwd").is_none(), "Standard wird nicht geschrieben");
+        let back: HookSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(ChatHook::default().cwd, HookCwd::Chat, "Standard: Ordner des Chats");
+    }
+
+    /// M4: Ein Hook im neutralen Ordner sieht nichts aus dem Ordner des Chats (z. B. eine vom Modell angelegte `.git`) und
+    /// bekommt je Lauf einen leeren, eigenen Ordner, der danach gelöscht ist.
+    #[test]
+    fn neutral_hooks_run_in_an_empty_temp_folder_that_is_removed() {
+        let d = tmp("neutral");
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        let roots = vec![d.clone()];
+        let sees_git = if cfg!(windows) { "if exist .git (exit 3) else (exit 0)" } else { "[ -e .git ] && exit 3; exit 0" };
+        let in_chat = HookEnv { hooks: vec![hook(HookEvent::PreToolUse, "", sees_git)], chat: 1 };
+        assert!(matches!(run_pre(&in_chat, "edit_file", &json!({}), &roots), PreOutcome::Block(m) if m.contains("exit code 3")), "Ordner des Chats");
+        let neutral = HookEnv { hooks: vec![ChatHook { cwd: HookCwd::Neutral, ..hook(HookEvent::PreToolUse, "", sees_git) }], chat: 1 };
+        assert_eq!(run_pre(&neutral, "edit_file", &json!({}), &roots), PreOutcome::Pass, "neutraler Ordner");
+        // Wo lief er, und ist der Ordner danach weg? (`where.txt` gibt es vor dem Lauf nicht – kein `points_into`.)
+        let out = d.join("where.txt");
+        let cmd = if cfg!(windows) { format!("cd > \"{}\"", out.display()) } else { format!("pwd > '{}'", out.display()) };
+        let post = HookEnv { hooks: vec![ChatHook { cwd: HookCwd::Neutral, ..hook(HookEvent::PostToolUse, "", &cmd) }], chat: 1 };
+        assert!(run_post(&post, "edit_file", &json!({}), &json!({}), &roots).is_empty());
+        let ran_in = PathBuf::from(std::fs::read_to_string(&out).unwrap().trim());
+        assert!(ran_in.file_name().unwrap().to_string_lossy().starts_with("paneldeck-hook-"), "{ran_in:?}");
+        assert!(!ran_in.starts_with(&d) && !ran_in.exists(), "eigener Temp-Ordner, danach gelöscht: {ran_in:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// N9 (Review 3.11.0): Der Hook startet angehalten und läuft erst los, wenn er im Job Object steckt; geht das nicht,
+    /// wird er beendet, ohne etwas getan zu haben.
+    #[cfg(windows)]
+    #[test]
+    fn hook_processes_run_only_inside_their_job() {
+        let d = tmp("suspend");
+        let start = |d: &Path| {
+            let mut c = shell("echo ran> ran.txt");
+            c.current_dir(d);
+            suspended(&mut c);
+            c.spawn().unwrap()
+        };
+        // Ohne Job: beendet, nie gelaufen.
+        let mut ch = start(&d);
+        assert!(Tree::catch_in(&mut ch, None).is_err());
+        assert!(ch.try_wait().unwrap().is_some(), "beendet");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!d.join("ran.txt").exists(), "lief, obwohl er nicht im Job war");
+        // Mit Job: läuft los.
+        let mut ch = start(&d);
+        let tree = Tree::catch_in(&mut ch, crate::platform::process::SessionJob::new().filter(|j| j.kill_on_close())).unwrap();
+        assert!(ch.wait().unwrap().success());
+        assert!(d.join("ran.txt").exists());
+        drop(tree);
+        // Ganz: ein sofort gestarteter Enkelprozess endet mit dem Hook (er liegt von Anfang an im Job).
+        let r = run("start \"\" /b cmd /c \"ping -n 3 127.0.0.1 >nul & echo late> late.txt\" & exit 0", b"", Some(&d), Duration::from_secs(10), &[]);
+        assert_eq!(r.code, Some(0), "{r:?}");
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(!d.join("late.txt").exists(), "Enkelprozess überlebte den Hook");
         let _ = std::fs::remove_dir_all(&d);
     }
 

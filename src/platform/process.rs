@@ -1108,6 +1108,43 @@ pub fn spawn_in_job<T>(_job: Option<&SessionJob>, spawn: impl FnOnce() -> T) -> 
     (spawn(), false)
 }
 
+/// Einen angehalten gestarteten Prozess (`CREATE_SUSPENDED`, PID `pid`; der Aufrufer hält sein Handle, die PID ist also
+/// nicht neu vergeben) loslaufen lassen: seine Threads fortsetzen (ToolHelp-Momentaufnahme). Für Hooks der Chats
+/// (#511, Review 3.11.0 N9): erst in den Job, dann fortsetzen. `true`, wenn mindestens ein Thread fortgesetzt wurde.
+#[cfg(windows)]
+pub fn resume_suspended(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    let mut resumed = false;
+    // SAFETY: `te` ist ein lokal genullter THREADENTRY32 mit gesetztem `dwSize` und wird nur an die ToolHelp-Aufrufe
+    // übergeben; jedes Thread-Handle wird nach der Prüfung auf Null genau einmal geschlossen, das Snapshot-Handle nach
+    // der Prüfung auf `INVALID_HANDLE_VALUE`.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut te: THREADENTRY32 = std::mem::zeroed();
+        te.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(snap, &mut te) != 0;
+        while more {
+            if te.th32OwnerProcessID == pid {
+                let th = OpenThread(THREAD_SUSPEND_RESUME, 0, te.th32ThreadID);
+                if !th.is_null() {
+                    if ResumeThread(th) != u32::MAX {
+                        resumed = true;
+                    }
+                    CloseHandle(th);
+                }
+            }
+            more = Thread32Next(snap, &mut te) != 0;
+        }
+        CloseHandle(snap);
+    }
+    resumed
+}
+
 /// Ganze Prozessgruppe von `pid` beenden (Unix, #243): portable-pty startet das Kind mit `setsid`, es führt also eine
 /// eigene Gruppe an; `SIGKILL` an `-pid` trifft alle ihre Prozesse. Unter Windows nichts (dort beendet der Job den Baum).
 #[cfg(unix)]
