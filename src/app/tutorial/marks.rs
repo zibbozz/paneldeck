@@ -150,6 +150,8 @@ spots! {
     LocalAiControlNet = "local_ai.images.controlnet",
     LocalAiImageChain = "local_ai.images.chain",
     ImageGenAgents = "settings.models.images.agents",
+    // Startbefehle je Terminal-Vorlage (#534, 3.11.0): Feld im Vorlagen-Editor
+    TemplateStartup = "dialog.template.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

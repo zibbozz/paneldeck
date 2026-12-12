@@ -2169,6 +2169,24 @@ impl App {
             None => None,
         };
         let item = tpl.as_ref().map(|(_, it)| it);
+        // Startbefehle der Vorlage (#534) sind eigene Befehle in der Shell: Agenten starten eine solche Vorlage nie (wie ein
+        // Profil mit Startbefehl, das nicht das Standardprofil des Projekts ist). Die Zeilen gehen nie in eine Agenten-Sitzung.
+        if let Some(issue) = item.and_then(crate::templates::agent_startup_issue) {
+            use crate::templates::AgentProfileIssue;
+            return Err(er(
+                "bad_args",
+                match issue {
+                    AgentProfileIssue::Dangerous => tr(
+                        "Die Startbefehle dieser Vorlage enthalten „dangerously“ oder „bypassPermissions“ – über MCP nicht erlaubt.",
+                        "This template's start commands contain “dangerously” or “bypassPermissions” – not allowed via MCP.",
+                    ),
+                    AgentProfileIssue::Custom => tr(
+                        "Diese Vorlage hat eigene Startbefehle – über MCP nicht erlaubt (Agenten führen nie eigene Programme oder Befehle aus einer Vorlage aus). Der Nutzer kann die Vorlage selbst starten.",
+                        "This template has its own start commands – not allowed via MCP (agents never run custom programs or commands from a template). The user can start the template themselves.",
+                    ),
+                },
+            ));
+        }
         // Umgebungsvariablen eines Agenten (#384): nur mit Schalter, nur für Terminals, geprüft (Sperrliste, eigene Muster,
         // Grenzen, nie geheim). Werte stehen nie in Fehlertexten oder im Protokoll.
         let agent_env = agent_env_of(args, chat, self.settings.mcp_session_env, &self.settings.mcp_env_allow)?;

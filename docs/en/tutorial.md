@@ -34,7 +34,7 @@ The steps in the Editor tab use a sample file of the tour (`paneldeck-tutorial.t
 | Claude Code in detail | Claude mode, defaults, budget, starting, status, history, prompt library, composer and queue |
 | Chats with local models | local servers, *Settings → Models → Servers & models*, connecting, levels and approvals, a new chat (works without a real model) |
 | Agent interface (MCP) | levels Off/Read only/Control, registering with Claude Code, environment variables set by agents, system prompt, call log |
-| Profiles, command line & data folder | shell profiles, start command per session (since 3.4.1), data folder, `--data-dir`, `--profile`, backups, clean up, updates |
+| Profiles, command line & data folder | shell profiles, start command per session (since 3.4.1), start commands in templates (since 3.11.0), data folder, `--data-dir`, `--profile`, backups, clean up, updates |
 | More tools | file tree, changes, templates, processes, themes |
 
 ## What's new after an update
