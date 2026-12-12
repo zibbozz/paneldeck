@@ -77,7 +77,7 @@ pub fn rewrite_tex_delims(src: &str) -> String {
                 continue;
             }
         }
-        if fence.is_some() || (indent >= 4 && !in_display && t.len() > 0) {
+        if fence.is_some() || (indent >= 4 && !in_display && !t.is_empty()) {
             out.push_str(line);
             continue;
         }
@@ -439,7 +439,16 @@ pub fn color_chip(code: &str) -> Option<[u8; 3]> {
 pub fn mark_ticket_refs(doc: &mut Doc, known_prefix: &dyn Fn(&str) -> bool) {
     fn inl(v: &mut Vec<Inline>, kp: &dyn Fn(&str) -> bool) {
         let mut out = Vec::with_capacity(v.len());
+        // comrak liefert Text teils in mehreren Stücken (z. B. `PAN-12` und `.5`); erst zusammenfügen, damit die Grenzen
+        // eines Verweises den ganzen Text sehen.
+        let mut merged: Vec<Inline> = Vec::with_capacity(v.len());
         for i in std::mem::take(v) {
+            match (merged.last_mut(), i) {
+                (Some(Inline::Text(a)), Inline::Text(b)) => a.push_str(&b),
+                (_, i) => merged.push(i),
+            }
+        }
+        for i in merged {
             match i {
                 Inline::Text(t) => split_refs(&t, kp, &mut out),
                 Inline::Bold(mut c) => {
@@ -477,41 +486,65 @@ pub fn mark_ticket_refs(doc: &mut Doc, known_prefix: &dyn Fn(&str) -> bool) {
 
 /// `KÜRZEL-ZAHL` (Großbuchstaben, Bindestrich, Ziffern; an Wortgrenzen) mit bekanntem Kürzel → `TicketRef`.
 fn split_refs(t: &str, kp: &dyn Fn(&str) -> bool, out: &mut Vec<Inline>) {
-    let chars: Vec<(usize, char)> = t.char_indices().collect();
+    let c: Vec<char> = t.chars().collect();
+    let byte: Vec<usize> = t.char_indices().map(|(b, _)| b).chain(std::iter::once(t.len())).collect();
     let mut last = 0usize;
     let mut i = 0usize;
-    while i < chars.len() {
-        let (bi, c) = chars[i];
-        let boundary = i == 0 || !chars[i - 1].1.is_alphanumeric();
-        if c.is_ascii_uppercase() && boundary {
-            let mut j = i;
-            while j < chars.len() && (chars[j].1.is_ascii_uppercase() || chars[j].1.is_ascii_digit()) {
-                j += 1;
-            }
-            if j < chars.len() && chars[j].1 == '-' && j > i {
-                let mut k = j + 1;
-                while k < chars.len() && chars[k].1.is_ascii_digit() {
-                    k += 1;
+    while i < c.len() {
+        match ticket_at(&c, i, kp) {
+            Some(end) => {
+                if byte[i] > last {
+                    out.push(Inline::Text(t[last..byte[i]].to_string()));
                 }
-                let after_ok = k == chars.len() || !chars[k].1.is_alphanumeric();
-                let prefix = &t[bi..chars[j].0];
-                if k > j + 1 && after_ok && kp(prefix) {
-                    let end = if k < chars.len() { chars[k].0 } else { t.len() };
-                    if bi > last {
-                        out.push(Inline::Text(t[last..bi].to_string()));
-                    }
-                    out.push(Inline::TicketRef(t[bi..end].to_string()));
-                    last = end;
-                    i = k;
-                    continue;
-                }
+                out.push(Inline::TicketRef(t[byte[i]..byte[end]].to_string()));
+                last = byte[end];
+                i = end;
             }
+            None => i += 1,
         }
-        i += 1;
     }
     if last < t.len() {
         out.push(Inline::Text(t[last..].to_string()));
     }
+}
+
+/// Ticket-Verweis `ABC-123` ab `i` (Großbuchstaben 2–10, Bindestrich, 1–9 Ziffern, Wortgrenzen wie im früheren eigenen
+/// Parser: kein Verweis in Pfaden, Dateinamen, Versionsnummern oder nach einem Bindestrich); Ende (Zeichenindex) oder `None`.
+fn ticket_at(c: &[char], i: usize, kp: &dyn Fn(&str) -> bool) -> Option<usize> {
+    let at = |k: usize| c.get(k).copied();
+    if !at(i)?.is_ascii_uppercase() {
+        return None;
+    }
+    if let Some(p) = i.checked_sub(1).and_then(at) {
+        let ok = p.is_whitespace() || matches!(p, '(' | '[' | '{' | '"' | '\'' | '*' | '_' | '~' | ',' | ';' | ':' | '>' | '|' | '“' | '„' | '‚');
+        if !ok {
+            return None;
+        }
+    }
+    let letters = c[i..].iter().take_while(|c| c.is_ascii_uppercase()).count();
+    if !(2..=10).contains(&letters) || at(i + letters) != Some('-') {
+        return None;
+    }
+    let ds = i + letters + 1;
+    let digits = c[ds..].iter().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 || digits > 9 {
+        return None;
+    }
+    let end = ds + digits;
+    match at(end) {
+        None => {}
+        Some(n) if n.is_whitespace() => {}
+        Some(',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '*' | '_' | '~' | '>' | '|' | '”' | '“') => {}
+        Some('.') => match at(end + 1) {
+            // „PAN-12.“ am Satzende ja, „PAN-12.5“ / „PAN-12.txt“ nein
+            None => {}
+            Some(n) if n.is_whitespace() || n.is_ascii_punctuation() => {}
+            _ => return None,
+        },
+        _ => return None,
+    }
+    let prefix: String = c[i..i + letters].iter().collect();
+    kp(&prefix).then_some(end)
 }
 
 #[cfg(test)]

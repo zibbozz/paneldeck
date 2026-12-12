@@ -220,7 +220,8 @@ fn hdr_is_tonemapped_by_exposure_only_in_the_view() {
     let bright = decode::render_hdr(h, 2.0).levels[0].rgba[0];
     assert!(bright > dark, "{dark} {bright}");
     assert_eq!(decode::render_hdr(h, 8.0).levels[0].rgba[..4], [255, 255, 255, 255]);
-    assert!(decode::render_hdr(h, -8.0).levels[0].rgba[0] <= 2);
+    // 0,25 · 2⁻⁸ ≈ 0,001 linear → sRGB ≈ 0,0126 → 3
+    assert!(decode::render_hdr(h, -8.0).levels[0].rgba[0] <= 4);
 }
 
 const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect width="40" height="20" fill="#ff0000"/></svg>"##;

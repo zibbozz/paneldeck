@@ -376,8 +376,8 @@ pub fn thumbnail(path: &Path, max_side: u32, memory: u64) -> Result<(u32, u32, V
     let l = open(path, 0, memory)?;
     let max_side = max_side.max(1);
     let from_pyramid = |p: &Pyramid| -> (u32, u32, Vec<u8>) {
-        // Feinste Stufe, die schon klein genug ist; sonst die gröbste und dann verkleinern.
-        let lv = p.levels.iter().find(|l| l.w.max(l.h) <= max_side).unwrap_or_else(|| p.levels.last().expect("Stufe 0"));
+        // Gröbste Stufe, die noch mindestens `max_side` groß ist (dann verkleinern); ist das Bild kleiner: Stufe 0.
+        let lv = p.levels.iter().rev().find(|l| l.w.max(l.h) >= max_side).unwrap_or(&p.levels[0]);
         shrink(lv.w, lv.h, &lv.rgba, max_side)
     };
     Ok(match &l.content {

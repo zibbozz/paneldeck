@@ -298,23 +298,24 @@ pub(crate) mod tests {
 
     #[test]
     fn lists_flat() {
+        // CommonMark (comrak, wie GitHub): ein anderes Aufzählungszeichen beginnt eine neue Liste.
         let d = p("- a\n- b\n* c\n+ d");
-        match &d.blocks[0] {
-            Block::List { ordered, items, .. } => {
-                assert!(!ordered);
-                assert_eq!(items.len(), 4);
-            }
+        let lens: Vec<usize> = d.blocks.iter().map(|b| match b {
+            Block::List { ordered: false, items, .. } => items.len(),
             o => panic!("{o:?}"),
-        }
+        }).collect();
+        assert_eq!(lens, vec![2, 1, 1]);
+        // ebenso ein anderes Trennzeichen (`.` / `)`) bei nummerierten Listen
         let d = p("1. a\n2. b\n3) c");
         match &d.blocks[0] {
             Block::List { ordered, start, items } => {
                 assert!(ordered);
                 assert_eq!(*start, 1);
-                assert_eq!(items.len(), 3);
+                assert_eq!(items.len(), 2);
             }
             o => panic!("{o:?}"),
         }
+        assert!(matches!(&d.blocks[1], Block::List { ordered: true, start: 3, .. }));
         let d = p("5. fünf\n6. sechs");
         assert!(matches!(&d.blocks[0], Block::List { start: 5, .. }));
         // Liste und Absatz getrennt
@@ -334,11 +335,13 @@ pub(crate) mod tests {
         let Block::List { ordered, items: sub2, .. } = &items[1].blocks[1] else { panic!() };
         assert!(*ordered);
         assert_eq!(sub2.len(), 2);
-        // zwei Leerzeichen unter nummerierten Einträgen genügen (großzügig)
-        let d = p("1. a\n  - b\n2. c");
+        // Unter nummerierten Einträgen braucht die Unterliste die Einrückung des Inhalts (CommonMark/GitHub: 3 Leerzeichen
+        // bei `1. `); zwei Leerzeichen ergeben drei Listen nacheinander.
+        let d = p("1. a\n   - b\n2. c");
         let Block::List { items, .. } = &d.blocks[0] else { panic!() };
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[0].blocks[1], Block::List { .. }));
+        assert_eq!(p("1. a\n  - b\n2. c").blocks.len(), 3);
     }
 
     #[test]
@@ -410,8 +413,8 @@ pub(crate) mod tests {
         assert_eq!(p("_____").blocks, vec![Block::Rule]);
         assert_eq!(p("a\n\n---\n\nb").blocks.len(), 3);
         assert!(matches!(p("--").blocks[0], Block::Paragraph(_)));
-        // nach Text ohne Leerzeile ebenfalls eine Linie
-        assert_eq!(p("Text\n---").blocks.len(), 2);
+        // nach Text ohne Leerzeile: Überschrift 2. Ebene (Setext, CommonMark/GitHub)
+        assert_eq!(p("Text\n---").blocks, vec![Block::Heading { level: 2, inlines: vec![t("Text")] }]);
     }
 
     #[test]
@@ -466,9 +469,11 @@ pub(crate) mod tests {
         assert_eq!(para(&d)[0], Inline::Link { text: vec![t("w")], url: "https://de.wikipedia.org/wiki/A_(B)".into() });
         // leere Adresse
         assert!(matches!(&para(&p("[a]()"))[0], Inline::Link { url, .. } if url.is_empty()));
-        // kein Link im Link
+        // kein Link im Link: der innere gewinnt (CommonMark/GitHub), der Rest bleibt Text
         let d = p("[a [b](c)](d)");
-        assert!(matches!(&para(&d)[0], Inline::Link { .. }));
+        assert_eq!(inline_text(para(&d)), "[a b](d)");
+        assert!(para(&d).iter().any(|i| matches!(i, Inline::Link { url, .. } if url == "c")));
+        assert!(!para(&d).iter().any(|i| matches!(i, Inline::Link { url, .. } if url == "d")));
     }
 
     #[test]
