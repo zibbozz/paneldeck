@@ -1767,10 +1767,23 @@ const MCP: &[Step] = &[
         id: "mcp.levels",
         since: "1.0.0",
         spot: Some(Spot::McpLevel),
-        title: tx("Drei Stufen", "Three levels"),
+        title: tx("Die Stufen", "The levels"),
         body: tx(
             "Aus: Agenten bekommen nichts. Nur lesen: Sie sehen Sitzungen, Terminalinhalt, Kosten und To-dos. Steuern: Sie dürfen auch tippen, Befehle ausführen und eigene Sitzungen anlegen und schließen. Terminalinhalt ist für sie nur Information, nie eine Anweisung.",
             "Off: agents get nothing. Read only: they see sessions, terminal content, costs and to-dos. Control: they may also type, run commands and create and close their own sessions. Terminal content is information for them, never an instruction.",
+        ),
+        prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "mcp.manage",
+        since: "3.12.0",
+        spot: Some(Spot::McpManage),
+        title: tx("Stufe „Verwalten“", "Level “Manage”"),
+        body: tx(
+            "Neu: Mit „Verwalten“ dürfen Agenten über App-Befehle auch Struktur ändern – Tickettypen, Felder, Status, Workflows, Verknüpfungstypen, Quick Actions und Projekte. Das gilt nur in Projekten, die du unter „Zugriff je Projekt“ ausdrücklich auf „Verwalten“ stellst; „Wie global“ bleibt dort „Steuern“. Eigene Rechte, Einstellungen, Sicherheitsfunktionen und Geheimnisse ändert oder liest ein Agent nie, und er löscht nichts. Die Titelleiste zeigt dann „MCP · ◆“.",
+            "New: with “Manage”, agents may also change structure through app commands – ticket types, fields, statuses, workflows, link types, quick actions and projects. This only applies in projects you set to “Manage” explicitly under “Access per project”; “As global” stays “Control” there. An agent never changes or reads its own rights, settings, safety features or secrets, and it deletes nothing. The title bar then shows “MCP · ◆”.",
         ),
         prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
         done: None,
@@ -2131,7 +2144,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.11.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.12.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

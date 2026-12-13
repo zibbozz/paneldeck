@@ -67,6 +67,8 @@ spots! {
     ClaudeDefaults = "settings.claude.defaults",
     ClaudeBudget = "settings.claude.budget",
     McpLevel = "settings.agents.level",
+    // Knopf „Verwalten“ der Stufe (#527, 3.12.0)
+    McpManage = "settings.agents.level.manage",
     AgentAccess = "settings.agents.access",
     McpRegister = "settings.agents.register",
     // Werkzeug-Profil der Registrier-Zeile (#460, 3.7.0)

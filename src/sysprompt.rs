@@ -39,7 +39,7 @@ pub fn builtin(lang: Lang) -> &'static str {
 
 const BUILTIN_EN: &str = r#"# Paneldeck – guide for agents
 
-Paneldeck {{version}} manages the user's real terminals, to-do list and tickets. Your level: {{level}}. Off = `mcp_disabled`; Read only reads; Control also types into real terminals. A tool above your level returns `forbidden`; the user can lower the level per project.
+Paneldeck {{version}} manages the user's real terminals, to-do list and tickets. Your level: {{level}}. Off = `mcp_disabled`; Read only reads; Control also types into real terminals; Manage also changes structure through app commands, only in projects the user set to Manage. A tool above your level returns `forbidden`; the user can lower the level per project.
 
 ## Hard rules – never break them
 
@@ -62,7 +62,7 @@ Paneldeck {{version}} manages the user's real terminals, to-do list and tickets.
 
 const BUILTIN_DE: &str = r#"# Paneldeck – Anleitung für Agenten
 
-Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tickets des Nutzers. Deine Stufe: {{level}}. Aus = `mcp_disabled`; Nur lesen liest; Steuern tippt auch in echte Terminals. Ein Werkzeug über deiner Stufe liefert `forbidden`; der Nutzer kann die Stufe je Projekt senken.
+Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tickets des Nutzers. Deine Stufe: {{level}}. Aus = `mcp_disabled`; Nur lesen liest; Steuern tippt auch in echte Terminals; Verwalten ändert zusätzlich Struktur über App-Befehle, nur in Projekten, die der Nutzer auf Verwalten stellt. Ein Werkzeug über deiner Stufe liefert `forbidden`; der Nutzer kann die Stufe je Projekt senken.
 
 ## Harte Regeln – nie brechen
 
@@ -262,6 +262,7 @@ pub fn level_name(lang: Lang, hub: Option<HubInfo>) -> &'static str {
         Some(McpLevel::Off) => lang.t("Aus", "Off"),
         Some(McpLevel::Read) => lang.t("Nur lesen", "Read only"),
         Some(McpLevel::Control) => lang.t("Steuern", "Control"),
+        Some(McpLevel::Manage) => lang.t("Verwalten", "Manage"),
     }
 }
 

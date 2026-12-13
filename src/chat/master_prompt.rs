@@ -1544,6 +1544,7 @@ fn level_name(level: McpLevel) -> &'static str {
         McpLevel::Off => "Off",
         McpLevel::Read => "Read",
         McpLevel::Control => "Control",
+        McpLevel::Manage => "Manage",
     }
 }
 

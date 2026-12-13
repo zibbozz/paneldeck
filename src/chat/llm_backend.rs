@@ -399,7 +399,7 @@ pub const CONTROL_SIMPLE_AUTO_CONTEXT: u32 = 32768;
 /// Schemas stehen in der Anfrage), sie passt also weiter in 32768 – Lesen bekommt wie vor #414 die volle Fassung, ohne
 /// dass hier eine Grenze nötig wäre.
 pub fn auto_context_cap(policy: &ToolPolicy) -> Option<u32> {
-    (policy.prompt_level() == McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
+    (policy.prompt_level() >= McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
 }
 
 /// Plant den Prompt: voller Master-Prompt mit den eingeschalteten Teilen, Kontextlänge (ohne eigene Angabe nach

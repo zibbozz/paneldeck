@@ -1840,7 +1840,7 @@ impl App {
         let Some(db) = self.db.as_ref() else {
             return Err(er("db_unavailable", tr("Die Datenbank ist nicht verfügbar.", "The database is not available.")));
         };
-        if mcp::tool_level(tool) == Some(mcp::McpLevel::Control) {
+        if mcp::tool_level(tool).is_some_and(|l| l >= mcp::McpLevel::Control) {
             if let Some(ms) = crate::planning::maintenance::busy() {
                 return Err(tool_err(agent::ToolError {
                     code: "busy",
@@ -3187,8 +3187,8 @@ impl App {
             (
                 lang.t("Projekte und Tickets (Expertenmodus an)", "Projects and tickets (expert mode on)"),
                 lang.t(
-                    "Agenten lesen Projekte und Tickets; mit „Steuern“ legen sie Tickets an, ändern Felder, wechseln den Status (nach denselben Workflow-Regeln wie im Fenster), kommentieren, erfassen Zeit und verknüpfen. Die Todo-Liste ist für sie nur lesbar. Typen, Workflows und Projekte ändern sie nie, Projekte löschen sie nie; Tickets und eigene Kommentare legen sie nur mit dem Schalter unten in den Papierkorb. Jede Änderung erscheint kurz als Hinweis.",
-                    "Agents read projects and tickets; with “Control” they create tickets, change fields, change the status (under the same workflow rules as in the window), comment, log time and link. The to-do list is read-only for them. They never change types, workflows or projects and never delete projects; tickets and their own comments only go to the trash, and only with the switch below. Every change shows briefly as a notice.",
+                    "Agenten lesen Projekte und Tickets; mit „Steuern“ legen sie Tickets an, ändern Felder, wechseln den Status (nach denselben Workflow-Regeln wie im Fenster), kommentieren, erfassen Zeit und verknüpfen. Die Todo-Liste ist für sie nur lesbar. Typen, Felder, Workflows, Quick Actions und Projekte ändern sie nur mit „Verwalten“ in einem Projekt, das du ausdrücklich auf „Verwalten“ stellst; Projekte löschen sie nie; Tickets und eigene Kommentare legen sie nur mit dem Schalter unten in den Papierkorb. Jede Änderung erscheint kurz als Hinweis.",
+                    "Agents read projects and tickets; with “Control” they create tickets, change fields, change the status (under the same workflow rules as in the window), comment, log time and link. The to-do list is read-only for them. They change types, fields, workflows, quick actions and projects only with “Manage” in a project you set to “Manage” explicitly, and never delete projects; tickets and their own comments only go to the trash, and only with the switch below. Every change shows briefly as a notice.",
                 ),
             )
         } else {
@@ -3441,7 +3441,11 @@ pub(super) fn level_selector(ui: &mut egui::Ui, level: &mut McpLevel, lang: Lang
         ),
     ] {
         ui.horizontal(|ui| {
-            afford::choice_value(ui, level, lvl, title, 96.0); // gleich breite Knöpfe untereinander
+            let r = afford::choice_value(ui, level, lvl, title, 96.0); // gleich breite Knöpfe untereinander
+            if lvl == McpLevel::Manage {
+                // Tutorial (#527, 3.12.0): Schritt „Stufe Verwalten“ zeigt auf diesen Knopf.
+                let _ = r.spot(Spot::McpManage);
+            }
             // Umbrechen statt den Block zu verbreitern: sonst wird auch die Warnung darunter abgeschnitten.
             ui.add(egui::Label::new(RichText::new(hint).small().color(style::dim(ui))).wrap());
         });

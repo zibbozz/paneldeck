@@ -118,33 +118,33 @@ pub struct Command {
 }
 
 /// Was kein Agent je darf – auch nicht mit Verwalten (#527). Kennungen, die eines dieser Wörter enthalten, werden nie
-/// registriert und nie ausgeführt. (Wort, Grund für die Liste)
-pub const NEVER: &[(&str, &str)] = &[
-    ("settings", "changing app settings"),
-    ("access", "changing agent rights: level, project access"),
-    ("level", "changing agent rights: level"),
-    ("lock", "changing locks"),
-    ("approval", "approval rules and prompts"),
-    ("permission", "approval rules and permission modes"),
-    ("private", "setting or reading private items"),
-    ("purge", "deleting permanently"),
-    ("permanent", "deleting permanently"),
-    ("delete", "deleting (agents only move tickets and comments to the trash with the user's switch)"),
-    ("restore", "restoring from the trash (only the user)"),
-    ("hook", "switching off hooks"),
-    ("admin", "administrator profiles"),
-    ("autostart", "autostart"),
-    ("context_menu", "the Explorer context menu"),
-    ("installer", "the installer"),
-    ("update", "installing updates"),
-    ("data_dir", "moving the data folder"),
-    ("data_folder", "moving the data folder"),
-    ("secret", "reading secrets"),
-    ("password", "reading passwords"),
-    ("token", "reading tokens"),
-    ("env", "reading values of environment variables"),
-    ("signature", "stored signatures"),
-    ("gps", "GPS data"),
+/// registriert und nie ausgeführt. (Wort, Grund deutsch, Grund englisch)
+pub const NEVER: &[(&str, &str, &str)] = &[
+    ("settings", "App-Einstellungen ändern", "changing app settings"),
+    ("access", "Rechte von Agenten ändern: Stufe, Zugriff je Projekt", "changing agent rights: level, project access"),
+    ("level", "Rechte von Agenten ändern: Stufe", "changing agent rights: level"),
+    ("lock", "Sperren ändern", "changing locks"),
+    ("approval", "Freigaberegeln und Freigabe-Fragen", "approval rules and prompts"),
+    ("permission", "Freigaberegeln und Berechtigungsmodi", "approval rules and permission modes"),
+    ("private", "Privates setzen oder lesen", "setting or reading private items"),
+    ("purge", "endgültig löschen", "deleting permanently"),
+    ("permanent", "endgültig löschen", "deleting permanently"),
+    ("delete", "löschen (Agenten legen nur Tickets und Kommentare in den Papierkorb, mit dem Schalter des Nutzers)", "deleting (agents only move tickets and comments to the trash with the user's switch)"),
+    ("restore", "aus dem Papierkorb wiederherstellen (nur der Nutzer)", "restoring from the trash (only the user)"),
+    ("hook", "Hooks abschalten", "switching off hooks"),
+    ("admin", "Administrator-Profile", "administrator profiles"),
+    ("autostart", "Autostart", "autostart"),
+    ("context_menu", "das Explorer-Kontextmenü", "the Explorer context menu"),
+    ("installer", "der Installer", "the installer"),
+    ("update", "Updates installieren", "installing updates"),
+    ("data_dir", "den Datenordner verschieben", "moving the data folder"),
+    ("data_folder", "den Datenordner verschieben", "moving the data folder"),
+    ("secret", "Geheimnisse lesen", "reading secrets"),
+    ("password", "Passwörter lesen", "reading passwords"),
+    ("token", "Tokens lesen", "reading tokens"),
+    ("env", "Werte von Umgebungsvariablen lesen", "reading values of environment variables"),
+    ("signature", "gespeicherte Signaturen", "stored signatures"),
+    ("gps", "GPS-Daten", "GPS data"),
 ];
 
 /// Teile der Kennung (an `.` und `_` getrennt), gegen die [`NEVER`] geprüft wird (ein Teil, der mit dem Wort beginnt,
@@ -164,20 +164,15 @@ fn id_words(id: &str) -> Vec<String> {
     words
 }
 
-/// Fällt die Kennung unter [`NEVER`]? Liefert den Grund.
+/// Fällt die Kennung unter [`NEVER`]? Liefert den Grund in der Sprache der Oberfläche.
 pub fn is_never(id: &str) -> Option<&'static str> {
     let words = id_words(id);
-    NEVER.iter().find(|(w, _)| words.iter().any(|x| x.starts_with(w) || x.replace('_', "").starts_with(&w.replace('_', "")))).map(|(_, why)| *why)
+    NEVER.iter().find(|(w, _, _)| words.iter().any(|x| x.starts_with(w) || x.replace('_', "").starts_with(&w.replace('_', "")))).map(|(_, de, en)| crate::state::t(de, en))
 }
 
 /// Alle Befehle aller Bereiche in der Reihenfolge von [`AREAS`].
 pub fn all() -> impl Iterator<Item = &'static Command> {
     AREAS.iter().flat_map(|(_, cmds)| cmds.iter())
-}
-
-/// Bereich einer Kennung (`tickets.type.create` → `tickets`), nur für bekannte Befehle.
-pub fn area_of(args: &Value) -> Option<&'static str> {
-    find(args.get("command")?.as_str()?).map(|c| c.area)
 }
 
 pub fn find(id: &str) -> Option<&'static Command> {
@@ -219,7 +214,7 @@ fn param_json(p: &Param) -> Value {
 
 /// Antwort von `list_app_commands`. `global` = globale Stufe des Agenten, `expert` = Expertenmodus an.
 pub fn list(args: &Value, global: McpLevel, expert: bool) -> Result<Value, (String, String)> {
-    let bad = |de: String, en: String| crate::mcp::errors::er("bad_args", "bad_args", crate::state::t(&de, &en));
+    let bad = |de: String, en: String| crate::mcp::errors::er("bad_args", "bad_args", if crate::state::lang() == crate::state::Lang::De { de } else { en });
     let Some(m) = args.as_object() else {
         return Err(bad("arguments muss ein Objekt sein".into(), "arguments must be an object".into()));
     };
@@ -277,12 +272,16 @@ pub fn list(args: &Value, global: McpLevel, expert: bool) -> Result<Value, (Stri
         "areas": areas,
         "your_level": level_name(global),
         "mode": if expert { "expert" } else { "simple" },
-        "never_for_agents": NEVER.iter().map(|(_, why)| *why).fold(Vec::<&str>::new(), |mut v, w| { if !v.contains(&w) { v.push(w); } v }),
-        "note": "Run a command with run_app_command {\"command\": \"<id>\", \"args\": {...}}. The level of the target project still applies: manage commands need Manage in that project (only the user sets it).",
+        "never_for_agents": NEVER.iter().map(|(_, de, en)| crate::state::t(de, en)).fold(Vec::<&str>::new(), |mut v, w| { if !v.contains(&w) { v.push(w); } v }),
+        "note": crate::state::t(
+            "Einen Befehl führt run_app_command {\"command\": \"<Kennung>\", \"args\": {...}} aus. Die Stufe des Zielprojekts gilt trotzdem: Befehle mit Stufe manage brauchen dort Verwalten (nur der Nutzer setzt es).",
+            "Run a command with run_app_command {\"command\": \"<id>\", \"args\": {...}}. The level of the target project still applies: manage commands need Manage in that project (only the user sets it).",
+        ),
     }))
 }
 
 /// Was `run_app_command` ausführt: der Befehl und seine (vorgeprüften) Parameter.
+#[derive(Debug)]
 pub struct Call {
     pub command: &'static Command,
     pub args: Value,
@@ -365,6 +364,14 @@ pub fn check_params(cmd: &Command, params: &Value) -> Result<(), (String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_reasons_are_in_both_languages() {
+        for (w, de, en) in NEVER {
+            assert!(!w.is_empty() && !de.is_empty() && !en.is_empty() && de != en, "{w}");
+            assert!(!en.chars().any(|c| "äöüÄÖÜß„".contains(c)), "{w}: {en}");
+        }
+    }
 
     #[test]
     fn ids_are_unique_well_formed_and_never_forbidden() {
@@ -492,6 +499,6 @@ mod tests {
         assert!(simple["commands"].as_array().unwrap().iter().all(|c| c["available"] == json!(false)));
         assert!(list(&json!({"level": "root"}), McpLevel::Manage, true).is_err());
         assert!(list(&json!({"x": 1}), McpLevel::Manage, true).is_err());
-        assert!(all["never_for_agents"].as_array().unwrap().iter().any(|w| w == "changing app settings"));
+        assert!(all["never_for_agents"].as_array().unwrap().iter().any(|w| w == "changing app settings" || w == "App-Einstellungen ändern"));
     }
 }

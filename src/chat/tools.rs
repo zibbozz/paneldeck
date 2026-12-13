@@ -408,7 +408,7 @@ impl ToolPolicy {
     /// laufen können)? `defs` = die gelisteten Werkzeuge. Bestimmt die Sätze zu Freigaben im Prompt. Seit #414 stehen
     /// schreibende Werkzeuge auch bei Stufe Lesen in der Liste – sie zählen hier nur, wenn sie laufen können.
     pub fn can_write(&self, defs: &[mcp::ToolDef]) -> bool {
-        self.prompt_level() == McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
+        self.prompt_level() >= McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
     }
 
     /// Kennt das Modell dieses Paneldeck-Werkzeug, steht es also in seiner Liste (#414, Entscheidung des Nutzers)? Ja,
@@ -714,6 +714,7 @@ fn level_label(l: McpLevel) -> &'static str {
         McpLevel::Off => "Off",
         McpLevel::Read => "Read",
         McpLevel::Control => "Control",
+        McpLevel::Manage => "Manage",
     }
 }
 
@@ -731,10 +732,19 @@ pub const PROXY_MESSAGE: &str = "a chat started by an agent cannot write into th
 /// Ticket-Verknüpfung) – nur `wait_for_status` liest bloß. Gilt in `ToolPolicy::check` (vor der Freigabe) und noch
 /// einmal bei der Ausführung im Hub.
 pub fn proxy_forbidden(tool: &str, args: &Value, origins: &[u64]) -> bool {
-    if origins.is_empty() || tool == "wait_for_status" || mcp::tool_level(tool) != Some(McpLevel::Control) {
+    if origins.is_empty() || tool == "wait_for_status" {
         return false;
     }
-    args.get("session").and_then(|v| v.as_u64()).is_some_and(|s| origins.contains(&s))
+    // App-Befehle (#527): Stufe und Ziel stehen im Befehl (`args.args.session`); ein unbekannter Befehl läuft nie.
+    let (level, target) = if tool == crate::commands::RUN_TOOL {
+        (crate::commands::call_level(args), args.get("args").and_then(|a| a.get("session")))
+    } else {
+        (mcp::tool_level(tool), args.get("session"))
+    };
+    if level.is_none_or(|l| l < McpLevel::Control) {
+        return false;
+    }
+    target.and_then(|v| v.as_u64()).is_some_and(|s| origins.contains(&s))
 }
 
 /// Meldung, wenn eine von einem Agenten ausgelöste Runde eine Claude-Sitzung starten will.
@@ -1584,6 +1594,11 @@ mod tests {
         assert_eq!(p.check(&call("wait_for_status", json!({"session": 7, "status": ["ready"]}))), Ok(false));
         assert!(!proxy_forbidden("create_session", &json!({}), &[7]));
         assert!(!proxy_forbidden("send_text", &json!({"session": 7}), &[]));
+        // App-Befehle (#527): Stufe und Ziel aus dem Befehl; lesende und unbekannte Befehle nie.
+        assert!(proxy_forbidden("run_app_command", &json!({"command": "tickets.type.create", "args": {"session": 7}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "tickets.type.create", "args": {"session": 8}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "tickets.schema.get", "args": {"session": 7}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "nope.x", "args": {"session": 7}}), &[7]));
     }
 
     #[test]

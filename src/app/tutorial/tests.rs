@@ -202,7 +202,7 @@ fn home(s: Spot) -> Home {
         ClaudeBudget => Home::Settings(Page::ClaudeCosts),
         TabShortcuts => Home::Settings(Page::Shortcuts),
         TabProfiles => Home::Settings(Page::TerminalProfiles),
-        McpLevel | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
+        McpLevel | McpManage | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
         McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
         McpLog => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
@@ -609,6 +609,42 @@ fn template_start_commands_step_points_at_the_field_in_the_template_editor() {
         } else {
             assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
         }
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #527 (3.12.0): Der Schritt „Stufe Verwalten“ steht im Kapitel „Agenten-Schnittstelle (MCP)“ direkt hinter den Stufen,
+/// ist neu in 3.12.0, nennt „Zugriff je Projekt“ und „Wie global“ und zeigt auf den vierten Knopf der Stufenwahl.
+#[test]
+fn manage_step_points_at_the_fourth_level_button() {
+    let s = step("mcp.manage");
+    assert_eq!((s.since, s.spot), ("3.12.0", Some(Spot::McpManage)));
+    let mcp: Vec<&str> = steps::tour("mcp").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| mcp.iter().position(|s| *s == id);
+    assert_eq!(at("mcp.manage"), at("mcp.levels").map(|i| i + 1), "{mcp:?}");
+    assert!(steps::whats_new_steps("3.11.0", "3.12.0").iter().any(|s| s.id == "mcp.manage"));
+    assert!(!steps::whats_new_steps("3.12.0", "3.12.0").iter().any(|s| s.id == "mcp.manage"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in [lang.t("„Verwalten“", "“Manage”"), lang.t("Zugriff je Projekt", "Access per project"), lang.t("„Wie global“", "“As global”"), "MCP · ◆"] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
+    for shown in [false, true] {
+        let ctx = egui::Context::default();
+        let mut level = crate::mcp::McpLevel::Off;
+        for i in 1..=3 {
+            marks::begin_frame(shown, Some(Spot::McpManage));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::super::mcp::level_selector(ui, &mut level, Lang::En));
+            });
+        }
+        let seen = marks::seen(Spot::McpManage);
+        if shown {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Knopf „Verwalten“ als Ziel gemeldet");
+        } else {
+            assert!(seen.is_none(), "ohne Tour wird nichts gemeldet");
+        }
+        assert_eq!(level, crate::mcp::McpLevel::Off, "nur Anzeigen setzt nichts");
     }
     marks::begin_frame(false, None);
 }
