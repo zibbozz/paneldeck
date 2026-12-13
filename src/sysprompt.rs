@@ -39,7 +39,7 @@ pub fn builtin(lang: Lang) -> &'static str {
 
 const BUILTIN_EN: &str = r#"# Paneldeck – guide for agents
 
-Paneldeck {{version}} manages the user's real terminals, to-do list and tickets. Your level: {{level}}. Off = `mcp_disabled`; Read only reads; Control also types into real terminals. A tool above your level returns `forbidden`; the user can lower the level per project.
+Paneldeck {{version}} manages the user's real terminals, to-do list and tickets. Your level: {{level}}. Off = `mcp_disabled`; Read only reads; Control also types into real terminals; Manage also changes structure (app commands). A tool above your level returns `forbidden`; the user can lower the level per project.
 
 ## Hard rules – never break them
 
@@ -62,7 +62,7 @@ Paneldeck {{version}} manages the user's real terminals, to-do list and tickets.
 
 const BUILTIN_DE: &str = r#"# Paneldeck – Anleitung für Agenten
 
-Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tickets des Nutzers. Deine Stufe: {{level}}. Aus = `mcp_disabled`; Nur lesen liest; Steuern tippt auch in echte Terminals. Ein Werkzeug über deiner Stufe liefert `forbidden`; der Nutzer kann die Stufe je Projekt senken.
+Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tickets des Nutzers. Deine Stufe: {{level}}. Aus = `mcp_disabled`; Nur lesen liest; Steuern tippt auch in echte Terminals; Verwalten ändert auch Struktur (App-Befehle). Ein Werkzeug über deiner Stufe liefert `forbidden`; der Nutzer kann die Stufe je Projekt senken.
 
 ## Harte Regeln – nie brechen
 
@@ -112,6 +112,8 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "close_session" => ("Eigene Sitzung schließen (selbst angelegt oder zugesagt).", "Close a session you own (created or granted)."),
         "request_ownership" => ("Den Nutzer bitten, dir eine Sitzung zu überlassen (wartet auf seine Entscheidung).", "Ask the user to make you the owner of a session (waits for the decision)."),
         "release_ownership" => ("Besitz einer Sitzung zurückgeben oder die eigene Frage zurückziehen.", "Give up ownership of a session or withdraw your question."),
+        "list_app_commands" => ("App-Befehle (Aktionen der Oberfläche) mit Stufe und Parametern auflisten – keine Shell-Befehle.", "List app commands (actions of the user interface) with level and parameters – not shell commands."),
+        "run_app_command" => ("Einen App-Befehl ausführen, z. B. Tickettyp anlegen (Struktur braucht Verwalten im Projekt).", "Run an app command, e.g. create a ticket type (structure needs Manage in the project)."),
         "read_chat" => ("Nachrichten eines Chats lesen (die letzten, mit Status).", "Read the messages of a chat (the latest ones, with its status)."),
         "send_chat_message" => ("Nachricht an einen Chat senden; das Modell des Chats antwortet.", "Send a message to a chat; the chat's model answers."),
         "stop_chat" => ("Antwort bzw. Agenten-Lauf eines Chats anhalten (samt Subagenten).", "Stop the answer or agent run of a chat (subagents too)."),
@@ -260,6 +262,7 @@ pub fn level_name(lang: Lang, hub: Option<HubInfo>) -> &'static str {
         Some(McpLevel::Off) => lang.t("Aus", "Off"),
         Some(McpLevel::Read) => lang.t("Nur lesen", "Read only"),
         Some(McpLevel::Control) => lang.t("Steuern", "Control"),
+        Some(McpLevel::Manage) => lang.t("Verwalten", "Manage"),
     }
 }
 

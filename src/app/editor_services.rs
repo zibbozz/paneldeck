@@ -806,7 +806,7 @@ impl App {
             "Lesen geht ab der Stufe „Nur lesen“ (editor_list, editor_read, format_file mit validate, get_diagnostics). Die Schalter gelten nur bei der Stufe „Steuern“ – für externe Agenten unter Agenten › Zugriff, für Chats die Stufe des Modells. Änderungen eines Agenten bleiben ungespeichert, sind als „vom Agenten“ markiert und lassen sich rückgängig machen.",
             "Reading works from level “Read only” (editor_list, editor_read, format_file with validate, get_diagnostics). The switches only apply at level “Control” – for external agents under Agents › Access, for chats the level of the model. Changes by an agent stay unsaved, are marked “by agent” and can be undone.",
         ));
-        if self.settings.mcp_level != crate::mcp::McpLevel::Control && cx.plain() {
+        if self.settings.mcp_level < crate::mcp::McpLevel::Control && cx.plain() {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(super::settings_items::GUTTER);
                 ui.label(RichText::new(lang.t("Externe Agenten haben gerade nicht die Stufe „Steuern“ – die Schalter wirken für sie erst dann.", "External agents are not at level “Control” right now – the switches only take effect for them at that level.")).small().color(crate::style::ui().warning));
