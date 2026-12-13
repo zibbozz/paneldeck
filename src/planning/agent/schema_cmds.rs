@@ -246,10 +246,8 @@ fn schema_get(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 
 fn project_create(ctx: &Ctx, v: &Value) -> R {
     // Wie `create_project` (Schalter „Projekte anlegen“, Heimatprojekt), zusätzlich Verwalten im Heimatprojekt.
-    if let Some(view) = ctx.view {
-        if view.home.is_some() {
-            gate(view.home_level, McpLevel::Manage)?;
-        }
+    if let Some(view) = ctx.view.filter(|view| view.home.is_some()) {
+        gate(view.home_level, McpLevel::Manage)?;
     }
     let mut done = super::scope::create_project_tool(ctx, v)?;
     if let Some(o) = done.result.as_object_mut() {
