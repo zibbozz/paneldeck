@@ -2508,6 +2508,29 @@ Mit einem **echten llama.cpp-Modell** (kein Fake), Chat mit Werkzeugen (Agentenm
 - [ ] **Ältere Chats (#541):** Chat-Datei aus 3.11.0 mit Zusammenfassung lädt unverändert (Karte ohne Zeile „Tokens vorher → nachher“); mit 3.11.0 geöffnete Datei mit `tokens_before`/`tokens_after` lädt (Felder ignoriert).
 - [ ] **Automatisch (#541):** *Automatisch kompaktieren* an, langer Chat über der Schwelle → es wird kompaktiert und die Anfrage läuft; bei zu wenig Stoff erscheint (statt Endlosschleife) einmal „Nicht kompaktiert …“ und die Anfrage läuft wie bisher.
 
+## 156 · Schema-Änderungen von Agenten rückgängig machen (#545, 3.12.0)
+
+Vorbereitung: wie Abschnitt 153 (Kopie der .exe mit eigenem Datenordner, Schein-`USERPROFILE`, Expertenmodus an, Ticket-Projekt *PAN* mit Typ *Task*, Agent mit Stufe *Verwalten* in *PAN*, `run_app_command` über MCP). Der Eintrag gilt nur bis zum Neustart (Aufrufprotokoll im Speicher).
+
+**MCP:**
+
+- [ ] **Ändern:** `tickets.type.update {type: <Task>, name: "Aufgabe", color: "#aa0000"}` → Antwort mit `undo`; Toast mit dem Agenten als Quelle; im Aufrufprotokoll steht die Zeile `run_app_command  tickets.type.update · …` (Info nennt Befehl und Kurztext).
+- [ ] **Lesen/keine Änderung:** `tickets.schema.get` und `tickets.workflow.enable` bei schon aktivem Workflow → Zeile im Protokoll **ohne** Knopf.
+- [ ] **Datenformat:** `mcp-log.jsonl` zeigt für diese Aufrufe dieselben Felder wie bisher (kein `undo`-Feld); `settings.json`/`state.json` unverändert.
+
+**Maus/Tastatur:**
+
+- [ ] **Knopf:** Einstellungen → Agenten → *Aufrufprotokoll*: unter der Symbolleiste steht der Hinweis auf „Rückgängig“; die Zeile der Typ-Änderung hat rechts daneben einen Knopf *Rückgängig* (aktiv), Tooltip „Stellt den Stand vor der Änderung des Agenten wieder her. Läuft als du, nicht als Agent.“
+- [ ] **Rückgängig:** Klick → Typ heißt wieder *Task* mit alter Farbe (Ticket-Einstellungen/Board prüfen, ohne Neustart sichtbar); Toast „Rückgängig gemacht: …“; die Zeile ist durchgestrichen, Knopf grau *Rückgängig gemacht*; ein zweiter Klick ist nicht möglich.
+- [ ] **Mehrere Schritte:** `tickets.workflow.allow_all` → Rückgängig stellt die vorherigen Übergänge wieder her (Workflow-Editor).
+- [ ] **Veraltet:** Agent ändert denselben Typ zweimal hintereinander → der Knopf der **älteren** Zeile ist grau, Tooltip „Nicht mehr möglich: … erneut geändert …“ (Sprache umstellen: Deutsch/Englisch); der Knopf der neueren Zeile geht, danach auch der der älteren (neueste zuerst).
+- [ ] **Von Hand geändert:** Agent ändert den Typ, du benennst ihn danach in den Ticket-Einstellungen um → Knopf grau mit demselben Hinweis; nichts wird überschrieben.
+- [ ] **Anderes Element:** Änderungen an zwei verschiedenen Typen → beide Knöpfe aktiv, in beliebiger Reihenfolge.
+- [ ] **Anlegen:** `tickets.type.create`/`tickets.status.create` → Zeile mit grauem Knopf *Rückgängig*; Tooltip „Neu Angelegtes hat kein Rückgängig: Agenten löschen nichts. Wenn du es nicht brauchst, lösche es von Hand.“; von Hand löschen funktioniert wie bisher.
+- [ ] **Reihenfolge/Status/Verknüpfungstyp/Quick Action:** je ein `*.reorder`, `tickets.status.update`, `tickets.link_type.update`, `tickets.quick_action.update` → Rückgängig stellt Reihenfolge bzw. Werte wieder her; Hinweis bei Auswahlfeldern mit geänderten Werten: Tooltip nennt, dass neu vergebene Kennungen nicht zurückkommen.
+- [ ] **Leeren:** *Leeren* im Aufrufprotokoll entfernt die Einträge samt Knöpfen; kein Absturz.
+- [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Agenten-Änderungen rückgängig machen* direkt nach *Aufrufprotokoll* hebt den Hinweis unter der Symbolleiste hervor (Seite *Aufrufprotokoll* öffnet sich); *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+- [ ] **Englisch/Deutsch:** alle Texte (Hinweis, Knopf, drei Tooltips, Toasts) in beiden Sprachen.
 ## 154 · App-Befehle: Sitzungsbaum und Prozessliste (#527, 3.12.0)
 
 Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; Seitenleisten-Projekte *S* (Baumansicht an, Ordner `a/b`, `c`, darin je eine Sitzung) und *X* (gesperrt), eine Sitzung mit offener Freigabe-Frage (Claude, Status `approval`), zwei Einträge der Prozessliste (*api* in *S*, *web* ohne Projekt), eine Terminal-Vorlage *T*; MCP-Brücke aus einem Terminal von *S*. Gilt in beiden Todo-Modi.

@@ -1803,6 +1803,10 @@ pub struct LogEntry {
     /// ohne Brücke (Chats mit lokalen Modellen).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// Schema-Änderung eines Agenten mit Gegenbefehlen für den Knopf „Rückgängig“ (#545, 3.12.0). Nur im Speicher (nicht in
+    /// `mcp-log.jsonl`): das Datenformat der Datei bleibt unverändert.
+    #[serde(skip)]
+    pub undo: Option<crate::planning::agent::schema_undo::SchemaUndo>,
 }
 
 pub fn short(s: &str, n: usize) -> String {
