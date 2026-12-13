@@ -1531,6 +1531,7 @@ c.close()
     Check 'calendar.options.get: Ansicht, Erinnerungen, Quellen (#527)' (-not $coM.err -and $coM.data.view -and $null -ne $coM.data.reminders -and $null -ne $coM.data.sources.default.due) $coM.text
     $cvM = Tool 'run_app_command' @{ command = 'calendar.view.show'; args = @{ view = 'week'; date = '2026-12-14' } }
     Check 'calendar.view.show: Woche, undo zur alten Ansicht (#527)' (-not $cvM.err -and $cvM.data.view -eq 'week' -and $cvM.data.date -eq '2026-12-14' -and @($cvM.data.undo).Count -eq 1) $cvM.text
+    if (@($cvM.data.undo).Count -eq 1) { [void](Tool 'run_app_command' @{ command = $cvM.data.undo[0].command; args = $cvM.data.undo[0].args }) }
     $ccM = Tool 'run_app_command' @{ command = 'calendar.clock.create'; args = @{ zone = 'Asia/Tokyo' } }
     Check 'calendar.clock.create: Allgemein nur Steuern -> forbidden/manage_level (#527)' ((Code $ccM) -eq 'forbidden' -and $ccM.data.error.reason -eq 'manage_level') $ccM.text
     $csM = Tool 'run_app_command' @{ command = 'calendar.sources.set'; args = @{ project = 'PAN'; sprints = $true } }

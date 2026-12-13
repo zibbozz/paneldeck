@@ -194,22 +194,15 @@ fn card_move(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     if let Some(b) = before {
         card(ctx, b, &all, McpLevel::Read)?;
     }
+    // Rückgängig nennt als alten Platz die nächste für den Agenten sichtbare Karte darunter (`None` = Ende): stellt die
+    // sichtbare Reihenfolge wieder her und verrät weder Kennung noch Dasein unsichtbarer Karten.
+    let old = tasks::list_items(ctx.conn, &ItemFilter { show_done: true, tags: Vec::new() }).map_err(|e| task_err(ctx.lang, e))?;
+    let from = old.iter().skip_while(|x| x.id != id).skip(1).find(|x| sees(ctx, x, &all)).map(|x| x.id);
     let op = tasks::move_before(ctx.conn, id, before).map_err(|e| task_err(ctx.lang, e))?;
-    let Some(tasks::TaskOp::Move { from, .. }) = op else {
+    if op.is_none() {
         return read(json!({"changed": false, "undo": null}));
-    };
-    // Rückgängig nennt den alten Nachbarn nur, wenn der Agent ihn sieht (sonst verriete die Antwort eine Kennung).
-    let from_visible = match from {
-        None => true,
-        Some(f) => tasks::get_item(ctx.conn, f).ok().is_some_and(|x| sees(ctx, &x, &all)),
-    };
-    let mut result = json!({"changed": true, "card": id});
-    if from_visible {
-        result["undo"] = json!([{"command": "todo.card.move", "args": {"card": id, "before": from}}]);
-    } else {
-        result["undo"] = Value::Null;
-        result["undo_note"] = json!(ctx.tx("Der alte Platz lässt sich nicht nennen – der Nutzer kann die Karte zurückziehen.", "The old place cannot be named – the user can drag the card back."));
     }
+    let result = json!({"changed": true, "card": id, "undo": [{"command": "todo.card.move", "args": {"card": id, "before": from}}]});
     wrote(result, ctx.tx(format!("Todo {} verschoben", it.key()), format!("moved to-do {}", it.key())), Some(it.key()))
 }
 
@@ -320,6 +313,12 @@ mod tests {
         assert_eq!((it.title.as_str(), it.due.clone(), it.body.as_str()), ("Alpha", None, ""));
         let tags = tasks::list_tags(&f.c).unwrap();
         assert_eq!(tag_names(&it, &tags), vec!["home".to_string()]);
+        // Fälligkeit mit Uhrzeit: das gespeicherte Format geht als `undo` wieder hinein.
+        run(&ctx, "todo.card.update", json!({"card": a, "due": "2026-12-20T18:30"})).unwrap();
+        let d2 = run(&ctx, "todo.card.update", json!({"card": a, "due": "2026-12-21"})).unwrap();
+        let u2 = d2.result["undo"][0].clone();
+        run(&ctx, u2["command"].as_str().unwrap(), u2["args"].clone()).unwrap();
+        assert_eq!(tasks::get_item(&f.c, a).unwrap().due.as_deref(), Some("2026-12-20T18:30"));
         // Verschieben und zurück.
         let order = || tasks::list_items(&f.c, &ItemFilter { show_done: true, tags: vec![] }).unwrap().iter().map(|i| i.id).collect::<Vec<_>>();
         let before = order();
@@ -380,6 +379,17 @@ mod tests {
         for id in [private, locked, tagged] {
             assert_ne!(tasks::get_item(&f.c, id).unwrap().title, "x");
         }
+        // Verschieben über unsichtbare Karten hinweg: `undo` nennt die nächste sichtbare Karte, nie eine unsichtbare.
+        let top = card_in(&f, "Top", Some(1), false, &[]);
+        let m = run(&ctx, "todo.card.move", json!({"card": top})).unwrap();
+        assert_eq!(m.result["undo"][0]["args"], json!({"card": top, "before": mine}));
+        let text = m.result.to_string();
+        for id in [private, locked, tagged] {
+            assert!(!text.contains(&format!(":{id}")), "{text}");
+        }
+        run(&ctx, "todo.card.move", m.result["undo"][0]["args"].clone()).unwrap();
+        let visible: Vec<i64> = tasks::list_items(&f.c, &ItemFilter { show_done: true, tags: vec![] }).unwrap().iter().map(|i| i.id).filter(|i| [top, mine].contains(i)).collect();
+        assert_eq!(visible, vec![top, mine]);
     }
 
     #[test]
