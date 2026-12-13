@@ -283,7 +283,7 @@ Since 3.0.0 agents can work with the [Editor tab](editor.md). Reading (and since
 - The call log records the document id or path of `editor_*` calls, never file content.
 
 ## Time tab
-Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are additive public API. Times are the user's **local time**: `HH:MM` for alarm times, `YYYY-MM-DDTHH:MM:SS` for points in time. **No tool deletes anything**; world clocks and birthdays are read-only. Agents can only choose the built-in sounds `chime`, `beep`, `digital`, `bell`, `soft` (an own sound file of the user appears as `custom`, without a path). Chats with local models get these tools too, under the model's level and with approval for changes. Every change is shown to the user as a short notice.
+Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are additive public API. Times are the user's **local time**: `HH:MM` for alarm times, `YYYY-MM-DDTHH:MM:SS` for points in time. **No tool deletes anything**; birthdays are read-only, world clocks and timer presets change only through the [app commands](#app-commands) of the area `calendar` (since 3.12.0). Agents can only choose the built-in sounds `chime`, `beep`, `digital`, `bell`, `soft` (an own sound file of the user appears as `custom`, without a path). Chats with local models get these tools too, under the model's level and with approval for changes. Every change is shown to the user as a short notice.
 
 - **Paging:** every `list_*` tool of the Time tab takes optional `limit` (1–500, default 100) and `offset` (default 0) and answers with `total`, `offset`, `limit` and `more` (further entries exist); `list_stopwatches` also takes `laps_limit` (0–1000, default 20: newest laps per stopwatch, `laps_total` gives the count).
 - **`list_alarms`** (Read): `alarms` (sorted by time) with `id`, `name`, `time`, `days` (`mon` … `sun`), `once` (rings once, then switches itself off), `enabled`, `next` (next ring, `null` when off), `sound`, `snooze_minutes`, `snooze_max`, `snooze_count`, `snoozed_until`, `ringing`.
@@ -309,7 +309,7 @@ Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are a
 - For chats with local models the tool is off by default (tick it per model). PDF contents and messages are untrusted data.
 
 ## Knowledge base
-Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported, changed or deleted over MCP.
+Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported or deleted over MCP; since 3.12.0 [app commands](#app-commands) can create bases, rename them, change their options and queue extras (area `knowledge`).
 - **`list_knowledge_bases`** (Read): `bases` with `id`, `name`, `project` (name or `null` for General), `documents` (`id`, `title`, `kind`, `pages`, `chunks`, `status`, `images_skipped`), `chunks`, `vectors` (whether vector search works) and `pending` (open background steps).
 - **`search_knowledge`** (Read): `query` (required), optional `base` (id or name; default: all visible bases), `document` (document id; needs `base`), `mode` (`hybrid` – default –, `fulltext` or `vector`) and `limit` (1–20, default 5) → `query`, `mode_used` and `results` with `base`, `document_id`, `document`, `chapter`, `page`, `page_end`, `chunk`, `kind` (`text`, `figure` for a described image or `page_image` for a page read by the vision model), `citation` (e.g. `[Book, Chapter 2, p. 12]`), `score` and `text`. Without an embedding model `hybrid` falls back to full text (`mode_used` says which); `vector` then returns `vector_unavailable`.
 - **`read_knowledge`** (Read): `base` and `chunk` (both required), optional `neighbours` (0–3, default 1) → the `chunk` with `before`/`after`, `document`, `chapter`, `page`, `citation` and the `chapter_summary` (or `null`).
@@ -339,7 +339,74 @@ Since 3.12.0 (#527) actions of the user interface are also available as **app co
 | `tickets.link_type.create`, `tickets.link_type.update`, `tickets.link_type.reorder` | Manage in *General* | Link types (global for all projects) |
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Manage | Quick actions of a ticket type – never ones that start sessions (`forbidden`) |
 
+**Session tree (area `sessions`, both to-do modes):** sessions, folders and projects you cannot see answer like unknown ones (`not_found`). `project` is a sidebar project name or id (default: the project of your session, outside Paneldeck the one shown in the main window). Names, folders, tags and groups must not contain control or format characters (e.g. text direction, invisible separators: `bad_args`); folder names have at most 60 characters per level, and you create at most 200 folders per project.
+
+| Command | Level | What it does |
+|---|---|---|
+| `sessions.folder.list` | Read | Folders of a project's session tree (path, colour, collapsed, session ids per folder), the sessions outside any folder and whether the tree view is on |
+| `sessions.session.set_color`, `sessions.session.set_tags` | Control | Colour or tags (comma-separated) of a session – like `rename_session`: not your agent chain, not administrator sessions, not while it waits for an approval decision (`permission_pending`) |
+| `sessions.session.move` | Manage | Put a session into an existing folder of its project (or at the top level), same rules |
+| `sessions.folder.create`, `sessions.folder.rename`, `sessions.folder.move`, `sessions.folder.set_color` | Manage | Create a folder (with parents), rename it in place, move it into another folder or to the top level (sub-folders and sessions move with it), set or remove its colour – never its working folder or profile for new sessions. Renaming or moving is refused while the folder (or a sub-folder) holds a session of your agent chain, an administrator session or a session waiting for an approval decision (same reasons as for a session) |
+| `sessions.project.rename` | Manage | Rename a sidebar project (the name must be free among the projects you can see) |
+| `sessions.template.rename` | Manage in *General* | Rename a template of the template library (templates are global; the name must be free). While a template editor or a start confirmation is open in the hub: `busy` – try again after the user closed it |
+
+Not available as commands: deleting folders, projects or templates, creating sidebar projects (they start locked for agents), saving, duplicating or starting group templates (`list_templates` and `create_session {template}` cover terminal templates), and saved layouts (Paneldeck has none; `focus_session` with `placement` arranges panes).
+
+**Process list (area `processes`):** level of the process's project (processes without a project: *General*); processes you cannot see answer like unknown ones.
+
+| Command | Level | What it does |
+|---|---|---|
+| `processes.process.rename` | Manage | Rename an entry of the process list (the name must be free among the processes you can see) |
+| `processes.process.set_group` | Manage | Put a process into a group (started and stopped together) or take it out (`""`), optionally with its `order` (-999…999) |
+
+Starting, stopping and reading stay with `start_process`, `stop_process`, `restart_process` and `read_process_output`. Agents never create, duplicate, delete or move entries, never change command, folder, shell, variables or automatic start, and never clear the output.
+
 `list_app_commands` shows the parameters of each command; `tickets.schema.get` gives the ids the other commands take.
+
+**Editor (area `editor`, both to-do modes):** the target is *General*, like the `editor_*` tools. Documents in folders of projects locked for the agent do not exist for it (`not_found`, the same answer as for an unknown id). No command changes file content, saves or takes a path, and agents never get the keyboard focus.
+
+| Command | Level | What it does |
+|---|---|---|
+| `editor.tab.list` | Read | Splits in layout order with their tabs: kind (`file`, `untitled`, `diff`, `image`), document id, title, path, active tab, focused split, `dirty`, `opened_by_agent` |
+| `editor.options.get` | Read | The agent switches (open, edit, save, format, selections), the default syntax mode, modes per language, the language mapping and the known language ids – read-only |
+| `editor.tab.split` | Control | Show an open document in a new split next to its tab (`direction` `right` or `down`); the old split keeps its tab and the focus stays where it was; at most 16 splits (`too_large`) |
+| `editor.tab.close` | Control | Close all tabs of a document that you opened yourself (`opened_by_you`; a document already open when you opened it, or that the user opened again, is not yours) and that has no unsaved changes – never the user's or another agent's documents, never unsaved changes (`forbidden`) |
+| `editor.doc.set_language`, `editor.doc.set_mode` | Control | Syntax language (`null` = detect again) and mode (`text`, `syntax`, `null` = default) of an open document, like the status bar; never smart mode – also not indirectly through a language or default set to smart, and no language change while smart mode is in effect (it would start another language server; `forbidden`), and never for a document the user set to smart; if smart mode was in effect before, the answer has `undo: null` |
+
+Never as editor commands: changing editor options or the agent switches (app settings), creating, changing or switching rules of *Actions on save* (they run commands, copy files and write into sessions), choosing a formatter or language server (starts a program), saving.
+
+**Knowledge bases (area `knowledge`, both to-do modes):** the target is the project of the base (*General* without a project). Like `list_knowledge_bases`, private bases and bases of locked projects do not exist for agents (`not_found`, the same answer as for an unknown name); a switched-off knowledge base returns `knowledge_off`.
+
+| Command | Level | What it does |
+|---|---|---|
+| `knowledge.base.get` | Read | Options of a base (chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model) and its state (documents, chunks and vectors without private documents; pending and failed steps of the whole base) |
+| `knowledge.base.retry_failed`, `knowledge.base.queue_extras` | Control | Queue failed background steps again, or queue missing keywords, questions and chapter summaries – both only add work |
+| `knowledge.base.create` | Manage | Create an empty base in *General* or in a project (`project`, *Manage* there); its id gets a suffix of its own; at most 64 bases you can see (`too_large`) |
+| `knowledge.base.rename`, `knowledge.base.set_options` | Manage | Rename a base; options for new imports and extras (models only from those set up and only local ones – llama.cpp or a server on this computer, otherwise `forbidden`; the vision model must read images; see `list_models`) |
+
+Never as knowledge commands: importing documents or pointing a base at files or folders (only the user imports, in Paneldeck), removing documents, reading them again, rebuilding vectors, emptying the queue or deleting a base (they discard chunks, vectors or pending steps), private, moving a base to another project, the backup switch, the main switch, pause and the embedding model (app settings).
+
+**Simple to-do list (area `todo`):** reading works in both modes; changes only in the simple mode (in the expert mode they return `wrong_mode`, reason `expert_mode_on` – the list is read-only for agents there, like `add_todo`). Private cards and tags, and cards in locked areas, give the same `not_found` as an unknown number. Private tags and tags only on cards you cannot see are never attached (they appear in `ignored_tags`); a rename to a name that is taken answers “not available”, whoever uses it. Titles and names with control or text-direction characters are refused (`bad_args`).
+
+| Command | Level | What it does |
+|---|---|---|
+| `todo.tag.list` | Read | Tags with id, name, colour and the number of cards you can see (private tags and tags only on cards you cannot see are left out) |
+| `todo.card.update` | Control in the card's area | Title, text, due date and tags of a card (only the given fields change; private tags are left out and named in `ignored_tags`) |
+| `todo.card.move` | Control in the card's area | Order of the list (like drag and drop): before another card or at the end |
+| `todo.tag.update` | Manage in *General* | Rename or recolour a tag (it applies to every card) – only tags that are on no card you cannot see; merging and deleting tags stays with you |
+
+**Calendar and Time tab (area `calendar`):** the Time tab belongs to *General*; the sources of a ticket project need *Manage* in that project. Unknown and invisible projects or tickets give the same `not_found`.
+
+| Command | Level | What it does |
+|---|---|---|
+| `calendar.options.get` | Read in *General* | Current view and day, whether event reminders are on, the sources (default and per project you can see) |
+| `calendar.view.show` | Control in *General* | Switch the calendar to month, week, day or list view and/or a day (no data changes) |
+| `calendar.sources.set` | Manage in *General* or in the project | What the calendar shows besides own events: due dates, sprints, versions, booked time – as default or for one project (`use_default` drops the project's own switches) |
+| `calendar.clock.create`, `calendar.clock.update` | Manage in *General* | Add and change world clocks (zone, label, analog face) |
+| `calendar.timer_preset.create` | Manage in *General* | Save a timer preset (name, duration) like *Save as preset* |
+| `calendar.timer.link_ticket`, `calendar.stopwatch.link_ticket` | Control in *General* and in the ticket's project | Link a timer or stopwatch with a ticket for time tracking (only while *Book time of timers and stopwatches on tickets* is on; the time is still only booked when you confirm the question). A link to a ticket the agent cannot see stays as it is |
+
+Never in these areas: deleting cards, tags, events, clocks, presets, timers, stopwatches or birthdays, merging tags, making something private, moving cards to another project, switching event reminders, changing birthdays (read-only for agents since 3.2.0), silencing or snoozing a ringing alarm, booking time.
 
 **Local AI and image AI (area `ai`):** everything is global (*General*). The image commands need the switch *Agents may generate images* (`forbidden`, reason `switch_off`) and at least *Control* also for reading, like the image tools since 3.11.0; chats with local models cannot use them (they reach image generation only through their own ticked tools). Agents only see images that agents generated – images of the user and images in the trash answer like unknown ids (`not_found`). No answer contains a path.
 
@@ -364,7 +431,7 @@ Not available as commands: listing, renaming, tagging or moving chats (`list_ses
 
 Your own and the built-in themes never get new colours from an agent; deleting, importing and exporting themes and backgrounds stay with you. The list of themes an agent created is kept in memory only (`themes/*.json` is unchanged).
 
-**Undo:** answers to changes of existing items carry **`undo`** – a list of `{command, args}` that restores the previous state when run in order (e.g. the old name and colour for `tickets.type.update`, the old order for `*.reorder`, the old transitions for workflow commands). Creating something returns `undo: null` and `undo_note`: agents never delete, so only you can remove what an agent created. You can undo a change in the user interface (since 3.12.0): *Settings → Agents → Call log* lists the change with an **Undo** button that runs the counter-commands as you (not as the agent). It only works while the item has not been changed again since (otherwise the button is greyed out and says why); newly created items have no undo. The list lasts until Paneldeck restarts.
+**Undo:** answers to changes of existing items carry **`undo`** – a list of `{command, args}` that restores the previous state when run in order (e.g. the old name and colour for `tickets.type.update`, the old order for `*.reorder`, the old transitions for workflow commands). Creating something returns `undo: null` and `undo_note`: agents never delete, so only you can remove what an agent created. You can undo a change in the user interface (since 3.12.0): *Settings → Agents → Call log* lists the change with an **Undo** button that runs the counter-commands as you (not as the agent). It only works while the item has not been changed again since (otherwise the button is greyed out and says why); newly created items have no undo. The list lasts until Paneldeck restarts. The button exists only for the ticket schema (area `tickets`); changes in the areas `todo` and `calendar` get none – change them back by hand or let the agent run its `undo` commands.
 
 **Never for agents** – no level allows it, the command is refused before anything else (`forbidden`, reason `never_for_agents`), even when no such command exists: changing the agent's own rights (level, project access, locks, approval rules, private), deleting (also into the trash – the ticket schema has no trash), restoring or deleting permanently, switching off safety features (hooks, approval prompts, administrator profiles, autostart, Explorer context menu, installer, updates, data folder), reading secrets (passwords, tokens, values of environment variables, stored signatures, GPS data) and changing app settings. Ids containing one of these words are never registered (checked by a test). The check also covers parts of words and compounds (`autoupdate`, `webhooks`, `api_keys`), synonyms (approve, public, visibility, trash, erase, wipe, destroy, upgrade, credentials, grant, revoke, elevate) and *un…/re…* forms (`unlock`); `update` as the last word of a command changes an item (`tickets.type.update`), except for the program itself (`app.self.update`).
 

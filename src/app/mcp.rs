@@ -25,6 +25,8 @@ pub(super) mod queue;
 mod convenience;
 #[path = "mcp/pdf.rs"]
 mod pdf;
+#[path = "mcp/app_cmds.rs"]
+mod app_cmds;
 #[path = "mcp/schema_undo.rs"]
 mod schema_undo_ui;
 
@@ -99,6 +101,25 @@ fn er(code: &str, msg: impl Into<String>) -> (String, String) {
 /// Vom Aufrufer abgebrochen (#460, Detail 16) – steht nur im Aufrufprotokoll, die Antwort liest niemand mehr.
 fn cancelled_error() -> (String, String) {
     mcp::errors::er("cancelled", "cancelled", tr("Vom Client abgebrochen", "Cancelled by the client"))
+}
+
+/// [`App::chain_blocked`] ohne App (auch für die App-Befehle #527 und deren Tests).
+fn chain_blocked_in(entries: &BTreeMap<u64, Entry>, unattributable: bool, caller: Option<u64>, id: u64) -> Option<(String, String)> {
+    if super::taint::write_forbidden(entries, caller, id) {
+        return Some(super::taint::chain_error());
+    }
+    if unattributable && super::taint::orphan_target_forbidden(entries, id) {
+        return Some(super::taint::orphan_error());
+    }
+    None
+}
+
+/// [`App::mcp_check_writable`] ohne App: nichts bei offener Freigabe-Frage.
+fn writable_check(e: &Entry) -> Result<(), (String, String)> {
+    if e.status == ClaudeStatus::Permission && !e.exited() {
+        return Err(er("permission_pending", tr("Die Sitzung wartet auf eine Freigabe-Entscheidung des Nutzers – dort wird nichts gesendet.", "The session is waiting for the user's approval decision – nothing is sent there.")));
+    }
+    Ok(())
 }
 
 /// Optionales `placement` von `focus_session`/`create_session` (#162): fehlt/null → `None`, sonst einer der Werte aus
@@ -1277,13 +1298,7 @@ impl App {
     /// Darf `caller` nicht in `id` schreiben (#152)? Weil `id` zu seiner Agenten-Kette gehört – oder weil der Absender
     /// nicht zuzuordnen ist (losgelöster Prozess) und `id` in irgendeiner Kette steht (ein möglicher Vorfahr).
     fn chain_blocked(&self, caller: Option<u64>, id: u64) -> Option<(String, String)> {
-        if super::taint::write_forbidden(&self.entries, caller, id) {
-            return Some(super::taint::chain_error());
-        }
-        if self.mcp.unattributable && super::taint::orphan_target_forbidden(&self.entries, id) {
-            return Some(super::taint::orphan_error());
-        }
-        None
+        chain_blocked_in(&self.entries, self.mcp.unattributable, caller, id)
     }
 
     /// Anleger einer neuen Sitzung. Ein übrig gebliebener Prozess einer geschlossenen Sitzung (`"retired"`) ist keine
@@ -1333,6 +1348,8 @@ impl App {
             (_, "send_chat_message") => mcp::short(&format!("{}{}", args["mode"].as_str().map(|m| format!("[{m}] ")).unwrap_or_default(), args["text"].as_str().unwrap_or("")), 120),
             (_, "search_history") => mcp::short(args["query"].as_str().unwrap_or(""), 120),
             (_, "rename_session") => mcp::short(args["name"].as_str().unwrap_or(""), 120),
+            // App-Befehle (#527): nur die Kennung des Befehls (Parameter können Namen enthalten).
+            (_, crate::commands::RUN_TOOL) => mcp::short(args["command"].as_str().unwrap_or(""), 120),
             // Umgebungsvariablen (#384): nur Namen ins Protokoll, nie Werte.
             (_, "create_session") => create_log_info(args),
             // Todo-Liste und Tickets: nur Kennungen und Kurztitel ins Protokoll, nie Kommentar- oder Beschreibungstexte.
@@ -1741,6 +1758,12 @@ impl App {
         let call = crate::commands::resolve(args, self.plan.expert)?;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            crate::commands::editor::AREA => self.mcp_cmd_editor(args, caller, how),
+            crate::commands::knowledge::AREA => self.mcp_cmd_knowledge(args, caller, how),
+            crate::commands::todo::AREA => self.mcp_planning(tool, args, caller, how),
+            crate::commands::calendar::AREA => self.mcp_calendar_cmd(args, caller, how),
+            crate::commands::sessions::AREA => self.mcp_cmd_sessions(args, caller, how),
+            crate::commands::processes::AREA => self.mcp_cmd_processes(args, caller, how),
             crate::commands::ai::AREA => self.mcp_cmd_ai(args, caller, how),
             crate::commands::themes::AREA => self.mcp_cmd_themes(args, caller, how),
             // weitere Bereiche hier eintragen
@@ -2708,11 +2731,7 @@ impl App {
     }
 
     fn mcp_check_writable(&self, id: u64) -> Result<(), (String, String)> {
-        let e = &self.entries[&id];
-        if e.status == ClaudeStatus::Permission && !e.exited() {
-            return Err(er("permission_pending", tr("Die Sitzung wartet auf eine Freigabe-Entscheidung des Nutzers – dort wird nichts gesendet.", "The session is waiting for the user's approval decision – nothing is sent there.")));
-        }
-        Ok(())
+        writable_check(&self.entries[&id])
     }
 
     /// In der Eingabezeile dieser Claude-Sitzung steht ein Entwurf des Nutzers (#447): `input_not_empty` – der Agent
@@ -3401,8 +3420,8 @@ impl App {
         let hint_top = ui.cursor().min.y;
         ui.label(
             RichText::new(lang.t(
-                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“.",
-                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here.",
+                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“ (Todo-Liste und Kalender nicht).",
+                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here (not the to-do list and calendar).",
             ))
             .small()
             .color(style::dim(ui)),

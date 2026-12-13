@@ -481,3 +481,23 @@ fn pdf_child_output_is_parsed_defensively() {
     assert!(err.contains("broken"));
     assert!(extract::pdf::read_stream(std::io::Cursor::new("")).is_err());
 }
+
+/// #527: Zahlen für Agenten ohne private Dokumente – `list_knowledge_bases` und `knowledge.base.get` (kein Orakel).
+#[test]
+fn visible_counts_leave_out_private_documents() {
+    let d = temp_dir("counts");
+    let c = build_base(&d, "zahlen");
+    let all = store::count_chunks(&c);
+    let public = store::count_chunks_visible(&c, false);
+    assert!(public > 0 && public < all, "{public} von {all}");
+    assert_eq!(store::count_chunks_visible(&c, true), all);
+    let docs = store::docs(&c).unwrap();
+    let secret = docs.iter().find(|x| x.private).unwrap().id;
+    let secret_chunk: i64 = c.query_row("SELECT id FROM chunks WHERE doc = ?1 LIMIT 1", [secret], |r| r.get(0)).unwrap();
+    store::set_vector(&c, secret_chunk, &[1.0, 0.0]).unwrap();
+    assert_eq!((store::count_vectors(&c), store::count_vectors_visible(&c, false), store::count_vectors_visible(&c, true)), (1, 0, 1));
+    let v = api::list(&ctx(&d, vec![allowed("zahlen", false)]));
+    assert_eq!(v["bases"][0]["chunks"], serde_json::json!(public));
+    drop(c);
+    let _ = std::fs::remove_dir_all(&d);
+}

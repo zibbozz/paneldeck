@@ -40,6 +40,10 @@ fn from_pair(e: (String, String)) -> ToolError {
 /// `run_app_command` für den Bereich der Tickets: vorprüfen (`commands::resolve`), Stufe setzen, ausführen.
 pub fn run_app_command(ctx: &Ctx, v: &Value, expert: bool) -> R {
     let call = commands::resolve(v, expert).map_err(from_pair)?;
+    // Einfache Todo-Liste (#527): eigener Bereich auf derselben Datenbank (`todo_cmds`).
+    if call.command.area == commands::todo::AREA {
+        return super::todo_cmds::run(ctx, call.command, &call.args, expert);
+    }
     if call.command.area != commands::AREA_TICKETS {
         return Err(ctx.err("not_found", "Unbekannter Befehl", "Unknown command"));
     }

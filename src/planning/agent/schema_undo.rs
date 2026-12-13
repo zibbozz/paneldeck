@@ -132,6 +132,11 @@ pub fn snapshot(conn: &Connection, scope: Scope) -> Option<String> {
 /// Aus der Antwort einer Änderung (`result`, gerade ausgeführt) den Eintrag bauen. `None` = nichts zu merken (Lesen, keine
 /// Änderung).
 pub fn record(conn: &Connection, command: &str, result: &Value, text: &str) -> Option<SchemaUndo> {
+    // Nur das Ticket-Schema (#550): Fingerabdrücke und Ausführung (Expertenmodus) passen nur dort; Todo-Liste und Kalender
+    // bekommen keinen Eintrag (sonst fiele die Veraltet-Prüfung auf das ganze Schema zurück und würde Nutzeränderungen überschreiben).
+    if command.split('.').next() != Some(crate::commands::AREA_TICKETS) {
+        return None;
+    }
     let undo = result.get("undo")?;
     let note = result.get("undo_note").and_then(Value::as_str).map(str::to_string);
     let base = |created: bool, steps: Vec<Step>, after: Vec<(Scope, String)>, note: Option<String>| SchemaUndo { command: command.to_string(), text: text.to_string(), steps, created, note, after, undone: false };
@@ -343,5 +348,18 @@ mod tests {
         assert!(e.is_err());
         assert!(!u.undone);
         assert_eq!(type_name(&f, t).as_deref(), Some("Changed"));
+    }
+
+    /// #550: Befehle außerhalb des Ticket-Schemas (Todo-Liste, Kalender) bekommen keinen Eintrag, auch wenn sie `undo` liefern.
+    #[test]
+    fn only_ticket_schema_commands_get_an_entry() {
+        let f = Fx::new();
+        let undo = json!({"changed": true, "undo": [{"command": "todo.card.update", "args": {"card": 1, "title": "x"}}]});
+        assert!(record(&f.c, "todo.card.update", &undo, "t").is_none());
+        let undo = json!({"changed": true, "undo": [{"command": "calendar.clock.update", "args": {"clock": 1, "label": "x"}}]});
+        assert!(record(&f.c, "calendar.clock.update", &undo, "t").is_none());
+        let created = json!({"undo": null, "undo_note": "n"});
+        assert!(record(&f.c, "calendar.clock.create", &created, "t").is_none());
+        assert!(record(&f.c, "tickets.status.create", &created, "t").is_some_and(|u| u.created));
     }
 }

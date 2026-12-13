@@ -2531,6 +2531,94 @@ Vorbereitung: wie Abschnitt 153 (Kopie der .exe mit eigenem Datenordner, Schein-
 - [ ] **Leeren:** *Leeren* im Aufrufprotokoll entfernt die Einträge samt Knöpfen; kein Absturz.
 - [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Agenten-Änderungen rückgängig machen* direkt nach *Aufrufprotokoll* hebt den Hinweis unter der Symbolleiste hervor (Seite *Aufrufprotokoll* öffnet sich); *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
 - [ ] **Englisch/Deutsch:** alle Texte (Hinweis, Knopf, drei Tooltips, Toasts) in beiden Sprachen.
+## 154 · App-Befehle: Sitzungsbaum und Prozessliste (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; Seitenleisten-Projekte *S* (Baumansicht an, Ordner `a/b`, `c`, darin je eine Sitzung) und *X* (gesperrt), eine Sitzung mit offener Freigabe-Frage (Claude, Status `approval`), zwei Einträge der Prozessliste (*api* in *S*, *web* ohne Projekt), eine Terminal-Vorlage *T*; MCP-Brücke aus einem Terminal von *S*. Gilt in beiden Todo-Modi.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "sessions"}` → zehn Befehle, `{area: "processes"}` → zwei, alle mit `expert_only: false` und im einfachen Modus `available` nach Stufe.
+- [ ] **Ordner lesen:** Stufe *Nur lesen* → `run_app_command {command: "sessions.folder.list"}` liefert Projekt *S*, `tree_view: true`, Ordner `a`, `a/b`, `c` mit Farbe, `collapsed` und Sitzungen, `top_level`; `{project: "X"}` und `{project: "Gibtsnicht"}` → beide `not_found` mit demselben Text (nur der Name anders); `{project: "<Kennung von X>"}` ebenso.
+- [ ] **Steuern:** Stufe *Steuern* → `sessions.session.set_color {session, color: "#aa0000"}` und `sessions.session.set_tags {session, tags: "api, #dev"}` ändern Farbe/Tags (Seitenleiste), Antwort mit `undo`; `undo` ausführen → wie vorher. Sitzung mit Freigabe-Frage → `permission_pending`; Sitzung der eigenen Agenten-Kette → `forbidden`/`agent_chain`; Administrator-Sitzung → `admin_profile`; Sitzung in *X* und Sitzung 987654 → beide `not_found` mit demselben Text.
+- [ ] **Verwalten nur ausdrücklich:** globale Stufe *Verwalten*, *S* auf *Wie global* → `sessions.folder.create {path: "neu/sub"}` → `forbidden`/`manage_level`; *S* auf *Verwalten* → angelegt (`undo: null`, `undo_note`), Hinweis „Agent …: Ordner angelegt: neu/sub“, nach Neustart noch da.
+- [ ] **Ordner ändern:** `sessions.folder.rename {folder: "a", name: "z"}` → `z`, `z/b`, Sitzungen wandern mit; `sessions.folder.move {folder: "z", parent: "c"}` → `c/z/b`; in sich selbst bzw. auf einen vorhandenen Namen → `bad_args`; `sessions.folder.set_color {folder: "c", color: null}` entfernt die Farbe; jedes `undo` stellt den alten Stand her. Ordner-Vorgaben (Arbeitsordner, Profil) bleiben unverändert.
+- [ ] **Sitzung einsortieren:** `sessions.session.move {session, folder: "c"}` → Sitzung im Ordner *c*; `folder: ""` → oberste Ebene; unbekannter Ordner → `not_found`; Stufe *Steuern* → `manage_level`.
+- [ ] **Projekt/Vorlage:** `sessions.project.rename {name: "S2"}` → Seitenleiste zeigt *S2*; Name eines anderen sichtbaren Projekts → `bad_args`; Name des gesperrten *X* → geht (kein Hinweis auf *X*). `sessions.template.rename {template: "T", name: "T2"}` → `manage_level`, solange *Allgemein* nicht auf *Verwalten* steht; danach umbenannt (Vorlagen-Liste), vorhandener Name → `bad_args`. Vorlagen-Editor oder Start-Rückfrage einer Vorlage offen (auch in einem zweiten Fenster) → `busy`, nichts umbenannt; nach dem Schließen geht es.
+- [ ] **Geschützte Sitzungen im Ordner:** Ordner mit der Sitzung mit Freigabe-Frage (bzw. einer Sitzung der eigenen Agenten-Kette, einer Administrator-Sitzung – auch in einem Unterordner) → `sessions.folder.rename`/`.move` → `permission_pending` bzw. `agent_chain`/`admin_profile` mit der Sitzungsnummer, Ordner unverändert.
+- [ ] **Zeichen und Grenzen:** `sessions.folder.create {path: "a‮b"}`, `sessions.session.set_tags {tags: "x​y"}`, `sessions.project.rename {name: "S⁦"}`, `processes.process.set_group {group: "g‮"}` → je `bad_args` („keine Steuer- oder Formatzeichen“), nichts geändert; Ordnername mit 61 Zeichen → `bad_args`; über 200 Ordner im Projekt → `bad_args`.
+- [ ] **Prozesse:** *S* auf *Verwalten* → `processes.process.rename {process: "api", name: "backend"}` und `processes.process.set_group {process: "backend", group: "stack", order: 2}` → Prozessliste zeigt Namen und Gruppe, `processes.json` geändert (Befehl, Ordner, Shell, Variablen, automatischer Start unverändert); *web* (ohne Projekt) → `manage_level`, solange *Allgemein* nicht auf *Verwalten* steht; Prozess eines gesperrten Projekts und `process: 987654` → derselbe `not_found`-Text (nennt nur sichtbare Prozesse); Umbenennen in den Namen eines unsichtbaren Prozesses → geht (kein Hinweis). `start_process {group: "stack"}` bzw. `stop_process` antworten in derselben Form (`processes`, `note`; Stoppen in umgekehrter Reihenfolge), gleich ob der Gruppe auch ein Prozess eines gesperrten Projekts angehört; dieser wird nicht gestartet.
+- [ ] **Nie:** `sessions.folder.delete`, `processes.process.set_autostart`, `processes.process.set_env`, `sessions.trash.empty` → `forbidden`/`never_for_agents`; `processes.process.set_command`, `sessions.template.save` → `not_found`/`unknown_command`.
+- [ ] **Chats:** Chat (Modell *Steuern*, `run_app_command` angehakt) → `sessions.session.set_color` geht, `sessions.folder.create` → `manage_level`; mit `session` = auslösende Sitzung → abgelehnt (Umweg-Schutz).
+- [ ] **Protokoll:** Einstellungen → Agenten → Aufrufprotokoll bzw. `mcp-log.jsonl` nennt bei `run_app_command` die Kennung des Befehls (z. B. `sessions.folder.create`).
+
+**Maus/Tastatur:**
+
+- [ ] **Seitenleiste:** nach den MCP-Änderungen zeigt die Baumansicht Ordner, Farben, Tags und Sitzungen sofort richtig; Rechtsklick auf Ordner/Sitzung bietet dieselben Aktionen wie vorher (umbenennen, verschieben per Ziehen, Farbe) und sie wirken wie gewohnt.
+- [ ] **Hinweise:** jede Agenten-Änderung zeigt einen Hinweis „Agent <Sitzung>: …“; ein Agent-Name mit Steuerzeichen erscheint entschärft.
+- [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der neuen Befehle in beiden Sprachen.
+- [ ] **Vorlagen-Rückfrage und Editor:** Vorlage *A* mit erweiterten Claude-Optionen → Start-Rückfrage erscheint; *Starten* startet genau *A*. Vorlage *A* im Editor öffnen, speichern → *A* ersetzt (keine Kopie). Vorlage duplizieren, während der Editor von *A* offen ist → Speichern ersetzt weiterhin *A*.
+
+## 155 · App-Befehle: Todo-Liste, Kalender und Reiter „Zeit“ (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, **einfacher Modus** der Todo-Liste, Seitenleisten-Projekt *S* (Agent mit Heimatprojekt *S*) und ein zweites Projekt *X* auf *Aus*, einige Karten in *S*, eine Karte in *X*, eine private Karte und ein privater Tag; Ticket-Projekt *PAN* (mit *S* verknüpft) und *SEC* (gesperrt); im Reiter „Zeit“ ein Timer und eine Stoppuhr; MCP-Brücke aus einem Terminal der Testinstanz. Die MCP-Punkte deckt zum Teil der Smoke-Test ab (`tools/smoke-mcp.ps1`, Abschnitt „App-Befehle Todo/Kalender (#527)“).
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "todo"}` und `{area: "calendar"}` liefern die neuen Befehle; im einfachen Modus haben `todo.card.update`/`todo.card.move` `available: true`, im Expertenmodus `false` (`todo.tag.list` bleibt `true`).
+- [ ] **Karte bearbeiten:** Stufe *Steuern* → `todo.card.update {card: <n>, title: "Neu", due: "2026-12-24", tags: ["a"]}` ändert die Karte (Hinweis „Agent …: changed to-do TODO-n“), die Todo-Liste zeigt es sofort; das `undo` der Antwort stellt Titel, Fälligkeit und Tags wieder her. Ohne `tags` bleiben die Tags. Ein privater Tag in `tags` fehlt danach und steht in `ignored_tags`.
+- [ ] **Verschieben:** `todo.card.move {card: <n>, before: <m>}` ändert die Reihenfolge in der Liste; `undo` stellt sie wieder her.
+- [ ] **Unsichtbar wie unbekannt:** private Karte, Karte in *X* und `card: 99999` liefern dasselbe `not_found` (nur die Nummer unterscheidet sich); nichts ändert sich.
+- [ ] **Expertenmodus:** Expertenmodus an → `todo.card.update` → `wrong_mode`, Grund `expert_mode_on`; `todo.tag.list` geht weiter.
+- [ ] **Tags:** `todo.tag.list` zeigt keine privaten Tags und keine, die nur an Karten in *X* hängen; `cards` zählt nur sichtbare Karten. `todo.tag.update` mit *Steuern* → `forbidden`/`manage_level`; global *Verwalten* und *Allgemein* auf *Verwalten* → Umbenennen/Umfärben geht (Liste und Filter zeigen den neuen Namen), `undo` stellt ihn wieder her; ein Tag, der auch an einer Karte in *X* hängt → `not_found`; ein schon vergebener Name → `bad_args` (kein Zusammenführen).
+- [ ] **Kalender:** `calendar.options.get` nennt Ansicht, Tag, `reminders` und die Quellen (kein *SEC*). `calendar.view.show {view: "week", date: "<Tag>"}` stellt den Kalender im Reiter „Zeit“ sichtbar auf diese Woche (bleibt nach Neustart *Woche*). `calendar.sources.set {sprints: true}` mit *Steuern* → `manage_level`; mit *Verwalten* in *Allgemein* zeigt der Kalender danach Sprints, Kalender → Optionen zeigt den Haken; `{project: "PAN", use_default: true}` nimmt PAN die eigenen Schalter; `{project: "SEC", due: false}` und `{project: "NOPE", due: false}` liefern dasselbe `not_found`.
+- [ ] **Weltuhren und Vorlagen:** mit *Verwalten* in *Allgemein* → `calendar.clock.create {zone: "Asia/Tokyo", label: "Büro"}` erscheint sofort im Unterreiter *Weltuhren*; `calendar.clock.update` ändert Beschriftung/analog, `undo` stellt es wieder her; `calendar.timer_preset.create {duration: "25m", name: "Pomodoro"}` erscheint als Vorlagen-Knopf bei den Timern. Mit *Steuern* → `manage_level`, mit *Allgemein* auf *Aus* → `project_locked`.
+- [ ] **Zeiterfassung:** Optionen des Reiters „Zeit“ → *Zeit … an Tickets buchen* aus → `calendar.timer.link_ticket {timer: <id>, ticket: "PAN-1"}` → `forbidden`. An → verknüpft (Ticket-Feld in den Details des Timers zeigt PAN-1), beim Ablauf fragt Paneldeck „buchen?“ (der Agent bucht nie selbst); `ticket: null` entfernt die Verknüpfung; ein Ticket in *SEC* → `not_found` wie ein unbekanntes; eine vom Nutzer gesetzte Verknüpfung auf ein *SEC*-Ticket kann der Agent nicht ändern (`forbidden`). Dasselbe mit `calendar.stopwatch.link_ticket`.
+- [ ] **Nie:** `run_app_command {command: "todo.tag.delete"}`, `"todo.card.set_private"`, `"calendar.birthday.delete"` → `forbidden`/`never_for_agents`; `"calendar.birthday.create"` → `not_found`/`unknown_command`.
+- [ ] **Ohne Orakel, ohne Täuschung:** `todo.card.update {card: 0}` → `bad_args` (nicht Karte 1); `todo.tag.update` auf den Namen eines privaten Tags antwortet genauso „nicht verfügbar“ wie auf einen sichtbaren; `tags: ["<Tag nur an Karte in X>"]` landet in `ignored_tags`; Titel/Beschriftung mit U+202E → `bad_args`.
+- [ ] **Aufrufprotokoll:** nach `todo.card.update` und `calendar.clock.update` hat die Zeile im Aufrufprotokoll **keinen** Knopf „Rückgängig“; die Hinweiszeile nennt „Todo-Liste und Kalender nicht“.
+
+**Maus/Tastatur:**
+
+- [ ] Nach jeder Agenten-Änderung erscheint ein Hinweis (Toast) mit „Agent (<Sitzungsname>)“; Todo-Liste, Kalender, Weltuhren und Timer-Vorlagen zeigen den neuen Stand ohne Neustart, auch in einem weiteren Paneldeck-Fenster.
+- [ ] Rückgängig des Nutzers (Strg+Z in der Todo-Liste) betrifft nur eigene Änderungen; die vom Agenten geänderte Karte lässt sich von Hand zurückändern und per Maus verschieben.
+- [ ] Englisch/Deutsch: Hinweise und Fehlermeldungen der neuen Befehle (z. B. `wrong_mode`, Zeiterfassung aus, Verknüpfung nur durch den Nutzer) in beiden Sprachen.
+
+## 158 · App-Befehle Editor und Wissensdatenbanken (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, globale Stufe *Steuern*, Seitenleisten-Projekte *A* (Ordner `…\a`) und *SEC* (Ordner `…\sec`, für Agenten gesperrt), MCP-Brücke aus einem Terminal von *A*. Editor-Schalter *Agenten dürfen Dateien öffnen* an. Wissensdatenbank eingeschaltet, eine Datenbank *Books* in *Allgemein* (mit einem kleinen Dokument), eine private *Diary*, eine *Work* in *SEC*; ein Chat-Modell eingerichtet.
+
+**MCP – Editor:**
+
+- [ ] **Liste:** `editor_open` öffnet `a\x.rs`, der Nutzer öffnet `a\y.rs` und `sec\z.rs` → `run_app_command {command: "editor.tab.list"}` liefert die Teilungen mit Reitern (`kind`, `doc`, `title`, `path`, `active`, `focused`, `dirty`, `opened_by_agent`: x = true, y = false); `z.rs` fehlt ganz (auch in einem Vergleich mit `z.rs`).
+- [ ] **Optionen:** `editor.options.get` → Agenten-Schalter, `default_mode`, `language_modes`, `language_map`, `languages` (Kennungen + Namen); nur lesen.
+- [ ] **Teilen:** `editor.tab.split {doc: <x>, direction: "down"}` → neue Teilung darunter zeigt x; die alte zeigt weiter ihren Reiter; der Cursor/die Tastatur bleibt, wo der Nutzer tippte (Text tippen landet nicht in x). Hinweis „Agent (…): … geteilt“.
+- [ ] **Schließen:** `editor.tab.close {doc: <x>}` → alle Reiter von x zu, Antwort `tabs_closed`; `{doc: <y>}` → `forbidden` (vom Nutzer geöffnet); x per `editor_edit` ändern (Schalter an) und schließen → `forbidden` (ungespeichert), nichts geht verloren.
+- [ ] **Sprache/Modus:** `editor.doc.set_language {doc, language: "python"}` → Statusleiste zeigt Python, Antwort mit `undo`; `undo` ausführen → wieder erkannt. `editor.doc.set_mode {doc, mode: "syntax"}` → Farben an; `mode: "smart"` → `forbidden`; Einstellung *python = smart* und `language: "python"` bei einem Text-Dokument → `forbidden`, Sprache unverändert; Dokument, für das der Nutzer Smart gewählt hat → `set_mode` `forbidden`. `language` fehlt → `bad_args`.
+- [ ] **Kein Orakel:** `editor.tab.split {doc: <z in SEC>}` und `{doc: 987654}` → beide `not_found` mit demselben Text (nur die Zahl anders).
+- [ ] **Nur eigene schließen (Review):** der Nutzer hat `a\y.rs` offen, der Agent ruft `editor_open` dafür → `opened_by_you: false`, `editor.tab.close` → `forbidden`. Agent 1 öffnet `a\w.rs` (`opened_by_you: true`), ein zweiter Agent (andere Sitzung) → `editor.tab.close` → `forbidden`; der Nutzer öffnet `a\w.rs` selbst (Dateibaum) → auch Agent 1 bekommt `forbidden`. `doc: 0`/`-1` → `bad_args`.
+- [ ] **Smart (Review):** Dokument im Smart-Modus (vom Nutzer gewählt oder über *Einstellungen → Editor → Sprachen*) → `editor.doc.set_language` auf eine andere Sprache → `forbidden`, kein neuer Sprachserver (Sprachserver-Liste/Taskmanager). Smart über die Einstellung, `editor.doc.set_mode {mode: "text"}` → Antwort `undo: null` mit `undo_note`.
+- [ ] **Grenzen (Review):** `editor.tab.split` 16 Teilungen → danach `too_large` mit Hinweis; der Fokus (blinkender Cursor) bleibt nach jedem Teilen in der Teilung des Nutzers.
+- [ ] **Stufen:** Stufe *Nur lesen* → `editor.tab.list` geht, `editor.tab.split` → `forbidden`/`level`; *Allgemein* auf *Aus* → `project_locked` und Hinweis „Freigeben …“.
+- [ ] **Nie:** `editor.settings.set`, `editor.save_rule.delete` → `forbidden`/`never_for_agents`; `editor.doc.save`, `editor.save_rule.enable` → `not_found`/`unknown_command`.
+
+**MCP – Wissensdatenbanken:**
+
+- [ ] **Lesen:** `knowledge.base.get {base: "Books"}` → Optionen und `state` (Dokumente ohne private); `{base: "Diary"}`, `{base: "Work"}`, `{base: "Nope"}` → dreimal dieselbe `not_found`-Meldung.
+- [ ] **Steuern:** `knowledge.base.retry_failed`/`knowledge.base.queue_extras {base: "Books"}` → `queued: true`, Hinweis; die Warteschlange zeigt die Schritte; nichts wird entfernt.
+- [ ] **Verwalten nötig:** `knowledge.base.create {name: "Notes"}` bei Stufe *Steuern* → `forbidden`/`manage_level`; globale Stufe *Verwalten*, *Allgemein* auf *Verwalten* → angelegt, Kennung `notes-xxxxxx`, `undo: null` mit `undo_note`; in *Local AI → Wissen* sichtbar. `{name: "X", project: "SEC"}` → `not_found` wie `{project: "Nope"}`.
+- [ ] **Umbenennen/Optionen:** `knowledge.base.rename {base: "Notes", name: "Notizen"}` → Antwort mit `undo`; `knowledge.base.set_options {base: "Notizen", chunk_tokens: 400, keywords: false}` → `changed`, `undo` mit den alten Werten; `undo` ausführen → alte Werte; `chunk_tokens: 10` → `bad_args`; `text_model: {server: "x", model: "y"}` (nicht eingerichtet) → `bad_args`. Name einer sichtbaren Datenbank → `bad_args`.
+- [ ] **Nur lokale Modelle (Review):** `knowledge.base.set_options {text_model: {server: <OpenAI-Server mit https://…>, model: …}}` → `forbidden`; Server auf `127.0.0.1` oder llama.cpp → geht. `vision_model` mit einem Modell ohne Bilder → `bad_args`. Hat der Nutzer vorher ein entferntes Modell gewählt, liefert ein Wechsel `undo: null` mit Hinweis.
+- [ ] **Zahlen ohne Private (Review):** Datenbank mit einem privaten Dokument → `knowledge.base.get` und `list_knowledge_bases` zählen dessen Abschnitte/Vektoren nicht mit. 64 sichtbare Datenbanken → `knowledge.base.create` → `too_large`.
+- [ ] **Aus:** Wissensdatenbank ausschalten → jeder `knowledge.*`-Befehl `knowledge_off`.
+- [ ] **Nie:** `knowledge.base.delete`, `knowledge.base.set_private` → `never_for_agents`; `knowledge.doc.import`, `knowledge.base.rebuild` → `unknown_command`.
+- [ ] **Chats:** ein Chat (Modell *Steuern*, `run_app_command` angehakt) → `knowledge.base.create` → `manage_level`; die im Chat gewählte private Datenbank erreicht `knowledge.base.get` nicht (`not_found`).
+
+**Maus/Tastatur:**
+
+- [ ] **Editor:** nach `editor.tab.split` die neue Teilung mit der Maus schließen (×), Reiter ziehen – alles wie gewohnt; während ein Agent teilt bzw. schließt, weitertippen → Tasten landen im eigenen Dokument.
+- [ ] **Statusleiste:** nach `editor.doc.set_language`/`set_mode` zeigt die Statusleiste Sprache und Modus; der Nutzer kann beides dort wieder ändern (auch auf Smart).
+- [ ] **Wissen:** angelegte/umbenannte Datenbank erscheint sofort in der Liste; Einstellungen der Datenbank zeigen die neuen Werte; Hinweise (Toasts) nennen den Agenten.
+- [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der Befehle in beiden Sprachen.
 
 ## 159 · App-Befehle: lokale KI, Bild-KI und Themes (#527, 3.12.0)
 
