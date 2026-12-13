@@ -283,7 +283,7 @@ Seit 3.0.0 können Agenten mit dem [Editor-Reiter](editor.md) arbeiten. Lesen (u
 - Das Aufrufprotokoll nennt bei `editor_*` die Dokument-Kennung bzw. den Pfad, nie Dateiinhalt.
 
 ## Reiter „Zeit“
-Seit 3.2.0 können Agenten mit dem [Reiter „Zeit“](time.md) arbeiten. Alle elf Werkzeuge sind additive öffentliche API. Zeiten sind die **lokale Zeit** des Nutzers: `HH:MM` für Weckzeiten, `JJJJ-MM-TTTHH:MM:SS` für Zeitpunkte. **Kein Werkzeug löscht etwas**; Weltuhren und Geburtstage sind nur lesbar. Agenten wählen nur die eingebauten Klänge `chime`, `beep`, `digital`, `bell`, `soft` (eine eigene Klangdatei des Nutzers erscheint als `custom`, ohne Pfad). Chats mit lokalen Modellen bekommen diese Werkzeuge ebenfalls, nach der Stufe des Modells und mit Freigabe bei Änderungen. Jede Änderung zeigt Paneldeck dem Nutzer als kurzen Hinweis.
+Seit 3.2.0 können Agenten mit dem [Reiter „Zeit“](time.md) arbeiten. Alle elf Werkzeuge sind additive öffentliche API. Zeiten sind die **lokale Zeit** des Nutzers: `HH:MM` für Weckzeiten, `JJJJ-MM-TTTHH:MM:SS` für Zeitpunkte. **Kein Werkzeug löscht etwas**; Geburtstage sind nur lesbar, Weltuhren und Timer-Vorlagen ändern sich nur über die [App-Befehle](#app-befehle) des Bereichs `calendar` (seit 3.12.0). Agenten wählen nur die eingebauten Klänge `chime`, `beep`, `digital`, `bell`, `soft` (eine eigene Klangdatei des Nutzers erscheint als `custom`, ohne Pfad). Chats mit lokalen Modellen bekommen diese Werkzeuge ebenfalls, nach der Stufe des Modells und mit Freigabe bei Änderungen. Jede Änderung zeigt Paneldeck dem Nutzer als kurzen Hinweis.
 
 - **Seitenweise:** Jedes `list_*`-Werkzeug des Reiters nimmt optional `limit` (1–500, Standard 100) und `offset` (Standard 0) und antwortet mit `total`, `offset`, `limit` und `more` (es gibt weitere Einträge); `list_stopwatches` nimmt außerdem `laps_limit` (0–1000, Standard 20: die neuesten Runden je Stoppuhr, `laps_total` nennt die Anzahl).
 - **`list_alarms`** (Lesen): `alarms` (nach Uhrzeit) mit `id`, `name`, `time`, `days` (`mon` … `sun`), `once` (klingelt einmal und schaltet sich dann aus), `enabled`, `next` (nächstes Klingeln, `null` wenn aus), `sound`, `snooze_minutes`, `snooze_max`, `snooze_count`, `snoozed_until`, `ringing`.
@@ -340,6 +340,28 @@ Seit 3.12.0 (#527) gibt es Aktionen der Oberfläche auch als **App-Befehle** –
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Verwalten | Quick Actions eines Tickettyps – nie solche, die Sitzungen starten (`forbidden`) |
 
 `list_app_commands` zeigt die Parameter jedes Befehls; `tickets.schema.get` liefert die Kennungen, die die anderen Befehle brauchen.
+
+**Einfache Todo-Liste (Bereich `todo`):** Lesen geht in beiden Modi, Ändern nur im einfachen Modus (im Expertenmodus `wrong_mode`, Grund `expert_mode_on` – dort ist die Liste für Agenten nur lesbar, wie bei `add_todo`). Private Karten und Tags sowie Karten in gesperrten Bereichen geben dasselbe `not_found` wie eine unbekannte Nummer.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `todo.tag.list` | Lesen | Tags mit Kennung, Name, Farbe und der Zahl der Karten, die du siehst (private Tags und Tags nur an unsichtbaren Karten fehlen) |
+| `todo.card.update` | Steuern im Bereich der Karte | Titel, Text, Fälligkeit und Tags einer Karte (nur angegebene Felder ändern sich; private Tags fallen weg und stehen in `ignored_tags`) |
+| `todo.card.move` | Steuern im Bereich der Karte | Reihenfolge der Liste (wie Ziehen mit der Maus): vor eine andere Karte oder ans Ende |
+| `todo.tag.update` | Verwalten in *Allgemein* | Tag umbenennen oder umfärben (gilt für alle Karten) – nur Tags, die an keiner unsichtbaren Karte hängen; Zusammenführen und Löschen bleibt bei dir |
+
+**Kalender und Reiter „Zeit“ (Bereich `calendar`):** Der Reiter „Zeit“ gehört zu *Allgemein*; die Quellen eines Ticket-Projekts brauchen *Verwalten* in diesem Projekt. Unbekannte und unsichtbare Projekte oder Tickets geben dasselbe `not_found`.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `calendar.options.get` | Lesen in *Allgemein* | Aktuelle Ansicht und Tag, ob Erinnerungen an Termine an sind, die Quellen (Standard und je sichtbarem Projekt) |
+| `calendar.view.show` | Steuern in *Allgemein* | Kalender auf Monat, Woche, Tag oder Liste und/oder einen Tag stellen (ändert keine Daten) |
+| `calendar.sources.set` | Verwalten in *Allgemein* bzw. im Projekt | Was der Kalender außer eigenen Terminen zeigt: Fälligkeiten, Sprints, Versionen, gebuchte Zeit – als Standard oder für ein Projekt (`use_default` nimmt dem Projekt die eigenen Schalter) |
+| `calendar.clock.create`, `calendar.clock.update` | Verwalten in *Allgemein* | Weltuhren anlegen und ändern (Zone, Beschriftung, analog) |
+| `calendar.timer_preset.create` | Verwalten in *Allgemein* | Timer-Vorlage speichern (Name, Dauer) wie *Als Vorlage speichern* |
+| `calendar.timer.link_ticket`, `calendar.stopwatch.link_ticket` | Steuern in *Allgemein* und im Projekt des Tickets | Timer oder Stoppuhr für die Zeiterfassung mit einem Ticket verknüpfen (nur, solange *Zeit von Timern und Stoppuhren an Tickets buchen* an ist; gebucht wird weiterhin erst, wenn du die Rückfrage bestätigst). Eine Verknüpfung mit einem Ticket, das der Agent nicht sieht, bleibt, wie sie ist |
+
+Nie in diesen Bereichen: Karten, Tags, Termine, Weltuhren, Vorlagen, Timer, Stoppuhren oder Geburtstage löschen, Tags zusammenführen, etwas privat setzen, Karten in ein anderes Projekt verschieben, Erinnerungen an Termine schalten, Geburtstage ändern (für Agenten seit 3.2.0 nur lesbar), klingelnde Wecker beenden oder schlummern, Zeit buchen.
 
 **Rückgängig:** Antworten auf Änderungen an Bestehendem tragen **`undo`** – eine Liste von `{command, args}`, die der Reihe nach ausgeführt den vorigen Stand wiederherstellt (z. B. alter Name und alte Farbe bei `tickets.type.update`, die alte Reihenfolge bei `*.reorder`, die alten Übergänge bei Workflow-Befehlen). Anlegen liefert `undo: null` und `undo_note`: Agenten löschen nie, darum kann nur du entfernen, was ein Agent angelegt hat. Einen Rückgängig-Knopf in der Oberfläche gibt es für diese Änderungen noch nicht.
 

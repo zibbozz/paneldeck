@@ -1,0 +1,433 @@
+//! Befehle der einfachen Todo-Liste für Agenten (#527, 3.12.0) über `run_app_command` (Registry: `crate::commands::todo`).
+//!
+//! * `todo.tag.list` (Lesen): Tags mit der Zahl der sichtbaren Karten; private Tags und Tags, die nur an für den Agenten
+//!   unsichtbaren Karten hängen, fehlen.
+//! * `todo.card.update`, `todo.card.move` (Steuern im Bereich der Karte, nur im einfachen Modus).
+//! * `todo.tag.update` (Verwalten in „Allgemein“, nur im einfachen Modus): wirkt auf alle Karten mit dem Tag – deshalb nur
+//!   für Tags, die an keiner für den Agenten unsichtbaren Karte hängen.
+//! * Kein Existenz-Orakel: unbekannte, private und in gesperrten Bereichen liegende Karten bzw. Tags geben dieselbe
+//!   `not_found`-Meldung (nur die Nummer unterscheidet sich).
+//! * **Nie:** löschen, Tags zusammenführen, privat setzen, Karten in ein anderes Projekt verschieben. Private Tags kann ein
+//!   Agent einer Karte nicht geben (sie würde privat und unsichtbar; der Name landet in `ignored_tags`).
+
+use super::*;
+use crate::commands::{self, Command};
+use crate::mcp::McpLevel;
+use std::collections::{HashMap, HashSet};
+
+/// `run_app_command` für den Bereich `todo` (vorgeprüft von `commands::resolve`).
+pub(super) fn run(ctx: &Ctx, cmd: &Command, v: &Value, expert: bool) -> R {
+    ctx.need.set(cmd.level);
+    match dispatch(ctx, cmd, v, expert) {
+        Some(r) => r,
+        None => Err(ctx.err("not_found", "Unbekannter Befehl", "Unknown command")),
+    }
+}
+
+/// Ausführung je Befehl; `None` = kein Todo-Befehl.
+fn dispatch(ctx: &Ctx, cmd: &Command, v: &Value, expert: bool) -> Option<R> {
+    // Zweite Sicherung zu `commands::resolve`: ändernde Befehle nur im einfachen Modus.
+    if commands::todo::simple_only(cmd) && expert && cmd.area == commands::todo::AREA {
+        let e = ctx.err(
+            "wrong_mode",
+            "Der Expertenmodus ist an: Die einfache Todo-Liste ist für Agenten nur lesbar.",
+            "Expert mode is on: the simple to-do list is read-only for agents.",
+        );
+        return Some(Err(ToolError { message: crate::mcp::errors::tag("expert_mode_on", &e.message), ..e }));
+    }
+    Some(match cmd.id {
+        "todo.tag.list" => tag_list(ctx, cmd, v),
+        "todo.card.update" => card_update(ctx, cmd, v),
+        "todo.card.move" => card_move(ctx, cmd, v),
+        "todo.tag.update" => tag_update(ctx, cmd, v),
+        _ => return None,
+    })
+}
+
+// ------------------------------------------------------------------ Hilfen
+
+fn names(cmd: &Command) -> Vec<&'static str> {
+    cmd.params.iter().map(|p| p.name).collect()
+}
+
+fn gate(have: McpLevel, need: McpLevel) -> Result<(), ToolError> {
+    crate::access::gate(have, need).map_err(|e| ToolError { code: if e.0 == crate::access::LOCKED_CODE { crate::access::LOCKED_CODE } else { "forbidden" }, message: e.1, details: None })
+}
+
+/// Dieselbe Meldung für unbekannte, private und unsichtbare Karten (kein Orakel).
+fn no_card(ctx: &Ctx, id: i64) -> ToolError {
+    ctx.err("not_found", format!("Die Karte TODO-{id} gibt es nicht (siehe list_todos)"), format!("There is no card TODO-{id} (see list_todos)"))
+}
+
+/// Dieselbe Meldung für unbekannte, private und nicht änderbare Tags.
+fn no_tag(ctx: &Ctx, id: i64) -> ToolError {
+    ctx.err("not_found", format!("Den Tag {id} gibt es nicht (siehe todo.tag.list)"), format!("There is no tag {id} (see todo.tag.list)"))
+}
+
+fn req_id(a: &Args, k: &str) -> Result<i64, ToolError> {
+    a.opt_int(k, 1, i64::MAX)?.ok_or_else(|| a.ctx.bad(format!("{k} fehlt"), format!("{k} is missing")))
+}
+
+/// Sieht der Agent die Karte (nicht privat, Bereich nicht gesperrt)? Ohne Sicht (Tests, intern) immer.
+fn sees(ctx: &Ctx, it: &tasks::Item, tags: &[tasks::Tag]) -> bool {
+    scope::card_visible(ctx, it, tags)
+}
+
+/// Karte für einen Befehl: unsichtbar = `not_found` wie unbekannt, dann die Stufe im Bereich der Karte (`need`).
+fn card(ctx: &Ctx, id: i64, tags: &[tasks::Tag], need: McpLevel) -> Result<tasks::Item, ToolError> {
+    let it = match tasks::get_item(ctx.conn, id) {
+        Ok(it) => it,
+        Err(TaskError::NotFound) => return Err(no_card(ctx, id)),
+        Err(e) => return Err(task_err(ctx.lang, e)),
+    };
+    if !sees(ctx, &it, tags) {
+        return Err(no_card(ctx, id));
+    }
+    if let Some(v) = ctx.view {
+        gate(v.card_level(it.project), need)?;
+    }
+    Ok(it)
+}
+
+fn tag_names(it: &tasks::Item, tags: &[tasks::Tag]) -> Vec<String> {
+    it.tags.iter().filter_map(|id| tags.iter().find(|t| t.id == *id)).map(|t| t.name.clone()).collect()
+}
+
+/// Tags, die an einer für den Agenten unsichtbaren Karte hängen (auch erledigte Karten zählen).
+fn hidden_tag_ids(ctx: &Ctx, tags: &[tasks::Tag]) -> Result<HashSet<i64>, ToolError> {
+    if ctx.view.is_none() {
+        return Ok(HashSet::new());
+    }
+    let items = tasks::list_items(ctx.conn, &ItemFilter { show_done: true, tags: Vec::new() }).map_err(|e| task_err(ctx.lang, e))?;
+    Ok(items.iter().filter(|i| !sees(ctx, i, tags)).flat_map(|i| i.tags.iter().copied()).collect())
+}
+
+fn is_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn card_result(ctx: &Ctx, id: i64) -> Result<Value, ToolError> {
+    let item = tasks::get_item(ctx.conn, id).map_err(|e| task_err(ctx.lang, e))?;
+    let tags = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
+    let th = tasks::due_thresholds(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
+    Ok(todo_json(ctx, &item, &tags, &th))
+}
+
+// ------------------------------------------------------------------ Befehle
+
+fn tag_list(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
+    args(ctx, v, &names(cmd))?;
+    let tags = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
+    let items = tasks::list_items(ctx.conn, &ItemFilter { show_done: true, tags: Vec::new() }).map_err(|e| task_err(ctx.lang, e))?;
+    let mut count: HashMap<i64, usize> = HashMap::new();
+    let mut hidden: HashSet<i64> = HashSet::new();
+    for it in &items {
+        if sees(ctx, it, &tags) {
+            for t in &it.tags {
+                *count.entry(*t).or_default() += 1;
+            }
+        } else {
+            hidden.extend(it.tags.iter().copied());
+        }
+    }
+    let list: Vec<Value> = tags
+        .iter()
+        .filter(|t| ctx.view.is_none() || !t.private)
+        .filter(|t| count.contains_key(&t.id) || !hidden.contains(&t.id))
+        .map(|t| json!({"id": t.id, "name": t.name, "color": t.color, "cards": count.get(&t.id).copied().unwrap_or(0)}))
+        .collect();
+    read(json!({"tags": list, "total": list.len(), "note": untrusted(ctx.lang)}))
+}
+
+fn card_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
+    let a = args(ctx, v, &names(cmd))?;
+    let id = req_id(&a, "card")?;
+    let all = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
+    let it = card(ctx, id, &all, ctx.need.get())?;
+    let old_tags = tag_names(&it, &all);
+    let title = a.opt_str("title", crate::planning::tickets::MAX_TITLE_CHARS)?.unwrap_or_else(|| it.title.clone());
+    let text = a.opt_str("text", MAX_TEXT_CHARS)?.unwrap_or_else(|| it.body.clone());
+    let due = if a.has("due") { a.opt_str("due", 32)? } else { it.due.clone() };
+    let mut ignored: Vec<String> = Vec::new();
+    let tags = if a.has("tags") && a.get("tags").is_some() {
+        if !a.get("tags").is_some_and(Value::is_array) {
+            return Err(ctx.bad("tags muss eine Liste von Namen sein", "tags must be a list of names"));
+        }
+        let mut t = a.str_list("tags", MAX_TAGS, tasks::MAX_TAG_CHARS)?;
+        // Private Tags (#386) gibt es für Agenten nicht: weglassen und nennen (wie bei add_todo).
+        if ctx.view.is_some() {
+            t.retain(|n| {
+                let private = all.iter().any(|x| x.private && tasks::tag_key(&x.name) == tasks::tag_key(n));
+                if private {
+                    ignored.push(n.clone());
+                }
+                !private
+            });
+        }
+        t
+    } else {
+        old_tags.clone()
+    };
+    let op = tasks::edit_item(ctx.conn, id, &title, &text, due.as_deref(), &tags).map_err(|e| task_err(ctx.lang, e))?;
+    let mut result = json!({"changed": op.is_some(), "todo": card_result(ctx, id)?, "note": untrusted(ctx.lang)});
+    if !ignored.is_empty() {
+        result["ignored_tags"] = json!(ignored);
+    }
+    if op.is_none() {
+        result["undo"] = Value::Null;
+        return read(result);
+    }
+    result["undo"] = json!([{"command": "todo.card.update", "args": {"card": id, "title": it.title, "text": it.body, "due": it.due, "tags": old_tags}}]);
+    wrote(result, ctx.tx(format!("Todo {} geändert", it.key()), format!("changed to-do {}", it.key())), Some(it.key()))
+}
+
+fn card_move(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
+    let a = args(ctx, v, &names(cmd))?;
+    let id = req_id(&a, "card")?;
+    let before = a.opt_int("before", 1, i64::MAX)?;
+    let all = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
+    let it = card(ctx, id, &all, ctx.need.get())?;
+    if before == Some(id) {
+        return Err(ctx.bad("before ist die Karte selbst", "before is the card itself"));
+    }
+    // Die Zielkarte muss der Agent nur sehen (er ändert sie nicht).
+    if let Some(b) = before {
+        card(ctx, b, &all, McpLevel::Read)?;
+    }
+    let op = tasks::move_before(ctx.conn, id, before).map_err(|e| task_err(ctx.lang, e))?;
+    let Some(tasks::TaskOp::Move { from, .. }) = op else {
+        return read(json!({"changed": false, "undo": null}));
+    };
+    // Rückgängig nennt den alten Nachbarn nur, wenn der Agent ihn sieht (sonst verriete die Antwort eine Kennung).
+    let from_visible = match from {
+        None => true,
+        Some(f) => tasks::get_item(ctx.conn, f).ok().is_some_and(|x| sees(ctx, &x, &all)),
+    };
+    let mut result = json!({"changed": true, "card": id});
+    if from_visible {
+        result["undo"] = json!([{"command": "todo.card.move", "args": {"card": id, "before": from}}]);
+    } else {
+        result["undo"] = Value::Null;
+        result["undo_note"] = json!(ctx.tx("Der alte Platz lässt sich nicht nennen – der Nutzer kann die Karte zurückziehen.", "The old place cannot be named – the user can drag the card back."));
+    }
+    wrote(result, ctx.tx(format!("Todo {} verschoben", it.key()), format!("moved to-do {}", it.key())), Some(it.key()))
+}
+
+fn tag_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
+    let a = args(ctx, v, &names(cmd))?;
+    // Tags gelten für alle Karten: Verwalten in „Allgemein“ (zuerst, damit die Antwort nichts über den Tag verrät).
+    if let Some(view) = ctx.view {
+        gate(view.card_general, ctx.need.get())?;
+    }
+    let id = req_id(&a, "tag")?;
+    let name = a.opt_str("name", tasks::MAX_TAG_CHARS * 4)?;
+    let color = a.opt_str("color", 16)?;
+    if name.is_none() && color.is_none() {
+        return Err(ctx.bad("name oder color fehlt", "name or color is missing"));
+    }
+    if let Some(c) = &color {
+        if !is_color(c) {
+            return Err(ctx.bad("color muss #RRGGBB sein", "color must be #RRGGBB"));
+        }
+    }
+    let all = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
+    let Some(old) = all.iter().find(|t| t.id == id).cloned() else { return Err(no_tag(ctx, id)) };
+    if ctx.view.is_some() && (old.private || hidden_tag_ids(ctx, &all)?.contains(&id)) {
+        return Err(no_tag(ctx, id));
+    }
+    let mut changed = false;
+    if let Some(n) = &name {
+        changed |= tasks::rename_tag(ctx.conn, id, n).map_err(|e| task_err(ctx.lang, e))?.is_some();
+    }
+    if let Some(c) = &color {
+        changed |= tasks::set_tag_color(ctx.conn, id, &c.to_ascii_uppercase()).map_err(|e| task_err(ctx.lang, e))?.is_some();
+    }
+    let now = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?.into_iter().find(|t| t.id == id).ok_or_else(|| no_tag(ctx, id))?;
+    let mut result = json!({"changed": changed, "tag": {"id": now.id, "name": now.name, "color": now.color}, "note": untrusted(ctx.lang)});
+    if !changed {
+        result["undo"] = Value::Null;
+        return read(result);
+    }
+    result["undo"] = json!([{"command": "todo.tag.update", "args": {"tag": id, "name": old.name, "color": old.color}}]);
+    wrote(result, ctx.tx(format!("Tag {} geändert", quoted(ctx, &now.name)), format!("changed tag {}", quoted(ctx, &now.name))), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::{AccessMap, AgentAccess, AgentView, AreaLevel, Caller};
+    use crate::planning::tickets::fixture::Fx;
+    use chrono::NaiveDate;
+
+    fn with<'a>(f: &'a Fx, view: Option<&'a AgentView>) -> Ctx<'a> {
+        Ctx { conn: &f.c, lang: Lang::En, source: Source::agent("Builder"), now: NaiveDate::from_ymd_opt(2026, 12, 12).unwrap().and_hms_opt(12, 0, 0).unwrap(), view, need: Default::default() }
+    }
+
+    /// Seitenleisten-Projekt 1 (Heimat) auf `home`, Projekt 2 gesperrt, „Allgemein“ auf `general`.
+    fn view(global: McpLevel, home: AreaLevel, general: AreaLevel) -> AgentView {
+        let mut m = AccessMap { global, general: AgentAccess { level: general, for_all: true }, ..Default::default() };
+        m.projects.insert(1, AgentAccess { level: home, for_all: false });
+        m.projects.insert(2, AgentAccess::LOCKED);
+        m.view(Caller::Home(1), false, false)
+    }
+
+    fn card_in(f: &Fx, title: &str, project: Option<u64>, private: bool, tags: &[&str]) -> i64 {
+        let meta = tasks::ItemMeta { project, private, ..Default::default() };
+        let tags: Vec<String> = tags.iter().map(|s| s.to_string()).collect();
+        tasks::create_item_ext(&f.c, title, "", None, &tags, &meta).unwrap().0.id
+    }
+
+    fn run_cmd(ctx: &Ctx, command: &str, args: Value, expert: bool) -> R {
+        schema_cmds::run_app_command(ctx, &json!({"command": command, "args": args}), expert)
+    }
+
+    fn run(ctx: &Ctx, command: &str, args: Value) -> R {
+        run_cmd(ctx, command, args, false)
+    }
+
+    fn reason(e: &ToolError) -> Option<&str> {
+        crate::mcp::errors::split(&e.message).0
+    }
+
+    #[test]
+    fn every_todo_command_is_dispatched() {
+        let f = Fx::new();
+        let ctx = with(&f, None);
+        for c in commands::all().filter(|c| c.area == commands::todo::AREA) {
+            assert!(dispatch(&ctx, c, &json!({}), false).is_some(), "keine Ausführung für {}", c.id);
+        }
+    }
+
+    #[test]
+    fn control_edits_and_moves_cards_and_undo_restores_them() {
+        let f = Fx::new();
+        let a = card_in(&f, "Alpha", Some(1), false, &["home"]);
+        let b = card_in(&f, "Beta", Some(1), false, &[]);
+        let v = view(McpLevel::Control, AreaLevel::Control, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        let d = run(&ctx, "todo.card.update", json!({"card": a, "title": "Alpha 2", "due": "2026-12-20", "tags": ["work"]})).unwrap();
+        assert!(d.change.is_some());
+        assert_eq!(d.result["todo"]["title"], "Alpha 2");
+        assert_eq!(d.result["todo"]["tags"], json!(["work"]));
+        assert_eq!(d.result["todo"]["due"], "2026-12-20");
+        // Nur angegebene Felder ändern sich: Tags bleiben ohne `tags`.
+        run(&ctx, "todo.card.update", json!({"card": a, "text": "more"})).unwrap();
+        assert_eq!(tasks::get_item(&f.c, a).unwrap().tags.len(), 1);
+        // Rückgängig über den genannten Gegenbefehl (zweiter Schritt zuerst).
+        let u1 = d.result["undo"][0].clone();
+        run(&ctx, u1["command"].as_str().unwrap(), u1["args"].clone()).unwrap();
+        let it = tasks::get_item(&f.c, a).unwrap();
+        assert_eq!((it.title.as_str(), it.due.clone(), it.body.as_str()), ("Alpha", None, ""));
+        let tags = tasks::list_tags(&f.c).unwrap();
+        assert_eq!(tag_names(&it, &tags), vec!["home".to_string()]);
+        // Verschieben und zurück.
+        let order = || tasks::list_items(&f.c, &ItemFilter { show_done: true, tags: vec![] }).unwrap().iter().map(|i| i.id).collect::<Vec<_>>();
+        let before = order();
+        // Neue Karten stehen oben (b vor a): a vor b ziehen.
+        let m = run(&ctx, "todo.card.move", json!({"card": a, "before": b})).unwrap();
+        assert_ne!(order(), before);
+        let u = m.result["undo"][0].clone();
+        run(&ctx, "todo.card.move", u["args"].clone()).unwrap();
+        assert_eq!(order(), before);
+        // Nichts geändert: kein Hinweis.
+        assert!(run(&ctx, "todo.card.update", json!({"card": a, "title": "Alpha"})).unwrap().change.is_none());
+    }
+
+    #[test]
+    fn read_is_not_enough_and_expert_mode_is_read_only() {
+        let f = Fx::new();
+        let a = card_in(&f, "Alpha", Some(1), false, &[]);
+        let v = view(McpLevel::Control, AreaLevel::Read, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        assert_eq!(run(&ctx, "todo.card.update", json!({"card": a, "title": "x"})).unwrap_err().code, "forbidden");
+        let v = view(McpLevel::Control, AreaLevel::Control, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        let e = run_cmd(&ctx, "todo.card.update", json!({"card": a, "title": "x"}), true).unwrap_err();
+        assert_eq!((e.code, reason(&e)), ("wrong_mode", Some("expert_mode_on")));
+        let e = dispatch(&ctx, commands::find("todo.card.move").unwrap(), &json!({"card": a}), true).unwrap().unwrap_err();
+        assert_eq!((e.code, reason(&e)), ("wrong_mode", Some("expert_mode_on")));
+        // Lesen geht in beiden Modi.
+        assert!(run_cmd(&ctx, "todo.tag.list", json!({}), true).is_ok());
+        assert_eq!(tasks::get_item(&f.c, a).unwrap().title, "Alpha");
+    }
+
+    #[test]
+    fn private_locked_and_missing_cards_give_the_same_answer() {
+        let f = Fx::new();
+        let mine = card_in(&f, "Mine", Some(1), false, &[]);
+        let private = card_in(&f, "Secret", Some(1), true, &[]);
+        let locked = card_in(&f, "Locked", Some(2), false, &[]);
+        let tagged = card_in(&f, "Tagged", Some(1), false, &["diary"]);
+        let diary = tasks::find_tag(&f.c, "diary").unwrap().unwrap().id;
+        tasks::set_tag_private(&f.c, diary, true).unwrap();
+        let v = view(McpLevel::Control, AreaLevel::Control, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        let msg = |id: i64| run(&ctx, "todo.card.update", json!({"card": id, "title": "x"})).unwrap_err();
+        let missing = msg(9999);
+        for id in [private, locked, tagged] {
+            let e = msg(id);
+            assert_eq!(e.code, "not_found", "{id}");
+            assert_eq!(e.message.replace(&id.to_string(), "N"), missing.message.replace("9999", "N"), "{id}");
+        }
+        // Auch als Ziel eines Verschiebens: unsichtbar wie unbekannt.
+        let e = run(&ctx, "todo.card.move", json!({"card": mine, "before": locked})).unwrap_err();
+        assert_eq!(e.code, "not_found");
+        // Ein privater Tag lässt sich nicht vergeben (die Karte würde privat).
+        let d = run(&ctx, "todo.card.update", json!({"card": mine, "tags": ["Diary", "ok"]})).unwrap();
+        assert_eq!(d.result["ignored_tags"], json!(["Diary"]));
+        assert_eq!(d.result["todo"]["tags"], json!(["ok"]));
+        assert!(!tasks::is_private(&tasks::get_item(&f.c, mine).unwrap(), &tasks::list_tags(&f.c).unwrap()));
+        for id in [private, locked, tagged] {
+            assert_ne!(tasks::get_item(&f.c, id).unwrap().title, "x");
+        }
+    }
+
+    #[test]
+    fn tags_need_manage_in_general_and_stay_hidden_when_not_visible() {
+        let f = Fx::new();
+        card_in(&f, "Mine", Some(1), false, &["shared", "mine"]);
+        card_in(&f, "Locked", Some(2), false, &["shared", "locked-only"]);
+        card_in(&f, "Secret", Some(1), true, &["secret-only"]);
+        card_in(&f, "Tagged", Some(1), false, &["diary"]);
+        // Ein Tag ohne Karten (die Karte ist gelöscht).
+        let gone = card_in(&f, "Gone", Some(1), false, &["unused"]);
+        tasks::delete_item(&f.c, gone).unwrap();
+        let diary = tasks::find_tag(&f.c, "diary").unwrap().unwrap().id;
+        tasks::set_tag_private(&f.c, diary, true).unwrap();
+        let id = |n: &str| tasks::find_tag(&f.c, n).unwrap().unwrap().id;
+        let v = view(McpLevel::Manage, AreaLevel::Control, AreaLevel::Manage);
+        let ctx = with(&f, Some(&v));
+        let l = run(&ctx, "todo.tag.list", json!({})).unwrap();
+        let names: Vec<&str> = l.result["tags"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"shared") && names.contains(&"mine") && names.contains(&"unused"), "{names:?}");
+        assert!(!names.contains(&"locked-only") && !names.contains(&"secret-only") && !names.contains(&"diary"), "{names:?}");
+        let shared = l.result["tags"].as_array().unwrap().iter().find(|t| t["name"] == "shared").unwrap();
+        assert_eq!(shared["cards"], 1, "nur sichtbare Karten zählen");
+        // Umbenennen: nur ohne unsichtbare Karten; private und unsichtbare Tags wie unbekannte.
+        let missing = run(&ctx, "todo.tag.update", json!({"tag": 9999, "name": "x"})).unwrap_err();
+        for n in ["shared", "locked-only", "secret-only", "diary"] {
+            let e = run(&ctx, "todo.tag.update", json!({"tag": id(n), "name": "x"})).unwrap_err();
+            assert_eq!(e.code, "not_found", "{n}");
+            assert_eq!(e.message.replace(&id(n).to_string(), "N"), missing.message.replace("9999", "N"), "{n}");
+        }
+        let d = run(&ctx, "todo.tag.update", json!({"tag": id("mine"), "name": "Mine2", "color": "#aabbcc"})).unwrap();
+        assert!(d.change.is_some());
+        assert_eq!(d.result["tag"]["name"], "Mine2");
+        let u = d.result["undo"][0].clone();
+        run(&ctx, "todo.tag.update", u["args"].clone()).unwrap();
+        let t = tasks::list_tags(&f.c).unwrap().into_iter().find(|t| t.id == id("mine")).unwrap();
+        assert_eq!(t.name, "mine");
+        // Vergebener Name: kein Zusammenführen.
+        assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": id("mine"), "name": "unused"})).unwrap_err().code, "bad_args");
+        assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": id("mine"), "color": "red"})).unwrap_err().code, "bad_args");
+        // Steuern in „Allgemein“ reicht nicht; gesperrt bleibt gesperrt.
+        let v = view(McpLevel::Manage, AreaLevel::Control, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        let e = run(&ctx, "todo.tag.update", json!({"tag": id("mine"), "name": "y"})).unwrap_err();
+        assert_eq!((e.code, reason(&e)), ("forbidden", Some("manage_level")));
+        let v = view(McpLevel::Manage, AreaLevel::Control, AreaLevel::Off);
+        let ctx = with(&f, Some(&v));
+        assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": 9999, "name": "y"})).unwrap_err().code, crate::access::LOCKED_CODE);
+        assert_eq!(tasks::list_tags(&f.c).unwrap().iter().filter(|t| t.name == "y").count(), 0);
+    }
+}

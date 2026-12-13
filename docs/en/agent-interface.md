@@ -283,7 +283,7 @@ Since 3.0.0 agents can work with the [Editor tab](editor.md). Reading (and since
 - The call log records the document id or path of `editor_*` calls, never file content.
 
 ## Time tab
-Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are additive public API. Times are the user's **local time**: `HH:MM` for alarm times, `YYYY-MM-DDTHH:MM:SS` for points in time. **No tool deletes anything**; world clocks and birthdays are read-only. Agents can only choose the built-in sounds `chime`, `beep`, `digital`, `bell`, `soft` (an own sound file of the user appears as `custom`, without a path). Chats with local models get these tools too, under the model's level and with approval for changes. Every change is shown to the user as a short notice.
+Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are additive public API. Times are the user's **local time**: `HH:MM` for alarm times, `YYYY-MM-DDTHH:MM:SS` for points in time. **No tool deletes anything**; birthdays are read-only, world clocks and timer presets change only through the [app commands](#app-commands) of the area `calendar` (since 3.12.0). Agents can only choose the built-in sounds `chime`, `beep`, `digital`, `bell`, `soft` (an own sound file of the user appears as `custom`, without a path). Chats with local models get these tools too, under the model's level and with approval for changes. Every change is shown to the user as a short notice.
 
 - **Paging:** every `list_*` tool of the Time tab takes optional `limit` (1–500, default 100) and `offset` (default 0) and answers with `total`, `offset`, `limit` and `more` (further entries exist); `list_stopwatches` also takes `laps_limit` (0–1000, default 20: newest laps per stopwatch, `laps_total` gives the count).
 - **`list_alarms`** (Read): `alarms` (sorted by time) with `id`, `name`, `time`, `days` (`mon` … `sun`), `once` (rings once, then switches itself off), `enabled`, `next` (next ring, `null` when off), `sound`, `snooze_minutes`, `snooze_max`, `snooze_count`, `snoozed_until`, `ringing`.
@@ -340,6 +340,28 @@ Since 3.12.0 (#527) actions of the user interface are also available as **app co
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Manage | Quick actions of a ticket type – never ones that start sessions (`forbidden`) |
 
 `list_app_commands` shows the parameters of each command; `tickets.schema.get` gives the ids the other commands take.
+
+**Simple to-do list (area `todo`):** reading works in both modes; changes only in the simple mode (in the expert mode they return `wrong_mode`, reason `expert_mode_on` – the list is read-only for agents there, like `add_todo`). Private cards and tags, and cards in locked areas, give the same `not_found` as an unknown number.
+
+| Command | Level | What it does |
+|---|---|---|
+| `todo.tag.list` | Read | Tags with id, name, colour and the number of cards you can see (private tags and tags only on cards you cannot see are left out) |
+| `todo.card.update` | Control in the card's area | Title, text, due date and tags of a card (only the given fields change; private tags are left out and named in `ignored_tags`) |
+| `todo.card.move` | Control in the card's area | Order of the list (like drag and drop): before another card or at the end |
+| `todo.tag.update` | Manage in *General* | Rename or recolour a tag (it applies to every card) – only tags that are on no card you cannot see; merging and deleting tags stays with you |
+
+**Calendar and Time tab (area `calendar`):** the Time tab belongs to *General*; the sources of a ticket project need *Manage* in that project. Unknown and invisible projects or tickets give the same `not_found`.
+
+| Command | Level | What it does |
+|---|---|---|
+| `calendar.options.get` | Read in *General* | Current view and day, whether event reminders are on, the sources (default and per project you can see) |
+| `calendar.view.show` | Control in *General* | Switch the calendar to month, week, day or list view and/or a day (no data changes) |
+| `calendar.sources.set` | Manage in *General* or in the project | What the calendar shows besides own events: due dates, sprints, versions, booked time – as default or for one project (`use_default` drops the project's own switches) |
+| `calendar.clock.create`, `calendar.clock.update` | Manage in *General* | Add and change world clocks (zone, label, analog face) |
+| `calendar.timer_preset.create` | Manage in *General* | Save a timer preset (name, duration) like *Save as preset* |
+| `calendar.timer.link_ticket`, `calendar.stopwatch.link_ticket` | Control in *General* and in the ticket's project | Link a timer or stopwatch with a ticket for time tracking (only while *Book time of timers and stopwatches on tickets* is on; the time is still only booked when you confirm the question). A link to a ticket the agent cannot see stays as it is |
+
+Never in these areas: deleting cards, tags, events, clocks, presets, timers, stopwatches or birthdays, merging tags, making something private, moving cards to another project, switching event reminders, changing birthdays (read-only for agents since 3.2.0), silencing or snoozing a ringing alarm, booking time.
 
 **Undo:** answers to changes of existing items carry **`undo`** – a list of `{command, args}` that restores the previous state when run in order (e.g. the old name and colour for `tickets.type.update`, the old order for `*.reorder`, the old transitions for workflow commands). Creating something returns `undo: null` and `undo_note`: agents never delete, so only you can remove what an agent created. There is no undo button in the user interface for these changes yet.
 

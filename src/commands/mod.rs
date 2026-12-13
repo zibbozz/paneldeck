@@ -32,6 +32,8 @@ pub const RUN_TOOL: &str = "run_app_command";
 // ---- Bereiche: je Bereich eine Datei `src/commands/<bereich>.rs` mit `AREA` und `COMMANDS`, hier je eine Zeile in `mod`
 // und in [`AREAS`]. Parallele Arbeit an verschiedenen Bereichen berührt so nur die eigene Datei und diese zwei Zeilen.
 pub mod tickets;
+pub mod todo;
+pub mod calendar;
 
 /// Bereich der Ticket-Befehle (Expertenmodus).
 pub const AREA_TICKETS: &str = tickets::AREA;
@@ -39,6 +41,8 @@ pub const AREA_TICKETS: &str = tickets::AREA;
 /// Alle Bereiche: (Bereich, Befehle). Reihenfolge = Reihenfolge in `list_app_commands`.
 pub const AREAS: &[(&str, &[Command])] = &[
     (tickets::AREA, tickets::COMMANDS),
+    (todo::AREA, todo::COMMANDS),
+    (calendar::AREA, calendar::COMMANDS),
     // weitere Bereiche hier eintragen, z. B. (sessions::AREA, sessions::COMMANDS),
 ];
 
@@ -300,7 +304,7 @@ pub fn list(args: &Value, global: McpLevel, expert: bool) -> Result<Value, (Stri
             o.insert("area".into(), json!(c.area));
             o.insert("level".into(), json!(level_name(c.level)));
             o.insert("expert_only".into(), json!(c.expert_only));
-            o.insert("available".into(), json!(c.level <= global && (!c.expert_only || expert)));
+            o.insert("available".into(), json!(c.level <= global && (!c.expert_only || expert) && !(todo::simple_only(c) && expert)));
             o.insert("summary".into(), json!(c.summary));
             if params {
                 o.insert("params".into(), Value::Array(c.params.iter().map(param_json).collect()));
@@ -369,6 +373,17 @@ pub fn resolve(args: &Value, expert: bool) -> Result<Call, (String, String)> {
             t(
                 "Dieser Befehl gibt es nur im Expertenmodus der Todo-Liste (nur der Nutzer schaltet ihn ein).",
                 "This command exists only in the to-do expert mode (only the user switches it on).",
+            ),
+        ));
+    }
+    // Todo-Liste (#527): ändernde Befehle der einfachen Liste gibt es nur im einfachen Modus (wie `add_todo`).
+    if todo::simple_only(cmd) && expert {
+        return Err(crate::mcp::errors::er(
+            "wrong_mode",
+            "expert_mode_on",
+            t(
+                "Der Expertenmodus ist an: Die einfache Todo-Liste ist für Agenten nur lesbar. Hier gelten die Ticket-Werkzeuge und -Befehle (tickets.*).",
+                "Expert mode is on: the simple to-do list is read-only for agents. Use the ticket tools and commands (tickets.*) here.",
             ),
         ));
     }
@@ -526,7 +541,8 @@ mod tests {
     fn every_registered_command_still_resolves() {
         for c in all() {
             assert_eq!(is_never(c.id), None, "{}", c.id);
-            if let Err(e) = resolve(&json!({"command": c.id}), true) {
+            // Ändernde Befehle der einfachen Todo-Liste gehen nur im einfachen Modus.
+            if let Err(e) = resolve(&json!({"command": c.id}), !todo::simple_only(c)) {
                 assert_ne!(crate::mcp::errors::split(&e.1).0, Some("never_for_agents"), "{}", c.id);
                 assert!(matches!(e.0.as_str(), "bad_args"), "{}: {} {}", c.id, e.0, e.1);
             }
@@ -554,6 +570,18 @@ mod tests {
         }
         // `null` nur, wo erlaubt (Icon entfernen).
         assert!(resolve(&json!({"command": "tickets.type.update", "args": {"type": 1, "icon": null}}), true).is_ok());
+    }
+
+    #[test]
+    fn todo_writes_need_simple_mode_reads_work_in_both() {
+        let e = resolve(&json!({"command": "todo.card.update", "args": {"card": 1}}), true).unwrap_err();
+        assert_eq!((e.0.as_str(), crate::mcp::errors::split(&e.1).0), ("wrong_mode", Some("expert_mode_on")));
+        assert!(resolve(&json!({"command": "todo.card.update", "args": {"card": 1}}), false).is_ok());
+        assert!(resolve(&json!({"command": "todo.tag.list"}), true).is_ok());
+        assert!(resolve(&json!({"command": "todo.tag.list"}), false).is_ok());
+        // Kalender und Zeit kennen keinen Modus.
+        assert!(resolve(&json!({"command": "calendar.options.get"}), true).is_ok());
+        assert!(resolve(&json!({"command": "calendar.options.get"}), false).is_ok());
     }
 
     #[test]
@@ -591,7 +619,11 @@ mod tests {
         assert!(ids2.contains(&"tickets.quick_action.create") && ids2.contains(&"tickets.schema.get") && !ids2.contains(&"tickets.type.reorder"), "{ids2:?}");
         assert!(q["commands"][0].get("params").is_none());
         let simple = list(&json!({}), McpLevel::Manage, false).unwrap();
-        assert!(simple["commands"].as_array().unwrap().iter().all(|c| c["available"] == json!(false)));
+        assert!(simple["commands"].as_array().unwrap().iter().filter(|c| c["area"] == AREA_TICKETS).all(|c| c["available"] == json!(false)));
+        // Todo-Liste (#527): ändernde Befehle nur im einfachen Modus, Lesen in beiden.
+        let avail = |l: &Value, id: &str| l["commands"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["available"].clone();
+        assert_eq!((avail(&simple, "todo.card.update"), avail(&all, "todo.card.update")), (json!(true), json!(false)));
+        assert_eq!((avail(&simple, "todo.tag.list"), avail(&all, "todo.tag.list")), (json!(true), json!(true)));
         assert!(list(&json!({"level": "root"}), McpLevel::Manage, true).is_err());
         assert!(list(&json!({"x": 1}), McpLevel::Manage, true).is_err());
         assert!(all["never_for_agents"].as_array().unwrap().iter().any(|w| w == "changing app settings" || w == "App-Einstellungen ändern"));
