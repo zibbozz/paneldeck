@@ -1755,6 +1755,8 @@ impl App {
         let call = crate::commands::resolve(args, self.plan.expert)?;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            crate::commands::todo::AREA => self.mcp_planning(tool, args, caller, how),
+            crate::commands::calendar::AREA => self.mcp_calendar_cmd(args, caller, how),
             crate::commands::sessions::AREA => self.mcp_cmd_sessions(args, caller, how),
             crate::commands::processes::AREA => self.mcp_cmd_processes(args, caller, how),
             // weitere Bereiche hier eintragen
@@ -3411,8 +3413,8 @@ impl App {
         let hint_top = ui.cursor().min.y;
         ui.label(
             RichText::new(lang.t(
-                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“.",
-                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here.",
+                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“ (Todo-Liste und Kalender nicht).",
+                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here (not the to-do list and calendar).",
             ))
             .small()
             .color(style::dim(ui)),

@@ -2557,3 +2557,28 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; S
 - [ ] **Hinweise:** jede Agenten-Änderung zeigt einen Hinweis „Agent <Sitzung>: …“; ein Agent-Name mit Steuerzeichen erscheint entschärft.
 - [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der neuen Befehle in beiden Sprachen.
 - [ ] **Vorlagen-Rückfrage und Editor:** Vorlage *A* mit erweiterten Claude-Optionen → Start-Rückfrage erscheint; *Starten* startet genau *A*. Vorlage *A* im Editor öffnen, speichern → *A* ersetzt (keine Kopie). Vorlage duplizieren, während der Editor von *A* offen ist → Speichern ersetzt weiterhin *A*.
+
+## 155 · App-Befehle: Todo-Liste, Kalender und Reiter „Zeit“ (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, **einfacher Modus** der Todo-Liste, Seitenleisten-Projekt *S* (Agent mit Heimatprojekt *S*) und ein zweites Projekt *X* auf *Aus*, einige Karten in *S*, eine Karte in *X*, eine private Karte und ein privater Tag; Ticket-Projekt *PAN* (mit *S* verknüpft) und *SEC* (gesperrt); im Reiter „Zeit“ ein Timer und eine Stoppuhr; MCP-Brücke aus einem Terminal der Testinstanz. Die MCP-Punkte deckt zum Teil der Smoke-Test ab (`tools/smoke-mcp.ps1`, Abschnitt „App-Befehle Todo/Kalender (#527)“).
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "todo"}` und `{area: "calendar"}` liefern die neuen Befehle; im einfachen Modus haben `todo.card.update`/`todo.card.move` `available: true`, im Expertenmodus `false` (`todo.tag.list` bleibt `true`).
+- [ ] **Karte bearbeiten:** Stufe *Steuern* → `todo.card.update {card: <n>, title: "Neu", due: "2026-12-24", tags: ["a"]}` ändert die Karte (Hinweis „Agent …: changed to-do TODO-n“), die Todo-Liste zeigt es sofort; das `undo` der Antwort stellt Titel, Fälligkeit und Tags wieder her. Ohne `tags` bleiben die Tags. Ein privater Tag in `tags` fehlt danach und steht in `ignored_tags`.
+- [ ] **Verschieben:** `todo.card.move {card: <n>, before: <m>}` ändert die Reihenfolge in der Liste; `undo` stellt sie wieder her.
+- [ ] **Unsichtbar wie unbekannt:** private Karte, Karte in *X* und `card: 99999` liefern dasselbe `not_found` (nur die Nummer unterscheidet sich); nichts ändert sich.
+- [ ] **Expertenmodus:** Expertenmodus an → `todo.card.update` → `wrong_mode`, Grund `expert_mode_on`; `todo.tag.list` geht weiter.
+- [ ] **Tags:** `todo.tag.list` zeigt keine privaten Tags und keine, die nur an Karten in *X* hängen; `cards` zählt nur sichtbare Karten. `todo.tag.update` mit *Steuern* → `forbidden`/`manage_level`; global *Verwalten* und *Allgemein* auf *Verwalten* → Umbenennen/Umfärben geht (Liste und Filter zeigen den neuen Namen), `undo` stellt ihn wieder her; ein Tag, der auch an einer Karte in *X* hängt → `not_found`; ein schon vergebener Name → `bad_args` (kein Zusammenführen).
+- [ ] **Kalender:** `calendar.options.get` nennt Ansicht, Tag, `reminders` und die Quellen (kein *SEC*). `calendar.view.show {view: "week", date: "<Tag>"}` stellt den Kalender im Reiter „Zeit“ sichtbar auf diese Woche (bleibt nach Neustart *Woche*). `calendar.sources.set {sprints: true}` mit *Steuern* → `manage_level`; mit *Verwalten* in *Allgemein* zeigt der Kalender danach Sprints, Kalender → Optionen zeigt den Haken; `{project: "PAN", use_default: true}` nimmt PAN die eigenen Schalter; `{project: "SEC", due: false}` und `{project: "NOPE", due: false}` liefern dasselbe `not_found`.
+- [ ] **Weltuhren und Vorlagen:** mit *Verwalten* in *Allgemein* → `calendar.clock.create {zone: "Asia/Tokyo", label: "Büro"}` erscheint sofort im Unterreiter *Weltuhren*; `calendar.clock.update` ändert Beschriftung/analog, `undo` stellt es wieder her; `calendar.timer_preset.create {duration: "25m", name: "Pomodoro"}` erscheint als Vorlagen-Knopf bei den Timern. Mit *Steuern* → `manage_level`, mit *Allgemein* auf *Aus* → `project_locked`.
+- [ ] **Zeiterfassung:** Optionen des Reiters „Zeit“ → *Zeit … an Tickets buchen* aus → `calendar.timer.link_ticket {timer: <id>, ticket: "PAN-1"}` → `forbidden`. An → verknüpft (Ticket-Feld in den Details des Timers zeigt PAN-1), beim Ablauf fragt Paneldeck „buchen?“ (der Agent bucht nie selbst); `ticket: null` entfernt die Verknüpfung; ein Ticket in *SEC* → `not_found` wie ein unbekanntes; eine vom Nutzer gesetzte Verknüpfung auf ein *SEC*-Ticket kann der Agent nicht ändern (`forbidden`). Dasselbe mit `calendar.stopwatch.link_ticket`.
+- [ ] **Nie:** `run_app_command {command: "todo.tag.delete"}`, `"todo.card.set_private"`, `"calendar.birthday.delete"` → `forbidden`/`never_for_agents`; `"calendar.birthday.create"` → `not_found`/`unknown_command`.
+- [ ] **Ohne Orakel, ohne Täuschung:** `todo.card.update {card: 0}` → `bad_args` (nicht Karte 1); `todo.tag.update` auf den Namen eines privaten Tags antwortet genauso „nicht verfügbar“ wie auf einen sichtbaren; `tags: ["<Tag nur an Karte in X>"]` landet in `ignored_tags`; Titel/Beschriftung mit U+202E → `bad_args`.
+- [ ] **Aufrufprotokoll:** nach `todo.card.update` und `calendar.clock.update` hat die Zeile im Aufrufprotokoll **keinen** Knopf „Rückgängig“; die Hinweiszeile nennt „Todo-Liste und Kalender nicht“.
+
+**Maus/Tastatur:**
+
+- [ ] Nach jeder Agenten-Änderung erscheint ein Hinweis (Toast) mit „Agent (<Sitzungsname>)“; Todo-Liste, Kalender, Weltuhren und Timer-Vorlagen zeigen den neuen Stand ohne Neustart, auch in einem weiteren Paneldeck-Fenster.
+- [ ] Rückgängig des Nutzers (Strg+Z in der Todo-Liste) betrifft nur eigene Änderungen; die vom Agenten geänderte Karte lässt sich von Hand zurückändern und per Maus verschieben.
+- [ ] Englisch/Deutsch: Hinweise und Fehlermeldungen der neuen Befehle (z. B. `wrong_mode`, Zeiterfassung aus, Verknüpfung nur durch den Nutzer) in beiden Sprachen.

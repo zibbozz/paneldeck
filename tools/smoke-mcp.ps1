@@ -1274,6 +1274,25 @@ $wait
   Check 'einfacher Modus: create_ticket -> wrong_mode' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x' })) -eq 'wrong_mode')
   Check 'einfacher Modus: get_ticket -> wrong_mode (englische Meldung)' ((Tool 'get_ticket' @{ ticket = 'PAN-1' }).text -match 'Expert mode is off')
   Check 'Todo-Aufruf im Protokoll ohne Langtext' ((Get-Content "$data\mcp-log.jsonl" -Raw) -notmatch '2 Liter')
+  # App-Befehle der einfachen Todo-Liste (#527, Testplan 155): bearbeiten, verschieben, Tags; Tags umbenennen braucht Verwalten.
+  $cu = Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 1; title = 'Milch und Brot'; due = $null } }
+  $cuUndo = @($cu.data.undo)
+  Check 'todo.card.update: Titel geaendert, Tags bleiben, undo mit altem Titel (#527)' (-not $cu.err -and $cu.data.todo.title -eq 'Milch und Brot' -and $cu.data.todo.tags.Count -eq 2 -and $null -eq $cu.data.todo.due -and $cuUndo.Count -eq 1 -and $cuUndo[0].args.title -eq 'Milch kaufen') $cu.text
+  if ($cuUndo.Count -eq 1) {
+    $cuU = Tool 'run_app_command' @{ command = $cuUndo[0].command; args = $cuUndo[0].args }
+    Check 'todo.card.update: undo stellt Titel und Faelligkeit wieder her (#527)' (-not $cuU.err -and $cuU.data.todo.title -eq 'Milch kaufen' -and $cuU.data.todo.due -eq '2026-11-20T18:00') $cuU.text
+  }
+  # Keine weiteren Karten anlegen (spaetere Pruefungen zaehlen genau eine): einzige Karte ans Ende = keine Aenderung.
+  $cmv = Tool 'run_app_command' @{ command = 'todo.card.move'; args = @{ card = 1 } }
+  Check 'todo.card.move: einzige Karte, keine Aenderung, undo null (#527)' (-not $cmv.err -and $cmv.data.changed -eq $false -and $null -eq $cmv.data.undo) $cmv.text
+  Check 'todo.card.move: before = die Karte selbst -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.move'; args = @{ card = 1; before = 1 } })) -eq 'bad_args')
+  Check 'todo.card.update: unbekannte Karte -> not_found (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 99999; title = 'x' } })) -eq 'not_found')
+  $tl = Tool 'run_app_command' @{ command = 'todo.tag.list' }
+  Check 'todo.tag.list: Tags mit Zahl der Karten (#527)' (-not $tl.err -and @($tl.data.tags | Where-Object { $_.name -eq 'Haushalt' -and $_.cards -eq 1 }).Count -eq 1) $tl.text
+  $tu = Tool 'run_app_command' @{ command = 'todo.tag.update'; args = @{ tag = [int]@($tl.data.tags)[0].id; name = 'umbenannt' } }
+  Check 'todo.tag.update mit Steuern -> forbidden/manage_level (#527)' ((Code $tu) -eq 'forbidden' -and $tu.data.error.reason -eq 'manage_level') $tu.text
+  $tdl = Tool 'run_app_command' @{ command = 'todo.tag.delete'; args = @{ tag = 1 } }
+  Check 'todo.tag.delete -> never_for_agents (#527)' ((Code $tdl) -eq 'forbidden' -and $tdl.data.error.reason -eq 'never_for_agents') $tdl.text
 
   Write-Host "== Aufgaben-Werkzeuge: Stufe Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read'
@@ -1527,6 +1546,23 @@ c.close()
     Check 'Verwalten: Verknuepfungstyp braucht Verwalten in Allgemein (Wie global = Steuern) -> manage_level (#527)' ((Code $ltM) -eq 'forbidden' -and $ltM.data.error.reason -eq 'manage_level') $ltM.text
     $dlM = Tool 'run_app_command' @{ command = 'tickets.status.delete'; args = @{ status = 1 } }
     Check 'Verwalten: loeschen bleibt nie fuer Agenten (#527)' ((Code $dlM) -eq 'forbidden' -and $dlM.data.error.reason -eq 'never_for_agents') $dlM.text
+    # Kalender und Reiter „Zeit“ (#527, Testplan 155): Allgemein steht auf „Wie global“ = Steuern.
+    $coM = Tool 'run_app_command' @{ command = 'calendar.options.get' }
+    Check 'calendar.options.get: Ansicht, Erinnerungen, Quellen (#527)' (-not $coM.err -and $coM.data.view -and $null -ne $coM.data.reminders -and $null -ne $coM.data.sources.default.due) $coM.text
+    $cvM = Tool 'run_app_command' @{ command = 'calendar.view.show'; args = @{ view = 'week'; date = '2026-12-14' } }
+    Check 'calendar.view.show: Woche, undo zur alten Ansicht (#527)' (-not $cvM.err -and $cvM.data.view -eq 'week' -and $cvM.data.date -eq '2026-12-14' -and @($cvM.data.undo).Count -eq 1) $cvM.text
+    if (@($cvM.data.undo).Count -eq 1) { [void](Tool 'run_app_command' @{ command = $cvM.data.undo[0].command; args = $cvM.data.undo[0].args }) }
+    $ccM = Tool 'run_app_command' @{ command = 'calendar.clock.create'; args = @{ zone = 'Asia/Tokyo' } }
+    Check 'calendar.clock.create: Allgemein nur Steuern -> forbidden/manage_level (#527)' ((Code $ccM) -eq 'forbidden' -and $ccM.data.error.reason -eq 'manage_level') $ccM.text
+    $csM = Tool 'run_app_command' @{ command = 'calendar.sources.set'; args = @{ project = 'PAN'; sprints = $true } }
+    $csU = @($csM.data.undo)
+    Check 'calendar.sources.set: Quellen von PAN (Verwalten), undo use_default (#527)' (-not $csM.err -and $csM.data.sources.sprints -eq $true -and $csU.Count -eq 1 -and $csU[0].args.use_default -eq $true) $csM.text
+    if ($csU.Count -eq 1) { [void](Tool 'run_app_command' @{ command = $csU[0].command; args = $csU[0].args }) }
+    $ctM = Tool 'create_timer' @{ duration = 60; start = $false; name = 'Smoke-Timer' }
+    $clM = Tool 'run_app_command' @{ command = 'calendar.timer.link_ticket'; args = @{ timer = [int]$ctM.data.timer.id; ticket = 'PAN-1' } }
+    Check 'calendar.timer.link_ticket: Buchen aus -> forbidden (#527)' ((Code $clM) -eq 'forbidden') $clM.text
+    Check 'calendar.birthday.delete -> never_for_agents (#527)' ((Tool 'run_app_command' @{ command = 'calendar.birthday.delete' }).data.error.reason -eq 'never_for_agents')
+    Check 'todo.card.update im Expertenmodus -> wrong_mode (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 1; title = 'x' } })) -eq 'wrong_mode')
     # Sitzungsbaum/Prozesse mit Verwalten (#527): das Seitenleisten-Projekt steht auf „Wie global“ = höchstens Steuern.
     $fcM = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
     Check 'Verwalten: sessions.folder.create im Projekt Wie global -> manage_level (#527)' ((Code $fcM) -eq 'forbidden' -and $fcM.data.error.reason -eq 'manage_level') $fcM.text

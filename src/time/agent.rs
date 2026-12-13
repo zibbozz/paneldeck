@@ -75,7 +75,7 @@ pub fn defs() -> Vec<ToolDef> {
             name: "list_clocks",
             level: Read,
             group: Group::Always,
-            description: "Read the world clocks of the Time tab (read-only): id, label, zone (IANA name such as Asia/Tokyo), city, time (HH:MM:SS there), date (YYYY-MM-DD there), utc_offset (e.g. UTC+09:00), abbreviation (the time zone abbreviation valid now, e.g. JST, PST or CEST - switches with daylight saving time; null when the zone has none, never a numeric one like +03), offset_to_local_minutes (positive = later there) and analog. Paged with limit (1-500, default 100) and offset (total, more). Agents cannot add or change clocks.",
+            description: "Read the world clocks of the Time tab (read-only tool): id, label, zone (IANA name such as Asia/Tokyo), city, time (HH:MM:SS there), date (YYYY-MM-DD there), utc_offset (e.g. UTC+09:00), abbreviation (the time zone abbreviation valid now, e.g. JST, PST or CEST - switches with daylight saving time; null when the zone has none, never a numeric one like +03), offset_to_local_minutes (positive = later there) and analog. Paged with limit (1-500, default 100) and offset (total, more). Adding and changing clocks needs the app commands calendar.clock.create/update (level Manage in General).",
             schema: schema(paging(), &[]),
         },
         ToolDef {
@@ -184,7 +184,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "list_alarms" => ("Wecker des Reiters „Zeit“ (Uhrzeit, Tage, nächstes Klingeln).", "Alarms of the Time tab (time, days, next ring)."),
         "list_timers" => ("Timer (Restzeit, Zustand) und Timer-Vorlagen.", "Timers (remaining time, state) and timer presets."),
         "list_stopwatches" => ("Stoppuhren mit Zeit und Runden.", "Stopwatches with time and laps."),
-        "list_clocks" => ("Weltuhren (Zone, Uhrzeit, Abstand) – nur lesen.", "World clocks (zone, time, offset) – read-only."),
+        "list_clocks" => ("Weltuhren (Zone, Uhrzeit, Abstand).", "World clocks (zone, time, offset)."),
         "list_birthdays" => ("Geburtstage mit Alter und Countdown – nur lesen.", "Birthdays with age and countdown – read-only."),
         "create_alarm" => ("Wecker anlegen.", "Create an alarm."),
         "update_alarm" => ("Wecker ändern oder ein-/ausschalten.", "Change an alarm or switch it on/off."),
@@ -663,7 +663,7 @@ fn range(v: &Value, (lo, hi): (u32, u32), name: &str, lang: Lang) -> Result<u32,
     }
 }
 
-fn duration(v: &Value, lang: Lang) -> Result<i64, Err> {
+pub(crate) fn duration(v: &Value, lang: Lang) -> Result<i64, Err> {
     let ms = match v {
         Value::Number(n) => n.as_i64().filter(|s| *s > 0 && *s <= 100 * 3600).map(|s| s * 1000),
         Value::String(s) => super::parse_duration_ms(s),
