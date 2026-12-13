@@ -9,10 +9,14 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ## [3.12.0] - WIP
 
+### Added
+- Local AI chat (#539): the context menu of a message text now also offers **Copy message** (the Markdown source of the message; also for your own messages).
+
 ### Fixed
 - Chat hooks (Settings): the "Before/After" and "Working folder" drop-down lists now have a fixed width, and the tool filter shrinks in narrow windows, so the entries stay readable at about 900 px window width.
 - PDF tools: switching to another tool now clears the report of the previous run (lines, error, "Done" summary) instead of showing it under the new tool.
 - MCP `pdf_read`: for a PDF whose structure is damaged (e.g. a broken xref table) the call now returns the error `not_supported` with a short reason instead of an answer without any explanation.
+- **Local AI chat: message text can be selected and copied** (#539). Text of your own and the model's messages (paragraphs, headings, lists, quotes, code blocks, tables, tool parameters and results) can be selected with the mouse – also across paragraphs – and copied with Ctrl+C or *Copy* in the right-click menu. Clicking empty space in the history still focuses the input. The same selection works in the Markdown view of the editor.
 
 ## [3.11.0] - 2026-12-12
 

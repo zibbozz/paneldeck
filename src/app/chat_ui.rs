@@ -763,10 +763,13 @@ fn summary_card(ui: &mut Ui, i: usize, m: &ChatMsg, cache: &mut UiCache, rc: &Ro
         }
         ui.label(RichText::new(lang.t("Das sieht das Modell statt der älteren Nachrichten:", "The model sees this instead of the older messages:")).small().color(style::dim(ui)));
         let doc = cache.md.entry(i).or_insert_with(|| markdown::parse_plain(&m.content));
-        let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
+        let opts = select_opts(lang);
         let o = markdown::render(ui, doc, &opts);
         if let Some(u) = o.clicked_url {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+        }
+        if o.copy_message {
+            ui.ctx().copy_text(m.content.clone());
         }
     });
 }
@@ -879,14 +882,31 @@ fn user_bubble(ui: &mut Ui, session: u64, i: usize, m: &ChatMsg, editable: bool,
     let bubble = Rect::from_min_size(Pos2::new(row.max.x - size.x, row.min.y), size);
     ui.painter().rect_filled(bubble, 10.0, crate::style::ui().chat_user_bg);
     let origin = bubble.min + Vec2::new(10.0, 7.0);
-    super::chat_images_ui::bubble_clicks(ui, session, Id::new(("chat_user_img", session, i)), bubble, &galley, origin, &m.content);
-    ui.painter().galley(origin, galley, text_col);
+    // Markierbar (#539); Klicks auf Bild-Platzhalter (#357) kommen von derselben Fläche.
+    let sel = ui.interact(bubble, Id::new(("chat_user_img", session, i)), Sense::click_and_drag()).no_pointer();
+    super::chat_images_ui::bubble_clicks(ui, session, &sel, &galley, origin, &m.content);
+    markdown::paint_text(ui, Some(&sel), origin, galley, text_col);
+    if markdown::copy_menu(&sel, lang.t("Kopieren", "Copy"), Some(lang.t("Nachricht kopieren", "Copy message"))) {
+        ui.ctx().copy_text(m.content.clone());
+    }
     if editable {
         let br = Rect::from_center_size(Pos2::new(bubble.min.x - 16.0, bubble.min.y + 12.0), Vec2::splat(22.0));
         let resp = ui.put(br, egui::Button::new("✎").small().frame(false)).on_hover_text(lang.t("Letzte Nachricht bearbeiten", "Edit last message"));
         if resp.clicked() {
             out.edit = true;
         }
+    }
+}
+
+/// Darstellung der Nachrichten im Chat (#539): Zeilenumbrüche des Modells bleiben, Codeblöcke haben „Kopieren“, der Text
+/// ist markierbar (Strg+C, Rechtsklick „Kopieren“) und das Menü bietet „Nachricht kopieren“ (Markdown-Quelltext).
+fn select_opts(lang: Lang) -> RenderOpts {
+    RenderOpts {
+        soft_breaks_as_newlines: true,
+        copy_button: Some(lang.t("Kopieren", "Copy")),
+        selectable: Some(lang.t("Kopieren", "Copy")),
+        copy_message: Some(lang.t("Nachricht kopieren", "Copy message")),
+        ..RenderOpts::default()
     }
 }
 
@@ -900,10 +920,13 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
         if let Some(p) = rc.plan.filter(|_| rc.plan_msg == Some(i)) {
             super::chat_plan_ui::plan_card(ui, session, p, doc, rc.plan_decidable, lang, out);
         } else {
-            let opts = RenderOpts { soft_breaks_as_newlines: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
+            let opts = select_opts(lang);
             let o = markdown::render(ui, doc, &opts);
             if let Some(u) = o.clicked_url {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+            }
+            if o.copy_message {
+                ui.ctx().copy_text(m.content.clone());
             }
         }
     }
@@ -974,11 +997,11 @@ fn tool_line(ui: &mut Ui, id: Id, name: &str, call: Option<(&str, &serde_json::V
         egui::CollapsingHeader::new(job).id_salt(id).default_open(false).show(ui, |ui| {
             if let Some(a) = args {
                 ui.label(RichText::new(lang.t("Parameter", "Parameters")).small().color(style::dim(ui)));
-                code(ui, &serde_json::to_string_pretty(a).unwrap_or_default());
+                code(ui, &serde_json::to_string_pretty(a).unwrap_or_default(), lang);
             }
             ui.label(RichText::new(lang.t("Ergebnis", "Result")).small().color(style::dim(ui)));
             match result {
-                Some(r) => code(ui, &pretty(&r.content)),
+                Some(r) => code(ui, &pretty(&r.content), lang),
                 None => {
                     ui.label(RichText::new(lang.t("(noch kein Ergebnis)", "(no result yet)")).small().color(style::dim(ui)));
                 }
@@ -1340,11 +1363,18 @@ fn pretty(text: &str) -> String {
     serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| text.to_string())
 }
 
-fn code(ui: &mut Ui, text: &str) {
+fn code(ui: &mut Ui, text: &str, lang: Lang) {
     let shown: String = text.chars().take(20_000).collect();
     egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(6)).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(shown).monospace().size(12.0)).wrap_mode(egui::TextWrapMode::Wrap));
+        // Markierbar mit Rechtsklick-Menü „Kopieren“ (#539), wie der Text der Nachrichten.
+        let g = ui.painter().layout(shown, FontId::monospace(12.0), ui.visuals().text_color(), ui.available_width());
+        let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click_and_drag());
+        let resp = resp.no_pointer();
+        if ui.is_rect_visible(rect) {
+            markdown::paint_text(ui, Some(&resp), rect.min, g, ui.visuals().text_color());
+        }
+        markdown::copy_menu(&resp, lang.t("Kopieren", "Copy"), None);
     });
 }
 
@@ -1525,11 +1555,13 @@ mod tests {
         t: f64,
         texts: Vec<String>,
         shapes: Vec<egui::epaint::ClippedShape>,
+        /// Text, den der letzte Durchgang in die Zwischenablage gelegt hat.
+        copied: Vec<String>,
     }
 
     impl H {
         fn new() -> H {
-            H { ctx: egui::Context::default(), t: 0.0, texts: Vec::new(), shapes: Vec::new() }
+            H { ctx: egui::Context::default(), t: 0.0, texts: Vec::new(), shapes: Vec::new(), copied: Vec::new() }
         }
         fn frame(&mut self, chat: &mut ChatState, lang: Lang, focus: bool, events: Vec<Event>) -> ChatOut {
             self.t += 0.05;
@@ -1542,8 +1574,29 @@ mod tests {
                 });
             });
             self.texts = full.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            self.copied = full.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect();
             self.shapes = full.shapes;
             res
+        }
+        fn rect_of(&self, text: &str) -> Rect {
+            self.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Text {text:?} nicht gezeichnet: {:?}", self.texts))
+        }
+        /// Mit gedrückter Maustaste von `from` nach `to` ziehen; meldet, ob dabei „Eingabe fokussieren“ kam.
+        fn drag(&mut self, chat: &mut ChatState, from: Pos2, to: Pos2) -> bool {
+            let btn = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            let mut focus = self.frame(chat, Lang::En, false, vec![Event::PointerMoved(from)]).focus;
+            focus |= self.frame(chat, Lang::En, false, vec![btn(from, true)]).focus;
+            for k in 1..=6 {
+                focus |= self.frame(chat, Lang::En, false, vec![Event::PointerMoved(from + (to - from) * (k as f32 / 6.0))]).focus;
+            }
+            focus |= self.frame(chat, Lang::En, false, vec![btn(to, false)]).focus;
+            focus | self.frame(chat, Lang::En, false, vec![]).focus
         }
         fn pos_of(&self, text: &str) -> Option<Pos2> {
             self.shapes.iter().find_map(|s| match &s.shape {
@@ -1566,6 +1619,40 @@ mod tests {
             }
             o
         }
+    }
+
+    /// #539: Text von Nachrichten (eigene und Antwort) lässt sich mit der Maus markieren – auch über Absätze – und mit
+    /// Strg+C kopieren; ein Klick in leeren Raum des Verlaufs fokussiert weiter die Eingabe (#187), ein Ziehen über Text nicht.
+    #[test]
+    fn message_text_can_be_selected_and_copied_but_empty_space_still_focuses_the_input() {
+        let mut file = ChatFile::default();
+        file.messages.push(ChatMsg::new(Role::User, "my own question"));
+        file.messages.push(ChatMsg::new(Role::Assistant, "first paragraph here\n\nsecond paragraph here"));
+        let mut c = ChatState::new(file, None);
+        let mut h = H::new();
+        for _ in 0..3 {
+            h.frame(&mut c, Lang::En, false, vec![]);
+        }
+        // Antwort: über beide Absätze ziehen
+        let (a, b) = (h.rect_of("first paragraph here"), h.rect_of("second paragraph here"));
+        let focused = h.drag(&mut c, a.left_center() + Vec2::new(1.0, 0.0), b.right_center() - Vec2::new(1.0, 0.0));
+        assert!(!focused, "ein Ziehen über Text fokussiert die Eingabe nicht");
+        h.frame(&mut c, Lang::En, false, vec![Event::Copy]);
+        assert_eq!(h.copied.len(), 1, "{:?}", h.copied);
+        let t = &h.copied[0];
+        assert!(t.starts_with("first paragraph here") && t.ends_with("second paragraph here"), "{t:?}");
+        // Eigene Nachricht
+        let m = h.rect_of("my own question");
+        h.drag(&mut c, m.left_center() + Vec2::new(1.0, 0.0), m.right_center() - Vec2::new(1.0, 0.0));
+        h.frame(&mut c, Lang::En, false, vec![Event::Copy]);
+        assert_eq!(h.copied, vec!["my own question".to_string()]);
+        // Leerer Raum im Verlauf (rechts unten neben der letzten Nachricht): Klick fokussiert die Eingabe
+        let empty = Pos2::new(450.0, 400.0);
+        let btn = |pressed| Event::PointerButton { pos: empty, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(&mut c, Lang::En, false, vec![Event::PointerMoved(empty)]);
+        h.frame(&mut c, Lang::En, false, vec![btn(true)]);
+        let o = h.frame(&mut c, Lang::En, false, vec![btn(false)]);
+        assert!(o.focus, "Klick in leeren Raum fokussiert die Eingabe");
     }
 
     /// Klicktest 3.4.0: Der Hinweis zu llama.cpp (Absturz mit „Neu starten“) stand oben im Verlauf und war in längeren
