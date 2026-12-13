@@ -212,6 +212,16 @@ pub(super) struct ProcsState {
 }
 
 impl ProcsState {
+    /// Speichern gesperrt (Grund für den Nutzer, `procs::FileMeta::locked`) – App-Befehle (#527) ändern dann nichts.
+    pub(super) fn save_blocked(&self) -> Option<&str> {
+        self.meta.locked.as_deref()
+    }
+
+    /// Eine geänderte Liste speichern (noch nicht übernommen); den Fehler meldet der Aufrufer (App-Befehle, #527).
+    pub(super) fn save_defs(&self, dir: &std::path::Path, defs: &[ProcDef]) -> std::io::Result<()> {
+        procs::save(dir, defs, &self.meta)
+    }
+
     pub fn load(dir: &std::path::Path) -> ProcsState {
         let (defs, meta, load_notice) = procs::load(dir);
         ProcsState { defs, load_notice, meta, ..Default::default() }
