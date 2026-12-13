@@ -14,7 +14,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - PDF-Werkzeuge: Beim Wechsel zu einem anderen Werkzeug verschwindet der Bericht des letzten Laufs (Zeilen, Fehler, „Fertig“-Zeile), statt unter dem neuen Werkzeug stehen zu bleiben.
 - MCP `pdf_read`: Bei einer PDF mit beschädigter Struktur (z. B. defekte xref-Tabelle) kommt jetzt der Fehler `not_supported` mit kurzer Ursache statt einer Antwort ohne Erklärung.
 
-## [3.11.0] - WIP
+## [3.11.0] - 2026-12-12
 
 ### Added
 

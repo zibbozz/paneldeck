@@ -14,7 +14,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - PDF tools: switching to another tool now clears the report of the previous run (lines, error, "Done" summary) instead of showing it under the new tool.
 - MCP `pdf_read`: for a PDF whose structure is damaged (e.g. a broken xref table) the call now returns the error `not_supported` with a short reason instead of an answer without any explanation.
 
-## [3.11.0] - WIP
+## [3.11.0] - 2026-12-12
 
 ### Added
 
