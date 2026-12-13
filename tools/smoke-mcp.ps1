@@ -1274,6 +1274,25 @@ $wait
   Check 'einfacher Modus: create_ticket -> wrong_mode' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x' })) -eq 'wrong_mode')
   Check 'einfacher Modus: get_ticket -> wrong_mode (englische Meldung)' ((Tool 'get_ticket' @{ ticket = 'PAN-1' }).text -match 'Expert mode is off')
   Check 'Todo-Aufruf im Protokoll ohne Langtext' ((Get-Content "$data\mcp-log.jsonl" -Raw) -notmatch '2 Liter')
+  # App-Befehle der einfachen Todo-Liste (#527, Testplan 155): bearbeiten, verschieben, Tags; Tags umbenennen braucht Verwalten.
+  $cu = Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 1; title = 'Milch und Brot'; due = $null } }
+  $cuUndo = @($cu.data.undo)
+  Check 'todo.card.update: Titel geaendert, Tags bleiben, undo mit altem Titel (#527)' (-not $cu.err -and $cu.data.todo.title -eq 'Milch und Brot' -and $cu.data.todo.tags.Count -eq 2 -and $null -eq $cu.data.todo.due -and $cuUndo.Count -eq 1 -and $cuUndo[0].args.title -eq 'Milch kaufen') $cu.text
+  if ($cuUndo.Count -eq 1) {
+    $cuU = Tool 'run_app_command' @{ command = $cuUndo[0].command; args = $cuUndo[0].args }
+    Check 'todo.card.update: undo stellt Titel und Faelligkeit wieder her (#527)' (-not $cuU.err -and $cuU.data.todo.title -eq 'Milch kaufen' -and $cuU.data.todo.due -eq '2026-11-20T18:00') $cuU.text
+  }
+  # Keine weiteren Karten anlegen (spaetere Pruefungen zaehlen genau eine): einzige Karte ans Ende = keine Aenderung.
+  $cmv = Tool 'run_app_command' @{ command = 'todo.card.move'; args = @{ card = 1 } }
+  Check 'todo.card.move: einzige Karte, keine Aenderung, undo null (#527)' (-not $cmv.err -and $cmv.data.changed -eq $false -and $null -eq $cmv.data.undo) $cmv.text
+  Check 'todo.card.move: before = die Karte selbst -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.move'; args = @{ card = 1; before = 1 } })) -eq 'bad_args')
+  Check 'todo.card.update: unbekannte Karte -> not_found (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 99999; title = 'x' } })) -eq 'not_found')
+  $tl = Tool 'run_app_command' @{ command = 'todo.tag.list' }
+  Check 'todo.tag.list: Tags mit Zahl der Karten (#527)' (-not $tl.err -and @($tl.data.tags | Where-Object { $_.name -eq 'Haushalt' -and $_.cards -eq 1 }).Count -eq 1) $tl.text
+  $tu = Tool 'run_app_command' @{ command = 'todo.tag.update'; args = @{ tag = [int]@($tl.data.tags)[0].id; name = 'umbenannt' } }
+  Check 'todo.tag.update mit Steuern -> forbidden/manage_level (#527)' ((Code $tu) -eq 'forbidden' -and $tu.data.error.reason -eq 'manage_level') $tu.text
+  $tdl = Tool 'run_app_command' @{ command = 'todo.tag.delete'; args = @{ tag = 1 } }
+  Check 'todo.tag.delete -> never_for_agents (#527)' ((Code $tdl) -eq 'forbidden' -and $tdl.data.error.reason -eq 'never_for_agents') $tdl.text
 
   Write-Host "== Aufgaben-Werkzeuge: Stufe Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read'
@@ -1485,6 +1504,26 @@ c.close()
     $kmc = Tool 'run_app_command' @{ command = 'knowledge.base.create'; args = @{ name = 'Smoke' } }
     Check 'run_app_command knowledge.base.create mit Steuern -> forbidden/manage_level (#527)' ((Code $kmc) -eq 'forbidden' -and $kmc.data.error.reason -eq 'manage_level') $kmc.text
     Check 'run_app_command knowledge: loeschen/privat nie fuer Agenten (#527)' ((Tool 'run_app_command' @{ command = 'knowledge.base.delete'; args = @{ base = 'x' } }).data.error.reason -eq 'never_for_agents' -and (Tool 'run_app_command' @{ command = 'knowledge.base.set_private' }).data.error.reason -eq 'never_for_agents')
+    # Sitzungsbaum und Prozessliste (#527): Lesen und Steuern bei Stufe Steuern, Struktur scheitert im Hub.
+    $fl = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
+    Check 'run_app_command sessions.folder.list: Projekt, Ordner, top_level (#527)' (-not $fl.err -and $null -ne $fl.data.project.id -and $null -ne $fl.data.folders -and $null -ne $fl.data.top_level) $fl.text
+    $fx = Tool 'run_app_command' @{ command = 'sessions.folder.list'; args = @{ project = 'Gibt-es-nicht-527' } }
+    Check 'run_app_command sessions.folder.list: unbekanntes Projekt -> not_found (#527)' ((Code $fx) -eq 'not_found') $fx.text
+    $fc = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
+    Check 'run_app_command sessions.folder.create mit Steuern -> forbidden/manage_level (#527)' ((Code $fc) -eq 'forbidden' -and $fc.data.error.reason -eq 'manage_level') $fc.text
+    $cs = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Befehle-527' }; $CS = $cs.data.id
+    $sc = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = $CS; color = '#aa0000' } }
+    $scu = @($sc.data.undo)
+    Check 'run_app_command sessions.session.set_color: Farbe, undo (#527)' (-not $sc.err -and $sc.data.color -eq '#AA0000' -and $scu.Count -eq 1 -and $scu[0].command -eq 'sessions.session.set_color') $sc.text
+    $st = Tool 'run_app_command' @{ command = 'sessions.session.set_tags'; args = @{ session = $CS; tags = 'api, #dev, API' } }
+    Check 'run_app_command sessions.session.set_tags: bereinigt (#527)' (-not $st.err -and @($st.data.tags).Count -eq 2) $st.text
+    $sn = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = 987654; color = '#aa0000' } }
+    Check 'run_app_command sessions.session.set_color: unbekannte Sitzung -> not_found (#527)' ((Code $sn) -eq 'not_found') $sn.text
+    $sb = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = $CS; color = 'rot' } }
+    Check 'run_app_command sessions.session.set_color: keine Farbe -> bad_args (#527)' ((Code $sb) -eq 'bad_args') $sb.text
+    [void](Tool 'close_session' @{ session = $CS })
+    $pn = Tool 'run_app_command' @{ command = 'processes.process.set_autostart'; args = @{ process = 1 } }
+    Check 'run_app_command processes.process.set_autostart -> never_for_agents (#527)' ((Code $pn) -eq 'forbidden' -and $pn.data.error.reason -eq 'never_for_agents') $pn.text
     # Verwalten: global Verwalten und PAN ausdruecklich auf Verwalten („Wie global“ bliebe Steuern); Allgemein bleibt „Wie global“.
     $pmSeed = @'
 import sqlite3, sys
@@ -1516,6 +1555,66 @@ c.close()
     Check 'Verwalten: Verknuepfungstyp braucht Verwalten in Allgemein (Wie global = Steuern) -> manage_level (#527)' ((Code $ltM) -eq 'forbidden' -and $ltM.data.error.reason -eq 'manage_level') $ltM.text
     $dlM = Tool 'run_app_command' @{ command = 'tickets.status.delete'; args = @{ status = 1 } }
     Check 'Verwalten: loeschen bleibt nie fuer Agenten (#527)' ((Code $dlM) -eq 'forbidden' -and $dlM.data.error.reason -eq 'never_for_agents') $dlM.text
+    # Kalender und Reiter „Zeit“ (#527, Testplan 155): Allgemein steht auf „Wie global“ = Steuern.
+    $coM = Tool 'run_app_command' @{ command = 'calendar.options.get' }
+    Check 'calendar.options.get: Ansicht, Erinnerungen, Quellen (#527)' (-not $coM.err -and $coM.data.view -and $null -ne $coM.data.reminders -and $null -ne $coM.data.sources.default.due) $coM.text
+    $cvM = Tool 'run_app_command' @{ command = 'calendar.view.show'; args = @{ view = 'week'; date = '2026-12-14' } }
+    Check 'calendar.view.show: Woche, undo zur alten Ansicht (#527)' (-not $cvM.err -and $cvM.data.view -eq 'week' -and $cvM.data.date -eq '2026-12-14' -and @($cvM.data.undo).Count -eq 1) $cvM.text
+    if (@($cvM.data.undo).Count -eq 1) { [void](Tool 'run_app_command' @{ command = $cvM.data.undo[0].command; args = $cvM.data.undo[0].args }) }
+    $ccM = Tool 'run_app_command' @{ command = 'calendar.clock.create'; args = @{ zone = 'Asia/Tokyo' } }
+    Check 'calendar.clock.create: Allgemein nur Steuern -> forbidden/manage_level (#527)' ((Code $ccM) -eq 'forbidden' -and $ccM.data.error.reason -eq 'manage_level') $ccM.text
+    $csM = Tool 'run_app_command' @{ command = 'calendar.sources.set'; args = @{ project = 'PAN'; sprints = $true } }
+    $csU = @($csM.data.undo)
+    Check 'calendar.sources.set: Quellen von PAN (Verwalten), undo use_default (#527)' (-not $csM.err -and $csM.data.sources.sprints -eq $true -and $csU.Count -eq 1 -and $csU[0].args.use_default -eq $true) $csM.text
+    if ($csU.Count -eq 1) { [void](Tool 'run_app_command' @{ command = $csU[0].command; args = $csU[0].args }) }
+    $ctM = Tool 'create_timer' @{ duration = 60; start = $false; name = 'Smoke-Timer' }
+    $clM = Tool 'run_app_command' @{ command = 'calendar.timer.link_ticket'; args = @{ timer = [int]$ctM.data.timer.id; ticket = 'PAN-1' } }
+    Check 'calendar.timer.link_ticket: Buchen aus -> forbidden (#527)' ((Code $clM) -eq 'forbidden') $clM.text
+    Check 'calendar.birthday.delete -> never_for_agents (#527)' ((Tool 'run_app_command' @{ command = 'calendar.birthday.delete' }).data.error.reason -eq 'never_for_agents')
+    Check 'todo.card.update im Expertenmodus -> wrong_mode (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 1; title = 'x' } })) -eq 'wrong_mode')
+    # Sitzungsbaum/Prozesse mit Verwalten (#527): das Seitenleisten-Projekt steht auf „Wie global“ = höchstens Steuern.
+    $fcM = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
+    Check 'Verwalten: sessions.folder.create im Projekt Wie global -> manage_level (#527)' ((Code $fcM) -eq 'forbidden' -and $fcM.data.error.reason -eq 'manage_level') $fcM.text
+    $prM = Tool 'run_app_command' @{ command = 'processes.process.rename'; args = @{ process = 987654; name = 'x' } }
+    Check 'Verwalten: processes.process.rename unbekannter Prozess -> not_found (#527)' ((Code $prM) -eq 'not_found') $prM.text
+    $trM = Tool 'run_app_command' @{ command = 'sessions.template.rename'; args = @{ template = 'gibt-es-nicht'; name = 'x' } }
+    Check 'Verwalten: sessions.template.rename braucht Verwalten in Allgemein -> manage_level (#527)' ((Code $trM) -eq 'forbidden' -and $trM.data.error.reason -eq 'manage_level') $trM.text
+    # Erfolgsfall (#527 Review): Seitenleisten-Projekte ausdruecklich auf Verwalten (state.json agent_access), dann Ordner
+    # anlegen, umbenennen, verschieben – und nach einem Neustart des Hubs noch da.
+    $script:prestart = {
+      $sf = "$data\state.json"
+      if (Test-Path $sf) {
+        $s = [IO.File]::ReadAllText($sf).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        foreach ($p in @($s.projects)) { $p | Add-Member -Force agent_access ([pscustomobject]@{ level = 'manage'; for_all = $true }) }
+        [IO.File]::WriteAllText($sf, ($s | ConvertTo-Json -Depth 40), (New-Object Text.UTF8Encoding $false))
+      }
+    }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $fk = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke527/sub' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.create legt an, undo null (#527)' (-not $fk.err -and $fk.data.folder -eq 'smoke527/sub' -and $null -eq $fk.data.undo -and $fk.data.undo_note) $fk.text
+    $fr = Tool 'run_app_command' @{ command = 'sessions.folder.rename'; args = @{ folder = 'smoke527'; name = 'smoke527b' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.rename mit undo (#527)' (-not $fr.err -and $fr.data.folder -eq 'smoke527b' -and @($fr.data.undo).Count -eq 1 -and @($fr.data.undo)[0].args.name -eq 'smoke527') $fr.text
+    $fm = Tool 'run_app_command' @{ command = 'sessions.folder.move'; args = @{ folder = 'smoke527b/sub'; parent = '' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.move auf die oberste Ebene (#527)' (-not $fm.err -and $fm.data.folder -eq 'sub') $fm.text
+    $fb = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = "x$([char]0x202E)y" } }
+    Check 'Verwalten (Projekt Verwalten): Bidi-Zeichen im Ordnernamen -> bad_args (#527)' ((Code $fb) -eq 'bad_args') $fb.text
+    Set-Level 'Manage'
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $fp = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
+    $paths = @($fp.data.folders | ForEach-Object { $_.path })
+    Check 'Verwalten: Ordner nach Neustart gespeichert (smoke527b, sub; kein smoke527) (#527)' (-not $fp.err -and $paths -contains 'smoke527b' -and $paths -contains 'sub' -and $paths -notcontains 'smoke527' -and $paths -notcontains 'smoke527b/sub') $fp.text
+    # Beim naechsten Neustart die Projekte wieder auf „Wie global“ (einmalig; die folgenden Abschnitte erwarten das).
+    $script:prestart = {
+      $sf = "$data\state.json"
+      if (Test-Path $sf) {
+        $s = [IO.File]::ReadAllText($sf).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        foreach ($p in @($s.projects)) { $p | Add-Member -Force agent_access ([pscustomobject]@{ level = 'global'; for_all = $true }) }
+        [IO.File]::WriteAllText($sf, ($s | ConvertTo-Json -Depth 40), (New-Object Text.UTF8Encoding $false))
+      }
+      $script:prestart = $null
+    }
 
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'

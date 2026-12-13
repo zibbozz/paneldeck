@@ -353,6 +353,12 @@ fn deceptive(c: char) -> bool {
         | 0x1D173..=0x1D17A | 0xE0000..=0xE007F | 0xE0100..=0xE01EF)
 }
 
+/// Enthält der Text Steuerzeichen (auch Zeilenumbrüche) oder täuschende Zeichen ([`deceptive`], u. a. Richtungszeichen
+/// U+202A–202E, U+2066–2069, Trenner U+2028/2029)? Für kurze Namen von Agenten (#550), die abgelehnt statt entschärft werden.
+pub(crate) fn has_deceptive_chars(s: &str) -> bool {
+    s.chars().any(|c| c.is_control() || deceptive(c))
+}
+
 /// Fremden Text für die Anzeige entschärfen (#390): Zeilenumbrüche bleiben, Tabulatoren werden Leerzeichen, andere
 /// Steuerzeichen und täuschende Zeichen ([`deceptive`]) werden zu `�`. Länger als `max` Zeichen: Anfang und Ende je
 /// zur Hälfte mit ` … ` dazwischen – das Ende eines Befehls ist oft der gefährliche Teil. Leerraum außen fällt weg.

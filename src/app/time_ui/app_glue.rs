@@ -318,6 +318,48 @@ impl App {
     }
 }
 
+impl App {
+    /// Befehls-Schicht (#527): Befehle des Bereichs `calendar` (`calendar::cmds`) – Kalender-Optionen und -Ansicht,
+    /// Weltuhren, Timer-Vorlagen, Ticket-Verknüpfung. `run_app_command` prüft der Hub nicht auf „Allgemein“; das tut
+    /// `calendar::cmds` mit der Sicht des Agenten.
+    pub(in crate::app) fn mcp_calendar_cmd(&mut self, args: &Value, caller: Option<u64>, how: &str) -> Result<Value, (String, String)> {
+        let view = self.agent_view(caller, how);
+        let lang = state::lang();
+        if self.db.is_none() {
+            return Err(("db_unavailable".into(), lang.t("Die Datenbank ist nicht verfügbar.", "The database is not available.").into()));
+        }
+        // Während die Wartung schreibt (#308), warten schreibende Befehle.
+        if crate::mcp::call_level(crate::commands::RUN_TOOL, args).is_some_and(|l| l >= crate::mcp::McpLevel::Control) {
+            if let Some(ms) = crate::planning::maintenance::busy() {
+                let msg = lang.t("Die Wartung schreibt gerade in die Datenbank – bitte kurz warten und erneut versuchen.", "Maintenance is writing to the database – please wait briefly and try again.");
+                return Err(("busy".into(), format!("{msg} (retry_after_ms: {ms})")));
+            }
+        }
+        self.time.ensure_loaded(self.db.as_ref().map(|d| &d.conn));
+        let Some(db) = self.db.as_ref().filter(|_| !self.time.unavailable) else {
+            return Err(("db_unavailable".into(), lang.t("Die Datenbank ist nicht verfügbar.", "The database is not available.").into()));
+        };
+        let now = chrono::Local::now().naive_local();
+        let shown = self.cal.shown(&db.conn, now.date());
+        let ctx = crate::calendar::cmds::Ctx { conn: &db.conn, lang, now_ms: crate::time::now_ms(), view: Some(&view), booking: self.settings.time.ticket_booking, shown };
+        let done = crate::calendar::cmds::run(&ctx, &mut self.time.data, args, self.plan.expert)?;
+        if done.show.is_some() || done.options_changed {
+            self.cal.agent_changed(done.show, done.options_changed);
+            self.wins.data_gen += 1;
+        }
+        if let Some(c) = done.change {
+            // Der Sitzungsname kann vom Agenten stammen: entschärft (wie bei `mcp_time`).
+            let who = caller.and_then(|id| self.entries.get(&id).map(|e| crate::app::mcp::access_gate::toast_name(&e.display_name()))).filter(|n| !n.trim().is_empty());
+            let label = match who {
+                Some(n) => format!("{} ({n})", lang.t("Agent", "Agent")),
+                None => lang.t("Agent", "Agent").to_string(),
+            };
+            self.toast(crate::mcp::short(&format!("{label}: {c}"), 140));
+        }
+        Ok(done.value)
+    }
+}
+
 /// Ein Takt samt Umsetzung der Ereignisse (ohne App, damit testbar). `first` = erster Takt nach dem Start (Verpasstes
 /// gesammelt melden).
 pub(super) fn handle_tick(t: &mut TimeUi, conn: Option<&rusqlite::Connection>, now: i64, lang: Lang, settings: &TimeSettings, first: bool) {
