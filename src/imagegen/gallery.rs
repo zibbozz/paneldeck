@@ -348,6 +348,23 @@ impl Gallery {
         self.conn.execute("INSERT OR IGNORE INTO tags (image_id, tag) VALUES (?1, ?2)", params![id, t]).map(|n| n > 0).map_err(err)
     }
 
+    /// Schlagwörter eines Bildes in einem Schritt ersetzen – alles oder nichts (App-Befehle, #527). Jedes muss schon
+    /// bereinigt sein ([`clean_tag`]), höchstens [`MAX_TAGS`].
+    pub fn set_tags(&self, id: &str, tags: &[String]) -> Result<(), String> {
+        if tags.len() > MAX_TAGS || tags.iter().any(|t| clean_tag(t).as_deref() != Some(t.as_str())) {
+            return Err("tags".into());
+        }
+        if self.get(id).is_none() {
+            return Err("image".into());
+        }
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        tx.execute("DELETE FROM tags WHERE image_id = ?1", [id]).map_err(err)?;
+        for t in tags {
+            tx.execute("INSERT OR IGNORE INTO tags (image_id, tag) VALUES (?1, ?2)", params![id, t]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
     pub fn remove_tag(&self, id: &str, tag: &str) -> Result<bool, String> {
         self.conn.execute("DELETE FROM tags WHERE image_id = ?1 AND tag = ?2", params![id, tag.trim()]).map(|n| n > 0).map_err(err)
     }

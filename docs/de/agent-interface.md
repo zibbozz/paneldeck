@@ -345,7 +345,7 @@ Seit 3.12.0 (#527) gibt es Aktionen der Oberfläche auch als **App-Befehle** –
 
 | Befehl | Stufe | Was er tut |
 |---|---|---|
-| `ai.prompt.list` | Lesen in *Allgemein* | Die Systemprompt-Bibliothek der Chats (Kennung, Name, Beschreibung, Tags, Text bis 8 KB, welche Modelle ihn als Standard nutzen) – Texte sind nicht vertrauenswürdig |
+| `ai.prompt.list` | Lesen in *Allgemein* | Die Systemprompt-Bibliothek der Chats, 20 je Aufruf mit Blättern (Kennung, Name, Beschreibung, Tags, Text bis 8 KB, welche Modelle ihn als Standard nutzen) – Texte sind nicht vertrauenswürdig |
 | `ai.image.list` | Steuern in *Allgemein* | Von Agenten erzeugte Bilder der Galerie (Kennung, Zeitpunkt, Dateiname des Modells, Größe, Seed, Favorit, Schlagwörter, Prompt) mit Blättern und den verwendeten Schlagwörtern |
 | `ai.image.set_tags`, `ai.image.set_favourite` | Steuern in *Allgemein* | Schlagwörter ersetzen (mit Kommas getrennt, höchstens 32 zu je 40 Zeichen) oder die Favoriten-Markierung eines von einem Agenten erzeugten Bildes setzen |
 | `ai.chain_template.list` | Steuern in *Allgemein* | Gespeicherte Kettenvorlagen mit ihren Stufen (Art, an/aus, Faktor/Stärke/Schritte, ob eine Stufe ein eigenes Modell oder ControlNet hat – nie Modellpfade); `generate_image {chain_template}` nutzt eine |
@@ -358,9 +358,9 @@ Nicht als Befehle: Chats auflisten, umbenennen, taggen oder verschieben (das tun
 | Befehl | Stufe | Was er tut |
 |---|---|---|
 | `themes.theme.activate` | Verwalten in *Allgemein* | Das aktive Theme wechseln (`undo` wechselt zurück) |
-| `themes.theme.copy` | Verwalten in *Allgemein* | Eine neue Theme-Datei als Kopie eines eingebauten oder eigenen Themes anlegen (mit Hintergrundbildern bis 32 MB) – `undo: null`, Themes löschst nur du |
+| `themes.theme.copy` | Verwalten in *Allgemein* | Eine neue Theme-Datei als Kopie eines eingebauten oder eigenen Themes anlegen (mit Hintergrundbildern bis 32 MB; höchstens 20 Kopien je Lauf von Paneldeck) – `undo: null`, Themes löschst nur du |
 | `themes.theme.rename` | Verwalten in *Allgemein* | Eine eigene Theme-Datei umbenennen (kein eingebautes Theme; der Name muss frei sein); aktives Theme und Profile ziehen mit |
-| `themes.color.set` | Verwalten in *Allgemein* | Farben eines Themes setzen, das ein Agent in diesem Lauf von Paneldeck mit `themes.theme.copy` angelegt hat: Terminalfarben als `#RRGGBB`, Oberflächenfarben als Farbe, Verweis (`@text/20`) oder `null` (wieder abgeleitet). Abgelehnt, wenn danach eine Prüfung der Design-Prüfung (Kontrast, unterscheidbare Zustände, Statusfarben, Terminal-Palette) neu anschlägt – auch wenn du diese Prüfung ausgeschaltet hast –, damit ein Agent nie Warnungen oder Freigabe-Fragen unlesbar machen kann |
+| `themes.color.set` | Verwalten in *Allgemein* | Farben eines Themes setzen, das ein Agent in diesem Lauf von Paneldeck mit `themes.theme.copy` angelegt und seitdem niemand sonst geändert hat (bearbeitest, umbenennst oder löschst du es, gehört es dir): Terminalfarben als `#RRGGBB`, Oberflächenfarben als Farbe, Verweis (`@text/20`) oder `null` (wieder abgeleitet). Abgelehnt, wenn danach eine Prüfung der Design-Prüfung (Kontrast, unterscheidbare Zustände, Statusfarben, Terminal-Palette) anschlägt, die beim kopierten Theme nicht oder schwächer anschlug – auch wenn du diese Prüfung ausgeschaltet hast –, damit ein Agent nie Warnungen oder Freigabe-Fragen unlesbar machen kann |
 
 Deine und die eingebauten Themes bekommen nie neue Farben von einem Agenten; Themes und Hintergründe löschen, importieren und exportieren bleibt bei dir. Die Liste der von Agenten angelegten Themes steht nur im Speicher (`themes/*.json` bleibt unverändert).
 

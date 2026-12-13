@@ -33,6 +33,9 @@ pub(crate) struct ChainUi {
     save_name: String,
     notice: Option<(String, bool)>,
     regions: Option<RegionEdit>,
+    /// Umbenennungen durch Agenten in diesem Lauf (#527): (gesetzter Name, voriger Name genau) – nur diese Gegenwerte
+    /// dürfen den Namensprüfungen ausweichen (Gegenbefehl `undo`).
+    pub(super) agent_renamed: Vec<(String, String)>,
 }
 
 /// Fenster „Bereiche ziehen“ einer Detail-Stufe.

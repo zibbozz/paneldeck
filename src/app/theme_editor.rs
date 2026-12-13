@@ -31,9 +31,9 @@ pub(super) struct ThemeUi {
     /// Laufende Datei-Arbeit (Import, Duplizieren, Export mit Bildern, #387) im Hintergrund; währenddessen sind diese
     /// Aktionen gesperrt.
     job: Option<JobSlot>,
-    /// Dateien der Themes, die ein Agent in diesem Lauf angelegt hat (`themes.theme.copy`, #527): nur deren Farben
-    /// dürfen Agenten ändern. Nur im Speicher – kein Feld im öffentlichen Format `themes/*.json`.
-    agent_made: std::collections::HashSet<std::path::PathBuf>,
+    /// Themes, die Agenten in diesem Lauf angelegt, umbenannt oder gewählt haben (App-Befehle, #527): nur an eigenen,
+    /// unveränderten Kopien dürfen Agenten Farben ändern. Nur im Speicher – kein Feld im öffentlichen Format `themes/*.json`.
+    agent: agent_cmds::AgentThemes,
 }
 
 impl ThemeUi {
@@ -476,6 +476,7 @@ impl App {
             Ok(()) => {
                 // Ordner mit den Bildern des Hintergrunds (#387).
                 crate::theme::bg_files::remove_folder(&path);
+                self.theme_ui.agent.forget(&path);
                 self.reload_themes();
                 if self.settings.theme == name {
                     self.settings.theme = self.themes[0].name.clone();

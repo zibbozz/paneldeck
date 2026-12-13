@@ -1735,9 +1735,10 @@ impl App {
     /// Befehls-Schicht (#527): vorprüfen (nie für Agenten, unbekannt, Modus, Parameter) und an den Bereich des Befehls
     /// geben. **Je Bereich eine Zeile** (`commands::AREAS`); der Bereich prüft Ziel und Stufe (Projekt, „Allgemein“) selbst.
     fn mcp_app_command(&mut self, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> R {
-        let call = crate::commands::resolve(args, self.plan.expert)?;
-        // Rückgängig im Aufrufprotokoll (#545) gilt nur für das Ticket-Schema; andere Bereiche hinterlassen nie einen Eintrag.
+        // Rückgängig im Aufrufprotokoll (#545) gilt nur für das Ticket-Schema; andere Bereiche (und abgelehnte Aufrufe)
+        // hinterlassen nie einen Eintrag.
         self.mcp.undo_next = None;
+        let call = crate::commands::resolve(args, self.plan.expert)?;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
             crate::commands::ai::AREA => self.mcp_cmd_ai(args, caller, how),
