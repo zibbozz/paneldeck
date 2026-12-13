@@ -2619,3 +2619,34 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, g
 - [ ] **Statusleiste:** nach `editor.doc.set_language`/`set_mode` zeigt die Statusleiste Sprache und Modus; der Nutzer kann beides dort wieder ändern (auch auf Smart).
 - [ ] **Wissen:** angelegte/umbenannte Datenbank erscheint sofort in der Liste; Einstellungen der Datenbank zeigen die neuen Werte; Hinweise (Toasts) nennen den Agenten.
 - [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der Befehle in beiden Sprachen.
+
+## 159 · App-Befehle: lokale KI, Bild-KI und Themes (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, MCP-Brücke aus einem Terminal der Testinstanz (Agent mit Heimatprojekt), globale Stufe *Verwalten*, *Allgemein* über *Zugriff je Projekt* ausdrücklich auf *Verwalten*. Zwei Systemprompts in *Local AI → Prompts* (einer als Standard eines Modells), Bildgenerierung eingerichtet mit einem kleinen Modell, zwei Kettenvorlagen (*Scharf*, *Weich*), in der Galerie ein Bild des Nutzers mit Schlagwort *privat* und ein Bild, das ein Agent mit `generate_image` erzeugt hat. Ein eigenes Theme *Mein Theme*.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "ai"}` zeigt `ai.prompt.list` (read), `ai.image.list`, `ai.image.set_tags`, `ai.image.set_favourite`, `ai.chain_template.list` (control), `ai.chain_template.rename` (manage); `{area: "themes"}` vier Befehle, alle `manage`; alle auch im einfachen Modus `available`.
+- [ ] **Prompts:** `ai.prompt.list` liefert beide Einträge mit `text`, `default_for` nennt das Modell; `{texts: false}` ohne `text`; Stufe *Nur lesen* reicht; *Allgemein* gesperrt → `project_locked` und einmal der Hinweis „Freigeben …“.
+- [ ] **Schalter Bild-KI:** Schalter *Agenten dürfen Bilder erzeugen* aus → alle `ai.image.*`/`ai.chain_template.*` → `forbidden`, Grund `switch_off`; an, Stufe *Nur lesen* → `forbidden` (`level`).
+- [ ] **Galerie:** `ai.image.list` zeigt nur das Agenten-Bild (`model` nur Dateiname, kein Pfad), `tags` ohne *privat*; `ai.image.set_tags {image: <Agenten-Bild>, tags: "katze, nacht"}` → Galerie zeigt beide Schlagwörter sofort, Toast „Agent …: Schlagwörter eines Bildes gesetzt“; `undo` ausführen → wie vorher. `ai.image.set_favourite` ebenso mit Stern.
+- [ ] **Kein Orakel:** `ai.image.set_tags` mit der Kennung des Nutzer-Bildes und mit `0000000000000000` → beide `not_found` mit demselben Text; Agenten-Bild in den Papierkorb legen (von Hand) → ebenfalls `not_found`.
+- [ ] **Zeichen:** `tags: "a\u202eb"` → `bad_args`; 33 Schlagwörter oder eines mit 41 Zeichen → `bad_args`; nichts geändert.
+- [ ] **Kettenvorlagen:** `ai.chain_template.list` zeigt beide Vorlagen mit Stufen (`kind`, `enabled`, Werte, `own_model`) – in der Antwort kein Pfad und kein Modellname. `ai.chain_template.rename {template: "Weich", name: "Sanft"}` → Liste in *Local AI → Bilder* zeigt *Sanft*; `name: "scharf"` → `bad_args` (keine Vorlage ersetzt); mit Stufe *Steuern* in *Allgemein* → `manage_level`. `chain-templates.json` mit `"version": 99` → `internal`, Datei unverändert.
+- [ ] **Chats:** Chat mit angehaktem `run_app_command` → `ai.image.list` → `forbidden` (Chats nur über ihre eigenen Bild-Werkzeuge); `themes.theme.activate` → `manage_level` (Chats höchstens *Steuern*); `ai.prompt.list` geht.
+- [ ] **Theme wechseln:** `themes.theme.activate {theme: "Dracula"}` → die App wechselt sofort, `settings.json` → `theme` = Dracula, Toast mit Agent als Quelle; `undo` ausführen → vorheriges Theme. Unbekannter Name → `not_found`.
+- [ ] **Kopie und Farben:** `themes.theme.copy {theme: "One Dark"}` → neue Datei `themes/one-dark-2.json` (Name „One Dark (2)“), `undo: null` mit `undo_note`; `themes.color.set {theme: "One Dark (2)", colors: {"accent": "#ff8800", "ansi1": "#ff0000", "link": null}}` → Datei geändert, `undo` stellt genau die alten Werte her (auch Verweise). `colors: {"text": <Farbe von window_bg>}` → `bad_args` mit Hinweis der Design-Prüfung, Datei unverändert – auch wenn die Prüfung *Kontrast* in den Einstellungen aus ist.
+- [ ] **Nur eigene Kopien:** `themes.color.set` an *Mein Theme* und an *One Dark* → `forbidden`; nach einem Neustart von Paneldeck auch an „One Dark (2)“ → `forbidden` (Merkliste nur im Speicher). Kopie im Editor öffnen und speichern → danach `forbidden`; Kopie löschen und ein Theme gleichen Namens selbst anlegen → `forbidden`. Unbekannte Farbe, `fg: "#fff"`, `@nope`, Verweise im Kreis → `bad_args`.
+- [ ] **Nie schlechter als die Vorlage:** Kopie von *Hell / Light* (hat Kontrast-Hinweise bei Statusfarben) → `colors: {"success": <Farbe von window_bg>}` und eine nur etwas blassere Statusfarbe → `bad_args`; eine angenommene Änderung und ihr `undo` gehen beide durch.
+- [ ] **Kopien:** übrig gebliebener Ordner `themes/one-dark-2/` mit einem Bild (ohne Datei `one-dark-2.json`) → `themes.theme.copy {theme: "One Dark"}` legt `one-dark-2-2.json` an, der Ordner und sein Bild bleiben unberührt; die 21. Kopie in einem Lauf → `too_large`.
+- [ ] **Umbenennen:** `themes.theme.rename {theme: "Mein Theme", name: "Projekt-Theme"}` → Datei bleibt, Name neu, aktives Theme/Profile ziehen mit; eingebautes Theme → `bad_args`; Name vergeben → `bad_args`; Name mit U+202E → `bad_args`. Theme vorher von Hand „ Mein Theme‍“ nennen (Leerzeichen vorn, U+200D) → umbenennen und `undo` stellt genau diesen Namen wieder her; dasselbe bei `ai.chain_template.rename`.
+- [ ] **Beschäftigt:** Theme-Editor offen (Einstellungen → Darstellung → Theme → Bearbeiten) → alle `themes.*` → `busy`; nach dem Schließen gehen sie wieder.
+- [ ] **Stufen:** globale Stufe *Steuern* → `themes.*` und `ai.chain_template.rename` → `forbidden`/`manage_level` (Hub); *Allgemein* auf *Wie global* → `manage_level`.
+- [ ] **Nie für Agenten:** `themes.theme.delete`, `ai.image.trash`, `ai.model.set_level` → `forbidden`/`never_for_agents`; `ai.chat.move` → `not_found`/`unknown_command`.
+
+**Maus/Tastatur:**
+
+- [ ] **Galerie:** nach `ai.image.set_tags` zeigen *Local AI → Galerie* und der Schlagwort-Filter die neuen Schlagwörter ohne Neustart; Stern nach `ai.image.set_favourite`.
+- [ ] **Kettenvorlagen:** nach dem Umbenennen zeigt *Local AI → Bilder → Stufen nach dem Erzeugen → Vorlagen* den neuen Namen; *Anwenden* der umbenannten Vorlage und *Als Vorlage speichern* mit dem alten Namen funktionieren.
+- [ ] **Themes:** nach `themes.theme.copy` steht die Kopie in Einstellungen → Darstellung → Theme; *Bearbeiten* öffnet sie mit den von `themes.color.set` gesetzten Farben; der Nutzer kann sie löschen.
+- [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle und erscheinen in Deutsch und Englisch.

@@ -12,6 +12,7 @@
 use super::*;
 use eframe::egui::{Align, Layout, Response};
 
+mod agent_cmds;
 mod chats;
 mod gallery;
 mod image_chain;
