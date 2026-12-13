@@ -7,6 +7,21 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.12.0] - WIP
+
+### Added
+
+- **App-Befehle für Agenten** (#527): Eine Befehls-Schicht macht Aktionen der Oberfläche zu Befehlen mit Kennung, Beschreibung, Parameterschema, Stufe und Bereich. Zwei neue MCP-Werkzeuge: `list_app_commands` (Suche nach Wörtern, Filter nach Bereich und Stufe, mit Parametern und ob ein Befehl gerade verfügbar ist) und `run_app_command` (Befehl per Kennung mit seinen Parametern ausführen; unbekannte Parameter werden abgelehnt). Das Shell-Werkzeug `run_command` bleibt unverändert.
+- **Ticket-Schema als Befehle** (#527, Expertenmodus): `tickets.schema.get` liest Status, Tickettypen, Felder, Workflows, Verknüpfungstypen und Quick Actions eines Projekts; weitere Befehle legen Tickettypen, Felder, Status, Workflows und Übergänge, Verknüpfungstypen und Quick Actions an, ändern und sortieren sie, ändern ein Ticket-Projekt und legen eines an (nur mit *Agenten dürfen Projekte anlegen*). Antworten auf Änderungen tragen `undo` – die Befehle, die den vorigen Stand wiederherstellen. Agenten löschen hier nichts, Workflow ausschalten verwirft nie Werte, und Quick Actions, die Sitzungen starten, legen sie nie an, ändern und duplizieren sie nicht.
+- **Neue Stufe *Verwalten*** (#527) über *Steuern*: Einstellungen → Agenten → Zugriff hat einen vierten Knopf *Verwalten*, und *Zugriff je Projekt* bietet *Verwalten* ebenfalls an. Sie erlaubt Struktur-Änderungen (Befehle von `run_app_command` mit Stufe `manage`) nur in Projekten (und *Allgemein*), die du ausdrücklich auf *Verwalten* stellst – *Wie global* bleibt höchstens *Steuern*. Die Titelleiste zeigt bei dieser Stufe `MCP · ◆`. Lokale Chat-Modelle bleiben höchstens bei *Steuern*.
+- Agenten-Schnittstelle: neue Fehlergründe `manage_level` (ein Befehl braucht *Verwalten* im Bereich), `never_for_agents` und `unknown_command`; `whoami.access`, `get_capabilities.level` und `list_projects.agent_level` können `manage` sein; Leitfaden-Thema `app_commands`; das Werkzeug-Profil `planning` enthält die zwei neuen Werkzeuge.
+- Tutorial: neuer Schritt zur Stufe *Verwalten* (auch in *Was ist neu*).
+- Datenformat: `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und der Zugriff der Ticket-Projekte kennen den neuen Wert `manage`. Ältere Versionen lesen ihn als *Aus*.
+
+### Security
+
+- **Nie für Agenten** (#527): Eine feste Liste im Code lehnt Befehle ab, die die eigenen Rechte des Agenten ändern (Stufe, Zugriff je Projekt, Sperren, Freigaberegeln, privat), endgültig löschen, Sicherheitsfunktionen abschalten (Hooks, Freigabe-Fragen, Administrator-Profile, Autostart, Kontextmenü, Installer, Updates, Datenordner), Geheimnisse lesen (Passwörter, Tokens, Werte von Umgebungsvariablen, Signaturen, GPS-Daten) oder App-Einstellungen ändern – auch mit *Verwalten* (`forbidden`, Grund `never_for_agents`). Ein Test stellt sicher, dass kein registrierter Befehl darunter fällt. Die Stufe jedes Befehls prüft der Hub selbst, nicht erst die Brücke.
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -1101,6 +1116,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...HEAD
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0

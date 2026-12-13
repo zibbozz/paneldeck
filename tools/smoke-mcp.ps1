@@ -1455,6 +1455,59 @@ c.close()
     Check 'Verlauf: Aufruf von aussen ohne Sitzung hat Quelle agent ohne Namen' (@((Tool 'get_ticket' @{ ticket = 'PAN-1' }).data.history | Where-Object { $_.source -eq 'agent' -and $null -eq $_.source_detail }).Count -ge 1)
     [void](Tool 'close_session' @{ session = $A }); [void](Tool 'close_session' @{ session = $O })
 
+    Write-Host "== App-Befehle (#527): list_app_commands, run_app_command, Stufe Verwalten" -ForegroundColor Cyan
+    $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+    Check 'App-Befehle: tools/list hat list_app_commands und run_app_command (#527)' ($names -contains 'list_app_commands' -and $names -contains 'run_app_command')
+    $lc = Tool 'list_app_commands'
+    $mk = @($lc.data.commands | Where-Object id -eq 'tickets.type.create')[0]
+    Check 'list_app_commands: Stufe, Parameter, available (Steuern: manage nicht verfuegbar), never_for_agents (#527)' (-not $lc.err -and $lc.data.your_level -eq 'control' -and $mk.level -eq 'manage' -and $mk.available -eq $false -and @($mk.params | Where-Object name -eq 'project').Count -eq 1 -and @($lc.data.never_for_agents).Count -gt 5) $lc.text
+    $lr = Tool 'list_app_commands' @{ level = 'read'; include_params = $false }
+    Check 'list_app_commands: Filter level=read, ohne params (#527)' (-not $lr.err -and @($lr.data.commands).Count -ge 1 -and @($lr.data.commands | Where-Object { $_.level -ne 'read' -or $null -ne $_.params }).Count -eq 0) $lr.text
+    $lq = Tool 'list_app_commands' @{ query = 'quick action' }
+    Check 'list_app_commands: Suche query (#527)' (-not $lq.err -and @($lq.data.commands).Count -ge 1 -and @($lq.data.commands | Where-Object { $_.id -notlike '*quick_action*' }).Count -eq 0) $lq.text
+    $sg = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN' } }
+    $taskT = @($sg.data.types | Where-Object name -eq 'Task')[0]
+    Check 'run_app_command tickets.schema.get: Status, Typen, Felder (#527)' (-not $sg.err -and @($sg.data.statuses).Count -ge 3 -and $null -ne $taskT -and @($taskT.fields).Count -ge 3) $sg.text
+    $tc = Tool 'run_app_command' @{ command = 'tickets.type.create'; args = @{ project = 'PAN'; name = 'Smoke' } }
+    Check 'run_app_command: Struktur mit Steuern -> forbidden/manage_level im Hub (#527)' ((Code $tc) -eq 'forbidden' -and $tc.data.error.reason -eq 'manage_level') $tc.text
+    $nv = Tool 'run_app_command' @{ command = 'settings.set_level'; args = @{} }
+    Check 'run_app_command: nie fuer Agenten -> forbidden/never_for_agents (#527)' ((Code $nv) -eq 'forbidden' -and $nv.data.error.reason -eq 'never_for_agents') $nv.text
+    $uk = Tool 'run_app_command' @{ command = 'tickets.nope.make' }
+    Check 'run_app_command: unbekannt -> not_found/unknown_command (#527)' ((Code $uk) -eq 'not_found' -and $uk.data.error.reason -eq 'unknown_command') $uk.text
+    $ba = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN'; x = 1 } }
+    Check 'run_app_command: unbekannter Parameter -> bad_args (#527)' ((Code $ba) -eq 'bad_args') $ba.text
+    # Verwalten: global Verwalten und PAN ausdruecklich auf Verwalten („Wie global“ bliebe Steuern); Allgemein bleibt „Wie global“.
+    $pmSeed = @'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("UPDATE projects SET agent_level='manage', agent_for_all=1 WHERE key='PAN'")
+c.commit()
+c.close()
+'@
+    $pmFile = "$work\pan-manage.py"; [IO.File]::WriteAllText($pmFile, $pmSeed, (New-Object Text.UTF8Encoding $false))
+    $script:prestart = { $env:PYTHONUTF8 = '1'; & python -I $pmFile "$data\paneldeck.db"; if ($LASTEXITCODE -ne 0) { throw 'pan-manage.py fehlgeschlagen' } }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $capM = Tool 'get_capabilities'
+    Check 'Verwalten: get_capabilities level manage (#527)' (-not $capM.err -and $capM.data.level -eq 'manage') $capM.text
+    $lcM = Tool 'list_app_commands' @{ area = 'tickets' }
+    Check 'Verwalten: list_app_commands your_level manage, tickets.type.create verfuegbar (#527)' ($lcM.data.your_level -eq 'manage' -and @($lcM.data.commands | Where-Object { $_.id -eq 'tickets.type.create' -and $_.available }).Count -eq 1) $lcM.text
+    $scM = Tool 'run_app_command' @{ command = 'tickets.status.create'; args = @{ project = 'PAN'; name = 'Review'; category = 'progress' } }
+    Check 'Verwalten: tickets.status.create legt an, undo null mit Hinweis (#527)' (-not $scM.err -and $scM.data.status.name -eq 'Review' -and $null -eq $scM.data.undo -and $scM.data.undo_note) $scM.text
+    $tuM = Tool 'run_app_command' @{ command = 'tickets.type.update'; args = @{ type = [int]$taskT.id; color = '#aa0000' } }
+    $undo = @($tuM.data.undo)
+    Check 'Verwalten: tickets.type.update liefert undo mit altem Wert (#527)' (-not $tuM.err -and $tuM.data.type.color -eq '#aa0000' -and $undo.Count -eq 1 -and $undo[0].command -eq 'tickets.type.update' -and $undo[0].args.color -eq '#3366cc') $tuM.text
+    if ($undo.Count -eq 1) {
+      $ruM = Tool 'run_app_command' @{ command = $undo[0].command; args = $undo[0].args }
+      $sgM = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN' } }
+      Check 'Verwalten: undo stellt die alte Farbe wieder her (#527)' (-not $ruM.err -and @($sgM.data.types | Where-Object { $_.name -eq 'Task' -and $_.color -eq '#3366cc' }).Count -eq 1) $ruM.text
+    }
+    $ltM = Tool 'run_app_command' @{ command = 'tickets.link_type.create'; args = @{ name_out = 'smokes'; name_in = 'is smoked by' } }
+    Check 'Verwalten: Verknuepfungstyp braucht Verwalten in Allgemein (Wie global = Steuern) -> manage_level (#527)' ((Code $ltM) -eq 'forbidden' -and $ltM.data.error.reason -eq 'manage_level') $ltM.text
+    $dlM = Tool 'run_app_command' @{ command = 'tickets.status.delete'; args = @{ status = 1 } }
+    Check 'Verwalten: loeschen bleibt nie fuer Agenten (#527)' ((Code $dlM) -eq 'forbidden' -and $dlM.data.error.reason -eq 'never_for_agents') $dlM.text
+
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'
     $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
