@@ -339,6 +339,28 @@ Seit 3.12.0 (#527) gibt es Aktionen der Oberfläche auch als **App-Befehle** –
 | `tickets.link_type.create`, `tickets.link_type.update`, `tickets.link_type.reorder` | Verwalten in *Allgemein* | Verknüpfungstypen (global für alle Projekte) |
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Verwalten | Quick Actions eines Tickettyps – nie solche, die Sitzungen starten (`forbidden`) |
 
+**Sitzungsbaum (Bereich `sessions`, in beiden Todo-Modi):** Sitzungen, Ordner und Projekte, die du nicht sehen darfst, antworten wie unbekannte (`not_found`). `project` ist Name oder Kennung eines Seitenleisten-Projekts (Standard: das Projekt deiner Sitzung, außerhalb von Paneldeck das im Hauptfenster gezeigte). Namen, Ordner, Tags und Gruppen dürfen keine Steuer- oder Formatzeichen enthalten (z. B. Schreibrichtung, unsichtbare Trenner: `bad_args`); Ordnernamen haben höchstens 60 Zeichen je Ebene, und du legst höchstens 200 Ordner je Projekt an.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `sessions.folder.list` | Lesen | Ordner des Sitzungsbaums eines Projekts (Pfad, Farbe, eingeklappt, Sitzungen je Ordner), die Sitzungen ohne Ordner und ob die Baumansicht an ist |
+| `sessions.session.set_color`, `sessions.session.set_tags` | Steuern | Farbe bzw. Tags (mit Komma getrennt) einer Sitzung – wie `rename_session`: nicht die eigene Agenten-Kette, keine Administrator-Sitzungen, nichts bei offener Freigabe-Frage (`permission_pending`) |
+| `sessions.session.move` | Verwalten | Sitzung in einen bestehenden Ordner ihres Projekts einsortieren (oder auf die oberste Ebene), gleiche Regeln |
+| `sessions.folder.create`, `sessions.folder.rename`, `sessions.folder.move`, `sessions.folder.set_color` | Verwalten | Ordner anlegen (mit übergeordneten), an Ort und Stelle umbenennen, in einen anderen Ordner oder auf die oberste Ebene verschieben (Unterordner und Sitzungen wandern mit), Farbe setzen oder entfernen – nie Arbeitsordner oder Profil für neue Sitzungen. Umbenennen und Verschieben werden abgelehnt, solange im Ordner (oder einem Unterordner) eine Sitzung deiner Agenten-Kette, eine Administrator-Sitzung oder eine Sitzung mit offener Freigabe-Frage liegt (dieselben Gründe wie bei einer Sitzung) |
+| `sessions.project.rename` | Verwalten | Seitenleisten-Projekt umbenennen (der Name muss unter den Projekten frei sein, die du siehst) |
+| `sessions.template.rename` | Verwalten in *Allgemein* | Vorlage der Vorlagen-Bibliothek umbenennen (Vorlagen sind global; der Name muss frei sein). Solange im Hub ein Vorlagen-Editor oder eine Start-Rückfrage offen ist: `busy` – erneut versuchen, wenn der Nutzer sie geschlossen hat |
+
+Nicht als Befehle: Ordner, Projekte oder Vorlagen löschen, Seitenleisten-Projekte anlegen (sie beginnen für Agenten gesperrt), Gruppen-Vorlagen speichern, duplizieren oder starten (`list_templates` und `create_session {template}` decken Terminal-Vorlagen ab) und gespeicherte Layouts (gibt es in Paneldeck nicht; Bereiche ordnet `focus_session` mit `placement` an).
+
+**Prozessliste (Bereich `processes`):** Stufe des Projekts des Prozesses (Prozesse ohne Projekt: *Allgemein*); Prozesse, die du nicht sehen darfst, antworten wie unbekannte.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `processes.process.rename` | Verwalten | Eintrag der Prozessliste umbenennen (der Name muss unter den Prozessen frei sein, die du siehst) |
+| `processes.process.set_group` | Verwalten | Prozess einer Gruppe zuordnen (startet und stoppt gemeinsam) oder herausnehmen (`""`), optional mit `order` (-999…999) |
+
+Starten, Stoppen und Lesen bleiben bei `start_process`, `stop_process`, `restart_process` und `read_process_output`. Agenten legen nie Einträge an, duplizieren, löschen oder verschieben sie nie, ändern nie Befehl, Ordner, Shell, Variablen oder automatischen Start und leeren nie die Ausgabe.
+
 `list_app_commands` zeigt die Parameter jedes Befehls; `tickets.schema.get` liefert die Kennungen, die die anderen Befehle brauchen.
 
 **Einfache Todo-Liste (Bereich `todo`):** Lesen geht in beiden Modi, Ändern nur im einfachen Modus (im Expertenmodus `wrong_mode`, Grund `expert_mode_on` – dort ist die Liste für Agenten nur lesbar, wie bei `add_todo`). Private Karten und Tags sowie Karten in gesperrten Bereichen geben dasselbe `not_found` wie eine unbekannte Nummer. Private Tags und Tags nur an unsichtbaren Karten werden nie angehängt (sie stehen in `ignored_tags`); Umbenennen auf einen vergebenen Namen antwortet „nicht verfügbar“, egal wer ihn nutzt. Titel und Namen mit Steuer- oder Richtungszeichen werden abgelehnt (`bad_args`).

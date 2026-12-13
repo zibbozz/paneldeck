@@ -34,6 +34,8 @@ pub const RUN_TOOL: &str = "run_app_command";
 pub mod tickets;
 pub mod todo;
 pub mod calendar;
+pub mod sessions;
+pub mod processes;
 
 /// Bereich der Ticket-Befehle (Expertenmodus).
 pub const AREA_TICKETS: &str = tickets::AREA;
@@ -43,6 +45,8 @@ pub const AREAS: &[(&str, &[Command])] = &[
     (tickets::AREA, tickets::COMMANDS),
     (todo::AREA, todo::COMMANDS),
     (calendar::AREA, calendar::COMMANDS),
+    (sessions::AREA, sessions::COMMANDS),
+    (processes::AREA, processes::COMMANDS),
     // weitere Bereiche hier eintragen, z. B. (sessions::AREA, sessions::COMMANDS),
 ];
 
