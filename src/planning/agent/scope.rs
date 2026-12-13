@@ -19,9 +19,9 @@ fn gate_err(ctx: &Ctx, e: (String, String)) -> ToolError {
 }
 
 impl Ctx<'_> {
-    /// Stufe des Agenten im Ticket-Projekt (ohne Sicht: Steuern).
+    /// Stufe des Agenten im Ticket-Projekt (ohne Sicht – Tests, interne Aufrufe –: uneingeschränkt, also Verwalten).
     pub(super) fn level_in(&self, project: i64) -> McpLevel {
-        self.view.map(|v| v.ticket_level(project)).unwrap_or(McpLevel::Control)
+        self.view.map(|v| v.ticket_level(project)).unwrap_or(McpLevel::Manage)
     }
 
     pub(super) fn project_visible(&self, project: i64) -> bool {

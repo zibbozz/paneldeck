@@ -151,6 +151,9 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "pdf_read",
     "pdf_fill",
     "pdf_annotate",
+    // Befehls-Schicht (#527, 3.12.0): App-Befehle; Chats erreichen höchstens Steuern (nie Verwalten).
+    "list_app_commands",
+    "run_app_command",
 ];
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
@@ -405,7 +408,7 @@ impl ToolPolicy {
     /// laufen können)? `defs` = die gelisteten Werkzeuge. Bestimmt die Sätze zu Freigaben im Prompt. Seit #414 stehen
     /// schreibende Werkzeuge auch bei Stufe Lesen in der Liste – sie zählen hier nur, wenn sie laufen können.
     pub fn can_write(&self, defs: &[mcp::ToolDef]) -> bool {
-        self.prompt_level() == McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
+        self.prompt_level() >= McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
     }
 
     /// Kennt das Modell dieses Paneldeck-Werkzeug, steht es also in seiner Liste (#414, Entscheidung des Nutzers)? Ja,
@@ -711,6 +714,7 @@ fn level_label(l: McpLevel) -> &'static str {
         McpLevel::Off => "Off",
         McpLevel::Read => "Read",
         McpLevel::Control => "Control",
+        McpLevel::Manage => "Manage",
     }
 }
 
@@ -728,10 +732,19 @@ pub const PROXY_MESSAGE: &str = "a chat started by an agent cannot write into th
 /// Ticket-Verknüpfung) – nur `wait_for_status` liest bloß. Gilt in `ToolPolicy::check` (vor der Freigabe) und noch
 /// einmal bei der Ausführung im Hub.
 pub fn proxy_forbidden(tool: &str, args: &Value, origins: &[u64]) -> bool {
-    if origins.is_empty() || tool == "wait_for_status" || mcp::tool_level(tool) != Some(McpLevel::Control) {
+    if origins.is_empty() || tool == "wait_for_status" {
         return false;
     }
-    args.get("session").and_then(|v| v.as_u64()).is_some_and(|s| origins.contains(&s))
+    // App-Befehle (#527): Stufe und Ziel stehen im Befehl (`args.args.session`); ein unbekannter Befehl läuft nie.
+    let (level, target) = if tool == crate::commands::RUN_TOOL {
+        (crate::commands::call_level(args), args.get("args").and_then(|a| a.get("session")))
+    } else {
+        (mcp::tool_level(tool), args.get("session"))
+    };
+    if level.is_none_or(|l| l < McpLevel::Control) {
+        return false;
+    }
+    target.and_then(|v| v.as_u64()).is_some_and(|s| origins.contains(&s))
 }
 
 /// Meldung, wenn eine von einem Agenten ausgelöste Runde eine Claude-Sitzung starten will.
@@ -1348,7 +1361,7 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 38, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 40, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }
@@ -1581,6 +1594,11 @@ mod tests {
         assert_eq!(p.check(&call("wait_for_status", json!({"session": 7, "status": ["ready"]}))), Ok(false));
         assert!(!proxy_forbidden("create_session", &json!({}), &[7]));
         assert!(!proxy_forbidden("send_text", &json!({"session": 7}), &[]));
+        // App-Befehle (#527): Stufe und Ziel aus dem Befehl; lesende und unbekannte Befehle nie.
+        assert!(proxy_forbidden("run_app_command", &json!({"command": "tickets.type.create", "args": {"session": 7}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "tickets.type.create", "args": {"session": 8}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "tickets.schema.get", "args": {"session": 7}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "nope.x", "args": {"session": 7}}), &[7]));
     }
 
     #[test]

@@ -685,6 +685,10 @@ impl PdfTab {
             encrypted: self.blocked == Some(Blocked::Encrypted),
             need_password: self.need_password,
             broken: matches!(self.blocked, Some(Blocked::Parse(_))),
+            broken_reason: match &self.blocked {
+                Some(Blocked::Parse(e)) => Some(e.clone()),
+                _ => None,
+            },
             editable: self.editable(),
         }
     }

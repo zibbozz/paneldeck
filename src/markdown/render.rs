@@ -25,6 +25,12 @@ pub struct RenderOpts {
     /// Lokale Links (relative Pfade, `#anker`) klickbar machen (Markdown-Ansicht im Editor, #526); gemeldet in
     /// [`RenderOutput::clicked_link`]. Standard aus (Chat, Tickets).
     pub local_links: bool,
+    /// Text mit der Maus markierbar machen (#539): `Some(text)` mit dem (übersetzten) Eintrag „Kopieren“ des
+    /// Rechtsklick-Menüs; Strg+C kopiert die Markierung (auch über mehrere Absätze). `None` = nicht markierbar (Standard).
+    pub selectable: Option<&'static str>,
+    /// Zusätzlicher Menüeintrag „Nachricht kopieren“ (nur mit [`RenderOpts::selectable`]); die Wahl meldet
+    /// [`RenderOutput::copy_message`], den Quelltext kennt der Aufrufer.
+    pub copy_message: Option<&'static str>,
 }
 
 /// Wie ein Bild für die Ansicht bereitsteht ([`RenderExt::image`]).
@@ -87,6 +93,8 @@ pub struct RenderOutput {
     pub block_tops: Vec<f32>,
     /// Anker (Kennung ohne `#`, Bildschirm-y): Überschriften und Fußnoten (#526).
     pub anchors: Vec<(String, f32)>,
+    /// Im Menü wurde „Nachricht kopieren“ gewählt ([`RenderOpts::copy_message`], #539).
+    pub copy_message: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,8 +394,47 @@ fn glyph_place(g: &Galley, ci: usize) -> Option<(f32, f32)> {
     None
 }
 
-fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32) {
-    ui.painter().galley(pos, l.galley.clone(), color);
+/// Zeichnet `galley` bei `pos`; mit `sel` ist der Text markierbar (egui-Markierung über mehrere Blöcke, #539).
+/// Das Rechtsklick-Menü bleibt dem Aufrufer überlassen ([`copy_menu`]).
+pub(crate) fn paint_text(ui: &Ui, sel: Option<&egui::Response>, pos: Pos2, galley: Arc<Galley>, color: Color32) {
+    let Some(resp) = sel else {
+        ui.painter().galley(pos, galley, color);
+        return;
+    };
+    // egui setzt die Markierung bei jedem Druck auf den Text zurück (auch mit der rechten Taste) und löscht sie, wenn
+    // nichts „überfahren“ ist (Klick ins Menü). Beides würde „Kopieren“ im Menü sinnlos machen: Solange die rechte
+    // Taste gedrückt oder das Menü offen ist, sieht egui den Text nur als überfahren, nicht als getroffen.
+    let mut r = resp.clone();
+    let hover = if resp.context_menu_opened() { egui::response::Flags::HOVERED } else { r.flags & egui::response::Flags::HOVERED };
+    if resp.context_menu_opened() || ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
+        r.flags = (r.flags & egui::response::Flags::ENABLED) | hover;
+    }
+    egui::text_selection::LabelSelectionState::label_text_selection(ui, &r, pos, galley, color, Stroke::NONE);
+}
+
+/// Rechtsklick-Menü eines markierbaren Textes: „Kopieren“ (die Markierung; nur aktiv, wenn es eine gibt) und
+/// optional „Nachricht kopieren“. `true` = „Nachricht kopieren“ gewählt.
+pub(crate) fn copy_menu(resp: &egui::Response, copy: &str, message: Option<&str>) -> bool {
+    let mut chosen = false;
+    resp.context_menu(|ui| {
+        let has = ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        if ui.add_enabled(has, egui::Button::new(copy)).clicked() {
+            // Das Kopieren selbst macht egui im nächsten Durchgang (Ereignis „Copy“, wie bei Strg+C).
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCopy);
+            ui.close();
+        }
+        if let Some(m) = message
+            && ui.button(m).clicked()
+        {
+            chosen = true;
+            ui.close();
+        }
+    });
+    chosen
+}
+
+fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32, sel: Option<&egui::Response>) {
+    paint_text(ui, sel, pos, l.galley.clone(), color);
     if let Some(b) = &l.bold {
         ui.painter().galley(pos + Vec2::new(0.6, 0.0), b.clone(), color);
     }
@@ -434,6 +481,15 @@ struct Cx<'a> {
     /// Anker der Überschriften der obersten Ebene (in Reihenfolge), und welche als Nächste kommt.
     slugs: Vec<String>,
     next_slug: usize,
+}
+
+/// Rechtsklick-Menü an einen markierbaren Text hängen (nur mit [`RenderOpts::selectable`]).
+fn attach_menu(cx: &mut Cx, resp: &egui::Response) {
+    if let Some(copy) = cx.opts.selectable
+        && copy_menu(resp, copy, cx.opts.copy_message)
+    {
+        cx.out.copy_message = true;
+    }
 }
 
 /// Zeigerform, Tooltip und Klickmeldung für ein getroffenes Ziel.
@@ -506,12 +562,14 @@ fn blocks(ui: &mut Ui, cx: &mut Cx, list: &[Block]) {
 fn inline_block(ui: &mut Ui, cx: &mut Cx, inl: &[Inline], size: f32, bold_all: bool) {
     let pics = inline_pics(ui, cx, inl, size);
     let laid = layout(ui, &cx.look, cx.opts, inl, size, bold_all, ui.available_width(), false, &pics);
-    let sense = if laid.links.is_empty() { Sense::hover() } else { Sense::click() };
+    let selectable = cx.opts.selectable.is_some();
+    let sense = if selectable { Sense::click_and_drag() } else if laid.links.is_empty() { Sense::hover() } else { Sense::click() };
     let (rect, resp) = ui.allocate_exact_size(laid.galley.size(), sense);
     let resp = crate::afford::Clickable::no_pointer(resp); // Hand nur über dem Verweis selbst (handle_target)
     if ui.is_rect_visible(rect) {
-        paint_laid(ui, rect.min, &laid, cx.look.color);
+        paint_laid(ui, rect.min, &laid, cx.look.color, selectable.then_some(&resp));
     }
+    attach_menu(cx, &resp);
     if let Some(p) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
         handle_target(ui, &resp, target_at(&laid, p - rect.min), cx);
     }
@@ -697,6 +755,16 @@ fn code_block(ui: &mut Ui, cx: &mut Cx, lang: &str, code: &str) {
             ui.label(egui::RichText::new(lang).size(cx.look.size * 0.8).color(dim(ui)));
             ui.add_space(2.0);
         }
+        if cx.opts.selectable.is_some() {
+            let g = ui.painter().layout(code.to_string(), FontId::new(cx.look.size * 0.93, FontFamily::Monospace), cx.look.color, ui.available_width());
+            let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click_and_drag());
+            let resp = crate::afford::Clickable::no_pointer(resp);
+            if ui.is_rect_visible(rect) {
+                paint_text(ui, Some(&resp), rect.min, g, cx.look.color);
+            }
+            attach_menu(cx, &resp);
+            return;
+        }
         let text = egui::RichText::new(code).font(FontId::new(cx.look.size * 0.93, FontFamily::Monospace)).color(cx.look.color);
         ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Wrap));
     });
@@ -812,7 +880,8 @@ fn table(ui: &mut Ui, cx: &mut Cx, align: &[TAlign], header: &[Vec<Inline>], row
     let row_h: Vec<f32> = laid.iter().map(|r| r.iter().map(|l| l.galley.size().y).fold(0.0, f32::max) + 2.0 * pady).collect();
     let (total_w, total_h) = (widths.iter().sum::<f32>(), row_h.iter().sum::<f32>());
     let has_links = laid.iter().flatten().any(|l| !l.links.is_empty());
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, total_h), if has_links { Sense::click() } else { Sense::hover() });
+    let selectable = cx.opts.selectable.is_some();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, total_h), if has_links && !selectable { Sense::click() } else { Sense::hover() });
     let resp = crate::afford::Clickable::no_pointer(resp); // Hand nur über einem Verweis
     let border = cx.look.color.gamma_multiply(0.28);
     let stroke = Stroke::new(1.0_f32, border);
@@ -848,10 +917,23 @@ fn table(ui: &mut Ui, cx: &mut Cx, align: &[TAlign], header: &[Vec<Inline>], row
                 _ => 0.0,
             };
             let origin = Pos2::new(x + padx + dx, y + pady);
-            paint_laid(ui, origin, l, cx.look.color);
-            if hit.is_none() {
-                if let Some(pp) = hover {
-                    hit = target_at(l, pp - origin);
+            if selectable {
+                // Jede Zelle ist ein eigener markierbarer Text (#539); Verweise meldet die Zelle selbst.
+                let cell_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(widths[c], row_h[r]));
+                let cresp = crate::afford::Clickable::no_pointer(ui.interact(cell_rect, resp.id.with(("cell", r, c)), Sense::click_and_drag()));
+                if ui.is_rect_visible(cell_rect) {
+                    paint_laid(ui, origin, l, cx.look.color, Some(&cresp));
+                }
+                if let Some(pp) = cresp.hover_pos().or_else(|| cresp.interact_pointer_pos()) {
+                    handle_target(ui, &cresp, target_at(l, pp - origin), cx);
+                }
+                attach_menu(cx, &cresp);
+            } else {
+                paint_laid(ui, origin, l, cx.look.color, None);
+                if hit.is_none() {
+                    if let Some(pp) = hover {
+                        hit = target_at(l, pp - origin);
+                    }
                 }
             }
             x += widths[c];
@@ -928,6 +1010,168 @@ mod tests {
         let out = run(&opts, vec![btn(false)], &ctx, 0.4);
         let copied = out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == "fn main() {}"));
         assert!(copied, "{:?}", out.platform_output.commands);
+    }
+
+    /// Hilfen für die Markierungstests (#539): ein Fenster, ein Durchgang je Aufruf.
+    struct Sel {
+        ctx: egui::Context,
+        doc: Doc,
+        opts: RenderOpts,
+        t: f64,
+        shapes: Vec<egui::epaint::ClippedShape>,
+        copied: Vec<String>,
+        asked_copy: bool,
+        copy_message: bool,
+    }
+
+    impl Sel {
+        fn new(md: &str, opts: RenderOpts) -> Sel {
+            let mut s = Sel { ctx: egui::Context::default(), doc: parse_plain(md), opts, t: 0.0, shapes: vec![], copied: vec![], asked_copy: false, copy_message: false };
+            s.frame(vec![]);
+            s.frame(vec![]);
+            s
+        }
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.t += 0.05;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 600.0))), time: Some(self.t), events, ..Default::default() };
+            let (doc, opts) = (&self.doc, &self.opts);
+            let mut cm = false;
+            let out = self.ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    cm |= render(ui, doc, opts).copy_message;
+                });
+            });
+            self.copy_message |= cm;
+            self.copied = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect();
+            self.asked_copy |= out.viewport_output.values().any(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::RequestCopy)));
+            self.shapes = out.shapes;
+        }
+        fn rect_of(&self, text: &str) -> Rect {
+            self.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Text {text:?} nicht gezeichnet"))
+        }
+        fn btn(&mut self, pos: Pos2, button: egui::PointerButton, pressed: bool) {
+            self.frame(vec![egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE }]);
+        }
+        fn drag(&mut self, from: Pos2, to: Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(from)]);
+            self.btn(from, egui::PointerButton::Primary, true);
+            for k in 1..=6 {
+                self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 6.0))]);
+            }
+            self.btn(to, egui::PointerButton::Primary, false);
+            self.frame(vec![]);
+        }
+        fn ctrl_c(&mut self) -> Vec<String> {
+            self.frame(vec![egui::Event::Copy]);
+            self.copied.clone()
+        }
+        fn right_click(&mut self, pos: Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+            self.btn(pos, egui::PointerButton::Secondary, true);
+            self.btn(pos, egui::PointerButton::Secondary, false);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+        fn click(&mut self, pos: Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+            self.btn(pos, egui::PointerButton::Primary, true);
+            self.btn(pos, egui::PointerButton::Primary, false);
+            self.frame(vec![]);
+        }
+    }
+
+    fn sel_opts() -> RenderOpts {
+        RenderOpts { selectable: Some("Copy"), copy_message: Some("Copy message"), ..RenderOpts::default() }
+    }
+
+    #[test]
+    fn dragging_over_text_selects_it_across_paragraphs_and_ctrl_c_copies() {
+        let mut s = Sel::new("alpha beta gamma\n\n- delta epsilon\n\nzeta eta", sel_opts());
+        // Ohne Markierung kopiert Strg+C nichts.
+        assert!(s.ctrl_c().is_empty());
+        let (a, z) = (s.rect_of("alpha beta gamma"), s.rect_of("zeta eta"));
+        s.drag(a.left_center() + Vec2::new(1.0, 0.0), z.right_center() - Vec2::new(1.0, 0.0));
+        let copied = s.ctrl_c();
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        let t = &copied[0];
+        assert!(t.starts_with("alpha beta gamma") && t.contains("delta epsilon") && t.ends_with("zeta eta"), "{t:?}");
+        // Markierung nur innerhalb eines Absatzes: ein Wort per Doppelklick
+        let mut s = Sel::new("alpha beta gamma", sel_opts());
+        let r = s.rect_of("alpha beta gamma");
+        s.click(r.center());
+        s.btn(r.center(), egui::PointerButton::Primary, true);
+        s.btn(r.center(), egui::PointerButton::Primary, false);
+        let copied = s.ctrl_c();
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        assert!(copied[0].contains("beta"), "{copied:?}");
+    }
+
+    #[test]
+    fn text_is_not_selectable_by_default() {
+        let mut s = Sel::new("alpha beta gamma\n\nzeta eta", RenderOpts::default());
+        let (a, z) = (s.rect_of("alpha beta gamma"), s.rect_of("zeta eta"));
+        s.drag(a.left_center() + Vec2::new(1.0, 0.0), z.right_center() - Vec2::new(1.0, 0.0));
+        assert!(s.ctrl_c().is_empty());
+    }
+
+    #[test]
+    fn code_blocks_and_table_cells_are_selectable() {
+        let mut s = Sel::new("```\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| cell1 | cell2 |\n", sel_opts());
+        let c = s.rect_of("let x = 1;");
+        s.drag(c.left_center() + Vec2::new(1.0, 0.0), c.right_center() - Vec2::new(1.0, 0.0));
+        assert_eq!(s.ctrl_c(), vec!["let x = 1;".to_string()]);
+        let cell = s.rect_of("cell1");
+        s.drag(cell.left_center() + Vec2::new(1.0, 0.0), cell.right_center() - Vec2::new(1.0, 0.0));
+        assert_eq!(s.ctrl_c(), vec!["cell1".to_string()]);
+    }
+
+    /// Rechtsklick auf markierten Text: die Markierung bleibt, „Kopieren“ im Menü kopiert sie, „Nachricht kopieren“
+    /// meldet sich an den Aufrufer.
+    #[test]
+    fn the_context_menu_copies_the_selection_and_offers_copy_message() {
+        let mut s = Sel::new("alpha beta gamma\n\nzeta eta", sel_opts());
+        let (a, z) = (s.rect_of("alpha beta gamma"), s.rect_of("zeta eta"));
+        s.drag(a.left_center() + Vec2::new(1.0, 0.0), z.right_center() - Vec2::new(1.0, 0.0));
+        s.right_click(a.center());
+        let copy = s.rect_of("Copy");
+        assert!(s.shapes.iter().any(|sh| matches!(&sh.shape, egui::Shape::Text(t) if t.galley.text() == "Copy message")), "Menüeintrag „Nachricht kopieren“");
+        s.click(copy.center());
+        s.frame(vec![]);
+        assert!(s.asked_copy, "„Kopieren“ fordert das Kopieren der Markierung an");
+        // Die Anforderung wird zu einem „Copy“-Ereignis; die Markierung steht noch.
+        let copied = s.ctrl_c();
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        assert!(copied[0].starts_with("alpha beta gamma") && copied[0].ends_with("zeta eta"), "{copied:?}");
+        // „Nachricht kopieren“
+        s.right_click(a.center());
+        let m = s.rect_of("Copy message");
+        s.click(m.center());
+        assert!(s.copy_message);
+    }
+
+    #[test]
+    fn links_still_click_in_selectable_text() {
+        let mut s = Sel::new("see [the site](https://example.org/x) now", sel_opts());
+        let mut url = None;
+        let r = s.rect_of("see the site now");
+        let p = Pos2::new(r.min.x + r.width() * 0.4, r.center().y);
+        for ev in [vec![egui::Event::PointerMoved(p)], vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }], vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]] {
+            s.t += 0.05;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 600.0))), time: Some(s.t), events: ev, ..Default::default() };
+            let (doc, opts) = (&s.doc, &s.opts);
+            let _ = s.ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    url = url.take().or(render(ui, doc, opts).clicked_url);
+                });
+            });
+        }
+        assert_eq!(url.as_deref(), Some("https://example.org/x"));
     }
 
     #[test]

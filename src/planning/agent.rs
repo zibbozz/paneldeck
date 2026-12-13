@@ -43,8 +43,12 @@ use serde_json::{json, Map, Value};
 
 mod maintenance;
 mod query;
+mod schema_cmds;
 mod scope;
 mod sprints;
+
+/// Befehle des Ticket-Schemas über `run_app_command` (#527, 3.12.0).
+pub use schema_cmds::run_app_command;
 #[cfg(test)]
 mod tool_tests;
 
@@ -686,7 +690,7 @@ fn project_json(ctx: &Ctx, p: &Project) -> Value {
         "use_sprints": p.use_sprints,
         "use_versions": p.use_versions,
         "ticket_count": count,
-        "agent_level": ctx.view.map(|v| match v.ticket_level(p.id) { crate::mcp::McpLevel::Control => "control", crate::mcp::McpLevel::Read => "read", crate::mcp::McpLevel::Off => "off" }),
+        "agent_level": ctx.view.map(|v| v.ticket_level(p.id).as_str()),
         "created_by_agent": super::access::project_origin(ctx.conn, p.id).map(|o| o.0 == super::access::Origin::Agent).unwrap_or(false),
         "due_thresholds": super::projects::due_thresholds(ctx.conn, p.id).unwrap_or_default().iter().map(|t| threshold_json(ctx, t)).collect::<Vec<_>>(),
     })

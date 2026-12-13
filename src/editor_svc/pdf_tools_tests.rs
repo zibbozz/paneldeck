@@ -117,6 +117,22 @@ fn password_needed_reveals_nothing() {
 }
 
 #[test]
+fn broken_structure_gives_an_error_with_the_reason() {
+    let mut h = host();
+    h.doc_mut(2).pdf_flags.broken = true;
+    h.doc_mut(2).pdf_flags.broken_reason = Some("Invalid\ncross reference table".into());
+    let (c, m) = read(&mut h, &json!({"doc": 2})).unwrap_err();
+    assert_eq!(c, "not_supported");
+    assert!(m.contains("Invalid cross reference table"), "{m}");
+    // ohne bekannte Ursache: trotzdem eine Meldung
+    h.doc_mut(2).pdf_flags.broken_reason = None;
+    assert_eq!(code(read(&mut h, &json!({"doc": 2}))), "not_supported");
+    // Passwort-PDFs bleiben bei ihrer eigenen Antwort
+    h.doc_mut(2).pdf_flags.need_password = true;
+    assert_eq!(read(&mut h, &json!({"doc": 2})).unwrap()["password_needed"], true);
+}
+
+#[test]
 fn fill_needs_the_switch_and_is_one_undo_step() {
     let mut h = host();
     let off = EditorSettings::default();

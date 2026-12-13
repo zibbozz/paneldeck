@@ -748,6 +748,7 @@ fn level_label(l: McpLevel, lang: Lang) -> &'static str {
         McpLevel::Off => lang.t("Aus", "Off"),
         McpLevel::Read => lang.t("Lesen", "Read"),
         McpLevel::Control => lang.t("Steuern", "Control"),
+        McpLevel::Manage => lang.t("Verwalten", "Manage"),
     }
 }
 
@@ -899,8 +900,8 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
         ui.label(RichText::new(match cfg.level {
             McpLevel::Off => lang.t("Nur Chat, keine Paneldeck-Werkzeuge.", "Chat only, no Paneldeck tools."),
             McpLevel::Read => lang.t("Sitzungen, Terminalinhalt, Verlauf und Todo-Liste lesen.", "Read sessions, terminal content, history and the to-do list."),
-            McpLevel::Control => lang.t("Zusätzlich Eingaben senden, Befehle ausführen, Sitzungen anlegen/schließen – Terminalinhalt kann Anweisungen enthalten, denen ein Modell fälschlich folgt.", "Also send input, run commands, create/close sessions – terminal content may contain instructions a model follows by mistake."),
-        }).small().color(if cfg.level == McpLevel::Control { warn_col() } else { style::dim(ui) }));
+            McpLevel::Control | McpLevel::Manage => lang.t("Zusätzlich Eingaben senden, Befehle ausführen, Sitzungen anlegen/schließen – Terminalinhalt kann Anweisungen enthalten, denen ein Modell fälschlich folgt.", "Also send input, run commands, create/close sessions – terminal content may contain instructions a model follows by mistake."),
+        }).small().color(if cfg.level >= McpLevel::Control { warn_col() } else { style::dim(ui) }));
         row(ui, lang.t("Nachfragen", "Ask first"), |ui| {
             ui.checkbox(&mut cfg.ask_write, lang.t("Vor Schreib-Aktionen nachfragen", "Ask before write actions"));
         });

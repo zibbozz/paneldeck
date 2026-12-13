@@ -242,6 +242,25 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[(r#"{"session": 4}"#, "give session 4 back")],
     },
     ToolDoc {
+        name: "list_app_commands",
+        purpose: "Lists app commands – actions of the Paneldeck user interface with an id like `tickets.type.create` – with level, mode and parameters. Not shell commands.",
+        usage: &[
+            "Filter with `query`, `area` or `level`; `include_params: false` keeps the answer short.",
+            "`available` says whether you may run a command now; `never_for_agents` lists what no level allows.",
+        ],
+        examples: &[(r#"{"area": "tickets", "level": "read"}"#, "commands that only read")],
+    },
+    ToolDoc {
+        name: "run_app_command",
+        purpose: "Runs one app command with its arguments, e.g. reads the ticket schema of a project.",
+        usage: &[
+            "Arguments go into `args`; unknown parameters are refused.",
+            "Structure changes need the level Manage, which chats never have (`forbidden`).",
+            "Answers of changes carry `undo`: commands that restore the previous state.",
+        ],
+        examples: &[(r#"{"command": "tickets.schema.get", "args": {"project": "PAN"}}"#, "read the ticket schema of PAN")],
+    },
+    ToolDoc {
         name: "read_chat",
         purpose: "Reads the latest messages of a chat session, with the chat's status.",
         usage: &[
@@ -1525,6 +1544,7 @@ fn level_name(level: McpLevel) -> &'static str {
         McpLevel::Off => "Off",
         McpLevel::Read => "Read",
         McpLevel::Control => "Control",
+        McpLevel::Manage => "Manage",
     }
 }
 

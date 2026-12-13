@@ -32,6 +32,7 @@ mod imagegen;
 mod imageview;
 mod hooks;
 mod cli;
+mod commands;
 mod help;
 mod integration;
 mod launch;

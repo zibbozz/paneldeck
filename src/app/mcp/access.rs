@@ -106,6 +106,11 @@ fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (Strin
     ("not_found".to_string(), msg)
 }
 
+/// Obergrenze eines Aufrufers, der von einem Chat abgeleitet ist (#527): höchstens Steuern.
+pub(in crate::app) fn cap_for_chats(level: McpLevel, chat_rooted: bool) -> McpLevel {
+    if chat_rooted { level.min(McpLevel::Control) } else { level }
+}
+
 /// Beginnt die Anleger-Kette von `id` bei einem externen Agenten (oder bei einer geschlossenen, unbekannten Sitzung)?
 /// Vom Nutzer angelegte Sitzungen stehen nicht in `created`.
 pub(super) fn external_rooted(created: &HashMap<u64, super::Creator>, id: u64) -> bool {
@@ -246,11 +251,7 @@ pub(in crate::app) fn chat_cap(m: &AccessMap, who: Caller, project: u64) -> McpL
 }
 
 pub(in crate::app) fn level_name(l: McpLevel) -> &'static str {
-    match l {
-        McpLevel::Off => "off",
-        McpLevel::Read => "read",
-        McpLevel::Control => "control",
-    }
+    l.as_str()
 }
 
 impl App {
@@ -276,10 +277,12 @@ impl App {
     }
 
     /// Obergrenze dieses Aufrufs: bei Chats die Stufe des Modells („wie global“ = wie das Modell), sonst die globale Stufe.
-    fn access_global(&self, caller: Option<u64>, how: &str) -> McpLevel {
+    /// Chats und von einem Chat abgeleitete Sitzungen (#527, `taint::chat_rooted`) höchstens Steuern – ein Chat kommt
+    /// so auch nicht über eine angelegte oder beschriebene Claude-Sitzung zu „Verwalten“.
+    pub(in crate::app) fn access_global(&self, caller: Option<u64>, how: &str) -> McpLevel {
         match caller.filter(|_| how == "chat") {
-            Some(chat) => self.chat_policy(chat).cfg.level,
-            None => self.settings.mcp_level,
+            Some(chat) => self.chat_policy(chat).cfg.level.min(McpLevel::Control),
+            None => cap_for_chats(self.settings.mcp_level, super::super::taint::chat_rooted(&self.entries, caller)),
         }
     }
 

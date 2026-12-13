@@ -97,6 +97,30 @@ fn merge_into(entries: &mut BTreeMap<u64, Entry>, target: u64, add: &[u64]) -> b
     chain.len() != before
 }
 
+/// Ist `caller` ein Chat oder von einem Chat abgeleitet (#527, `SessionMeta::chat_rooted`)? Dann gilt für ihn höchstens
+/// die Stufe Steuern. Ein Aufrufer, dessen Sitzung es nicht mehr gibt (übrig gebliebener Prozess einer geschlossenen
+/// Sitzung), zählt sicherheitshalber ebenfalls – man weiß nicht mehr, woher sie stammte.
+pub(super) fn chat_rooted(entries: &BTreeMap<u64, Entry>, caller: Option<u64>) -> bool {
+    let Some(c) = caller else { return false };
+    entries.get(&c).is_none_or(|e| e.is_chat() || e.meta.chat_rooted)
+}
+
+/// `caller` hat `target` angelegt oder in sie geschrieben: Ist er ein Chat oder von einem Chat abgeleitet, wird
+/// `target` ebenfalls markiert (#527). Nie die eigene Sitzung, nie ein Chat (Chats sind ohnehin gedeckelt).
+/// `true` = geändert (dann speichern).
+pub(super) fn mark_chat_rooted(entries: &mut BTreeMap<u64, Entry>, caller: Option<u64>, target: u64) -> bool {
+    if caller.is_none() || caller == Some(target) || !chat_rooted(entries, caller) {
+        return false;
+    }
+    match entries.get_mut(&target) {
+        Some(e) if !e.is_chat() && !e.meta.chat_rooted => {
+            e.meta.chat_rooted = true;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Ketten bereinigen: Sitzungen, die es nicht mehr gibt, fallen heraus (beim Laden und nach dem Schließen einer
 /// Sitzung). Sicher, weil Sitzungs-Ids nie neu vergeben werden – eine verschwundene Id kann niemand mehr sein.
 /// `true` = etwas geändert.
@@ -115,9 +139,13 @@ pub(super) fn prune(entries: &mut BTreeMap<u64, Entry>) -> bool {
 }
 
 /// Der Nutzer hebt die Markierung einer Sitzung auf (Kontextmenü „Agenten-Kette zurücksetzen“). Nur aus der
-/// Oberfläche, nie über MCP. Die Kette einer gerade laufenden Chat-Runde bleibt bis zu deren Ende. `true` = geändert.
+/// Oberfläche, nie über MCP. Die Kette einer gerade laufenden Chat-Runde bleibt bis zu deren Ende. Hebt auch die
+/// Markierung „von einem Chat abgeleitet“ auf (#527). `true` = geändert.
 pub(super) fn reset(entries: &mut BTreeMap<u64, Entry>, id: u64) -> bool {
-    entries.get_mut(&id).is_some_and(|e| !std::mem::take(&mut e.meta.agent_chain).is_empty())
+    entries.get_mut(&id).is_some_and(|e| {
+        let chat = std::mem::take(&mut e.meta.chat_rooted);
+        !std::mem::take(&mut e.meta.agent_chain).is_empty() || chat
+    })
 }
 
 /// Hinweis für Tooltip/Seitenleiste: „Aus Agenten-Kette gestartet: A, K“ (Namen der Vorfahren, die es noch gibt).
@@ -472,5 +500,45 @@ mod tests {
             assert!(orphan_target_forbidden(&w, id), "{id}");
         }
         assert_eq!(orphan_error().0, "forbidden");
+    }
+
+    /// Review #544: Ein Chat kommt nicht über eine Sitzung, die er anlegt oder beschreibt, zu „Verwalten“. Die
+    /// Markierung wandert weiter (Kind des Kindes), übersteht einen Neustart (`state.json`) und nur der Nutzer hebt sie auf.
+    #[test]
+    fn sessions_a_chat_creates_or_writes_into_are_capped_like_chats() {
+        use crate::app::mcp::access_gate::cap_for_chats;
+        use crate::mcp::McpLevel;
+        // 1 = Nutzer-Terminal, 2 = Chat (vom Nutzer gestartet, ohne Kette), 3 = vom Chat angelegte Claude-Sitzung,
+        // 4 = Kind von 3, 5 = bestehende Claude-Sitzung des Nutzers, 6 = von 1 angelegt.
+        let mut w = world(&[(1, false), (2, true), (3, false), (4, false), (5, false), (6, false)]);
+        assert!(chat_rooted(&w, Some(2)), "der Chat selbst");
+        assert!(!chat_rooted(&w, Some(1)) && !chat_rooted(&w, None), "Nutzer-Sitzung, externer Agent");
+        assert!(mark_chat_rooted(&mut w, Some(2), 3), "create_session aus dem Chat");
+        assert!(mark_chat_rooted(&mut w, Some(3), 4), "Kind der abgeleiteten Sitzung");
+        assert!(mark_chat_rooted(&mut w, Some(2), 5), "Chat tippt in eine Claude-Sitzung");
+        assert!(!mark_chat_rooted(&mut w, Some(1), 6), "Nutzer-Agent markiert nichts");
+        assert!(!mark_chat_rooted(&mut w, None, 6), "externer Agent markiert nichts");
+        assert!(!mark_chat_rooted(&mut w, Some(3), 3), "nie sich selbst");
+        assert!(!mark_chat_rooted(&mut w, Some(3), 2), "Chats sind ohnehin gedeckelt");
+        for (id, capped) in [(1, false), (2, true), (3, true), (4, true), (5, true), (6, false)] {
+            assert_eq!(chat_rooted(&w, Some(id)), capped, "{id}");
+            let want = if capped { McpLevel::Control } else { McpLevel::Manage };
+            assert_eq!(cap_for_chats(McpLevel::Manage, chat_rooted(&w, Some(id))), want, "{id}");
+            assert_eq!(cap_for_chats(McpLevel::Read, chat_rooted(&w, Some(id))), McpLevel::Read, "nie erhöht: {id}");
+        }
+        // Übrig gebliebener Prozess einer geschlossenen Sitzung: sicherheitshalber gedeckelt.
+        assert!(chat_rooted(&w, Some(99)));
+        // Übersteht einen Neustart; ältere Dateien ohne das Feld laden ungedeckelt, Fremdes als `false`.
+        let saved = serde_json::to_string(&w[&3].meta).unwrap();
+        assert!(saved.contains("\"chat_rooted\":true"));
+        let back: SessionMeta = serde_json::from_str(&saved).unwrap();
+        assert!(back.chat_rooted);
+        assert!(!serde_json::to_string(&w[&1].meta).unwrap().contains("chat_rooted"));
+        let odd: SessionMeta = serde_json::from_str(r#"{"id": 7, "chat_rooted": "yes"}"#).unwrap();
+        assert!(!odd.chat_rooted);
+        // Nur der Nutzer hebt die Markierung auf (Kontextmenü „Agenten-Kette zurücksetzen“).
+        assert!(reset(&mut w, 3));
+        assert!(!chat_rooted(&w, Some(3)));
+        assert!(!reset(&mut w, 3));
     }
 }
