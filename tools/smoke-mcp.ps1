@@ -1476,6 +1476,26 @@ c.close()
     Check 'run_app_command: unbekannt -> not_found/unknown_command (#527)' ((Code $uk) -eq 'not_found' -and $uk.data.error.reason -eq 'unknown_command') $uk.text
     $ba = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN'; x = 1 } }
     Check 'run_app_command: unbekannter Parameter -> bad_args (#527)' ((Code $ba) -eq 'bad_args') $ba.text
+    # Sitzungsbaum und Prozessliste (#527): Lesen und Steuern bei Stufe Steuern, Struktur scheitert im Hub.
+    $fl = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
+    Check 'run_app_command sessions.folder.list: Projekt, Ordner, top_level (#527)' (-not $fl.err -and $null -ne $fl.data.project.id -and $null -ne $fl.data.folders -and $null -ne $fl.data.top_level) $fl.text
+    $fx = Tool 'run_app_command' @{ command = 'sessions.folder.list'; args = @{ project = 'Gibt-es-nicht-527' } }
+    Check 'run_app_command sessions.folder.list: unbekanntes Projekt -> not_found (#527)' ((Code $fx) -eq 'not_found') $fx.text
+    $fc = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
+    Check 'run_app_command sessions.folder.create mit Steuern -> forbidden/manage_level (#527)' ((Code $fc) -eq 'forbidden' -and $fc.data.error.reason -eq 'manage_level') $fc.text
+    $cs = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Befehle-527' }; $CS = $cs.data.id
+    $sc = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = $CS; color = '#aa0000' } }
+    $scu = @($sc.data.undo)
+    Check 'run_app_command sessions.session.set_color: Farbe, undo (#527)' (-not $sc.err -and $sc.data.color -eq '#AA0000' -and $scu.Count -eq 1 -and $scu[0].command -eq 'sessions.session.set_color') $sc.text
+    $st = Tool 'run_app_command' @{ command = 'sessions.session.set_tags'; args = @{ session = $CS; tags = 'api, #dev, API' } }
+    Check 'run_app_command sessions.session.set_tags: bereinigt (#527)' (-not $st.err -and @($st.data.tags).Count -eq 2) $st.text
+    $sn = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = 987654; color = '#aa0000' } }
+    Check 'run_app_command sessions.session.set_color: unbekannte Sitzung -> not_found (#527)' ((Code $sn) -eq 'not_found') $sn.text
+    $sb = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = $CS; color = 'rot' } }
+    Check 'run_app_command sessions.session.set_color: keine Farbe -> bad_args (#527)' ((Code $sb) -eq 'bad_args') $sb.text
+    [void](Tool 'close_session' @{ session = $CS })
+    $pn = Tool 'run_app_command' @{ command = 'processes.process.set_autostart'; args = @{ process = 1 } }
+    Check 'run_app_command processes.process.set_autostart -> never_for_agents (#527)' ((Code $pn) -eq 'forbidden' -and $pn.data.error.reason -eq 'never_for_agents') $pn.text
     # Verwalten: global Verwalten und PAN ausdruecklich auf Verwalten („Wie global“ bliebe Steuern); Allgemein bleibt „Wie global“.
     $pmSeed = @'
 import sqlite3, sys
@@ -1507,6 +1527,13 @@ c.close()
     Check 'Verwalten: Verknuepfungstyp braucht Verwalten in Allgemein (Wie global = Steuern) -> manage_level (#527)' ((Code $ltM) -eq 'forbidden' -and $ltM.data.error.reason -eq 'manage_level') $ltM.text
     $dlM = Tool 'run_app_command' @{ command = 'tickets.status.delete'; args = @{ status = 1 } }
     Check 'Verwalten: loeschen bleibt nie fuer Agenten (#527)' ((Code $dlM) -eq 'forbidden' -and $dlM.data.error.reason -eq 'never_for_agents') $dlM.text
+    # Sitzungsbaum/Prozesse mit Verwalten (#527): das Seitenleisten-Projekt steht auf „Wie global“ = höchstens Steuern.
+    $fcM = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
+    Check 'Verwalten: sessions.folder.create im Projekt Wie global -> manage_level (#527)' ((Code $fcM) -eq 'forbidden' -and $fcM.data.error.reason -eq 'manage_level') $fcM.text
+    $prM = Tool 'run_app_command' @{ command = 'processes.process.rename'; args = @{ process = 987654; name = 'x' } }
+    Check 'Verwalten: processes.process.rename unbekannter Prozess -> not_found (#527)' ((Code $prM) -eq 'not_found') $prM.text
+    $trM = Tool 'run_app_command' @{ command = 'sessions.template.rename'; args = @{ template = 'gibt-es-nicht'; name = 'x' } }
+    Check 'Verwalten: sessions.template.rename braucht Verwalten in Allgemein -> manage_level (#527)' ((Code $trM) -eq 'forbidden' -and $trM.data.error.reason -eq 'manage_level') $trM.text
 
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'

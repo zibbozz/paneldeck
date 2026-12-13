@@ -25,6 +25,8 @@ pub(super) mod queue;
 mod convenience;
 #[path = "mcp/pdf.rs"]
 mod pdf;
+#[path = "mcp/app_cmds.rs"]
+mod app_cmds;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -1328,6 +1330,8 @@ impl App {
             (_, "send_chat_message") => mcp::short(&format!("{}{}", args["mode"].as_str().map(|m| format!("[{m}] ")).unwrap_or_default(), args["text"].as_str().unwrap_or("")), 120),
             (_, "search_history") => mcp::short(args["query"].as_str().unwrap_or(""), 120),
             (_, "rename_session") => mcp::short(args["name"].as_str().unwrap_or(""), 120),
+            // App-Befehle (#527): nur die Kennung des Befehls (Parameter können Namen enthalten).
+            (_, crate::commands::RUN_TOOL) => mcp::short(args["command"].as_str().unwrap_or(""), 120),
             // Umgebungsvariablen (#384): nur Namen ins Protokoll, nie Werte.
             (_, "create_session") => create_log_info(args),
             // Todo-Liste und Tickets: nur Kennungen und Kurztitel ins Protokoll, nie Kommentar- oder Beschreibungstexte.
@@ -1727,6 +1731,8 @@ impl App {
         let call = crate::commands::resolve(args, self.plan.expert)?;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            crate::commands::sessions::AREA => self.mcp_cmd_sessions(args, caller, how),
+            crate::commands::processes::AREA => self.mcp_cmd_processes(args, caller, how),
             // weitere Bereiche hier eintragen
             _ => Err(er("not_found", tr("Unbekannter Befehl", "Unknown command"))),
         }

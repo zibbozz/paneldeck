@@ -2493,3 +2493,27 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, E
 - [ ] **Ältere Version:** Datenordner mit `"mcp_level":"Manage"` in einer 3.11.0 öffnen → Stufe *Aus* (kein Absturz, Datei sonst unverändert gelesen).
 - [ ] **Englisch/Deutsch:** alle neuen Texte (Knopf, Hinweise, Titelleisten-Tooltip, Fehlermeldungen `manage_level`/`never_for_agents`/`unknown_command`) in beiden Sprachen.
 - [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Stufe „Verwalten“* direkt nach *Die Stufen* hebt den Knopf *Verwalten* hervor; *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+
+## 154 · App-Befehle: Sitzungsbaum und Prozessliste (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; Seitenleisten-Projekte *S* (Baumansicht an, Ordner `a/b`, `c`, darin je eine Sitzung) und *X* (gesperrt), eine Sitzung mit offener Freigabe-Frage (Claude, Status `approval`), zwei Einträge der Prozessliste (*api* in *S*, *web* ohne Projekt), eine Terminal-Vorlage *T*; MCP-Brücke aus einem Terminal von *S*. Gilt in beiden Todo-Modi.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "sessions"}` → zehn Befehle, `{area: "processes"}` → zwei, alle mit `expert_only: false` und im einfachen Modus `available` nach Stufe.
+- [ ] **Ordner lesen:** Stufe *Nur lesen* → `run_app_command {command: "sessions.folder.list"}` liefert Projekt *S*, `tree_view: true`, Ordner `a`, `a/b`, `c` mit Farbe, `collapsed` und Sitzungen, `top_level`; `{project: "X"}` und `{project: "Gibtsnicht"}` → beide `not_found` mit demselben Text (nur der Name anders); `{project: "<Kennung von X>"}` ebenso.
+- [ ] **Steuern:** Stufe *Steuern* → `sessions.session.set_color {session, color: "#aa0000"}` und `sessions.session.set_tags {session, tags: "api, #dev"}` ändern Farbe/Tags (Seitenleiste), Antwort mit `undo`; `undo` ausführen → wie vorher. Sitzung mit Freigabe-Frage → `permission_pending`; Sitzung der eigenen Agenten-Kette → `forbidden`/`agent_chain`; Administrator-Sitzung → `admin_profile`; Sitzung in *X* und Sitzung 987654 → beide `not_found` mit demselben Text.
+- [ ] **Verwalten nur ausdrücklich:** globale Stufe *Verwalten*, *S* auf *Wie global* → `sessions.folder.create {path: "neu/sub"}` → `forbidden`/`manage_level`; *S* auf *Verwalten* → angelegt (`undo: null`, `undo_note`), Hinweis „Agent …: Ordner angelegt: neu/sub“, nach Neustart noch da.
+- [ ] **Ordner ändern:** `sessions.folder.rename {folder: "a", name: "z"}` → `z`, `z/b`, Sitzungen wandern mit; `sessions.folder.move {folder: "z", parent: "c"}` → `c/z/b`; in sich selbst bzw. auf einen vorhandenen Namen → `bad_args`; `sessions.folder.set_color {folder: "c", color: null}` entfernt die Farbe; jedes `undo` stellt den alten Stand her. Ordner-Vorgaben (Arbeitsordner, Profil) bleiben unverändert.
+- [ ] **Sitzung einsortieren:** `sessions.session.move {session, folder: "c"}` → Sitzung im Ordner *c*; `folder: ""` → oberste Ebene; unbekannter Ordner → `not_found`; Stufe *Steuern* → `manage_level`.
+- [ ] **Projekt/Vorlage:** `sessions.project.rename {name: "S2"}` → Seitenleiste zeigt *S2*; Name eines anderen (auch gesperrten) Projekts → `bad_args` ohne den Namen des gesperrten zu nennen. `sessions.template.rename {template: "T", name: "T2"}` → `manage_level`, solange *Allgemein* nicht auf *Verwalten* steht; danach umbenannt (Vorlagen-Liste), vorhandener Name → `bad_args`.
+- [ ] **Prozesse:** *S* auf *Verwalten* → `processes.process.rename {process: "api", name: "backend"}` und `processes.process.set_group {process: "backend", group: "stack", order: 2}` → Prozessliste zeigt Namen und Gruppe, `processes.json` geändert (Befehl, Ordner, Shell, Variablen, automatischer Start unverändert); *web* (ohne Projekt) → `manage_level`, solange *Allgemein* nicht auf *Verwalten* steht; Prozess eines gesperrten Projekts und `process: 987654` → derselbe `not_found`-Text (nennt nur sichtbare Prozesse).
+- [ ] **Nie:** `sessions.folder.delete`, `processes.process.set_autostart`, `processes.process.set_env`, `sessions.trash.empty` → `forbidden`/`never_for_agents`; `processes.process.set_command`, `sessions.template.save` → `not_found`/`unknown_command`.
+- [ ] **Chats:** Chat (Modell *Steuern*, `run_app_command` angehakt) → `sessions.session.set_color` geht, `sessions.folder.create` → `manage_level`; mit `session` = auslösende Sitzung → abgelehnt (Umweg-Schutz).
+- [ ] **Protokoll:** Einstellungen → Agenten → Aufrufprotokoll bzw. `mcp-log.jsonl` nennt bei `run_app_command` die Kennung des Befehls (z. B. `sessions.folder.create`).
+
+**Maus/Tastatur:**
+
+- [ ] **Seitenleiste:** nach den MCP-Änderungen zeigt die Baumansicht Ordner, Farben, Tags und Sitzungen sofort richtig; Rechtsklick auf Ordner/Sitzung bietet dieselben Aktionen wie vorher (umbenennen, verschieben per Ziehen, Farbe) und sie wirken wie gewohnt.
+- [ ] **Hinweise:** jede Agenten-Änderung zeigt einen Hinweis „Agent <Sitzung>: …“; ein Agent-Name mit Steuerzeichen erscheint entschärft.
+- [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der neuen Befehle in beiden Sprachen.

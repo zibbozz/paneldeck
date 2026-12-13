@@ -94,7 +94,7 @@ pub(in crate::app) fn file_schema_version(path: &std::path::Path) -> Option<u32>
 }
 
 /// `not_found` für Prozess-Werkzeuge mit den Prozessen bzw. Gruppen, die der Agent sieht (#386).
-fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (String, String) {
+pub(in crate::app) fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (String, String) {
     let de = state::lang() == Lang::De;
     let msg = if group {
         let list = procs::groups(visible).join(", ");
