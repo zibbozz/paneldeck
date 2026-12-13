@@ -77,6 +77,8 @@ spots! {
     // Umgebungsvariablen der Sitzungen (#384, 3.2.0)
     McpSessionEnv = "settings.agents.session_env",
     McpLog = "settings.agents.log",
+    // Hinweis auf den Knopf „Rückgängig“ für Schema-Änderungen von Agenten im Aufrufprotokoll (#545, 3.12.0)
+    McpUndo = "settings.agents.log.undo",
     ModelsServers = "settings.models.servers",
     ModelsCommands = "settings.models.commands",
     // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)

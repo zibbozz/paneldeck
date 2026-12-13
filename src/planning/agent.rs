@@ -44,6 +44,7 @@ use serde_json::{json, Map, Value};
 mod maintenance;
 mod query;
 mod schema_cmds;
+pub mod schema_undo;
 mod scope;
 mod sprints;
 
