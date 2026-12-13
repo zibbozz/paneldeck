@@ -453,6 +453,15 @@ pub fn job_counts(conn: &Connection) -> (Vec<(JobKind, i64)>, i64) {
     (open, failed)
 }
 
+/// Offene und gescheiterte Schritte, ohne die privater Dokumente (außer `include_private`) – für Agenten (#527, kein
+/// Zähl-Orakel über private Dokumente). Jeder Schritt hängt an einem Dokument (`jobs.doc`).
+pub fn job_counts_visible(conn: &Connection, include_private: bool) -> (i64, i64) {
+    let count = |cond: &str| {
+        conn.query_row(&format!("SELECT COUNT(*) FROM jobs j JOIN docs d ON d.id = j.doc WHERE (?1 OR d.private = 0) AND {cond}"), [include_private], |r| r.get(0)).unwrap_or(0)
+    };
+    (count("j.tries < 3"), count("j.tries >= 3"))
+}
+
 pub fn clear_jobs(conn: &Connection, kind: Option<JobKind>) -> Result<(), String> {
     match kind {
         Some(k) => conn.execute("DELETE FROM jobs WHERE kind = ?1", [k.as_str()]),

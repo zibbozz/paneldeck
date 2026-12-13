@@ -113,7 +113,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "request_ownership" => ("Den Nutzer bitten, dir eine Sitzung zu überlassen (wartet auf seine Entscheidung).", "Ask the user to make you the owner of a session (waits for the decision)."),
         "release_ownership" => ("Besitz einer Sitzung zurückgeben oder die eigene Frage zurückziehen.", "Give up ownership of a session or withdraw your question."),
         "list_app_commands" => ("App-Befehle (Aktionen der Oberfläche) mit Stufe und Parametern auflisten – keine Shell-Befehle.", "List app commands (actions of the user interface) with level and parameters – not shell commands."),
-        "run_app_command" => ("Einen App-Befehl ausführen, z. B. Tickettyp anlegen (Struktur braucht Verwalten im Projekt).", "Run an app command, e.g. create a ticket type (structure needs Manage in the project)."),
+        "run_app_command" => ("Einen App-Befehl ausführen, z. B. Tickettyp anlegen oder Ordner umbenennen (Struktur braucht Verwalten im Zielbereich).", "Run an app command, e.g. create a ticket type or rename a folder (structure needs Manage in the target area)."),
         "read_chat" => ("Nachrichten eines Chats lesen (die letzten, mit Status).", "Read the messages of a chat (the latest ones, with its status)."),
         "send_chat_message" => ("Nachricht an einen Chat senden; das Modell des Chats antwortet.", "Send a message to a chat; the chat's model answers."),
         "stop_chat" => ("Antwort bzw. Agenten-Lauf eines Chats anhalten (samt Subagenten).", "Stop the answer or agent run of a chat (subagents too)."),

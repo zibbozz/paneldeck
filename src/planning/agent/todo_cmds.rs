@@ -76,9 +76,10 @@ fn req_id(a: &Args, k: &str) -> Result<i64, ToolError> {
     opt_id(a, k)?.ok_or_else(|| a.ctx.bad(format!("{k} fehlt"), format!("{k} is missing")))
 }
 
-/// Namen und Titel mit Steuer- oder Richtungszeichen (#550) werden abgelehnt statt entschärft gespeichert.
+/// Namen und Titel mit Steuer- oder Richtungszeichen (#550) werden abgelehnt statt entschärft gespeichert (eine Prüfung
+/// für alle Bereiche: `commands::names::has_bad_char`).
 fn plain(ctx: &Ctx, k: &str, s: &str) -> Result<(), ToolError> {
-    if crate::hooks::has_deceptive_chars(s) {
+    if crate::commands::names::has_bad_char(s) {
         return Err(ctx.bad(format!("{k}: Steuer- oder Richtungszeichen sind nicht erlaubt"), format!("{k}: control or text-direction characters are not allowed")));
     }
     Ok(())

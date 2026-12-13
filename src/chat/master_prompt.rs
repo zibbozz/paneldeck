@@ -255,6 +255,7 @@ pub const DOCS: &[ToolDoc] = &[
         purpose: "Runs one app command with its arguments, e.g. reads the ticket schema of a project.",
         usage: &[
             "Arguments go into `args`; unknown parameters are refused.",
+            "Areas: tickets, sessions, processes, editor, knowledge, todo, calendar, ai, themes; each command needs its level in its target project or General.",
             "Structure changes need the level Manage, which chats never have (`forbidden`).",
             "Answers of changes carry `undo`: commands that restore the previous state.",
         ],

@@ -23,9 +23,7 @@
 //!   gebliebener Ordner gehört vielleicht dem Nutzer – nie aufräumen, nie mitbenutzen).
 
 use super::*;
-use crate::access::{self as acc, Area};
 use crate::commands::{names, themes as tcmd};
-use crate::mcp::McpLevel;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -270,27 +268,6 @@ fn background_bytes(t: &Theme) -> u64 {
 }
 
 impl App {
-    /// Hinweis „Agent …: …“ (Quelle wie bei Tickets), Name des Agenten entschärft.
-    pub(in crate::app) fn area_change_toast(&mut self, caller: Option<u64>, change: &str) {
-        let who = caller
-            .and_then(|id| self.entries.get(&id).map(|e| (id, e.display_name().to_string())))
-            .map(|(id, name)| if name.trim().is_empty() { format!("#{id}") } else { crate::app::mcp::access_gate::toast_name(&name) })
-            .unwrap_or_default();
-        let lang = crate::state::lang();
-        let text = crate::mcp::short(&format!("{}: {change}", crate::planning::history::Source::agent(&who).label(lang)), 140);
-        self.push_toast(text, ToastKind::Info, None);
-    }
-
-    /// Stufe im Bereich „Allgemein“ prüfen (bei gesperrtem Bereich einmal der Hinweis „Freigeben …“).
-    pub(in crate::app) fn general_gate(&mut self, need: McpLevel, caller: Option<u64>, how: &str) -> Result<(), (String, String)> {
-        let (m, who) = self.access_for(caller, how);
-        let r = acc::gate(m.general(who), need);
-        if r.as_ref().is_err_and(|(code, _)| code == acc::LOCKED_CODE) {
-            self.access_hint(caller, how, Area::General);
-        }
-        r
-    }
-
     /// Bereich `themes` (Registry `commands::themes`).
     pub(in crate::app) fn mcp_cmd_themes(&mut self, args: &Value, caller: Option<u64>, how: &str) -> R {
         let call = crate::commands::resolve(args, self.plan.expert)?;
@@ -322,7 +299,7 @@ impl App {
                 crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
                 self.theme_ui.agent.switched = Some((new.clone(), old.clone()));
                 let now = effective(&self.themes, &new);
-                self.area_change_toast(caller, &format!("{} {}", tr("Theme gewechselt:", "Theme switched:"), shown(&now)));
+                self.cmd_changed(caller, &format!("{} {}", tr("Theme gewechselt:", "Theme switched:"), shown(&now)));
                 Ok(json!({"ok": true, "theme": now, "undo": undo(id, json!({"theme": old}))}))
             }
             tcmd::Op::Copy => {
@@ -360,7 +337,7 @@ impl App {
                 self.reload_themes();
                 self.theme_ui.agent.copies += 1;
                 self.theme_ui.agent.wrote(&path, Some(baseline(&t)), None);
-                self.area_change_toast(caller, &format!("{} {}", tr("Theme angelegt:", "Theme created:"), shown(&name)));
+                self.cmd_changed(caller, &format!("{} {}", tr("Theme angelegt:", "Theme created:"), shown(&name)));
                 Ok(json!({
                     "ok": true,
                     "theme": name,
@@ -396,7 +373,7 @@ impl App {
                 }
                 crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
                 self.theme_ui.agent.wrote(&path, kept, Some((new.clone(), t.name.clone())));
-                self.area_change_toast(caller, &format!("{} {} → {}", tr("Theme umbenannt:", "Theme renamed:"), shown(&t.name), shown(&new)));
+                self.cmd_changed(caller, &format!("{} {} → {}", tr("Theme umbenannt:", "Theme renamed:"), shown(&t.name), shown(&new)));
                 Ok(json!({"ok": true, "theme": new, "undo": undo(id, json!({"theme": new, "name": t.name}))}))
             }
             tcmd::Op::Colors => {
@@ -419,7 +396,14 @@ impl App {
                 file::write(&path, &next).map_err(|e| er("internal", format!("{} {e}", tr("Speichern fehlgeschlagen:", "Saving failed:"))))?;
                 self.reload_themes();
                 self.theme_ui.agent.wrote(&path, Some(base), renamed);
-                self.area_change_toast(caller, &format!("{} {} ({})", tr("Theme-Farben geändert:", "Theme colours changed:"), shown(&t.name), colors.len()));
+                // Anzahl vor dem Namen, ausgeschrieben: Kopien heißen oft „… (2)“ – „Name (2)“ wäre zweideutig.
+                let n = colors.len();
+                let what = if crate::state::lang() == crate::state::Lang::De {
+                    format!("Theme-Farben geändert ({n} {}):", if n == 1 { "Farbe" } else { "Farben" })
+                } else {
+                    format!("Theme colours changed ({n} {}):", if n == 1 { "colour" } else { "colours" })
+                };
+                self.cmd_changed(caller, &format!("{what} {}", shown(&t.name)));
                 Ok(json!({"ok": true, "theme": t.name, "changed": colors.len(), "undo": undo(id, json!({"theme": t.name, "colors": back}))}))
             }
         }

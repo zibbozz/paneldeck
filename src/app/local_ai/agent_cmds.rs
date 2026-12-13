@@ -292,7 +292,13 @@ impl App {
                 let now = agent_image(g, &img.id).map(|i| i.tags).unwrap_or_default();
                 self.img.gal.dirty = true;
                 let n = now.len();
-                self.area_change_toast(caller, &format!("{} {} ({n})", tr("Schlagwörter eines Bildes gesetzt:", "Image tags set:"), img.id));
+                // Anzahl ausgeschrieben vor der Kennung (wie bei den Theme-Farben, nicht „Name (n)“).
+                let what = if crate::state::lang() == crate::state::Lang::De {
+                    format!("Schlagwörter eines Bildes gesetzt ({n} {}):", if n == 1 { "Schlagwort" } else { "Schlagwörter" })
+                } else {
+                    format!("Image tags set ({n} {}):", if n == 1 { "tag" } else { "tags" })
+                };
+                self.cmd_changed(caller, &format!("{what} {}", img.id));
                 Ok(json!({"ok": true, "image": img.id, "tags": now, "undo": undo(id, json!({"image": img.id, "tags": img.tags.join(", ")}))}))
             }
             acmd::Op::ImageFavourite => {
@@ -306,7 +312,7 @@ impl App {
                 g.set_favourite(&img.id, on).map_err(|e| er("internal", e))?;
                 self.img.gal.dirty = true;
                 let what = if on { tr("Bild als Favorit markiert:", "Image marked as favourite:") } else { tr("Favorit entfernt:", "Favourite removed:") };
-                self.area_change_toast(caller, &format!("{what} {}", img.id));
+                self.cmd_changed(caller, &format!("{what} {}", img.id));
                 Ok(json!({"ok": true, "image": img.id, "favourite": on, "undo": undo(id, json!({"image": img.id, "favourite": img.favourite}))}))
             }
             acmd::Op::TemplateList => {
@@ -341,7 +347,7 @@ impl App {
                 }
                 self.chain_template_renamed(&old, &new);
                 let shown = |s: &str| crate::app::mcp::access_gate::toast_name(s);
-                self.area_change_toast(caller, &format!("{} {} → {}", tr("Kettenvorlage umbenannt:", "Chain template renamed:"), shown(&old), shown(&new)));
+                self.cmd_changed(caller, &format!("{} {} → {}", tr("Kettenvorlage umbenannt:", "Chain template renamed:"), shown(&old), shown(&new)));
                 Ok(json!({"ok": true, "template": new, "undo": undo(id, json!({"template": new, "name": old}))}))
             }
         }
