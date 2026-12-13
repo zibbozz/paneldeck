@@ -204,7 +204,7 @@ fn home(s: Spot) -> Home {
         TabProfiles => Home::Settings(Page::TerminalProfiles),
         McpLevel | McpManage | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
         McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
-        McpLog => Home::Settings(Page::AgentsLog),
+        McpLog | McpUndo => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
         DataCleanup => Home::Settings(Page::DataMaintenance),
         DataFullBackup => Home::Settings(Page::DataBackup),
@@ -647,6 +647,23 @@ fn manage_step_points_at_the_fourth_level_button() {
         assert_eq!(level, crate::mcp::McpLevel::Off, "nur Anzeigen setzt nichts");
     }
     marks::begin_frame(false, None);
+}
+
+/// #545 (3.12.0): Der Schritt „Agenten-Änderungen rückgängig machen“ folgt im Kapitel MCP direkt auf das Aufrufprotokoll,
+/// ist neu in 3.12.0 und nennt den Knopf, die Bedingung und dass Angelegtes nur von Hand gelöscht wird.
+#[test]
+fn undo_step_follows_the_call_log() {
+    let s = step("mcp.undo");
+    assert_eq!((s.since, s.spot), ("3.12.0", Some(Spot::McpUndo)));
+    let mcp: Vec<&str> = steps::tour("mcp").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| mcp.iter().position(|s| *s == id);
+    assert_eq!(at("mcp.undo"), at("mcp.log").map(|i| i + 1), "{mcp:?}");
+    assert!(steps::whats_new_steps("3.11.0", "3.12.0").iter().any(|s| s.id == "mcp.undo"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in [lang.t("„Rückgängig“", "“Undo”"), lang.t("von Hand", "by hand"), lang.t("Verwalten", "Manage")] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
 }
 
 /// Die Schritte im Editor arbeiten in einer eigenen Beispieldatei der Tour im Temp-Ordner, nie in einer des Nutzers.
