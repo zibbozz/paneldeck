@@ -7,6 +7,13 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.12.0] - WIP
+
+### Fixed
+- Chat-Hooks (Einstellungen): Die Auswahllisten „Vorher/Nachher“ und „Arbeitsordner“ haben jetzt eine feste Breite, und der Werkzeug-Filter wird in schmalen Fenstern kleiner – die Einträge bleiben bei etwa 900 px Fensterbreite lesbar.
+- PDF-Werkzeuge: Beim Wechsel zu einem anderen Werkzeug verschwindet der Bericht des letzten Laufs (Zeilen, Fehler, „Fertig“-Zeile), statt unter dem neuen Werkzeug stehen zu bleiben.
+- MCP `pdf_read`: Bei einer PDF mit beschädigter Struktur (z. B. defekte xref-Tabelle) kommt jetzt der Fehler `not_supported` mit kurzer Ursache statt einer Antwort ohne Erklärung.
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -1101,6 +1108,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...HEAD
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
