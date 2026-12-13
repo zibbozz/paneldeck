@@ -10,16 +10,21 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ## [3.12.0] - WIP
 
 ### Added
-
 - **App commands for agents** (#527): a command layer turns actions of the user interface into commands with an id, description, parameter schema, level and area. Two new MCP tools: `list_app_commands` (search by words, filter by area and level, with parameters and whether a command is available right now) and `run_app_command` (run a command by id with its parameters; unknown parameters are refused). The shell tool `run_command` is unchanged.
 - **Ticket schema as commands** (#527, expert mode): `tickets.schema.get` reads a project's statuses, ticket types, fields, workflows, link types and quick actions; further commands create, change and reorder ticket types, fields, statuses, workflows and transitions, link types and quick actions, change a ticket project and create one (only with *Agents may create projects*). Answers to changes carry `undo` – the commands that restore the previous state. Agents never delete anything here, switching a workflow off never discards values, and they never create, change or duplicate quick actions that start sessions.
 - **New level *Manage*** (#527) above *Control*: Settings → Agents → Access has a fourth button *Manage*, and *Access per project* offers *Manage* too. It allows changes of structure (`run_app_command` commands with level `manage`) only in projects (and *General*) that you set to *Manage* explicitly – *As global* stays at most *Control*. The title bar shows `MCP · ◆` at this level. Local chat models stay at most *Control*.
 - Agent interface: new error reasons `manage_level` (a command needs *Manage* in the area), `never_for_agents` and `unknown_command`; `whoami.access`, `get_capabilities.level` and `list_projects.agent_level` can be `manage`; guide topic `app_commands`; the tool profile `planning` includes the two new tools.
 - Tutorial: new step for the level *Manage* (also in *What's new*).
 - Data format: `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects and the access of ticket projects accept the new value `manage`. Older versions read it as *Off*.
+- Local AI chat (#539): the context menu of a message text now also offers **Copy message** (the Markdown source of the message; also for your own messages).
+
+### Fixed
+- Chat hooks (Settings): the "Before/After" and "Working folder" drop-down lists now have a fixed width, and the tool filter shrinks in narrow windows, so the entries stay readable at about 900 px window width.
+- PDF tools: switching to another tool now clears the report of the previous run (lines, error, "Done" summary) instead of showing it under the new tool.
+- MCP `pdf_read`: for a PDF whose structure is damaged (e.g. a broken xref table) the call now returns the error `not_supported` with a short reason instead of an answer without any explanation.
+- **Local AI chat: message text can be selected and copied** (#539). Text of your own and the model's messages (paragraphs, headings, lists, quotes, code blocks, tables, tool parameters and results) can be selected with the mouse – also across paragraphs – and copied with Ctrl+C or *Copy* in the right-click menu. Clicking empty space in the history still focuses the input. The same selection works in the Markdown view of the editor.
 
 ### Security
-
 - **Never for agents** (#527): a fixed list in the code refuses commands that change the agent's own rights (level, project access, locks, approval rules, private), delete permanently, switch off safety features (hooks, approval prompts, administrator profiles, autostart, context menu, installer, updates, data folder), read secrets (passwords, tokens, values of environment variables, signatures, GPS data) or change app settings – also at level *Manage* (`forbidden`, reason `never_for_agents`). A test makes sure that no registered command falls under it. The hub checks the level of each command itself, not only the bridge.
 
 ## [3.11.0] - 2026-12-12

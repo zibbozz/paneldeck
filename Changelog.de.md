@@ -10,16 +10,21 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ## [3.12.0] - WIP
 
 ### Added
-
 - **App-Befehle für Agenten** (#527): Eine Befehls-Schicht macht Aktionen der Oberfläche zu Befehlen mit Kennung, Beschreibung, Parameterschema, Stufe und Bereich. Zwei neue MCP-Werkzeuge: `list_app_commands` (Suche nach Wörtern, Filter nach Bereich und Stufe, mit Parametern und ob ein Befehl gerade verfügbar ist) und `run_app_command` (Befehl per Kennung mit seinen Parametern ausführen; unbekannte Parameter werden abgelehnt). Das Shell-Werkzeug `run_command` bleibt unverändert.
 - **Ticket-Schema als Befehle** (#527, Expertenmodus): `tickets.schema.get` liest Status, Tickettypen, Felder, Workflows, Verknüpfungstypen und Quick Actions eines Projekts; weitere Befehle legen Tickettypen, Felder, Status, Workflows und Übergänge, Verknüpfungstypen und Quick Actions an, ändern und sortieren sie, ändern ein Ticket-Projekt und legen eines an (nur mit *Agenten dürfen Projekte anlegen*). Antworten auf Änderungen tragen `undo` – die Befehle, die den vorigen Stand wiederherstellen. Agenten löschen hier nichts, Workflow ausschalten verwirft nie Werte, und Quick Actions, die Sitzungen starten, legen sie nie an, ändern und duplizieren sie nicht.
 - **Neue Stufe *Verwalten*** (#527) über *Steuern*: Einstellungen → Agenten → Zugriff hat einen vierten Knopf *Verwalten*, und *Zugriff je Projekt* bietet *Verwalten* ebenfalls an. Sie erlaubt Struktur-Änderungen (Befehle von `run_app_command` mit Stufe `manage`) nur in Projekten (und *Allgemein*), die du ausdrücklich auf *Verwalten* stellst – *Wie global* bleibt höchstens *Steuern*. Die Titelleiste zeigt bei dieser Stufe `MCP · ◆`. Lokale Chat-Modelle bleiben höchstens bei *Steuern*.
 - Agenten-Schnittstelle: neue Fehlergründe `manage_level` (ein Befehl braucht *Verwalten* im Bereich), `never_for_agents` und `unknown_command`; `whoami.access`, `get_capabilities.level` und `list_projects.agent_level` können `manage` sein; Leitfaden-Thema `app_commands`; das Werkzeug-Profil `planning` enthält die zwei neuen Werkzeuge.
 - Tutorial: neuer Schritt zur Stufe *Verwalten* (auch in *Was ist neu*).
 - Datenformat: `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und der Zugriff der Ticket-Projekte kennen den neuen Wert `manage`. Ältere Versionen lesen ihn als *Aus*.
+- Lokaler KI-Chat (#539): Das Rechtsklick-Menü eines Nachrichtentexts bietet jetzt auch **Nachricht kopieren** (Markdown-Quelltext der Nachricht; auch bei eigenen Nachrichten).
+
+### Fixed
+- Chat-Hooks (Einstellungen): Die Auswahllisten „Vorher/Nachher“ und „Arbeitsordner“ haben jetzt eine feste Breite, und der Werkzeug-Filter wird in schmalen Fenstern kleiner – die Einträge bleiben bei etwa 900 px Fensterbreite lesbar.
+- PDF-Werkzeuge: Beim Wechsel zu einem anderen Werkzeug verschwindet der Bericht des letzten Laufs (Zeilen, Fehler, „Fertig“-Zeile), statt unter dem neuen Werkzeug stehen zu bleiben.
+- MCP `pdf_read`: Bei einer PDF mit beschädigter Struktur (z. B. defekte xref-Tabelle) kommt jetzt der Fehler `not_supported` mit kurzer Ursache statt einer Antwort ohne Erklärung.
+- **Lokaler KI-Chat: Nachrichtentext lässt sich markieren und kopieren** (#539). Der Text eigener und der Modell-Nachrichten (Absätze, Überschriften, Listen, Zitate, Codeblöcke, Tabellen, Werkzeug-Parameter und -Ergebnisse) lässt sich mit der Maus markieren – auch über mehrere Absätze – und mit Strg+C oder *Kopieren* im Rechtsklick-Menü kopieren. Ein Klick in leeren Raum des Verlaufs fokussiert weiter die Eingabe. Dieselbe Markierung gilt in der Markdown-Ansicht des Editors.
 
 ### Security
-
 - **Nie für Agenten** (#527): Eine feste Liste im Code lehnt Befehle ab, die die eigenen Rechte des Agenten ändern (Stufe, Zugriff je Projekt, Sperren, Freigaberegeln, privat), endgültig löschen, Sicherheitsfunktionen abschalten (Hooks, Freigabe-Fragen, Administrator-Profile, Autostart, Kontextmenü, Installer, Updates, Datenordner), Geheimnisse lesen (Passwörter, Tokens, Werte von Umgebungsvariablen, Signaturen, GPS-Daten) oder App-Einstellungen ändern – auch mit *Verwalten* (`forbidden`, Grund `never_for_agents`). Ein Test stellt sicher, dass kein registrierter Befehl darunter fällt. Die Stufe jedes Befehls prüft der Hub selbst, nicht erst die Brücke.
 
 ## [3.11.0] - 2026-12-12
