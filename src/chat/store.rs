@@ -152,6 +152,11 @@ pub struct SummaryInfo {
     /// So viele der ältesten Nachrichten passten nicht mehr in die Anfrage der Zusammenfassung (fehlt bei 0).
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
+    /// Geschätzte Tokens der ersetzten Nachrichten und der Zusammenfassung (#541; fehlt in älteren Chats = 0).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tokens_before: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tokens_after: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -906,7 +911,7 @@ mod tests {
         let mut b = ChatMsg::new(Role::Assistant, "old answer");
         b.compacted = true;
         let mut s = ChatMsg::new(Role::System, "[Summary …] The user asked X.");
-        s.summary = Some(SummaryInfo { messages: 2, files: vec![TouchedFile { path: "src/a.rs".into(), changed: true }, TouchedFile { path: "b.md".into(), changed: false }], text: "The user asked X.".into(), omitted: 3 });
+        s.summary = Some(SummaryInfo { messages: 2, files: vec![TouchedFile { path: "src/a.rs".into(), changed: true }, TouchedFile { path: "b.md".into(), changed: false }], text: "The user asked X.".into(), omitted: 3, ..Default::default() });
         let file = ChatFile { messages: vec![a, b, s, ChatMsg::new(Role::User, "new question")], ..ChatFile::default() };
         let text = String::from_utf8(serialize_capped(&file, 100_000)).unwrap();
         assert!(text.contains(r#""content":"old question","ts":"#) && text.contains(r#""compacted":true"#), "{text}");
@@ -924,7 +929,7 @@ mod tests {
         assert!(!f.messages[0].compacted && f.messages[1].summary.is_none());
         assert_eq!(f.messages[2].summary, None, "messages kein Zahl: ganze Angabe unlesbar");
         let (f, _) = parse(r#"{"messages":[{"role":"system","content":"t","summary":{"files":[1,{"path":""},{"path":"ok.rs"}],"future":true}}]}"#).unwrap();
-        assert_eq!(f.messages[0].summary, Some(SummaryInfo { messages: 0, files: vec![TouchedFile { path: "ok.rs".into(), changed: false }], text: String::new(), omitted: 0 }));
+        assert_eq!(f.messages[0].summary, Some(SummaryInfo { messages: 0, files: vec![TouchedFile { path: "ok.rs".into(), changed: false }], text: String::new(), omitted: 0, ..Default::default() }));
         // Kompaktiert, aber keine Zusammenfassung dahinter (z. B. von Hand gelöscht): wieder normal, damit nichts verloren geht.
         let (f, _) = parse(r#"{"messages":[{"role":"user","content":"a","compacted":true},{"role":"assistant","content":"b","compacted":true}]}"#).unwrap();
         assert!(f.messages.iter().all(|m| !m.compacted));

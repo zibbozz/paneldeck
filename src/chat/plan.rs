@@ -1235,7 +1235,7 @@ mod tests {
     #[test]
     fn compaction_keeps_the_plan_and_waits_for_plan_rounds() {
         use crate::chat::compact::CompactError;
-        let rounds = || vec![ChatMsg::new(Role::User, "plan it"), ChatMsg::new(Role::Assistant, PLAN_TEXT), ChatMsg::new(Role::User, "q2"), ChatMsg::new(Role::Assistant, "a2"), ChatMsg::new(Role::User, "q3"), ChatMsg::new(Role::Assistant, "a3")];
+        let rounds = || vec![ChatMsg::new(Role::User, format!("plan it {}", "word ".repeat(600))), ChatMsg::new(Role::Assistant, PLAN_TEXT), ChatMsg::new(Role::User, "q2"), ChatMsg::new(Role::Assistant, "a2"), ChatMsg::new(Role::User, "q3"), ChatMsg::new(Role::Assistant, "a3")];
         let echo = crate::chat::EchoBackend { delay: Duration::ZERO };
         let mut c = ChatState::new(ChatFile { messages: rounds(), plan: Some(Plan { markdown: PLAN_TEXT.into(), revision: 1, ..Plan::default() }), ..ChatFile::default() }, None);
         assert!(c.can_compact(), "ein wartender Plan hindert /compact nicht");

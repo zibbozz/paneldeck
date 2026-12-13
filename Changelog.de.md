@@ -7,6 +7,13 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.12.0] - WIP
+
+### Fixed
+
+- **Füllstand in lokalen Chats bleibt ruhig** (#540): Die Zahl springt nicht mehr zwischen der Zählung des Servers und der Schätzung von Paneldeck. Die Eingabe-Tokens schließen jetzt ein, was der Server aus seinem Zwischenspeicher übernommen hat (llama.cpp `cache_n`, auch in der Statistik der Antwort), und der Abgleich der Schätzung darf unter 1 fallen, wenn der Server zwischengespeicherte Tokens mitzählt (nie unter 0,6; Ollama zählt nur neu verarbeitete Tokens, dort bleibt es bei mindestens 1). Direkt nach dem Kompaktieren zeigt der Füllstand die abgeglichene Schätzung, er sinkt also sichtbar. Kürzen alter Nachrichten, Platz für Werkzeug-Ergebnisse und die Schwelle des automatischen Kompaktierens rechnen mit einer vorsichtigen Fassung des Faktors (nur die Hälfte des Abstands unter 1), damit eine Anfrage den echten Kontext nie überläuft.
+- **Kompaktieren lohnt sich** (#541): Eine Zusammenfassung wird nur übernommen, wenn sie deutlich kleiner ist (höchstens die Hälfte) als die ersetzten Nachrichten; sonst bleibt der Chat unverändert, und eine Meldung sagt es. Die Zielgröße der Zusammenfassung ist das Kleinste aus Sicherheitsfenster, einem Viertel des Stoffs und 1.500 Tokens (in der Anweisung und als Grenze der Antwort, bei Denk-Modellen mit zusätzlichem Platz zum Nachdenken). Der Schnitt richtet sich jetzt nach der Größe, nicht nur nach den letzten zwei Runden: Ist der jüngste Teil groß, werden auch ältere Schritte kompaktiert – auch mitten in einer langen Agent-Runde (die Aufgabe bleibt, die Schritte vor dem Schnitt werden zur Zusammenfassung). Die Zusammenfassungs-Karte zeigt Tokens vorher → nachher, und der Tooltip von *Kompaktieren* zeigt, wie viel des Verlaufs sich kompaktieren lässt (Systemprompt und Werkzeuge nie). Datenformat: `chats/<id>.json` → `summary.tokens_before` und `summary.tokens_after` (optional; ältere Chats laden unverändert).
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -1101,6 +1108,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0

@@ -123,6 +123,16 @@ pub struct Measured {
     pub completion_tokens: Option<u32>,
 }
 
+/// Eingabe-Tokens einer Antwort einschließlich der aus dem Zwischenspeicher des Servers (#540): das Größere aus der Zahl in
+/// `usage` und `prompt_n + cache_n` der Zeiten (llama.cpp zählt in `usage` je nach Version nur die neu verarbeiteten).
+pub fn prompt_with_cache(prompt: Option<u32>, t: Option<&ServerTimings>) -> Option<u32> {
+    let from_timings = t.and_then(|t| t.prompt_n.map(|n| n.saturating_add(t.cache_n.unwrap_or(0))));
+    match (prompt, from_timings) {
+        (Some(p), Some(f)) => Some(p.max(f)),
+        (p, f) => p.or(f),
+    }
+}
+
 /// Statistik einer Antwort: Zeiten des Servers, wenn er welche meldet (genau), sonst gemessen (≈).
 pub fn stats_of(m: &Measured, server: Option<&ServerTimings>) -> MsgStats {
     match server {
@@ -1129,5 +1139,19 @@ mod tests {
         std::fs::write(d.join("AGENTS.md"), "x".repeat(20_000)).unwrap();
         assert!(project_notes(&d, false, AGENTS_MD_SUB_MAX).unwrap().text.contains("[truncated after 8 KB]"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #540: Eingabe-Tokens zählen den Zwischenspeicher des Servers mit.
+    #[test]
+    fn prompt_tokens_include_the_servers_cache() {
+        let t = ServerTimings::from_llama(&json!({"cache_n": 950, "prompt_n": 50, "prompt_ms": 10.0, "predicted_n": 3, "predicted_ms": 5.0})).unwrap();
+        assert_eq!(prompt_with_cache(Some(50), Some(&t)), Some(1000), "usage zählt nur die neu verarbeiteten");
+        assert_eq!(prompt_with_cache(Some(1000), Some(&t)), Some(1000), "usage zählt schon alles");
+        assert_eq!(prompt_with_cache(None, Some(&t)), Some(1000));
+        assert_eq!(prompt_with_cache(Some(7), None), Some(7));
+        assert_eq!(prompt_with_cache(None, None), None);
+        let m = Measured { prompt_tokens: prompt_with_cache(Some(50), Some(&t)), completion_tokens: Some(3), ..Default::default() };
+        let s = stats_of(&m, Some(&t));
+        assert_eq!((s.prompt_tokens, s.cached_tokens), (Some(1000), Some(950)));
     }
 }

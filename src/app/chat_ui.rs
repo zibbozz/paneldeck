@@ -753,6 +753,15 @@ fn summary_card(ui: &mut Ui, i: usize, m: &ChatMsg, cache: &mut UiCache, rc: &Ro
                 }
             }
         });
+        // Tokens vorher → nachher (#541; Schätzung, fehlt bei Zusammenfassungen älterer Versionen).
+        if let Some((before, after)) = m.summary.as_ref().filter(|s| s.tokens_before > 0 && s.tokens_after > 0).map(|s| (s.tokens_before, s.tokens_after)) {
+            let saved = before.saturating_sub(after) * 100 / before;
+            let text = match lang {
+                Lang::De => format!("~{before} → ~{after} Tokens (−{saved} %), geschätzt"),
+                Lang::En => format!("~{before} → ~{after} tokens (−{saved}%), estimated"),
+            };
+            ui.label(RichText::new(text).small().color(style::dim(ui)));
+        }
         let omitted = m.summary.as_ref().map_or(0, |s| s.omitted);
         if omitted > 0 {
             let text = match lang {
@@ -848,19 +857,23 @@ fn knowledge_sources(ui: &mut Ui, i: usize, sources: &[crate::knowledge::api::So
 
 fn compact_button(ui: &mut Ui, chat: &ChatState, lang: Lang, out: &mut ChatOut) {
     let can = chat.can_compact();
-    let tip = if chat.compact.running() {
-        lang.t("Kompaktiert gerade …", "Compacting …")
+    let tip: String = if chat.compact.running() {
+        lang.t("Kompaktiert gerade …", "Compacting …").to_string()
     } else if chat.busy() || chat.editing {
-        lang.t("Gerade nicht möglich – erst die laufende Antwort abwarten oder stoppen.", "Not possible right now – wait for the running answer or stop it first.")
+        lang.t("Gerade nicht möglich – erst die laufende Antwort abwarten oder stoppen.", "Not possible right now – wait for the running answer or stop it first.").to_string()
     } else if can {
-        lang.t(
-            "Ältere Nachrichten durch eine Zusammenfassung des Modells ersetzen. Die letzten zwei Runden, offene To-dos und berührte Dateien bleiben wörtlich; die Originale bleiben im Chat. Auch mit /compact.",
-            "Replace older messages with a summary written by the model. The last two rounds, open to-dos and touched files are kept as they are; the originals stay in the chat. Also with /compact.",
-        )
+        let base = lang.t(
+            "Ältere Nachrichten durch eine Zusammenfassung des Modells ersetzen. Der jüngste Teil (mindestens die letzte Antwort), offene To-dos und berührte Dateien bleiben wörtlich; die Originale bleiben im Chat. Auch mit /compact.",
+            "Replace older messages with a summary written by the model. The most recent part (at least the last answer), open to-dos and touched files are kept as they are; the originals stay in the chat. Also with /compact.",
+        );
+        match chat.compact_info() {
+            Some(i) => format!("{base}\n{}", i.text(lang)),
+            None => base.to_string(),
+        }
     } else {
-        lang.t("Noch nichts zu kompaktieren – die letzten zwei Runden bleiben immer wörtlich erhalten.", "Nothing to compact yet – the last two rounds are always kept as they are.")
+        lang.t("Noch nichts zu kompaktieren – der jüngste Teil des Chats bleibt immer wörtlich erhalten.", "Nothing to compact yet – the most recent part of the chat is always kept as it is.").to_string()
     };
-    let r = ui.add_enabled(can, egui::Button::new(RichText::new(lang.t("Kompaktieren", "Compact")).small())).on_hover_text(tip).on_disabled_hover_text(tip);
+    let r = ui.add_enabled(can, egui::Button::new(RichText::new(lang.t("Kompaktieren", "Compact")).small())).on_hover_text(&tip).on_disabled_hover_text(&tip);
     if r.clicked() {
         out.compact = true;
     }
@@ -2278,8 +2291,19 @@ mod tests {
         let p = h.pos_of("Compact").expect("Knopf in der Kopfzeile");
         assert!(!h.click(&mut c, Lang::En, p).compact, "nichts zu kompaktieren: Knopf gesperrt");
         // Drei Runden: Klick meldet „kompaktieren“.
-        let mut c = ChatState::new(ChatFile { messages: rounds(3), ..ChatFile::default() }, None);
+        // (Die erste Antwort trägt einen großen Werkzeugaufruf, damit sich die Zusammenfassung lohnt, #541.)
+        let mut three = rounds(3);
+        three[1].tool_calls.push(crate::chat::store::ToolCall { id: "c0".into(), name: "read_file".into(), arguments: serde_json::json!({"path": "a.rs"}) });
+        let mut res = ChatMsg::new(Role::Tool, "y".repeat(3000));
+        res.tool_call_id = Some("c0".into());
+        res.tool_name = Some("read_file".into());
+        res.status = Some(crate::chat::store::ToolStatus::Ok);
+        three.insert(2, res);
+        three.insert(3, ChatMsg::new(Role::Assistant, "done 0"));
+        let mut c = ChatState::new(ChatFile { messages: three, ..ChatFile::default() }, None);
+        assert!(c.can_compact(), "{:?}", c.messages().iter().map(|m| m.role).collect::<Vec<_>>());
         let mut h = H::new();
+        h.frame(&mut c, Lang::En, false, vec![]);
         h.frame(&mut c, Lang::En, false, vec![]);
         let p = h.pos_of("Compact").unwrap();
         assert!(h.click(&mut c, Lang::En, p).compact);
@@ -2297,9 +2321,9 @@ mod tests {
         }
         h.frame(&mut c, Lang::En, false, vec![]);
         h.frame(&mut c, Lang::En, false, vec![]);
-        assert!(h.texts.iter().any(|t| t == "Compacted – 2 older messages summarised"), "{:?}", h.texts);
+        assert!(h.texts.iter().any(|t| t == "Compacted – 4 older messages summarised"), "{:?}", h.texts);
         assert!(h.texts.iter().any(|t| t == "The model sees this instead of the older messages:"));
-        assert!(h.texts.iter().any(|t| t.contains("Summary of 2 messages.")), "{:?}", h.texts);
+        assert!(h.texts.iter().any(|t| t.contains("Summary of 4 messages.")), "{:?}", h.texts);
         assert!(!h.texts.iter().any(|t| t == "question 0" || t == "answer 0"), "Originale zugeklappt: {:?}", h.texts);
         assert!(h.texts.iter().any(|t| t == "question 1") && h.texts.iter().any(|t| t == "answer 2"), "behaltene Runden sichtbar");
         // Original anzeigen / ausblenden.
@@ -2316,7 +2340,7 @@ mod tests {
         // Deutsch.
         h.frame(&mut c, Lang::De, false, vec![]);
         h.frame(&mut c, Lang::De, false, vec![]);
-        for want in ["Kompaktiert – 2 ältere Nachrichten zusammengefasst", "Original anzeigen", "Kompaktieren", "Das sieht das Modell statt der älteren Nachrichten:"] {
+        for want in ["Kompaktiert – 4 ältere Nachrichten zusammengefasst", "Original anzeigen", "Kompaktieren", "Das sieht das Modell statt der älteren Nachrichten:"] {
             assert!(h.texts.iter().any(|t| t == want), "{want}: {:?}", h.texts);
         }
         // Fehlermeldung mit „Ausblenden“.

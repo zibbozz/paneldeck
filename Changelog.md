@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.12.0] - WIP
+
+### Fixed
+
+- **Context gauge in local chats stays steady** (#540): the number no longer jumps between the server's count and Paneldeck's estimate. Input tokens now include what the server took from its cache (llama.cpp `cache_n`, also in the answer statistics), and the calibration of the estimate may fall below 1 when the server counts cached tokens too (never below 0.6; Ollama counts only freshly processed tokens, so it stays at 1 or more there). Right after compacting the gauge shows the calibrated estimate, which visibly drops. Trimming old messages, room for tool results and the threshold of automatic compaction use a cautious version of the calibrated factor (only half of the gap below 1), so requests still never overflow the real context.
+- **Compacting a chat is worth it** (#541): a summary is only applied when it is clearly smaller (at most half) than the messages it replaces; otherwise the chat stays unchanged and a message says so. The summary's target length is the smallest of the safety window, a quarter of the source and 1,500 tokens (in the instruction and as the answer limit, with extra room for thinking models). The cut now follows the size, not only the last two rounds: if the most recent part is large, older steps are compacted too – also inside one long agent round (the task stays, the steps before the cut become a summary). The summary card shows tokens before → after, and the *Compact* tooltip shows how much of the history can be compacted (system prompt and tools never can). Data format: `chats/<id>.json` → `summary.tokens_before` and `summary.tokens_after` (optional; older chats load unchanged).
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -1101,6 +1108,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0
