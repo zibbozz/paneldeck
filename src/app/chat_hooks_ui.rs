@@ -26,6 +26,16 @@ pub(super) fn problem_text(h: &ChatHook, lang: Lang) -> Option<String> {
 }
 
 /// Name eines Arbeitsordners in der Auswahl.
+/// Breite der Auswahllisten (Ereignis, Arbeitsordner): so, dass auch „Vorher (PreToolUse)“ und „Neutraler Ordner“ in
+/// der Liste lesbar bleiben (Klicktest 3.11.0: bei 916 px Fensterbreite abgeschnitten).
+const HOOK_COMBO_W: f32 = 170.0;
+
+/// Breite des Werkzeug-Filters: höchstens 200 px, bei schmalem Fenster nicht breiter als die Zeile (sie bricht sonst
+/// um und schiebt die Auswahllisten an den Rand).
+fn hook_matcher_width(available: f32) -> f32 {
+    available.clamp(80.0, 200.0)
+}
+
 fn cwd_label(c: HookCwd, lang: Lang) -> &'static str {
     match c {
         HookCwd::Chat => lang.t("Chat-Ordner", "Chat folder"),
@@ -75,6 +85,7 @@ pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bo
                 ui.horizontal_wrapped(|ui| {
                     ui.checkbox(&mut h.enabled, "");
                     egui::ComboBox::from_id_salt(("chat_hook_event", i))
+                        .width(HOOK_COMBO_W)
                         .selected_text(match h.event {
                             HookEvent::PreToolUse => lang.t("Vorher", "Before"),
                             HookEvent::PostToolUse => lang.t("Nachher", "After"),
@@ -84,9 +95,10 @@ pub(super) fn hooks_section(ui: &mut Ui, lang: Lang, s: &mut HookSettings) -> bo
                             ui.selectable_value(&mut h.event, HookEvent::PostToolUse, lang.t("Nachher (PostToolUse)", "After (PostToolUse)"));
                         });
                     ui.label(lang.t("Werkzeuge:", "Tools:"));
-                    ui.add(egui::TextEdit::singleline(&mut h.matcher).desired_width(200.0).hint_text(lang.t("leer = alle, z. B. edit_file|write_file", "empty = all, e.g. edit_file|write_file")));
+                    ui.add(egui::TextEdit::singleline(&mut h.matcher).desired_width(hook_matcher_width(ui.available_width())).hint_text(lang.t("leer = alle, z. B. edit_file|write_file", "empty = all, e.g. edit_file|write_file")));
                     ui.label(lang.t("Arbeitsordner:", "Working folder:"));
                     egui::ComboBox::from_id_salt(("chat_hook_cwd", i))
+                        .width(HOOK_COMBO_W)
                         .selected_text(cwd_label(h.cwd, lang))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut h.cwd, HookCwd::Chat, cwd_label(HookCwd::Chat, lang));
@@ -174,5 +186,17 @@ mod tests {
         });
         assert!(changed, "Zeitgrenze auf das Höchste gesetzt");
         assert_eq!(s.hooks[0].timeout_secs, hooks::TIMEOUT_MAX);
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    #[test]
+    fn matcher_width_bounds() {
+        assert_eq!(hook_matcher_width(900.0), 200.0);
+        assert_eq!(hook_matcher_width(120.0), 120.0);
+        assert_eq!(hook_matcher_width(10.0), 80.0);
     }
 }

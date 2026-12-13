@@ -10,11 +10,12 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 ## [3.12.0] - WIP
 
 ### Added
-
 - Lokaler KI-Chat (#539): Das Rechtsklick-Menü eines Nachrichtentexts bietet jetzt auch **Nachricht kopieren** (Markdown-Quelltext der Nachricht; auch bei eigenen Nachrichten).
 
 ### Fixed
-
+- Chat-Hooks (Einstellungen): Die Auswahllisten „Vorher/Nachher“ und „Arbeitsordner“ haben jetzt eine feste Breite, und der Werkzeug-Filter wird in schmalen Fenstern kleiner – die Einträge bleiben bei etwa 900 px Fensterbreite lesbar.
+- PDF-Werkzeuge: Beim Wechsel zu einem anderen Werkzeug verschwindet der Bericht des letzten Laufs (Zeilen, Fehler, „Fertig“-Zeile), statt unter dem neuen Werkzeug stehen zu bleiben.
+- MCP `pdf_read`: Bei einer PDF mit beschädigter Struktur (z. B. defekte xref-Tabelle) kommt jetzt der Fehler `not_supported` mit kurzer Ursache statt einer Antwort ohne Erklärung.
 - **Lokaler KI-Chat: Nachrichtentext lässt sich markieren und kopieren** (#539). Der Text eigener und der Modell-Nachrichten (Absätze, Überschriften, Listen, Zitate, Codeblöcke, Tabellen, Werkzeug-Parameter und -Ergebnisse) lässt sich mit der Maus markieren – auch über mehrere Absätze – und mit Strg+C oder *Kopieren* im Rechtsklick-Menü kopieren. Ein Klick in leeren Raum des Verlaufs fokussiert weiter die Eingabe. Dieselbe Markierung gilt in der Markdown-Ansicht des Editors.
 
 ## [3.11.0] - 2026-12-12
