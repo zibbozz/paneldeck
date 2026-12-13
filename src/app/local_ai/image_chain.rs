@@ -434,6 +434,32 @@ impl App {
         }
     }
 
+    /// Vorlagen für App-Befehle von Agenten (#527): `Err` = `chain-templates.json` ist nicht lesbar (z. B. eine neuere
+    /// Version) – dann ändert und speichert niemand etwas.
+    pub(super) fn chain_templates_checked(&mut self) -> Result<&mut Templates, String> {
+        self.chain_templates();
+        if let Some(e) = self.img.chain.load_error.clone() {
+            return Err(e);
+        }
+        Ok(self.img.chain.templates.get_or_insert_with(Templates::default))
+    }
+
+    /// Vorlagen speichern (App-Befehle, #527); `Err` mit dem Grund. Eine unlesbare Datei wird nie überschrieben.
+    pub(super) fn chain_templates_store(&mut self) -> Result<(), String> {
+        if let Some(e) = self.img.chain.load_error.clone() {
+            return Err(e);
+        }
+        let dir = self.dir.clone();
+        self.chain_templates().save(&dir)
+    }
+
+    /// Eine Vorlage wurde umbenannt: das Feld „Als Vorlage speichern“ zeigt sie unter dem neuen Namen.
+    pub(super) fn chain_template_renamed(&mut self, old: &str, new: &str) {
+        if self.img.chain.save_name.trim().eq_ignore_ascii_case(old) {
+            self.img.chain.save_name = new.to_string();
+        }
+    }
+
     /// Abschnitt „Stufen nach dem Erzeugen“ (Kette).
     pub(super) fn img_chain_section(&mut self, ui: &mut Ui) {
         let lang = self.settings.language;

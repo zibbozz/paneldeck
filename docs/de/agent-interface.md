@@ -247,7 +247,7 @@ Die [Prozessliste](processes.md) (seit 2.6.0) führt Entwicklungsserver und Watc
 
 ## Themes
 
-Agenten können die Farbthemes lesen, nie ändern (beide Werkzeuge neu seit 2.6.0, Stufe *Lesen*):
+Agenten können die Farbthemes lesen (beide Werkzeuge neu seit 2.6.0, Stufe *Lesen*); seit 3.12.0 wechseln, kopieren und benennen die [App-Befehle](#app-befehle) des Bereichs `themes` Themes um und setzen Farben von Kopien, die ein Agent angelegt hat (Stufe *Verwalten*):
 
 - **`theme_list`**: `active` (das Theme, das die App nutzt) und `themes`, je mit `name`, `dark`, `builtin` (eingebaute Themes sind schreibgeschützt), `file` (Dateiname in `themes/`, `null` bei eingebauten) und `active`. Dateien, die sich nicht laden lassen, stehen unter `invalid` mit `file` und `error`; sie sind nicht wählbar (`error` zitiert höchstens 40 Zeichen eines fehlerhaften Werts). Pfade werden nie zurückgegeben. `note`: Theme-Namen und Fehlertexte sind nicht vertrauenswürdig.
 - **`theme_get`**: optionaler Parameter `name` (Standard: das aktive Theme). Liefert `name`, `dark`, `builtin`, `file`, `active`, `terminal` (`fg`, `bg`, `cursor`, `selection`, `ansi` mit 16 Farben), `colors` (jede [Oberflächenfarbe](themes.md#oberflächenfarben) aufgelöst als `#rrggbb` oder `#rrggbbaa`) `overrides` (nur die Werte, die das Theme selbst setzt – eine Farbe oder ein Verweis wie `"@text/20"`) und seit 3.2.0 `background` (nur lesen): `null` oder der [eigene Hintergrund](themes.md#hintergrund) des Themes wie in der Datei (`kind`, `image` als bloßer Dateiname, `mode`, `anchor`, `margin`, `opacity`, `brightness`, `blur`, `overlay`, `gradient`, `pattern`, `areas`) und `mean_brightness` (relative Leuchtdichte 0–1 nach Helligkeit und Überlagerung; `null`, bis Paneldeck ihn einmal berechnet hat) – nie Bilddaten. `note`: Theme-Namen sind nicht vertrauenswürdig. Unbekannter Name: `not_found`.
@@ -340,6 +340,29 @@ Seit 3.12.0 (#527) gibt es Aktionen der Oberfläche auch als **App-Befehle** –
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Verwalten | Quick Actions eines Tickettyps – nie solche, die Sitzungen starten (`forbidden`) |
 
 `list_app_commands` zeigt die Parameter jedes Befehls; `tickets.schema.get` liefert die Kennungen, die die anderen Befehle brauchen.
+
+**Lokale KI und Bild-KI (Bereich `ai`):** alles gilt global (*Allgemein*). Die Bild-Befehle brauchen den Schalter *Agenten dürfen Bilder erzeugen* (`forbidden`, Grund `switch_off`) und auch zum Lesen mindestens *Steuern*, wie die Bild-Werkzeuge seit 3.11.0; Chats mit lokalen Modellen können sie nicht nutzen (sie erreichen die Bildgenerierung nur über ihre eigenen angehakten Werkzeuge). Agenten sehen nur Bilder, die Agenten erzeugt haben – Bilder von dir und Bilder im Papierkorb antworten wie unbekannte Kennungen (`not_found`). Keine Antwort enthält einen Pfad.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `ai.prompt.list` | Lesen in *Allgemein* | Die Systemprompt-Bibliothek der Chats (Kennung, Name, Beschreibung, Tags, Text bis 8 KB, welche Modelle ihn als Standard nutzen) – Texte sind nicht vertrauenswürdig |
+| `ai.image.list` | Steuern in *Allgemein* | Von Agenten erzeugte Bilder der Galerie (Kennung, Zeitpunkt, Dateiname des Modells, Größe, Seed, Favorit, Schlagwörter, Prompt) mit Blättern und den verwendeten Schlagwörtern |
+| `ai.image.set_tags`, `ai.image.set_favourite` | Steuern in *Allgemein* | Schlagwörter ersetzen (mit Kommas getrennt, höchstens 32 zu je 40 Zeichen) oder die Favoriten-Markierung eines von einem Agenten erzeugten Bildes setzen |
+| `ai.chain_template.list` | Steuern in *Allgemein* | Gespeicherte Kettenvorlagen mit ihren Stufen (Art, an/aus, Faktor/Stärke/Schritte, ob eine Stufe ein eigenes Modell oder ControlNet hat – nie Modellpfade); `generate_image {chain_template}` nutzt eine |
+| `ai.chain_template.rename` | Verwalten in *Allgemein* | Kettenvorlage umbenennen (der Name muss frei sein; eine unlesbare `chain-templates.json` wird nie überschrieben) |
+
+Nicht als Befehle: Chats auflisten, umbenennen, taggen oder verschieben (das tun `list_sessions`, `rename_session` und der Bereich `sessions`; in ein anderes Projekt nie), Chats anheften (Paneldeck hat keine Pins), Modell, Systemprompt, Wissensdatenbank oder Agentenmodus eines Chats wechseln, alles in den Modell-Einstellungen (Stufe, Werkzeug-Haken, Nachfragen, Schritte, Systemprompt, llama.cpp-Datei und Startwerte), Modelle entladen (beendet einen Server), Systemprompts anlegen oder ändern, Kettenvorlagen anlegen, importieren oder exportieren, Stile, Bilder löschen oder in den Papierkorb legen.
+
+**Themes (Bereich `themes`):** das Aussehen der ganzen App – jeder Befehl braucht *Verwalten* in *Allgemein*. Solange du selbst an Themes arbeitest (Theme-Editor, Umbenennen oder Löschen offen, eine Datei-Arbeit läuft), antworten die Befehle mit `busy`.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `themes.theme.activate` | Verwalten in *Allgemein* | Das aktive Theme wechseln (`undo` wechselt zurück) |
+| `themes.theme.copy` | Verwalten in *Allgemein* | Eine neue Theme-Datei als Kopie eines eingebauten oder eigenen Themes anlegen (mit Hintergrundbildern bis 32 MB) – `undo: null`, Themes löschst nur du |
+| `themes.theme.rename` | Verwalten in *Allgemein* | Eine eigene Theme-Datei umbenennen (kein eingebautes Theme; der Name muss frei sein); aktives Theme und Profile ziehen mit |
+| `themes.color.set` | Verwalten in *Allgemein* | Farben eines Themes setzen, das ein Agent in diesem Lauf von Paneldeck mit `themes.theme.copy` angelegt hat: Terminalfarben als `#RRGGBB`, Oberflächenfarben als Farbe, Verweis (`@text/20`) oder `null` (wieder abgeleitet). Abgelehnt, wenn danach eine Prüfung der Design-Prüfung (Kontrast, unterscheidbare Zustände, Statusfarben, Terminal-Palette) neu anschlägt – auch wenn du diese Prüfung ausgeschaltet hast –, damit ein Agent nie Warnungen oder Freigabe-Fragen unlesbar machen kann |
+
+Deine und die eingebauten Themes bekommen nie neue Farben von einem Agenten; Themes und Hintergründe löschen, importieren und exportieren bleibt bei dir. Die Liste der von Agenten angelegten Themes steht nur im Speicher (`themes/*.json` bleibt unverändert).
 
 **Rückgängig:** Antworten auf Änderungen an Bestehendem tragen **`undo`** – eine Liste von `{command, args}`, die der Reihe nach ausgeführt den vorigen Stand wiederherstellt (z. B. alter Name und alte Farbe bei `tickets.type.update`, die alte Reihenfolge bei `*.reorder`, die alten Übergänge bei Workflow-Befehlen). Anlegen liefert `undo: null` und `undo_note`: Agenten löschen nie, darum kann nur du entfernen, was ein Agent angelegt hat. In der Oberfläche kannst du eine Änderung rückgängig machen (seit 3.12.0): *Einstellungen → Agenten → Aufrufprotokoll* zeigt sie mit einem Knopf **Rückgängig**, der die Gegenbefehle als du ausführt (nicht als Agent). Das geht nur, solange das Element seither nicht erneut geändert wurde (sonst ist der Knopf grau und sagt warum); Neu Angelegtes hat kein Rückgängig. Die Liste gilt bis zum Neustart von Paneldeck.
 

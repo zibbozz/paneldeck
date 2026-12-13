@@ -32,6 +32,9 @@ pub const RUN_TOOL: &str = "run_app_command";
 // ---- Bereiche: je Bereich eine Datei `src/commands/<bereich>.rs` mit `AREA` und `COMMANDS`, hier je eine Zeile in `mod`
 // und in [`AREAS`]. Parallele Arbeit an verschiedenen Bereichen berührt so nur die eigene Datei und diese zwei Zeilen.
 pub mod tickets;
+pub mod ai;
+pub mod names;
+pub mod themes;
 
 /// Bereich der Ticket-Befehle (Expertenmodus).
 pub const AREA_TICKETS: &str = tickets::AREA;
@@ -39,6 +42,8 @@ pub const AREA_TICKETS: &str = tickets::AREA;
 /// Alle Bereiche: (Bereich, Befehle). Reihenfolge = Reihenfolge in `list_app_commands`.
 pub const AREAS: &[(&str, &[Command])] = &[
     (tickets::AREA, tickets::COMMANDS),
+    (ai::AREA, ai::COMMANDS),
+    (themes::AREA, themes::COMMANDS),
     // weitere Bereiche hier eintragen, z. B. (sessions::AREA, sessions::COMMANDS),
 ];
 
@@ -591,7 +596,8 @@ mod tests {
         assert!(ids2.contains(&"tickets.quick_action.create") && ids2.contains(&"tickets.schema.get") && !ids2.contains(&"tickets.type.reorder"), "{ids2:?}");
         assert!(q["commands"][0].get("params").is_none());
         let simple = list(&json!({}), McpLevel::Manage, false).unwrap();
-        assert!(simple["commands"].as_array().unwrap().iter().all(|c| c["available"] == json!(false)));
+        // Im einfachen Modus fehlen nur die Befehle des Expertenmodus (andere Bereiche gibt es in beiden Modi).
+        assert!(simple["commands"].as_array().unwrap().iter().filter(|c| c["expert_only"] == json!(true)).all(|c| c["available"] == json!(false)));
         assert!(list(&json!({"level": "root"}), McpLevel::Manage, true).is_err());
         assert!(list(&json!({"x": 1}), McpLevel::Manage, true).is_err());
         assert!(all["never_for_agents"].as_array().unwrap().iter().any(|w| w == "changing app settings" || w == "App-Einstellungen ändern"));

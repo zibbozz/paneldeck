@@ -1736,8 +1736,12 @@ impl App {
     /// geben. **Je Bereich eine Zeile** (`commands::AREAS`); der Bereich prüft Ziel und Stufe (Projekt, „Allgemein“) selbst.
     fn mcp_app_command(&mut self, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> R {
         let call = crate::commands::resolve(args, self.plan.expert)?;
+        // Rückgängig im Aufrufprotokoll (#545) gilt nur für das Ticket-Schema; andere Bereiche hinterlassen nie einen Eintrag.
+        self.mcp.undo_next = None;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            crate::commands::ai::AREA => self.mcp_cmd_ai(args, caller, how),
+            crate::commands::themes::AREA => self.mcp_cmd_themes(args, caller, how),
             // weitere Bereiche hier eintragen
             _ => Err(er("not_found", tr("Unbekannter Befehl", "Unknown command"))),
         }

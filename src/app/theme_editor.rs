@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 #[path = "theme_bg_ui.rs"]
 mod bg_ui;
+#[path = "theme_agent_cmds.rs"]
+mod agent_cmds;
 
 /// Zustand der Theme-Verwaltung in der App.
 #[derive(Default)]
@@ -29,6 +31,9 @@ pub(super) struct ThemeUi {
     /// Laufende Datei-Arbeit (Import, Duplizieren, Export mit Bildern, #387) im Hintergrund; währenddessen sind diese
     /// Aktionen gesperrt.
     job: Option<JobSlot>,
+    /// Dateien der Themes, die ein Agent in diesem Lauf angelegt hat (`themes.theme.copy`, #527): nur deren Farben
+    /// dürfen Agenten ändern. Nur im Speicher – kein Feld im öffentlichen Format `themes/*.json`.
+    agent_made: std::collections::HashSet<std::path::PathBuf>,
 }
 
 impl ThemeUi {
