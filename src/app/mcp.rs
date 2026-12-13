@@ -1430,12 +1430,16 @@ impl App {
     /// Markierung nicht verlieren).
     fn mcp_taint_create(&mut self, caller: Option<u64>, id: u64) {
         super::taint::on_create(&mut self.entries, caller, id);
+        // Kind eines Chats (oder einer von einem Chat abgeleiteten Sitzung): höchstens Steuern (#527).
+        super::taint::mark_chat_rooted(&mut self.entries, caller, id);
         self.save_state();
     }
 
     /// `caller` hat in `id` geschrieben: als Glied einer Agenten-Kette markiert er das Ziel mit ihr (#152).
     fn mcp_taint_write(&mut self, caller: Option<u64>, id: u64) {
-        if super::taint::on_write(&mut self.entries, caller, id) {
+        let chain = super::taint::on_write(&mut self.entries, caller, id);
+        // Schreibt ein Chat (oder eine von einem Chat abgeleitete Sitzung) hinein: höchstens Steuern (#527).
+        if super::taint::mark_chat_rooted(&mut self.entries, caller, id) || chain {
             self.save_state();
         }
     }
@@ -1792,8 +1796,9 @@ impl App {
             }
             Err(e) => {
                 // Gesperrtes Projekt (#386): einmaliger Hinweis „Freigeben …“ für den Nutzer.
+                // App-Befehle (#527): `project`/`ticket` stehen in `args.args`.
                 if e.code == crate::access::LOCKED_CODE {
-                    if let Some(area) = self.ticket_area_of(args) {
+                    if let Some(area) = self.ticket_area_of(area_args(tool, args)) {
                         self.access_hint(caller, how, area);
                     }
                 }
@@ -3568,9 +3573,25 @@ fn create_wait(recv: Result<crate::wsl::DirCheck, std::sync::mpsc::TryRecvError>
     }
 }
 
+/// Argumente, in denen ein Ticket-Werkzeug `project`/`ticket` nennt: bei `run_app_command` (#527) die inneren `args`.
+fn area_args<'a>(tool: &str, args: &'a Value) -> &'a Value {
+    if tool == crate::commands::RUN_TOOL { args.get("args").unwrap_or(args) } else { args }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review #544: Der Hinweis „Freigeben …“ bei `project_locked` findet das Projekt auch in den inneren `args` eines
+    /// App-Befehls.
+    #[test]
+    fn locked_hint_reads_the_inner_args_of_app_commands() {
+        let a = serde_json::json!({"command": "tickets.schema.get", "args": {"project": "SEC"}});
+        assert_eq!(area_args(crate::commands::RUN_TOOL, &a)["project"], "SEC");
+        let b = serde_json::json!({"project": "PAN"});
+        assert_eq!(area_args("get_project", &b)["project"], "PAN");
+        assert_eq!(area_args(crate::commands::RUN_TOOL, &b)["project"], "PAN", "ohne args: die äußeren");
+    }
 
     /// Ordner einer Vorlage unter dem Kinder-Ordner des Agenten (#244).
     #[test]

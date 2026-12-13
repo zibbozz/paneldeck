@@ -117,19 +117,31 @@ pub struct Command {
     pub params: &'static [Param],
 }
 
-/// Was kein Agent je darf – auch nicht mit Verwalten (#527). Kennungen, die eines dieser Wörter enthalten, werden nie
-/// registriert und nie ausgeführt. (Wort, Grund deutsch, Grund englisch)
+/// Was kein Agent je darf – auch nicht mit Verwalten (#527). Kennungen, die eines dieser Wörter (oder Wortstämme)
+/// enthalten, werden nie registriert und nie ausgeführt – auch unbekannte nicht. (Wort, Grund deutsch, Grund englisch)
+/// Geprüft wird jedes Teilwort der Kennung als Teilzeichenkette (`autoupdate`, `webhooks`, `api_tokens`); nur die
+/// Wörter in [`NEVER_PREFIX_ONLY`] zählen am Wortanfang, auch nach einer Vorsilbe aus [`NEVER_PREFIXES`] (`unlock`).
 pub const NEVER: &[(&str, &str, &str)] = &[
     ("settings", "App-Einstellungen ändern", "changing app settings"),
     ("access", "Rechte von Agenten ändern: Stufe, Zugriff je Projekt", "changing agent rights: level, project access"),
     ("level", "Rechte von Agenten ändern: Stufe", "changing agent rights: level"),
+    ("grant", "Rechte von Agenten ändern: Zugriff gewähren", "changing agent rights: granting access"),
+    ("revoke", "Rechte von Agenten ändern: Zugriff entziehen", "changing agent rights: revoking access"),
+    ("elevat", "Rechte erhöhen (Administrator)", "elevating rights (administrator)"),
     ("lock", "Sperren ändern", "changing locks"),
-    ("approval", "Freigaberegeln und Freigabe-Fragen", "approval rules and prompts"),
+    ("approv", "Freigaberegeln und Freigabe-Fragen", "approval rules and prompts"),
     ("permission", "Freigaberegeln und Berechtigungsmodi", "approval rules and permission modes"),
+    ("permit", "Freigaberegeln und Berechtigungsmodi", "approval rules and permission modes"),
     ("private", "Privates setzen oder lesen", "setting or reading private items"),
+    ("public", "Sichtbarkeit ändern (privat/öffentlich)", "changing visibility (private/public)"),
+    ("visib", "Sichtbarkeit ändern (privat/öffentlich)", "changing visibility (private/public)"),
     ("purge", "endgültig löschen", "deleting permanently"),
     ("permanent", "endgültig löschen", "deleting permanently"),
     ("delete", "löschen (Agenten legen nur Tickets und Kommentare in den Papierkorb, mit dem Schalter des Nutzers)", "deleting (agents only move tickets and comments to the trash with the user's switch)"),
+    ("erase", "löschen", "deleting"),
+    ("wipe", "löschen", "deleting"),
+    ("destroy", "löschen", "deleting"),
+    ("trash", "den Papierkorb verwalten (nur der Nutzer)", "managing the trash (only the user)"),
     ("restore", "aus dem Papierkorb wiederherstellen (nur der Nutzer)", "restoring from the trash (only the user)"),
     ("hook", "Hooks abschalten", "switching off hooks"),
     ("admin", "Administrator-Profile", "administrator profiles"),
@@ -137,37 +149,68 @@ pub const NEVER: &[(&str, &str, &str)] = &[
     ("context_menu", "das Explorer-Kontextmenü", "the Explorer context menu"),
     ("installer", "der Installer", "the installer"),
     ("update", "Updates installieren", "installing updates"),
+    ("upgrade", "Updates installieren", "installing updates"),
     ("data_dir", "den Datenordner verschieben", "moving the data folder"),
     ("data_folder", "den Datenordner verschieben", "moving the data folder"),
     ("secret", "Geheimnisse lesen", "reading secrets"),
+    ("credential", "Zugangsdaten lesen", "reading credentials"),
     ("password", "Passwörter lesen", "reading passwords"),
     ("token", "Tokens lesen", "reading tokens"),
+    ("api_key", "API-Schlüssel lesen", "reading API keys"),
     ("env", "Werte von Umgebungsvariablen lesen", "reading values of environment variables"),
     ("signature", "gespeicherte Signaturen", "stored signatures"),
     ("gps", "GPS-Daten", "GPS data"),
 ];
 
-/// Teile der Kennung (an `.` und `_` getrennt), gegen die [`NEVER`] geprüft wird (ein Teil, der mit dem Wort beginnt,
-/// zählt: `hooks`, `updates`). Ausnahme: das Verb `update` als letzter Teil eines Befehls mit Bereich und Gegenstand
-/// (`tickets.type.update` ändert ein Element, kein Programm-Update; `app.update` bleibt verboten).
+/// Wörter aus [`NEVER`], die nur am Wortanfang zählen (als Teilzeichenkette träfen sie harmlose Wörter: `clock`,
+/// `block`, `inventory`).
+const NEVER_PREFIX_ONLY: &[&str] = &["lock", "env"];
+
+/// Vorsilben, nach denen ein Wort aus [`NEVER_PREFIX_ONLY`] trotzdem zählt (`unlock`, `relock`, `autolock`).
+const NEVER_PREFIXES: &[&str] = &["un", "re", "dis", "de", "auto", "self", "over"];
+
+/// Teilwörter, die harmlos sind, obwohl sie ein Wort aus [`NEVER`] enthalten (Barrierefreiheit ist kein Zugriffsrecht).
+const NEVER_ALLOWED: &[&str] = &["accessibility"];
+
+/// Bereiche und Gegenstände, bei denen `update` immer ein Programm-Update meint (`app.self.update`).
+const PROGRAM_WORDS: &[&str] = &["app", "paneldeck", "self", "program", "version", "binary", "system"];
+
+/// Teilwörter der Kennung, gegen die [`NEVER`] geprüft wird: jeder Teil (an `.` getrennt) ganz, ohne `_`/`-` und in
+/// seinen Stücken. Ausnahme: das Verb `update` als letzter Teil eines Befehls mit Bereich und Gegenstand
+/// (`tickets.type.update` ändert ein Element, kein Programm-Update) – nicht, wenn Bereich oder Gegenstand das Programm
+/// selbst meinen ([`PROGRAM_WORDS`]).
 fn id_words(id: &str) -> Vec<String> {
-    let lower = id.to_ascii_lowercase();
+    let lower = id.trim().to_ascii_lowercase();
     let parts: Vec<&str> = lower.split('.').collect();
+    let program = parts.iter().take(parts.len().saturating_sub(1)).any(|p| PROGRAM_WORDS.contains(p));
     let mut words = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let last = i + 1 == parts.len() && parts.len() >= 3;
-        if !(last && *p == "update") {
-            words.push(p.to_string());
-            words.extend(p.split('_').filter(|w| !w.is_empty() && *w != *p).map(str::to_string));
+        if last && *p == "update" && !program {
+            continue;
         }
+        words.push(p.to_string());
+        words.push(p.replace(['_', '-'], ""));
+        words.extend(p.split(['_', '-']).filter(|w| !w.is_empty() && *w != *p).map(str::to_string));
     }
+    words.retain(|w| !NEVER_ALLOWED.contains(&w.as_str()));
     words
+}
+
+/// Trifft das Teilwort `x` das Wort `w` aus [`NEVER`]?
+fn never_hits(x: &str, w: &str) -> bool {
+    let w = w.replace('_', "");
+    if NEVER_PREFIX_ONLY.contains(&w.as_str()) {
+        x.starts_with(&w) || NEVER_PREFIXES.iter().any(|p| x.strip_prefix(p).is_some_and(|r| r.starts_with(&w)))
+    } else {
+        x.contains(&w)
+    }
 }
 
 /// Fällt die Kennung unter [`NEVER`]? Liefert den Grund in der Sprache der Oberfläche.
 pub fn is_never(id: &str) -> Option<&'static str> {
     let words = id_words(id);
-    NEVER.iter().find(|(w, _, _)| words.iter().any(|x| x.starts_with(w) || x.replace('_', "").starts_with(&w.replace('_', "")))).map(|(_, de, en)| crate::state::t(de, en))
+    NEVER.iter().find(|(w, _, _)| words.iter().any(|x| never_hits(x, w))).map(|(_, de, en)| crate::state::t(de, en))
 }
 
 /// Alle Befehle aller Bereiche in der Reihenfolge von [`AREAS`].
@@ -440,6 +483,54 @@ mod tests {
         // `update` als Verb am Ende ist kein Programm-Update.
         assert_eq!(is_never("tickets.type.update"), None);
         assert!(is_never("updates.check").is_some());
+    }
+
+    /// Review #544: Synonyme, Teilwörter und un…-Formen fallen ebenfalls unter die Nie-Liste – auch für Kennungen, die es
+    /// (noch) nicht gibt.
+    #[test]
+    fn never_list_catches_synonyms_compounds_and_negations() {
+        for id in [
+            "sessions.prompt.approve",
+            "projects.unlock",
+            "tickets.ticket.set_public",
+            "tickets.trash.empty",
+            "app.autoupdate.set",
+            "app.self.update",
+            "paneldeck.update",
+            "tickets.project.relock",
+            "tickets.ticket.visibility",
+            "hub.webhooks.off",
+            "llm.api_keys",
+            "llm.apikey.read",
+            "accounts.credentials",
+            "agents.grant_access",
+            "agents.revoke",
+            "profiles.elevate",
+            "system.upgrade",
+            "tickets.type.erase",
+            "tickets.type.wipe",
+            "Tickets.Lock.Set",
+        ] {
+            assert!(is_never(id).is_some(), "{id}");
+            let e = resolve(&json!({"command": id}), true).unwrap_err();
+            assert_eq!(crate::mcp::errors::split(&e.1).0, Some("never_for_agents"), "{id}");
+        }
+        // Harmlose Wörter, die ein verbotenes nur enthalten, bleiben erlaubt.
+        for id in ["calendar.clock.list", "tickets.link_type.block", "pdf.accessibility.check", "todo.inventory.list", "tickets.workflow.allow_all"] {
+            assert_eq!(is_never(id), None, "{id}");
+        }
+    }
+
+    /// Alle registrierten Befehle gehen weiter durch `resolve` (keiner fällt versehentlich unter die Nie-Liste).
+    #[test]
+    fn every_registered_command_still_resolves() {
+        for c in all() {
+            assert_eq!(is_never(c.id), None, "{}", c.id);
+            if let Err(e) = resolve(&json!({"command": c.id}), true) {
+                assert_ne!(crate::mcp::errors::split(&e.1).0, Some("never_for_agents"), "{}", c.id);
+                assert!(matches!(e.0.as_str(), "bad_args"), "{}: {} {}", c.id, e.0, e.1);
+            }
+        }
     }
 
     #[test]

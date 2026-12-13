@@ -1963,7 +1963,9 @@ impl App {
                 // `C:\…`; `open_folder` wählt dann die passende Shell.
                 let path = self.cli_path(&path, origin).unwrap_or(path);
                 let id = self.open_folder(ctx, &path, claude, origin, None);
-                if origin.is_some() && taint::on_create(&mut self.entries, origin, id) {
+                let chain = origin.is_some() && taint::on_create(&mut self.entries, origin, id);
+                // Aus einer von einem Chat abgeleiteten Sitzung: die neue ebenso (höchstens Steuern, #527).
+                if chain | taint::mark_chat_rooted(&mut self.entries, origin, id) {
                     self.save_state();
                 }
             }

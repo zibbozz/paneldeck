@@ -15,7 +15,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Neue Stufe *Verwalten*** (#527) über *Steuern*: Einstellungen → Agenten → Zugriff hat einen vierten Knopf *Verwalten*, und *Zugriff je Projekt* bietet *Verwalten* ebenfalls an. Sie erlaubt Struktur-Änderungen (Befehle von `run_app_command` mit Stufe `manage`) nur in Projekten (und *Allgemein*), die du ausdrücklich auf *Verwalten* stellst – *Wie global* bleibt höchstens *Steuern*. Die Titelleiste zeigt bei dieser Stufe `MCP · ◆`. Lokale Chat-Modelle bleiben höchstens bei *Steuern*.
 - Agenten-Schnittstelle: neue Fehlergründe `manage_level` (ein Befehl braucht *Verwalten* im Bereich), `never_for_agents` und `unknown_command`; `whoami.access`, `get_capabilities.level` und `list_projects.agent_level` können `manage` sein; Leitfaden-Thema `app_commands`; das Werkzeug-Profil `planning` enthält die zwei neuen Werkzeuge.
 - Tutorial: neuer Schritt zur Stufe *Verwalten* (auch in *Was ist neu*).
-- Datenformat: `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und der Zugriff der Ticket-Projekte kennen den neuen Wert `manage`. Ältere Versionen lesen ihn als *Aus*.
+- Datenformat: `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und der Zugriff der Ticket-Projekte kennen den neuen Wert `manage`. Ältere Versionen lesen ihn als *Aus*. `state.json` → Sitzungen bekommen das optionale Feld `chat_rooted` (fehlt = `false`; ältere Versionen übergehen es).
 - Lokaler KI-Chat (#539): Das Rechtsklick-Menü eines Nachrichtentexts bietet jetzt auch **Nachricht kopieren** (Markdown-Quelltext der Nachricht; auch bei eigenen Nachrichten).
 
 ### Fixed
@@ -26,6 +26,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ### Security
 - **Nie für Agenten** (#527): Eine feste Liste im Code lehnt Befehle ab, die die eigenen Rechte des Agenten ändern (Stufe, Zugriff je Projekt, Sperren, Freigaberegeln, privat), endgültig löschen, Sicherheitsfunktionen abschalten (Hooks, Freigabe-Fragen, Administrator-Profile, Autostart, Kontextmenü, Installer, Updates, Datenordner), Geheimnisse lesen (Passwörter, Tokens, Werte von Umgebungsvariablen, Signaturen, GPS-Daten) oder App-Einstellungen ändern – auch mit *Verwalten* (`forbidden`, Grund `never_for_agents`). Ein Test stellt sicher, dass kein registrierter Befehl darunter fällt. Die Stufe jedes Befehls prüft der Hub selbst, nicht erst die Brücke.
+- **Chats kommen auch über andere Sitzungen nicht zu *Verwalten*** (#527): Sitzungen, die ein Chat mit lokalem Modell angelegt oder in die er geschrieben hat (und Sitzungen, die aus diesen entstehen), bekommen höchstens *Steuern* wie der Chat selbst – auch nach einem Neustart; *Agenten-Kette zurücksetzen* im Kontextmenü hebt das auf. Außerdem: Die Liste „Nie für Agenten“ erkennt Wortteile, Synonyme und *un…*-Formen (z. B. `unlock`, `set_public`, `autoupdate`, `app.self.update`), eine Kennung in einem gesperrten Projekt antwortet genau wie eine unbekannte, und `project_locked` aus einem App-Befehl zeigt den Hinweis *Freigeben …*. Das ältere Werkzeug `create_project` bleibt bei *Steuern* plus Schalter; der neue Befehl `tickets.project.create` braucht *Verwalten*.
 
 ## [3.11.0] - 2026-12-12
 

@@ -94,10 +94,32 @@ fn gate(have: McpLevel, need: McpLevel) -> Result<(), ToolError> {
     crate::access::gate(have, need).map_err(|e| ToolError { code: if e.0 == crate::access::LOCKED_CODE { crate::access::LOCKED_CODE } else { "forbidden" }, message: e.1, details: None })
 }
 
-/// Projekt eines über eine Kennung angesprochenen Elements: unsichtbar = `not_found` (nennt nichts), sonst Stufe prüfen.
-fn need_in(ctx: &Ctx, project: i64, what_de: &str, what_en: &str) -> Result<(), ToolError> {
+/// Art eines über eine Kennung angesprochenen Schema-Elements (für die einheitliche `not_found`-Meldung).
+#[derive(Clone, Copy)]
+enum Elem {
+    Type,
+    Field,
+    Status,
+    Quick,
+}
+
+/// `not_found` für eine Kennung – derselbe Wortlaut, ob es sie nicht gibt oder ob sie in einem gesperrten bzw. für
+/// Agenten unsichtbaren Projekt liegt (kein Existenz-Orakel, Entscheidung 14).
+fn no_such(ctx: &Ctx, kind: Elem, id: i64) -> ToolError {
+    let (de, en) = match kind {
+        Elem::Type => ("Tickettyp", "ticket type"),
+        Elem::Field => ("Feld", "field"),
+        Elem::Status => ("Status", "status"),
+        Elem::Quick => ("Quick Action", "quick action"),
+    };
+    ctx.err("not_found", format!("{de} {id} gibt es nicht (siehe tickets.schema.get)"), format!("There is no {en} {id} (see tickets.schema.get)"))
+}
+
+/// Projekt eines über eine Kennung angesprochenen Elements: unsichtbar = `not_found` wie bei einer unbekannten
+/// Kennung (nennt nichts), sonst Stufe prüfen.
+fn need_in(ctx: &Ctx, project: i64, kind: Elem, id: i64) -> Result<(), ToolError> {
     if ctx.view.is_some() && ctx.level_in(project) == McpLevel::Off {
-        return Err(ctx.err("not_found", format!("{what_de} gibt es nicht"), format!("There is no such {what_en}")));
+        return Err(no_such(ctx, kind, id));
     }
     ctx.check_project(project, ctx.need.get())
 }
@@ -147,10 +169,10 @@ fn created_note(ctx: &Ctx) -> String {
 fn get_type(ctx: &Ctx, a: &Args) -> Result<ty::TicketType, ToolError> {
     let id = req_int(a, "type")?;
     let t = match ty::get_type(ctx.conn, id) {
-        Err(PlanError::NotFound) => return Err(ctx.err("not_found", format!("Tickettyp {id} gibt es nicht (siehe tickets.schema.get)"), format!("There is no ticket type {id} (see tickets.schema.get)"))),
+        Err(PlanError::NotFound) => return Err(no_such(ctx, Elem::Type, id)),
         r => pl(ctx, r)?,
     };
-    need_in(ctx, t.project_id, "Diesen Tickettyp", "ticket type")?;
+    need_in(ctx, t.project_id, Elem::Type, id)?;
     Ok(t)
 }
 
@@ -373,11 +395,11 @@ fn type_parents(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 fn get_field(ctx: &Ctx, a: &Args) -> Result<fl::Field, ToolError> {
     let id = req_int(a, "field")?;
     let f = match fl::get_field(ctx.conn, id) {
-        Err(PlanError::NotFound) => return Err(ctx.err("not_found", format!("Feld {id} gibt es nicht (siehe tickets.schema.get)"), format!("There is no field {id} (see tickets.schema.get)"))),
+        Err(PlanError::NotFound) => return Err(no_such(ctx, Elem::Field, id)),
         r => pl(ctx, r)?,
     };
     let t = pl(ctx, ty::get_type(ctx.conn, f.type_id))?;
-    need_in(ctx, t.project_id, "Dieses Feld", "field")?;
+    need_in(ctx, t.project_id, Elem::Field, id)?;
     Ok(f)
 }
 
@@ -476,10 +498,10 @@ fn field_reorder(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 fn get_status(ctx: &Ctx, a: &Args) -> Result<st::Status, ToolError> {
     let id = req_int(a, "status")?;
     let s = match st::get_status(ctx.conn, id) {
-        Err(PlanError::NotFound) => return Err(ctx.err("not_found", format!("Status {id} gibt es nicht (siehe tickets.schema.get)"), format!("There is no status {id} (see tickets.schema.get)"))),
+        Err(PlanError::NotFound) => return Err(no_such(ctx, Elem::Status, id)),
         r => pl(ctx, r)?,
     };
-    need_in(ctx, s.project_id, "Diesen Status", "status")?;
+    need_in(ctx, s.project_id, Elem::Status, id)?;
     Ok(s)
 }
 
@@ -769,11 +791,11 @@ fn action_params(ctx: &Ctx, kind: ActionKind, v: &Value) -> Result<ActionParams,
 fn get_quick(ctx: &Ctx, a: &Args) -> Result<(qa::QuickAction, ty::TicketType), ToolError> {
     let id = req_int(a, "quick_action")?;
     let q = match qa::get_quick_action(ctx.conn, id) {
-        Err(QuickError::Plan(PlanError::NotFound)) => return Err(ctx.err("not_found", format!("Quick Action {id} gibt es nicht (siehe tickets.schema.get)"), format!("There is no quick action {id} (see tickets.schema.get)"))),
+        Err(QuickError::Plan(PlanError::NotFound)) => return Err(no_such(ctx, Elem::Quick, id)),
         r => qk(ctx, r)?,
     };
     let t = pl(ctx, ty::get_type(ctx.conn, q.type_id))?;
-    need_in(ctx, t.project_id, "Diese Quick Action", "quick action")?;
+    need_in(ctx, t.project_id, Elem::Quick, id)?;
     Ok((q, t))
 }
 
@@ -992,6 +1014,38 @@ mod tests {
         let v = view(&f, sec, McpLevel::Control, AreaLevel::Manage, AreaLevel::Manage);
         let ctx = with(&f, Some(&v));
         assert_eq!(run(&ctx, "tickets.status.create", json!({"project": pan, "name": "X", "category": "todo"})).unwrap_err().code, "forbidden");
+    }
+
+    /// Review #544: Kennung im gesperrten Projekt und unbekannte Kennung liefern dieselbe Meldung (nur die Zahl ist anders).
+    #[test]
+    fn locked_and_missing_ids_give_the_same_answer() {
+        let (f, sec, _) = setup();
+        let sec_type = ty::list_types(&f.c, sec).unwrap().into_iter().find(|t| !t.system).unwrap().id;
+        let sec_field = ty::list_types(&f.c, sec).unwrap().into_iter().flat_map(|t| fl::list_fields(&f.c, t.id).unwrap()).next().expect("Feld in SEC").id;
+        let sec_status = st::list_statuses(&f.c, sec).unwrap()[0].id;
+        // Quick Action im gesperrten Projekt legt der Nutzer an (ohne Sicht).
+        let plain = with(&f, None);
+        let sec_quick = run(&plain, "tickets.quick_action.create", json!({"type": sec_type, "name": "Done", "action": "change_status", "params": {"to_status_id": sec_status}})).unwrap().result["quick_action"]["id"].as_i64().unwrap();
+        let v = view(&f, sec, McpLevel::Manage, AreaLevel::Manage, AreaLevel::Manage);
+        let ctx = with(&f, Some(&v));
+        let missing = 987_654_i64;
+        for (command, key, id, extra) in [
+            ("tickets.type.update", "type", sec_type, json!({"name": "X"})),
+            ("tickets.field.update", "field", sec_field, json!({"name": "X"})),
+            ("tickets.status.update", "status", sec_status, json!({"name": "X"})),
+            ("tickets.quick_action.update", "quick_action", sec_quick, json!({"name": "X"})),
+            ("tickets.quick_action.duplicate", "quick_action", sec_quick, json!({})),
+        ] {
+            let call = |i: i64| {
+                let mut a = extra.clone();
+                a[key] = json!(i);
+                run(&ctx, command, a).unwrap_err()
+            };
+            let (hidden, gone) = (call(id), call(missing));
+            assert_eq!((hidden.code, gone.code), ("not_found", "not_found"), "{command}");
+            assert_eq!(hidden.message.replace(&id.to_string(), "#"), gone.message.replace(&missing.to_string(), "#"), "{command}: Orakel");
+            assert!(hidden.details.is_none() && gone.details.is_none(), "{command}");
+        }
     }
 
     #[test]

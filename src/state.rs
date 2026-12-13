@@ -624,6 +624,12 @@ pub struct SessionMeta {
     /// leer (vom Nutzer gestartet und nie von einem Agenten beschrieben). Ungültige Werte laden als leer.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_chain")]
     pub agent_chain: Vec<u64>,
+    /// Von einem Chat abgeleitet (seit 3.12.0, #527): ein Chat (oder eine so markierte Sitzung) hat diese Sitzung über
+    /// MCP angelegt oder in sie geschrieben. Agenten darin bekommen höchstens die Stufe Steuern – wie Chats selbst –,
+    /// damit ein Chat nicht über eine Claude-Sitzung zu „Verwalten“ kommt. Fehlt in der Datei, solange `false`; ältere
+    /// Versionen übergehen das Feld.
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool_false")]
+    pub chat_rooted: bool,
     /// Claude-Sitzung (seit 2.3.0): „Neu laden“/„Neu starten“ setzt die Konversation fort (`--resume`) statt eine neue
     /// zu beginnen. Standard an (so verhielt sich der Neustart bisher); fehlt in der Datei, solange es an ist.
     /// Ab 2.4.1 (#302) nur noch Spiegel von `claude_resume_mode` für ältere Versionen: `false` = „Aus“, sonst an.
@@ -1005,6 +1011,7 @@ impl Default for SessionMeta {
             claude_resume_mode: None,
             claude_opts: Default::default(),
             agent_chain: Vec::new(),
+            chat_rooted: false,
             env: Vec::new(),
             startup: String::new(),
             agent_creator: None,

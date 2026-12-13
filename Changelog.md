@@ -15,7 +15,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **New level *Manage*** (#527) above *Control*: Settings → Agents → Access has a fourth button *Manage*, and *Access per project* offers *Manage* too. It allows changes of structure (`run_app_command` commands with level `manage`) only in projects (and *General*) that you set to *Manage* explicitly – *As global* stays at most *Control*. The title bar shows `MCP · ◆` at this level. Local chat models stay at most *Control*.
 - Agent interface: new error reasons `manage_level` (a command needs *Manage* in the area), `never_for_agents` and `unknown_command`; `whoami.access`, `get_capabilities.level` and `list_projects.agent_level` can be `manage`; guide topic `app_commands`; the tool profile `planning` includes the two new tools.
 - Tutorial: new step for the level *Manage* (also in *What's new*).
-- Data format: `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects and the access of ticket projects accept the new value `manage`. Older versions read it as *Off*.
+- Data format: `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects and the access of ticket projects accept the new value `manage`. Older versions read it as *Off*. `state.json` → sessions get the optional field `chat_rooted` (missing = `false`; older versions ignore it).
 - Local AI chat (#539): the context menu of a message text now also offers **Copy message** (the Markdown source of the message; also for your own messages).
 
 ### Fixed
@@ -26,6 +26,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ### Security
 - **Never for agents** (#527): a fixed list in the code refuses commands that change the agent's own rights (level, project access, locks, approval rules, private), delete permanently, switch off safety features (hooks, approval prompts, administrator profiles, autostart, context menu, installer, updates, data folder), read secrets (passwords, tokens, values of environment variables, signatures, GPS data) or change app settings – also at level *Manage* (`forbidden`, reason `never_for_agents`). A test makes sure that no registered command falls under it. The hub checks the level of each command itself, not only the bridge.
+- **Chats cannot reach *Manage* through other sessions** (#527): sessions a chat with a local model created or wrote into (and sessions created from those) get at most *Control*, like the chat itself – also after a restart; *Reset agent chain* in the context menu lifts it. Also: the never-for-agents list matches parts of words, synonyms and *un…* forms (e.g. `unlock`, `set_public`, `autoupdate`, `app.self.update`), an id in a locked project answers exactly like an unknown id, and `project_locked` from an app command shows the *Release …* notice. The older tool `create_project` keeps level *Control* plus its switch; the new command `tickets.project.create` needs *Manage*.
 
 ## [3.11.0] - 2026-12-12
 
