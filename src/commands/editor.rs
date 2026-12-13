@@ -25,7 +25,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Read,
         expert_only: false,
-        summary: "List the editor's splits (groups, in layout order) with their tabs: kind (file, untitled, diff, image), document id, title, path, active tab, focused split, dirty and opened_by_agent. Tabs of files in folders of projects locked for you are left out.",
+        summary: "List the editor's splits (groups, in layout order) with their tabs: kind (file, untitled, diff, image), document id, title, path, active tab, focused split, dirty, opened_by_agent and opened_by_you (you opened it, so you may close it). Tabs of files in folders of projects locked for you are left out.",
         params: &[],
     },
     Command {
@@ -41,7 +41,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Control,
         expert_only: false,
-        summary: "Show an open document in a new split next to its tab (right or below). The new split gets its own view of the same text; the keyboard focus stays with the user.",
+        summary: "Show an open document in a new split next to its tab (right or below). The new split gets its own view of the same text; the keyboard focus stays with the user. At most 16 splits.",
         params: &[DOC, opt("direction", Kind::Str, "right (default) or down")],
     },
     Command {
@@ -49,7 +49,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Control,
         expert_only: false,
-        summary: "Close all tabs of a document that an agent opened (opened_by_agent) and that has no unsaved changes. Tabs the user opened and tabs with unsaved changes are never closed by agents.",
+        summary: "Close all tabs of a document that you opened yourself (opened_by_you) and that has no unsaved changes. Documents the user or another agent opened, or that were already open when you opened them, and tabs with unsaved changes are never closed by agents.",
         params: &[DOC],
     },
     Command {
@@ -57,7 +57,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Control,
         expert_only: false,
-        summary: "Choose the syntax language of an open document (like the status bar) – only how it is shown, the file is not changed. null = detect again.",
+        summary: "Choose the syntax language of an open document (like the status bar) – only how it is shown, the file is not changed. null = detect again. Refused while smart mode is in effect (another language server would start).",
         params: &[DOC, opt_null("language", Kind::Str, "Language id from editor.options.get (languages), or null to detect it again; required")],
     },
     Command {

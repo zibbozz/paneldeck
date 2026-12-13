@@ -50,6 +50,37 @@ pub(super) struct TabDoc {
     pub path: Option<PathBuf>,
     pub dirty: bool,
     pub by_agent: bool,
+    /// Der aufrufende Agent hat das Dokument geöffnet (nur er darf es schließen).
+    pub by_you: bool,
+}
+
+/// Höchstens so viele Teilungen; darüber legt `editor.tab.split` keine weitere an.
+pub(super) const MAX_SPLITS: usize = 16;
+
+/// Kennung eines Agenten für die Markierung „von diesem Agenten geöffnet“ (Sitzung oder Brücke, nie vom Client).
+pub(super) fn agent_owner_key(a: &crate::app::mcp::owner::AgentId) -> String {
+    match a {
+        crate::app::mcp::owner::AgentId::Session(s) => format!("session:{s}"),
+        crate::app::mcp::owner::AgentId::Bridge(b) => format!("bridge:{}", b.key),
+    }
+}
+
+/// Darf der Agent `me` das Dokument schließen (rein)? Nur, wenn genau er es geöffnet hat und nichts ungespeichert ist.
+/// Ein Agent ohne feste Identität (`me = None`) schließt nie etwas.
+pub(super) fn may_close(opened_by_agent: bool, owner: Option<&str>, me: Option<&str>, dirty: bool) -> Result<(), Er> {
+    if !opened_by_agent || owner.is_none() || owner != me {
+        return Err(forbidden(
+            "Dieses Dokument hast nicht du geöffnet (sondern der Nutzer oder ein anderer Agent) – schließen kann es nur der Nutzer.",
+            "You did not open this document (the user or another agent did) – only the user can close it.",
+        ));
+    }
+    if dirty {
+        return Err(forbidden(
+            "Das Dokument hat ungespeicherte Änderungen – Agenten schließen es nie (die Änderungen gingen verloren). Sag es dem Nutzer.",
+            "The document has unsaved changes – agents never close it (the changes would be lost). Tell the user.",
+        ));
+    }
+    Ok(())
 }
 
 /// Reiterliste (rein): Teilungen in Layout-Reihenfolge mit ihren Reitern. `info` = Dokument bzw. Bild eines Reiters
@@ -83,6 +114,7 @@ pub(super) fn tab_list_json<V: Clone + Default>(p: &Panes<V>, info: &dyn Fn(u64)
                 o["doc"] = json!(tab.doc);
                 o["dirty"] = json!(d.dirty);
                 o["opened_by_agent"] = json!(d.by_agent);
+                o["opened_by_you"] = json!(d.by_you);
             }
             tabs.push(o);
         }
@@ -101,11 +133,14 @@ pub(super) fn split_tab<V: Clone + Default>(p: &mut Panes<V>, group: u64, index:
     if index >= p.groups.get(&group)?.tabs.len() {
         return None;
     }
+    let focused = p.focused;
     p.groups.get_mut(&group)?.active = index;
     let new = p.split(group, dir);
     if let Some(g) = p.groups.get_mut(&group) {
         g.active = before.min(g.tabs.len().saturating_sub(1));
     }
+    // Die Teilung nimmt dem Nutzer nicht den Fokus: die bisher fokussierte Teilung bleibt es.
+    p.focused = focused;
     new
 }
 
@@ -198,6 +233,12 @@ impl App {
         if ok { Ok(id) } else { Err(no_doc(&raw)) }
     }
 
+    /// Kennung des gerade aufrufenden Agenten (aus `McpState::own.cur_agent`, vom Hub ermittelt) – `None` außerhalb
+    /// eines Agenten-Aufrufs oder ohne feste Identität.
+    pub(in crate::app) fn editor_agent_owner(&self) -> Option<String> {
+        self.mcp.own.cur_agent.as_ref().map(agent_owner_key)
+    }
+
     /// „Agent (Name)“ für Hinweise; der Name ist entschärft (er stammt u. U. vom Agenten).
     fn ed_cmd_who(&self, caller: Option<u64>) -> String {
         let name = caller.and_then(|c| self.entries.get(&c)).map(|e| crate::app::mcp::access_gate::toast_name(&e.display_name())).unwrap_or_default();
@@ -217,11 +258,13 @@ impl App {
 
     fn ed_cmd_tab_list(&self, hidden: &[String]) -> Value {
         let lang = self.settings.language;
+        let me = self.editor_agent_owner();
         let info = |id: u64| -> Option<TabDoc> {
             if let Some(d) = self.ed.docs.get(&id) {
-                return Some(TabDoc { title: d.title(lang), path: d.path.clone(), dirty: d.dirty(), by_agent: d.opened_by_agent });
+                let by_you = d.opened_by_agent && d.agent_owner.is_some() && d.agent_owner == me;
+                return Some(TabDoc { title: d.title(lang), path: d.path.clone(), dirty: d.dirty(), by_agent: d.opened_by_agent, by_you });
             }
-            self.ed.images.get(&id).map(|i| TabDoc { title: i.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), path: Some(i.path.clone()), dirty: false, by_agent: false })
+            self.ed.images.get(&id).map(|i| TabDoc { title: i.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), path: Some(i.path.clone()), dirty: false, by_agent: false, by_you: false })
         };
         let hide = |p: &Path| crate::app::mcp::access_gate::path_hidden(p, hidden);
         tab_list_json(&self.ed.panes, &info, &hide)
@@ -256,6 +299,17 @@ impl App {
         let Some((g, i)) = tabs.iter().copied().find(|(g, _)| *g == self.ed.panes.focused).or_else(|| tabs.first().copied()) else {
             return Err(no_doc(&json!(id)));
         };
+        if self.ed.panes.group_ids().len() >= MAX_SPLITS {
+            return Err(crate::mcp::errors::er(
+                "too_large",
+                "too_large",
+                if de() {
+                    format!("Höchstens {MAX_SPLITS} Teilungen – nutze eine bestehende (editor.tab.list) oder bitte den Nutzer, welche zu schließen.")
+                } else {
+                    format!("At most {MAX_SPLITS} splits – use an existing one (editor.tab.list) or ask the user to close some.")
+                },
+            ));
+        }
         let mark = self.ed.begin_agent();
         let new = split_tab(&mut self.ed.panes, g, i, dir);
         self.ed.end_agent(mark);
@@ -275,19 +329,9 @@ impl App {
     }
 
     fn ed_cmd_close(&mut self, id: u64, caller: Option<u64>) -> R {
+        let me = self.editor_agent_owner();
         let Some(d) = self.ed.docs.get(&id) else { return Err(no_doc(&json!(id))) };
-        if !d.opened_by_agent {
-            return Err(forbidden(
-                "Dieses Dokument hat der Nutzer geöffnet – schließen kann es nur er.",
-                "The user opened this document – only the user can close it.",
-            ));
-        }
-        if d.dirty() {
-            return Err(forbidden(
-                "Das Dokument hat ungespeicherte Änderungen – Agenten schließen es nie (die Änderungen gingen verloren). Sag es dem Nutzer.",
-                "The document has unsaved changes – agents never close it (the changes would be lost). Tell the user.",
-            ));
-        }
+        may_close(d.opened_by_agent, d.agent_owner.as_deref(), me.as_deref(), d.dirty())?;
         let title = self.ed_cmd_title(id);
         let path = d.path.clone();
         let mark = self.ed.begin_agent();
@@ -310,6 +354,12 @@ impl App {
         }))
     }
 
+    /// Wirksame Sprache eines Dokuments (gewählt, sonst erkannt).
+    fn ed_cmd_lang(&mut self, id: u64) -> Option<String> {
+        let prefs = self.editor_prefs();
+        self.ed.docs.get_mut(&id).and_then(|d| d.language(&prefs))
+    }
+
     /// Wirksamer Modus eines Dokuments (gewählt, sonst Einstellung der Sprache, sonst Standard).
     fn ed_cmd_mode(&mut self, id: u64) -> Option<Mode> {
         let prefs = self.editor_prefs();
@@ -324,21 +374,22 @@ impl App {
             return Err(bad(format!("Sprache „{}“ gibt es nicht (editor.options.get → languages)", crate::mcp::short(l, 60)), format!("There is no language “{}” (editor.options.get → languages)", crate::mcp::short(l, 60))));
         }
         let Some(old) = self.ed.docs.get(&id).map(|d| d.syntax.lang.clone()) else { return Err(no_doc(&json!(id))) };
-        let before = self.ed_cmd_mode(id);
+        let (before, lang_before) = (self.ed_cmd_mode(id), self.ed_cmd_lang(id));
         self.ed.set_doc_language(id, lang.map(str::to_string));
-        if self.ed_cmd_mode(id) == Some(Mode::Smart) && before != Some(Mode::Smart) {
+        // Kein (neuer) Sprachserver durch Agenten: abgelehnt, wenn danach Smart gilt und Smart vorher nicht galt oder sich
+        // die wirksame Sprache ändert (ein Server für die andere Sprache startete).
+        if smart_would_start(before, lang_before.as_deref(), self.ed_cmd_mode(id), self.ed_cmd_lang(id).as_deref()) {
             self.ed.set_doc_language(id, old);
             return Err(smart_refused());
         }
         let title = self.ed_cmd_title(id);
         let shown = lang.and_then(crate::editor::syntax::languages::language_name).unwrap_or(lang.unwrap_or("auto"));
         self.ed_cmd_toast(caller, format!("Sprache von „{title}“: {shown}"), format!("language of “{title}”: {shown}"));
-        Ok(json!({
-            "ok": true,
-            "doc": id,
-            "language": lang,
-            "undo": [{"command": "editor.doc.set_language", "args": {"doc": id, "language": old}}],
-        }))
+        Ok(with_undo(
+            json!({"ok": true, "doc": id, "language": lang}),
+            before,
+            json!([{"command": "editor.doc.set_language", "args": {"doc": id, "language": old}}]),
+        ))
     }
 
     fn ed_cmd_set_mode(&mut self, id: u64, mode: Option<&str>, caller: Option<u64>) -> R {
@@ -367,13 +418,33 @@ impl App {
         let title = self.ed_cmd_title(id);
         let shown = mode.map(Mode::id).unwrap_or("default");
         self.ed_cmd_toast(caller, format!("Modus von „{title}“: {shown}"), format!("mode of “{title}”: {shown}"));
-        Ok(json!({
-            "ok": true,
-            "doc": id,
-            "mode": mode.map(Mode::id),
-            "undo": [{"command": "editor.doc.set_mode", "args": {"doc": id, "mode": old.map(Mode::id)}}],
-        }))
+        Ok(with_undo(
+            json!({"ok": true, "doc": id, "mode": mode.map(Mode::id)}),
+            before,
+            json!([{"command": "editor.doc.set_mode", "args": {"doc": id, "mode": old.map(Mode::id)}}]),
+        ))
     }
+}
+
+/// Startete die Änderung einen Sprachserver (rein)? Ja, wenn danach Smart gilt und vorher nicht – oder Smart bleibt,
+/// aber die wirksame Sprache wechselt (dann gehört ein anderer Server dazu).
+pub(super) fn smart_would_start(mode_before: Option<Mode>, lang_before: Option<&str>, mode_after: Option<Mode>, lang_after: Option<&str>) -> bool {
+    mode_after == Some(Mode::Smart) && (mode_before != Some(Mode::Smart) || lang_before != lang_after)
+}
+
+/// Antwort mit `undo` – außer der Smart-Modus galt vorher (über die Einstellung): Dann schaltete der Gegenbefehl ihn
+/// wieder ein, und das darf ein Agent nicht (er würde abgelehnt). Dann `undo: null` mit Hinweis.
+pub(super) fn with_undo(mut out: Value, mode_before: Option<Mode>, undo: Value) -> Value {
+    if mode_before == Some(Mode::Smart) {
+        out["undo"] = Value::Null;
+        out["undo_note"] = json!(t(
+            "Vorher galt der Smart-Modus (Einstellung) – zurückschalten kann nur der Nutzer (Statusleiste des Editors).",
+            "Smart mode was in effect before (setting) – only the user can switch back (editor status bar).",
+        ));
+    } else {
+        out["undo"] = undo;
+    }
+    out
 }
 
 /// Smart-Modus (Sprachserver) schaltet nur der Nutzer ein.
@@ -404,7 +475,7 @@ mod tests {
     }
 
     fn doc(title: &str, path: Option<&str>) -> TabDoc {
-        TabDoc { title: title.into(), path: path.map(PathBuf::from), dirty: false, by_agent: false }
+        TabDoc { title: title.into(), path: path.map(PathBuf::from), dirty: false, by_agent: false, by_you: false }
     }
 
     #[test]
@@ -443,7 +514,67 @@ mod tests {
         assert_eq!(p.groups[&new].tabs[0].doc, 1);
         assert_eq!(p.groups[&g].active, 2, "die alte Teilung zeigt weiter, was sie zeigte");
         assert_eq!(p.group_ids().len(), 2);
+        assert_eq!(p.focused, g, "die Teilung nimmt dem Nutzer nicht den Fokus");
         assert!(split_tab(&mut p, g, 99, Dir::Horizontal).is_none());
+    }
+
+    /// Nur der Agent, der das Dokument geöffnet hat, schließt es – nie Nutzer-Dokumente, nie ohne Identität, nie ungespeichert.
+    #[test]
+    fn only_the_opening_agent_closes_and_never_unsaved_changes() {
+        let a = Some("session:4");
+        assert!(may_close(true, a, a, false).is_ok());
+        assert_eq!(may_close(true, a, Some("session:5"), false).unwrap_err().0, "forbidden", "anderer Agent");
+        assert_eq!(may_close(true, a, Some("bridge:abcd"), false).unwrap_err().0, "forbidden");
+        assert_eq!(may_close(false, None, a, false).unwrap_err().0, "forbidden", "Nutzer-Dokument");
+        assert_eq!(may_close(true, None, None, false).unwrap_err().0, "forbidden", "ohne Identität");
+        assert_eq!(may_close(false, a, a, false).unwrap_err().0, "forbidden", "Markierung vom Nutzer gelöscht");
+        assert_eq!(may_close(true, a, a, true).unwrap_err().0, "forbidden", "ungespeichert");
+        let b = crate::app::mcp::owner::AgentId::Session(4);
+        assert_eq!(agent_owner_key(&b).as_str(), "session:4");
+    }
+
+    /// Öffnet der Nutzer eine Datei, die ein Agent geöffnet hatte, ist sie seine: die Markierung fällt weg. Öffnet ein
+    /// Agent eine schon offene Datei, bleibt sie, wie sie ist.
+    #[test]
+    fn user_opening_a_file_clears_the_agent_mark() {
+        let dir = std::env::temp_dir().join(format!("pd-527e-mark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, "x").unwrap();
+        let mut ed = super::super::EditorUi::default();
+        let id = ed.open_path(&f, false);
+        let d = ed.docs.get_mut(&id).unwrap();
+        (d.opened_by_agent, d.agent_owner) = (true, Some("session:4".into()));
+        ed.agent_opening = true;
+        assert_eq!(ed.open_path(&f, false), id);
+        ed.agent_opening = false;
+        assert_eq!((ed.docs[&id].opened_by_agent, ed.docs[&id].agent_owner.as_deref()), (true, Some("session:4")), "Agent öffnet erneut: bleibt");
+        assert_eq!(ed.open_path(&f, false), id);
+        assert_eq!((ed.docs[&id].opened_by_agent, ed.docs[&id].agent_owner.as_deref()), (false, None), "Nutzer öffnet: seins");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Kein Sprachserver durch Agenten: auch nicht, wenn Smart schon gilt und die Sprache wechselt.
+    #[test]
+    fn language_change_in_smart_mode_is_refused() {
+        let (s, x) = (Some(Mode::Smart), Some(Mode::Syntax));
+        assert!(smart_would_start(x, Some("rust"), s, Some("rust")), "Smart neu");
+        assert!(smart_would_start(s, Some("rust"), s, Some("python")), "anderer Server");
+        assert!(smart_would_start(s, None, s, Some("python")));
+        assert!(!smart_would_start(s, Some("rust"), s, Some("rust")), "nichts ändert sich");
+        assert!(!smart_would_start(s, Some("rust"), x, Some("python")), "Smart fällt weg");
+        assert!(!smart_would_start(x, Some("rust"), x, Some("python")));
+    }
+
+    /// Galt Smart vorher (über die Einstellung), gibt es kein `undo` (der Gegenbefehl würde abgelehnt).
+    #[test]
+    fn undo_is_null_when_smart_was_in_effect_before() {
+        let u = json!([{"command": "editor.doc.set_mode", "args": {"doc": 1, "mode": null}}]);
+        let v = with_undo(json!({"ok": true}), Some(Mode::Smart), u.clone());
+        assert!(v["undo"].is_null() && v["undo_note"].is_string());
+        let v = with_undo(json!({"ok": true}), Some(Mode::Syntax), u.clone());
+        assert_eq!(v["undo"], u);
+        assert!(v.get("undo_note").is_none());
     }
 
     #[test]

@@ -347,9 +347,9 @@ Since 3.12.0 (#527) actions of the user interface are also available as **app co
 |---|---|---|
 | `editor.tab.list` | Read | Splits in layout order with their tabs: kind (`file`, `untitled`, `diff`, `image`), document id, title, path, active tab, focused split, `dirty`, `opened_by_agent` |
 | `editor.options.get` | Read | The agent switches (open, edit, save, format, selections), the default syntax mode, modes per language, the language mapping and the known language ids – read-only |
-| `editor.tab.split` | Control | Show an open document in a new split next to its tab (`direction` `right` or `down`); the old split keeps its tab |
-| `editor.tab.close` | Control | Close all tabs of a document an agent opened (`opened_by_agent`) that has no unsaved changes – never the user's documents, never unsaved changes (`forbidden`) |
-| `editor.doc.set_language`, `editor.doc.set_mode` | Control | Syntax language (`null` = detect again) and mode (`text`, `syntax`, `null` = default) of an open document, like the status bar; never smart mode – also not indirectly through a language or default set to smart (`forbidden`), and never for a document the user set to smart |
+| `editor.tab.split` | Control | Show an open document in a new split next to its tab (`direction` `right` or `down`); the old split keeps its tab and the focus stays where it was; at most 16 splits (`too_large`) |
+| `editor.tab.close` | Control | Close all tabs of a document that you opened yourself (`opened_by_you`; a document already open when you opened it, or that the user opened again, is not yours) and that has no unsaved changes – never the user's or another agent's documents, never unsaved changes (`forbidden`) |
+| `editor.doc.set_language`, `editor.doc.set_mode` | Control | Syntax language (`null` = detect again) and mode (`text`, `syntax`, `null` = default) of an open document, like the status bar; never smart mode – also not indirectly through a language or default set to smart, and no language change while smart mode is in effect (it would start another language server; `forbidden`), and never for a document the user set to smart; if smart mode was in effect before, the answer has `undo: null` |
 
 Never as editor commands: changing editor options or the agent switches (app settings), creating, changing or switching rules of *Actions on save* (they run commands, copy files and write into sessions), choosing a formatter or language server (starts a program), saving.
 
@@ -357,10 +357,10 @@ Never as editor commands: changing editor options or the agent switches (app set
 
 | Command | Level | What it does |
 |---|---|---|
-| `knowledge.base.get` | Read | Options of a base (chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model) and its state (documents, chunks, vectors, pending and failed steps) |
+| `knowledge.base.get` | Read | Options of a base (chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model) and its state (documents, chunks and vectors without private documents; pending and failed steps of the whole base) |
 | `knowledge.base.retry_failed`, `knowledge.base.queue_extras` | Control | Queue failed background steps again, or queue missing keywords, questions and chapter summaries – both only add work |
-| `knowledge.base.create` | Manage | Create an empty base in *General* or in a project (`project`, *Manage* there); its id gets a suffix of its own |
-| `knowledge.base.rename`, `knowledge.base.set_options` | Manage | Rename a base; options for new imports and extras (models only from those set up, see `list_models`) |
+| `knowledge.base.create` | Manage | Create an empty base in *General* or in a project (`project`, *Manage* there); its id gets a suffix of its own; at most 64 bases you can see (`too_large`) |
+| `knowledge.base.rename`, `knowledge.base.set_options` | Manage | Rename a base; options for new imports and extras (models only from those set up and only local ones – llama.cpp or a server on this computer, otherwise `forbidden`; the vision model must read images; see `list_models`) |
 
 Never as knowledge commands: importing documents or pointing a base at files or folders (only the user imports, in Paneldeck), removing documents, reading them again, rebuilding vectors, emptying the queue or deleting a base (they discard chunks, vectors or pending steps), private, moving a base to another project, the backup switch, the main switch, pause and the embedding model (app settings).
 **Undo:** answers to changes of existing items carry **`undo`** – a list of `{command, args}` that restores the previous state when run in order (e.g. the old name and colour for `tickets.type.update`, the old order for `*.reorder`, the old transitions for workflow commands). Creating something returns `undo: null` and `undo_note`: agents never delete, so only you can remove what an agent created. You can undo a change in the user interface (since 3.12.0): *Settings → Agents → Call log* lists the change with an **Undo** button that runs the counter-commands as you (not as the agent). It only works while the item has not been changed again since (otherwise the button is greyed out and says why); newly created items have no undo. The list lasts until Paneldeck restarts.

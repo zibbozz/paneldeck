@@ -28,7 +28,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Read,
         expert_only: false,
-        summary: "Read the options of a knowledge base: name, project, chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model, and its state (documents, chunks, vectors, pending and failed steps).",
+        summary: "Read the options of a knowledge base: name, project, chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model, and its state (documents, chunks and vectors without private documents; pending and failed steps of the whole base).",
         params: &[BASE],
     },
     Command {
@@ -36,7 +36,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Manage,
         expert_only: false,
-        summary: "Create an empty knowledge base in General or in a project (Manage there). Documents are imported only by the user in Paneldeck.",
+        summary: "Create an empty knowledge base in General or in a project (Manage there). Documents are imported only by the user in Paneldeck. At most 64 bases you can see.",
         params: &[req("name", Kind::Str, "Name (at most 60 characters)"), opt("project", Kind::Any, "Project name or id (see whoami); default: General")],
     },
     Command {
@@ -52,7 +52,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Manage,
         expert_only: false,
-        summary: "Change the options of a knowledge base for new imports and extras: chunk size, overlap, generated questions per chunk, keywords, chapter summaries, text and vision model (configured models only, see list_models). Omitted values stay.",
+        summary: "Change the options of a knowledge base for new imports and extras: chunk size, overlap, generated questions per chunk, keywords, chapter summaries, text and vision model (configured local models only – llama.cpp or a server on this computer; the vision model must read images; see list_models). Omitted values stay.",
         params: &[
             BASE,
             opt("chunk_tokens", Kind::Int, "Tokens per chunk, 200-2000"),

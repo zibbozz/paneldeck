@@ -3074,8 +3074,11 @@ c.close()
   $edK = Join-Path $edDir 'cmds.txt'; [IO.File]::WriteAllText($edK, "one`n", $utf8)
   $K = (Tool 'editor_open' @{ path = $edK }).data.doc
   $nSplits = @($etl.data.splits).Count
+  $focBefore = @((Tool 'run_app_command' @{ command = 'editor.tab.list' }).data.splits | Where-Object { $_.focused }) | ForEach-Object { $_.group }
   $esp = Tool 'run_app_command' @{ command = 'editor.tab.split'; args = @{ doc = $K; direction = 'down' } }
   Check 'App-Befehle Editor: editor.tab.split legt eine Teilung an (#527)' (-not $esp.err -and $esp.data.doc -eq $K -and @((Tool 'run_app_command' @{ command = 'editor.tab.list' }).data.splits).Count -eq ($nSplits + 1)) $esp.text
+  $etl2 = Tool 'run_app_command' @{ command = 'editor.tab.list' }
+  Check 'App-Befehle Editor: Teilen behaelt den Fokus, eigenes Dokument opened_by_you (#527)' ((@($etl2.data.splits | Where-Object { $_.focused }) | ForEach-Object { $_.group }) -eq $focBefore -and @($etl2.data.splits | ForEach-Object { $_.tabs } | Where-Object { $_.doc -eq $K -and $_.opened_by_you -eq $true }).Count -ge 2) $etl2.text
   Check 'App-Befehle Editor: editor.tab.split mit falscher Richtung -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.split'; args = @{ doc = $K; direction = 'up' } })) -eq 'bad_args')
   $esl = Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K; language = 'python' } }
   $eslU = @($esl.data.undo)

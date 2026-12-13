@@ -28,6 +28,9 @@ fn de() -> bool {
     state::lang() == Lang::De
 }
 
+/// Höchstens so viele (für den Agenten sichtbare) Datenbanken, dann legt `knowledge.base.create` keine weitere an.
+pub(super) const MAX_AGENT_BASES: usize = 64;
+
 fn bad(de_msg: String, en_msg: String) -> Er {
     crate::mcp::errors::er("bad_args", "bad_args", if de() { de_msg } else { en_msg })
 }
@@ -116,12 +119,50 @@ fn model_arg(a: &Value, k: &str, servers: &[crate::llm::config::LlmServer]) -> R
             if !keys_ok || s.is_empty() || m.is_empty() {
                 return Err(bad(format!("{k} braucht {{\"server\": …, \"model\": …}} oder null"), format!("{k} needs {{\"server\": …, \"model\": …}} or null")));
             }
-            if !servers.iter().any(|x| x.id == s && x.models.iter().any(|mm| mm.name == m)) {
-                return Err(bad(format!("{k}: dieses Modell ist nicht eingerichtet (siehe list_models)"), format!("{k}: this model is not set up (see list_models)")));
-            }
-            Ok(Some(Some(ModelRef { server: s.to_string(), model: m.to_string() })))
+            let r = ModelRef { server: s.to_string(), model: m.to_string() };
+            model_allowed(&r, k == "vision_model", servers)?;
+            Ok(Some(Some(r)))
         }
     }
+}
+
+/// Darf ein Agent dieses Modell wählen? Nur eingerichtete, nur lokale (llama.cpp oder ein Server auf diesem Rechner:
+/// alles offline, nichts kostet Geld – sonst `forbidden`), für `vision_model` nur eines, das Bilder liest.
+pub(super) fn model_allowed(r: &ModelRef, vision: bool, servers: &[crate::llm::config::LlmServer]) -> Result<(), Er> {
+    let k = if vision { "vision_model" } else { "text_model" };
+    let Some(srv) = servers.iter().find(|x| x.id == r.server && x.models.iter().any(|mm| mm.name == r.model)) else {
+        return Err(bad(format!("{k}: dieses Modell ist nicht eingerichtet (siehe list_models)"), format!("{k}: this model is not set up (see list_models)")));
+    };
+    if srv.kind != crate::llm::ServerKind::LlamaCpp && !crate::llm::fim::is_local(&srv.url) {
+        return Err(crate::mcp::errors::er(
+            "forbidden",
+            "forbidden",
+            t(
+                "Agenten wählen nur lokale Modelle (llama.cpp oder ein Server auf diesem Rechner) – ein entfernter Server wählt nur der Nutzer.",
+                "Agents only choose local models (llama.cpp or a server on this computer) – only the user chooses a remote server.",
+            )
+            .to_string(),
+        ));
+    }
+    if vision {
+        let llama_ok = srv.kind != crate::llm::ServerKind::LlamaCpp
+            || crate::knowledge::models::resolve(servers, &r.server, &r.model, Lang::En).and_then(|m| m.vision()) == Some(true);
+        if srv.vision_supported(&r.model) != Some(true) || !llama_ok {
+            return Err(bad(
+                format!("{k}: dieses Modell liest keine Bilder (siehe list_models → vision)"),
+                format!("{k}: this model does not read images (see list_models → vision)"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Dürfte ein Agent die alten Modelle (Gegenbefehl von `set_options`) wieder wählen? Sonst gibt es kein `undo`.
+pub(super) fn undo_models_allowed(old: &serde_json::Map<String, Value>, servers: &[crate::llm::config::LlmServer]) -> bool {
+    ["text_model", "vision_model"].into_iter().all(|k| match old.get(k) {
+        Some(v) if !v.is_null() => model_arg(&Value::Object([(k.to_string(), v.clone())].into_iter().collect()), k, servers).is_ok(),
+        _ => true,
+    })
 }
 
 fn model_json(m: &Option<ModelRef>) -> Value {
@@ -203,6 +244,18 @@ impl App {
                 return Err(e);
             }
             let visible = api::visible(&reg.bases, &level_of, &|_| None, None);
+            // Obergrenze nur über die für den Agenten sichtbaren Datenbanken (kein Orakel über unsichtbare).
+            if visible.len() >= MAX_AGENT_BASES {
+                return Err(crate::mcp::errors::er(
+                    "too_large",
+                    "too_large",
+                    if de() {
+                        format!("Höchstens {MAX_AGENT_BASES} Wissensdatenbanken – Agenten legen keine weiteren an. Nutze eine bestehende oder bitte den Nutzer, aufzuräumen.")
+                    } else {
+                        format!("At most {MAX_AGENT_BASES} knowledge bases – agents create no more. Use an existing one or ask the user to tidy up.")
+                    },
+                ));
+            }
             let names: Vec<&str> = visible.iter().map(|b| b.name.as_str()).collect();
             let name = check_name(a.get("name").and_then(Value::as_str).unwrap_or(""), &names)?;
             let taken: Vec<String> = reg.bases.iter().map(|b| b.id.clone()).collect();
@@ -257,15 +310,26 @@ impl App {
                 self.kb_save_reg();
                 let shown = crate::app::mcp::access_gate::toast_name(&base.name);
                 self.kb_cmd_toast(caller, format!("Wissensdatenbank „{shown}“: {}", fields.join(", ")), format!("knowledge base “{shown}”: {}", fields.join(", ")));
+                let servers = &self.settings.llm_servers.list;
+                let undo_ok = undo_models_allowed(&old, servers);
                 let mut undo_args = old;
                 undo_args.insert("base".into(), json!(base.id));
-                Ok(json!({
+                let mut out = json!({
                     "ok": true,
                     "base": base.id,
                     "changed": fields,
                     "note": t("Gilt für neue Importe und Extras; schon gelesene Dokumente bleiben, wie sie sind.", "Applies to new imports and extras; documents already read stay as they are."),
                     "undo": [{"command": "knowledge.base.set_options", "args": undo_args}],
-                }))
+                });
+                if !undo_ok {
+                    // Das alte Modell dürfte ein Agent nicht wählen (entfernt oder nicht mehr eingerichtet).
+                    out["undo"] = Value::Null;
+                    out["undo_note"] = json!(t(
+                        "Das vorige Modell kann nur der Nutzer wieder wählen (Local AI → Wissen → Einstellungen der Datenbank).",
+                        "Only the user can choose the previous model again (Local AI → Knowledge → settings of the base).",
+                    ));
+                }
+                Ok(out)
             }
             Op::RetryFailed | Op::QueueExtras => {
                 if self.kb.worker.is_none() {
@@ -301,6 +365,11 @@ impl App {
     fn kb_cmd_get(&self, b: &BaseInfo) -> Value {
         let st = self.kb.status.bases.get(&b.id).cloned().unwrap_or_default();
         let cur = self.settings.knowledge.embedding().map(|e| e.signature()).unwrap_or_default();
+        let file = crate::knowledge::dir(&self.dir).join(format!("{}.db", b.id));
+        let (chunks, vectors) = match registry::valid_id(&b.id).then(|| crate::knowledge::store::open_read(&file).ok()).flatten() {
+            Some(c) if file.is_file() => (crate::knowledge::store::count_chunks_visible(&c, false), crate::knowledge::store::count_vectors_visible(&c, false)),
+            _ => (0, 0),
+        };
         json!({
             "id": b.id,
             "name": b.name,
@@ -313,12 +382,12 @@ impl App {
             "text_model": model_json(&b.text_model),
             "vision_model": model_json(&b.vision_model),
             "state": {
-                // Private Dokumente zählen nicht mit (sie sind für Agenten unsichtbar): Dokumente und Abschnitte nur aus
-                // sichtbaren Dokumenten, Vektoren nur als ja/nein wie bei `list_knowledge_bases`. `pending`/`failed` sind
-                // Zahlen der Warteschlange der ganzen Datenbank (wie `pending` bei `list_knowledge_bases`).
+                // Private Dokumente zählen nicht mit (sie sind für Agenten unsichtbar): Dokumente, Abschnitte und Vektoren
+                // nur aus sichtbaren Dokumenten. `pending`/`failed` sind Zahlen der Warteschlange der ganzen Datenbank (wie
+                // `pending` bei `list_knowledge_bases`).
                 "documents": st.docs.iter().filter(|d| !d.private).count(),
-                "chunks": st.docs.iter().filter(|d| !d.private).map(|d| d.chunks).sum::<i64>(),
-                "vectors": st.vectors > 0,
+                "chunks": chunks,
+                "vectors": vectors,
                 "vectors_match_model": !cur.is_empty() && st.embed_sig == cur,
                 "pending": st.open_total(),
                 "failed": st.failed,
@@ -426,5 +495,46 @@ mod tests {
         let mut undo = old.clone();
         undo.insert("base".into(), json!("books"));
         assert!(crate::commands::check_params(crate::commands::find("knowledge.base.set_options").unwrap(), &Value::Object(undo)).is_ok());
+    }
+
+    fn server(id: &str, kind: crate::llm::ServerKind, url: &str, models: &[(&str, Option<bool>)]) -> crate::llm::config::LlmServer {
+        let mut s = crate::llm::config::LlmServer { id: id.into(), name: id.into(), kind, url: url.into(), ..Default::default() };
+        for (m, vision) in models {
+            s.models.push(crate::llm::config::LlmModel { vision: *vision, ..crate::llm::config::LlmModel::named(m) });
+        }
+        s
+    }
+
+    /// Nur lokale Modelle (alles offline, nichts kostet Geld); Bildmodell nur, wenn es Bilder liest.
+    #[test]
+    fn agents_choose_only_local_models_and_vision_only_with_vision() {
+        use crate::llm::ServerKind;
+        let servers = vec![
+            server("local", ServerKind::Ollama, "http://127.0.0.1:11434", &[("qwen", Some(false)), ("llava", Some(true))]),
+            server("remote", ServerKind::OpenAi, "https://api.example.com/v1", &[("gpt", Some(true))]),
+            server("lan", ServerKind::Ollama, "http://192.168.1.20:11434", &[("qwen", None)]),
+        ];
+        let r = |s: &str, m: &str| ModelRef { server: s.into(), model: m.into() };
+        assert!(model_allowed(&r("local", "qwen"), false, &servers).is_ok());
+        assert!(model_allowed(&r("local", "llava"), true, &servers).is_ok());
+        assert_eq!(model_allowed(&r("local", "qwen"), true, &servers).unwrap_err().0, "bad_args", "liest keine Bilder");
+        assert_eq!(model_allowed(&r("remote", "gpt"), false, &servers).unwrap_err().0, "forbidden");
+        assert_eq!(model_allowed(&r("remote", "gpt"), true, &servers).unwrap_err().0, "forbidden");
+        assert_eq!(model_allowed(&r("lan", "qwen"), false, &servers).unwrap_err().0, "forbidden", "anderer Rechner im Netz");
+        assert_eq!(model_allowed(&r("local", "nope"), false, &servers).unwrap_err().0, "bad_args");
+        let b = base("books", "Books", None, false);
+        assert_eq!(apply_options(&b, &json!({"text_model": {"server": "remote", "model": "gpt"}}), &servers).unwrap_err().0, "forbidden");
+        assert_eq!(apply_options(&b, &json!({"vision_model": {"server": "local", "model": "qwen"}}), &servers).unwrap_err().0, "bad_args");
+        // Vom Nutzer gewähltes entferntes Modell: kein Gegenbefehl, den der Agent nicht ausführen dürfte.
+        let user = BaseInfo { text_model: Some(r("remote", "gpt")), ..b.clone() };
+        let (_, old) = apply_options(&user, &json!({"text_model": {"server": "local", "model": "qwen"}}), &servers).unwrap();
+        assert!(!undo_models_allowed(&old, &servers));
+        let (_, old) = apply_options(&b, &json!({"text_model": {"server": "local", "model": "qwen"}}), &servers).unwrap();
+        assert!(undo_models_allowed(&old, &servers), "vorher Standard (null) geht zurück");
+    }
+
+    #[test]
+    fn agent_bases_are_capped() {
+        assert_eq!(MAX_AGENT_BASES, 64);
     }
 }
