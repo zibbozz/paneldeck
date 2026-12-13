@@ -63,7 +63,8 @@ fn er(code: &str, de: &'static str, en: &'static str, lang: Lang) -> Er {
     (code.to_string(), lang.t(de, en).to_string())
 }
 
-fn not_found(lang: Lang) -> Er {
+/// `not_found` für eine Datenbank – derselbe Text für unbekannte, private und gesperrte (auch App-Befehle, #527).
+pub fn not_found(lang: Lang) -> Er {
     er("not_found", "Keine solche Wissensdatenbank (siehe list_knowledge_bases).", "No such knowledge base (see list_knowledge_bases).", lang)
 }
 

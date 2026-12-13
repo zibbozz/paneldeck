@@ -6,6 +6,9 @@
 //! Entscheidung 15), mit Liste (300 pt) und Detail. Gefiltert wird nach Projekt mit den Projekt-Pillen der Seitenleiste,
 //! beginnend beim aktiven Projekt (Entscheidung 16).
 
+// App-Befehle des Bereichs `knowledge` (#527): anlegen, umbenennen, Optionen, Warteschlange.
+mod app_cmds;
+
 use super::{style, App};
 use crate::knowledge::api::{self, Allowed, ChatKnowledge, ChatMode, Ctx};
 use crate::knowledge::registry::{self, BaseInfo, Registry};

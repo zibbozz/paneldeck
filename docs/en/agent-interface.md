@@ -309,7 +309,7 @@ Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are a
 - For chats with local models the tool is off by default (tick it per model). PDF contents and messages are untrusted data.
 
 ## Knowledge base
-Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported, changed or deleted over MCP.
+Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported or deleted over MCP; since 3.12.0 [app commands](#app-commands) can create bases, rename them, change their options and queue extras (area `knowledge`).
 - **`list_knowledge_bases`** (Read): `bases` with `id`, `name`, `project` (name or `null` for General), `documents` (`id`, `title`, `kind`, `pages`, `chunks`, `status`, `images_skipped`), `chunks`, `vectors` (whether vector search works) and `pending` (open background steps).
 - **`search_knowledge`** (Read): `query` (required), optional `base` (id or name; default: all visible bases), `document` (document id; needs `base`), `mode` (`hybrid` – default –, `fulltext` or `vector`) and `limit` (1–20, default 5) → `query`, `mode_used` and `results` with `base`, `document_id`, `document`, `chapter`, `page`, `page_end`, `chunk`, `kind` (`text`, `figure` for a described image or `page_image` for a page read by the vision model), `citation` (e.g. `[Book, Chapter 2, p. 12]`), `score` and `text`. Without an embedding model `hybrid` falls back to full text (`mode_used` says which); `vector` then returns `vector_unavailable`.
 - **`read_knowledge`** (Read): `base` and `chunk` (both required), optional `neighbours` (0–3, default 1) → the `chunk` with `before`/`after`, `document`, `chapter`, `page`, `citation` and the `chapter_summary` (or `null`).
@@ -340,6 +340,29 @@ Since 3.12.0 (#527) actions of the user interface are also available as **app co
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Manage | Quick actions of a ticket type – never ones that start sessions (`forbidden`) |
 
 `list_app_commands` shows the parameters of each command; `tickets.schema.get` gives the ids the other commands take.
+
+**Editor (area `editor`, both to-do modes):** the target is *General*, like the `editor_*` tools. Documents in folders of projects locked for the agent do not exist for it (`not_found`, the same answer as for an unknown id). No command changes file content, saves or takes a path, and agents never get the keyboard focus.
+
+| Command | Level | What it does |
+|---|---|---|
+| `editor.tab.list` | Read | Splits in layout order with their tabs: kind (`file`, `untitled`, `diff`, `image`), document id, title, path, active tab, focused split, `dirty`, `opened_by_agent` |
+| `editor.options.get` | Read | The agent switches (open, edit, save, format, selections), the default syntax mode, modes per language, the language mapping and the known language ids – read-only |
+| `editor.tab.split` | Control | Show an open document in a new split next to its tab (`direction` `right` or `down`); the old split keeps its tab |
+| `editor.tab.close` | Control | Close all tabs of a document an agent opened (`opened_by_agent`) that has no unsaved changes – never the user's documents, never unsaved changes (`forbidden`) |
+| `editor.doc.set_language`, `editor.doc.set_mode` | Control | Syntax language (`null` = detect again) and mode (`text`, `syntax`, `null` = default) of an open document, like the status bar; never smart mode – also not indirectly through a language or default set to smart (`forbidden`), and never for a document the user set to smart |
+
+Never as editor commands: changing editor options or the agent switches (app settings), creating, changing or switching rules of *Actions on save* (they run commands, copy files and write into sessions), choosing a formatter or language server (starts a program), saving.
+
+**Knowledge bases (area `knowledge`, both to-do modes):** the target is the project of the base (*General* without a project). Like `list_knowledge_bases`, private bases and bases of locked projects do not exist for agents (`not_found`, the same answer as for an unknown name); a switched-off knowledge base returns `knowledge_off`.
+
+| Command | Level | What it does |
+|---|---|---|
+| `knowledge.base.get` | Read | Options of a base (chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model) and its state (documents, chunks, vectors, pending and failed steps) |
+| `knowledge.base.retry_failed`, `knowledge.base.queue_extras` | Control | Queue failed background steps again, or queue missing keywords, questions and chapter summaries – both only add work |
+| `knowledge.base.create` | Manage | Create an empty base in *General* or in a project (`project`, *Manage* there); its id gets a suffix of its own |
+| `knowledge.base.rename`, `knowledge.base.set_options` | Manage | Rename a base; options for new imports and extras (models only from those set up, see `list_models`) |
+
+Never as knowledge commands: importing documents or pointing a base at files or folders (only the user imports, in Paneldeck), removing documents, reading them again, rebuilding vectors, emptying the queue or deleting a base (they discard chunks, vectors or pending steps), private, moving a base to another project, the backup switch, the main switch, pause and the embedding model (app settings).
 
 **Undo:** answers to changes of existing items carry **`undo`** – a list of `{command, args}` that restores the previous state when run in order (e.g. the old name and colour for `tickets.type.update`, the old order for `*.reorder`, the old transitions for workflow commands). Creating something returns `undo: null` and `undo_note`: agents never delete, so only you can remove what an agent created. There is no undo button in the user interface for these changes yet.
 

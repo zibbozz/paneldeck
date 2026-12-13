@@ -2493,3 +2493,35 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, E
 - [ ] **Ältere Version:** Datenordner mit `"mcp_level":"Manage"` in einer 3.11.0 öffnen → Stufe *Aus* (kein Absturz, Datei sonst unverändert gelesen).
 - [ ] **Englisch/Deutsch:** alle neuen Texte (Knopf, Hinweise, Titelleisten-Tooltip, Fehlermeldungen `manage_level`/`never_for_agents`/`unknown_command`) in beiden Sprachen.
 - [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Stufe „Verwalten“* direkt nach *Die Stufen* hebt den Knopf *Verwalten* hervor; *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+
+## 158 · App-Befehle Editor und Wissensdatenbanken (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, globale Stufe *Steuern*, Seitenleisten-Projekte *A* (Ordner `…\a`) und *SEC* (Ordner `…\sec`, für Agenten gesperrt), MCP-Brücke aus einem Terminal von *A*. Editor-Schalter *Agenten dürfen Dateien öffnen* an. Wissensdatenbank eingeschaltet, eine Datenbank *Books* in *Allgemein* (mit einem kleinen Dokument), eine private *Diary*, eine *Work* in *SEC*; ein Chat-Modell eingerichtet.
+
+**MCP – Editor:**
+
+- [ ] **Liste:** `editor_open` öffnet `a\x.rs`, der Nutzer öffnet `a\y.rs` und `sec\z.rs` → `run_app_command {command: "editor.tab.list"}` liefert die Teilungen mit Reitern (`kind`, `doc`, `title`, `path`, `active`, `focused`, `dirty`, `opened_by_agent`: x = true, y = false); `z.rs` fehlt ganz (auch in einem Vergleich mit `z.rs`).
+- [ ] **Optionen:** `editor.options.get` → Agenten-Schalter, `default_mode`, `language_modes`, `language_map`, `languages` (Kennungen + Namen); nur lesen.
+- [ ] **Teilen:** `editor.tab.split {doc: <x>, direction: "down"}` → neue Teilung darunter zeigt x; die alte zeigt weiter ihren Reiter; der Cursor/die Tastatur bleibt, wo der Nutzer tippte (Text tippen landet nicht in x). Hinweis „Agent (…): … geteilt“.
+- [ ] **Schließen:** `editor.tab.close {doc: <x>}` → alle Reiter von x zu, Antwort `tabs_closed`; `{doc: <y>}` → `forbidden` (vom Nutzer geöffnet); x per `editor_edit` ändern (Schalter an) und schließen → `forbidden` (ungespeichert), nichts geht verloren.
+- [ ] **Sprache/Modus:** `editor.doc.set_language {doc, language: "python"}` → Statusleiste zeigt Python, Antwort mit `undo`; `undo` ausführen → wieder erkannt. `editor.doc.set_mode {doc, mode: "syntax"}` → Farben an; `mode: "smart"` → `forbidden`; Einstellung *python = smart* und `language: "python"` bei einem Text-Dokument → `forbidden`, Sprache unverändert; Dokument, für das der Nutzer Smart gewählt hat → `set_mode` `forbidden`. `language` fehlt → `bad_args`.
+- [ ] **Kein Orakel:** `editor.tab.split {doc: <z in SEC>}` und `{doc: 987654}` → beide `not_found` mit demselben Text (nur die Zahl anders).
+- [ ] **Stufen:** Stufe *Nur lesen* → `editor.tab.list` geht, `editor.tab.split` → `forbidden`/`level`; *Allgemein* auf *Aus* → `project_locked` und Hinweis „Freigeben …“.
+- [ ] **Nie:** `editor.settings.set`, `editor.save_rule.delete` → `forbidden`/`never_for_agents`; `editor.doc.save`, `editor.save_rule.enable` → `not_found`/`unknown_command`.
+
+**MCP – Wissensdatenbanken:**
+
+- [ ] **Lesen:** `knowledge.base.get {base: "Books"}` → Optionen und `state` (Dokumente ohne private); `{base: "Diary"}`, `{base: "Work"}`, `{base: "Nope"}` → dreimal dieselbe `not_found`-Meldung.
+- [ ] **Steuern:** `knowledge.base.retry_failed`/`knowledge.base.queue_extras {base: "Books"}` → `queued: true`, Hinweis; die Warteschlange zeigt die Schritte; nichts wird entfernt.
+- [ ] **Verwalten nötig:** `knowledge.base.create {name: "Notes"}` bei Stufe *Steuern* → `forbidden`/`manage_level`; globale Stufe *Verwalten*, *Allgemein* auf *Verwalten* → angelegt, Kennung `notes-xxxxxx`, `undo: null` mit `undo_note`; in *Local AI → Wissen* sichtbar. `{name: "X", project: "SEC"}` → `not_found` wie `{project: "Nope"}`.
+- [ ] **Umbenennen/Optionen:** `knowledge.base.rename {base: "Notes", name: "Notizen"}` → Antwort mit `undo`; `knowledge.base.set_options {base: "Notizen", chunk_tokens: 400, keywords: false}` → `changed`, `undo` mit den alten Werten; `undo` ausführen → alte Werte; `chunk_tokens: 10` → `bad_args`; `text_model: {server: "x", model: "y"}` (nicht eingerichtet) → `bad_args`. Name einer sichtbaren Datenbank → `bad_args`.
+- [ ] **Aus:** Wissensdatenbank ausschalten → jeder `knowledge.*`-Befehl `knowledge_off`.
+- [ ] **Nie:** `knowledge.base.delete`, `knowledge.base.set_private` → `never_for_agents`; `knowledge.doc.import`, `knowledge.base.rebuild` → `unknown_command`.
+- [ ] **Chats:** ein Chat (Modell *Steuern*, `run_app_command` angehakt) → `knowledge.base.create` → `manage_level`; die im Chat gewählte private Datenbank erreicht `knowledge.base.get` nicht (`not_found`).
+
+**Maus/Tastatur:**
+
+- [ ] **Editor:** nach `editor.tab.split` die neue Teilung mit der Maus schließen (×), Reiter ziehen – alles wie gewohnt; während ein Agent teilt bzw. schließt, weitertippen → Tasten landen im eigenen Dokument.
+- [ ] **Statusleiste:** nach `editor.doc.set_language`/`set_mode` zeigt die Statusleiste Sprache und Modus; der Nutzer kann beides dort wieder ändern (auch auf Smart).
+- [ ] **Wissen:** angelegte/umbenannte Datenbank erscheint sofort in der Liste; Einstellungen der Datenbank zeigen die neuen Werte; Hinweise (Toasts) nennen den Agenten.
+- [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der Befehle in beiden Sprachen.

@@ -18,6 +18,8 @@
 //! offen ist; jeder Reiter hat seine eigene Ansicht (Cursor, Bildlauf).
 
 mod ai_inline;
+// App-Befehle des Bereichs `editor` (#527): Reiter, Teilungen, Syntax-Modus.
+mod app_cmds;
 mod ai_page;
 mod diff_menu;
 mod diff_tab;
