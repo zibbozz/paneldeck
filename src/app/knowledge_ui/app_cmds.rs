@@ -71,10 +71,15 @@ pub(super) fn check_name(raw: &str, others: &[&str]) -> Result<String, Er> {
     if n.is_empty() {
         return Err(bad("name fehlt".into(), "name is missing".into()));
     }
-    if n.chars().count() > registry::NAME_MAX || n.chars().any(char::is_control) {
-        return Err(bad(format!("name: höchstens {} Zeichen, eine Zeile", registry::NAME_MAX), format!("name: at most {} characters, one line", registry::NAME_MAX)));
+    if n.chars().count() > registry::NAME_MAX {
+        return Err(bad(format!("name: höchstens {} Zeichen", registry::NAME_MAX), format!("name: at most {} characters", registry::NAME_MAX)));
     }
-    let n = registry::clean_name(n);
+    // Ablehnen statt still entfernen: Steuerzeichen (Cc), Zeilen-/Absatztrenner und unsichtbare bzw. Bidi-Formatzeichen
+    // (Cf, z. B. U+202A–202E, U+2066–2069), die einen anderen Namen vortäuschen könnten.
+    if n.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || crate::vtnotify::is_hidden_format(c)) {
+        return Err(bad("name: eine Zeile, ohne Steuer- und unsichtbare Formatzeichen".into(), "name: one line, without control or invisible format characters".into()));
+    }
+    let n = n.to_string();
     if others.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
         return Err(bad(format!("Eine Datenbank „{n}“ gibt es schon"), format!("A knowledge base “{n}” already exists")));
     }
@@ -308,10 +313,12 @@ impl App {
             "text_model": model_json(&b.text_model),
             "vision_model": model_json(&b.vision_model),
             "state": {
-                // Private Dokumente zählen nicht mit (sie sind für Agenten unsichtbar).
+                // Private Dokumente zählen nicht mit (sie sind für Agenten unsichtbar): Dokumente und Abschnitte nur aus
+                // sichtbaren Dokumenten, Vektoren nur als ja/nein wie bei `list_knowledge_bases`. `pending`/`failed` sind
+                // Zahlen der Warteschlange der ganzen Datenbank (wie `pending` bei `list_knowledge_bases`).
                 "documents": st.docs.iter().filter(|d| !d.private).count(),
-                "chunks": st.chunks,
-                "vectors": st.vectors,
+                "chunks": st.docs.iter().filter(|d| !d.private).map(|d| d.chunks).sum::<i64>(),
+                "vectors": st.vectors > 0,
                 "vectors_match_model": !cur.is_empty() && st.embed_sig == cur,
                 "pending": st.open_total(),
                 "failed": st.failed,
@@ -391,6 +398,12 @@ mod tests {
         assert_eq!(check_name("  ", &[]).unwrap_err().0, "bad_args");
         assert_eq!(check_name(&"n".repeat(61), &[]).unwrap_err().0, "bad_args");
         assert_eq!(check_name("a\nb", &[]).unwrap_err().0, "bad_args");
+        // Zu lang wird abgelehnt, nicht gekürzt; Bidi-, Format- und Trennzeichen ebenso.
+        assert_eq!(check_name(&"ä".repeat(registry::NAME_MAX + 1), &[]).unwrap_err().0, "bad_args");
+        assert_eq!(check_name(&"ä".repeat(registry::NAME_MAX), &[]).unwrap(), "ä".repeat(registry::NAME_MAX));
+        for c in ['\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{2028}', '\u{2029}', '\u{200b}', '\u{200f}', '\u{feff}', '\u{7f}', '\u{85}'] {
+            assert_eq!(check_name(&format!("Bo{c}oks"), &[]).unwrap_err().0, "bad_args", "{:04x}", c as u32);
+        }
         assert_eq!(check_name("books", &["Books"]).unwrap_err().0, "bad_args");
         assert_eq!(check_name(" Notes ", &["Books"]).unwrap(), "Notes");
     }

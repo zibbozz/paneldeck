@@ -3087,6 +3087,7 @@ c.close()
   Check 'App-Befehle Editor: set_mode smart -> forbidden (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = $K; mode = 'smart' } })) -eq 'forbidden')
   $ecx = Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = 987654 } }
   Check 'App-Befehle Editor: unbekanntes Dokument -> not_found (#527)' ((Code $ecx) -eq 'not_found') $ecx.text
+  Check 'App-Befehle Editor: doc 0 bzw. negativ -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = 0 } })) -eq 'bad_args' -and (Code (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = -3; mode = 'text' } })) -eq 'bad_args')
   Check 'App-Befehle Editor: ungespeicherter Tab wird nie geschlossen -> forbidden (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = $un.data.doc } })) -eq 'forbidden')
   $ecl = Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = $K } }
   Check 'App-Befehle Editor: editor.tab.close schliesst alle Reiter des eigenen Dokuments (#527)' (-not $ecl.err -and $ecl.data.tabs_closed -ge 2 -and @((Tool 'editor_list').data.docs | Where-Object { $_.id -eq $K }).Count -eq 0 -and [IO.File]::ReadAllText($edK) -eq "one`n") $ecl.text

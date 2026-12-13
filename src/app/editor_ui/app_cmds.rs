@@ -133,6 +133,14 @@ fn parse_dir(a: &Value) -> Result<Dir, Er> {
 
 /// Pflicht-Parameter, der `null` sein darf (`language`, `mode`): fehlt er, ist das ein Fehler (sonst setzte ein
 /// vergessener Wert still zurück).
+/// Dokument-Kennung: Kennungen ≤ 0 (oder keine ganze Zahl) sind falsche Argumente, nicht „unbekannt“; nie still klemmen.
+fn parse_doc_id(raw: &Value) -> Result<u64, Er> {
+    match raw.as_i64() {
+        Some(i) if i > 0 => Ok(i as u64),
+        _ => Err(bad(format!("doc: positive ganze Zahl erwartet, nicht {raw}"), format!("doc: expected a positive integer, not {raw}"))),
+    }
+}
+
 fn nullable_str<'a>(a: &'a Value, k: &str) -> Result<Option<&'a str>, Er> {
     match a.get(k) {
         None => Err(bad(format!("{k} fehlt (Text oder null)"), format!("{k} is missing (string or null)"))),
@@ -185,7 +193,7 @@ impl App {
     /// Offenes Dokument aus `doc`, das der Agent sehen darf (sonst `not_found`, ohne Unterschied).
     fn ed_cmd_doc(&self, a: &Value, hidden: &[String]) -> Result<u64, Er> {
         let raw = a.get("doc").cloned().unwrap_or(Value::Null);
-        let id = raw.as_u64().ok_or_else(|| no_doc(&raw))?;
+        let id = parse_doc_id(&raw)?;
         let ok = self.ed.panes.shows(id) && self.ed.docs.get(&id).is_some_and(|d| !d.path.as_deref().is_some_and(|p| crate::app::mcp::access_gate::path_hidden(p, hidden)));
         if ok { Ok(id) } else { Err(no_doc(&raw)) }
     }
@@ -456,6 +464,15 @@ mod tests {
         assert_eq!(nullable_str(&json!({}), "mode").unwrap_err().0, "bad_args");
         assert_eq!(nullable_str(&json!({"mode": null}), "mode").unwrap(), None);
         assert_eq!(nullable_str(&json!({"mode": "text"}), "mode").unwrap(), Some("text"));
+    }
+
+    /// Kennungen ≤ 0 sind `bad_args` (nicht geklemmt, nicht `not_found`).
+    #[test]
+    fn non_positive_doc_ids_are_bad_args() {
+        for v in [json!(0), json!(-1), json!(i64::MIN), json!(1.5), json!("3"), Value::Null] {
+            assert_eq!(parse_doc_id(&v).unwrap_err().0, "bad_args", "{v}");
+        }
+        assert_eq!(parse_doc_id(&json!(7)).unwrap(), 7);
     }
 
     /// Unbekannte und gesperrte Dokumente geben dieselbe Meldung (kein Orakel).
