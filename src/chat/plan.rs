@@ -933,7 +933,8 @@ mod tests {
             if super::super::agent::is_agent_tool(d.name) {
                 continue;
             }
-            let expect = d.level == McpLevel::Read || d.name == "wait_for_status";
+            // `run_app_command` (#527) hat die Mindeststufe Lesen, gilt im Plan-Modus aber immer als schreibend.
+            let expect = (d.level == McpLevel::Read || d.name == "wait_for_status") && d.name != crate::commands::RUN_TOOL;
             assert_eq!(is_read_only(d.name), expect, "{}", d.name);
         }
     }

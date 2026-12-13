@@ -1463,7 +1463,7 @@ c.close()
     Check 'list_app_commands: Stufe, Parameter, available (Steuern: manage nicht verfuegbar), never_for_agents (#527)' (-not $lc.err -and $lc.data.your_level -eq 'control' -and $mk.level -eq 'manage' -and $mk.available -eq $false -and @($mk.params | Where-Object name -eq 'project').Count -eq 1 -and @($lc.data.never_for_agents).Count -gt 5) $lc.text
     $lr = Tool 'list_app_commands' @{ level = 'read'; include_params = $false }
     Check 'list_app_commands: Filter level=read, ohne params (#527)' (-not $lr.err -and @($lr.data.commands).Count -ge 1 -and @($lr.data.commands | Where-Object { $_.level -ne 'read' -or $null -ne $_.params }).Count -eq 0) $lr.text
-    $lq = Tool 'list_app_commands' @{ query = 'quick action' }
+    $lq = Tool 'list_app_commands' @{ query = 'quick_action' }
     Check 'list_app_commands: Suche query (#527)' (-not $lq.err -and @($lq.data.commands).Count -ge 1 -and @($lq.data.commands | Where-Object { $_.id -notlike '*quick_action*' }).Count -eq 0) $lq.text
     $sg = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN' } }
     $taskT = @($sg.data.types | Where-Object name -eq 'Task')[0]

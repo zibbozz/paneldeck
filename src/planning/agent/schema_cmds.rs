@@ -947,7 +947,9 @@ mod tests {
         for step in u.result["undo"].as_array().unwrap() {
             run(&ctx, step["command"].as_str().unwrap(), step["args"].clone()).unwrap();
         }
-        assert_eq!(wf::list_transitions(&f.c, spike).unwrap(), before);
+        // Gegenbefehl legt die Übergänge neu an (neue Kennungen): verglichen werden die Definitionen.
+        let defs = |v: Vec<wf::Transition>| v.into_iter().map(|t| t.def).collect::<Vec<_>>();
+        assert_eq!(defs(wf::list_transitions(&f.c, spike).unwrap()), defs(before));
         let u = run(&ctx, "tickets.status.update", json!({"status": review, "name": "QA", "category": "done"})).unwrap();
         for step in u.result["undo"].as_array().unwrap() {
             run(&ctx, step["command"].as_str().unwrap(), step["args"].clone()).unwrap();

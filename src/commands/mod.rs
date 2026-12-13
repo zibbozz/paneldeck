@@ -491,9 +491,13 @@ mod tests {
         assert!(mk["params"].as_array().unwrap().iter().any(|p| p["name"] == "project" && p["required"] == json!(true)));
         let reads = list(&json!({"level": "read"}), McpLevel::Manage, true).unwrap();
         assert!(reads["commands"].as_array().unwrap().iter().all(|c| c["level"] == "read"));
-        let q = list(&json!({"query": "quick action", "include_params": false}), McpLevel::Manage, true).unwrap();
+        // Gesucht wird in Kennung und Beschreibung (`tickets.schema.get` nennt Quick Actions in der Beschreibung).
+        let q = list(&json!({"query": "quick_action", "include_params": false}), McpLevel::Manage, true).unwrap();
         let ids: Vec<&str> = q["commands"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
-        assert!(!ids.is_empty() && ids.iter().all(|i| i.contains("quick_action")), "{ids:?}");
+        assert!(ids.len() == 4 && ids.iter().all(|i| i.contains("quick_action")), "{ids:?}");
+        let q2 = list(&json!({"query": "Quick Action"}), McpLevel::Manage, true).unwrap();
+        let ids2: Vec<&str> = q2["commands"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+        assert!(ids2.contains(&"tickets.quick_action.create") && ids2.contains(&"tickets.schema.get") && !ids2.contains(&"tickets.type.reorder"), "{ids2:?}");
         assert!(q["commands"][0].get("params").is_none());
         let simple = list(&json!({}), McpLevel::Manage, false).unwrap();
         assert!(simple["commands"].as_array().unwrap().iter().all(|c| c["available"] == json!(false)));
