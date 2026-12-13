@@ -340,12 +340,12 @@ pub fn map_history_with(history: &[ChatMsg], imgs: Option<SendImages>) -> (Vec<C
         }
         let own_images: Vec<llm::ImagePart> = if mrole == store::Role::User { own.into_iter().map(|(_, p)| p).collect() } else { Vec::new() };
         if let Some(prev) = msgs.last_mut().filter(|p: &&mut ChatMessage| p.role == Role::User && r == Role::User) {
-            prev.content = if std::mem::take(&mut after_summary) {
-                super::compact::with_user_message(&prev.content, &m.content)
-            } else {
-                format!("{}\n\n{}", prev.content.trim_end(), m.content)
-            };
+            // Eine Zusammenfassung direkt hinter der Nutzer-Nachricht ihrer Runde (Schnitt mitten in einer Runde, #541) kommt
+            // als `<summary>`-Block dazu.
+            let body = if summary { super::compact::summary_block(&m.content) } else { m.content.clone() };
+            prev.content = if std::mem::take(&mut after_summary) { super::compact::with_user_message(&prev.content, &body) } else { format!("{}\n\n{body}", prev.content.trim_end()) };
             prev.images.extend(own_images);
+            after_summary = summary;
             continue;
         }
         after_summary = summary;
@@ -414,7 +414,7 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
     } else {
         policy
     };
-    let scale = if cx.token_scale.is_finite() { cx.token_scale.clamp(1.0, 4.0) } else { 1.0 };
+    let scale = super::context::budget_scale(cx.token_scale);
     let tokens_of = |tools: &[llm::ToolSpec]| if tools.is_empty() { 0 } else { llm::tokens::estimate_tokens(&serde_json::to_string(tools).unwrap_or_default()) };
     let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
     let mut system = system_prompt(policy, model, cx);
@@ -504,8 +504,12 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let image_note = (!send_images && history[round.min(history.len())..].iter().any(|m| logic::sendable(m) && !m.images.is_empty())).then(|| super::images::no_vision_note(lang, &super::images::suitable_models(&cx.servers)));
     // Alle Rechnungen in geschätzten Tokens: zählt der Server mehr als geschätzt (Faktor aus der letzten Antwort),
     // ist entsprechend weniger Platz.
-    let scale = if cx.token_scale.is_finite() { cx.token_scale.clamp(1.0, 4.0) } else { 1.0 };
+    // Zwei Faktoren (#540): `shown` (Abgleich mit dem Server, darf unter 1 fallen) für die Anzeige, `scale` (mit
+    // Sicherheitsabstand unter 1) für alles, was Platz bemisst – so läuft eine Anfrage nie über den echten Kontext.
+    let shown = super::context::display_scale(cx.token_scale);
+    let scale = super::context::budget_scale(cx.token_scale);
     let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
+    let real_shown = |n: usize| (n as f64 * shown as f64).ceil() as usize;
     let PromptPlan { system, tools, sys_tokens, tool_tokens, ctx_len, .. } = plan_prompt(server, model, &policy, cx);
     let mut messages = Vec::with_capacity(hist.len() + 1);
     messages.push(ChatMessage::new(Role::System, system));
@@ -537,10 +541,14 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let first = llm::tokens::first_turn(&messages);
     // Die Zusammenfassung (#359) bleibt wie der Systemprompt: fällt ihre Runde der Kürzung zum Opfer, kommt sie vor die
     // erste behaltene Nachricht (die Kürzung macht dafür Platz).
+    // (#541: Auch eine Zusammenfassung, die mit der Aufgabe ihrer Runde verschmolzen ist, bleibt, wenn diese Runde wegfällt.)
     let pinned = (start > first)
-        .then(|| origin.first().and_then(|&i| history.get(i)).filter(|m| m.summary.is_some() && !m.compacted))
-        .flatten()
-        .map(|m| super::compact::summary_block(&m.content));
+        .then(|| {
+            let kept_from = origin.get(start - first).copied()?;
+            let s = super::compact::active_summary(history).filter(|s| *s < kept_from)?;
+            Some(super::compact::summary_block(&history[s].content))
+        })
+        .flatten();
     if let Some(block) = &pinned {
         let extra = llm::tokens::estimate_tokens(block) + 16;
         start = start.max(llm::tokens::trim_to_budget(&messages, budget.saturating_sub(tool_tokens).saturating_sub(extra)));
@@ -549,8 +557,10 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let context_start = (start > first).then(|| origin.get(start - first).copied()).flatten();
     let mut messages = llm::tokens::visible(&messages, start);
     if let Some(block) = pinned {
-        if let Some(m) = messages.get_mut(first).filter(|m| m.role == Role::User) {
-            m.content = super::compact::with_user_message(&block, &m.content);
+        // Beginnt der behaltene Teil mit einer Antwort (Schnitt mitten in einer Runde, #541), steht der Block allein davor.
+        match messages.get_mut(first).filter(|m| m.role == Role::User) {
+            Some(m) => m.content = super::compact::with_user_message(&block, &m.content),
+            None => messages.insert(first.min(messages.len()), ChatMessage::new(Role::User, block)),
         }
     }
     // Plan-Runde (#358): die Regeln der Stufe zusätzlich an die letzte Nutzer-Nachricht (nur in der Anfrage) – kleine
@@ -569,14 +579,14 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let request = ChatRequest { model: model.to_string(), messages, tools, temperature: cfg.temperature, num_ctx, num_predict, max_tokens: None, id_slot };
     // Für die Anzeige in echten Tokens (mit dem Abgleich hochgerechnet).
     let parts = ContextParts {
-        system: real(sys_tokens),
-        tools: real(tool_tokens),
-        history: real(prompt_estimate.saturating_sub(sys_tokens + tool_tokens)),
+        system: real_shown(sys_tokens),
+        tools: real_shown(tool_tokens),
+        history: real_shown(prompt_estimate.saturating_sub(sys_tokens + tool_tokens)),
         max: ctx_len,
         reserve: ctx_len.saturating_sub(budget_real as u32),
         dropped: context_start.is_some(),
-        scale,
-        notes: real(notes_tokens),
+        scale: shown,
+        notes: real_shown(notes_tokens),
     };
     let knowledge = cx.knowledge.clone().filter(|k| k.mode == crate::knowledge::api::ChatMode::Auto).and_then(|k| {
         let q = history.get(round).filter(|m| m.role == store::Role::User).map(|m| m.content.trim().to_string()).filter(|q| !q.is_empty())?;
@@ -795,8 +805,13 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
             }
             StreamEvent::Done { prompt_tokens, completion_tokens, finish_reason } => {
                 ended = true;
+                // Eingabe-Tokens einschließlich des Zwischenspeichers des Servers (#540): llama.cpp meldet in `usage` je nach
+                // Version nur die neu verarbeiteten, `timings.cache_n` die übernommenen.
+                let prompt_tokens = super::agent_mode::prompt_with_cache(prompt_tokens, server_times.as_ref());
                 let measured = super::agent_mode::Measured { ttft_ms: ttft, total_ms: start.elapsed().as_millis() as u64, load_ms: (loaded_ms >= 100).then_some(loaded_ms), prompt_tokens, completion_tokens };
                 send(TurnEvent::Stats(super::agent_mode::stats_of(&measured, server_times.as_ref())));
+                // Ollama zählt nur neu verarbeitete Tokens – dort darf der Abgleich nicht unter 1 fallen.
+                send(TurnEvent::CountIncludesCache(p.endpoint.kind != llm::ServerKind::Ollama));
                 send(TurnEvent::Usage { prompt_tokens, completion_tokens });
 
                 let cut = finish_reason.as_deref() == Some("length");
@@ -1229,6 +1244,56 @@ mod tests {
         assert!(matches!(ev.get(1), Some(TurnEvent::Context(p)) if p.max == 8192 && p.reserve == 2048 && p.total() > 0), "dann die Aufteilung: {ev:?}");
         // Ollama: die Antwort bekommt nur die Reserve (25 % von 8192)
         assert!(seen.contains("\"num_predict\":2048"), "{seen}");
+    }
+
+    /// #540: llama.cpp meldet in `usage` nur die neu verarbeiteten Tokens, `timings.cache_n` die übernommenen – die Eingabe
+    /// zählt beides (Anzeige, Abgleich und Statistik der Antwort).
+    #[test]
+    fn usage_counts_the_prompt_tokens_taken_from_the_servers_cache() {
+        use crate::llm::http::{fake::{Canned, Fake}, Method};
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":3},\"timings\":{\"cache_n\":950,\"prompt_n\":50,\"prompt_ms\":10.0,\"predicted_n\":3,\"predicted_ms\":5.0}}\n\ndata: [DONE]\n\n";
+        let fake = Arc::new(Fake::default().with(Method::Post, "http://localhost:1234/v1/chat/completions", Canned::ok(body)));
+        let b = LlmBackend::with_transport(fake);
+        let h = b.start(&meta(), &[msg(store::Role::User, "hi")], &cx(vec![server("http://localhost:1234/v1", ServerKind::OpenAi)]), Arc::new(|| {}));
+        let mut ev = Vec::new();
+        while let Ok(e) = h.rx.recv_timeout(Duration::from_secs(20)) {
+            let end = matches!(e, TurnEvent::Done | TurnEvent::Error(_));
+            ev.push(e);
+            if end {
+                break;
+            }
+        }
+        assert!(ev.contains(&TurnEvent::Usage { prompt_tokens: Some(1000), completion_tokens: Some(3) }), "{ev:?}");
+        assert!(ev.contains(&TurnEvent::CountIncludesCache(true)), "{ev:?}");
+        let stats = ev.iter().find_map(|e| if let TurnEvent::Stats(s) = e { Some(s.clone()) } else { None }).expect("Statistik");
+        assert_eq!((stats.prompt_tokens, stats.cached_tokens), (Some(1000), Some(950)));
+    }
+
+    /// #540: Mit einem Abgleich unter 1 passt mehr Verlauf in die Anfrage – aber, in echten Tokens mit dem ungünstigsten
+    /// Faktor (der Abgleich selbst, höchstens um den Sicherheitsabstand zu hoch angesetzt), nie mehr als der echte Platz.
+    #[test]
+    fn a_calibrated_scale_below_one_never_lets_the_request_exceed_the_real_context() {
+        let mut s = server("http://localhost:1234/v1", ServerKind::OpenAi);
+        s.set_model_cfg(LlmModel { context_length: Some(4096), ..LlmModel::named("m1") });
+        let mut hist = Vec::new();
+        for i in 0..40 {
+            hist.push(msg(store::Role::User, &format!("question {i} {}", "q".repeat(200))));
+            hist.push(msg(store::Role::Assistant, &"a".repeat(300)));
+        }
+        let budget_real = 4096usize * 75 / 100;
+        let one = prepare(&meta(), &hist, &cx(vec![s.clone()])).unwrap();
+        for scale in [0.6f32, 0.7, 0.9, 1.0, 2.5] {
+            let mut c = cx(vec![s.clone()]);
+            c.token_scale = scale;
+            let p = prepare(&meta(), &hist, &c).unwrap();
+            // Was das Modell wirklich bekommt, geschätzt (ohne Abgleich) und mit dem Abgleich auf echte Tokens gebracht.
+            let est = p.prompt_estimate as f64;
+            assert!(est * scale as f64 <= budget_real as f64 + 8.0, "{scale}: {est} × {scale} > {budget_real}");
+            assert_eq!(p.parts.scale, scale, "die Anzeige rechnet mit dem Abgleich selbst");
+            if scale < 1.0 {
+                assert!(p.history_budget > one.history_budget, "{scale}: mehr Platz");
+            }
+        }
     }
 
     #[test]

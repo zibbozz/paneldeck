@@ -155,6 +155,8 @@ pub struct ChatState {
     /// So viel mehr Tokens zählt der Server als geschätzt (`prompt_tokens / Schätzung`, 1,0–4,0); geht als
     /// `TurnContext::token_scale` in die nächste Anfrage. Nicht gespeichert.
     pub token_scale: f32,
+    /// Zählt der Server zwischengespeicherte Tokens in `usage` mit (#540)? Nur dann darf `token_scale` unter 1 fallen.
+    count_exact: bool,
     /// Angehalten, weil kein Platz mehr im Kontext war: „Weiter“ startet gleich die nächste Anfrage (mit neu
     /// berechnetem Platz), statt wartende Aufrufe auszuführen.
     context_pause: bool,
@@ -327,6 +329,7 @@ impl ChatState {
             budget_scale: 1.0,
             prompt_estimate: None,
             token_scale: 1.0,
+            count_exact: true,
             context_pause: false,
             approval_target: None,
             approval_preview: None,
@@ -967,7 +970,7 @@ impl ChatState {
 
     /// Größe der laufenden Runde in geschätzten Tokens (wie das Backend schätzt).
     fn round_tokens(&self) -> usize {
-        self.file.messages[logic::last_user(&self.file.messages).unwrap_or(0)..].iter().filter(|m| logic::sendable(m)).map(|m| logic::msg_tokens(m) + super::images::image_tokens(&m.images, &self.file.images)).sum()
+        self.file.messages[logic::last_user(&self.file.messages).unwrap_or(0)..].iter().filter(|m| logic::sendable(m) && !m.compacted).map(|m| logic::msg_tokens(m) + super::images::image_tokens(&m.images, &self.file.images)).sum()
     }
 
     /// Wie groß ein neues Werkzeug-Ergebnis höchstens sein darf (Bytes): [`tools::MAX_RESULT_BYTES`], bei bekanntem
@@ -986,7 +989,7 @@ impl ChatState {
         match self.history_budget {
             None => limit,
             Some(b) => {
-                let b = (b as f64 * self.budget_scale as f64 / self.token_scale.max(1.0) as f64) as usize;
+                let b = (b as f64 * super::context::budget_scale(self.budget_scale) as f64 / super::context::budget_scale(self.token_scale) as f64) as usize;
                 (b.saturating_sub(self.round_tokens()) * 3 / 2).min(limit)
             }
         }
@@ -1004,6 +1007,10 @@ impl ChatState {
         let newest_image = (from..to).rev().find(|i| self.file.messages[*i].role == Role::Tool && !self.file.messages[*i].images.is_empty());
         for i in from..to {
             let m = &mut self.file.messages[i];
+            // Kompaktierte Originale (#541) bleiben, wie sie sind (sie gehen nicht mehr an das Modell).
+            if m.compacted {
+                continue;
+            }
             if m.role == Role::Tool && m.content.len() > short.len() {
                 m.content = short.clone();
                 any = true;
@@ -1526,11 +1533,15 @@ impl ChatState {
                 TurnEvent::ContextStart(c) => self.file.context_start = logic::clamp_context_start(Some(c), i),
                 TurnEvent::Usage { prompt_tokens, completion_tokens } => {
                     self.usage = Some((prompt_tokens, completion_tokens));
-                    // Abgleich: so viel mehr zählt der Server als geschätzt (nie weniger als die Schätzung annehmen).
+                    // Abgleich (#540): so viel mehr (oder weniger) zählt der Server als geschätzt. Unter 1 nur mit einer Zählung
+                    // einschließlich Zwischenspeicher, nie unter `MIN_SCALE`; unglaubwürdige Zahlen ändern nichts.
                     if let (Some(real), Some(est)) = (prompt_tokens, self.prompt_estimate.filter(|e| *e > 0)) {
-                        self.token_scale = (real as f32 / est as f32).clamp(1.0, 4.0);
+                        if let Some(s) = super::context::calibrate(real, est, self.count_exact) {
+                            self.token_scale = s;
+                        }
                     }
                 }
+                TurnEvent::CountIncludesCache(b) => self.count_exact = b,
                 TurnEvent::Budget { history, prompt } => {
                     self.history_budget = Some(history);
                     self.budget_scale = self.token_scale;
@@ -2364,15 +2375,52 @@ mod tests {
         // Der Platz wurde noch mit Faktor 1 gerechnet: jetzt gilt nur noch 1000 / 2,5
         let expect = ((1_000.0f64 / 2.5) as usize).saturating_sub(c.round_tokens()) * 3 / 2;
         assert_eq!(c.result_cap(), expect.min(tools::MAX_RESULT_BYTES));
-        // Weniger als geschätzt: nie unter 1; mehr als 4: höchstens 4
-        for (real, want) in [(50u32, 1.0f32), (10_000, 4.0)] {
+        // Weniger als geschätzt (Zählung einschließlich Zwischenspeicher): bis 0,6 herunter; mehr als 4: höchstens 4;
+        // unglaubwürdig wenig (unter der Hälfte): der Faktor bleibt.
+        for (real, want) in [(70u32, 0.7f32), (50, 0.6), (10_000, 4.0), (40, 1.0)] {
             let b = Script::new(vec![vec![TurnEvent::Budget { history: 1_000, prompt: 100 }, TurnEvent::Usage { prompt_tokens: Some(real), completion_tokens: None }, TurnEvent::Done]]);
             let mut c = ChatState::new(ChatFile::default(), None);
             c.draft = "q".into();
             c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
             c.poll();
-            assert_eq!(c.token_scale, want);
+            assert!((c.token_scale - want).abs() < 1e-6, "{real}: {}", c.token_scale);
         }
+        // Ollama zählt nur neu verarbeitete Tokens: dort nie unter 1.
+        let b = Script::new(vec![vec![TurnEvent::Budget { history: 1_000, prompt: 100 }, TurnEvent::CountIncludesCache(false), TurnEvent::Usage { prompt_tokens: Some(70), completion_tokens: None }, TurnEvent::Done]]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        c.draft = "q".into();
+        c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
+        c.poll();
+        assert_eq!(c.token_scale, 1.0);
+    }
+
+    /// #540: Mit einem Abgleich unter 1 bleibt die Zahl nach dem Kompaktieren in derselben Größenordnung wie die des
+    /// Servers (kein Sprung zwischen Zählung und Schätzung), und der Platz für Ergebnisse bleibt vorsichtig.
+    #[test]
+    fn a_calibrated_estimate_matches_the_servers_count_and_the_room_stays_cautious() {
+        use super::super::context::{budget_scale, calibrate, display_scale, fill, ContextParts};
+        // Der Server zählt 700 für eine Anfrage, die Paneldeck mit 1000 schätzt.
+        let s = calibrate(700, 1000, true).unwrap();
+        assert!((s - 0.7).abs() < 1e-6);
+        let parts = |scale: f32| {
+            let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
+            ContextParts { system: real(300), tools: real(100), history: real(600), max: 8192, reserve: 2048, dropped: false, scale, notes: 0 }
+        };
+        let server = fill(Some(&parts(s)), Some((Some(700), None)), false).unwrap();
+        let after = fill(Some(&parts(s)), None, false).unwrap();
+        assert!(server.used.abs_diff(after.used) <= 3, "{} vs {}", server.used, after.used);
+        let old = fill(Some(&parts(1.0)), None, false).unwrap();
+        assert!(old.used > after.used, "ohne Abgleich unter 1 hätte die Schätzung zu hoch gelegen");
+        // Vorsicht beim Bemessen: nur die Hälfte des Abstands, nie unter 0,8; Anzeige bis 0,6.
+        assert!((budget_scale(0.6) - 0.8).abs() < 1e-6 && (budget_scale(0.7) - 0.85).abs() < 1e-6);
+        assert_eq!((display_scale(0.1), budget_scale(0.1), budget_scale(2.0), budget_scale(f32::NAN)), (0.6, 0.8, 2.0, 1.0));
+        // Der Platz für Ergebnisse wächst mit dem Abgleich, aber höchstens um den Sicherheitsabstand.
+        let mut c = ChatState::new(ChatFile::default(), None);
+        c.history_budget = Some(10_000);
+        let base = c.result_cap_with(usize::MAX);
+        c.token_scale = 0.6;
+        let bigger = c.result_cap_with(usize::MAX);
+        assert!(bigger > base && bigger as f64 <= base as f64 / 0.8 + 3.0, "{base} → {bigger}");
     }
 
     #[test]

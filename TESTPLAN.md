@@ -2493,6 +2493,44 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, E
 - [ ] **Ältere Version:** Datenordner mit `"mcp_level":"Manage"` in einer 3.11.0 öffnen → Stufe *Aus* (kein Absturz, Datei sonst unverändert gelesen).
 - [ ] **Englisch/Deutsch:** alle neuen Texte (Knopf, Hinweise, Titelleisten-Tooltip, Fehlermeldungen `manage_level`/`never_for_agents`/`unknown_command`) in beiden Sprachen.
 - [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Stufe „Verwalten“* direkt nach *Die Stufen* hebt den Knopf *Verwalten* hervor; *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+## 157 · Kontext-Füllstand und Kompaktieren (#540, #541, 3.12.0)
+
+Mit einem **echten llama.cpp-Modell** (kein Fake), Chat mit Werkzeugen (Agentenmodus oder Steuern), Füllstand in der Kopfzeile.
+
+- [ ] **Füllstand ruhig (#540):** Einen längeren Chat führen (mehrere Antworten, damit der Zwischenspeicher des Servers greift). Nach jeder Antwort steht der Füllstand ohne `~`; Tooltip „Quelle: Zählung des Servers …“. In `chats/<id>.json` → `stats.prompt_tokens` der letzten Antwort ist mindestens `stats.cached_tokens` (Eingabe **einschließlich** Zwischenspeicher, nicht nur der neu verarbeitete Teil) und stimmt mit der Zahl im Füllstand überein (Füllstand = Eingabe + Antwort).
+- [ ] **Kein Sprung beim Kompaktieren (#540):** Füllstand vor dem Kompaktieren notieren (z. B. 35 %), *Kompaktieren* drücken. Direkt danach zeigt der Füllstand die Schätzung mit `~` (Tooltip: „abgeglichen mit der letzten Zählung des Servers“) und liegt **sichtbar niedriger** als vorher; er springt nicht erst hoch (44 %) und dann wieder herunter. Nach der nächsten Antwort steht wieder die Zählung des Servers, und sie weicht nur wenig (wenige Prozent) von der Schätzung davor ab. Vergleich: `stats.prompt_tokens` der letzten Antwort vor dem Kompaktieren mit dem der ersten danach.
+- [ ] **Abgleich unter 1 (#540):** Erste Anfrage eines neuen Chats mit viel Fließtext: Die Schätzung liegt über der Zählung des Servers; nach der Antwort sinkt `~`-Schätzung (z. B. nach *Leeren*/Kompaktieren) entsprechend, nicht unter 60 % der ungeglichenen Schätzung. Mit einem Ollama-Modell: Der Abgleich fällt nie unter 1 (Ollama zählt nur neu verarbeitete Tokens), die Schätzung bleibt vorsichtig.
+- [ ] **Kein Überlauf (#540):** Einen Chat bis nahe an die Kontextlänge füllen (kleines `context_length`, z. B. 8192): Die Antworten kommen weiter, es erscheint kein Server-Fehler „Kontext überschritten“; ältere Nachrichten fallen erst heraus, wenn der Füllstand wirklich voll ist (Marker „Ältere Nachrichten sieht das Modell nicht mehr“).
+- [ ] **Lohnt sich (#541):** Kurzen Chat mit drei kleinen Runden mit *Kompaktieren* behandeln → Meldung „Nicht kompaktiert. Lohnt sich nicht: …“, der Chat ist unverändert (keine Zusammenfassungs-Karte). Langen Chat → Karte „Kompaktiert – N ältere Nachrichten zusammengefasst“ mit „~X → ~Y Tokens (−Z %), geschätzt“, Y höchstens halb so groß wie X.
+- [ ] **Länge der Zusammenfassung (#541):** Bei einem Chat mit sehr viel Stoff (> 20.000 Tokens) ist die Zusammenfassung höchstens rund 1.500 Tokens (ca. 900 Wörter) lang; bei wenig Stoff etwa ein Viertel. Mit einem Denk-Modell (Qwen3, DeepSeek-R1): *Kompaktieren* klappt, ohne „Das Modell hat seinen Platz für die Antwort mit Nachdenken verbraucht“.
+- [ ] **Lange Agent-Runde (#541):** Eine Aufgabe mit vielen Werkzeug-Schritten (z. B. 20 × `read_file` großer Dateien), nach dem Ende *Kompaktieren* → es geht (Knopf aktiv). Die Aufgabe (erste Nutzer-Nachricht) bleibt sichtbar vor der Karte, die Schritte davor sind kompaktiert („Original anzeigen“), die letzten Schritte bleiben. Eine Folgefrage („Was hast du geändert?“) beantwortet das Modell sinnvoll. *Antwort neu erzeugen* wiederholt die ganze Runde.
+- [ ] **Tooltip von *Kompaktieren* (#541):** zeigt „Verlauf ~X Tokens, davon jetzt kompaktierbar ~Y … Systemprompt und Werkzeuge (~Z) lassen sich nicht kompaktieren“ (englisch/deutsch je Sprache). Bei kleinem Chat bleibt der Knopf gesperrt („Noch nichts zu kompaktieren …“).
+- [ ] **Ältere Chats (#541):** Chat-Datei aus 3.11.0 mit Zusammenfassung lädt unverändert (Karte ohne Zeile „Tokens vorher → nachher“); mit 3.11.0 geöffnete Datei mit `tokens_before`/`tokens_after` lädt (Felder ignoriert).
+- [ ] **Automatisch (#541):** *Automatisch kompaktieren* an, langer Chat über der Schwelle → es wird kompaktiert und die Anfrage läuft; bei zu wenig Stoff erscheint (statt Endlosschleife) einmal „Nicht kompaktiert …“ und die Anfrage läuft wie bisher.
+
+## 156 · Schema-Änderungen von Agenten rückgängig machen (#545, 3.12.0)
+
+Vorbereitung: wie Abschnitt 153 (Kopie der .exe mit eigenem Datenordner, Schein-`USERPROFILE`, Expertenmodus an, Ticket-Projekt *PAN* mit Typ *Task*, Agent mit Stufe *Verwalten* in *PAN*, `run_app_command` über MCP). Der Eintrag gilt nur bis zum Neustart (Aufrufprotokoll im Speicher).
+
+**MCP:**
+
+- [ ] **Ändern:** `tickets.type.update {type: <Task>, name: "Aufgabe", color: "#aa0000"}` → Antwort mit `undo`; Toast mit dem Agenten als Quelle; im Aufrufprotokoll steht die Zeile `run_app_command  tickets.type.update · …` (Info nennt Befehl und Kurztext).
+- [ ] **Lesen/keine Änderung:** `tickets.schema.get` und `tickets.workflow.enable` bei schon aktivem Workflow → Zeile im Protokoll **ohne** Knopf.
+- [ ] **Datenformat:** `mcp-log.jsonl` zeigt für diese Aufrufe dieselben Felder wie bisher (kein `undo`-Feld); `settings.json`/`state.json` unverändert.
+
+**Maus/Tastatur:**
+
+- [ ] **Knopf:** Einstellungen → Agenten → *Aufrufprotokoll*: unter der Symbolleiste steht der Hinweis auf „Rückgängig“; die Zeile der Typ-Änderung hat rechts daneben einen Knopf *Rückgängig* (aktiv), Tooltip „Stellt den Stand vor der Änderung des Agenten wieder her. Läuft als du, nicht als Agent.“
+- [ ] **Rückgängig:** Klick → Typ heißt wieder *Task* mit alter Farbe (Ticket-Einstellungen/Board prüfen, ohne Neustart sichtbar); Toast „Rückgängig gemacht: …“; die Zeile ist durchgestrichen, Knopf grau *Rückgängig gemacht*; ein zweiter Klick ist nicht möglich.
+- [ ] **Mehrere Schritte:** `tickets.workflow.allow_all` → Rückgängig stellt die vorherigen Übergänge wieder her (Workflow-Editor).
+- [ ] **Veraltet:** Agent ändert denselben Typ zweimal hintereinander → der Knopf der **älteren** Zeile ist grau, Tooltip „Nicht mehr möglich: … erneut geändert …“ (Sprache umstellen: Deutsch/Englisch); der Knopf der neueren Zeile geht, danach auch der der älteren (neueste zuerst).
+- [ ] **Von Hand geändert:** Agent ändert den Typ, du benennst ihn danach in den Ticket-Einstellungen um → Knopf grau mit demselben Hinweis; nichts wird überschrieben.
+- [ ] **Anderes Element:** Änderungen an zwei verschiedenen Typen → beide Knöpfe aktiv, in beliebiger Reihenfolge.
+- [ ] **Anlegen:** `tickets.type.create`/`tickets.status.create` → Zeile mit grauem Knopf *Rückgängig*; Tooltip „Neu Angelegtes hat kein Rückgängig: Agenten löschen nichts. Wenn du es nicht brauchst, lösche es von Hand.“; von Hand löschen funktioniert wie bisher.
+- [ ] **Reihenfolge/Status/Verknüpfungstyp/Quick Action:** je ein `*.reorder`, `tickets.status.update`, `tickets.link_type.update`, `tickets.quick_action.update` → Rückgängig stellt Reihenfolge bzw. Werte wieder her; Hinweis bei Auswahlfeldern mit geänderten Werten: Tooltip nennt, dass neu vergebene Kennungen nicht zurückkommen.
+- [ ] **Leeren:** *Leeren* im Aufrufprotokoll entfernt die Einträge samt Knöpfen; kein Absturz.
+- [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Agenten-Änderungen rückgängig machen* direkt nach *Aufrufprotokoll* hebt den Hinweis unter der Symbolleiste hervor (Seite *Aufrufprotokoll* öffnet sich); *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+- [ ] **Englisch/Deutsch:** alle Texte (Hinweis, Knopf, drei Tooltips, Toasts) in beiden Sprachen.
 
 ## 155 · App-Befehle: Todo-Liste, Kalender und Reiter „Zeit“ (#527, 3.12.0)
 

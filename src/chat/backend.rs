@@ -36,6 +36,9 @@ pub enum TurnEvent {
     Context(super::context::ContextParts),
     /// Verbrauch der Anfrage laut Server (Tokens der Eingabe und der Antwort), kurz vor `Done`.
     Usage { prompt_tokens: Option<u32>, completion_tokens: Option<u32> },
+    /// Zählt der Server in `Usage` zwischengespeicherte Tokens mit (#540; kommt direkt vor `Usage`)? Nur dann darf der
+    /// Abgleich der Schätzung unter 1 fallen.
+    CountIncludesCache(bool),
     /// Statistik der Antwort (#328): Tokens, Geschwindigkeit, Zeiten (genau vom Server oder gemessen), kurz vor `Done`.
     Stats(super::agent_mode::MsgStats),
 
