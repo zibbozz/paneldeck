@@ -439,7 +439,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, st: &mut MdState, revision: u64, byt
         egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 12, bottom: 24 }).show(ui, |ui| {
             ui.set_max_width((area.width() - 36.0).clamp(80.0, 920.0));
             let start = ui.cursor().top();
-            let ropts = RenderOpts { local_links: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
+            let ropts = RenderOpts { local_links: true, copy_button: Some(lang.t("Kopieren", "Copy")), selectable: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
             let mut ext = Ext { images: &mut st.images, pics: &mut st.pics, tick: &mut st.tick, code_seen: Vec::new(), doc: cx.doc, lang, cmds: &mut *cmds, base: cx.base, memory: cx.memory, ctx: ui.ctx().clone() };
             let o = markdown::render_ext(ui, &doc, &ropts, &mut ext);
             st.tops = o.block_tops.iter().map(|t| t - start).collect();

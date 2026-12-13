@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [3.12.0] - WIP
+
+### Added
+
+- Local AI chat (#539): the context menu of a message text now also offers **Copy message** (the Markdown source of the message; also for your own messages).
+
+### Fixed
+
+- **Local AI chat: message text can be selected and copied** (#539). Text of your own and the model's messages (paragraphs, headings, lists, quotes, code blocks, tables, tool parameters and results) can be selected with the mouse – also across paragraphs – and copied with Ctrl+C or *Copy* in the right-click menu. Clicking empty space in the history still focuses the input. The same selection works in the Markdown view of the editor.
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -1101,6 +1111,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...HEAD
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0

@@ -7,6 +7,16 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.12.0] - WIP
+
+### Added
+
+- Lokaler KI-Chat (#539): Das Rechtsklick-Menü eines Nachrichtentexts bietet jetzt auch **Nachricht kopieren** (Markdown-Quelltext der Nachricht; auch bei eigenen Nachrichten).
+
+### Fixed
+
+- **Lokaler KI-Chat: Nachrichtentext lässt sich markieren und kopieren** (#539). Der Text eigener und der Modell-Nachrichten (Absätze, Überschriften, Listen, Zitate, Codeblöcke, Tabellen, Werkzeug-Parameter und -Ergebnisse) lässt sich mit der Maus markieren – auch über mehrere Absätze – und mit Strg+C oder *Kopieren* im Rechtsklick-Menü kopieren. Ein Klick in leeren Raum des Verlaufs fokussiert weiter die Eingabe. Dieselbe Markierung gilt in der Markdown-Ansicht des Editors.
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -1101,6 +1111,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...HEAD
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0

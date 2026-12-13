@@ -243,11 +243,10 @@ pub(super) fn bubble_galley(ui: &Ui, text: &str, color: Color32, wrap: f32) -> A
 }
 
 /// Klick auf einen Platzhalter in einer eigenen Nachricht (Galerie an `origin`, Fläche `rect`): Popup öffnen.
-pub(super) fn bubble_clicks(ui: &mut Ui, session: u64, id: Id, rect: Rect, galley: &Galley, origin: Pos2, text: &str) {
+pub(super) fn bubble_clicks(ui: &mut Ui, session: u64, r: &egui::Response, galley: &Galley, origin: Pos2, text: &str) {
     if images::tokens(text).is_empty() {
         return;
     }
-    let r = ui.interact(rect, id, Sense::click());
     hover(ui, galley, origin, text);
     if r.clicked()
         && let Some(n) = r.interact_pointer_pos().and_then(|p| hit(galley, origin, text, p))
