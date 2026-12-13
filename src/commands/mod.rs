@@ -619,7 +619,8 @@ mod tests {
         assert!(ids2.contains(&"tickets.quick_action.create") && ids2.contains(&"tickets.schema.get") && !ids2.contains(&"tickets.type.reorder"), "{ids2:?}");
         assert!(q["commands"][0].get("params").is_none());
         let simple = list(&json!({}), McpLevel::Manage, false).unwrap();
-        assert!(simple["commands"].as_array().unwrap().iter().filter(|c| c["area"] == AREA_TICKETS).all(|c| c["available"] == json!(false)));
+        // Im einfachen Modus fehlen nur die Befehle des Expertenmodus (andere Bereiche gibt es in beiden Modi).
+        assert!(simple["commands"].as_array().unwrap().iter().filter(|c| c["expert_only"] == json!(true)).all(|c| c["available"] == json!(false)));
         // Todo-Liste (#527): ändernde Befehle nur im einfachen Modus, Lesen in beiden.
         let avail = |l: &Value, id: &str| l["commands"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["available"].clone();
         assert_eq!((avail(&simple, "todo.card.update"), avail(&all, "todo.card.update")), (json!(true), json!(false)));

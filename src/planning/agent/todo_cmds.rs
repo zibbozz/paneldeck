@@ -64,8 +64,29 @@ fn no_tag(ctx: &Ctx, id: i64) -> ToolError {
     ctx.err("not_found", format!("Den Tag {id} gibt es nicht (siehe todo.tag.list)"), format!("There is no tag {id} (see todo.tag.list)"))
 }
 
+/// Kennung > 0 (#550): keine Zahl oder ≤ 0 = `bad_args`, nie still auf 1 geklemmt (wie `todo_id`).
+fn opt_id(a: &Args, k: &str) -> Result<Option<i64>, ToolError> {
+    match a.get(k) {
+        None => Ok(None),
+        Some(v) => v.as_i64().filter(|n| *n > 0).map(Some).ok_or_else(|| a.ctx.bad(format!("{k} muss eine Kennung größer 0 sein"), format!("{k} must be an id greater than 0"))),
+    }
+}
+
 fn req_id(a: &Args, k: &str) -> Result<i64, ToolError> {
-    a.opt_int(k, 1, i64::MAX)?.ok_or_else(|| a.ctx.bad(format!("{k} fehlt"), format!("{k} is missing")))
+    opt_id(a, k)?.ok_or_else(|| a.ctx.bad(format!("{k} fehlt"), format!("{k} is missing")))
+}
+
+/// Namen und Titel mit Steuer- oder Richtungszeichen (#550) werden abgelehnt statt entschärft gespeichert.
+fn plain(ctx: &Ctx, k: &str, s: &str) -> Result<(), ToolError> {
+    if crate::hooks::has_deceptive_chars(s) {
+        return Err(ctx.bad(format!("{k}: Steuer- oder Richtungszeichen sind nicht erlaubt"), format!("{k}: control or text-direction characters are not allowed")));
+    }
+    Ok(())
+}
+
+/// Neutrale Antwort, wenn ein Tag-Name nicht geht (#550): vergeben – auch von einem Tag, den der Agent nicht sieht.
+fn name_taken(ctx: &Ctx, name: &str) -> ToolError {
+    ctx.bad(format!("Der Name {} ist nicht verfügbar (siehe todo.tag.list)", quoted(ctx, name)), format!("The name {} is not available (see todo.tag.list)", quoted(ctx, name)))
 }
 
 /// Sieht der Agent die Karte (nicht privat, Bereich nicht gesperrt)? Ohne Sicht (Tests, intern) immer.
@@ -100,6 +121,20 @@ fn hidden_tag_ids(ctx: &Ctx, tags: &[tasks::Tag]) -> Result<HashSet<i64>, ToolEr
     }
     let items = tasks::list_items(ctx.conn, &ItemFilter { show_done: true, tags: Vec::new() }).map_err(|e| task_err(ctx.lang, e))?;
     Ok(items.iter().filter(|i| !sees(ctx, i, tags)).flat_map(|i| i.tags.iter().copied()).collect())
+}
+
+/// Tags, die der Agent sieht (wie `todo.tag.list`): nicht privat und an einer sichtbaren Karte oder an keiner
+/// unsichtbaren. `None` = keine Sicht (alle).
+fn visible_tag_ids(ctx: &Ctx, tags: &[tasks::Tag]) -> Result<Option<HashSet<i64>>, ToolError> {
+    if ctx.view.is_none() {
+        return Ok(None);
+    }
+    let items = tasks::list_items(ctx.conn, &ItemFilter { show_done: true, tags: Vec::new() }).map_err(|e| task_err(ctx.lang, e))?;
+    let (mut seen, mut hidden) = (HashSet::new(), HashSet::new());
+    for it in &items {
+        if sees(ctx, it, tags) { seen.extend(it.tags.iter().copied()) } else { hidden.extend(it.tags.iter().copied()) }
+    }
+    Ok(Some(tags.iter().filter(|t| !t.private && (seen.contains(&t.id) || !hidden.contains(&t.id))).map(|t| t.id).collect()))
 }
 
 fn is_color(s: &str) -> bool {
@@ -145,7 +180,11 @@ fn card_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let all = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
     let it = card(ctx, id, &all, ctx.need.get())?;
     let old_tags = tag_names(&it, &all);
-    let title = a.opt_str("title", crate::planning::tickets::MAX_TITLE_CHARS)?.unwrap_or_else(|| it.title.clone());
+    let title = a.opt_str("title", crate::planning::tickets::MAX_TITLE_CHARS)?;
+    if let Some(t) = &title {
+        plain(ctx, "title", t)?;
+    }
+    let title = title.unwrap_or_else(|| it.title.clone());
     let text = a.opt_str("text", MAX_TEXT_CHARS)?.unwrap_or_else(|| it.body.clone());
     let due = if a.has("due") { a.opt_str("due", 32)? } else { it.due.clone() };
     let mut ignored: Vec<String> = Vec::new();
@@ -154,14 +193,19 @@ fn card_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
             return Err(ctx.bad("tags muss eine Liste von Namen sein", "tags must be a list of names"));
         }
         let mut t = a.str_list("tags", MAX_TAGS, tasks::MAX_TAG_CHARS)?;
-        // Private Tags (#386) gibt es für Agenten nicht: weglassen und nennen (wie bei add_todo).
-        if ctx.view.is_some() {
+        for n in &t {
+            plain(ctx, "tags", n)?;
+        }
+        // Private Tags (#386) und Tags, die der Agent nicht sieht (nur an unsichtbaren Karten, #550), gibt es für ihn
+        // nicht: weglassen und nennen (wie bei add_todo) – nie anhängen und so aufdecken. Tags, die schon an dieser Karte
+        // hängen, bleiben (die Karte ist sichtbar, also auch sie).
+        if let Some(visible) = visible_tag_ids(ctx, &all)? {
             t.retain(|n| {
-                let private = all.iter().any(|x| x.private && tasks::tag_key(&x.name) == tasks::tag_key(n));
-                if private {
+                let blocked = all.iter().any(|x| tasks::tag_key(&x.name) == tasks::tag_key(n) && !visible.contains(&x.id) && !it.tags.contains(&x.id));
+                if blocked {
                     ignored.push(n.clone());
                 }
-                !private
+                !blocked
             });
         }
         t
@@ -184,7 +228,7 @@ fn card_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 fn card_move(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let id = req_id(&a, "card")?;
-    let before = a.opt_int("before", 1, i64::MAX)?;
+    let before = opt_id(&a, "before")?;
     let all = tasks::list_tags(ctx.conn).map_err(|e| task_err(ctx.lang, e))?;
     let it = card(ctx, id, &all, ctx.need.get())?;
     if before == Some(id) {
@@ -198,6 +242,15 @@ fn card_move(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     // sichtbare Reihenfolge wieder her und verrät weder Kennung noch Dasein unsichtbarer Karten.
     let old = tasks::list_items(ctx.conn, &ItemFilter { show_done: true, tags: Vec::new() }).map_err(|e| task_err(ctx.lang, e))?;
     let from = old.iter().skip_while(|x| x.id != id).skip(1).find(|x| sees(ctx, x, &all)).map(|x| x.id);
+    // Ob sich etwas ändert, entscheidet die sichtbare Reihenfolge (#550): bliebe sie gleich (etwa nur über unsichtbare
+    // Karten hinweg), wird nichts geschrieben – `changed` verrät so nichts über unsichtbare Karten.
+    let visible: Vec<i64> = old.iter().filter(|x| sees(ctx, x, &all)).map(|x| x.id).collect();
+    let mut after: Vec<i64> = visible.iter().copied().filter(|x| *x != id).collect();
+    let at = before.and_then(|b| after.iter().position(|x| *x == b)).unwrap_or(after.len());
+    after.insert(at, id);
+    if after == visible {
+        return read(json!({"changed": false, "undo": null}));
+    }
     let op = tasks::move_before(ctx.conn, id, before).map_err(|e| task_err(ctx.lang, e))?;
     if op.is_none() {
         return read(json!({"changed": false, "undo": null}));
@@ -213,7 +266,14 @@ fn tag_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
         gate(view.card_general, ctx.need.get())?;
     }
     let id = req_id(&a, "tag")?;
-    let name = a.opt_str("name", tasks::MAX_TAG_CHARS * 4)?;
+    // Länger als ein Tag sein darf: ablehnen statt still kürzen (#550).
+    let name = a.opt_str("name", tasks::MAX_TAG_CHARS)?;
+    if let Some(n) = &name {
+        plain(ctx, "name", n)?;
+        if tasks::clean_tag(n).is_empty() {
+            return Err(ctx.bad("name ist leer", "name is empty"));
+        }
+    }
     let color = a.opt_str("color", 16)?;
     if name.is_none() && color.is_none() {
         return Err(ctx.bad("name oder color fehlt", "name or color is missing"));
@@ -230,7 +290,12 @@ fn tag_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     }
     let mut changed = false;
     if let Some(n) = &name {
-        changed |= tasks::rename_tag(ctx.conn, id, n).map_err(|e| task_err(ctx.lang, e))?.is_some();
+        // Vergeben (auch von einem privaten oder unsichtbaren Tag): dieselbe neutrale Antwort, nie „Tag existiert“.
+        changed |= match tasks::rename_tag(ctx.conn, id, n) {
+            Ok(op) => op.is_some(),
+            Err(TaskError::TagExists(_)) => return Err(name_taken(ctx, n)),
+            Err(e) => return Err(task_err(ctx.lang, e)),
+        };
     }
     if let Some(c) = &color {
         changed |= tasks::set_tag_color(ctx.conn, id, &c.to_ascii_uppercase()).map_err(|e| task_err(ctx.lang, e))?.is_some();
@@ -242,7 +307,8 @@ fn tag_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
         return read(result);
     }
     result["undo"] = json!([{"command": "todo.tag.update", "args": {"tag": id, "name": old.name, "color": old.color}}]);
-    wrote(result, ctx.tx(format!("Tag {} geändert", quoted(ctx, &now.name)), format!("changed tag {}", quoted(ctx, &now.name))), None)
+    let shown = crate::hooks::untrusted_text(&now.name, 60);
+    wrote(result, ctx.tx(format!("Tag {} geändert", quoted(ctx, &shown)), format!("changed tag {}", quoted(ctx, &shown))), None)
 }
 
 #[cfg(test)]
@@ -439,5 +505,79 @@ mod tests {
         let ctx = with(&f, Some(&v));
         assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": 9999, "name": "y"})).unwrap_err().code, crate::access::LOCKED_CODE);
         assert_eq!(tasks::list_tags(&f.c).unwrap().iter().filter(|t| t.name == "y").count(), 0);
+    }
+
+    /// #550: Kennungen ≤ 0 werden abgelehnt (nie still Karte 1), Steuer- und Richtungszeichen auch.
+    #[test]
+    fn ids_must_be_positive_and_names_plain() {
+        let f = Fx::new();
+        let a = card_in(&f, "Alpha", Some(1), false, &["t"]);
+        let v = view(McpLevel::Manage, AreaLevel::Control, AreaLevel::Manage);
+        let ctx = with(&f, Some(&v));
+        for args in [json!({"card": 0, "title": "x"}), json!({"card": -1, "title": "x"}), json!({"card": "1", "title": "x"})] {
+            assert_eq!(run(&ctx, "todo.card.update", args.clone()).unwrap_err().code, "bad_args", "{args}");
+        }
+        assert_eq!(run(&ctx, "todo.card.move", json!({"card": a, "before": 0})).unwrap_err().code, "bad_args");
+        assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": 0, "name": "x"})).unwrap_err().code, "bad_args");
+        assert_eq!(tasks::get_item(&f.c, a).unwrap().title, "Alpha");
+        for bad in ["evil\u{202e}gnp", "a\u{2066}b", "line\u{2028}two", "bell\u{7}", "two\nlines", "zw\u{200b}sp"] {
+            assert_eq!(run(&ctx, "todo.card.update", json!({"card": a, "title": bad})).unwrap_err().code, "bad_args", "{bad:?}");
+            assert_eq!(run(&ctx, "todo.card.update", json!({"card": a, "tags": [bad]})).unwrap_err().code, "bad_args", "{bad:?}");
+            let t = tasks::find_tag(&f.c, "t").unwrap().unwrap().id;
+            assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": t, "name": bad})).unwrap_err().code, "bad_args", "{bad:?}");
+        }
+        // Tag-Namen über der Grenze: ablehnen statt still kürzen.
+        let t = tasks::find_tag(&f.c, "t").unwrap().unwrap().id;
+        let long = "x".repeat(tasks::MAX_TAG_CHARS + 1);
+        assert_eq!(run(&ctx, "todo.tag.update", json!({"tag": t, "name": long})).unwrap_err().code, "too_large");
+        assert_eq!(run(&ctx, "todo.card.update", json!({"card": a, "tags": ["y".repeat(tasks::MAX_TAG_CHARS + 1)]})).unwrap_err().code, "too_large");
+        assert_eq!(tasks::find_tag(&f.c, "t").unwrap().unwrap().name, "t");
+        assert!(run(&ctx, "todo.tag.update", json!({"tag": t, "name": "z".repeat(tasks::MAX_TAG_CHARS)})).is_ok());
+    }
+
+    /// #550: Namen privater oder unsichtbarer Tags verraten nichts – Umbenennen antwortet wie bei einem sichtbaren
+    /// vergebenen Namen, Anhängen lässt sie weg (`ignored_tags`, wie private).
+    #[test]
+    fn hidden_tag_names_are_no_oracle() {
+        let f = Fx::new();
+        let mine = card_in(&f, "Mine", Some(1), false, &["visible", "own"]);
+        card_in(&f, "Locked", Some(2), false, &["locked-only"]);
+        card_in(&f, "Tagged", Some(1), false, &["diary"]);
+        let diary = tasks::find_tag(&f.c, "diary").unwrap().unwrap().id;
+        tasks::set_tag_private(&f.c, diary, true).unwrap();
+        let v = view(McpLevel::Manage, AreaLevel::Control, AreaLevel::Manage);
+        let ctx = with(&f, Some(&v));
+        let own = tasks::find_tag(&f.c, "own").unwrap().unwrap().id;
+        let msg = |n: &str| {
+            let e = run(&ctx, "todo.tag.update", json!({"tag": own, "name": n})).unwrap_err();
+            (e.code, e.message.replace(n, "N"))
+        };
+        let visible = msg("visible");
+        assert_eq!(visible.0, "bad_args");
+        assert_eq!(msg("locked-only"), visible);
+        assert_eq!(msg("diary"), visible);
+        assert_eq!(tasks::find_tag(&f.c, "own").unwrap().unwrap().id, own);
+        // Anhängen: unsichtbarer und privater Tag fallen weg und werden genannt; der eigene bleibt.
+        let d = run(&ctx, "todo.card.update", json!({"card": mine, "tags": ["own", "Locked-Only", "diary", "new"]})).unwrap();
+        assert_eq!(d.result["ignored_tags"], json!(["Locked-Only", "diary"]));
+        assert_eq!(d.result["todo"]["tags"], json!(["own", "new"]));
+        let locked_only = tasks::find_tag(&f.c, "locked-only").unwrap().unwrap().id;
+        assert!(!tasks::get_item(&f.c, mine).unwrap().tags.contains(&locked_only));
+    }
+
+    /// #550: `changed` folgt der sichtbaren Reihenfolge – über unsichtbare Karten hinweg wird nichts geschrieben.
+    #[test]
+    fn moving_past_hidden_cards_only_changes_nothing() {
+        let f = Fx::new();
+        let hidden = card_in(&f, "Locked", Some(2), false, &[]);
+        let a = card_in(&f, "Alpha", Some(1), false, &[]);
+        let v = view(McpLevel::Control, AreaLevel::Control, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        let order = || tasks::list_items(&f.c, &ItemFilter { show_done: true, tags: vec![] }).unwrap().iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(order(), vec![a, hidden]);
+        let d = run(&ctx, "todo.card.move", json!({"card": a})).unwrap();
+        assert_eq!(d.result, json!({"changed": false, "undo": null}));
+        assert!(d.change.is_none());
+        assert_eq!(order(), vec![a, hidden]);
     }
 }

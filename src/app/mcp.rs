@@ -3398,8 +3398,8 @@ impl App {
         let hint_top = ui.cursor().min.y;
         ui.label(
             RichText::new(lang.t(
-                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“.",
-                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here.",
+                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“ (Todo-Liste und Kalender nicht).",
+                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here (not the to-do list and calendar).",
             ))
             .small()
             .color(style::dim(ui)),

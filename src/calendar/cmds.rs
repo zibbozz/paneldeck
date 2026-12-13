@@ -302,8 +302,24 @@ fn label_arg(ctx: &Ctx, a: &Map<String, Value>) -> Result<Option<String>, Err> {
     match s(a, "label") {
         None => Ok(None),
         Some(l) if l.chars().count() > worldclock::MAX_LABEL_CHARS => Err(("too_large".into(), t(ctx.lang, "label ist zu lang (höchstens 100 Zeichen)", "label is too long (at most 100 characters)"))),
-        Some(l) => Ok(Some(worldclock::clean_label(l))),
+        Some(l) => {
+            plain(ctx, "label", l)?;
+            Ok(Some(worldclock::clean_label(l)))
+        }
     }
+}
+
+/// Namen mit Steuer- oder Richtungszeichen (#550) werden abgelehnt statt entschärft gespeichert.
+fn plain(ctx: &Ctx, k: &str, s: &str) -> Result<(), Err> {
+    if crate::hooks::has_deceptive_chars(s) {
+        return Err(bad(ctx, format!("{k}: Steuer- oder Richtungszeichen sind nicht erlaubt"), format!("{k}: control or text-direction characters are not allowed")));
+    }
+    Ok(())
+}
+
+/// Name oder Beschriftung für den Hinweis an den Nutzer: entschärft (auch was der Nutzer selbst eingetragen hat).
+fn shown(s: &str) -> String {
+    crate::hooks::untrusted_text(s, 80)
 }
 
 fn clock_create(ctx: &Ctx, cmd: &Command, data: &mut TimeData, a: &Map<String, Value>) -> Result<Done, Err> {
@@ -316,7 +332,7 @@ fn clock_create(ctx: &Ctx, cmd: &Command, data: &mut TimeData, a: &Map<String, V
     c.analog = b(a, "analog").unwrap_or(false);
     tstore::save_clock(ctx.conn, &mut c).map_err(db)?;
     data.clocks.push(c.clone());
-    let text = t(ctx.lang, format!("Weltuhr angelegt: {}", c.title()), format!("World clock added: {}", c.title()));
+    let text = t(ctx.lang, format!("Weltuhr angelegt: {}", shown(&c.title())), format!("World clock added: {}", shown(&c.title())));
     Ok(Done { value: json!({"clock": clock_json(ctx, &c), "undo": null, "undo_note": created_note(ctx.lang), "note": untrusted(ctx.lang)}), change: Some(text), ..Default::default() })
 }
 
@@ -343,7 +359,7 @@ fn clock_update(ctx: &Ctx, cmd: &Command, data: &mut TimeData, a: &Map<String, V
     if let Some(x) = data.clocks.iter_mut().find(|x| x.id == id) {
         *x = c.clone();
     }
-    let text = t(ctx.lang, format!("Weltuhr geändert: {}", c.title()), format!("World clock changed: {}", c.title()));
+    let text = t(ctx.lang, format!("Weltuhr geändert: {}", shown(&c.title())), format!("World clock changed: {}", shown(&c.title())));
     Ok(Done {
         value: json!({"changed": true, "clock": clock_json(ctx, &c), "undo": [{"command": cmd.id, "args": {"clock": id, "label": old.label, "zone": old.zone, "analog": old.analog}}], "note": untrusted(ctx.lang)}),
         change: Some(text),
@@ -357,6 +373,9 @@ fn preset_create(ctx: &Ctx, cmd: &Command, data: &mut TimeData, a: &Map<String, 
     if s(a, "name").is_some_and(|n| n.chars().count() > crate::time::timer::MAX_NAME_CHARS) {
         return Err(("too_large".into(), t(ctx.lang, "name ist zu lang (höchstens 100 Zeichen)", "name is too long (at most 100 characters)")));
     }
+    if let Some(n) = s(a, "name") {
+        plain(ctx, "name", n)?;
+    }
     if data.presets.len() >= MAX_ITEMS {
         return Err(("too_large".into(), t(ctx.lang, format!("Höchstens {MAX_ITEMS} Vorlagen"), format!("At most {MAX_ITEMS} presets"))));
     }
@@ -364,7 +383,7 @@ fn preset_create(ctx: &Ctx, cmd: &Command, data: &mut TimeData, a: &Map<String, 
     let mut p = Preset { id: 0, name, duration_ms: ms };
     tstore::save_preset(ctx.conn, &mut p).map_err(db)?;
     data.presets.push(p.clone());
-    let text = t(ctx.lang, format!("Vorlage gespeichert: {}", p.label()), format!("Preset saved: {}", p.label()));
+    let text = t(ctx.lang, format!("Vorlage gespeichert: {}", shown(&p.label())), format!("Preset saved: {}", shown(&p.label())));
     Ok(Done {
         value: json!({"preset": {"id": p.id, "name": p.name, "duration_seconds": p.duration_ms / 1000}, "undo": null, "undo_note": created_note(ctx.lang), "note": untrusted(ctx.lang)}),
         change: Some(text),
@@ -452,6 +471,7 @@ fn link_ticket(ctx: &Ctx, cmd: &Command, data: &mut TimeData, a: &Map<String, Va
             x.display_name(ctx.lang)
         }
     };
+    let name = shown(&name);
     let text = if new_key.is_empty() {
         t(ctx.lang, format!("{name}: Ticket-Verknüpfung entfernt"), format!("{name}: ticket link removed"))
     } else {
@@ -513,6 +533,27 @@ mod tests {
         for cmd in commands::all().filter(|x| x.area == commands::calendar::AREA) {
             assert!(dispatch(&c, &mut data, cmd, &json!({})).is_some(), "keine Ausführung für {}", cmd.id);
         }
+    }
+
+    /// #550: Beschriftungen und Namen mit Steuer- oder Richtungszeichen werden abgelehnt; der Hinweis an den Nutzer
+    /// zeigt Namen entschärft.
+    #[test]
+    fn labels_and_names_with_control_or_bidi_chars_are_refused() {
+        let (f, sec, mut data) = setup();
+        let v = view(&f, sec, McpLevel::Manage, AreaLevel::Control, AreaLevel::Manage);
+        let c = ctx(&f, Some(&v), true);
+        for bad in ["evil\u{202e}gnp", "a\u{2069}b", "x\u{2029}y", "tab\u{1b}[2J", "two\nlines", "soft\u{ad}hy"] {
+            assert_eq!(run_c(&c, &mut data, "calendar.clock.create", json!({"zone": "Europe/Paris", "label": bad})).unwrap_err().0, "bad_args", "{bad:?}");
+            assert_eq!(run_c(&c, &mut data, "calendar.timer_preset.create", json!({"duration": 60, "name": bad})).unwrap_err().0, "bad_args", "{bad:?}");
+        }
+        assert!(data.clocks.is_empty() && data.presets.is_empty());
+        let d = run_c(&c, &mut data, "calendar.clock.create", json!({"zone": "Europe/Paris", "label": "Paris"})).unwrap();
+        let id = d.value["clock"]["id"].as_i64().unwrap();
+        assert_eq!(run_c(&c, &mut data, "calendar.clock.update", json!({"clock": id, "label": "x\u{202d}y"})).unwrap_err().0, "bad_args");
+        // Was der Nutzer selbst eingetragen hat, erscheint im Hinweis entschärft.
+        data.clocks.iter_mut().for_each(|x| x.label = "user\u{202e}txt".into());
+        let u = run_c(&c, &mut data, "calendar.clock.update", json!({"clock": id, "analog": true})).unwrap();
+        assert!(!u.change.unwrap().contains('\u{202e}'));
     }
 
     #[test]
