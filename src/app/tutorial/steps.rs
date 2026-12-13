@@ -1880,6 +1880,19 @@ const MCP: &[Step] = &[
         done: None,
         need: None,
     },
+    Step {
+        id: "mcp.undo",
+        since: "3.12.0",
+        spot: Some(Spot::McpUndo),
+        title: tx("Agenten-Änderungen rückgängig machen", "Undo agent changes"),
+        body: tx(
+            "Neu: Hat ein Agent mit „Verwalten“ das Ticket-Schema geändert (Typen, Felder, Status, Workflows, Quick Actions …), steht die Änderung hier mit einem Knopf „Rückgängig“. Er stellt den Stand davor wieder her – als du, nicht als Agent. Das geht nur, solange das Element seither nicht erneut geändert wurde; sonst ist der Knopf grau und sagt warum. Neu Angelegtes hat kein Rückgängig (Agenten löschen nichts), das löschst du von Hand. Die Liste gilt bis zum Neustart.",
+            "New: when an agent with “Manage” changed the ticket schema (types, fields, statuses, workflows, quick actions …), the change appears here with an “Undo” button. It restores the state before – as you, not as the agent. This only works while the item has not been changed again since; otherwise the button is greyed out and says why. Newly created items have no undo (agents never delete), you delete them by hand. The list lasts until restart.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsLog)],
+        done: None,
+        need: None,
+    },
 ];
 
 /// Kapitel „Profile, Kommandozeile & Datenordner“.
