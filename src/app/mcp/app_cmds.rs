@@ -19,11 +19,35 @@ use crate::commands::{processes as pcmd, sessions as scmd};
 use crate::procs;
 use crate::state::Project;
 
-/// Längste Namen (Projekt, Vorlage, Prozess) und Ordnernamen.
+/// Längste Namen (Projekt, Vorlage, Prozess).
 const MAX_NAME: usize = 80;
+/// Längster Name eines Ordners (eine Ebene; wie `state::clean_folder_path`).
+const MAX_FOLDER_NAME: usize = 60;
+/// Höchstens so viele Ordner legt ein Agent in einem Projekt an (der Nutzer selbst ist nicht begrenzt).
+pub(in crate::app) const MAX_FOLDERS: usize = 200;
 const MAX_TAGS: usize = 20;
 const MAX_TAG_CHARS: usize = 40;
 const MAX_GROUP: usize = 60;
+
+/// Steuer- und Formatzeichen (Unicode Cc und Cf – u. a. Bidi U+202A–202E, U+2066–2069, unsichtbare Trenner –, dazu
+/// Zeilen-/Absatztrenner U+2028/2029): nie in Namen, Ordnern, Tags und Gruppen von Agenten (sie könnten die Anzeige
+/// umdrehen oder einen anderen Namen vortäuschen).
+pub(in crate::app) fn bad_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}' | '\u{06dd}' | '\u{070f}' | '\u{0890}'..='\u{0891}' | '\u{08e2}'
+            | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
+            | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
+}
+
+fn has_bad_char(s: &str) -> bool {
+    s.chars().any(bad_char)
+}
+
+fn no_format_chars(what: &str) -> (String, String) {
+    bad(format!("{what}: keine Steuer- oder Formatzeichen (z. B. Schreibrichtung)"), format!("{what}: no control or format characters (e.g. text direction)"))
+}
 
 fn bad(de_msg: String, en_msg: String) -> (String, String) {
     er("bad_args", if de() { de_msg } else { en_msg })
@@ -43,8 +67,11 @@ fn clean_name(s: &str, what: &str) -> Result<String, (String, String)> {
     if n.is_empty() {
         return Err(missing(what));
     }
-    if n.chars().count() > MAX_NAME || n.chars().any(char::is_control) {
-        return Err(bad(format!("{what}: höchstens {MAX_NAME} Zeichen, eine Zeile"), format!("{what}: at most {MAX_NAME} characters, one line")));
+    if has_bad_char(n) {
+        return Err(no_format_chars(what));
+    }
+    if n.chars().count() > MAX_NAME {
+        return Err(bad(format!("{what}: höchstens {MAX_NAME} Zeichen"), format!("{what}: at most {MAX_NAME} characters")));
     }
     Ok(n.to_string())
 }
@@ -89,11 +116,18 @@ pub(in crate::app) fn pick_project(projects: &[Project], m: &AccessMap, who: Cal
     if given.is_empty() {
         return Ok(default);
     }
-    let found = projects.iter().find(|p| p.id.to_string() == given).or_else(|| projects.iter().find(|p| p.name.trim().eq_ignore_ascii_case(given)));
-    match found {
-        Some(p) if m.sidebar(who, p.id) > McpLevel::Off => Ok(p.id),
-        _ => Err(no_project(given)),
+    // Erst auf die sichtbaren beschränken, dann suchen: ein unsichtbares Projekt gleichen Namens verdeckt kein sichtbares.
+    let seen: Vec<&Project> = projects.iter().filter(|p| m.sidebar(who, p.id) > McpLevel::Off).collect();
+    seen.iter().find(|p| p.id.to_string() == given).or_else(|| seen.iter().find(|p| p.name.trim().eq_ignore_ascii_case(given))).map(|p| p.id).ok_or_else(|| no_project(given))
+}
+
+/// Neuer Name für Projekt `pid`: nur gegen Projekte geprüft, die der Agent sieht (kein Orakel; Projektnamen müssen nicht
+/// eindeutig sein – ein unsichtbares gleichen Namens bleibt unerwähnt).
+pub(in crate::app) fn project_name_free(projects: &[Project], m: &AccessMap, who: Caller, pid: u64, name: &str) -> Result<(), (String, String)> {
+    if projects.iter().any(|p| p.id != pid && m.sidebar(who, p.id) > McpLevel::Off && p.name.trim().eq_ignore_ascii_case(name.trim())) {
+        return Err(bad("Diesen Namen hat schon ein anderes Projekt".into(), "Another project already has this name".into()));
     }
+    Ok(())
 }
 
 /// Ordnerpfad aus den Argumenten: bereinigt, muss im Projekt existieren.
@@ -111,9 +145,15 @@ fn join(parent: &str, leaf: &str) -> String {
 
 /// Neuer Ordner (samt übergeordneten). Liefert den bereinigten Pfad.
 pub(in crate::app) fn folder_create(p: &mut Project, raw: &str) -> Result<String, (String, String)> {
-    let depth = raw.replace('\\', "/").split('/').filter(|s| !s.trim().is_empty()).count();
-    if depth > state::MAX_FOLDER_DEPTH {
+    if has_bad_char(raw) {
+        return Err(no_format_chars("path"));
+    }
+    let parts: Vec<&str> = raw.split(['/', '\\']).map(str::trim).filter(|s| !s.is_empty()).collect();
+    if parts.len() > state::MAX_FOLDER_DEPTH {
         return Err(bad(format!("Höchstens {} Ordnerebenen", state::MAX_FOLDER_DEPTH), format!("At most {} folder levels", state::MAX_FOLDER_DEPTH)));
+    }
+    if parts.iter().any(|s| s.chars().count() > MAX_FOLDER_NAME) {
+        return Err(bad(format!("Ordnernamen: höchstens {MAX_FOLDER_NAME} Zeichen je Ebene"), format!("Folder names: at most {MAX_FOLDER_NAME} characters per level")));
     }
     let path = state::clean_folder_path(raw);
     if path.is_empty() {
@@ -121,6 +161,11 @@ pub(in crate::app) fn folder_create(p: &mut Project, raw: &str) -> Result<String
     }
     if p.folder(&path).is_some() {
         return Err(bad(format!("Den Ordner „{path}“ gibt es schon"), format!("The folder “{path}” already exists")));
+    }
+    // Neu entstehen der Ordner und fehlende übergeordnete.
+    let new = (1..=parts.len()).filter(|n| p.folder(&parts[..*n].join("/")).is_none()).count();
+    if p.folders.len() + new > MAX_FOLDERS {
+        return Err(bad(format!("Höchstens {MAX_FOLDERS} Ordner je Projekt"), format!("At most {MAX_FOLDERS} folders per project")));
     }
     p.ensure_folder(&path);
     Ok(path)
@@ -146,6 +191,9 @@ pub(in crate::app) fn folder_rename(p: &mut Project, old: &str, name: &str) -> R
     let leaf = name.trim();
     if leaf.is_empty() {
         return Err(missing("name"));
+    }
+    if has_bad_char(leaf) {
+        return Err(no_format_chars("name"));
     }
     if leaf.contains(['/', '\\']) || state::clean_folder_path(leaf) != leaf {
         return Err(bad("name ist der Name des Ordners selbst (ohne /, höchstens 60 Zeichen) – verschieben mit sessions.folder.move".into(), "name is the folder's own name (no /, at most 60 characters) – move it with sessions.folder.move".into()));
@@ -176,18 +224,23 @@ pub(in crate::app) fn moved_group(group: &str, old: &str, new: &str) -> Option<S
 
 /// Tags aus einem Text mit Kommas.
 pub(in crate::app) fn parse_tags(s: &str) -> Result<Vec<String>, (String, String)> {
+    if has_bad_char(s) {
+        return Err(no_format_chars("tags"));
+    }
     let list: Vec<String> = s.split(',').map(str::to_string).collect();
     let tags = crate::templates::TplItem::clean_tags(&list);
-    if tags.len() > MAX_TAGS || tags.iter().any(|t| t.chars().count() > MAX_TAG_CHARS || t.chars().any(char::is_control)) {
+    if tags.len() > MAX_TAGS || tags.iter().any(|t| t.chars().count() > MAX_TAG_CHARS) {
         return Err(bad(format!("Höchstens {MAX_TAGS} Tags mit je höchstens {MAX_TAG_CHARS} Zeichen"), format!("At most {MAX_TAGS} tags of at most {MAX_TAG_CHARS} characters each")));
     }
     Ok(tags)
 }
 
-/// Prozess umbenennen (`id` sichtbar geprüft). Liefert den alten Namen.
-pub(in crate::app) fn proc_rename(defs: &mut [procs::ProcDef], id: u64, name: &str) -> Result<String, (String, String)> {
+/// Prozess umbenennen (`id` sichtbar geprüft). Namensgleichheit nur gegen Prozesse, die der Agent sieht (`seen`) – ein
+/// unsichtbarer gleichen Namens bleibt unerwähnt (kein Orakel; Namen müssen in der Prozessliste nicht eindeutig sein).
+/// Liefert den alten Namen.
+pub(in crate::app) fn proc_rename(defs: &mut [procs::ProcDef], id: u64, name: &str, seen: &dyn Fn(&procs::ProcDef) -> bool) -> Result<String, (String, String)> {
     let name = clean_name(name, "name")?;
-    if defs.iter().any(|d| d.id != id && d.name.trim().eq_ignore_ascii_case(&name)) {
+    if defs.iter().any(|d| d.id != id && seen(d) && d.name.trim().eq_ignore_ascii_case(&name)) {
         return Err(bad(format!("Einen Prozess „{name}“ gibt es schon"), format!("There is already a process “{name}”")));
     }
     let d = defs.iter_mut().find(|d| d.id == id).ok_or_else(|| er("not_found", tr("Prozess nicht gefunden", "Process not found")))?;
@@ -197,8 +250,11 @@ pub(in crate::app) fn proc_rename(defs: &mut [procs::ProcDef], id: u64, name: &s
 /// Gruppe (leer = keine) und Reihenfolge eines Prozesses. Liefert (alte Gruppe, alte Reihenfolge).
 pub(in crate::app) fn proc_set_group(defs: &mut [procs::ProcDef], id: u64, group: &str, order: Option<i64>) -> Result<(String, i64), (String, String)> {
     let group = group.trim();
-    if group.chars().count() > MAX_GROUP || group.chars().any(char::is_control) {
-        return Err(bad(format!("group: höchstens {MAX_GROUP} Zeichen, eine Zeile"), format!("group: at most {MAX_GROUP} characters, one line")));
+    if has_bad_char(group) {
+        return Err(no_format_chars("group"));
+    }
+    if group.chars().count() > MAX_GROUP {
+        return Err(bad(format!("group: höchstens {MAX_GROUP} Zeichen"), format!("group: at most {MAX_GROUP} characters")));
     }
     if order.is_some_and(|o| !(-999..=999).contains(&o)) {
         return Err(bad("order: -999 bis 999".into(), "order: -999 to 999".into()));
@@ -209,6 +265,84 @@ pub(in crate::app) fn proc_set_group(defs: &mut [procs::ProcDef], id: u64, group
         d.order = o;
     }
     Ok(old)
+}
+
+/// Prozessliste ändern und speichern – an einer Kopie: scheitert die Änderung oder das Speichern, bleibt die Liste des
+/// Aufrufers unverändert (`internal` mit dem Grund). Liefert die neue Liste und das Ergebnis der Änderung.
+pub(in crate::app) fn change_procs<T>(
+    defs: &[procs::ProcDef],
+    change: impl FnOnce(&mut [procs::ProcDef]) -> Result<T, (String, String)>,
+    save: impl FnOnce(&[procs::ProcDef]) -> std::io::Result<()>,
+) -> Result<(Vec<procs::ProcDef>, T), (String, String)> {
+    let mut next = defs.to_vec();
+    let out = change(&mut next)?;
+    save(&next).map_err(|e| er("internal", format!("{} {e}", tr("Prozessliste nicht gespeichert:", "Process list not saved:"))))?;
+    Ok((next, out))
+}
+
+fn admin_error() -> (String, String) {
+    er("admin_profile", tr("Diese Sitzung läuft als Administrator – Agenten ändern sie nie (nur der Nutzer).", "This session runs as administrator – agents never change it (only the user does)."))
+}
+
+/// Was eine Sitzung als Ziel ausschließt: die Agenten-Kette des Aufrufers (bzw. ein nicht zuzuordnender Absender),
+/// eine Administrator-Sitzung, eine offene Freigabe-Frage – dieselben Prüfungen wie `chain_blocked`, `session_admin`
+/// und `mcp_check_writable`. `admin` = läuft die Sitzung als Administrator (Profil eingerechnet).
+pub(in crate::app) fn target_blocker(entries: &BTreeMap<u64, Entry>, unattributable: bool, caller: Option<u64>, id: u64, admin: &dyn Fn(&Entry) -> bool) -> Option<(String, String)> {
+    let e = entries.get(&id)?;
+    chain_blocked_in(entries, unattributable, caller, id).or_else(|| admin(e).then(admin_error)).or_else(|| writable_check(e).err())
+}
+
+/// Sitzung als Ziel (`session`): sichtbar (sonst dieselbe Meldung wie unbekannt), Stufe ihres Projekts, dann
+/// [`target_blocker`]. Liefert (Sitzung, Projekt).
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn check_target(
+    entries: &BTreeMap<u64, Entry>,
+    m: &AccessMap,
+    who: Caller,
+    raw: &Value,
+    need: McpLevel,
+    unattributable: bool,
+    caller: Option<u64>,
+    admin: &dyn Fn(&Entry) -> bool,
+) -> Result<(u64, u64), (String, String)> {
+    let Some((id, project)) = raw.as_u64().and_then(|id| entries.get(&id).map(|e| (id, e.meta.project))) else { return Err(no_session(raw)) };
+    let have = m.sidebar(who, project);
+    if have == McpLevel::Off {
+        return Err(no_session(raw));
+    }
+    acc::gate(have, need)?;
+    target_blocker(entries, unattributable, caller, id, admin).map_or(Ok((id, project)), Err)
+}
+
+/// Ordner `folder` (samt Unterordnern) im Projekt umbenennen/verschieben nur, wenn keine Sitzung darin als Ziel
+/// ausgeschlossen ist (Agenten-Kette, Administrator, offene Freigabe-Frage) – sonst änderte der Agent über den Ordner
+/// deren Einsortierung.
+pub(in crate::app) fn subtree_blocker(entries: &BTreeMap<u64, Entry>, unattributable: bool, caller: Option<u64>, project: u64, folder: &str, admin: &dyn Fn(&Entry) -> bool) -> Result<(), (String, String)> {
+    let inside = entries.iter().filter(|(_, e)| e.meta.project == project && !e.meta.group.is_empty() && state::folder_within(&e.meta.group, folder));
+    for (id, _) in inside {
+        if let Some((code, msg)) = target_blocker(entries, unattributable, caller, *id, admin) {
+            return Err((code, format!("{msg} {}", if de() { format!("(Sitzung {id} im Ordner)") } else { format!("(session {id} in the folder)") })));
+        }
+    }
+    Ok(())
+}
+
+/// Vorlage `given` umbenennen. Solange ein Vorlagen-Editor, eine Start-Rückfrage oder der Vorlagen-Dialog offen ist
+/// (`dialog_open`), nie (`busy`): beides findet seine Vorlage sonst womöglich unter dem neuen Namen. Liefert (alt, neu).
+pub(in crate::app) fn template_rename(list: &mut [crate::templates::Template], given: &str, name: &str, dialog_open: bool) -> Result<(String, String), (String, String)> {
+    if dialog_open {
+        return Err(er("busy", tr("Im Hub ist gerade ein Vorlagen-Editor oder eine Start-Rückfrage offen – Vorlagen umbenennen geht erst, wenn der Nutzer sie geschlossen hat.", "A template editor or start confirmation is open in the hub – templates can be renamed once the user has closed it.")));
+    }
+    let Some((i, _)) = crate::templates::find(list, given) else {
+        let n = mcp::short(given, 60);
+        return Err(er("not_found", if de() { format!("Keine Vorlage „{n}“ (siehe list_templates)") } else { format!("No template “{n}” (see list_templates)") }));
+    };
+    let name = clean_name(name, "name")?;
+    if list.iter().enumerate().any(|(j, t)| j != i && t.name.trim().eq_ignore_ascii_case(&name)) {
+        return Err(bad(format!("Eine Vorlage „{name}“ gibt es schon"), format!("There is already a template “{name}”")));
+    }
+    let old = std::mem::replace(&mut list[i].name, name.clone());
+    Ok((old, name))
 }
 
 fn undo(command: &str, args: Value) -> Value {
@@ -246,24 +380,16 @@ impl App {
         r
     }
 
-    /// Sitzung als Ziel: sichtbar (sonst dieselbe Meldung wie unbekannt), Stufe ihres Projekts, nie die Agenten-Kette, nie
+    /// Läuft die Sitzung als Administrator (Profil eingerechnet, wie `session_admin`)?
+    fn admin_of(&self, e: &Entry) -> bool {
+        e.meta.runs_as_admin(self.profile(e.meta.profile))
+    }
+
+    /// Sitzung als Ziel ([`check_target`]): sichtbar, Stufe ihres Projekts, nie die Agenten-Kette, nie
     /// Administrator-Sitzungen, nichts bei offener Freigabe-Frage. Liefert (Sitzung, Projekt).
-    fn cmd_session(&mut self, m: &AccessMap, who: Caller, a: &Value, need: McpLevel, caller: Option<u64>, how: &str) -> Result<(u64, u64), (String, String)> {
+    fn cmd_session(&self, m: &AccessMap, who: Caller, a: &Value, need: McpLevel, caller: Option<u64>) -> Result<(u64, u64), (String, String)> {
         let raw = a.get("session").cloned().unwrap_or(Value::Null);
-        let Some((id, project)) = raw.as_u64().and_then(|id| self.entries.get(&id).map(|e| (id, e.meta.project))) else { return Err(no_session(&raw)) };
-        let have = m.sidebar(who, project);
-        if have == McpLevel::Off {
-            return Err(no_session(&raw));
-        }
-        self.cmd_gate(have, need, project, caller, how)?;
-        if let Some(e) = self.chain_blocked(caller, id) {
-            return Err(e);
-        }
-        if self.session_admin(id) {
-            return Err(er("admin_profile", tr("Diese Sitzung läuft als Administrator – Agenten ändern sie nie (nur der Nutzer).", "This session runs as administrator – agents never change it (only the user does).")));
-        }
-        self.mcp_check_writable(id)?;
-        Ok((id, project))
+        check_target(&self.entries, m, who, &raw, need, self.mcp.unattributable, caller, &|e| self.admin_of(e))
     }
 
     /// Hinweis „Agent …: …“ (Quelle wie bei Tickets) und speichern.
@@ -323,6 +449,8 @@ impl App {
                 let pid = project(self)?;
                 let i = proj(self, pid);
                 let old = existing_folder(&self.projects[i], text(a, "folder"))?;
+                // Wie S5: nicht, wenn im Teilbaum eine Sitzung liegt, die kein Agent als Ziel haben darf.
+                subtree_blocker(&self.entries, self.mcp.unattributable, caller, pid, &old, &|e| self.admin_of(e))?;
                 let new = if op == scmd::Op::FolderRename { folder_rename(&mut self.projects[i], &old, text(a, "name"))? } else { folder_move(&mut self.projects[i], &old, text(a, "parent"))? };
                 for e in self.entries.values_mut().filter(|e| e.meta.project == pid) {
                     if let Some(g) = moved_group(&e.meta.group, &old, &new) {
@@ -354,7 +482,7 @@ impl App {
                 }
             }
             scmd::Op::SessionMove => {
-                let (id, pid) = self.cmd_session(&m, who, a, need, caller, how)?;
+                let (id, pid) = self.cmd_session(&m, who, a, need, caller)?;
                 let raw = text(a, "folder");
                 let i = proj(self, pid);
                 let folder = if raw.is_empty() { String::new() } else { existing_folder(&self.projects[i], raw)? };
@@ -368,7 +496,7 @@ impl App {
             }
             scmd::Op::SessionColor => {
                 let color = parse_color(text(a, "color"))?;
-                let (id, _) = self.cmd_session(&m, who, a, need, caller, how)?;
+                let (id, _) = self.cmd_session(&m, who, a, need, caller)?;
                 let e = self.entries.get_mut(&id).ok_or_else(|| no_session(&json!(id)))?;
                 let old = std::mem::replace(&mut e.meta.color, color);
                 let name = shown(&e.display_name());
@@ -379,7 +507,7 @@ impl App {
             }
             scmd::Op::SessionTags => {
                 let tags = parse_tags(text(a, "tags"))?;
-                let (id, _) = self.cmd_session(&m, who, a, need, caller, how)?;
+                let (id, _) = self.cmd_session(&m, who, a, need, caller)?;
                 let e = self.entries.get_mut(&id).ok_or_else(|| no_session(&json!(id)))?;
                 let old = std::mem::replace(&mut e.meta.tags, tags.clone());
                 let name = shown(&e.display_name());
@@ -391,10 +519,7 @@ impl App {
             scmd::Op::ProjectRename => {
                 let pid = project(self)?;
                 let name = clean_name(text(a, "name"), "name")?;
-                if self.projects.iter().any(|p| p.id != pid && p.name.trim().eq_ignore_ascii_case(&name)) {
-                    // Auch ein für den Agenten unsichtbares Projekt kann den Namen haben – die Meldung nennt es nicht.
-                    return Err(bad("Diesen Namen hat schon ein anderes Projekt".into(), "Another project already has this name".into()));
-                }
+                project_name_free(&self.projects, &m, who, pid, &name)?;
                 let i = proj(self, pid);
                 let old = std::mem::replace(&mut self.projects[i].name, name.clone());
                 Done {
@@ -405,16 +530,8 @@ impl App {
             scmd::Op::TemplateRename => {
                 // Vorlagen sind global: Bereich „Allgemein“.
                 self.cmd_gate(m.general(who), need, 0, caller, how)?;
-                let given = text(a, "template");
-                let Some((i, _)) = crate::templates::find(&self.templates, given) else {
-                    let n = mcp::short(given, 60);
-                    return Err(er("not_found", if de() { format!("Keine Vorlage „{n}“ (siehe list_templates)") } else { format!("No template “{n}” (see list_templates)") }));
-                };
-                let name = clean_name(text(a, "name"), "name")?;
-                if self.templates.iter().enumerate().any(|(j, t)| j != i && t.name.trim().eq_ignore_ascii_case(&name)) {
-                    return Err(bad(format!("Eine Vorlage „{name}“ gibt es schon"), format!("There is already a template “{name}”")));
-                }
-                let old = std::mem::replace(&mut self.templates[i].name, name.clone());
+                let open = self.template_dialog_open();
+                let (old, name) = template_rename(&mut self.templates, text(a, "template"), text(a, "name"), open)?;
                 crate::templates::save(&self.dir, &self.templates);
                 Done {
                     result: json!({"ok": true, "template": name, "undo": undo(id_str, json!({"template": name, "name": old}))}),
@@ -443,31 +560,37 @@ impl App {
         if let Some(why) = self.procs.save_blocked() {
             return Err(er("internal", why.to_string()));
         }
-        let before = self.procs.defs.clone();
-        let (result, change) = match op {
-            pcmd::Op::Rename => {
-                let old = proc_rename(&mut self.procs.defs, id, text(a, "name"))?;
-                let name = text(a, "name").to_string();
-                (
-                    json!({"ok": true, "process": id, "name": name, "undo": undo(call.command.id, json!({"process": id, "name": old}))}),
-                    format!("{} {} → {}", tr("Prozess umbenannt:", "Process renamed:"), access_gate::toast_name(&old), access_gate::toast_name(&name)),
-                )
-            }
-            pcmd::Op::SetGroup => {
-                let order = a.get("order").and_then(Value::as_i64);
-                let (old_group, old_order) = proc_set_group(&mut self.procs.defs, id, text(a, "group"), order)?;
-                let d = self.procs.defs.iter().find(|d| d.id == id).cloned().ok_or_else(|| er("not_found", tr("Prozess nicht gefunden", "Process not found")))?;
-                (
-                    json!({"ok": true, "process": id, "group": d.group, "order": d.order, "undo": undo(call.command.id, json!({"process": id, "group": old_group, "order": old_order}))}),
-                    format!("{} {} → {}", tr("Prozess-Gruppe geändert:", "Process group changed:"), access_gate::toast_name(&d.name), if d.group.is_empty() { tr("(keine)", "(none)").to_string() } else { access_gate::toast_name(&d.group) }),
-                )
-            }
+        let seen: Vec<u64> = visible.iter().map(|d| d.id).collect();
+        let save = |defs: &[procs::ProcDef]| self.procs.save_defs(&self.dir, defs);
+        // An einer Kopie: scheitert das Speichern, bleibt die Liste unverändert.
+        let (next, (result, change)) = match op {
+            pcmd::Op::Rename => change_procs(
+                &self.procs.defs,
+                |defs| {
+                    let old = proc_rename(defs, id, text(a, "name"), &|d| seen.contains(&d.id))?;
+                    let name = text(a, "name").to_string();
+                    Ok((
+                        json!({"ok": true, "process": id, "name": name, "undo": undo(call.command.id, json!({"process": id, "name": old}))}),
+                        format!("{} {} → {}", tr("Prozess umbenannt:", "Process renamed:"), access_gate::toast_name(&old), access_gate::toast_name(&name)),
+                    ))
+                },
+                save,
+            )?,
+            pcmd::Op::SetGroup => change_procs(
+                &self.procs.defs,
+                |defs| {
+                    let order = a.get("order").and_then(Value::as_i64);
+                    let (old_group, old_order) = proc_set_group(defs, id, text(a, "group"), order)?;
+                    let d = defs.iter().find(|d| d.id == id).cloned().ok_or_else(|| er("not_found", tr("Prozess nicht gefunden", "Process not found")))?;
+                    Ok((
+                        json!({"ok": true, "process": id, "group": d.group, "order": d.order, "undo": undo(call.command.id, json!({"process": id, "group": old_group, "order": old_order}))}),
+                        format!("{} {} → {}", tr("Prozess-Gruppe geändert:", "Process group changed:"), access_gate::toast_name(&d.name), if d.group.is_empty() { tr("(keine)", "(none)").to_string() } else { access_gate::toast_name(&d.group) }),
+                    ))
+                },
+                save,
+            )?,
         };
-        if let Err(e) = self.procs.save_to(&self.dir) {
-            // Nicht gespeichert: nichts geändert lassen.
-            self.procs.defs = before;
-            return Err(er("internal", format!("{} {e}", tr("Prozessliste nicht gespeichert:", "Process list not saved:"))));
-        }
+        self.procs.defs = next;
         self.cmd_changed(caller, &change);
         Ok(result)
     }
@@ -584,10 +707,10 @@ mod tests {
     fn processes_are_renamed_and_grouped_but_nothing_else_changes() {
         let mut defs = vec![procs::ProcDef::new(1, "api", "npm run api"), procs::ProcDef::new(2, "web", "npm run dev")];
         let before = defs.clone();
-        assert_eq!(proc_rename(&mut defs, 1, " backend "), Ok("api".to_string()));
+        assert_eq!(proc_rename(&mut defs, 1, " backend ", &|_| true), Ok("api".to_string()));
         assert_eq!(defs[0].name, "backend");
-        assert_eq!(proc_rename(&mut defs, 1, "WEB").unwrap_err().0, "bad_args", "Name vergeben");
-        assert_eq!(proc_rename(&mut defs, 1, "").unwrap_err().0, "bad_args");
+        assert_eq!(proc_rename(&mut defs, 1, "WEB", &|_| true).unwrap_err().0, "bad_args", "Name vergeben");
+        assert_eq!(proc_rename(&mut defs, 1, "", &|_| true).unwrap_err().0, "bad_args");
         assert_eq!(proc_set_group(&mut defs, 2, "stack", Some(2)), Ok((String::new(), 0)));
         assert_eq!((defs[1].group.as_str(), defs[1].order), ("stack", 2));
         assert_eq!(proc_set_group(&mut defs, 2, "", None), Ok(("stack".to_string(), 2)));
@@ -597,5 +720,159 @@ mod tests {
         for (a, b) in defs.iter().zip(&before) {
             assert_eq!((&a.command, &a.cwd, &a.shell, &a.env, a.autostart, a.project), (&b.command, &b.cwd, &b.shell, &b.env, b.autostart, b.project));
         }
+    }
+
+    /// #527 Review: Namensgleichheit nur gegen Sichtbares – ein versteckter Prozess bzw. ein gesperrtes Projekt gleichen
+    /// Namens verrät sich nicht; ein unsichtbares Projekt gleichen Namens verdeckt kein sichtbares.
+    #[test]
+    fn name_clashes_only_count_what_the_agent_sees() {
+        let mut defs = vec![procs::ProcDef::new(1, "api", "x"), procs::ProcDef::new(2, "secret-job", "y"), procs::ProcDef::new(3, "web", "z")];
+        let seen = |d: &procs::ProcDef| d.id != 2;
+        assert_eq!(proc_rename(&mut defs, 1, "Secret-Job", &seen), Ok("api".to_string()), "versteckter Name ist kein Hindernis");
+        assert_eq!(proc_rename(&mut defs, 1, "WEB", &seen).unwrap_err().0, "bad_args", "sichtbarer Name bleibt vergeben");
+        let (ps, m) = (projects(), map(McpLevel::Manage));
+        let who = Caller::External;
+        assert_eq!(project_name_free(&ps, &m, who, 1, "secret"), Ok(()), "gesperrtes Projekt zählt nicht");
+        assert_eq!(project_name_free(&ps, &m, who, 1, " gamma ").unwrap_err().0, "bad_args");
+        assert_eq!(project_name_free(&ps, &m, who, 3, "Gamma"), Ok(()), "eigener Name");
+        // Gesperrtes Projekt vor einem sichtbaren gleichen Namens: gefunden wird das sichtbare.
+        let ps = vec![project(2, "Twin", &[]), project(1, "Twin", &[])];
+        assert_eq!(pick_project(&ps, &m, who, "twin", 9), Ok(1));
+    }
+
+    /// #527 Review: Steuer- und Formatzeichen (Bidi, unsichtbare Trenner) nie in Namen, Ordnern, Tags, Gruppen; Längen und
+    /// Ordnerzahl begrenzt.
+    #[test]
+    fn control_and_format_characters_and_sizes_are_refused() {
+        for c in ['\u{202e}', '\u{2066}', '\u{2069}', '\u{200b}', '\u{feff}', '\u{2028}', '\u{00ad}', '\u{e0041}', '\u{1b}', '\u{85}'] {
+            assert!(bad_char(c), "{:04x}", c as u32);
+            let s = format!("a{c}b");
+            assert_eq!(clean_name(&s, "name").unwrap_err().0, "bad_args");
+            assert_eq!(parse_tags(&s).unwrap_err().0, "bad_args");
+            assert_eq!(proc_set_group(&mut [procs::ProcDef::new(1, "p", "x")], 1, &s, None).unwrap_err().0, "bad_args");
+            let mut p = project(1, "Alpha", &["a"]);
+            assert_eq!(folder_create(&mut p, &format!("x/{s}")).unwrap_err().0, "bad_args");
+            assert_eq!(folder_rename(&mut p, "a", &s).unwrap_err().0, "bad_args");
+            assert_eq!(p.folders.len(), 1, "nichts angelegt");
+        }
+        for c in ['ä', 'é', '日', '😀', '-', ' '] {
+            assert!(!bad_char(c), "{c}");
+        }
+        let mut p = project(1, "Alpha", &[]);
+        assert_eq!(folder_create(&mut p, &"x".repeat(61)).unwrap_err().0, "bad_args", "Ordnername zu lang");
+        assert!(folder_create(&mut p, &"x".repeat(60)).is_ok());
+        for i in 1..MAX_FOLDERS {
+            p.ensure_folder(&format!("f{i}"));
+        }
+        assert_eq!(p.folders.len(), MAX_FOLDERS);
+        assert_eq!(folder_create(&mut p, "one-more").unwrap_err().0, "bad_args", "Obergrenze");
+        p.folders.pop();
+        assert_eq!(folder_create(&mut p, "new/child").unwrap_err().0, "bad_args", "zwei neue Ordner passen nicht mehr");
+        assert!(folder_create(&mut p, "new").is_ok());
+        assert!(proc_set_group(&mut [procs::ProcDef::new(1, "p", "x")], 1, &"g".repeat(61), None).is_err());
+        assert!(parse_tags(&"t".repeat(41)).is_err());
+    }
+
+    fn entry(id: u64, project: u64, group: &str) -> Entry {
+        Entry::new(SessionMeta { id, project, group: group.into(), ..SessionMeta::default() })
+    }
+
+    /// Sitzungen: 1 frei (Projekt 1, Ordner a/b), 2 = Vorfahr des Aufrufers 9, 3 = Administrator, 4 = Chat mit offener
+    /// Freigabe-Frage, 5 im gesperrten Projekt 2, 6 im Lese-Projekt 4; 9 = Aufrufer (Kette [2]).
+    fn entries() -> BTreeMap<u64, Entry> {
+        let mut m = BTreeMap::new();
+        m.insert(1, entry(1, 1, "a/b"));
+        m.insert(2, entry(2, 1, "a"));
+        let mut admin = entry(3, 1, "c");
+        admin.meta.admin = true;
+        m.insert(3, admin);
+        let mut ask = entry(4, 1, "d");
+        ask.meta.kind = SessionKind::Chat;
+        ask.status = ClaudeStatus::Permission;
+        m.insert(4, ask);
+        m.insert(5, entry(5, 2, ""));
+        m.insert(6, entry(6, 4, ""));
+        let mut caller = entry(9, 1, "");
+        caller.meta.agent_chain = vec![2];
+        m.insert(9, caller);
+        m
+    }
+
+    fn admin(e: &Entry) -> bool {
+        e.meta.runs_as_admin(None)
+    }
+
+    fn reason(e: &(String, String)) -> (String, Option<String>) {
+        (e.0.clone(), mcp::errors::split(&e.1).0.map(str::to_string))
+    }
+
+    /// Ziel-Sitzung (`sessions.session.*`): Kette, Administrator, offene Freigabe-Frage, gesperrtes Projekt (= unbekannt),
+    /// Stufe.
+    #[test]
+    fn session_targets_are_checked_like_writes() {
+        let (es, m) = (entries(), map(McpLevel::Manage));
+        let who = Caller::External;
+        let check = |id: Value, need| check_target(&es, &m, who, &id, need, false, Some(9), &admin);
+        assert_eq!(check(json!(1), McpLevel::Control), Ok((1, 1)));
+        assert_eq!(check(json!(9), McpLevel::Control), Ok((9, 1)), "die eigene Sitzung färben/taggen ist erlaubt (S5)");
+        assert_eq!(reason(&check(json!(2), McpLevel::Control).unwrap_err()), ("forbidden".into(), Some("agent_chain".into())));
+        assert_eq!(check(json!(3), McpLevel::Control).unwrap_err().0, "admin_profile");
+        assert_eq!(check(json!(4), McpLevel::Control).unwrap_err().0, "permission_pending");
+        // Gesperrtes Projekt: dieselbe Antwort wie eine unbekannte Sitzung.
+        assert_eq!(check(json!(5), McpLevel::Control).unwrap_err(), no_session(&json!(5)));
+        assert_eq!(check(json!(77), McpLevel::Control).unwrap_err(), no_session(&json!(77)));
+        assert_eq!(check(json!("1"), McpLevel::Control).unwrap_err().0, "not_found");
+        assert_eq!(check(json!(6), McpLevel::Control).unwrap_err().0, "forbidden", "Lese-Projekt");
+        assert_eq!(reason(&check(json!(1), McpLevel::Manage).unwrap_err()).1.as_deref(), Some("manage_level"), "wie global → kein Verwalten");
+        // Nicht zuzuordnender Absender: nie in eine Sitzung einer Kette.
+        assert!(check_target(&es, &m, who, &json!(2), McpLevel::Control, true, None, &admin).is_err());
+    }
+
+    /// Ordner umbenennen/verschieben: nicht, wenn im Teilbaum eine ausgeschlossene Sitzung liegt.
+    #[test]
+    fn folders_with_protected_sessions_stay_where_they_are() {
+        let es = entries();
+        let block = |folder: &str| subtree_blocker(&es, false, Some(9), 1, folder, &admin);
+        assert_eq!(reason(&block("a").unwrap_err()), ("forbidden".into(), Some("agent_chain".into())), "Vorfahr liegt in a");
+        assert!(block("a/b").is_ok(), "nur die freie Sitzung 1");
+        assert_eq!(block("c").unwrap_err().0, "admin_profile");
+        assert_eq!(block("d").unwrap_err().0, "permission_pending");
+        assert!(block("e").is_ok(), "leerer Ordner");
+        assert!(subtree_blocker(&es, false, Some(9), 2, "a", &admin).is_ok(), "anderes Projekt");
+        assert!(block("a").unwrap_err().1.contains('2'), "nennt die Sitzung");
+    }
+
+    /// Vorlage umbenennen: nie bei offenem Editor/offener Rückfrage (`busy`), sonst wie bisher.
+    #[test]
+    fn templates_are_not_renamed_while_a_template_dialog_is_open() {
+        use crate::templates::{Template, TplItem};
+        let mut list = vec![Template::terminal("A", TplItem::default()), Template::terminal("C", TplItem::default())];
+        let before = list.clone();
+        assert_eq!(template_rename(&mut list, "A", "A-alt", true).unwrap_err().0, "busy");
+        assert_eq!(list, before, "nichts geändert");
+        assert_eq!(template_rename(&mut list, "a", "A-alt", false), Ok(("A".into(), "A-alt".into())));
+        assert_eq!(template_rename(&mut list, "C", "a-ALT", false).unwrap_err().0, "bad_args", "Name vergeben");
+        assert_eq!(template_rename(&mut list, "nope", "x", false).unwrap_err().0, "not_found");
+        assert_eq!(template_rename(&mut list, "C", "x\u{202e}y", false).unwrap_err().0, "bad_args");
+    }
+
+    /// Prozessliste: scheitert das Speichern (oder die Änderung), bleibt die Liste unverändert.
+    #[test]
+    fn the_process_list_is_kept_when_saving_fails() {
+        let defs = vec![procs::ProcDef::new(1, "api", "x")];
+        let rename = |d: &mut [procs::ProcDef]| proc_rename(d, 1, "backend", &|_| true);
+        let e = change_procs(&defs, rename, |_| Err(std::io::Error::other("disk full"))).unwrap_err();
+        assert_eq!(e.0, "internal");
+        assert!(e.1.contains("disk full"));
+        assert_eq!(defs[0].name, "api");
+        let e = change_procs(&defs, |d| proc_rename(d, 1, "", &|_| true), |_| panic!("ohne gültige Änderung wird nicht gespeichert")).unwrap_err();
+        assert_eq!(e.0, "bad_args");
+        let mut saved = Vec::new();
+        let (next, old) = change_procs(&defs, rename, |d| {
+            saved = d.to_vec();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((old.as_str(), next[0].name.as_str(), saved[0].name.as_str()), ("api", "backend", "backend"));
     }
 }

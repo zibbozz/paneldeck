@@ -609,6 +609,13 @@ impl App {
         self.tlinks_picker_session().is_none_or(|s| self.window_of(s).unwrap_or(0) == self.wins.cur)
     }
 
+    /// Ist in irgendeinem Fenster ein Vorlagen-Editor, eine Start-Rückfrage oder der Vorlagen-Dialog offen? Dann benennt
+    /// kein Agent eine Vorlage um (#527 Review).
+    pub(super) fn template_dialog_open(&self) -> bool {
+        let open = |t: &super::tpl_lib::TplView, dialog: bool| dialog || t.form.is_some() || t.confirm.is_some();
+        open(&self.tpl, self.templates_open) || self.wins.list.iter().any(|w| open(&w.view.tpl, w.view.templates_open))
+    }
+
     /// Angesehene Sitzung über alle Fenster (für „gesehen“ und Benachrichtigungen): `(ein Fenster ist vorn, dessen fokussierte
     /// Sitzung)`. Nur mit dem Hauptfenster in den Feldern, nach `track_focus`.
     pub(super) fn seen_focus(&self) -> (bool, u64) {

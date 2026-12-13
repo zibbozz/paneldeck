@@ -1534,6 +1534,42 @@ c.close()
     Check 'Verwalten: processes.process.rename unbekannter Prozess -> not_found (#527)' ((Code $prM) -eq 'not_found') $prM.text
     $trM = Tool 'run_app_command' @{ command = 'sessions.template.rename'; args = @{ template = 'gibt-es-nicht'; name = 'x' } }
     Check 'Verwalten: sessions.template.rename braucht Verwalten in Allgemein -> manage_level (#527)' ((Code $trM) -eq 'forbidden' -and $trM.data.error.reason -eq 'manage_level') $trM.text
+    # Erfolgsfall (#527 Review): Seitenleisten-Projekte ausdruecklich auf Verwalten (state.json agent_access), dann Ordner
+    # anlegen, umbenennen, verschieben – und nach einem Neustart des Hubs noch da.
+    $script:prestart = {
+      $sf = "$data\state.json"
+      if (Test-Path $sf) {
+        $s = [IO.File]::ReadAllText($sf).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        foreach ($p in @($s.projects)) { $p | Add-Member -Force agent_access ([pscustomobject]@{ level = 'manage'; for_all = $true }) }
+        [IO.File]::WriteAllText($sf, ($s | ConvertTo-Json -Depth 40), (New-Object Text.UTF8Encoding $false))
+      }
+    }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $fk = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke527/sub' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.create legt an, undo null (#527)' (-not $fk.err -and $fk.data.folder -eq 'smoke527/sub' -and $null -eq $fk.data.undo -and $fk.data.undo_note) $fk.text
+    $fr = Tool 'run_app_command' @{ command = 'sessions.folder.rename'; args = @{ folder = 'smoke527'; name = 'smoke527b' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.rename mit undo (#527)' (-not $fr.err -and $fr.data.folder -eq 'smoke527b' -and @($fr.data.undo).Count -eq 1 -and @($fr.data.undo)[0].args.name -eq 'smoke527') $fr.text
+    $fm = Tool 'run_app_command' @{ command = 'sessions.folder.move'; args = @{ folder = 'smoke527b/sub'; parent = '' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.move auf die oberste Ebene (#527)' (-not $fm.err -and $fm.data.folder -eq 'sub') $fm.text
+    $fb = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = "x$([char]0x202E)y" } }
+    Check 'Verwalten (Projekt Verwalten): Bidi-Zeichen im Ordnernamen -> bad_args (#527)' ((Code $fb) -eq 'bad_args') $fb.text
+    Set-Level 'Manage'
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $fp = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
+    $paths = @($fp.data.folders | ForEach-Object { $_.path })
+    Check 'Verwalten: Ordner nach Neustart gespeichert (smoke527b, sub; kein smoke527) (#527)' (-not $fp.err -and $paths -contains 'smoke527b' -and $paths -contains 'sub' -and $paths -notcontains 'smoke527' -and $paths -notcontains 'smoke527b/sub') $fp.text
+    # Beim naechsten Neustart die Projekte wieder auf „Wie global“ (einmalig; die folgenden Abschnitte erwarten das).
+    $script:prestart = {
+      $sf = "$data\state.json"
+      if (Test-Path $sf) {
+        $s = [IO.File]::ReadAllText($sf).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        foreach ($p in @($s.projects)) { $p | Add-Member -Force agent_access ([pscustomobject]@{ level = 'global'; for_all = $true }) }
+        [IO.File]::WriteAllText($sf, ($s | ConvertTo-Json -Depth 40), (New-Object Text.UTF8Encoding $false))
+      }
+      $script:prestart = $null
+    }
 
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'

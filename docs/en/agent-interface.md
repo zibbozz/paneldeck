@@ -339,16 +339,16 @@ Since 3.12.0 (#527) actions of the user interface are also available as **app co
 | `tickets.link_type.create`, `tickets.link_type.update`, `tickets.link_type.reorder` | Manage in *General* | Link types (global for all projects) |
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Manage | Quick actions of a ticket type – never ones that start sessions (`forbidden`) |
 
-**Session tree (area `sessions`, both to-do modes):** sessions, folders and projects you cannot see answer like unknown ones (`not_found`). `project` is a sidebar project name or id (default: the project of your session, outside Paneldeck the one shown in the main window).
+**Session tree (area `sessions`, both to-do modes):** sessions, folders and projects you cannot see answer like unknown ones (`not_found`). `project` is a sidebar project name or id (default: the project of your session, outside Paneldeck the one shown in the main window). Names, folders, tags and groups must not contain control or format characters (e.g. text direction, invisible separators: `bad_args`); folder names have at most 60 characters per level, and you create at most 200 folders per project.
 
 | Command | Level | What it does |
 |---|---|---|
 | `sessions.folder.list` | Read | Folders of a project's session tree (path, colour, collapsed, session ids per folder), the sessions outside any folder and whether the tree view is on |
 | `sessions.session.set_color`, `sessions.session.set_tags` | Control | Colour or tags (comma-separated) of a session – like `rename_session`: not your agent chain, not administrator sessions, not while it waits for an approval decision (`permission_pending`) |
 | `sessions.session.move` | Manage | Put a session into an existing folder of its project (or at the top level), same rules |
-| `sessions.folder.create`, `sessions.folder.rename`, `sessions.folder.move`, `sessions.folder.set_color` | Manage | Create a folder (with parents), rename it in place, move it into another folder or to the top level (sub-folders and sessions move with it), set or remove its colour – never its working folder or profile for new sessions |
-| `sessions.project.rename` | Manage | Rename a sidebar project (the name must be free) |
-| `sessions.template.rename` | Manage in *General* | Rename a template of the template library (templates are global; the name must be free) |
+| `sessions.folder.create`, `sessions.folder.rename`, `sessions.folder.move`, `sessions.folder.set_color` | Manage | Create a folder (with parents), rename it in place, move it into another folder or to the top level (sub-folders and sessions move with it), set or remove its colour – never its working folder or profile for new sessions. Renaming or moving is refused while the folder (or a sub-folder) holds a session of your agent chain, an administrator session or a session waiting for an approval decision (same reasons as for a session) |
+| `sessions.project.rename` | Manage | Rename a sidebar project (the name must be free among the projects you can see) |
+| `sessions.template.rename` | Manage in *General* | Rename a template of the template library (templates are global; the name must be free). While a template editor or a start confirmation is open in the hub: `busy` – try again after the user closed it |
 
 Not available as commands: deleting folders, projects or templates, creating sidebar projects (they start locked for agents), saving, duplicating or starting group templates (`list_templates` and `create_session {template}` cover terminal templates), and saved layouts (Paneldeck has none; `focus_session` with `placement` arranges panes).
 
@@ -356,7 +356,7 @@ Not available as commands: deleting folders, projects or templates, creating sid
 
 | Command | Level | What it does |
 |---|---|---|
-| `processes.process.rename` | Manage | Rename an entry of the process list (the name must be free) |
+| `processes.process.rename` | Manage | Rename an entry of the process list (the name must be free among the processes you can see) |
 | `processes.process.set_group` | Manage | Put a process into a group (started and stopped together) or take it out (`""`), optionally with its `order` (-999…999) |
 
 Starting, stopping and reading stay with `start_process`, `stop_process`, `restart_process` and `read_process_output`. Agents never create, duplicate, delete or move entries, never change command, folder, shell, variables or automatic start, and never clear the output.

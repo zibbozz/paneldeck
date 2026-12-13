@@ -101,6 +101,25 @@ fn cancelled_error() -> (String, String) {
     mcp::errors::er("cancelled", "cancelled", tr("Vom Client abgebrochen", "Cancelled by the client"))
 }
 
+/// [`App::chain_blocked`] ohne App (auch für die App-Befehle #527 und deren Tests).
+fn chain_blocked_in(entries: &BTreeMap<u64, Entry>, unattributable: bool, caller: Option<u64>, id: u64) -> Option<(String, String)> {
+    if super::taint::write_forbidden(entries, caller, id) {
+        return Some(super::taint::chain_error());
+    }
+    if unattributable && super::taint::orphan_target_forbidden(entries, id) {
+        return Some(super::taint::orphan_error());
+    }
+    None
+}
+
+/// [`App::mcp_check_writable`] ohne App: nichts bei offener Freigabe-Frage.
+fn writable_check(e: &Entry) -> Result<(), (String, String)> {
+    if e.status == ClaudeStatus::Permission && !e.exited() {
+        return Err(er("permission_pending", tr("Die Sitzung wartet auf eine Freigabe-Entscheidung des Nutzers – dort wird nichts gesendet.", "The session is waiting for the user's approval decision – nothing is sent there.")));
+    }
+    Ok(())
+}
+
 /// Optionales `placement` von `focus_session`/`create_session` (#162): fehlt/null → `None`, sonst einer der Werte aus
 /// `Placement::NAMES`, alles andere ist `bad_args`.
 fn parse_placement(args: &Value) -> Result<Option<crate::layout::Placement>, (String, String)> {
@@ -1274,13 +1293,7 @@ impl App {
     /// Darf `caller` nicht in `id` schreiben (#152)? Weil `id` zu seiner Agenten-Kette gehört – oder weil der Absender
     /// nicht zuzuordnen ist (losgelöster Prozess) und `id` in irgendeiner Kette steht (ein möglicher Vorfahr).
     fn chain_blocked(&self, caller: Option<u64>, id: u64) -> Option<(String, String)> {
-        if super::taint::write_forbidden(&self.entries, caller, id) {
-            return Some(super::taint::chain_error());
-        }
-        if self.mcp.unattributable && super::taint::orphan_target_forbidden(&self.entries, id) {
-            return Some(super::taint::orphan_error());
-        }
-        None
+        chain_blocked_in(&self.entries, self.mcp.unattributable, caller, id)
     }
 
     /// Anleger einer neuen Sitzung. Ein übrig gebliebener Prozess einer geschlossenen Sitzung (`"retired"`) ist keine
@@ -2690,11 +2703,7 @@ impl App {
     }
 
     fn mcp_check_writable(&self, id: u64) -> Result<(), (String, String)> {
-        let e = &self.entries[&id];
-        if e.status == ClaudeStatus::Permission && !e.exited() {
-            return Err(er("permission_pending", tr("Die Sitzung wartet auf eine Freigabe-Entscheidung des Nutzers – dort wird nichts gesendet.", "The session is waiting for the user's approval decision – nothing is sent there.")));
-        }
-        Ok(())
+        writable_check(&self.entries[&id])
     }
 
     /// In der Eingabezeile dieser Claude-Sitzung steht ein Entwurf des Nutzers (#447): `input_not_empty` – der Agent

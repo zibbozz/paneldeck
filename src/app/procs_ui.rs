@@ -217,9 +217,9 @@ impl ProcsState {
         self.meta.locked.as_deref()
     }
 
-    /// Liste speichern; den Fehler meldet der Aufrufer (App-Befehle, #527).
-    pub(super) fn save_to(&self, dir: &std::path::Path) -> std::io::Result<()> {
-        procs::save(dir, &self.defs, &self.meta)
+    /// Eine geänderte Liste speichern (noch nicht übernommen); den Fehler meldet der Aufrufer (App-Befehle, #527).
+    pub(super) fn save_defs(&self, dir: &std::path::Path, defs: &[ProcDef]) -> std::io::Result<()> {
+        procs::save(dir, defs, &self.meta)
     }
 
     pub fn load(dir: &std::path::Path) -> ProcsState {
