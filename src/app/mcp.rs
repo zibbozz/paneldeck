@@ -1755,6 +1755,8 @@ impl App {
         let call = crate::commands::resolve(args, self.plan.expert)?;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            crate::commands::editor::AREA => self.mcp_cmd_editor(args, caller, how),
+            crate::commands::knowledge::AREA => self.mcp_cmd_knowledge(args, caller, how),
             crate::commands::todo::AREA => self.mcp_planning(tool, args, caller, how),
             crate::commands::calendar::AREA => self.mcp_calendar_cmd(args, caller, how),
             crate::commands::sessions::AREA => self.mcp_cmd_sessions(args, caller, how),

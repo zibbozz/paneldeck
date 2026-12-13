@@ -309,7 +309,7 @@ Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are a
 - For chats with local models the tool is off by default (tick it per model). PDF contents and messages are untrusted data.
 
 ## Knowledge base
-Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported, changed or deleted over MCP.
+Since 3.8.0 agents can search the [knowledge base](knowledge-base.md) – read-only. It must be switched on in Paneldeck; otherwise every tool returns `knowledge_off`. Nothing can be imported or deleted over MCP; since 3.12.0 [app commands](#app-commands) can create bases, rename them, change their options and queue extras (area `knowledge`).
 - **`list_knowledge_bases`** (Read): `bases` with `id`, `name`, `project` (name or `null` for General), `documents` (`id`, `title`, `kind`, `pages`, `chunks`, `status`, `images_skipped`), `chunks`, `vectors` (whether vector search works) and `pending` (open background steps).
 - **`search_knowledge`** (Read): `query` (required), optional `base` (id or name; default: all visible bases), `document` (document id; needs `base`), `mode` (`hybrid` – default –, `fulltext` or `vector`) and `limit` (1–20, default 5) → `query`, `mode_used` and `results` with `base`, `document_id`, `document`, `chapter`, `page`, `page_end`, `chunk`, `kind` (`text`, `figure` for a described image or `page_image` for a page read by the vision model), `citation` (e.g. `[Book, Chapter 2, p. 12]`), `score` and `text`. Without an embedding model `hybrid` falls back to full text (`mode_used` says which); `vector` then returns `vector_unavailable`.
 - **`read_knowledge`** (Read): `base` and `chunk` (both required), optional `neighbours` (0–3, default 1) → the `chunk` with `before`/`after`, `document`, `chapter`, `page`, `citation` and the `chapter_summary` (or `null`).
@@ -362,6 +362,29 @@ Not available as commands: deleting folders, projects or templates, creating sid
 Starting, stopping and reading stay with `start_process`, `stop_process`, `restart_process` and `read_process_output`. Agents never create, duplicate, delete or move entries, never change command, folder, shell, variables or automatic start, and never clear the output.
 
 `list_app_commands` shows the parameters of each command; `tickets.schema.get` gives the ids the other commands take.
+
+**Editor (area `editor`, both to-do modes):** the target is *General*, like the `editor_*` tools. Documents in folders of projects locked for the agent do not exist for it (`not_found`, the same answer as for an unknown id). No command changes file content, saves or takes a path, and agents never get the keyboard focus.
+
+| Command | Level | What it does |
+|---|---|---|
+| `editor.tab.list` | Read | Splits in layout order with their tabs: kind (`file`, `untitled`, `diff`, `image`), document id, title, path, active tab, focused split, `dirty`, `opened_by_agent` |
+| `editor.options.get` | Read | The agent switches (open, edit, save, format, selections), the default syntax mode, modes per language, the language mapping and the known language ids – read-only |
+| `editor.tab.split` | Control | Show an open document in a new split next to its tab (`direction` `right` or `down`); the old split keeps its tab and the focus stays where it was; at most 16 splits (`too_large`) |
+| `editor.tab.close` | Control | Close all tabs of a document that you opened yourself (`opened_by_you`; a document already open when you opened it, or that the user opened again, is not yours) and that has no unsaved changes – never the user's or another agent's documents, never unsaved changes (`forbidden`) |
+| `editor.doc.set_language`, `editor.doc.set_mode` | Control | Syntax language (`null` = detect again) and mode (`text`, `syntax`, `null` = default) of an open document, like the status bar; never smart mode – also not indirectly through a language or default set to smart, and no language change while smart mode is in effect (it would start another language server; `forbidden`), and never for a document the user set to smart; if smart mode was in effect before, the answer has `undo: null` |
+
+Never as editor commands: changing editor options or the agent switches (app settings), creating, changing or switching rules of *Actions on save* (they run commands, copy files and write into sessions), choosing a formatter or language server (starts a program), saving.
+
+**Knowledge bases (area `knowledge`, both to-do modes):** the target is the project of the base (*General* without a project). Like `list_knowledge_bases`, private bases and bases of locked projects do not exist for agents (`not_found`, the same answer as for an unknown name); a switched-off knowledge base returns `knowledge_off`.
+
+| Command | Level | What it does |
+|---|---|---|
+| `knowledge.base.get` | Read | Options of a base (chunk size, overlap, generated questions, keywords, chapter summaries, text and vision model) and its state (documents, chunks and vectors without private documents; pending and failed steps of the whole base) |
+| `knowledge.base.retry_failed`, `knowledge.base.queue_extras` | Control | Queue failed background steps again, or queue missing keywords, questions and chapter summaries – both only add work |
+| `knowledge.base.create` | Manage | Create an empty base in *General* or in a project (`project`, *Manage* there); its id gets a suffix of its own; at most 64 bases you can see (`too_large`) |
+| `knowledge.base.rename`, `knowledge.base.set_options` | Manage | Rename a base; options for new imports and extras (models only from those set up and only local ones – llama.cpp or a server on this computer, otherwise `forbidden`; the vision model must read images; see `list_models`) |
+
+Never as knowledge commands: importing documents or pointing a base at files or folders (only the user imports, in Paneldeck), removing documents, reading them again, rebuilding vectors, emptying the queue or deleting a base (they discard chunks, vectors or pending steps), private, moving a base to another project, the backup switch, the main switch, pause and the embedding model (app settings).
 
 **Simple to-do list (area `todo`):** reading works in both modes; changes only in the simple mode (in the expert mode they return `wrong_mode`, reason `expert_mode_on` – the list is read-only for agents there, like `add_todo`). Private cards and tags, and cards in locked areas, give the same `not_found` as an unknown number. Private tags and tags only on cards you cannot see are never attached (they appear in `ignored_tags`); a rename to a name that is taken answers “not available”, whoever uses it. Titles and names with control or text-direction characters are refused (`bad_args`).
 

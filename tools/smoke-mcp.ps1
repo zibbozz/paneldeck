@@ -1495,6 +1495,15 @@ c.close()
     Check 'run_app_command: unbekannt -> not_found/unknown_command (#527)' ((Code $uk) -eq 'not_found' -and $uk.data.error.reason -eq 'unknown_command') $uk.text
     $ba = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN'; x = 1 } }
     Check 'run_app_command: unbekannter Parameter -> bad_args (#527)' ((Code $ba) -eq 'bad_args') $ba.text
+    # Bereiche editor und knowledge (#527): in beiden Todo-Modi, Wissensdatenbank im Test aus -> knowledge_off.
+    $lck = Tool 'list_app_commands' @{ area = 'knowledge'; include_params = $false }
+    $lce = Tool 'list_app_commands' @{ area = 'editor'; include_params = $false }
+    Check 'list_app_commands: Bereiche editor und knowledge mit je 6 Befehlen (#527)' (@($lck.data.commands).Count -eq 6 -and @($lce.data.commands).Count -eq 6 -and @($lck.data.commands | Where-Object { $_.id -eq 'knowledge.base.create' -and $_.level -eq 'manage' -and -not $_.available }).Count -eq 1) $lck.text
+    $kof = Tool 'run_app_command' @{ command = 'knowledge.base.get'; args = @{ base = 'books' } }
+    Check 'run_app_command knowledge.base.get: Wissensdatenbank aus -> knowledge_off (#527)' ((Code $kof) -eq 'knowledge_off') $kof.text
+    $kmc = Tool 'run_app_command' @{ command = 'knowledge.base.create'; args = @{ name = 'Smoke' } }
+    Check 'run_app_command knowledge.base.create mit Steuern -> forbidden/manage_level (#527)' ((Code $kmc) -eq 'forbidden' -and $kmc.data.error.reason -eq 'manage_level') $kmc.text
+    Check 'run_app_command knowledge: loeschen/privat nie fuer Agenten (#527)' ((Tool 'run_app_command' @{ command = 'knowledge.base.delete'; args = @{ base = 'x' } }).data.error.reason -eq 'never_for_agents' -and (Tool 'run_app_command' @{ command = 'knowledge.base.set_private' }).data.error.reason -eq 'never_for_agents')
     # Sitzungsbaum und Prozessliste (#527): Lesen und Steuern bei Stufe Steuern, Struktur scheitert im Hub.
     $fl = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
     Check 'run_app_command sessions.folder.list: Projekt, Ordner, top_level (#527)' (-not $fl.err -and $null -ne $fl.data.project.id -and $null -ne $fl.data.folders -and $null -ne $fl.data.top_level) $fl.text
@@ -3154,6 +3163,37 @@ c.close()
   # Text "draft", Zeilenumbruch, "text": 10 Bytes, 2 Zeilen, utf-8, lf - die Antwort zaehlt NACH dem Einfuegen (#451)
   Check 'Editor: editor_open untitled meldet bytes/lines/encoding/eol nach dem Einfuegen (#451)' ($un.data.bytes -eq 10 -and $un.data.lines -eq 2 -and $un.data.encoding -eq 'utf-8' -and $un.data.eol -eq 'lf') $un.text
   Check 'Editor: unbenannter Tab nicht speicherbar (forbidden)' ((Code (Tool 'editor_save' @{ doc = $un.data.doc })) -eq 'forbidden')
+  # App-Befehle Editor (#527): Reiterliste, Optionen, Teilen, Sprache/Modus (nie Smart), Schliessen nur eigener Dokumente ohne
+  # ungespeicherte Aenderungen. Eigene Datei, damit $A fuer die folgenden Pruefungen offen bleibt.
+  $etl = Tool 'run_app_command' @{ command = 'editor.tab.list' }
+  $etA = @($etl.data.splits | ForEach-Object { $_.tabs } | Where-Object { $_.doc -eq $A })
+  Check 'App-Befehle Editor: editor.tab.list nennt Reiter mit opened_by_agent (#527)' (-not $etl.err -and $etA.Count -ge 1 -and $etA[0].opened_by_agent -eq $true -and $etA[0].kind -eq 'file' -and $etl.data.note) $etl.text
+  $eop = Tool 'run_app_command' @{ command = 'editor.options.get' }
+  Check 'App-Befehle Editor: editor.options.get liefert Schalter und Sprachen (#527)' (-not $eop.err -and $eop.data.agent_switches.open -eq $true -and @($eop.data.languages | Where-Object id -eq 'python').Count -eq 1) $eop.text
+  $edK = Join-Path $edDir 'cmds.txt'; [IO.File]::WriteAllText($edK, "one`n", $utf8)
+  $K = (Tool 'editor_open' @{ path = $edK }).data.doc
+  $nSplits = @($etl.data.splits).Count
+  $focBefore = @((Tool 'run_app_command' @{ command = 'editor.tab.list' }).data.splits | Where-Object { $_.focused }) | ForEach-Object { $_.group }
+  $esp = Tool 'run_app_command' @{ command = 'editor.tab.split'; args = @{ doc = $K; direction = 'down' } }
+  Check 'App-Befehle Editor: editor.tab.split legt eine Teilung an (#527)' (-not $esp.err -and $esp.data.doc -eq $K -and @((Tool 'run_app_command' @{ command = 'editor.tab.list' }).data.splits).Count -eq ($nSplits + 1)) $esp.text
+  $etl2 = Tool 'run_app_command' @{ command = 'editor.tab.list' }
+  Check 'App-Befehle Editor: Teilen behaelt den Fokus, eigenes Dokument opened_by_you (#527)' ((@($etl2.data.splits | Where-Object { $_.focused }) | ForEach-Object { $_.group }) -eq $focBefore -and @($etl2.data.splits | ForEach-Object { $_.tabs } | Where-Object { $_.doc -eq $K -and $_.opened_by_you -eq $true }).Count -ge 2) $etl2.text
+  Check 'App-Befehle Editor: editor.tab.split mit falscher Richtung -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.split'; args = @{ doc = $K; direction = 'up' } })) -eq 'bad_args')
+  $esl = Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K; language = 'python' } }
+  $eslU = @($esl.data.undo)
+  Check 'App-Befehle Editor: editor.doc.set_language mit undo (#527)' (-not $esl.err -and $esl.data.language -eq 'python' -and $eslU.Count -eq 1 -and $eslU[0].command -eq 'editor.doc.set_language' -and $null -eq $eslU[0].args.language) $esl.text
+  if ($eslU.Count -eq 1) { Check 'App-Befehle Editor: undo von set_language laeuft (#527)' (-not (Tool 'run_app_command' @{ command = $eslU[0].command; args = @{ doc = $K; language = $null } }).err) }
+  Check 'App-Befehle Editor: set_language ohne language -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K } })) -eq 'bad_args')
+  Check 'App-Befehle Editor: unbekannte Sprache -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K; language = 'klingon' } })) -eq 'bad_args')
+  Check 'App-Befehle Editor: set_mode syntax geht (#527)' (-not (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = $K; mode = 'syntax' } }).err)
+  Check 'App-Befehle Editor: set_mode smart -> forbidden (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = $K; mode = 'smart' } })) -eq 'forbidden')
+  $ecx = Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = 987654 } }
+  Check 'App-Befehle Editor: unbekanntes Dokument -> not_found (#527)' ((Code $ecx) -eq 'not_found') $ecx.text
+  Check 'App-Befehle Editor: doc 0 bzw. negativ -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = 0 } })) -eq 'bad_args' -and (Code (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = -3; mode = 'text' } })) -eq 'bad_args')
+  Check 'App-Befehle Editor: ungespeicherter Tab wird nie geschlossen -> forbidden (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = $un.data.doc } })) -eq 'forbidden')
+  $ecl = Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = $K } }
+  Check 'App-Befehle Editor: editor.tab.close schliesst alle Reiter des eigenen Dokuments (#527)' (-not $ecl.err -and $ecl.data.tabs_closed -ge 2 -and @((Tool 'editor_list').data.docs | Where-Object { $_.id -eq $K }).Count -eq 0 -and [IO.File]::ReadAllText($edK) -eq "one`n") $ecl.text
+  Check 'App-Befehle Editor: Einstellungen und Regeln beim Speichern nie (#527)' ((Tool 'run_app_command' @{ command = 'editor.settings.set' }).data.error.reason -eq 'never_for_agents' -and (Tool 'run_app_command' @{ command = 'editor.save_rule.enable' }).data.error.reason -eq 'unknown_command')
   # Auf der Platte geloescht: nicht speichern.
   $ob = Tool 'editor_open' @{ path = $edB }
   [void](Tool 'editor_edit' @{ doc = $ob.data.doc; old_text = 'deleted'; new_text = 'kept' })

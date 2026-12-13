@@ -32,6 +32,8 @@ pub const RUN_TOOL: &str = "run_app_command";
 // ---- Bereiche: je Bereich eine Datei `src/commands/<bereich>.rs` mit `AREA` und `COMMANDS`, hier je eine Zeile in `mod`
 // und in [`AREAS`]. Parallele Arbeit an verschiedenen Bereichen berührt so nur die eigene Datei und diese zwei Zeilen.
 pub mod tickets;
+pub mod editor;
+pub mod knowledge;
 pub mod todo;
 pub mod calendar;
 pub mod sessions;
@@ -43,6 +45,8 @@ pub const AREA_TICKETS: &str = tickets::AREA;
 /// Alle Bereiche: (Bereich, Befehle). Reihenfolge = Reihenfolge in `list_app_commands`.
 pub const AREAS: &[(&str, &[Command])] = &[
     (tickets::AREA, tickets::COMMANDS),
+    (editor::AREA, editor::COMMANDS),
+    (knowledge::AREA, knowledge::COMMANDS),
     (todo::AREA, todo::COMMANDS),
     (calendar::AREA, calendar::COMMANDS),
     (sessions::AREA, sessions::COMMANDS),

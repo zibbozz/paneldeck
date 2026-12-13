@@ -309,7 +309,7 @@ Seit 3.2.0 können Agenten mit dem [Reiter „Zeit“](time.md) arbeiten. Alle e
 - Für Chats mit lokalen Modellen ist das Werkzeug standardmäßig aus (je Modell anhakbar). PDF-Inhalte und Meldungen sind nicht vertrauenswürdig.
 
 ## Wissensdatenbank
-Seit 3.8.0 können Agenten die [Wissensdatenbank](knowledge-base.md) durchsuchen – nur lesend. Sie muss in Paneldeck eingeschaltet sein; sonst liefert jedes Werkzeug `knowledge_off`. Über MCP lässt sich nichts importieren, ändern oder löschen.
+Seit 3.8.0 können Agenten die [Wissensdatenbank](knowledge-base.md) durchsuchen – nur lesend. Sie muss in Paneldeck eingeschaltet sein; sonst liefert jedes Werkzeug `knowledge_off`. Über MCP lässt sich nichts importieren oder löschen; seit 3.12.0 können [App-Befehle](#app-befehle) Datenbanken anlegen, umbenennen, ihre Optionen ändern und Extras vormerken (Bereich `knowledge`).
 - **`list_knowledge_bases`** (Lesen): `bases` mit `id`, `name`, `project` (Name oder `null` für Allgemein), `documents` (`id`, `title`, `kind`, `pages`, `chunks`, `status`, `images_skipped`), `chunks`, `vectors` (ob die Vektorsuche geht) und `pending` (offene Schritte im Hintergrund).
 - **`search_knowledge`** (Lesen): `query` (Pflicht), optional `base` (Kennung oder Name; Standard: alle sichtbaren Datenbanken), `document` (Kennung des Dokuments; braucht `base`), `mode` (`hybrid` – Standard –, `fulltext` oder `vector`) und `limit` (1–20, Standard 5) → `query`, `mode_used` und `results` mit `base`, `document_id`, `document`, `chapter`, `page`, `page_end`, `chunk`, `kind` (`text`, `figure` für ein beschriebenes Bild oder `page_image` für eine vom Bildmodell gelesene Seite), `citation` (z. B. `[Book, Chapter 2, p. 12]`), `score` und `text`. Ohne Einbettungsmodell fällt `hybrid` auf Volltext zurück (`mode_used` sagt, welcher Modus lief); `vector` liefert dann `vector_unavailable`.
 - **`read_knowledge`** (Lesen): `base` und `chunk` (beide Pflicht), optional `neighbours` (0–3, Standard 1) → der Abschnitt `chunk` mit `before`/`after`, `document`, `chapter`, `page`, `citation` und der `chapter_summary` (oder `null`).
@@ -362,6 +362,29 @@ Nicht als Befehle: Ordner, Projekte oder Vorlagen löschen, Seitenleisten-Projek
 Starten, Stoppen und Lesen bleiben bei `start_process`, `stop_process`, `restart_process` und `read_process_output`. Agenten legen nie Einträge an, duplizieren, löschen oder verschieben sie nie, ändern nie Befehl, Ordner, Shell, Variablen oder automatischen Start und leeren nie die Ausgabe.
 
 `list_app_commands` zeigt die Parameter jedes Befehls; `tickets.schema.get` liefert die Kennungen, die die anderen Befehle brauchen.
+
+**Editor (Bereich `editor`, beide Todo-Modi):** Ziel ist *Allgemein*, wie bei den Werkzeugen `editor_*`. Dokumente in Ordnern von Projekten, die für den Agenten gesperrt sind, gibt es für ihn nicht (`not_found`, dieselbe Antwort wie bei einer unbekannten Kennung). Kein Befehl ändert Dateiinhalt, speichert oder nimmt einen Pfad, und Agenten bekommen nie den Tastaturfokus.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `editor.tab.list` | Lesen | Teilungen in Layout-Reihenfolge mit ihren Reitern: Art (`file`, `untitled`, `diff`, `image`), Dokument-Kennung, Titel, Pfad, aktiver Reiter, fokussierte Teilung, `dirty`, `opened_by_agent` |
+| `editor.options.get` | Lesen | Die Agenten-Schalter (öffnen, bearbeiten, speichern, formatieren, Auswahlen), der Standard-Modus, Modi je Sprache, die eigenen Zuordnungen und die bekannten Sprach-Kennungen – nur lesen |
+| `editor.tab.split` | Steuern | Ein offenes Dokument in einer neuen Teilung neben seinem Reiter zeigen (`direction` `right` oder `down`); die alte Teilung behält ihren Reiter, der Fokus bleibt, wo er war; höchstens 16 Teilungen (`too_large`) |
+| `editor.tab.close` | Steuern | Alle Reiter eines Dokuments schließen, das du selbst geöffnet hast (`opened_by_you`; war es beim Öffnen schon offen oder hat der Nutzer es selbst wieder geöffnet, ist es nicht deins) und das keine ungespeicherten Änderungen hat – nie Dokumente des Nutzers oder anderer Agenten, nie ungespeicherte Änderungen (`forbidden`) |
+| `editor.doc.set_language`, `editor.doc.set_mode` | Steuern | Syntax-Sprache (`null` = neu erkennen) und Modus (`text`, `syntax`, `null` = Standard) eines offenen Dokuments, wie die Statusleiste; nie den Smart-Modus – auch nicht über eine Sprache oder einen Standard, die auf Smart stehen, und kein Sprachwechsel, solange Smart gilt (er startete einen anderen Sprachserver; `forbidden`), und nie bei einem Dokument, für das der Nutzer Smart gewählt hat; galt Smart vorher, hat die Antwort `undo: null` |
+
+Nie als Editor-Befehl: Einstellungen des Editors oder die Agenten-Schalter ändern (App-Einstellungen), Regeln der *Aktionen beim Speichern* anlegen, ändern oder schalten (sie starten Befehle, kopieren Dateien und schreiben in Sitzungen), einen Formatierer oder Sprachserver wählen (startet ein Programm), speichern.
+
+**Wissensdatenbanken (Bereich `knowledge`, beide Todo-Modi):** Ziel ist das Projekt der Datenbank (ohne Projekt *Allgemein*). Wie bei `list_knowledge_bases` gibt es private Datenbanken und solche gesperrter Projekte für Agenten nicht (`not_found`, dieselbe Antwort wie bei einem unbekannten Namen); ist die Wissensdatenbank ausgeschaltet, kommt `knowledge_off`.
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `knowledge.base.get` | Lesen | Optionen einer Datenbank (Abschnittsgröße, Überlappung, erzeugte Fragen, Stichwörter, Kapitel-Zusammenfassungen, Text- und Bildmodell) und ihr Stand (Dokumente, Abschnitte und Vektoren ohne private Dokumente; offene und fehlgeschlagene Schritte der ganzen Datenbank) |
+| `knowledge.base.retry_failed`, `knowledge.base.queue_extras` | Steuern | Fehlgeschlagene Hintergrund-Schritte erneut vormerken bzw. fehlende Stichwörter, Fragen und Kapitel-Zusammenfassungen vormerken – beides fügt nur Arbeit hinzu |
+| `knowledge.base.create` | Verwalten | Leere Datenbank in *Allgemein* oder in einem Projekt anlegen (`project`, dort *Verwalten*); ihre Kennung bekommt eine eigene Endung; höchstens 64 für dich sichtbare Datenbanken (`too_large`) |
+| `knowledge.base.rename`, `knowledge.base.set_options` | Verwalten | Datenbank umbenennen; Optionen für neue Importe und Extras (Modelle nur aus den eingerichteten und nur lokale – llama.cpp oder ein Server auf diesem Rechner, sonst `forbidden`; das Bildmodell muss Bilder lesen; siehe `list_models`) |
+
+Nie als Wissens-Befehl: Dokumente importieren oder eine Datenbank auf Dateien oder Ordner richten (importieren kann nur der Nutzer, in Paneldeck), Dokumente entfernen, neu einlesen, Vektoren neu aufbauen, die Warteschlange leeren oder eine Datenbank löschen (das verwirft Abschnitte, Vektoren bzw. offene Schritte), privat, eine Datenbank in ein anderes Projekt verschieben, der Schalter für die Sicherung, der Hauptschalter, Pause und das Einbettungsmodell (App-Einstellungen).
 
 **Einfache Todo-Liste (Bereich `todo`):** Lesen geht in beiden Modi, Ändern nur im einfachen Modus (im Expertenmodus `wrong_mode`, Grund `expert_mode_on` – dort ist die Liste für Agenten nur lesbar, wie bei `add_todo`). Private Karten und Tags sowie Karten in gesperrten Bereichen geben dasselbe `not_found` wie eine unbekannte Nummer. Private Tags und Tags nur an unsichtbaren Karten werden nie angehängt (sie stehen in `ignored_tags`); Umbenennen auf einen vergebenen Namen antwortet „nicht verfügbar“, egal wer ihn nutzt. Titel und Namen mit Steuer- oder Richtungszeichen werden abgelehnt (`bad_args`).
 

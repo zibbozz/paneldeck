@@ -18,6 +18,8 @@
 //! offen ist; jeder Reiter hat seine eigene Ansicht (Cursor, Bildlauf).
 
 mod ai_inline;
+// App-Befehle des Bereichs `editor` (#527): Reiter, Teilungen, Syntax-Modus.
+mod app_cmds;
 mod ai_page;
 mod diff_menu;
 mod diff_tab;
@@ -275,6 +277,9 @@ pub(super) struct TabDrag {
 #[derive(Default)]
 pub(crate) struct EditorUi {
     pub(super) docs: BTreeMap<u64, DocEntry>,
+    /// Ein Agent öffnet gerade eine Datei ([`App::editor_open`]): dann bleibt die Markierung „von einem Agenten geöffnet“
+    /// eines schon offenen Dokuments, sonst (der Nutzer öffnet es) fällt sie weg (#527, Review).
+    pub(super) agent_opening: bool,
     pub(super) panes: Panes<View>,
     next_doc: u64,
     next_untitled: u32,
@@ -515,7 +520,16 @@ impl EditorUi {
             path
         };
         let id = match self.doc_for_path(path) {
-            Some(id) => id,
+            Some(id) => {
+                // Öffnet der Nutzer (nicht ein Agent) eine schon offene Datei, ist es seine: kein Agent schließt sie.
+                if !self.agent_opening
+                    && let Some(d) = self.docs.get_mut(&id)
+                {
+                    d.opened_by_agent = false;
+                    d.agent_owner = None;
+                }
+                id
+            }
             None => {
                 let id = self.alloc_doc();
                 self.docs.insert(id, DocEntry::pending(Some(path.to_path_buf()), 0, None));
@@ -1263,15 +1277,22 @@ impl super::App {
         if !path.is_file() {
             return Err(lang.t("Datei nicht gefunden", "File not found").to_string());
         }
+        // Nur ein neu geöffnetes Dokument gilt als „vom Agenten geöffnet“ (mit dem Agenten als Besitzer); war es schon
+        // offen (beim Nutzer oder einem anderen Agenten), bleibt die Markierung, wie sie ist (#527, Review).
+        let before: Vec<u64> = if by_agent { self.ed.docs.keys().copied().collect() } else { Vec::new() };
+        self.ed.agent_opening = by_agent;
         let id = self.ed.open_path(path, false);
+        self.ed.agent_opening = false;
+        let owner = self.editor_agent_owner();
         let prefs = self.editor_prefs();
         if let Some(d) = self.ed.docs.get_mut(&id) {
             d.ensure_loaded_now(&prefs);
             if let Some(e) = &d.load_error {
                 return Err(e.clone());
             }
-            if by_agent {
+            if by_agent && !before.contains(&id) {
                 d.opened_by_agent = true;
+                d.agent_owner = owner;
             }
         }
         if show {
@@ -1285,8 +1306,10 @@ impl super::App {
     pub(crate) fn editor_new(&mut self, text: &str, show: bool, by_agent: bool) -> u64 {
         let mark = by_agent.then(|| self.ed.begin_agent());
         let id = self.ed.new_untitled(Some(text));
+        let owner = if by_agent { self.editor_agent_owner() } else { None };
         if let Some(d) = self.ed.docs.get_mut(&id) {
             d.opened_by_agent = by_agent;
+            d.agent_owner = owner;
             if by_agent {
                 d.agent_edited = true;
             }

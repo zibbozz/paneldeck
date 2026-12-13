@@ -301,6 +301,21 @@ pub fn count_vectors(conn: &Connection) -> i64 {
     conn.query_row("SELECT COUNT(*) FROM vectors", [], |r| r.get(0)).unwrap_or(0)
 }
 
+/// Abschnitte, ohne die privater Dokumente (außer `include_private`) – für Agenten (#527, kein Orakel über private).
+pub fn count_chunks_visible(conn: &Connection, include_private: bool) -> i64 {
+    conn.query_row("SELECT COUNT(*) FROM chunks c JOIN docs d ON d.id = c.doc WHERE ?1 OR d.private = 0", [include_private], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Vektoren, ohne die privater Dokumente (außer `include_private`) – für Agenten (#527).
+pub fn count_vectors_visible(conn: &Connection, include_private: bool) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM vectors v JOIN chunks c ON c.id = v.chunk JOIN docs d ON d.id = c.doc WHERE ?1 OR d.private = 0",
+        [include_private],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
 pub fn clear_vectors(conn: &Connection) -> Result<(), String> {
     conn.execute("DELETE FROM vectors", []).map(|_| ()).map_err(|e| e.to_string())
 }
