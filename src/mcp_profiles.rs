@@ -108,6 +108,8 @@ pub fn profile_tools(profile: &str) -> Option<Vec<&'static str>> {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend(crate::editor_svc::tools::TOOLS.iter().copied());
             v.push("list_save_actions");
+            // App-Befehle (#558): Bereich `editor.*` (z. B. Tabs, Ansicht).
+            v.extend([crate::commands::LIST_TOOL, crate::commands::RUN_TOOL]);
             pick(&v)
         }
         _ => return None,
@@ -254,7 +256,7 @@ mod tests {
     /// #527: Die App-Befehle stehen in den Profilen der Bereiche, die sie haben (Sitzungen/Prozesse, Planung).
     #[test]
     fn app_commands_are_in_sessions_and_planning() {
-        for p in ["sessions", "planning", "full"] {
+        for p in ["sessions", "planning", "editor", "full"] {
             let f = ToolFilter::parse(p).unwrap();
             assert!(f.allows("list_app_commands") && f.allows("run_app_command"), "{p}");
         }

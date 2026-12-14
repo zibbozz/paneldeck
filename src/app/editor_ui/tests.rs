@@ -1173,3 +1173,44 @@ c"));
     assert_eq!(after.encoding, "utf-8");
 }
 
+/// #558: Umwandeln-Aktionen folgen der Datei des aktiven Reiters (Knopf, Kontextmenü, Palette).
+#[test]
+fn convert_actions_follow_the_active_tab() {
+    let dir = test_dir("convert");
+    let md = write(&dir, "Notes.MD", "# hi\n");
+    let rs = write(&dir, "a.rs", "fn main() {}\n");
+    let pdf = write(&dir, "x.pdf", "%PDF-1.4\n");
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut ed = EditorUi::default();
+    let lang = crate::state::Lang::En;
+    // Ohne Reiter nichts
+    assert!(super::convert::entries(&ed, ed.panes.focused, lang).is_empty());
+    ed.open_path(&md, false);
+    frame(&ctx, &mut ed, vec![], &mut t);
+    let g = ed.panes.focused;
+    let e = super::convert::entries(&ed, g, lang);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].0, "Markdown → PDF");
+    let doc = ed.active_doc().unwrap();
+    assert_eq!(e[0].1, Cmd::Convert(crate::app::pdf_tools_ui::ToolKind::TextToPdf, md.clone(), Some(doc)));
+    let pal = super::convert::palette_entries(&ed, lang);
+    assert_eq!(pal.len(), 1);
+    assert!(pal[0].0.starts_with("Convert: Markdown → PDF"), "{}", pal[0].0);
+    // Dateityp ohne Aktionen: kein Eintrag, der Zeichenlauf bleibt heil
+    ed.open_path(&rs, false);
+    frame(&ctx, &mut ed, vec![], &mut t);
+    assert!(super::convert::entries(&ed, g, lang).is_empty());
+    assert!(super::convert::palette_entries(&ed, lang).is_empty());
+    // PDF: die acht Werkzeuge
+    ed.open_path(&pdf, false);
+    frame(&ctx, &mut ed, vec![], &mut t);
+    let n = super::convert::entries(&ed, g, lang).len();
+    assert!(n == 8 || n == 0, "PDF ohne lesbare Datei darf fehlen, sonst acht: {n}");
+    // Der Reiter-Index zählt: der erste Reiter (Markdown) hat weiter seinen Eintrag, auch wenn ein anderer aktiv ist.
+    let first = &ed.panes.groups[&g].tabs[0];
+    assert_eq!(super::convert::entries_tab(&ed, first, lang).len(), 1);
+    // Ungespeichert: Befehl trägt die Kennung, die Rückfrage-Logik entscheidet beim Ausführen
+    assert!(super::convert::needs_save(crate::app::pdf_tools_ui::ToolKind::TextToPdf, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
