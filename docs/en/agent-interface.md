@@ -509,7 +509,7 @@ Since 3.7.0 the bridge can show only part of the tools: `paneldeck.exe mcp --too
 | `read` | All tools at level Read |
 | `sessions` | Self-description, sessions, terminals, chats, queue, templates, models, the process list and (since 3.12.0) the app commands `list_app_commands`, `run_app_command` |
 | `planning` | Self-description, to-do list, tickets, Time tab, calendar and the app commands |
-| `editor` | Self-description, the editor tools and `list_save_actions` |
+| `editor` | Self-description, the editor tools, `list_save_actions` and (since 3.12.0) the app commands `list_app_commands`, `run_app_command` |
 
 Names of tools that this version does not have are left out. *Settings → Agents → Setup & system prompt* offers the profile for *Register*, *Copy command* and the JSON; the server name stays `paneldeck`. To change the profile, *Remove* and *Register* again.
 

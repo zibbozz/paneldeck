@@ -509,7 +509,7 @@ Seit 3.7.0 kann die Brücke nur einen Teil der Werkzeuge zeigen: `paneldeck.exe 
 | `read` | Alle Werkzeuge der Stufe Lesen |
 | `sessions` | Selbstbeschreibung, Sitzungen, Terminals, Chats, Warteschlange, Vorlagen, Modelle, die Prozessliste und (seit 3.12.0) die App-Befehle `list_app_commands`, `run_app_command` |
 | `planning` | Selbstbeschreibung, Todo-Liste, Tickets, Reiter „Zeit“, Kalender und die App-Befehle |
-| `editor` | Selbstbeschreibung, die Editor-Werkzeuge und `list_save_actions` |
+| `editor` | Selbstbeschreibung, die Editor-Werkzeuge, `list_save_actions` und (seit 3.12.0) die App-Befehle `list_app_commands`, `run_app_command` |
 
 Werkzeuge, die diese Version nicht hat, fallen weg. *Einstellungen → Agenten → Einrichten & Systemprompt* bietet das Profil für *Registrieren*, *Befehl kopieren* und das JSON an; der Servername bleibt `paneldeck`. Zum Wechseln *Entfernen* und erneut *Registrieren*.
 

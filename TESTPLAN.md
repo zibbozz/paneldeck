@@ -2667,3 +2667,25 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, M
 - [ ] **Themes:** nach `themes.theme.copy` steht die Kopie in Einstellungen → Darstellung → Theme; *Bearbeiten* öffnet sie mit den von `themes.color.set` gesetzten Farben; der Nutzer kann sie löschen.
 - [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle und erscheinen in Deutsch und Englisch.
 - [ ] **Toast eindeutig (Abschluss-Durchgang):** `themes.color.set` an „One Dark (2)“ mit zwei Farben → „Agent …: Theme-Farben geändert (2 Farben): One Dark (2)“ bzw. „Theme colours changed (2 colours): One Dark (2)“; `ai.image.set_tags` → „Schlagwörter eines Bildes gesetzt (2 Schlagwörter): <Bild>“.
+
+## 162 · Editor: Schnellaktionen „Umwandeln“, Symbol-Umschalter, Profil `editor` (#558, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`, `notiz.md`, `liste.txt`, `code.rs`, `doku.pdf`.
+
+**Maus/Tastatur:**
+
+- [ ] **Bild:** Editor-Reiter, `foto.PNG` öffnen → in der Reiterleiste rechts (links der Teilen-Knöpfe) steht der Knopf *Umwandeln* (zwei Pfeile, Tooltip „Umwandeln …“). Klick → Menü mit genau *Bilder → PDF …*. Eintrag → Fenster *PDF-Werkzeuge* mit Werkzeug *Bilder → PDF* und `foto.PNG` in der Dateiliste; es läuft nichts, bis *Start* gedrückt wird.
+- [ ] **Markdown/Text:** `notiz.md` → Eintrag *Markdown → PDF …*; `liste.txt` → *Text → PDF …*. Ohne Änderungen öffnet der Eintrag sofort das Fenster (Werkzeug *Text/Markdown → PDF*, Datei eingetragen).
+- [ ] **Ungespeichert:** in `notiz.md` etwas tippen (Punkt am Reiter) → *Markdown → PDF …* → Rückfrage „Erst speichern?“ mit *Speichern und umwandeln* / *Abbrechen*. *Abbrechen* (und Esc): nichts passiert, Datei bleibt ungespeichert. Erneut, *Speichern und umwandeln*: Datei gespeichert (Punkt weg), Fenster öffnet sich mit der Datei. Während der Rückfrage reagieren Editor-Kürzel nicht.
+- [ ] **PDF:** `doku.pdf` → Knopf zeigt acht Einträge: *PDF → Text (.txt)*, *PDF → Markdown (.md)*, *PDF → Bilder*, *Bilder herausziehen*, *Komprimieren*, *Texterkennung (OCR)*, *Schützen (Passwort)*, *Digital signieren (Zertifikat)*; jeder öffnet das Fenster mit dem Werkzeug und der Datei (ohne Rückfrage, auch bei Änderungen im PDF-Reiter).
+- [ ] **Sonstiges:** `code.rs`, ein neuer unbenannter Reiter und ein Vergleichs-Reiter: kein Knopf, kein Eintrag *Umwandeln* im Reiter-Kontextmenü, keine Palette-Einträge. Endung in Großbuchstaben (`foto.PNG`, `NOTIZ.MD`) zählt wie klein.
+- [ ] **Kontextmenü:** Rechtsklick auf einen Reiter (auch einen nicht aktiven) → Untermenü *Umwandeln* mit den Einträgen dieser Datei; Eintrag öffnet das Fenster mit genau dieser Datei.
+- [ ] **Palette:** Strg+Umschalt+P im Editor, „Umwandeln“ tippen → Einträge „Umwandeln: … …“ für den aktiven Reiter; Auswahl öffnet das Fenster. Wechsel auf `code.rs`: Einträge verschwinden.
+- [ ] **Ruhendes Fenster:** *PDF-Werkzeuge* schon offen mit anderen Dateien (kein Lauf) → Eintrag ersetzt die Dateiliste durch die aktuelle Datei und wählt das Werkzeug; läuft gerade ein Auftrag, wird die Datei nur angehängt.
+- [ ] **Umschalter:** `notiz.md` → über dem Text drei Symbol-Knöpfe (Zeilen, Auge, geteiltes Rechteck) statt Textknöpfen; Tooltips *Text* / *Ansicht* / *Geteilt* (Englisch: *Text* / *View* / *Split*); der aktive Knopf hat die Akzentfläche. Klick wechselt den Modus wie bisher; *Als HTML exportieren …* rechts unverändert.
+- [ ] **Kein Überlauf:** Fensterhöhe klein ziehen und die Skalierung (Einstellungen → Darstellung) auf den größten Wert stellen: die Knöpfe bleiben vollständig in der Leiste (kein Abschneiden unten, vertikal mittig).
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP:**
+
+- [ ] **Profil:** `paneldeck.exe mcp --tools editor` → `tools/list` enthält zusätzlich `list_app_commands` und `run_app_command`; `list_app_commands {area: "editor"}` antwortet; Stufen/Sperren wie bei `full` (Stufe *Nur lesen* → `run_app_command` für Steuer-Befehle `forbidden`).
