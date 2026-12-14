@@ -680,7 +680,7 @@ pub fn tools() -> Vec<ToolDef> {
                 json!({
                     "project": {"type": "string", "description": "Project key"},
                     "query": {"type": "string", "description": "JQL-like query (cannot be combined with text/type/status/starred/flagged/parent/no_parent/order)"},
-                    "filter": {"type": "string", "description": "Saved filter (name or id), combined with query by AND"},
+                    "filter": {"type": ["string", "integer"], "description": "Saved filter (name or id), combined with query by AND"},
                     "text": {"type": "string"},
                     "type": {"type": ["string", "array"], "items": {"type": "string"}},
                     "status": {"type": ["string", "array"], "items": {"type": "string"}},

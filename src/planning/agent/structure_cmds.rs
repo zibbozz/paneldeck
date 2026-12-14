@@ -1317,6 +1317,33 @@ mod tests {
         assert_eq!(ordered_ids(&ctx, "SELECT id FROM work_kinds WHERE project_id = ?1 ORDER BY position, id", Some(f.project)), before);
     }
 
+    /// Die Frage aus NosSPP: `milestone = "M17" AND statusCategory != done`, dazu `version = …` und `get_board {version}` –
+    /// Werte über den echten Schreibweg (update_ticket), Felder mit eigenen Namen (der generische Schlüssel greift).
+    #[test]
+    fn milestone_and_version_keys_match_real_values() {
+        use crate::planning::fields::{FieldKind, FieldOptions};
+        let (f, sec) = setup();
+        f.add_field(f.story, "Fix version", FieldKind::Version, FieldOptions::default(), false);
+        f.add_field(f.story, "Target milestone", FieldKind::Milestone, FieldOptions::default(), false);
+        let a = f.mk(f.story, "Alpha");
+        let b = f.mk(f.story, "Beta");
+        let admin = with(&f, None);
+        let m = ok(&admin, "tickets.milestone.create", json!({"project": "PAN", "name": "M17"}))["milestone"]["id"].as_i64().unwrap();
+        let v1 = ok(&admin, "tickets.version.create", json!({"project": "PAN", "name": "1.0"}))["version"]["id"].as_i64().unwrap();
+        ok(&admin, "tickets.milestone.create", json!({"project": "PAN", "name": "M18"}));
+        let view = view(&f, sec, AreaLevel::Control, AreaLevel::Off);
+        let ctx = with(&f, Some(&view));
+        let call = |tool: &str, args: Value| super::super::call(&ctx, tool, &args, true).unwrap_or_else(|e| panic!("{tool}: {} {}", e.code, e.message)).result;
+        call("update_ticket", json!({"ticket": a.key(), "fields": {"Fix version": v1, "Target milestone": m}}));
+        let keys = |r: &Value| r["tickets"].as_array().unwrap().iter().filter_map(|t| t["key"].as_str().map(str::to_string)).collect::<Vec<_>>();
+        assert_eq!(keys(&call("search_tickets", json!({"project": "PAN", "query": "milestone = \"M17\" AND statusCategory != done"}))), vec![a.key()]);
+        assert_eq!(keys(&call("search_tickets", json!({"project": "PAN", "query": "version = \"1.0\""}))), vec![a.key()]);
+        assert_eq!(keys(&call("search_tickets", json!({"project": "PAN", "query": "milestone = M18"}))), Vec::<String>::new());
+        let board = call("get_board", json!({"project": "PAN", "version": "1.0"}));
+        let on_board: Vec<String> = board["columns"].as_array().unwrap().iter().flat_map(|c| c["tickets"].as_array().unwrap().iter().filter_map(|t| t["key"].as_str().map(str::to_string))).collect();
+        assert_eq!(on_board, vec![a.key()], "{} darf nicht auf dem Board stehen", b.key());
+    }
+
     #[test]
     fn dashboards_never_leak_hidden_projects() {
         let (f, sec) = setup();
