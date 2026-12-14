@@ -21,6 +21,7 @@ mod ai_inline;
 // App-Befehle des Bereichs `editor` (#527): Reiter, Teilungen, Syntax-Modus.
 mod app_cmds;
 mod ai_page;
+mod convert;
 mod diff_menu;
 mod diff_tab;
 mod doc;
@@ -295,6 +296,8 @@ pub(crate) struct EditorUi {
     pub(super) find: find::FindBar,
     pub(super) goto: Option<find::GotoLine>,
     pub(super) close_ask: Option<CloseAsk>,
+    /// Rückfrage „Speichern und umwandeln“ (#558): Dokument, Pfad, Werkzeug.
+    pub(super) convert_ask: Option<(u64, PathBuf, crate::app::pdf_tools_ui::ToolKind)>,
     pub(super) drag: Option<TabDrag>,
     /// Kurzer Hinweis (z. B. „neu geladen“), unten in der Statusleiste.
     pub(super) hint: Option<(String, Instant)>,
@@ -1522,6 +1525,8 @@ impl super::App {
         let mut v = diff_menu::palette_entries(&self.ed, &prefs, self.settings.language, &next, &prev);
         // Auswahl und Kommentar (#394)
         v.extend(menu::palette_entries(&self.ed, &prefs, self.settings.language));
+        // Umwandeln (#558)
+        v.extend(convert::palette_entries(&self.ed, self.settings.language));
         v.into_iter().map(|(l, h, c)| (l, h, EditorAction(c))).collect()
     }
 
