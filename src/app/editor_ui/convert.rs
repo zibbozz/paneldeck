@@ -70,6 +70,9 @@ pub(super) fn palette_entries(ed: &EditorUi, lang: Lang) -> Vec<(String, String,
 
 /// Menüeinträge (Knopf und Kontextmenü des Reiters).
 pub(super) fn menu_items(ui: &mut egui::Ui, items: &[(String, Cmd)], cmds: &mut Vec<Cmd>) {
+    // Einträge nicht umbrechen (Klicktest 3.12.0: „Bilder herausziehen“ und „…“ standen in zwei Zeilen) – das Menü
+    // wird so breit wie der längste Eintrag.
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
     for (l, c) in items {
         if ui.button(format!("{l} …")).clicked() {
             cmds.push(c.clone());
