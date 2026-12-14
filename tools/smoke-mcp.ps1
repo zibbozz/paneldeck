@@ -1649,7 +1649,8 @@ c.close()
     $ail = Tool 'run_app_command' @{ command = 'ai.image.list' }
     Check 'ai.image.list ohne Schalter -> forbidden/switch_off (#527)' ((Code $ail) -eq 'forbidden' -and $ail.data.error.reason -eq 'switch_off') $ail.text
     $actl = Tool 'run_app_command' @{ command = 'ai.chain_template.rename'; args = @{ template = 'x'; name = 'y' } }
-    Check 'ai.chain_template.rename ohne Schalter -> switch_off (#527)' ((Code $actl) -eq 'forbidden' -and $actl.data.error.reason -eq 'switch_off') $actl.text
+    # Stufe vor Schalter (be6685f): Vorlagen sind global, ohne Verwalten in Allgemein kommt manage_level zuerst.
+    Check 'ai.chain_template.rename ohne Verwalten in Allgemein -> manage_level (#527)' ((Code $actl) -eq 'forbidden' -and $actl.data.error.reason -eq 'manage_level') $actl.text
     # Allgemein ausdruecklich auf Verwalten (fuer alle, die Bruecke ist ein externer Agent).
     $gmSeed = @'
 import json, sys
