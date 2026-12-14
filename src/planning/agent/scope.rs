@@ -197,7 +197,7 @@ pub(super) fn create_project_tool(ctx: &Ctx, v: &Value) -> R {
     )
 }
 
-fn deletes_allowed(ctx: &Ctx) -> Result<(), ToolError> {
+pub(super) fn deletes_allowed(ctx: &Ctx) -> Result<(), ToolError> {
     match ctx.view {
         Some(v) if !v.may_delete => Err(switch_off(ctx, "Agenten dürfen nichts löschen", "Agents may not delete anything")),
         _ => Ok(()),

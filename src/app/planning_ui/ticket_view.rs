@@ -352,8 +352,37 @@ pub(super) fn draw(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState) -> V
         status_control(ui, vc, d, &mut acts);
         ui.add_space(S2);
         ui.label(RichText::new(format!("{} {}", lang.t("Angelegt", "Created"), short_time(&t.created_at))).small().color(style::dim(ui)));
+        // #554: importiert (Originaldatum aus einem Fremdsystem; echte Importzeit und Erledigt-Datum im Tooltip)
+        if let Some(at) = &d.import.imported_at {
+            let mut tip = match lang {
+                Lang::De => format!("Von einem Agenten importiert am {}; „Angelegt“ ist das Originaldatum.", short_time(at)),
+                Lang::En => format!("Imported by an agent on {}; “Created” is the original date.", short_time(at)),
+            };
+            if let Some(r) = &d.import.resolved_at {
+                tip.push_str(&match lang {
+                    Lang::De => format!(" Ursprünglich erledigt am {}.", short_time(r)),
+                    Lang::En => format!(" Originally resolved on {}.", short_time(r)),
+                });
+            }
+            ui.label(RichText::new(lang.t("(Import)", "(import)")).small().color(style::dim(ui))).on_hover_text(tip);
+        }
         ui.label(RichText::new("·").small().color(style::dim(ui)));
         ui.label(RichText::new(format!("{} {}", lang.t("Geändert", "Updated"), short_time(&t.updated_at))).small().color(style::dim(ui)));
+        // #554: externe Kennung, mit Link-Vorlage als Link
+        if let Some((f, id)) = d.ty.fields.iter().find(|f| f.is_external_id()).and_then(|f| d.stored.get(&f.id).and_then(|v| v.as_str()).map(|s| (f, s.to_string()))) {
+            ui.label(RichText::new("·").small().color(style::dim(ui)));
+            ui.label(RichText::new(f.display(lang)).small().color(style::dim(ui)));
+            match crate::planning::fields::external_url(&f.options, &id) {
+                Some(url) => {
+                    if ui.link(RichText::new(&id).small()).on_hover_text(&url).clicked() {
+                        open_url(&url);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(&id).small());
+                }
+            }
+        }
         // Fälligkeit mit Markierung (nach den Schwellen des Projekts; erledigt = ohne Markierung)
         if let Some(due) = d.ty.fields.iter().find(|f| f.is_due()).and_then(|f| d.stored.get(&f.id)).and_then(|v| v.as_str()) {
             ui.label(RichText::new("·").small().color(style::dim(ui)));
@@ -880,6 +909,17 @@ fn comment_card(ui: &mut Ui, vc: &VCx, c: &Comment, view: &mut ViewState, acts: 
                 ui.label(RichText::new(short_time(&c.created_at)).small().color(style::dim(ui)));
                 if c.updated_at != c.created_at {
                     ui.label(RichText::new(lang.t("(bearbeitet)", "(edited)")).small().color(style::dim(ui)));
+                }
+                // #554: Originalautor/-datum aus einem Fremdsystem (Freitext, nur Anzeige)
+                if c.original_author.is_some() || c.original_date.is_some() {
+                    let who = c.original_author.clone().unwrap_or_else(|| "?".to_string());
+                    let text = match (lang, &c.original_date) {
+                        (Lang::De, Some(dt)) => format!("Ursprünglich von {who} am {} (Import)", short_time(dt)),
+                        (Lang::De, None) => format!("Ursprünglich von {who} (Import)"),
+                        (Lang::En, Some(dt)) => format!("Originally by {who} on {} (import)", short_time(dt)),
+                        (Lang::En, None) => format!("Originally by {who} (import)"),
+                    };
+                    ui.label(RichText::new(text).small().color(style::dim(ui)));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if view.comment_edit.as_ref().is_none_or(|(id, _, _)| *id != c.id) {

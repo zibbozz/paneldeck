@@ -86,7 +86,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Manage,
         expert_only: true,
-        summary: "Add a field to a ticket type. kind: text, rich, checkbox, dropdown, number, ticket, terminal, version, milestone, date, datetime, multi. options: values [{name, color}] for dropdown/multi, min/max/decimals/unit for number, max_length for text, rows for rich, target_types for ticket.",
+        summary: "Add a field to a ticket type. kind: text, rich, checkbox, dropdown, number, ticket, terminal, version, milestone, date, datetime, multi, external_id (an External ID: free text up to 100 characters, unique per project, one per type, optional url_template with {id} that makes it a link). options: values [{name, color}] for dropdown/multi, min/max/decimals/unit for number, max_length for text, rows for rich, target_types for ticket.",
         params: &[
             TYPE,
             req("name", Kind::Str, "Field name"),
@@ -97,6 +97,7 @@ pub const COMMANDS: &[Command] = &[
             opt("help", Kind::Str, "Help text"),
             opt("section", Kind::Str, "Section (group) in the ticket"),
             opt("show_on_card", Kind::Bool, "Show on the board card"),
+            opt("url_template", Kind::Str, "Only kind external_id: link template with {id}, e.g. https://tracker.example/issue/{id}"),
         ],
     },
     Command {

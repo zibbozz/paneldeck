@@ -72,6 +72,7 @@ mod sysfonts;
 mod takeover;
 mod tasks;
 mod templates;
+mod tickets_cli;
 // Lese-Cursor, nur Neues lesen, Warten auf Ausgabe (#460).
 mod readcursor;
 mod terminal;
@@ -216,6 +217,10 @@ fn main() -> eframe::Result<()> {
     }
     // Kommandozeile lesen (nach `--hook`, das eigene Argumente von Claude Code mitbringt). Fehler: Exit-Code 2.
     let args = command_line_args();
+    // Lese-Kommandozeile für Tickets (#554): eigene Zerlegung, JSON auf stdout, Fehler auf stderr; nie ein Fenster.
+    if args.get(1).map(|s| s.as_str()) == Some("tickets") {
+        std::process::exit(tickets_cli::run(&args));
+    }
     // `mcp`: stdout gehört dem Protokoll – Meldungen nur auf stderr, nie ein Meldungsfenster.
     let mcp_mode = args.get(1).map(|s| s.as_str()) == Some("mcp");
     let cli = match cli::parse(&args, &cli::abs_from_cwd, &cli::fs_kind) {

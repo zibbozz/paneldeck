@@ -565,6 +565,47 @@ pub const DOCS: &[ToolDoc] = &[
         usage: &["Only works when the user turned on \"Delete\" (Settings → Agents → Access); comments of the user cannot be deleted (`forbidden`). Take the comment id from get_ticket."],
         examples: &[(r#"{"comment": 41}"#, "move comment 41 to the trash")],
     },
+    // ---- #554 Teil B (3.12.0): Ticket-Inhalt
+    ToolDoc {
+        name: "create_tickets",
+        purpose: "Creates up to 100 tickets in one project in one transaction: all or nothing.",
+        usage: &[
+            "Each item takes everything create_ticket takes plus `ref` (a placeholder), `comments` [{body, original_author?, original_date?}] and `links` [{type?, to_ticket | url | branch}].",
+            "`parent` may name the ref of an earlier item, `to_ticket` any ref of the call. An error names details.index; nothing is created then.",
+            "With this tool checked, create_ticket also takes `status`, `created_at`/`resolved_at` (original dates), `version`, `milestone`, `sprint` and `external_id`; update_ticket also `parent`, `type` (with `status_map`), `rank_before`/`rank_after`, `version`, `milestone`, `sprint` and `external_id`; get_ticket `history`; add_comment `original_author`/`original_date`.",
+        ],
+        examples: &[(r#"{"project": "PAN", "items": [{"ref": "epic", "type": "Epic", "title": "Import"}, {"type": "Story", "title": "Map fields", "parent": "epic"}]}"#, "an epic with one story")],
+    },
+    ToolDoc {
+        name: "clone_ticket",
+        purpose: "Clones a ticket like the window: new key, start status, field values (not the External ID).",
+        usage: &["Options with_subtasks, with_links and with_comments (default false); title_suffix replaces \" (copy)\"."],
+        examples: &[(r#"{"ticket": "PAN-12", "with_subtasks": true}"#, "clone PAN-12 with its subtasks")],
+    },
+    ToolDoc {
+        name: "unlink_ticket",
+        purpose: "Removes a link of a ticket, by `link` id (from get_ticket) or by `type` with to_ticket, url or branch.",
+        usage: &["The answer has `undo`: the call that restores the link."],
+        examples: &[(r#"{"ticket": "PAN-12", "link": 7}"#, "remove link 7 of PAN-12")],
+    },
+    ToolDoc {
+        name: "update_time_entry",
+        purpose: "Changes a time entry logged by an agent (duration, start, work_kind, comment).",
+        usage: &["Entries of the user are not available (`not_found`). Take the entry id from get_time_entries."],
+        examples: &[(r#"{"entry": 31, "duration": "45m"}"#, "correct entry 31")],
+    },
+    ToolDoc {
+        name: "delete_time_entry",
+        purpose: "Deletes a time entry logged by an agent; the answer has `undo` (the log_time call that adds it again).",
+        usage: &["Only works when the user turned on \"Delete\" (Settings → Agents → Access); entries of the user are not available (`not_found`)."],
+        examples: &[(r#"{"entry": 31}"#, "delete entry 31")],
+    },
+    ToolDoc {
+        name: "restore_ticket",
+        purpose: "Takes a ticket out of the project's trash.",
+        usage: &["Needs Control in the ticket's project. Emptying the trash and permanent deletion stay with the user."],
+        examples: &[(r#"{"ticket": "PAN-12"}"#, "restore PAN-12")],
+    },
     // ---- Reiter „Zeit“ (#164): Einträge für Vollständigkeit; Chats bekommen diese Werkzeuge nicht (8192-Token-Budget,
     // `chat::tools::ToolPolicy::allowed`).
     ToolDoc {
@@ -845,7 +886,11 @@ pub fn offered_defs(policy: &ToolPolicy) -> Vec<ToolDef> {
         let d = if agent::is_agent_tool(&s.name) {
             agent_defs.iter_mut().find(|d| d.as_ref().is_some_and(|d| d.name == s.name)).and_then(Option::take).map(agent::as_tool_def)
         } else {
-            mcp_defs.iter_mut().find(|d| d.as_ref().is_some_and(|d| d.name == s.name)).and_then(Option::take)
+            // #554: ohne die erweiterten Ticket-Parameter, solange `create_tickets` nicht angehakt ist
+            mcp_defs.iter_mut().find(|d| d.as_ref().is_some_and(|d| d.name == s.name)).and_then(Option::take).map(|mut d| {
+                d.schema = policy.chat_schema(d.name, d.schema);
+                d
+            })
         };
         out.extend(d);
     }

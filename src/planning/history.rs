@@ -387,6 +387,18 @@ pub fn describe(conn: &Connection, e: &HistoryEntry, lang: Lang) -> String {
         }
         HistoryField::Other(s) if s == "comment_trashed" => lang.t("Kommentar in den Papierkorb gelegt", "Comment moved to the trash").to_string(),
         HistoryField::Other(s) if s == "comment_restored" => lang.t("Kommentar aus dem Papierkorb geholt", "Comment restored from the trash").to_string(),
+        // Import durch einen Agenten (#554): alt = Originaldatum, neu = Erledigt-Datum (beide aus dem Fremdsystem)
+        HistoryField::Other(s) if s == "imported" => match (e.old.as_deref(), e.new.as_deref()) {
+            (Some(c), Some(r)) => match lang {
+                Lang::De => format!("Importiert (ursprünglich angelegt {}, erledigt {})", c.replace('T', " "), r.replace('T', " ")),
+                Lang::En => format!("Imported (originally created {}, resolved {})", c.replace('T', " "), r.replace('T', " ")),
+            },
+            (Some(c), None) => match lang {
+                Lang::De => format!("Importiert (ursprünglich angelegt {})", c.replace('T', " ")),
+                Lang::En => format!("Imported (originally created {})", c.replace('T', " ")),
+            },
+            _ => lang.t("Importiert", "Imported").to_string(),
+        },
         HistoryField::Other(s) if s == "broken_link" => lang.t("Verknüpfung zu einem gelöschten Ticket entfernt", "Link to a deleted ticket removed").to_string(),
         HistoryField::Other(s) => s.clone(),
     }

@@ -5,6 +5,7 @@
 ```
 paneldeck.exe [Optionen]
 paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]
+paneldeck.exe tickets search|get|export … [--data-dir <ordner>] [--profile <name>] [--lang en|de]
 ```
 
 `paneldeck.exe --help` gibt dieselben Informationen aus, mit einem Beispiel zu jeder Option. Hilfe, Version und Fehlermeldungen erscheinen in der Konsole des aufrufenden Terminals (cmd, PowerShell); ohne Konsole (z. B. Win+R oder eine Verknüpfung) zeigt ein Meldungsfenster den Text.
@@ -122,6 +123,20 @@ Startet den MCP-Server für KI-Agenten über stdin/stdout und spricht mit dem la
     paneldeck.exe mcp --tools core,editor_read
 
 `--tools <liste>` (seit 3.7.0) zeigt dem Agenten in `tools/list` nur einen Teil der Werkzeuge: die Profile `full` (Standard), `core`, `read`, `sessions`, `planning`, `editor` und einzelne Werkzeugnamen, mit Komma getrennt (Groß-/Kleinschreibung egal). Ein unbekanntes Profil oder Werkzeug, eine leere Liste oder `--tools` ohne `mcp` ist ein Fehler (Exit-Code 2). Ein Profil ist keine Sicherheitsgrenze: Paneldeck nimmt weiter jeden Aufruf an, den die Stufe erlaubt – siehe [Werkzeug-Profile](agent-interface.md#werkzeug-profile).
+
+### tickets
+Liest seit 3.12.0 (#554) Tickets des laufenden Paneldeck und gibt **JSON auf stdout** aus – für Skripte und Agenten ohne MCP:
+
+    paneldeck.exe tickets search --project <KEY> [--query "<JQL>"] [--filter <name>] [--json]
+    paneldeck.exe tickets get <KEY-N> [--history] [--json]
+    paneldeck.exe tickets export --project <KEY> [--out <datei> [--force]] [--json]
+
+- `search` führt die [Abfragesprache](agent-interface.md#werkzeuge) von `search_tickets` aus (`--query`) oder einen gespeicherten Filter (`--filter`, nach Namen); `get` liefert ein Ticket wie `get_ticket`, mit `--history` auch die erste Seite seines Verlaufs; `export` liefert das ganze Projekt (`export_project`); `--out` schreibt es in eine Datei und überschreibt eine vorhandene Datei nur mit `--force`. `--json` ist freiwillig (JSON ist die einzige Ausgabe).
+- Spricht wie `mcp` mit der laufenden Instanz (gleiche Suche des Hubs, `--data-dir`/`--profile`) und **zählt als Agent mit der Stufe *Lesen***: Die Agenten-Schnittstelle muss an sein, gesperrte Projekte antworten `project_locked`, private Tickets bleiben unsichtbar (`not_found`). Es wird nur gelesen.
+- Fehler stehen auf **stderr** als `Paneldeck: <code>: <meldung>`, stdout bleibt leer: kein laufendes Paneldeck → `hub_not_running`, Agenten-Schnittstelle aus → `mcp_disabled`, eine Instanz ohne `export_project` → `not_supported`, vorhandene `--out`-Datei → `exists`. Exit-Codes: 0 = ok, 1 = Fehler, 2 = ungültige Kommandozeile. `paneldeck.exe tickets --help` zeigt die Hilfe (Deutsch oder Englisch).
+
+    paneldeck.exe tickets get PAN-12 --history > PAN-12.json
+    paneldeck.exe tickets search --project PAN --query "status != Done ORDER BY priority"
 
 ## Suche des Datenordners
 Der Datenordner wird in dieser Reihenfolge gewählt (der erste Treffer gilt):

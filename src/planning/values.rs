@@ -188,6 +188,19 @@ pub fn normalize_value(conn: &Connection, ctx: &RefCtx, field: &Field, v: &Value
         }
         _ => {}
     }
+    // externe Kennung (#554): ohne Leerraum am Rand, ohne täuschende Zeichen, eindeutig im Projekt
+    if field.is_external_id() {
+        let Some(s) = v.as_str() else { return Err(bad()) };
+        let t = s.trim().to_string();
+        if t.chars().any(char::is_control) || crate::commands::names::has_bad_char(&t) {
+            return Err(bad());
+        }
+        check_value(field.kind, &field.options, &Value::String(t.clone()), true).map_err(|_| bad())?;
+        if let Some((ticket, key)) = external_id_owner(conn, ctx.project_id, &t, ctx.ticket_id)? {
+            return Err(TicketError::ExternalIdTaken { field: FieldLabel::of(field), ticket, key });
+        }
+        return Ok(Some(Value::String(t)));
+    }
     check_value(field.kind, &field.options, &v, true).map_err(|_| bad())?;
     match field.kind {
         FieldKind::Ticket => {
@@ -212,6 +225,20 @@ pub fn normalize_value(conn: &Connection, ctx: &RefCtx, field: &Field, v: &Value
         _ => {}
     }
     Ok(Some(canon(&v)))
+}
+
+/// Ticket (Kennung, Schlüssel) des Projekts, das die externe Kennung `id` schon trägt (ohne Groß-/Kleinschreibung, auch im
+/// Papierkorb oder Archiv), außer `except`.
+pub fn external_id_owner(conn: &Connection, project_id: i64, id: &str, except: Option<i64>) -> TRes<Option<(i64, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT t.id, p.key || '-' || t.number FROM ticket_values v JOIN fields f ON f.id = v.field_id JOIN tickets t ON t.id = v.ticket_id JOIN projects p ON p.id = t.project_id
+             WHERE t.project_id = ?1 AND f.kind = 'text' AND f.key = 'external_id' AND f.options LIKE '%\"external_id\":true%'
+               AND lower(trim(v.text)) = lower(trim(?2)) AND (?3 IS NULL OR t.id <> ?3) ORDER BY t.id LIMIT 1",
+            params![project_id, id, except],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 /// Wert aus dem Feld `from` für das Feld `to` desselben Feldtyps übersetzen: Dropdown-/Mehrfachauswahl-Werte werden über

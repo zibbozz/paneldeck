@@ -78,6 +78,12 @@ pub fn get_link(conn: &Connection, id: i64) -> TRes<LinkRecord> {
     conn.query_row(&format!("SELECT {COLS} FROM links WHERE id = ?1"), [id], from_row).optional()?.ok_or_else(TicketError::not_found)
 }
 
+/// Alle gespeicherten Verknüpfungen, die von diesem Ticket ausgehen oder (als Ticket-Ziel) auf es zeigen, nach Kennung.
+pub fn link_records_of(conn: &Connection, ticket_id: i64) -> TRes<Vec<LinkRecord>> {
+    let mut st = conn.prepare(&format!("SELECT {COLS} FROM links WHERE from_ticket_id = ?1 OR to_ticket_id = ?1 ORDER BY id"))?;
+    Ok(st.query_map([ticket_id], from_row)?.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// Eine Terminal-Kennung, URL oder einen Branch bereinigen und prüfen.
 pub(crate) fn clean_target(t: &Target) -> TRes<Target> {
     let bad = || TicketError::LinkTargetInvalid;

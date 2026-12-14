@@ -1663,6 +1663,80 @@ with open(p, 'w', encoding='utf-8') as f:
     $thD = Tool 'run_app_command' @{ command = 'themes.theme.delete'; args = @{ theme = 'Agent Copy 2' } }
     Check 'Themes: loeschen nie fuer Agenten (#527)' ((Code $thD) -eq 'forbidden' -and $thD.data.error.reason -eq 'never_for_agents') $thD.text
 
+    Write-Host "== #554 Inhalt: Import, externe Kennung, Stapel, Klonen, Verknuepfung loesen, Zeiten, Verlauf, Lese-Kommandozeile" -ForegroundColor Cyan
+    # Stufe hier: Verwalten, PAN ausdruecklich Verwalten (siehe oben); Schalter "Loeschen" aus.
+    $tid = ((Tool 'get_project' @{ project = 'PAN' }).data.types | Where-Object name -eq 'Task').id
+    $xf = Tool 'run_app_command' @{ command = 'tickets.field.create'; args = @{ type = $tid; name = 'Jira'; kind = 'external_id'; url_template = 'https://jira.example/browse/{id}' } }
+    Check '#554 tickets.field.create kind external_id' (-not $xf.err -and $xf.data.field.kind -eq 'external_id') $xf.text
+    Check '#554 url_template ohne https -> abgelehnt' ((Code (Tool 'run_app_command' @{ command = 'tickets.field.create'; args = @{ type = $tid; name = 'J2'; kind = 'external_id'; url_template = 'javascript:{id}' } })) -ne '')
+    $im = Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'Alt importiert'; fields = @{ Area = 'import' }; status = 'Done'; created_at = '2024-03-01'; resolved_at = '2024-03-05T10:00'; version = '1.0'; sprint = 'Sprint 1'; external_id = 'OLD-559' }
+    $imk = $im.data.ticket.key
+    Check '#554 create_ticket: Status, Ursprungsdaten, externe Kennung mit Link' (-not $im.err -and $im.data.ticket.status -eq 'Done' -and $im.data.ticket.imported -eq $true -and $im.data.ticket.external_url -eq 'https://jira.example/browse/OLD-559') $im.text
+    Check '#554 create_ticket: created_at in der Zukunft -> bad_args' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x'; fields = @{ Area = 'a' }; created_at = '2099-01-01' })) -eq 'bad_args')
+    $dup = Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x'; fields = @{ Area = 'a' }; external_id = 'old-559' }
+    Check '#554 externe Kennung doppelt -> conflict mit vorhandenem Schluessel' ((Code $dup) -eq 'conflict' -and $dup.data.error.details.existing -eq $imk) $dup.text
+    Check '#554 Typ ohne Feld -> bad_args mit Hinweis' ((Tool 'create_ticket' @{ project = 'PAN'; type = 'Note'; title = 'x'; external_id = 'n1' }).text -like '*has no External ID field*')
+    $sx = Tool 'search_tickets' @{ project = 'PAN'; query = 'external_id = "OLD-559"' }
+    $sj = Tool 'search_tickets' @{ project = 'PAN'; query = 'Jira = OLD-559' }
+    Check '#554 search_tickets ueber external_id und Feldnamen' ($sx.data.total -eq 1 -and $sj.data.total -eq 1 -and $sx.data.tickets[0].key -eq $imk) $sx.text
+    $before = (Tool 'search_tickets' @{ project = 'PAN'; include_archived = $true }).data.total
+    $bad = Tool 'create_tickets' @{ project = 'PAN'; items = @(@{ ref = 'a'; type = 'Task'; title = 'A'; fields = @{ Area = 'x' } }, @{ type = 'Task'; title = 'B'; fields = @{ Area = 'x' }; status = 'Gibt es nicht' }) }
+    Check '#554 create_tickets: Fehler nennt Index, nichts angelegt' ((Code $bad) -eq 'not_found' -and $bad.data.error.details.index -eq 1 -and (Tool 'search_tickets' @{ project = 'PAN'; include_archived = $true }).data.total -eq $before) $bad.text
+    $ok = Tool 'create_tickets' @{ project = 'PAN'; items = @(
+        @{ ref = 'a'; type = 'Task'; title = 'Stapel A'; fields = @{ Area = 'x' }; comments = @(@{ body = 'alt'; original_author = 'Jane Doe'; original_date = '2024-01-02' }) },
+        @{ ref = 'b'; type = 'Task'; title = 'Stapel B'; fields = @{ Area = 'x' }; external_id = 'OLD-560'; links = @(@{ to_ticket = 'a'; type = 'blocks' }) }) }
+    $ka = $ok.data.tickets[0].key; $kb = $ok.data.tickets[1].key
+    Check '#554 create_tickets: Schluessel in Reihenfolge, ref' (-not $ok.err -and $ok.data.tickets.Count -eq 2 -and $ok.data.tickets[1].ref -eq 'b') $ok.text
+    $ga = (Tool 'get_ticket' @{ ticket = $ka }).data
+    Check '#554 Kommentar mit Originalautor und -datum' ($ga.comments[0].original_author -eq 'Jane Doe' -and $ga.comments[0].original_date -like '2024-01-02*') ($ga.comments | ConvertTo-Json -Compress -Depth 4)
+    Check '#554 add_comment: Autor mit Bidi-Zeichen -> bad_args' ((Code (Tool 'add_comment' @{ ticket = $ka; body = 'x'; original_author = "a$([char]0x202E)b" })) -eq 'bad_args')
+    $up = Tool 'update_ticket' @{ ticket = $kb; parent = $ka; rank_before = $ka; sprint = 'backlog' }
+    Check '#554 update_ticket: parent, Rang, Sprint' (-not $up.err -and $up.data.ticket.parent -eq $ka) $up.text
+    $cl = Tool 'clone_ticket' @{ ticket = $kb; with_links = $true; with_comments = $true }
+    Check '#554 clone_ticket: ohne externe Kennung, mit Verknuepfungen' (-not $cl.err -and $null -eq $cl.data.ticket.external_id -and @((Tool 'get_ticket' @{ ticket = $cl.data.ticket.key }).data.links).Count -ge 1) $cl.text
+    $lid = (@((Tool 'get_ticket' @{ ticket = $kb }).data.links) | Where-Object kind -eq 'ticket' | Select-Object -First 1).id
+    $ul = Tool 'unlink_ticket' @{ ticket = $kb; link = $lid }
+    Check '#554 unlink_ticket mit undo' (-not $ul.err -and $ul.data.undo.tool -eq 'link_ticket') $ul.text
+    if (-not $ul.err) { $ur = Tool $ul.data.undo.tool $ul.data.undo.arguments; Check '#554 unlink_ticket: undo stellt wieder her' (-not $ur.err) $ur.text }
+    $te = Tool 'log_time' @{ ticket = $ka; duration = '1h' }
+    $ue = Tool 'update_time_entry' @{ entry = $te.data.entry.id; duration = '30m' }
+    Check '#554 update_time_entry: eigener Eintrag' (-not $ue.err -and $ue.data.entry.minutes -eq 30 -and $ue.data.entry.origin -eq 'agent') $ue.text
+    Check '#554 update_time_entry: unbekannt -> not_found' ((Code (Tool 'update_time_entry' @{ entry = 987654; duration = '1m' })) -eq 'not_found')
+    Check '#554 delete_time_entry ohne Schalter -> forbidden' ((Code (Tool 'delete_time_entry' @{ entry = $te.data.entry.id })) -eq 'forbidden')
+    $hp = Tool 'get_ticket' @{ ticket = $imk; history = $true; history_limit = 2 }
+    Check '#554 get_ticket: Verlauf seitenweise mit Quelle import' (-not $hp.err -and $hp.data.history_paged.page -eq 1 -and $hp.data.history_paged.total -ge 2 -and @((Tool 'get_ticket' @{ ticket = $imk; history = $true }).data.history_paged.entries | Where-Object source -eq 'import').Count -eq 1) $hp.text
+    Check '#554 restore_ticket: nicht im Papierkorb -> bad_args' ((Code (Tool 'restore_ticket' @{ ticket = $ka })) -eq 'bad_args')
+    # Lese-Kommandozeile (I17): stdout JSON, Fehler auf stderr, Exit-Codes
+    $cliRun = {
+      param([string]$argline)
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = "$dir\paneldeck.exe"; $psi.Arguments = $argline
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+      $psi.StandardOutputEncoding = [Text.Encoding]::UTF8; $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+      $p = [System.Diagnostics.Process]::Start($psi)
+      $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+      if (-not $p.WaitForExit(20000)) { $p.Kill(); return [pscustomobject]@{ code = -1; out = ''; err = 'TIMEOUT' } }
+      [pscustomobject]@{ code = $p.ExitCode; out = $o.Result; err = $e.Result }
+    }
+    $cg = & $cliRun "tickets get $imk --history --json"
+    $cgj = $null; try { $cgj = $cg.out | ConvertFrom-Json } catch {}
+    Check '#554 CLI tickets get: JSON auf stdout, Exit 0' ($cg.code -eq 0 -and $cgj.key -eq $imk -and $null -ne $cgj.history_paged -and $cg.out -notmatch [char]27) "$($cg.code) $($cg.err)"
+    $cs = & $cliRun 'tickets search --project PAN --query "external_id = OLD-560"'
+    $csj = $null; try { $csj = $cs.out | ConvertFrom-Json } catch {}
+    Check '#554 CLI tickets search mit query' ($cs.code -eq 0 -and $csj.total -eq 1) "$($cs.code) $($cs.err)"
+    $cn = & $cliRun 'tickets get PAN-99999'
+    Check '#554 CLI: Fehler auf stderr, stdout leer, Exit 1' ($cn.code -eq 1 -and $cn.out.Trim() -eq '' -and $cn.err -like '*not_found*') "$($cn.code) $($cn.err)"
+    $cu = & $cliRun 'tickets delete PAN-1'
+    Check '#554 CLI: unbekannter Befehl -> Exit 2' ($cu.code -eq 2 -and $cu.out.Trim() -eq '') "$($cu.code) $($cu.err)"
+    $outF = "$work\cli-export.json"; Set-Content -LiteralPath $outF -Value 'keep' -Encoding ASCII
+    $ce = & $cliRun "tickets export --project PAN --out `"$outF`""
+    Check '#554 CLI export: vorhandene Datei nicht ueberschrieben' ($ce.code -eq 1 -and $ce.err -like '*exists*' -and (Get-Content -LiteralPath $outF -Raw).Trim() -eq 'keep') "$($ce.code) $($ce.err)"
+    $ce2 = & $cliRun "tickets export --project PAN --out `"$outF`" --force"
+    if ($ce2.err -like '*not_supported*') { Skip '#554 CLI export --force schreibt' 'export_project (Teil A) fehlt in diesem Build' }
+    else { Check '#554 CLI export --force schreibt' ($ce2.code -eq 0 -and (Get-Content -LiteralPath $outF -Raw).Trim() -ne 'keep') "$($ce2.code) $($ce2.err)" }
+    $ch = & $cliRun 'tickets --help --lang de'
+    Check '#554 CLI --help deutsch' ($ch.code -eq 0 -and $ch.out -like '*Aufruf*') "$($ch.code) $($ch.err)"
+
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'
     $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)

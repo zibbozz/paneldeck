@@ -2,7 +2,7 @@
 //! und ein Dialog je Feld mit den typspezifischen Optionen (Werteliste mit Farben, Zahl, Textlänge, Zeilen, Ziel-Typen).
 
 use super::delete::Target;
-use super::helpers::{color_of, kind_label, move_id};
+use super::helpers::{color_of, external_label, kind_label, move_id};
 use super::values;
 use super::widgets::{self, hint};
 use super::{Cx, PlanUi};
@@ -40,6 +40,9 @@ struct FieldDlg {
     max_len: Option<u32>,
     rows: u32,
     targets: Vec<i64>,
+    /// Externe Kennung (#554): Textfeld mit Markierung, optional mit Link-Vorlage (`{id}`).
+    external: bool,
+    url_template: String,
     /// Standardwert für Text, Rich, Checkbox, Zahl, Datum, Datum+Uhrzeit, Labels (`Null` = keiner).
     def: Value,
     /// Dropdown: Index des Standardwerts in `values`.
@@ -71,6 +74,8 @@ impl FieldDlg {
             max_len: None,
             rows: 6,
             targets: Vec::new(),
+            external: false,
+            url_template: String::new(),
             def: Value::Null,
             def_idx: None,
             def_multi: Vec::new(),
@@ -99,6 +104,8 @@ impl FieldDlg {
         d.max_len = o.max_length;
         d.rows = o.rows.unwrap_or(6);
         d.targets = o.target_types.clone();
+        d.external = f.is_external_id();
+        d.url_template = o.url_template.clone().unwrap_or_default();
         match f.kind {
             FieldKind::Dropdown => d.def_idx = f.default_value.as_ref().and_then(Value::as_i64).and_then(|id| o.values.iter().position(|v| v.id == id)),
             FieldKind::Multi => {
@@ -119,6 +126,10 @@ impl FieldDlg {
                 o.max = self.max;
                 o.decimals = Some(self.decimals);
                 o.unit = Some(self.unit.trim().to_string()).filter(|u| !u.is_empty());
+            }
+            FieldKind::Text if self.external => {
+                o.external_id = Some(true);
+                o.url_template = Some(self.url_template.trim().to_string()).filter(|t| !t.is_empty());
             }
             FieldKind::Text => o.max_length = self.max_len,
             FieldKind::Rich => o.rows = Some(self.rows),
@@ -254,7 +265,13 @@ impl PlanUi {
                 } else if ui.add(egui::Label::new(RichText::new(&name).strong()).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.fields.dlg = Some(FieldDlg::from_field(f, lang));
                 }
-                ui.label(if f.is_due() { lang.t("Datum, Uhrzeit optional", "Date, time optional") } else { kind_label(f.kind, lang) });
+                ui.label(if f.is_due() {
+                    lang.t("Datum, Uhrzeit optional", "Date, time optional")
+                } else if f.is_external_id() {
+                    external_label(lang)
+                } else {
+                    kind_label(f.kind, lang)
+                });
                 let mut req = f.required;
                 if !rc.editable {
                     ui.label(RichText::new("–").color(style::dim(ui)));
@@ -427,16 +444,25 @@ fn field_form(ui: &mut Ui, d: &mut FieldDlg, sum: Option<&ProjectSummary>, lang:
             }
         });
         widgets::row(ui, lang.t("Feldtyp", "Field type"), |ui| {
+            let shown = if d.external { external_label(lang) } else { kind_label(d.kind, lang) };
             if d.id.is_some() {
-                ui.label(format!("{} ({})", kind_label(d.kind, lang), lang.t("nach dem Anlegen nicht änderbar", "cannot be changed after creation")));
+                ui.label(format!("{shown} ({})", lang.t("nach dem Anlegen nicht änderbar", "cannot be changed after creation")));
             } else {
-                let before = d.kind;
-                egui::ComboBox::from_id_salt("field_kind").selected_text(kind_label(d.kind, lang)).width(240.0).height(420.0).show_ui(ui, |ui| {
+                let before = (d.kind, d.external);
+                egui::ComboBox::from_id_salt("field_kind").selected_text(shown).width(240.0).height(420.0).show_ui(ui, |ui| {
                     for k in FieldKind::ALL {
-                        ui.selectable_value(&mut d.kind, k, kind_label(k, lang));
+                        if ui.selectable_label(!d.external && d.kind == k, kind_label(k, lang)).clicked() {
+                            d.kind = k;
+                            d.external = false;
+                        }
+                    }
+                    // #554: externe Kennung (eine je Typ, eindeutig im Projekt) – gespeichert als Textfeld mit Markierung
+                    if ui.selectable_label(d.external, external_label(lang)).clicked() {
+                        d.kind = FieldKind::Text;
+                        d.external = true;
                     }
                 });
-                if d.kind != before {
+                if (d.kind, d.external) != before {
                     d.def = Value::Null;
                     d.def_idx = None;
                     d.def_multi.clear();
@@ -469,6 +495,16 @@ fn field_form(ui: &mut Ui, d: &mut FieldDlg, sum: Option<&ProjectSummary>, lang:
             match d.kind {
                 FieldKind::Dropdown | FieldKind::Multi => values_editor(ui, d, lang),
                 FieldKind::Number => number_options(ui, d, lang),
+                FieldKind::Text if d.external => {
+                    ui.horizontal(|ui| {
+                        ui.label(lang.t("Link-Vorlage:", "Link template:"));
+                        ui.add_sized([(w - 160.0).max(200.0), 28.0], egui::TextEdit::singleline(&mut d.url_template).hint_text("https://tracker.example/issue/{id}").margin(egui::Margin::symmetric(8, 5)));
+                    });
+                    hint(ui, lang.t(
+                        "Optional: {id} wird durch die Kennung ersetzt, dann ist sie im Ticket ein Link (nur http:// oder https://). Höchstens 100 Zeichen je Kennung, im Projekt eindeutig, eine je Typ.",
+                        "Optional: {id} is replaced by the ID, which then becomes a link in the ticket (http:// or https:// only). At most 100 characters per ID, unique in the project, one per type.",
+                    ));
+                }
                 FieldKind::Text => {
                     ui.horizontal(|ui| {
                         let mut on = d.max_len.is_some();
@@ -598,6 +634,11 @@ fn values_editor(ui: &mut Ui, d: &mut FieldDlg, lang: Lang) {
 
 fn default_editor(ui: &mut Ui, d: &mut FieldDlg, lang: Lang) {
     let o = d.options();
+    if d.external {
+        d.def = Value::Null;
+        hint(ui, lang.t("Eine externe Kennung hat keinen Standardwert (sie ist je Ticket eindeutig).", "An external ID has no default value (it is unique per ticket)."));
+        return;
+    }
     match d.kind {
         FieldKind::Ticket | FieldKind::Terminal | FieldKind::Version | FieldKind::Milestone => {
             hint(ui, lang.t("Verweis-Felder haben keinen Standardwert.", "Reference fields have no default value."));
