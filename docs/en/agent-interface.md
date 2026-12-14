@@ -227,8 +227,8 @@ Since 3.12.0 (#554) agents can move tickets from another tracker into Paneldeck 
 - **`clone_ticket`** (`ticket`, `with_subtasks`, `with_links`, `with_comments`, `title_suffix`): clones like the window; the window's clone dialog has the same options.
 - **`unlink_ticket`** (`ticket` and `link` = id from `get_ticket`, or `type` with `to_ticket`/`url`/`branch`): removes a link; the answer has `undo`.
 - **`update_time_entry`** (`entry`, `duration`, `start`, `work_kind`, `comment`) and **`delete_time_entry`** (`entry`; switch *Delete*): only entries logged by agents (`origin: agent` in `get_time_entries`); the user's entries answer `not_found`. `delete_time_entry` returns `undo`.
-- **`get_ticket`** with `history: true` (optional `history_page`, `history_limit` 1–200, default 50) returns `history_paged` – newest first, with `source` `user`, `agent` or `import`.
-- **Chats** with local models: the six new tools are off by default (check them per model under *Settings → Models → Servers & models*); the new parameters of `create_ticket`, `update_ticket`, `get_ticket` and `add_comment` reach a chat only when `create_tickets` is checked for its model.
+- **`get_ticket`** with `history: true` (optional `history_page`, `history_limit` 1–200, default 50) returns `history_paged` – newest first, with `source` `ui`, `quick`, `agent` or `import`.
+- **Chats** with local models: the six new tools are off by default (check them per model under *Settings → Models → Servers & models*); the new parameters of `create_ticket`, `update_ticket`, `get_ticket` and `add_comment` are listed for a chat only when `create_tickets` is checked for its model.
 - **Read-only command line:** `paneldeck.exe tickets search|get|export` returns the same data as JSON for scripts – see [Command line](command-line.md#tickets).
 
 ## Chats

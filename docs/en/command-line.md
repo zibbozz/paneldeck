@@ -133,6 +133,7 @@ Since 3.12.0 (#554) reads tickets of the running Paneldeck and prints **JSON on 
 
 - `search` runs the [query language](agent-interface.md#tools) of `search_tickets` (`--query`) or a saved filter (`--filter`, by name); `get` returns one ticket like `get_ticket`, with `--history` also the first page of its history; `export` returns the whole project (`export_project`); `--out` writes it to a file and never overwrites an existing file unless `--force` is given. `--json` is optional (JSON is the only output).
 - It talks to the running instance like `mcp` (same hub lookup, `--data-dir`/`--profile`) and **counts as an agent with the level *Read***: the agent interface must be on, locked projects answer `project_locked`, private tickets stay invisible (`not_found`). It only reads.
+- On Windows `paneldeck.exe` is a windowed program: an interactive cmd or PowerShell does not wait for it. Redirect or pipe the output (`> file.json`, `| ConvertFrom-Json`) to get the JSON and the exit code reliably.
 - Errors go to **stderr** as `Paneldeck: <code>: <message>`, stdout stays empty: no running Paneldeck → `hub_not_running`, agent interface off → `mcp_disabled`, an instance without `export_project` → `not_supported`, an existing `--out` file → `exists`. Exit codes: 0 = ok, 1 = error, 2 = invalid command line. `paneldeck.exe tickets --help` shows the help (English or German).
 
     paneldeck.exe tickets get PAN-12 --history > PAN-12.json

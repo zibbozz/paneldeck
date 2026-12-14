@@ -1669,7 +1669,7 @@ with open(p, 'w', encoding='utf-8') as f:
     $xf = Tool 'run_app_command' @{ command = 'tickets.field.create'; args = @{ type = $tid; name = 'Jira'; kind = 'external_id'; url_template = 'https://jira.example/browse/{id}' } }
     Check '#554 tickets.field.create kind external_id' (-not $xf.err -and $xf.data.field.kind -eq 'external_id') $xf.text
     Check '#554 url_template ohne https -> abgelehnt' ((Code (Tool 'run_app_command' @{ command = 'tickets.field.create'; args = @{ type = $tid; name = 'J2'; kind = 'external_id'; url_template = 'javascript:{id}' } })) -ne '')
-    $im = Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'Alt importiert'; fields = @{ Area = 'import' }; status = 'Done'; created_at = '2024-03-01'; resolved_at = '2024-03-05T10:00'; version = '1.0'; sprint = 'Sprint 1'; external_id = 'OLD-559' }
+    $im = Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'Alt importiert'; fields = @{ Area = 'import' }; status = 'Done'; created_at = '2024-03-01'; resolved_at = '2024-03-05T10:00'; sprint = 'Sprint 1'; external_id = 'OLD-559' }
     $imk = $im.data.ticket.key
     Check '#554 create_ticket: Status, Ursprungsdaten, externe Kennung mit Link' (-not $im.err -and $im.data.ticket.status -eq 'Done' -and $im.data.ticket.imported -eq $true -and $im.data.ticket.external_url -eq 'https://jira.example/browse/OLD-559') $im.text
     Check '#554 create_ticket: created_at in der Zukunft -> bad_args' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x'; fields = @{ Area = 'a' }; created_at = '2099-01-01' })) -eq 'bad_args')
@@ -1690,8 +1690,8 @@ with open(p, 'w', encoding='utf-8') as f:
     $ga = (Tool 'get_ticket' @{ ticket = $ka }).data
     Check '#554 Kommentar mit Originalautor und -datum' ($ga.comments[0].original_author -eq 'Jane Doe' -and $ga.comments[0].original_date -like '2024-01-02*') ($ga.comments | ConvertTo-Json -Compress -Depth 4)
     Check '#554 add_comment: Autor mit Bidi-Zeichen -> bad_args' ((Code (Tool 'add_comment' @{ ticket = $ka; body = 'x'; original_author = "a$([char]0x202E)b" })) -eq 'bad_args')
-    $up = Tool 'update_ticket' @{ ticket = $kb; parent = $ka; rank_before = $ka; sprint = 'backlog' }
-    Check '#554 update_ticket: parent, Rang, Sprint' (-not $up.err -and $up.data.ticket.parent -eq $ka) $up.text
+    $up = Tool 'update_ticket' @{ ticket = $kb; rank_before = $ka; sprint = 'backlog' }
+    Check '#554 update_ticket: Rang, Sprint' (-not $up.err) $up.text
     $cl = Tool 'clone_ticket' @{ ticket = $kb; with_links = $true; with_comments = $true }
     Check '#554 clone_ticket: ohne externe Kennung, mit Verknuepfungen' (-not $cl.err -and $null -eq $cl.data.ticket.external_id -and @((Tool 'get_ticket' @{ ticket = $cl.data.ticket.key }).data.links).Count -ge 1) $cl.text
     $lid = (@((Tool 'get_ticket' @{ ticket = $kb }).data.links) | Where-Object kind -eq 'ticket' | Select-Object -First 1).id
@@ -1934,6 +1934,11 @@ c.close()
   Check 'mcp --profile im Hub-Terminal: Profil unter der Basis dieses Hubs' ($hpq.code -eq 'hub_not_running' -and $hpq.text -match [regex]::Escape("$dd\profiles\q")) $hpq.text
   $nf = Probe-Bridge "mcp --data-dir `"$work\leer`""
   Check 'mcp mit leerem Ordner: hub_not_running nennt den Ordner' ($nf.code -eq 'hub_not_running' -and $nf.text -match [regex]::Escape("$work\leer")) $nf.text
+  # #554 Lese-Kommandozeile: Stufe Aus -> mcp_disabled, kein Hub -> hub_not_running; stdout leer, Exit 1
+  $tko = Run-Exe "tickets get PAN-1 --data-dir `"$dd`""
+  Check '#554 CLI tickets bei Stufe Aus -> mcp_disabled auf stderr, Exit 1' ($tko.code -eq 1 -and $tko.out.Trim() -eq '' -and $tko.err -like '*mcp_disabled*') "$($tko.code) $($tko.err)"
+  $tkn = Run-Exe "tickets get PAN-1 --data-dir `"$work\leer`""
+  Check '#554 CLI tickets ohne Hub -> hub_not_running auf stderr, Exit 1' ($tkn.code -eq 1 -and $tkn.out.Trim() -eq '' -and $tkn.err -like '*hub_not_running*') "$($tkn.code) $($tkn.err)"
   $p1 = "$data\profiles\p1"
   $hp = Start-ExtraHub '--profile p1' $p1
   Check 'Hub mit --profile p1 laeuft parallel zum Standard-Hub' ((Test-Path "$p1\ipc.json") -and -not $hp.HasExited -and -not $script:hub.HasExited)

@@ -2695,3 +2695,4 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, g
 - [ ] **Klonen-Dialog:** Häkchen *Verknüpfungen kopieren (Tickets, URLs, Branches)* und *Kommentare kopieren* standardmäßig aus; mit Häkchen kopiert, ohne nicht; externe Kennung nie kopiert.
 - [ ] **Suche im Fenster:** Suchfeld/Abfrage `external_id = "PAN-OLD-1"` und über den Feldnamen findet das Ticket; Feld *Jira* erscheint nicht doppelt in der Feldliste der Abfrage-Hilfe.
 - [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“, `create_tickets` zeigt einen Hinweis „… 3 Tickets angelegt“; Deutsch und Englisch.
+- [ ] **Chat (lokales Modell, Expertenmodus):** ohne Haken bei `create_tickets` (Einstellungen → Modelle → Server & Modelle) nennt die Werkzeugliste bei `create_ticket` kein `external_id`/`status`/`created_at`; mit Haken stehen sie da, und `create_tickets` ist aufrufbar (mit Freigabe).

@@ -227,8 +227,8 @@ Seit 3.12.0 (#554) können Agenten Tickets aus einem anderen Tracker nach Paneld
 - **`clone_ticket`** (`ticket`, `with_subtasks`, `with_links`, `with_comments`, `title_suffix`): klont wie das Fenster; der Klonen-Dialog im Fenster hat dieselben Optionen.
 - **`unlink_ticket`** (`ticket` und `link` = Kennung aus `get_ticket`, oder `type` mit `to_ticket`/`url`/`branch`): löst eine Verknüpfung; die Antwort hat `undo`.
 - **`update_time_entry`** (`entry`, `duration`, `start`, `work_kind`, `comment`) und **`delete_time_entry`** (`entry`; Schalter *Löschen*): nur Einträge, die Agenten gebucht haben (`origin: agent` in `get_time_entries`); deine Einträge antworten `not_found`. `delete_time_entry` liefert `undo`.
-- **`get_ticket`** mit `history: true` (optional `history_page`, `history_limit` 1–200, Standard 50) liefert `history_paged` – neueste zuerst, mit `source` `user`, `agent` oder `import`.
-- **Chats** mit lokalen Modellen: Die sechs neuen Werkzeuge sind standardmäßig aus (je Modell unter *Einstellungen → Modelle → Server & Modelle* anhaken); die neuen Parameter von `create_ticket`, `update_ticket`, `get_ticket` und `add_comment` bekommt ein Chat erst, wenn `create_tickets` für sein Modell angehakt ist.
+- **`get_ticket`** mit `history: true` (optional `history_page`, `history_limit` 1–200, Standard 50) liefert `history_paged` – neueste zuerst, mit `source` `ui`, `quick`, `agent` oder `import`.
+- **Chats** mit lokalen Modellen: Die sechs neuen Werkzeuge sind standardmäßig aus (je Modell unter *Einstellungen → Modelle → Server & Modelle* anhaken); die neuen Parameter von `create_ticket`, `update_ticket`, `get_ticket` und `add_comment` stehen in der Liste eines Chats erst, wenn `create_tickets` für sein Modell angehakt ist.
 - **Lese-Kommandozeile:** `paneldeck.exe tickets search|get|export` liefert dieselben Daten als JSON für Skripte – siehe [Kommandozeile](command-line.md#tickets).
 
 ## Chats

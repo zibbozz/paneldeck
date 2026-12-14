@@ -84,7 +84,8 @@ fn create_ticket_imports_status_dates_release_sprint_and_external_id() {
     assert!(h.iter().any(|e| e["source"] == "import" && e["by"] == "agent"));
     assert!(h.iter().any(|e| e["field"] == "status" && e["by"] == "agent"));
     // Suche über die externe Kennung (Schlüssel und Feldname)
-    for q in ["external_id = \"559\"", "Tracker = 559", "\"External ID\" ~ 559"] {
+    ok(&f, "create_ticket", json!({"project": "PAN", "type": "User Story", "title": "Hyphen", "external_id": "OLD-77"}));
+    for q in ["external_id = \"559\"", "Tracker = 559", "\"External ID\" ~ 559", "external_id = OLD-77"] {
         let r = ok(&f, "search_tickets", json!({"project": "PAN", "query": q}));
         assert_eq!(r.result["tickets"].as_array().map(|a| a.len()), Some(1), "{q}: {}", r.result);
     }
