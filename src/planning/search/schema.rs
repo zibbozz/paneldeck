@@ -344,6 +344,8 @@ struct StatusRow {
     project_id: i64,
     key: Option<String>,
     name: Option<String>,
+    /// Kategorie (`todo`, `progress`, `done`) für `statusCategory` (#554 A).
+    category: String,
 }
 
 fn scope_id(scope: Scope) -> Option<i64> {
@@ -394,8 +396,8 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     };
     types.sort_by_key(|t| order_of(t.project_id, &projects)); // stabil: je Projekt bleibt die Reihenfolge der Typen
     let mut statuses: Vec<StatusRow> = {
-        let mut st = conn.prepare("SELECT id, project_id, key, name FROM statuses WHERE project_id IN (SELECT id FROM projects WHERE system = 0 AND (?1 IS NULL OR id = ?1)) ORDER BY position, id")?;
-        let rows = st.query_map(params![sid], |r| Ok(StatusRow { id: r.get(0)?, project_id: r.get(1)?, key: r.get(2)?, name: r.get(3)? }))?;
+        let mut st = conn.prepare("SELECT id, project_id, key, name, category FROM statuses WHERE project_id IN (SELECT id FROM projects WHERE system = 0 AND (?1 IS NULL OR id = ?1)) ORDER BY position, id")?;
+        let rows = st.query_map(params![sid], |r| Ok(StatusRow { id: r.get(0)?, project_id: r.get(1)?, key: r.get(2)?, name: r.get(3)?, category: r.get(4)? }))?;
         let v: Vec<StatusRow> = rows.collect::<Result<_, _>>()?;
         v.into_iter().filter(|s| keep(s.project_id)).collect()
     };
@@ -424,6 +426,14 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     for s in &statuses {
         status_set.add(0, s.id, &value_names(s.key.as_deref(), s.name.as_deref(), lang));
     }
+    // #554 A: `statusCategory` – die drei Kategorien in beiden Sprachen, jeweils mit allen Status der Kategorie (leer möglich).
+    let cat_names: [(&str, &[&str]); 3] = [("todo", &["todo", "To Do", "Zu erledigen"]), ("progress", &["progress", "In Progress", "in_progress", "In Arbeit"]), ("done", &["done", "Erledigt"])];
+    let mut category_set = OptionSet { opts: cat_names.iter().map(|(_, n)| MOpt { names: n.iter().map(|s| s.to_string()).collect(), members: Vec::new() }).collect() };
+    for s in &statuses {
+        if let Some(i) = cat_names.iter().position(|(c, _)| *c == s.category) {
+            category_set.opts[i].members.push((0, s.id));
+        }
+    }
     let mut project_set = OptionSet::default();
     for p in &projects {
         project_set.add(0, p.id, &[p.key.clone(), p.name.clone()]);
@@ -441,6 +451,7 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     reg.add(&nm("key", "Schlüssel"), FieldType::Text, false, Store::Key);
     reg.add(&nm("type", "Typ"), FieldType::Option(type_set.flat_names()), false, Store::Type(type_set));
     reg.add(&nm("status", "Status"), FieldType::Option(status_set.flat_names()), false, Store::Status(status_set));
+    reg.add(&nm("statusCategory", "Statuskategorie"), FieldType::Option(category_set.flat_names()), false, Store::Status(category_set));
     let mut title_names = vec!["summary".to_string(), "title".to_string()];
     if de {
         title_names.push("Titel".into());
@@ -580,6 +591,16 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
         let custom: Vec<String> = g.names.iter().map(|n| format!("{} (custom)", n.trim())).collect();
         if !(builtin_shadow && reg.add(&custom, ty, multi, store(opts)).is_some()) {
             conflicts.push(Conflict { name: g.names[0].clone(), kept: None, dropped: g.fields.iter().map(|f| f.0.kind).collect() });
+        }
+    }
+
+    // ---- #554 A: `version` und `milestone` über alle Felder dieser Art (z. B. `milestone = "M17"`). Nach den eigenen Feldern
+    // registriert: Heißt ein eigenes Feld schon so, behält es den Namen (gespeicherte Filter bleiben gültig).
+    if versions_on {
+        for (class, kind, names) in [(Class::Version, FieldKind::Version, nm("version", "Version")), (Class::Milestone, FieldKind::Milestone, nm("milestone", "Meilenstein"))] {
+            let fields: Vec<ValField> = fields_in_order.iter().filter(|f| f.kind == kind).map(|f| ValField { id: f.id, kind: f.kind }).collect();
+            let ty = FieldType::Option(pending::version_names(conn, scope, class == Class::Milestone, only)?);
+            reg.add(&names, ty, false, Store::Values(Vals { class, fields, opts: OptionSet::default(), links: false }));
         }
     }
 

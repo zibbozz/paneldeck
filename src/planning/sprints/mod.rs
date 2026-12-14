@@ -129,6 +129,28 @@ pub(crate) fn release_project(conn: &Connection, project_id: i64) -> SRes<Projec
     if p.use_versions { Ok(p) } else { Err(SprintError::VersionsDisabled) }
 }
 
+/// Arbeitskalender des Projekts für Sprints wie auf der Sprint-Seite (#554 A): Wochenenden ausschließen (Standard: ja) und
+/// Feiertage aus der `meta`-Tabelle (`sprint_weekends_<id>`, `sprint_holidays_<id>`; kaputte Daten werden ignoriert).
+pub fn project_calendar(conn: &Connection, project_id: i64) -> crate::calc::calendar::WorkCalendar {
+    let get = |k: String| conn.query_row("SELECT value FROM meta WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
+    let exclude_weekends = get(format!("sprint_weekends_{project_id}")).map(|w| w != "0").unwrap_or(true);
+    let mut holidays: Vec<NaiveDate> = Vec::new();
+    if let Some(text) = get(format!("sprint_holidays_{project_id}")) {
+        for tok in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+            match parse_date(tok) {
+                Ok(d) => holidays.push(d),
+                Err(_) => {
+                    holidays.clear();
+                    break;
+                }
+            }
+        }
+    }
+    holidays.sort();
+    holidays.dedup();
+    crate::calc::calendar::WorkCalendar::with_weekend_switch(exclude_weekends).with_holidays(holidays)
+}
+
 /// Führt `f` atomar aus (SAVEPOINT): bei einem Fehler wird alles zurückgenommen. Lässt sich verschachteln und in einer
 /// äußeren Transaktion benutzen.
 pub(crate) fn atomic<T>(conn: &Connection, f: impl FnOnce() -> SRes<T>) -> SRes<T> {

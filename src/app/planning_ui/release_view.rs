@@ -10,7 +10,7 @@ use super::{Cx, PlanUi};
 use crate::calc::progress::Basis;
 use crate::planning::integrity::DeleteMode;
 use crate::planning::projects::Project;
-use crate::planning::sprints::releases::{create_release, delete_release, release_usage, reorder_releases, set_release_done, update_release, NewRelease, ReleaseKind, UpdateRelease};
+use crate::planning::sprints::releases::{create_release, delete_release, release_usage, reorder_releases, set_release_done_at, update_release, NewRelease, ReleaseKind, UpdateRelease};
 use crate::planning::sprints::{clock, MAX_DESCRIPTION_CHARS};
 use crate::state::Lang;
 use crate::style::{self, Icon, S1, S2};
@@ -178,7 +178,8 @@ impl PlanUi {
                 }
             }
             Act::Delete(id) => self.ask_delete_release(cx, id),
-            Act::Done(id, done) => match set_release_done(cx.conn, kind, id, done) {
+            // #554 A: ohne Zeitpunkt – nimmt beim Umschalten auch die Markierung „importiert“ weg.
+            Act::Done(id, done) => match set_release_done_at(cx.conn, kind, id, done, None) {
                 Ok(()) => self.sprint_changed(),
                 Err(e) => self.sprint_fail(lang, &e),
             },
@@ -388,6 +389,10 @@ fn release_card(ui: &mut Ui, lang: Lang, row: &ReleaseRow, idx: usize, n: usize,
             if r.done {
                 if let Some(at) = &r.done_at {
                     ui.label(RichText::new(at.chars().take(10).collect::<String>()).small().color(style::dim(ui)));
+                    // #554 A: Zeitpunkt aus einem Import eines Agenten
+                    if row.imported {
+                        ui.label(RichText::new(lang.t("(importiert)", "(imported)")).small().italics().color(style::dim(ui)));
+                    }
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

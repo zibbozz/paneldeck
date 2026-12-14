@@ -73,6 +73,7 @@ Ein Werkzeug oberhalb der aktuellen Stufe liefert `forbidden`. Die Stufe wird im
 | `list_todos` | Lesen | Die Karten der einfachen Todo-Liste (in jedem Modus; bei eingeschaltetem Expertenmodus nur lesbar) |
 | `add_todo`, `set_todo_done` | Steuern | **Expertenmodus aus:** Karte anlegen, abhaken oder wieder öffnen |
 | `list_projects`, `get_project`, `search_tickets`, `get_ticket`, `get_time_entries`, `list_sprints`, `get_sprint`, `list_versions`, `maintenance_report` | Lesen | **Expertenmodus an:** Projekte mit Typen, Feldern und Workflows, Tickets (auch per Abfragesprache), Kommentare, Verlauf, Zeiteinträge, Sprints mit Bericht, Versionen und Meilensteine, der Wartungsbericht |
+| `get_board`, `export_project` | Lesen | **Expertenmodus an (seit 3.12.0):** ein Board als Spalten mit seinen Tickets in Board-Reihenfolge (optional nur ein Sprint oder eine Version, seitenweise je Spalte); ein ganzes Projekt seitenweise als JSON (Schema, Tickets mit Feldern, Kommentare, Links – nie private Tickets) |
 | `create_ticket`, `update_ticket`, `transition_ticket`, `add_comment`, `log_time`, `link_ticket`, `link_terminal` | Steuern | **Expertenmodus an:** Tickets anlegen und ändern, Status wechseln, kommentieren, Zeit erfassen, Tickets, URLs, Branches und Terminal-Sitzungen verknüpfen |
 | `update_comment` | Steuern | **Expertenmodus an:** Text eines von einem Agenten geschriebenen Kommentars ändern (seit 3.2.0) |
 | `list_app_commands`, `run_app_command` | Lesen / Stufe des Befehls | [App-Befehle](#app-befehle) auflisten und ausführen (seit 3.12.0): Aktionen der Oberfläche mit Kennung, Parametern und Stufe; Struktur-Änderungen brauchen *Verwalten* |
@@ -338,6 +339,21 @@ Seit 3.12.0 (#527) gibt es Aktionen der Oberfläche auch als **App-Befehle** –
 | `tickets.workflow.enable`, `tickets.workflow.disable`, `tickets.workflow.set_statuses`, `tickets.workflow.set_transition`, `tickets.workflow.remove_transition`, `tickets.workflow.replace_transitions`, `tickets.workflow.allow_all` | Verwalten | Workflow eines Tickettyps: ein- oder ausschalten (aus nur, wenn dabei keine Werte verloren gehen), seine Status und Übergänge wählen |
 | `tickets.link_type.create`, `tickets.link_type.update`, `tickets.link_type.reorder` | Verwalten in *Allgemein* | Verknüpfungstypen (global für alle Projekte) |
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Verwalten | Quick Actions eines Tickettyps – nie solche, die Sitzungen starten (`forbidden`) |
+
+**Projektstruktur (Bereich `tickets`, Expertenmodus, seit 3.12.0):** Kennungen liefern `list_versions`, `list_sprints` und die `.list`-Befehle; eine Kennung in einem Projekt, das du nicht sehen darfst, antwortet wie eine unbekannte (`not_found`). Globale Dashboards und gespeicherte Filter (ohne `project`) folgen deiner Stufe in *Allgemein*. Namen dürfen keine Steuer- oder Formatzeichen enthalten (`bad_args`); Beschreibungen, Ziele und Abfragen dürfen Zeilenumbrüche enthalten. Gelöscht wird nie etwas (`*.delete` ist `never_for_agents`).
+
+| Befehl | Stufe | Was er tut |
+|---|---|---|
+| `tickets.version.create`, `.update`, `.release`, `.reopen`, `.reorder` und `tickets.milestone.create`, `.update`, `.reach`, `.reopen`, `.reorder` | Verwalten | Versionen und Meilensteine (Name, Beschreibung, Fälligkeit). Das Projekt braucht eingeschaltete Versionen (`feature_disabled`). `release`/`reach` nehmen optional `released_at`/`reached_at` (`JJJJ-MM-TT` oder mit Uhrzeit, nicht in der Zukunft) für importierte Historie – das Fenster zeigt dann *(importiert)*. Zahlen offen / in Arbeit / erledigt: `list_versions` |
+| `tickets.sprint.create`, `.update`, `.start`, `.complete` | Verwalten | Sprints wie im Fenster: `start` und `complete` lassen sich nicht rückgängig machen; `complete` braucht `move_open_to` = `"backlog"`, `"next"` (der geplante Sprint mit dem frühesten Start) oder eine Sprint-Kennung |
+| `tickets.sprint.add_tickets`, `tickets.sprint.remove_tickets` | Steuern | Bis zu 100 Tickets in einen Sprint oder zurück ins Backlog verschieben; in einem aktiven Sprint zählt das als Umfangsänderung |
+| `tickets.board.list`, `tickets.board.get` | Lesen | Boards eines Projekts mit ihrer Einstellung (Spalten, Filter, Kartenfelder); die Karten zeigt `get_board` |
+| `tickets.board.create`, `.update`, `.reorder` | Verwalten | Boards; ohne `config` bekommt ein neues Board die Standardspalten |
+| `tickets.dashboard.list`, `tickets.dashboard.get` | Lesen | Dashboards eines Projekts oder die globalen, mit Layout; Kacheln von Projekten, die du nicht siehst, zeigen kein Projekt und machen das Layout für dich unveränderlich (`layout_editable: false`) |
+| `tickets.dashboard.create`, `.update`, `.reorder` | Verwalten | Dashboards (globale brauchen *Verwalten* in *Allgemein*) |
+| `tickets.filter.list`, `tickets.filter.get` | Lesen | Gespeicherte Filter eines Projekts und die globalen |
+| `tickets.filter.create`, `tickets.filter.update` | Steuern | Gespeicherte Filter; die Abfrage wird wie bei `search_tickets` geprüft. `search_tickets {filter}` führt einen aus (Name oder Kennung), mit `query` durch UND verbunden |
+| `tickets.work_kind.create`, `.update`, `.reorder` | Verwalten | Arten der Arbeit für Zeiteinträge (ein leerer Name holt bei Standardarten den eingebauten Namen zurück) |
 
 **Sitzungsbaum (Bereich `sessions`, in beiden Todo-Modi):** Sitzungen, Ordner und Projekte, die du nicht sehen darfst, antworten wie unbekannte (`not_found`). `project` ist Name oder Kennung eines Seitenleisten-Projekts (Standard: das Projekt deiner Sitzung, außerhalb von Paneldeck das im Hauptfenster gezeigte). Namen, Ordner, Tags und Gruppen dürfen keine Steuer- oder Formatzeichen enthalten (z. B. Schreibrichtung, unsichtbare Trenner: `bad_args`); Ordnernamen haben höchstens 60 Zeichen je Ebene, und du legst höchstens 200 Ordner je Projekt an.
 

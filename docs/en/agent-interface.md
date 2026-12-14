@@ -73,6 +73,7 @@ A tool above the current level returns `forbidden`. The level is checked in the 
 | `list_todos` | Read | The cards of the simple to-do list (every mode; read-only when expert mode is on) |
 | `add_todo`, `set_todo_done` | Control | **Expert mode off:** add a card, tick it off or reopen it |
 | `list_projects`, `get_project`, `search_tickets`, `get_ticket`, `get_time_entries`, `list_sprints`, `get_sprint`, `list_versions`, `maintenance_report` | Read | **Expert mode on:** projects with their types, fields and workflows, tickets (also by query language), comments, history, time entries, sprints with their report, versions and milestones, the maintenance report |
+| `get_board`, `export_project` | Read | **Expert mode on (since 3.12.0):** a board as columns with its tickets in board order (optionally only one sprint or version, paged per column); a whole project as JSON page by page (schema, tickets with fields, comments, links – never private tickets) |
 | `create_ticket`, `update_ticket`, `transition_ticket`, `add_comment`, `log_time`, `link_ticket`, `link_terminal` | Control | **Expert mode on:** create and change tickets, change the status, comment, log time, link tickets, URLs, branches and terminal sessions |
 | `update_comment` | Control | **Expert mode on:** change the text of a comment written by an agent (since 3.2.0) |
 | `list_app_commands`, `run_app_command` | Read / level of the command | List and run [app commands](#app-commands) (since 3.12.0): actions of the user interface with id, parameters and level; changes of structure need *Manage* |
@@ -338,6 +339,21 @@ Since 3.12.0 (#527) actions of the user interface are also available as **app co
 | `tickets.workflow.enable`, `tickets.workflow.disable`, `tickets.workflow.set_statuses`, `tickets.workflow.set_transition`, `tickets.workflow.remove_transition`, `tickets.workflow.replace_transitions`, `tickets.workflow.allow_all` | Manage | Workflow of a ticket type: switch it on or off (off only while it discards no values), choose its statuses and transitions |
 | `tickets.link_type.create`, `tickets.link_type.update`, `tickets.link_type.reorder` | Manage in *General* | Link types (global for all projects) |
 | `tickets.quick_action.create`, `tickets.quick_action.update`, `tickets.quick_action.reorder`, `tickets.quick_action.duplicate` | Manage | Quick actions of a ticket type – never ones that start sessions (`forbidden`) |
+
+**Project structure (area `tickets`, expert mode, since 3.12.0):** ids come from `list_versions`, `list_sprints` and the `.list` commands; an id in a project you cannot see answers like an unknown one (`not_found`). Global dashboards and saved filters (without `project`) follow your level in *General*. Names must not contain control or format characters (`bad_args`); descriptions, goals and queries may contain line breaks. Nothing is ever deleted (`*.delete` is `never_for_agents`).
+
+| Command | Level | What it does |
+|---|---|---|
+| `tickets.version.create`, `.update`, `.release`, `.reopen`, `.reorder` and `tickets.milestone.create`, `.update`, `.reach`, `.reopen`, `.reorder` | Manage | Versions and milestones (name, description, due date). The project needs versions switched on (`feature_disabled`). `release`/`reach` take an optional `released_at`/`reached_at` (`YYYY-MM-DD` or with time, not in the future) for imported history – the window then shows *(imported)*. Counts of open / in progress / done tickets: `list_versions` |
+| `tickets.sprint.create`, `.update`, `.start`, `.complete` | Manage | Sprints, like the window: `start` and `complete` cannot be undone; `complete` needs `move_open_to` = `"backlog"`, `"next"` (the planned sprint with the earliest start) or a sprint id |
+| `tickets.sprint.add_tickets`, `tickets.sprint.remove_tickets` | Control | Move up to 100 tickets into a sprint or back to the backlog; in an active sprint this counts as a scope change |
+| `tickets.board.list`, `tickets.board.get` | Read | Boards of a project with their configuration (columns, filters, card fields); `get_board` shows the cards |
+| `tickets.board.create`, `.update`, `.reorder` | Manage | Boards; without `config` a new board gets the default columns |
+| `tickets.dashboard.list`, `tickets.dashboard.get` | Read | Dashboards of a project or the global ones, with their layout; tiles of projects you cannot see show no project and make the layout read-only for you (`layout_editable: false`) |
+| `tickets.dashboard.create`, `.update`, `.reorder` | Manage | Dashboards (global ones need *Manage* in *General*) |
+| `tickets.filter.list`, `tickets.filter.get` | Read | Saved filters of a project and the global ones |
+| `tickets.filter.create`, `tickets.filter.update` | Control | Saved filters; the query is checked like in `search_tickets`. `search_tickets {filter}` runs one (name or id), combined with `query` by AND |
+| `tickets.work_kind.create`, `.update`, `.reorder` | Manage | Kinds of work for time entries (an empty name brings back the built-in name of a default kind) |
 
 **Session tree (area `sessions`, both to-do modes):** sessions, folders and projects you cannot see answer like unknown ones (`not_found`). `project` is a sidebar project name or id (default: the project of your session, outside Paneldeck the one shown in the main window). Names, folders, tags and groups must not contain control or format characters (e.g. text direction, invisible separators: `bad_args`); folder names have at most 60 characters per level, and you create at most 200 folders per project.
 

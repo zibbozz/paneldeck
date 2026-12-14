@@ -477,6 +477,18 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[(r#"{"project": "PAN"}"#, "versions and milestones of PAN")],
     },
     ToolDoc {
+        name: "get_board",
+        purpose: "Reads a board of a project: columns with their statuses and the tickets in board order.",
+        usage: &["`board` is an id or name (default: the first board). `sprint` or `version` (id or name) shows only their tickets. Paged per column with `limit` and `offset`."],
+        examples: &[(r#"{"project": "PAN", "sprint": "Sprint 7"}"#, "the board of PAN for sprint 7")],
+    },
+    ToolDoc {
+        name: "export_project",
+        purpose: "Exports a project as JSON page by page: schema (page 1), tickets with fields, comments and links.",
+        usage: &["Follow `next_page` until it is null. `include` limits the parts. Private tickets are never exported."],
+        examples: &[(r#"{"project": "PAN", "page": 2, "include": ["tickets", "links"]}"#, "page 2 of PAN without comments")],
+    },
+    ToolDoc {
         name: "maintenance_report",
         purpose: "Reads the maintenance report of a project: findings about tickets, configuration, the database and custom rules, each with kind, severity and an explanation.",
         usage: &["Read-only: you cannot fix findings; the user does that on the maintenance page. Filter with `category` and `severity`."],
