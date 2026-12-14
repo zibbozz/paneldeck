@@ -203,7 +203,9 @@ const PROGRAM_WORDS: &[&str] = &["app", "paneldeck", "self", "program", "version
 fn id_words(id: &str) -> Vec<String> {
     let lower = id.trim().to_ascii_lowercase();
     let parts: Vec<&str> = lower.split('.').collect();
-    let program = parts.iter().take(parts.len().saturating_sub(1)).any(|p| PROGRAM_WORDS.contains(p));
+    // #554 A: `tickets.version.update` ändert eine Ticket-Version (Release eines Projekts), kein Programm-Update.
+    let ticket_version = |i: usize, p: &str| i == 1 && parts.first() == Some(&tickets::AREA) && p == "version";
+    let program = parts.iter().enumerate().take(parts.len().saturating_sub(1)).any(|(i, p)| PROGRAM_WORDS.contains(p) && !ticket_version(i, p));
     let mut words = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let last = i + 1 == parts.len() && parts.len() >= 3;
@@ -470,9 +472,18 @@ mod tests {
 
     #[test]
     fn writes_of_the_ticket_schema_need_manage() {
+        // #554 A: Inhalt (Tickets in Sprints verschieben, gespeicherte Filter) auf Steuern, Struktur auf Verwalten.
+        const CONTROL: [&str; 4] = ["tickets.sprint.add_tickets", "tickets.sprint.remove_tickets", "tickets.filter.create", "tickets.filter.update"];
         for c in all().filter(|c| c.area == AREA_TICKETS) {
-            let reads = c.id.ends_with(".get");
-            assert_eq!(c.level, if reads { McpLevel::Read } else { McpLevel::Manage }, "{}", c.id);
+            let reads = c.id.ends_with(".get") || c.id.ends_with(".list");
+            let want = if reads {
+                McpLevel::Read
+            } else if CONTROL.contains(&c.id) {
+                McpLevel::Control
+            } else {
+                McpLevel::Manage
+            };
+            assert_eq!(c.level, want, "{}", c.id);
             assert!(c.expert_only, "{}", c.id);
         }
     }
@@ -514,6 +525,17 @@ mod tests {
         }
         // `update` als Verb am Ende ist kein Programm-Update.
         assert_eq!(is_never("tickets.type.update"), None);
+        // #554 A: eine Ticket-Version ändern ist kein Programm-Update – die Programm-Versionen bleiben gesperrt.
+        assert_eq!(is_never("tickets.version.update"), None);
+        for id in ["app.version.update", "paneldeck.version.update", "version.update", "sessions.version.update", "tickets.app.version.update"] {
+            assert!(is_never(id).is_some(), "{id}");
+        }
+        // #554 A: Löschen der Struktur-Elemente gibt es nie.
+        for obj in ["version", "milestone", "sprint", "board", "dashboard", "filter", "work_kind"] {
+            let id = format!("tickets.{obj}.delete");
+            let e = resolve(&json!({"command": id, "args": {}}), true).unwrap_err();
+            assert_eq!((e.0.as_str(), crate::mcp::errors::split(&e.1).0), ("forbidden", Some("never_for_agents")), "{id}");
+        }
         assert!(is_never("updates.check").is_some());
     }
 

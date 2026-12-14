@@ -477,6 +477,18 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[(r#"{"project": "PAN"}"#, "versions and milestones of PAN")],
     },
     ToolDoc {
+        name: "get_board",
+        purpose: "Reads a board of a project: columns with their statuses and the tickets in board order.",
+        usage: &["`board` is an id or name (default: the first board). `sprint` or `version` (id or name) shows only their tickets. Paged per column with `limit` and `offset`."],
+        examples: &[(r#"{"project": "PAN", "sprint": "Sprint 7"}"#, "the board of PAN for sprint 7")],
+    },
+    ToolDoc {
+        name: "export_project",
+        purpose: "Exports a project as JSON page by page: schema (page 1), tickets with fields, comments and links.",
+        usage: &["Follow `next_page` until it is null. `include` limits the parts. Private tickets are never exported."],
+        examples: &[(r#"{"project": "PAN", "page": 2, "include": ["tickets", "links"]}"#, "page 2 of PAN without comments")],
+    },
+    ToolDoc {
         name: "maintenance_report",
         purpose: "Reads the maintenance report of a project: findings about tickets, configuration, the database and custom rules, each with kind, severity and an explanation.",
         usage: &["Read-only: you cannot fix findings; the user does that on the maintenance page. Filter with `category` and `severity`."],
@@ -1247,7 +1259,7 @@ pub fn approval_text(def: &ToolDef, ask_write: bool) -> &'static str {
 }
 
 /// Abschnitt eines Werkzeugs: Zweck, Stufe/Freigabe, Felder, Hinweise, Beispiele (`examples`, #341 abschaltbar).
-pub fn tool_section(def: &ToolDef, ask_write: bool, examples: bool) -> String {
+pub fn tool_section(def: &ToolDef, schema: &Value, ask_write: bool, examples: bool) -> String {
     let mut out = format!("### {}\n", def.name);
     match chat_doc(def.name) {
         Some(d) => {
@@ -1255,7 +1267,7 @@ pub fn tool_section(def: &ToolDef, ask_write: bool, examples: bool) -> String {
             out.push('\n');
             out.push_str(approval_text(def, ask_write));
             out.push('\n');
-            out.push_str(&fields_block(&def.schema));
+            out.push_str(&fields_block(schema));
             if !d.usage.is_empty() {
                 out.push_str("Notes:\n");
                 for u in d.usage {
@@ -1274,7 +1286,7 @@ pub fn tool_section(def: &ToolDef, ask_write: bool, examples: bool) -> String {
             out.push('\n');
             out.push_str(approval_text(def, ask_write));
             out.push('\n');
-            out.push_str(&fields_block(&def.schema));
+            out.push_str(&fields_block(schema));
         }
     }
     out
@@ -1640,7 +1652,10 @@ pub fn render_with(policy: &ToolPolicy, spec: &Spec) -> String {
             for d in &defs {
                 match policy.blocked_def(d) {
                     None => {
-                        out.push_str(&tool_section(d, policy.cfg.ask_write, examples));
+                        // #554 A: Parameter, die nur mit einem Haken kommen (`ToolPolicy::gate_params`)
+                        let mut schema = d.schema.clone();
+                        policy.gate_params(d.name, &mut schema);
+                        out.push_str(&tool_section(d, &schema, policy.cfg.ask_write, examples));
                         out.push('\n');
                     }
                     Some(b) => {
