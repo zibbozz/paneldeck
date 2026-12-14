@@ -2,7 +2,7 @@
 
 # The Local AI tab
 
-Since 3.9.0 everything around local models lives in one tab: **Local AI**, second in the title bar, right after the Terminal Hub (chip icon, **Alt+Shift+5**). The Terminal Hub only shows terminals; your chats, models, system prompts and knowledge bases are here. Nothing in your data changed: chats stay in their projects and folders, and the [agent interface](agent-interface.md) works as before.
+Since 3.9.0 everything around local models lives in one tab: **Local AI**, second in the title bar, right after the Terminal Hub (chip icon, **Alt+Shift+2** or **Ctrl+2**). The Terminal Hub only shows terminals; your chats, models, system prompts and knowledge bases are here. Nothing in your data changed: chats stay in their projects and folders, and the [agent interface](agent-interface.md) works as before.
 
 ## Views
 

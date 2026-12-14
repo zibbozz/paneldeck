@@ -2,7 +2,7 @@
 
 # Time
 
-The **Time** tab collects everything about time in one place: **alarms**, **timers**, the **calendar**, **stopwatches**, **world clocks** and **birthdays**. Open it with the clock icon at the end of the title bar or **Alt+Shift+4** (configurable in *Settings → Shortcuts*; Ctrl+click opens it in a new window). *(Since 3.2.0.)*
+The **Time** tab collects everything about time in one place: **alarms**, **timers**, the **calendar**, **stopwatches**, **world clocks** and **birthdays**. Open it with the clock icon at the end of the title bar or **Alt+Shift+5** (configurable in *Settings → Shortcuts*; Ctrl+click opens it in a new window). *(Since 3.2.0.)*
 
 Every sub-tab is a list on the left with a detail pane on the right. **+ New …** above the list adds an entry, the search field filters the list, a click on a row shows its details. Changes are saved at once (in `paneldeck.db`, so they are part of every [backup](data-and-backups.md)). **Delete …** in the details asks once more before it removes an entry.
 

@@ -27,6 +27,9 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **Read-only ticket command line** (#554): `paneldeck tickets search --project <KEY> [--query "<JQL>"] [--filter <name>]`, `paneldeck tickets get <KEY-N> [--history]` and `paneldeck tickets export --project <KEY> [--out <file> [--force]]` print JSON on stdout. They talk to the running Paneldeck like `paneldeck mcp` and count as an agent with the level *Read* (agent interface on, locks and private tickets apply); errors go to stderr with exit code 1, stdout stays empty; `--out` never overwrites without `--force`.
 - Data format (#554): the database gets schema version 15 (columns for imported tickets, original author/date of comments, origin of time entries); older versions refuse to open the newer database. An External ID field is stored as a text field with the marker `external_id` in its options.
 
+### Changed
+- **Tab shortcuts follow the order of the tabs** (#555): the title bar shows Terminals, Local AI, Todo, Editor, Time, and the default shortcuts now match: **Alt+Shift+1 … 5** in that order (before: Todo 2, Editor 3, Time 4, Local AI 5). **Ctrl+2 now opens Local AI** instead of the to-do list (Ctrl+1 stays Terminals); Todo, Editor and Time have no second shortcut (Ctrl+3 and up belong to the terminal). Only the defaults change: shortcuts you set yourself are kept as they are. A saved shortcut that now equals another default is shown as *Duplicate!* under *Settings → Shortcuts*; change or reset one of them. The tutorial, the tooltips and the help follow the new shortcuts.
+
 ### Deprecated
 - MCP tool `create_project` at level *Control* is deprecated (#546): from 4.0.0 it requires level *Manage* like the app command `tickets.project.create` (the switch *Agents may create projects* stays required; error reason `manage_level`). Until then it works unchanged.
 
