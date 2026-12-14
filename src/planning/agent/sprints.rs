@@ -9,7 +9,7 @@
 use super::*;
 use crate::calc::progress::Basis;
 use crate::planning::projects::get_project;
-use crate::planning::sprints::releases::{list_milestones, list_versions, release_progress_ex, Release, ReleaseKind};
+use crate::planning::sprints::releases::{list_milestones, list_versions, release_done_imported, release_progress_ex, Release, ReleaseKind};
 use crate::planning::sprints::sprint::{get_sprint, list_sprints, sprint_content, sprint_totals, Sprint, SprintState};
 use crate::planning::sprints::{sprint_report, Figure, SprintError};
 
@@ -186,9 +186,14 @@ pub(super) fn get_sprint_tool(ctx: &Ctx, v: &Value) -> R {
     }))
 }
 
-fn release_json(ctx: &Ctx, r: &Release) -> Result<Value, ToolError> {
-    // Für Agenten ohne private Tickets (#386; Tickets im Papierkorb sind archiviert und zählen ohnehin nicht).
+/// Zähler einer Version/eines Meilensteins (Tickets, deren Feld darauf zeigt): `tickets`, `todo`, `in_progress`, `done`,
+/// `percent`. Für Agenten ohne private Tickets (#386; Tickets im Papierkorb sind archiviert und zählen ohnehin nicht).
+pub(super) fn release_counts(ctx: &Ctx, r: &Release) -> Result<Value, ToolError> {
     let prog = sp(ctx, release_progress_ex(ctx.conn, r.kind, r.id, Basis::TicketCount, ctx.view.is_some()))?;
+    Ok(json!({"tickets": prog.total(), "todo": prog.todo, "in_progress": prog.in_progress, "done": prog.done, "percent": prog.progress.percent()}))
+}
+
+fn release_json(ctx: &Ctx, r: &Release) -> Result<Value, ToolError> {
     let done_key = match r.kind {
         ReleaseKind::Version => "released",
         ReleaseKind::Milestone => "reached",
@@ -200,13 +205,13 @@ fn release_json(ctx: &Ctx, r: &Release) -> Result<Value, ToolError> {
         "due": date(r.due_date),
         "overdue": r.is_overdue(ctx.now.date()),
         "done_at": r.done_at,
+        // #554 A (I18): Zeitpunkt aus einem Import (`released_at`/`reached_at`), nicht im Fenster gesetzt
+        "done_at_imported": r.done && release_done_imported(ctx.conn, r.kind, r.id),
         "position": r.position,
-        "tickets": prog.total(),
-        "todo": prog.todo,
-        "in_progress": prog.in_progress,
-        "done": prog.done,
-        "percent": prog.progress.percent(),
     });
+    if let (Some(o), Value::Object(c)) = (j.as_object_mut(), release_counts(ctx, r)?) {
+        o.extend(c);
+    }
     j[done_key] = json!(r.done);
     Ok(j)
 }

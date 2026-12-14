@@ -486,3 +486,30 @@ fn the_german_ref_hint_suggests_a_valid_ref() {
     let e = call(&c, "create_tickets", &json!({"project": "PAN", "items": [{"ref": "PAN-9", "type": "Epic", "title": "y"}]}), true).unwrap_err();
     assert!(e.message.contains("„item_1“"), "{}", e.message);
 }
+
+/// Fund 9 (Review #554 A): `export_project` gibt Tickets und Kommentare mit derselben Import-Herkunft aus wie `get_ticket`
+/// (`imported`, `imported_at`, `resolved_at`, `external_id`/`external_url`; Kommentare `original_author`/`original_date`).
+#[test]
+fn export_project_keeps_the_import_provenance() {
+    let f = setup();
+    let d = ok(
+        &f,
+        "create_ticket",
+        json!({"project": "PAN", "type": "User Story", "title": "Old", "status": "Done", "created_at": "2024-03-01", "resolved_at": "2024-03-05", "external_id": "OLD-1"}),
+    );
+    let key = d.result["ticket"]["key"].as_str().unwrap().to_string();
+    ok(&f, "add_comment", json!({"ticket": key, "body": "from Jira", "original_author": "Jane", "original_date": "2023-05-06"}));
+    let g = ok(&f, "get_ticket", json!({"ticket": key})).result;
+    let ex = ok(&f, "export_project", json!({"project": "PAN", "include": ["tickets", "comments"]})).result;
+    let t = ex["tickets"].as_array().unwrap().iter().find(|t| t["key"] == key.as_str()).unwrap().clone();
+    for k in ["imported", "imported_at", "resolved_at", "external_id", "external_url", "created_at"] {
+        assert_eq!(t[k], g[k], "{k}");
+    }
+    assert_eq!((t["imported"].as_bool(), t["resolved_at"].as_str(), t["external_id"].as_str()), (Some(true), Some("2024-03-05T00:00:00"), Some("OLD-1")));
+    assert_eq!(t["comments"], g["comments"]);
+    assert_eq!((t["comments"][0]["original_author"].as_str(), t["comments"][0]["original_date"].as_str()), (Some("Jane"), Some("2023-05-06T00:00:00")));
+    // Nur Kommentare: Schlüssel und Kommentare (mit Herkunft), keine Ticketfelder
+    let ex = ok(&f, "export_project", json!({"project": "PAN", "include": ["comments"]})).result;
+    let t = ex["tickets"].as_array().unwrap().iter().find(|t| t["key"] == key.as_str()).unwrap().clone();
+    assert!(t.get("title").is_none() && t["comments"][0]["original_author"] == "Jane", "{t}");
+}

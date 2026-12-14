@@ -84,7 +84,8 @@ fn dispatch(ctx: &Ctx, cmd: &Command, v: &Value) -> Option<R> {
         "tickets.quick_action.update" => quick_update(ctx, cmd, v),
         "tickets.quick_action.reorder" => quick_reorder(ctx, cmd, v),
         "tickets.quick_action.duplicate" => quick_duplicate(ctx, cmd, v),
-        _ => return None,
+        // #554 A: Struktur (Versionen, Sprints, Boards, Dashboards, Filter, Arten der Arbeit)
+        _ => return super::structure_cmds::dispatch(ctx, cmd, v),
     })
 }
 

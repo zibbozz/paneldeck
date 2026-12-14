@@ -462,7 +462,7 @@ fn planning_log_info(tool: &str, args: &Value) -> String {
         "set_todo_done" => format!("{}", args.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default()),
         "get_project" => s("project"),
         "search_tickets" => mcp::short(&if s("query").is_empty() { s("text") } else { s("query") }, 60),
-        "list_sprints" | "list_versions" => s("project"),
+        "list_sprints" | "list_versions" | "get_board" | "export_project" => s("project"),
         "maintenance_report" => format!("{} {} {}", s("project"), s("category"), s("severity")).trim().to_string(),
         "get_sprint" => args.get("sprint").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
         "log_time" => format!("{} {}", s("ticket"), args.get("duration").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default()),

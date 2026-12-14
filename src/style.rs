@@ -394,6 +394,10 @@ pub enum Icon {
     Stop,
     /// Schloss: für Agenten gesperrt (#386).
     Lock,
+    /// Zwei gegenläufige Pfeile: Datei umwandeln (#558).
+    Convert,
+    /// Auge: Ansicht (Markdown-Umschalter, #558).
+    Eye,
 }
 
 fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, st: Stroke) {
@@ -624,6 +628,21 @@ pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, col: Color32) {
             for y in [-3.5, 0.0, 3.5] {
                 l(v(-5.0, y), v(5.0, y));
             }
+        }
+        Icon::Convert => {
+            l(v(-5.5, -2.5), v(5.5, -2.5));
+            l(v(5.5, -2.5), v(3.0, -5.0));
+            l(v(5.5, -2.5), v(3.0, 0.0));
+            l(v(5.5, 2.5), v(-5.5, 2.5));
+            l(v(-5.5, 2.5), v(-3.0, 0.0));
+            l(v(-5.5, 2.5), v(-3.0, 5.0));
+        }
+        Icon::Eye => {
+            let n = 12;
+            let curve = |sign: f32| -> Vec<Pos2> { (0..=n).map(|i| { let x = -6.5 + 13.0 * i as f32 / n as f32; let t = x / 6.5; c + v(x, sign * 4.0 * (1.0 - t * t)) }).collect() };
+            p.add(egui::Shape::line(curve(-1.0), st));
+            p.add(egui::Shape::line(curve(1.0), st));
+            p.circle_stroke(c, 1.9, st);
         }
         Icon::Play => {
             let pts = vec![c + v(-3.5, -5.0), c + v(-3.5, 5.0), c + v(5.0, 0.0)];

@@ -2668,6 +2668,33 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, M
 - [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle und erscheinen in Deutsch und Englisch.
 - [ ] **Toast eindeutig (Abschluss-Durchgang):** `themes.color.set` an „One Dark (2)“ mit zwei Farben → „Agent …: Theme-Farben geändert (2 Farben): One Dark (2)“ bzw. „Theme colours changed (2 colours): One Dark (2)“; `ai.image.set_tags` → „Schlagwörter eines Bildes gesetzt (2 Schlagwörter): <Bild>“.
 
+## 160 · Projektstruktur für Agenten (#554 Teil A, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, Expertenmodus an, Projekt PAN mit Sprints und Versionen (Projekteinstellungen), zweites Projekt SEC für den Agenten gesperrt, MCP-Brücke aus einem Terminal der Testinstanz (Heimatprojekt mit PAN verknüpft), globale Stufe *Verwalten*, PAN unter *Zugriff je Projekt* auf *Verwalten*, *Allgemein* auf *Nur lesen*.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {query: "tickets sprint"}` zeigt `tickets.sprint.create/update/start/complete` (manage) und `add_tickets/remove_tickets` (control); `tickets.board.list/get`, `tickets.dashboard.list/get`, `tickets.filter.list/get` sind read; `tickets.version.delete` und `tickets.board.delete` → `forbidden`/`never_for_agents`.
+- [ ] **Versionen:** `tickets.version.create {project: "PAN", name: "1.0", due: "2027-01-31"}` → Fenster *Releases* zeigt sie ohne Neustart; `update` mit `due: null` und danach die Befehle aus `undo` → alter Stand; PAN ohne Versionen → `feature_disabled`.
+- [ ] **Importiertes Datum:** `tickets.milestone.reach {milestone: <id>, reached_at: "2026-11-30T09:15"}` → `done_at_imported: true`, Fenster zeigt das Datum mit *(importiert)*; Zeitpunkt in der Zukunft → `bad_args`; `undo` → wieder offen, Kennzeichnung weg; ohne `reached_at` → jetzt, ohne *(importiert)*.
+- [ ] **Sprints:** zwei Sprints anlegen, `add_tickets` mit zwei Schlüsseln (bei Stufe *Steuern* erlaubt), `start` (bei *Steuern* `forbidden`), `complete` ohne `move_open_to` → `bad_args`, mit `"next"` → offene Tickets landen im zweiten Sprint; `start`/`complete` liefern `undo: null` mit `no_undo`.
+- [ ] **Boards:** `tickets.board.create {project: "PAN", name: "Team"}` → Standardspalten; `get_board {project: "PAN", board: "Team", sprint: <id>}` zeigt nur die Tickets des Sprints je Spalte; Projekt ohne Board → Standard-Board mit `saved: false`, nichts angelegt.
+- [ ] **Dashboards:** Dashboard mit Sprint-Kachel von SEC (von Hand) → `tickets.dashboard.get` zeigt `project_id: null` und `layout_editable: false`; `update` mit `layout` → `forbidden`, Umbenennen geht; globales Dashboard mit *Allgemein* auf *Nur lesen* anlegen → `forbidden`.
+- [ ] **Filter und Suche:** `tickets.filter.create {project: "PAN", name: "Offen", jql: "statusCategory != done"}`; `search_tickets {project: "PAN", filter: "offen", query: "type = Defect"}` → nur offene Defects; `filter` zusammen mit `status` → `bad_args`; unbekannter Filter → `not_found`; `milestone = "M17" AND statusCategory != done` funktioniert.
+- [ ] **Export:** `export_project {project: "PAN"}` → Seite 1 mit `schema`, `tickets_total`, `pages`, `next_page`; privates Ticket fehlt; `include: ["links"]` ohne Kommentare.
+- [ ] **Kein Orakel:** `tickets.version.update` / `tickets.board.get` mit der Kennung eines SEC-Eintrags und mit `99999` → beide `not_found` mit demselben Text (bis auf die Zahl).
+- [ ] **Zeichen:** Name mit `\u202e` → `bad_args`; Beschreibung mit Zeilenumbruch geht.
+- [ ] **Verborgene Abfragen (A20):** von Hand einen globalen Filter `project = SEC` und einen `key = SEC-1` anlegen (*Allgemein* für diesen Schritt auf *Steuern*) → `tickets.filter.get`/`list` zeigen `jql: null` mit `jql_hidden: true`, nirgends „SEC“; `search_tickets {filter: <id>}` → `not_found` wie `filter: 99999`; `tickets.filter.update` mit `jql` → `forbidden`; `tickets.filter.create` mit `key = SEC-1` und mit `key = ZZZ-1` → dieselbe `bad_args`-Meldung. Dashboard (von Hand) mit Suchkachel `project = SEC`, Titel „SEC-7“ → `tickets.dashboard.get` zeigt `jql: null`/`jql_hidden`, `title: null`/`title_hidden`, `layout_editable: false`.
+- [ ] **Fremdes Board:** den globalen Filter von Hand als Quelle eines Boards in SEC eintragen → `tickets.filter.update` (auch nur `name`) → `forbidden` ohne Projektnamen; `get_board` eines PAN-Boards mit verborgenem Filter als Quelle → `forbidden` ohne Namen.
+- [ ] **Sprint abschließen mit privatem Ticket:** ein privates Ticket im aktiven Sprint → `complete` nennt es nicht und hat kein Feld `other_tickets`.
+- [ ] **Längen:** Name mit 81 Zeichen, Sprint-Ziel oder Board-Beschreibung mit 501 → `too_large` mit dem Parameternamen; `list_versions` und `export_project` (Schema) nennen `done_at_imported`, der Export dazu `progress`.
+
+**Maus/Tastatur:**
+
+- [ ] **Aktualisierung:** Reiter *Boards*, *Backlog*, *Releases*, *Dashboards* und die Filterliste der Suche zeigen Änderungen des Agenten ohne Neustart und ohne Reiterwechsel.
+- [ ] **Rückgängig im Aufrufprotokoll:** Einstellungen → Agenten → *Aufrufprotokoll*: Umbenennen eines Boards durch den Agenten → *Rückgängig* stellt den Namen her; nach einer Änderung von Hand am selben Board meldet *Rückgängig* „veraltet“; Anlegen zeigt „neu angelegt“, Starten/Abschließen eines Sprints hat keinen Rückgängig-Knopf.
+- [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle, Deutsch und Englisch.
+
 ## 161 · Ticket-Inhalt: Import, externe Kennung, Klonen, Lese-Kommandozeile (#554 Teil B, 3.12.0)
 
 Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, globale Stufe *Steuern*, Expertenmodus an. Ticket-Projekt *PAN* (Standardinhalte, Versionen und Sprints an, Version *1.0*, Meilenstein *Beta*, Sprint *Sprint 1*), verknüpft mit Seitenleisten-Projekt *A*; Projekt *SEC* für Agenten gesperrt. MCP-Brücke aus einem Terminal von *A*.
@@ -2686,7 +2713,7 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, g
 - [ ] **Zeiten:** `log_time` als Agent, dann `update_time_entry` → geändert (`origin: agent`); Eintrag des Nutzers → `not_found` mit demselben Text wie eine unbekannte Nummer; `delete_time_entry` mit Schalter *Löschen* aus → `forbidden`, an → gelöscht, Antwort mit `undo`.
 - [ ] **Papierkorb:** `delete_ticket` (Schalter an), dann `restore_ticket` → wieder sichtbar; noch einmal → `bad_args`; Ticket in *SEC* → `not_found`. Projekt auf *Lesen* gestellt: ein Ticket im Papierkorb → `not_found` mit demselben Text wie `PAN-999`.
 - [ ] **Verlauf seitenweise:** `get_ticket {history: true, history_limit: 3, history_page: 2}` → `history_paged` mit `page`, `pages`, `total`, neueste zuerst; `history_page` ohne `history` → `bad_args`.
-- [ ] **Lese-Kommandozeile:** aus einem Terminal `paneldeck.exe tickets get PAN-1 --history` → JSON auf stdout, Exit-Code 0; `tickets search --project PAN --query "status = Done"` → Liste; `tickets search --project SEC` → `project_locked` auf stderr, stdout leer, Exit-Code 1; Agenten-Schnittstelle aus → `mcp_disabled`; Paneldeck beendet → `hub_not_running`; `tickets export --project PAN --out x.json` zweimal → beim zweiten Mal `exists`, mit `--force` überschrieben (oder `not_supported`, solange `export_project` fehlt); `tickets delete` → Exit-Code 2; `tickets --help --lang de` → deutsche Hilfe.
+- [ ] **Lese-Kommandozeile:** aus einem Terminal `paneldeck.exe tickets get PAN-1 --history` → JSON auf stdout, Exit-Code 0; `tickets search --project PAN --query "status = Done"` → Liste; `tickets search --project SEC` → `project_locked` auf stderr, stdout leer, Exit-Code 1; Agenten-Schnittstelle aus → `mcp_disabled`; Paneldeck beendet → `hub_not_running`; `tickets export --project PAN --out x.json` zweimal → beim zweiten Mal `exists`, mit `--force` überschrieben, die Datei enthält alle Tickets samt `imported`/`resolved_at`/`external_id` und Kommentare mit `original_author`; `tickets search --project PAN --filter "<gespeicherter Filter>" --query "…"` → nur Treffer beider; `tickets delete` → Exit-Code 2; `tickets --help --lang de` → deutsche Hilfe.
 
 **Maus/Tastatur:**
 
@@ -2696,3 +2723,25 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, g
 - [ ] **Suche im Fenster:** Suchfeld/Abfrage `external_id = "PAN-OLD-1"` und über den Feldnamen findet das Ticket; Feld *Jira* erscheint nicht doppelt in der Feldliste der Abfrage-Hilfe.
 - [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“, `create_tickets` zeigt einen Hinweis „… 3 Tickets angelegt“; Deutsch und Englisch.
 - [ ] **Chat (lokales Modell, Expertenmodus):** ohne Haken bei `create_tickets` (Einstellungen → Modelle → Server & Modelle) nennt die Werkzeugliste bei `create_ticket` kein `external_id`/`status`/`created_at`; mit Haken stehen sie da, und `create_tickets` ist aufrufbar (mit Freigabe).
+
+## 162 · Editor: Schnellaktionen „Umwandeln“, Symbol-Umschalter, Profil `editor` (#558, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`, `notiz.md`, `liste.txt`, `code.rs`, `doku.pdf`.
+
+**Maus/Tastatur:**
+
+- [ ] **Bild:** Editor-Reiter, `foto.PNG` öffnen → in der Reiterleiste rechts (links der Teilen-Knöpfe) steht der Knopf *Umwandeln* (zwei Pfeile, Tooltip „Umwandeln …“). Klick → Menü mit genau *Bilder → PDF …*. Eintrag → Fenster *PDF-Werkzeuge* mit Werkzeug *Bilder → PDF* und `foto.PNG` in der Dateiliste; es läuft nichts, bis *Start* gedrückt wird.
+- [ ] **Markdown/Text:** `notiz.md` → Eintrag *Markdown → PDF …*; `liste.txt` → *Text → PDF …*. Ohne Änderungen öffnet der Eintrag sofort das Fenster (Werkzeug *Text/Markdown → PDF*, Datei eingetragen).
+- [ ] **Ungespeichert:** in `notiz.md` etwas tippen (Punkt am Reiter) → *Markdown → PDF …* → Rückfrage „Erst speichern?“ mit *Speichern und umwandeln* / *Abbrechen*. *Abbrechen* (und Esc): nichts passiert, Datei bleibt ungespeichert. Erneut, *Speichern und umwandeln*: Datei gespeichert (Punkt weg), Fenster öffnet sich mit der Datei. Während der Rückfrage reagieren Editor-Kürzel nicht.
+- [ ] **PDF:** `doku.pdf` → Knopf zeigt acht Einträge: *PDF → Text (.txt)*, *PDF → Markdown (.md)*, *PDF → Bilder*, *Bilder herausziehen*, *Komprimieren*, *Texterkennung (OCR)*, *Schützen (Passwort)*, *Digital signieren (Zertifikat)*; jeder öffnet das Fenster mit dem Werkzeug und der Datei (ohne Rückfrage, auch bei Änderungen im PDF-Reiter).
+- [ ] **Sonstiges:** `code.rs`, ein neuer unbenannter Reiter und ein Vergleichs-Reiter: kein Knopf, kein Eintrag *Umwandeln* im Reiter-Kontextmenü, keine Palette-Einträge. Endung in Großbuchstaben (`foto.PNG`, `NOTIZ.MD`) zählt wie klein.
+- [ ] **Kontextmenü:** Rechtsklick auf einen Reiter (auch einen nicht aktiven) → Untermenü *Umwandeln* mit den Einträgen dieser Datei; Eintrag öffnet das Fenster mit genau dieser Datei.
+- [ ] **Palette:** Strg+Umschalt+P im Editor, „Umwandeln“ tippen → Einträge „Umwandeln: … …“ für den aktiven Reiter; Auswahl öffnet das Fenster. Wechsel auf `code.rs`: Einträge verschwinden.
+- [ ] **Ruhendes Fenster:** *PDF-Werkzeuge* schon offen mit anderen Dateien (kein Lauf) → Eintrag ersetzt die Dateiliste durch die aktuelle Datei und wählt das Werkzeug; läuft gerade ein Auftrag, wird die Datei nur angehängt.
+- [ ] **Umschalter:** `notiz.md` → über dem Text drei Symbol-Knöpfe (Zeilen, Auge, geteiltes Rechteck) statt Textknöpfen; Tooltips *Text* / *Ansicht* / *Geteilt* (Englisch: *Text* / *View* / *Split*); der aktive Knopf hat die Akzentfläche. Klick wechselt den Modus wie bisher; *Als HTML exportieren …* rechts unverändert.
+- [ ] **Kein Überlauf:** Fensterhöhe klein ziehen und die Skalierung (Einstellungen → Darstellung) auf den größten Wert stellen: die Knöpfe bleiben vollständig in der Leiste (kein Abschneiden unten, vertikal mittig).
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP:**
+
+- [ ] **Profil:** `paneldeck.exe mcp --tools editor` → `tools/list` enthält zusätzlich `list_app_commands` und `run_app_command`; `list_app_commands {area: "editor"}` antwortet; Stufen/Sperren wie bei `full` (Stufe *Nur lesen* → `run_app_command` für Steuer-Befehle `forbidden`).

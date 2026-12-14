@@ -50,6 +50,8 @@ mod schema_cmds;
 pub mod schema_undo;
 mod scope;
 mod sprints;
+mod structure_cmds;
+mod structure_read;
 mod todo_cmds;
 
 /// Befehle des Ticket-Schemas über `run_app_command` (#527, 3.12.0).
@@ -667,6 +669,11 @@ fn with_fields(ctx: &Ctx, t: &Ticket) -> Result<Value, ToolError> {
     Ok(v)
 }
 
+/// Ein Kommentar wie in `get_ticket` und `export_project` (#554: mit Originalautor/-datum eines Imports).
+fn comment_json(c: &super::comments::Comment) -> Value {
+    json!({"id": c.id, "body": clip(&c.body), "origin": c.origin.as_str(), "created_at": c.created_at, "updated_at": c.updated_at, "original_author": c.original_author, "original_date": c.original_date})
+}
+
 fn link_json(ctx: &Ctx, l: &super::links::LinkView) -> Value {
     let (kind, target, extra) = match &l.target {
         LinkTarget::Ticket(r) => ("ticket", r.key.clone(), json!({"title": r.title})),
@@ -852,9 +859,30 @@ pub fn run_search(conn: &Connection, spec: &SearchSpec) -> TRes<TicketPage> {
 }
 
 fn search_tickets_tool(ctx: &Ctx, v: &Value) -> R {
-    let a = args(ctx, v, &["project", "query", "text", "type", "status", "starred", "flagged", "parent", "no_parent", "order", "limit", "offset", "include_archived"])?;
+    let a = args(ctx, v, &["project", "query", "filter", "text", "type", "status", "starred", "flagged", "parent", "no_parent", "order", "limit", "offset", "include_archived"])?;
     let include_archived = a.opt_bool("include_archived")?.unwrap_or(false);
     let project = if a.get("project").is_some() { Some(project_arg(ctx, &a, "project")?) } else { None };
+    // #554 A: gespeicherter Filter (Name oder Kennung), mit `query` durch UND verbunden
+    if let Some(fv) = a.get("filter") {
+        let saved = structure_cmds::filter_arg(ctx, project.as_ref(), fv)?;
+        if let Some(k) = query::CONFLICTING.iter().find(|k| a.get(k).is_some()) {
+            return Err(ctx.bad(
+                format!("filter lässt sich nicht mit {k} verbinden (nur mit query, project, limit, offset, include_archived)"),
+                format!("filter cannot be combined with {k} (only with query, project, limit, offset, include_archived)"),
+            ));
+        }
+        let scope = match (&project, saved.project_id) {
+            (Some(p), _) => Some(p.clone()),
+            (None, Some(fp)) => Some(pl(ctx, super::projects::get_project(ctx.conn, fp))?),
+            (None, None) => None,
+        };
+        let q = a.opt_str("query", crate::planning::search::MAX_QUERY_CHARS)?;
+        let combined = structure_read::combine_with_filter(ctx, scope.as_ref(), &saved.jql, q.as_deref())?;
+        let (limit, offset) = a.paging()?;
+        let mut done = query::run(ctx, scope.as_ref(), &combined, limit, offset, include_archived)?;
+        done.result["filter"] = json!({"id": saved.id, "name": saved.name});
+        return Ok(done);
+    }
     // Abfrage der Abfragesprache (nur lesen): ersetzt die einfachen Filter
     if let Some(q) = a.opt_str("query", crate::planning::search::MAX_QUERY_CHARS)? {
         if let Some(k) = query::CONFLICTING.iter().find(|k| a.get(k).is_some()) {
@@ -953,7 +981,7 @@ fn get_ticket_tool(ctx: &Ctx, v: &Value) -> R {
     out["children_total"] = json!(children.len());
     out["links"] = Value::Array(links.iter().take(LIST_LIMIT).map(|l| link_json(ctx, l)).collect());
     out["linked_terminals"] = json!(terminals);
-    out["comments"] = Value::Array(comments.iter().skip(recent(comments.len())).map(|c| json!({"id": c.id, "body": clip(&c.body), "origin": c.origin.as_str(), "created_at": c.created_at, "updated_at": c.updated_at, "original_author": c.original_author, "original_date": c.original_date})).collect());
+    out["comments"] = Value::Array(comments.iter().skip(recent(comments.len())).map(comment_json).collect());
     out["comments_total"] = json!(comments.len());
     out["history"] = Value::Array(
         history
@@ -1268,7 +1296,7 @@ fn set_todo_done_tool(ctx: &Ctx, v: &Value) -> R {
 // ------------------------------------------------------------------ Einstieg
 
 /// Alle Werkzeuge dieser Datei (ohne `link_terminal`, das die Anwendung selbst aufruft, weil es Sitzungen kennen muss).
-pub const TOOLS: [&str; 29] = [
+pub const TOOLS: [&str; 31] = [
     "list_todos",
     "add_todo",
     "set_todo_done",
@@ -1281,6 +1309,8 @@ pub const TOOLS: [&str; 29] = [
     "get_sprint",
     "list_versions",
     "maintenance_report",
+    "get_board",
+    "export_project",
     "create_ticket",
     "update_ticket",
     "transition_ticket",
@@ -1321,6 +1351,8 @@ pub fn call(ctx: &Ctx, tool: &str, v: &Value, todos_read_only: bool) -> R {
         "get_sprint" => sprints::get_sprint_tool(ctx, v),
         "list_versions" => sprints::list_versions_tool(ctx, v),
         "maintenance_report" => maintenance::maintenance_report_tool(ctx, v),
+        "get_board" => structure_read::get_board_tool(ctx, v),
+        "export_project" => structure_read::export_project_tool(ctx, v),
         "create_ticket" => content::create_ticket_tool(ctx, v),
         "update_ticket" => content::update_ticket_tool(ctx, v),
         "create_tickets" => content::create_tickets_tool(ctx, v),

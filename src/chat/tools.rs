@@ -100,22 +100,6 @@ pub const NOT_FOR_CHATS: &[&str] = &[];
 /// Angehakt gelten für sie dieselben Regeln wie für jedes andere Werkzeug: Stufe und Modus, Schalter (Editor, „Projekte
 /// anlegen“, „Löschen“), Zugriff je Projekt (#386), Plan-Modus und Freigabe – in kleinen Kontexten über `more_tools`, in
 /// großen direkt in der Liste. Externe Agenten betrifft die Liste nicht.
-/// Erweiterte Ticket-Parameter (#554 Teil B: Import, Typwechsel, Rang, Releases, externe Kennung, Verlauf seitenweise):
-/// Chats bekommen sie in den immer gelisteten Ticket-Werkzeugen nur, wenn der Nutzer für das Modell `create_tickets`
-/// angehakt hat ([`IMPORT_SWITCH`], Standard aus) – sonst passt die volle Fassung des Prompts im Expertenmodus nicht mehr
-/// in 65536 Tokens (nichts gekürzt: schaltbar). Externe Agenten betrifft das nicht. Es geht nur um den Platz im Prompt,
-/// nicht um Rechte: nennt ein Modell einen verborgenen Parameter trotzdem, geht er wie jeder unbekannte Name an den Hub,
-/// der Stufe und Zugriff wie immer prüft.
-pub const IMPORT_PARAMS: [(&str, &[&str]); 4] = [
-    ("get_ticket", &["history", "history_page", "history_limit"]),
-    ("create_ticket", &["status", "created_at", "resolved_at", "version", "milestone", "sprint", "external_id"]),
-    ("update_ticket", &["parent", "type", "status_map", "rank_before", "rank_after", "version", "milestone", "sprint", "external_id"]),
-    ("add_comment", &["original_author", "original_date"]),
-];
-
-/// Werkzeug, dessen Haken die [`IMPORT_PARAMS`] einschaltet.
-pub const IMPORT_SWITCH: &str = "create_tickets";
-
 pub const CHAT_DEFAULT_OFF: &[&str] = &[
     // Reiter „Zeit“ (#164)
     "list_alarms",
@@ -177,7 +161,29 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "update_time_entry",
     "delete_time_entry",
     "restore_ticket",
+    // Projektstruktur (#554 A, 3.12.0): Board lesen, Projekt exportieren (große Antworten)
+    "get_board",
+    "export_project",
 ];
+
+/// Struktur-Werkzeuge (#554 A): angehakt bringt eines davon auch den Parameter `filter` von `search_tickets` mit.
+pub const STRUCTURE_TOOLS: [&str; 2] = ["get_board", "export_project"];
+
+/// Erweiterte Ticket-Parameter (#554 Teil B: Import, Typwechsel, Rang, Releases, externe Kennung, Verlauf seitenweise):
+/// Chats bekommen sie in den immer gelisteten Ticket-Werkzeugen nur, wenn der Nutzer für das Modell `create_tickets`
+/// angehakt hat ([`IMPORT_SWITCH`], Standard aus) – sonst passt die volle Fassung des Prompts im Expertenmodus nicht mehr
+/// in 65536 Tokens (nichts gekürzt: schaltbar). Externe Agenten betrifft das nicht. Es geht nur um den Platz im Prompt,
+/// nicht um Rechte: nennt ein Modell einen verborgenen Parameter trotzdem, geht er wie jeder unbekannte Name an den Hub,
+/// der Stufe und Zugriff wie immer prüft. Beide Sperren (diese und [`STRUCTURE_TOOLS`]) setzt [`ToolPolicy::chat_schema`] um.
+pub const IMPORT_PARAMS: [(&str, &[&str]); 4] = [
+    ("get_ticket", &["history", "history_page", "history_limit"]),
+    ("create_ticket", &["status", "created_at", "resolved_at", "version", "milestone", "sprint", "external_id"]),
+    ("update_ticket", &["parent", "type", "status_map", "rank_before", "rank_after", "version", "milestone", "sprint", "external_id"]),
+    ("add_comment", &["original_author", "original_date"]),
+];
+
+/// Werkzeug, dessen Haken die [`IMPORT_PARAMS`] einschaltet.
+pub const IMPORT_SWITCH: &str = "create_tickets";
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
 pub fn default_off(name: &str) -> bool {
@@ -357,9 +363,6 @@ impl ToolPolicy {
         first
     }
 
-    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
-    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
-    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
     /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
     /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17), oder im Agentenmodus (#328) für eine
     /// Rolle, die die Wissensdatenbank lesen darf (Hauptagent, Explore, Plan; `AgentEnv::knowledge_agent`).
@@ -368,6 +371,9 @@ impl ToolPolicy {
             || (crate::knowledge::agent::TOOLS.contains(&name) && (self.agent.knowledge || (self.agent.knowledge_agent && self.agent_role.is_some_and(|r| r.may_search()))))
     }
 
+    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
+    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
+    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
     pub fn ready(&self, name: &str) -> bool {
         if !self.enabled() {
             return false;
@@ -478,17 +484,21 @@ impl ToolPolicy {
         v
     }
 
-    /// Schema eines Paneldeck-Werkzeugs, wie der Chat es bekommt: ohne die [`IMPORT_PARAMS`], solange [`IMPORT_SWITCH`]
-    /// nicht angehakt ist (#554).
+    /// Schema eines Paneldeck-Werkzeugs, wie der Chat es bekommt (#554): ohne die [`IMPORT_PARAMS`], solange [`IMPORT_SWITCH`]
+    /// nicht angehakt ist (Teil B), und `search_tickets` ohne `filter`, solange kein Werkzeug aus [`STRUCTURE_TOOLS`]
+    /// angehakt ist (Teil A: gespeicherte Filter gehören zu den Struktur-Werkzeugen). Gilt für die Werkzeug-Definitionen,
+    /// die Felder im Prompt und die Prüfung der Argumente; der Hub nimmt die Parameter weiter an.
     pub fn chat_schema(&self, name: &str, mut schema: Value) -> Value {
-        if self.checked(IMPORT_SWITCH) {
-            return schema;
+        let mut hidden: Vec<&str> = Vec::new();
+        if let Some((_, h)) = IMPORT_PARAMS.iter().find(|(n, _)| *n == name).filter(|_| !self.checked(IMPORT_SWITCH)) {
+            hidden.extend(h.iter());
         }
-        if let Some((_, hidden)) = IMPORT_PARAMS.iter().find(|(n, _)| *n == name) {
-            if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-                for k in hidden.iter() {
-                    props.remove(*k);
-                }
+        if name == "search_tickets" && !STRUCTURE_TOOLS.iter().any(|t| self.checked(t)) {
+            hidden.push("filter");
+        }
+        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+            for k in hidden {
+                props.remove(k);
             }
         }
         schema
@@ -1198,6 +1208,17 @@ mod tests {
         ToolPolicy::new(cfg, None, expert)
     }
 
+    /// #554 A: `search_tickets.filter` gibt es in Chats nur mit einem angehakten Struktur-Werkzeug.
+    #[test]
+    fn saved_filter_parameter_comes_with_the_structure_tools() {
+        let has_filter = |p: &ToolPolicy| p.specs().iter().find(|s| s.name == "search_tickets").is_some_and(|s| s.parameters["properties"].get("filter").is_some());
+        let mut p = policy(McpLevel::Read, &[], true);
+        assert!(!has_filter(&p));
+        p.cfg.enabled_tools = vec!["get_board".into()];
+        assert!(has_filter(&p));
+        assert!(mcp::tools().iter().find(|d| d.name == "search_tickets").is_some_and(|d| d.schema["properties"].get("filter").is_some()), "externe Agenten sehen filter immer");
+    }
+
     /// Dieselbe Momentaufnahme mit allen Standard-aus-Werkzeugen angehakt (#393).
     pub(crate) fn all_checked(mut p: ToolPolicy) -> ToolPolicy {
         p.cfg.enabled_tools = CHAT_DEFAULT_OFF.iter().map(|s| s.to_string()).collect();
@@ -1400,7 +1421,7 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 46, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + 6 Ticket-Inhalt (#554)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 48, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }
@@ -1598,7 +1619,8 @@ mod tests {
         for (s, d) in specs.iter().zip(full.iter()) {
             assert_eq!(s.name, d.name);
             assert!(s.description.chars().count() <= 200, "{}: kurz", s.name);
-            // gleiche Parameter (ohne die erweiterten Ticket-Parameter, solange `create_tickets` nicht angehakt ist, #554),
+            // gleiche Parameter (ohne die erweiterten Ticket-Parameter, solange `create_tickets` nicht angehakt ist, und ohne
+            // `search_tickets.filter` ohne Struktur-Werkzeug, #554: `ToolPolicy::chat_schema`),
             // gleiche Pflichtfelder
             assert_eq!(s.parameters["required"], d.schema["required"], "{}", s.name);
             let keys = |v: &Value| v["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();

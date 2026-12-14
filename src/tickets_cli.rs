@@ -8,7 +8,8 @@
 //!   Terminal-Escapes und keine umgedrehte Schrift aus Ticket-Texten; das JSON bedeutet dasselbe. Fehlermeldungen ebenso.
 //!   Fehler: Meldung auf stderr, stdout bleibt leer, Exit-Code 1 (Aufruf) bzw. 2 (Kommandozeile).
 //! * `export --out <datei>` überschreibt eine vorhandene Datei nur mit `--force`.
-//! * `export_project` baut Teil A von #554; kennt die laufende Instanz das Werkzeug nicht, kommt `not_supported`.
+//! * `export_project` und `search_tickets {filter}` kommen aus Teil A von #554; `export` gibt die Tickets mit derselben
+//!   Import-Herkunft aus wie `get_ticket`. Kennt eine ältere laufende Instanz `export_project` nicht, kommt `not_supported`.
 
 use crate::state::Lang;
 use serde_json::{json, Value};
