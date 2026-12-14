@@ -47,6 +47,10 @@ pub(super) struct ChatOut {
     pub passage: Option<(String, i64)>,
     /// Bild von `generate_image` angeklickt (#484): Kennung in der Galerie.
     pub gallery: Option<String>,
+    /// Klick in leeren Raum des Verlaufs (#187, #539): das Eingabefeld bekommt den Tastaturfokus. `focus` allein reicht
+    /// nicht – Local AI wertet es nicht aus, der Terminal Hub nur für einen anderen als den fokussierten Bereich; egui
+    /// hat der Eingabe beim Klick daneben den Fokus schon genommen.
+    pub focus_input: bool,
 }
 
 /// Knöpfe im Hinweis zu llama.cpp oben im Chat (#404).
@@ -222,11 +226,17 @@ pub(super) fn chat_body_with(ui: &mut Ui, body: Rect, session: u64, chat: &mut C
     // Klick in den Verlauf fokussiert nur die Eingabe – kein Knopf, darum ohne Hand (#187).
     let bg = ui.interact(list_rect, Id::new(("chat_bg", session)), Sense::click()).no_pointer();
     if bg.clicked() {
-        out.focus = true;
+        out.focus_input = true;
     }
     ui.scope_builder(UiBuilder::new().max_rect(list_rect.shrink2(Vec2::new(PAD, 0.0))), |ui| {
         messages(ui, session, chat, model, lang, &mut out);
     });
+    // Erst nach allen Klickzielen des Verlaufs: `input_bar` fordert den Fokus nach dem `interact` des Eingabefelds an
+    // (dort nimmt egui ihn bei einem Klick daneben weg).
+    if out.focus_input {
+        out.focus = true;
+        chat.focus_input = true;
+    }
     // Fragen des Modells beantwortet (#356): das Ergebnis geht gleich an den wartenden Aufruf.
     if let Some(r) = out.ask {
         chat.answer_ask(r);
@@ -560,7 +570,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
     if scrolled.content_size.y > scrolled.inner_rect.height() {
         let area_bg = ui.interact(scrolled.inner_rect, scrolled.id.with("area"), Sense::click()).no_pointer();
         if area_bg.clicked() {
-            out.focus = true;
+            out.focus_input = true;
         }
     }
     if agent_out.resume {
@@ -944,6 +954,7 @@ fn assistant(ui: &mut Ui, i: usize, m: &ChatMsg, msgs: &[ChatMsg], cache: &mut U
         } else {
             let opts = select_opts(lang);
             let o = markdown::render(ui, doc, &opts);
+            out.focus_input |= o.clicked_beside;
             if let Some(u) = o.clicked_url {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(u));
             }
@@ -1734,6 +1745,79 @@ mod tests {
             // Ziehen im leeren Raum rechts neben dem Text fokussiert ebenfalls nicht, Klick dort schon.
             let empty = Pos2::new(a.right() + 200.0, a.center().y);
             assert!(h.click_focuses(&mut c, empty), "{pairs} Paare: Klick in leeren Raum fokussiert");
+        }
+    }
+
+    /// Klicktest 539 (#187), wie in der App: Die Eingabe hat den Fokus, ein Klick in den Nachrichtentext nimmt ihn ihr
+    /// (egui), danach gibt ein Klick in leeren Raum des Verlaufs ihr den Tastaturfokus zurück – getippter Text landet
+    /// im Eingabefeld. `ChatOut::focus` allein reicht nicht: Local AI wertet es nicht aus, der Terminal Hub nur für einen
+    /// anderen als den fokussierten Bereich. Langer und kurzer Chat, Hinweis oben, breites Fenster; Druck und Loslassen
+    /// in getrennten Durchgängen und in einem.
+    #[test]
+    fn a_click_into_empty_space_gives_the_input_keyboard_focus_back_after_a_click_on_text() {
+        let wrapped = format!("{} end", "lorem ipsum dolor ".repeat(40));
+        for (pairs, same_frame) in [(25usize, false), (25, true), (0, false), (0, true)] {
+            let mut file = ChatFile::default();
+            for k in 0..pairs {
+                file.messages.push(ChatMsg::new(Role::User, format!("older question {k}")));
+                file.messages.push(ChatMsg::new(Role::Assistant, format!("older answer {k}\n\nsecond paragraph {k}")));
+            }
+            file.messages.push(ChatMsg::new(Role::User, "my q"));
+            file.messages.push(ChatMsg::new(Role::Assistant, format!("first paragraph here\n\n{wrapped}")));
+            let mut c = ChatState::new(file, None);
+            c.notice = Some("model does not fit, says the estimate".into());
+            let mut h = H::new();
+            h.width = 1500.0;
+            h.frame(&mut c, Lang::En, true, vec![]);
+            for _ in 0..3 {
+                h.frame(&mut c, Lang::En, false, vec![]);
+            }
+            let focused = |h: &H| h.ctx.memory(|m| m.has_focus(input_id(1)));
+            assert!(focused(&h), "{pairs} Paare: Eingabe hat anfangs den Fokus");
+            let click = |h: &mut H, c: &mut ChatState, pos: Pos2| {
+                // Eine Sekunde Abstand: zwei Klicks kurz hintereinander wären für egui ein Doppelklick.
+                h.t += 1.0;
+                let btn = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+                h.frame(c, Lang::En, false, vec![Event::PointerMoved(pos)]);
+                if same_frame {
+                    h.frame(c, Lang::En, false, vec![btn(true), btn(false)]);
+                } else {
+                    h.frame(c, Lang::En, false, vec![btn(true)]);
+                    h.frame(c, Lang::En, false, vec![btn(false)]);
+                }
+                h.frame(c, Lang::En, false, vec![]);
+            };
+            // Stellen ohne Text/Knopf: rechts neben der kurzen letzten Zeile eines umbrochenen Absatzes (im Rechteck des
+            // Absatzes), rechts neben „↻“, unter der letzten Nachricht, links neben der kurzen eigenen Nachricht, rechts
+            // neben einem kurzen Absatz.
+            let para = h
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == wrapped => Some((t.pos, t.galley.clone())),
+                    _ => None,
+                })
+                .expect("umbrochener Absatz gezeichnet");
+            let (gpos, galley) = para;
+            assert!(galley.rows.len() > 1, "Absatz ist umbrochen");
+            let last = galley.rows.last().unwrap();
+            let beside_last_row = gpos + Vec2::new((last.rect().right() + galley.rect.right()) / 2.0, last.rect().center().y);
+            assert!(galley.rect.translate(gpos.to_vec2()).contains(beside_last_row), "Stelle liegt im Rechteck des Absatzes");
+            let regen = h.pos_of("↻").expect("Neu-erzeugen-Knopf");
+            let first = h.rect_of("first paragraph here");
+            let own = h.rect_of("my q");
+            let below = Pos2::new(first.center().x, regen.y + 16.0);
+            let field = h.rect_of("Message … (Enter sends, Shift+Enter: new line)");
+            assert!(below.y < field.top() - 8.0, "{pairs} Paare: {below:?} liegt über dem Eingabefeld {field:?}");
+            for p in [beside_last_row, regen + Vec2::new(300.0, 0.0), below, Pos2::new(own.left() - 100.0, own.center().y), Pos2::new(first.right() + 300.0, first.center().y)] {
+                click(&mut h, &mut c, first.center());
+                assert!(!focused(&h), "{pairs} Paare: Klick auf Text nimmt der Eingabe den Fokus");
+                click(&mut h, &mut c, p);
+                assert!(focused(&h), "{pairs} Paare, Druck+Loslassen im selben Durchgang: {same_frame}: Klick bei {p:?} gibt der Eingabe den Fokus");
+                let before = c.draft.clone();
+                h.frame(&mut c, Lang::En, false, vec![Event::Text("x".into())]);
+                assert_eq!(c.draft, format!("{before}x"), "{pairs} Paare: getippter Text landet im Eingabefeld");
+            }
         }
     }
 

@@ -95,6 +95,9 @@ pub struct RenderOutput {
     pub anchors: Vec<(String, f32)>,
     /// Im Menü wurde „Nachricht kopieren“ gewählt ([`RenderOpts::copy_message`], #539).
     pub copy_message: bool,
+    /// Einfacher Klick in einen markierbaren Absatz, aber neben den Text (z. B. rechts neben seiner kurzen letzten Zeile;
+    /// #539, #187): für den Nutzer leerer Raum – der Chat fokussiert dann die Eingabe.
+    pub clicked_beside: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -395,11 +398,12 @@ fn glyph_place(g: &Galley, ci: usize) -> Option<(f32, f32)> {
 }
 
 /// Zeichnet `galley` bei `pos`; mit `sel` ist der Text markierbar (egui-Markierung über mehrere Blöcke, #539).
-/// Das Rechtsklick-Menü bleibt dem Aufrufer überlassen ([`copy_menu`]).
-pub(crate) fn paint_text(ui: &Ui, sel: Option<&egui::Response>, pos: Pos2, galley: Arc<Galley>, color: Color32) {
+/// Das Rechtsklick-Menü bleibt dem Aufrufer überlassen ([`copy_menu`]). `true` = einfacher Klick in die Fläche von `sel`,
+/// aber neben den Text (keine Zeile unter dem Zeiger).
+pub(crate) fn paint_text(ui: &Ui, sel: Option<&egui::Response>, pos: Pos2, galley: Arc<Galley>, color: Color32) -> bool {
     let Some(resp) = sel else {
         ui.painter().galley(pos, galley, color);
-        return;
+        return false;
     };
     // egui setzt die Markierung bei jedem Druck auf den Text zurück – auch bei der rechten Taste (`any_pressed`) – und
     // löscht sie, wenn nichts „überfahren“ ist (Klick ins Menü). Beides würde „Kopieren“ im Menü sinnlos machen.
@@ -416,7 +420,16 @@ pub(crate) fn paint_text(ui: &Ui, sel: Option<&egui::Response>, pos: Pos2, galle
         r.flags = (r.flags & egui::response::Flags::ENABLED) | hover;
         r.sense = Sense::hover();
     }
+    // Ein einfacher Klick (ohne Ziehen, kein Doppel-/Dreifachklick, ohne Umschalt) lässt bei egui eine leere Markierung
+    // (nur die Schreibmarke) zurück: „Kopieren“ im Menü wäre aktiv und kopierte wie Strg+C den ganzen Absatz. Darum
+    // danach keine Markierung (#539).
+    let plain_click = r.clicked() && !r.double_clicked() && !r.triple_clicked() && !ui.input(|i| i.modifiers.shift);
+    let beside = plain_click && r.interact_pointer_pos().is_some_and(|p| !galley.rows.iter().any(|row| row.rect().expand(2.0).contains((p - pos).to_pos2())));
     egui::text_selection::LabelSelectionState::label_text_selection(ui, &r, pos, galley, color, Stroke::NONE);
+    if plain_click {
+        ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().clear_selection();
+    }
+    beside
 }
 
 /// Rechtsklick-Menü eines markierbaren Textes: „Kopieren“ (die Markierung; nur aktiv, wenn es eine gibt) und
@@ -440,8 +453,9 @@ pub(crate) fn copy_menu(resp: &egui::Response, copy: &str, message: Option<&str>
     chosen
 }
 
-fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32, sel: Option<&egui::Response>) {
-    paint_text(ui, sel, pos, l.galley.clone(), color);
+/// `true` = einfacher Klick neben den Text ([`paint_text`]).
+fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32, sel: Option<&egui::Response>) -> bool {
+    let beside = paint_text(ui, sel, pos, l.galley.clone(), color);
     if let Some(b) = &l.bold {
         ui.painter().galley(pos + Vec2::new(0.6, 0.0), b.clone(), color);
     }
@@ -451,6 +465,7 @@ fn paint_laid(ui: &Ui, pos: Pos2, l: &Laid, color: Color32, sel: Option<&egui::R
             ui.painter().image(*tid, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
     }
+    beside
 }
 
 /// Welches Ziel liegt unter `local` (Position relativ zum Galley)?
@@ -573,8 +588,8 @@ fn inline_block(ui: &mut Ui, cx: &mut Cx, inl: &[Inline], size: f32, bold_all: b
     let sense = if selectable { Sense::click_and_drag() } else if laid.links.is_empty() { Sense::hover() } else { Sense::click() };
     let (rect, resp) = ui.allocate_exact_size(laid.galley.size(), sense);
     let resp = crate::afford::Clickable::no_pointer(resp); // Hand nur über dem Verweis selbst (handle_target)
-    if ui.is_rect_visible(rect) {
-        paint_laid(ui, rect.min, &laid, cx.look.color, selectable.then_some(&resp));
+    if ui.is_rect_visible(rect) && paint_laid(ui, rect.min, &laid, cx.look.color, selectable.then_some(&resp)) {
+        cx.out.clicked_beside = true;
     }
     attach_menu(cx, &resp);
     if let Some(p) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
@@ -1029,18 +1044,20 @@ mod tests {
         copied: Vec<String>,
         asked_copy: bool,
         copy_message: bool,
+        /// Gedrückte Umschalttasten (Umschalt+Klick).
+        mods: egui::Modifiers,
     }
 
     impl Sel {
         fn new(md: &str, opts: RenderOpts) -> Sel {
-            let mut s = Sel { ctx: egui::Context::default(), doc: parse_plain(md), opts, t: 0.0, shapes: vec![], copied: vec![], asked_copy: false, copy_message: false };
+            let mut s = Sel { ctx: egui::Context::default(), doc: parse_plain(md), opts, t: 0.0, shapes: vec![], copied: vec![], asked_copy: false, copy_message: false, mods: egui::Modifiers::NONE };
             s.frame(vec![]);
             s.frame(vec![]);
             s
         }
         fn frame(&mut self, events: Vec<egui::Event>) {
             self.t += 0.05;
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 600.0))), time: Some(self.t), events, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 600.0))), time: Some(self.t), events, modifiers: self.mods, ..Default::default() };
             let (doc, opts) = (&self.doc, &self.opts);
             let mut cm = false;
             let out = self.ctx.run(input, |ctx| {
@@ -1216,6 +1233,52 @@ mod tests {
             assert!(s.shapes.iter().any(|sh| matches!(&sh.shape, egui::Shape::Text(t) if t.galley.text() == "Copy")), "Menü offen");
             assert!(!s.ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection(), "keine Markierung");
         }
+    }
+
+    /// Klicktest 539: Ein einfacher Klick in den Text (z. B. nach einer Markierung) setzt bei egui eine leere Markierung
+    /// (nur Schreibmarke); „Kopieren“ war dann aktiv und kopierte – wie Strg+C – den ganzen Absatz. Nach dem Klick gibt
+    /// es keine Markierung: *Kopieren* bleibt grau, Strg+C kopiert nichts. Doppelklick und Umschalt+Klick markieren weiter.
+    #[test]
+    fn a_plain_click_on_text_leaves_no_selection_so_copy_stays_disabled() {
+        let same_frame_click = |s: &mut Sel, pos: Pos2| {
+            let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            s.frame(vec![egui::Event::PointerMoved(pos)]);
+            s.frame(vec![b(true), b(false)]);
+            s.frame(vec![]);
+        };
+        for (k, right) in [right_click_same_frame as fn(&mut Sel, Pos2), right_click_split, Sel::right_click].into_iter().enumerate() {
+            for same in [false, true] {
+                let mut s = Sel::new("alpha beta gamma\n\nzeta eta", sel_opts());
+                let (a, z) = (s.rect_of("alpha beta gamma"), s.rect_of("zeta eta"));
+                // Erst markieren, dann in den Text klicken: die Markierung ist weg.
+                s.drag(a.left_center() + Vec2::new(1.0, 0.0), z.right_center() - Vec2::new(1.0, 0.0));
+                if same {
+                    same_frame_click(&mut s, a.center());
+                } else {
+                    s.click(a.center());
+                }
+                assert!(s.ctrl_c().is_empty(), "{k}/{same}: Strg+C nach einem Klick kopiert nichts");
+                right(&mut s, a.center());
+                let copy = s.rect_of("Copy");
+                s.click(copy.center());
+                s.frame(vec![]);
+                assert!(!s.asked_copy, "{k}/{same}: *Kopieren* ohne Markierung ist grau");
+                assert!(s.ctrl_c().is_empty(), "{k}/{same}: nichts kopiert");
+            }
+        }
+        // Umschalt+Klick erweitert eine Markierung weiterhin.
+        let mut s = Sel::new("alpha beta gamma", sel_opts());
+        let a = s.rect_of("alpha beta gamma");
+        s.drag(a.left_center() + Vec2::new(1.0, 0.0), a.center());
+        let end = a.right_center() - Vec2::new(1.0, 0.0);
+        let shift = |pressed| egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::SHIFT };
+        s.mods = egui::Modifiers::SHIFT;
+        s.frame(vec![egui::Event::PointerMoved(end)]);
+        s.frame(vec![shift(true)]);
+        s.frame(vec![shift(false)]);
+        s.mods = egui::Modifiers::NONE;
+        s.frame(vec![]);
+        assert_eq!(s.ctrl_c(), vec!["alpha beta gamma".to_string()], "Umschalt+Klick erweitert die Markierung");
     }
 
     #[test]
