@@ -1029,13 +1029,15 @@ fn search_scope(project: Option<i64>) -> crate::planning::search::Scope {
     }
 }
 
-/// Abfrage in der Sicht des Agenten vorbereiten (nur Namen erreichbarer Projekte, Sprints, Versionen …).
-fn prepare_for_agent(ctx: &Ctx, project: Option<i64>, jql: &str) -> Result<(), crate::planning::search::SearchError> {
+/// Abfrage in der Sicht des Agenten vorbereiten (nur Namen erreichbarer Projekte, Sprints, Versionen …) und die
+/// Ticket-Schlüssel darin, die er nicht sieht ([`hidden_refs`]).
+fn prepare_for_agent(ctx: &Ctx, project: Option<i64>, jql: &str) -> Result<bool, crate::planning::search::SearchError> {
     let mut sctx = crate::planning::search::Ctx::new(&ctx.now.format("%Y-%m-%d").to_string(), ctx.lang);
     if let Some(view) = ctx.view {
         sctx = sctx.for_agent(view.project_ids());
     }
-    crate::planning::search::prepare(ctx.conn, &sctx, search_scope(project), jql).map(|_| ())
+    let (ss, _) = crate::planning::search::prepare(ctx.conn, &sctx, search_scope(project), jql)?;
+    Ok(crate::query::parse(jql).map(|q| hidden_refs(ctx, &ss.schema, &q)).unwrap_or(true))
 }
 
 /// Sieht aus wie ein Ticket-Schlüssel (`ABC-12`, `abc_1-7`): Buchstabe, dann Buchstaben/Ziffern/`_`, Bindestrich, Ziffern.
@@ -1044,21 +1046,57 @@ fn looks_like_key(tok: &str) -> bool {
     p.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Nennt der Text (Abfrage, Titel einer Kachel) einen Ticket-Schlüssel, der für den Agenten kein sichtbares Ticket ist (A20)?
-/// Unbekannte Schlüssel zählen wie private oder gesperrte – sonst verriete die Antwort, ob es sie gibt. Ohne Sicht: nie.
-fn names_hidden_key(ctx: &Ctx, text: &str) -> bool {
-    ctx.view.is_some()
-        && text
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            .filter(|t| looks_like_key(t))
-            .any(|t| !matches!(ticket_by_key(ctx.conn, t), Ok(tk) if ctx.ticket_visible(&tk)))
+/// Ein Schlüssel, der für den Agenten kein sichtbares Ticket ist. Unbekannte zählen wie private oder gesperrte – sonst
+/// verriete die Antwort, ob es sie gibt. Ohne Sicht: nie.
+fn key_hidden(ctx: &Ctx, key: &str) -> bool {
+    ctx.view.is_some() && looks_like_key(key) && !matches!(ticket_by_key(ctx.conn, key), Ok(tk) if ctx.ticket_visible(&tk))
 }
 
-/// Verbirgt der Agent-Sicht die Abfrage eines gespeicherten Filters oder einer Kachel (A20)? Ja, wenn sie einen Schlüssel
-/// nennt, den er nicht sieht ([`names_hidden_key`]), oder sich in seiner Sicht nicht prüfen lässt (z. B. `project = HR` mit
+/// Nennt der freie Text (Titel oder Spalte einer Kachel) einen Ticket-Schlüssel, der für den Agenten verborgen ist (A20)?
+fn names_hidden_key(ctx: &Ctx, text: &str) -> bool {
+    ctx.view.is_some() && text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).any(|t| key_hidden(ctx, t))
+}
+
+/// Spricht die Abfrage ein Ticket an, das der Agent nicht sieht? Geprüft werden nur Werte, die Tickets meinen: Vergleiche
+/// mit `key`/`Schlüssel` und mit Ticket-Verweisen (`parent`, eigene Ticket-Felder) sowie Argumente von Funktionen – nicht
+/// Namen von Sprints, Versionen, Labels oder Freitext (`sprint = "Sprint-3"` bleibt sichtbar).
+fn hidden_refs(ctx: &Ctx, schema: &crate::query::Schema, q: &crate::query::Query) -> bool {
+    use crate::query::{Expr, Value as QValue, ValueKind};
+    fn values<'a>(v: &'a QValue, keyish: bool, out: &mut Vec<&'a str>) {
+        match &v.kind {
+            ValueKind::Func { args, .. } => args.iter().for_each(|a| values(a, true, out)),
+            _ if keyish => out.extend(v.literal_text()),
+            _ => {}
+        }
+    }
+    fn walk<'a>(schema: &crate::query::Schema, e: &'a Expr, out: &mut Vec<&'a str>) {
+        let keyish = |f: &str| {
+            let lc = f.to_lowercase();
+            lc == "key" || lc == "schlüssel" || schema.field(f).is_some_and(|d| matches!(d.ty, crate::query::FieldType::TicketRef))
+        };
+        match e {
+            Expr::And(v) | Expr::Or(v) => v.iter().for_each(|x| walk(schema, x, out)),
+            Expr::Not(x) => walk(schema, x, out),
+            Expr::Compare { field, value, .. } => values(value, keyish(&field.text), out),
+            Expr::In { field, values: vs, .. } => {
+                let k = keyish(&field.text);
+                vs.iter().for_each(|v| values(v, k, out));
+            }
+            _ => {}
+        }
+    }
+    let mut refs = Vec::new();
+    if let Some(e) = &q.filter {
+        walk(schema, e, &mut refs);
+    }
+    refs.into_iter().any(|r| key_hidden(ctx, r.trim()))
+}
+
+/// Verbirgt der Agent-Sicht die Abfrage eines gespeicherten Filters oder einer Kachel (A20)? Ja, wenn sie ein Ticket
+/// anspricht, das er nicht sieht ([`hidden_refs`]), oder sich in seiner Sicht nicht prüfen lässt (z. B. `project = HR` mit
 /// gesperrtem HR, ein Sprint oder eine Version eines unsichtbaren Projekts; eine ungültige Abfrage ebenso). Ohne Sicht: nie.
 pub(super) fn jql_hidden(ctx: &Ctx, project: Option<i64>, jql: &str) -> bool {
-    ctx.view.is_some() && (names_hidden_key(ctx, jql) || prepare_for_agent(ctx, project, jql).is_err())
+    ctx.view.is_some() && prepare_for_agent(ctx, project, jql).unwrap_or(true)
 }
 
 /// Meldung für eine Abfrage oder einen Titel des Agenten mit einem Schlüssel, den er nicht sieht (gleich, ob es ihn gibt).
@@ -1073,8 +1111,7 @@ fn hidden_key_err(ctx: &Ctx, k: &str) -> ToolError {
 /// er nicht sieht – sonst könnte er Abfragen speichern, die er selbst nicht lesen darf (A20).
 fn check_jql(ctx: &Ctx, k: &str, project: Option<i64>, jql: &str) -> Result<(), ToolError> {
     check_text(ctx, k, jql)?;
-    prepare_for_agent(ctx, project, jql).map_err(|e| super::query::search_err(ctx.lang, e))?;
-    if names_hidden_key(ctx, jql) {
+    if prepare_for_agent(ctx, project, jql).map_err(|e| super::query::search_err(ctx.lang, e))? {
         return Err(hidden_key_err(ctx, k));
     }
     Ok(())
@@ -1482,6 +1519,8 @@ mod tests {
         let by_key = mk("HR key", "key = SEC-1");
         let by_private = mk("Private key", &format!("key = {}", p.key()));
         let fine = mk("Visible key", &format!("key = {}", a.key()));
+        // Werte, die keine Tickets meinen, bleiben sichtbar, auch wenn sie wie ein Schlüssel aussehen
+        let label = mk("Label", "labels = phase-2");
         let v = view(&f, sec, AreaLevel::Manage, AreaLevel::Manage);
         let ctx = with(&f, Some(&v));
         for id in [by_project, by_key, by_private] {
@@ -1496,6 +1535,9 @@ mod tests {
         }
         let list = ok(&ctx, "tickets.filter.list", json!({}));
         assert!(!list.to_string().contains("SEC"), "{list}");
+        assert_eq!(ok(&ctx, "tickets.filter.get", json!({"filter": label}))["filter"]["jql"], json!("labels = phase-2"));
+        ok(&ctx, "tickets.filter.create", json!({"project": "PAN", "name": "Phase", "jql": "labels = phase-2 OR parent IS EMPTY"}));
+        assert_eq!(run(&ctx, "tickets.filter.create", json!({"project": "PAN", "name": "Par", "jql": "parent = SEC-3"})).unwrap_err().code, "bad_args");
         let g = ok(&ctx, "tickets.filter.get", json!({"filter": fine}));
         assert_eq!((g["filter"]["jql"].clone(), g["filter"]["jql_hidden"].clone()), (json!(format!("key = {}", a.key())), json!(false)));
         // Der Nutzer sieht alles
