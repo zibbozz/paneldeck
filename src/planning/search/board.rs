@@ -80,6 +80,21 @@ pub fn board_view(conn: &Connection, board_id: i64, ctx: &Ctx) -> SRes<BoardView
 /// Die Ansicht eines Boards mit eigener Seitenbegrenzung je Spalte.
 pub fn board_view_with(conn: &Connection, board_id: i64, ctx: &Ctx, paging: &BoardPaging) -> SRes<BoardView> {
     let board = get_board(conn, board_id)?;
+    board_view_of(conn, &board, ctx, paging, None)
+}
+
+/// Zusätzliche Einschränkung der Ansicht (#554 A, MCP `get_board`): nur Tickets eines Sprints (nicht entfernt) oder mit
+/// einer Version (Feld der Art „Version“).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardRestrict {
+    Sprint(i64),
+    Version(i64),
+}
+
+/// Die Ansicht eines Boards (auch eines nicht gespeicherten, z. B. des Standard-Boards eines Projekts ohne Boards) mit
+/// Seitenbegrenzung und optionaler Einschränkung (#554 A).
+pub fn board_view_of(conn: &Connection, board: &crate::planning::views::boards::Board, ctx: &Ctx, paging: &BoardPaging, restrict: Option<BoardRestrict>) -> SRes<BoardView> {
+    let board_id = board.id;
     let pid = board.project_id;
     let cfg = &board.config;
     // Quelle: der gespeicherte Filter (seine Sortierung bleibt unbeachtet) oder alle Tickets des Projekts
@@ -100,6 +115,17 @@ pub fn board_view_with(conn: &Connection, board_id: i64, ctx: &Ctx, paging: &Boa
             if cfg.only_active_sprint {
                 // EINHÄNGEPUNKT Sprints (siehe `pending.rs`)
                 where_sql.push_str(&format!(" AND {}", pending::active_sprint_condition(&mut cx, pid)?));
+            }
+            match restrict {
+                Some(BoardRestrict::Sprint(s)) => {
+                    let p = cx.int(s);
+                    where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM sprint_tickets st WHERE st.ticket_id = t.id AND st.sprint_id = {p} AND st.removed_at IS NULL)"));
+                }
+                Some(BoardRestrict::Version(r)) => {
+                    let p = cx.int(r);
+                    where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM ticket_values v JOIN fields f ON f.id = v.field_id WHERE v.ticket_id = t.id AND f.kind = 'version' AND v.text = CAST({p} AS TEXT))"));
+                }
+                None => {}
             }
             let count_sql = format!("SELECT COUNT(*) {FROM} WHERE {where_sql}");
             let mut st = conn.prepare(&count_sql)?;

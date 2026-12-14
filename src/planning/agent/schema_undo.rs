@@ -29,6 +29,9 @@ pub enum Scope {
     Type(i64),
     /// Alle Verknüpfungstypen (global).
     LinkTypes,
+    /// Struktur eines Projekts (#554 A: Versionen, Meilensteine, Sprints mit Tickets, Boards, Dashboards, gespeicherte
+    /// Filter, Arten der Arbeit); `None` = globale Dashboards und Filter.
+    Structure(Option<i64>),
     /// Nicht eingrenzbar: das ganze Schema.
     All,
 }
@@ -69,6 +72,9 @@ fn scope_of(conn: &Connection, s: &Step) -> Scope {
     if s.command.starts_with("tickets.link_type.") {
         return Scope::LinkTypes;
     }
+    if let Some(sc) = structure_scope(conn, s) {
+        return sc;
+    }
     if let Some(t) = int("type") {
         return Scope::Type(t);
     }
@@ -86,6 +92,77 @@ fn scope_of(conn: &Connection, s: &Step) -> Scope {
         Some(v) if v.is_i64() => Scope::Project(v.as_i64().unwrap_or(0)),
         _ => Scope::All,
     }
+}
+
+/// Gehört der Schritt zur Struktur (#554 A)? Dann deren Bereich; nicht bestimmbar = [`Scope::All`].
+fn structure_scope(conn: &Connection, s: &Step) -> Option<Scope> {
+    const KINDS: [(&str, &str); 7] = [
+        ("version", "versions"),
+        ("milestone", "milestones"),
+        ("sprint", "sprints"),
+        ("board", "boards"),
+        ("dashboard", "dashboards"),
+        ("filter", "saved_filters"),
+        ("work_kind", "work_kinds"),
+    ];
+    let kind = s.command.strip_prefix("tickets.")?.split('.').next()?;
+    let table = KINDS.iter().find(|(k, _)| *k == kind)?.1;
+    let a = &s.args;
+    let owner = |table: &str, id: i64| -> Option<Option<i64>> { conn.query_row(&format!("SELECT project_id FROM {table} WHERE id = ?1"), [id], |r| r.get::<_, Option<i64>>(0)).ok() };
+    if let Some(id) = a.get(kind).and_then(Value::as_i64) {
+        return Some(owner(table, id).map(Scope::Structure).unwrap_or(Scope::All));
+    }
+    if let Some(Value::String(k)) = a.get("project") {
+        return Some(pj::project_by_key(conn, k).map(|p| Scope::Structure(Some(p.id))).unwrap_or(Scope::All));
+    }
+    // Tickets aus dem Backlog zurück: das Projekt des ersten Schlüssels (alle Schlüssel eines Aufrufs liegen in einem Projekt
+    // oder werden über ihren jeweiligen Schritt erfasst).
+    if let Some(key) = a.get("tickets").and_then(Value::as_array).and_then(|l| l.first()).and_then(Value::as_str) {
+        let prefix = key.rsplit_once('-').map(|(p, _)| p).unwrap_or(key);
+        return Some(pj::project_by_key(conn, prefix).map(|p| Scope::Structure(Some(p.id))).unwrap_or(Scope::All));
+    }
+    // Globale Dashboards/Filter (Reihenfolge ohne Projekt)
+    Some(if matches!(kind, "dashboard" | "filter") { Scope::Structure(None) } else { Scope::All })
+}
+
+/// Zeilen einer Abfrage als Text (alle Spalten), für den Fingerabdruck.
+fn dump(conn: &Connection, sql: &str, owner: Option<i64>) -> Option<String> {
+    let mut st = conn.prepare(sql).ok()?;
+    let n = st.column_count();
+    let row = |r: &rusqlite::Row| -> rusqlite::Result<String> { Ok((0..n).map(|i| format!("{:?}", r.get::<_, rusqlite::types::Value>(i).ok())).collect::<Vec<_>>().join(",")) };
+    let rows: Vec<String> = match owner {
+        Some(p) => st.query_map([p], row).ok()?.collect::<Result<_, _>>().ok()?,
+        None => st.query_map([], row).ok()?.collect::<Result<_, _>>().ok()?,
+    };
+    Some(rows.join(";"))
+}
+
+fn structure_part(conn: &Connection, project: Option<i64>) -> Option<String> {
+    let mut out = format!("S{project:?}|");
+    match project {
+        Some(p) => {
+            for sql in [
+                "SELECT * FROM versions WHERE project_id = ?1 ORDER BY id",
+                "SELECT * FROM milestones WHERE project_id = ?1 ORDER BY id",
+                "SELECT * FROM sprints WHERE project_id = ?1 ORDER BY id",
+                "SELECT st.* FROM sprint_tickets st JOIN sprints s ON s.id = st.sprint_id WHERE s.project_id = ?1 ORDER BY st.rowid",
+                "SELECT * FROM boards WHERE project_id = ?1 ORDER BY id",
+                "SELECT * FROM dashboards WHERE project_id = ?1 ORDER BY id",
+                "SELECT * FROM saved_filters WHERE project_id = ?1 ORDER BY id",
+                "SELECT * FROM work_kinds WHERE project_id = ?1 ORDER BY id",
+            ] {
+                out.push_str(&dump(conn, sql, Some(p))?);
+                out.push('|');
+            }
+            out.push_str(&dump(conn, "SELECT key, value FROM meta WHERE key LIKE 'release_imported:%' ORDER BY key", None)?);
+        }
+        None => {
+            out.push_str(&dump(conn, "SELECT * FROM dashboards WHERE project_id IS NULL ORDER BY id", None)?);
+            out.push('|');
+            out.push_str(&dump(conn, "SELECT * FROM saved_filters WHERE project_id IS NULL ORDER BY id", None)?);
+        }
+    }
+    Some(out)
 }
 
 fn project_part(conn: &Connection, id: i64) -> Option<String> {
@@ -116,10 +193,13 @@ pub fn snapshot(conn: &Connection, scope: Scope) -> Option<String> {
         Scope::Project(id) => project_part(conn, id),
         Scope::Type(id) => type_part(conn, id),
         Scope::LinkTypes => links_part(conn),
+        Scope::Structure(p) => structure_part(conn, p),
         Scope::All => {
             let mut out = links_part(conn)?;
+            out.push_str(&structure_part(conn, None)?);
             for p in pj::list_projects(conn).ok()? {
                 out.push_str(&project_part(conn, p.id)?);
+                out.push_str(&structure_part(conn, Some(p.id))?);
                 for t in ty::list_types(conn, p.id).ok()? {
                     out.push_str(&type_part(conn, t.id)?);
                 }

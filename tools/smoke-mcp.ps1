@@ -1555,6 +1555,32 @@ c.close()
     Check 'Verwalten: Verknuepfungstyp braucht Verwalten in Allgemein (Wie global = Steuern) -> manage_level (#527)' ((Code $ltM) -eq 'forbidden' -and $ltM.data.error.reason -eq 'manage_level') $ltM.text
     $dlM = Tool 'run_app_command' @{ command = 'tickets.status.delete'; args = @{ status = 1 } }
     Check 'Verwalten: loeschen bleibt nie fuer Agenten (#527)' ((Code $dlM) -eq 'forbidden' -and $dlM.data.error.reason -eq 'never_for_agents') $dlM.text
+    # Projektstruktur (#554 A, Testplan 160): Versionen, Sprints, Boards, Filter, get_board, export_project; PAN steht auf Verwalten.
+    $puS = Tool 'run_app_command' @{ command = 'tickets.project.update'; args = @{ project = 'PAN'; use_sprints = $true; use_versions = $true } }
+    $vcS = Tool 'run_app_command' @{ command = 'tickets.version.create'; args = @{ project = 'PAN'; name = 'Smoke 1.0'; due = '2027-01-31' } }
+    Check 'Struktur: tickets.version.create legt an, undo null mit Hinweis (#554)' (-not $puS.err -and -not $vcS.err -and $vcS.data.version.name -eq 'Smoke 1.0' -and $null -eq $vcS.data.undo -and $vcS.data.undo_note) $vcS.text
+    $vrS = Tool 'run_app_command' @{ command = 'tickets.version.release'; args = @{ version = [int]$vcS.data.version.id; released_at = '2026-11-30' } }
+    Check 'Struktur: version.release mit released_at -> importiert, undo reopen (#554)' (-not $vrS.err -and $vrS.data.version.done_at_imported -eq $true -and $vrS.data.version.done_at -eq '2026-11-30T00:00:00' -and @($vrS.data.undo)[0].command -eq 'tickets.version.reopen') $vrS.text
+    $vfS = Tool 'run_app_command' @{ command = 'tickets.version.release'; args = @{ version = [int]$vcS.data.version.id; released_at = '2999-01-01' } }
+    Check 'Struktur: released_at in der Zukunft -> bad_args (#554)' ((Code $vfS) -eq 'bad_args') $vfS.text
+    $snS = Tool 'run_app_command' @{ command = 'tickets.version.update'; args = @{ version = 99999; name = 'x' } }
+    Check 'Struktur: unbekannte Version -> not_found (#554)' ((Code $snS) -eq 'not_found') $snS.text
+    $spS = Tool 'run_app_command' @{ command = 'tickets.sprint.create'; args = @{ project = 'PAN'; name = 'Smoke-Sprint' } }
+    $saS = Tool 'run_app_command' @{ command = 'tickets.sprint.add_tickets'; args = @{ sprint = [int]$spS.data.sprint.id; tickets = @('PAN-1') } }
+    Check 'Struktur: Sprint anlegen, Ticket hinein, undo remove_tickets (#554)' (-not $spS.err -and -not $saS.err -and $saS.data.moved -eq 1 -and @($saS.data.undo)[0].command -eq 'tickets.sprint.remove_tickets') $saS.text
+    $scS = Tool 'run_app_command' @{ command = 'tickets.sprint.complete'; args = @{ sprint = [int]$spS.data.sprint.id; move_open_to = 'backlog' } }
+    Check 'Struktur: geplanten Sprint abschliessen -> bad_args (#554)' ((Code $scS) -eq 'bad_args') $scS.text
+    $bcS = Tool 'run_app_command' @{ command = 'tickets.board.create'; args = @{ project = 'PAN'; name = 'Smoke-Board' } }
+    $gbS = Tool 'get_board' @{ project = 'PAN'; board = 'Smoke-Board'; sprint = [int]$spS.data.sprint.id }
+    Check 'Struktur: Board anlegen, get_board nur mit Sprint-Tickets (#554)' (-not $bcS.err -and -not $gbS.err -and @($gbS.data.columns).Count -ge 2 -and @($gbS.data.columns | ForEach-Object { $_.tickets } | Where-Object { $_.key -eq 'PAN-1' }).Count -eq 1) $gbS.text
+    $fcS = Tool 'run_app_command' @{ command = 'tickets.filter.create'; args = @{ project = 'PAN'; name = 'Smoke offen'; jql = 'statusCategory != done' } }
+    $sfS = Tool 'search_tickets' @{ project = 'PAN'; filter = 'smoke offen'; query = 'key = PAN-1' }
+    Check 'Struktur: gespeicherter Filter in search_tickets, mit query verbunden (#554)' (-not $fcS.err -and -not $sfS.err -and $sfS.data.filter.name -eq 'Smoke offen' -and @($sfS.data.tickets).Count -le 1) $sfS.text
+    $sxS = Tool 'search_tickets' @{ project = 'PAN'; filter = 'gibt es nicht' }
+    Check 'Struktur: unbekannter Filter -> not_found (#554)' ((Code $sxS) -eq 'not_found') $sxS.text
+    $exS = Tool 'export_project' @{ project = 'PAN'; limit = 5 }
+    Check 'Struktur: export_project Seite 1 mit Schema und Seiten (#554)' (-not $exS.err -and $null -ne $exS.data.schema -and $exS.data.tickets_total -ge 1 -and $exS.data.pages -ge 1 -and @($exS.data.tickets).Count -ge 1) $exS.text
+    Check 'Struktur: tickets.board.delete -> never_for_agents (#554)' ((Tool 'run_app_command' @{ command = 'tickets.board.delete'; args = @{ board = 1 } }).data.error.reason -eq 'never_for_agents')
     # Kalender und Reiter „Zeit“ (#527, Testplan 155): Allgemein steht auf „Wie global“ = Steuern.
     $coM = Tool 'run_app_command' @{ command = 'calendar.options.get' }
     Check 'calendar.options.get: Ansicht, Erinnerungen, Quellen (#527)' (-not $coM.err -and $coM.data.view -and $null -ne $coM.data.reminders -and $null -ne $coM.data.sources.default.due) $coM.text
@@ -1669,7 +1695,9 @@ with open(p, 'w', encoding='utf-8') as f:
     Check 'Expert + Nur lesen: Ticket-Lesewerkzeuge ja, schreibende nein' ($names -contains 'get_ticket' -and $names -contains 'search_tickets' -and $names -notcontains 'create_ticket' -and $names -notcontains 'link_terminal')
     Check 'Expert + Nur lesen: create_ticket verboten' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x' })) -eq 'forbidden')
     Check 'Expert + Nur lesen: get_ticket liest' ((Tool 'get_ticket' @{ ticket = 'PAN-1' }).data.key -eq 'PAN-1')
-    Check 'Expert + Nur lesen: list_sprints, list_versions und query lesen' ($names -contains 'list_sprints' -and $names -contains 'get_sprint' -and $names -contains 'list_versions' -and (Tool 'list_sprints' @{ project = 'PAN' }).data.total -eq 1 -and (Tool 'search_tickets' @{ query = 'type = Task' }).data.total -ge 1)
+    # Der Struktur-Block (#554 A) legt in PAN den geplanten „Smoke-Sprint“ an: nur den aktiven Sprint zaehlen.
+    $lsR = Tool 'list_sprints' @{ project = 'PAN'; state = 'active' }
+    Check 'Expert + Nur lesen: list_sprints, list_versions und query lesen' ($names -contains 'list_sprints' -and $names -contains 'get_sprint' -and $names -contains 'list_versions' -and $lsR.data.total -eq 1 -and $lsR.data.sprints[0].name -eq 'Sprint 1' -and (Tool 'search_tickets' @{ query = 'type = Task' }).data.total -ge 1) $lsR.text
     Check 'Expert + Nur lesen: get_sprint und list_versions lesen' ((Tool 'get_sprint' @{ project = 'PAN'; sprint = 'Sprint 1' }).data.sprint.state -eq 'active' -and (Tool 'list_versions' @{ project = 'PAN' }).data.versions_total -ge 1)
     Write-Host "== Wartung: maintenance_report, Archiv, busy (#308)" -ForegroundColor Cyan
     # Zweites Projekt MNT mit bekannten Problemen: MNT-1 nie begonnen und alt (ignoriert), MNT-2 in Arbeit und alt, MNT-3/MNT-4

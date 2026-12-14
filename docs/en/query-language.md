@@ -27,7 +27,10 @@ A condition is *field operator value*. Field names with spaces and texts with sp
 | Description | `description`, `Description`, `Beschreibung` | `description ~ login` |
 | Due date | `due`, `Due date`, `Fällig`, `Fällig am` | `due < currentDate() ORDER BY due` |
 | Labels | `labels`, `Labels` | `labels = auth` |
+| Status category (since 3.12) | `statusCategory`, `Statuskategorie` – values `todo`, `progress`, `done` (also *To Do*, *In Progress*, *Done*) | `statusCategory != done` |
+| Version, milestone (since 3.12, projects with versions) | `version`, `milestone`, `Meilenstein` – all fields of that kind, by name | `milestone = "M17" AND statusCategory != done` |
 
+- `version` and `milestone` match if any version (milestone) field of the ticket has that value; a custom field with the same name keeps the name.
 - `due` compares a due date without a time as the end of that day; comparing with a plain date compares only the day (`due = 2026-11-20` also matches 14:30 on that day).
 - A custom field of another kind that a built-in field hides (e.g. a custom field named *Due* or *Fällig*) is available as `"<name> (custom)"`, e.g. `"Due (custom)" = 2026-11-20`.
 - Custom date-and-time fields match values with or without seconds.
