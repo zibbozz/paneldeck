@@ -159,6 +159,9 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "export_project",
 ];
 
+/// Struktur-Werkzeuge (#554 A): angehakt bringt eines davon auch den Parameter `filter` von `search_tickets` mit.
+pub const STRUCTURE_TOOLS: [&str; 2] = ["get_board", "export_project"];
+
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
 pub fn default_off(name: &str) -> bool {
     CHAT_DEFAULT_OFF.contains(&name)
@@ -343,6 +346,16 @@ impl ToolPolicy {
     /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
     /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17), oder im Agentenmodus (#328) für eine
     /// Rolle, die die Wissensdatenbank lesen darf (Hauptagent, Explore, Plan; `AgentEnv::knowledge_agent`).
+    /// Parameter, die Chats nur mit einem Haken bekommen (#554 A: `search_tickets.filter` mit einem Struktur-Werkzeug,
+    /// [`STRUCTURE_TOOLS`]) – für die Werkzeug-Definitionen und die Felder im Prompt.
+    pub fn gate_params(&self, name: &str, schema: &mut serde_json::Value) {
+        if name == "search_tickets" && !STRUCTURE_TOOLS.iter().any(|t| self.checked(t)) {
+            if let Some(props) = schema.get_mut("properties").and_then(serde_json::Value::as_object_mut) {
+                props.remove("filter");
+            }
+        }
+    }
+
     fn checked(&self, name: &str) -> bool {
         tool_checked(&self.cfg, name)
             || (crate::knowledge::agent::TOOLS.contains(&name) && (self.agent.knowledge || (self.agent.knowledge_agent && self.agent_role.is_some_and(|r| r.may_search()))))
@@ -445,6 +458,12 @@ impl ToolPolicy {
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
             .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
             .collect();
+        // Projektstruktur (#554 A): gespeicherte Filter in `search_tickets` gehören zu den Struktur-Werkzeugen, die Chats nur
+        // angehakt bekommen (`get_board`, `export_project` in [`CHAT_DEFAULT_OFF`]); ohne Haken fehlt der Parameter `filter`
+        // im Schema (der Hub nimmt ihn weiter an).
+        for s in v.iter_mut() {
+            self.gate_params(&s.name, &mut s.parameters);
+        }
         // `save_memory` (#510) nur, wenn der Nutzer Notizen von Agenten erlaubt hat (`agent::listed`).
         v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name) && agent::listed(d, &self.agent)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
         // Agentenmodus (#328): Subagenten bekommen nur die Werkzeuge ihrer Art; der Hauptagent `run_subagent`. Die
@@ -1162,6 +1181,17 @@ mod tests {
         ToolPolicy::new(cfg, None, expert)
     }
 
+    /// #554 A: `search_tickets.filter` gibt es in Chats nur mit einem angehakten Struktur-Werkzeug.
+    #[test]
+    fn saved_filter_parameter_comes_with_the_structure_tools() {
+        let has_filter = |p: &ToolPolicy| p.specs().iter().find(|s| s.name == "search_tickets").is_some_and(|s| s.parameters["properties"].get("filter").is_some());
+        let mut p = policy(McpLevel::Read, &[], true);
+        assert!(!has_filter(&p));
+        p.cfg.enabled_tools = vec!["get_board".into()];
+        assert!(has_filter(&p));
+        assert!(mcp::tools().iter().find(|d| d.name == "search_tickets").is_some_and(|d| d.schema["properties"].get("filter").is_some()), "externe Agenten sehen filter immer");
+    }
+
     /// Dieselbe Momentaufnahme mit allen Standard-aus-Werkzeugen angehakt (#393).
     pub(crate) fn all_checked(mut p: ToolPolicy) -> ToolPolicy {
         p.cfg.enabled_tools = CHAT_DEFAULT_OFF.iter().map(|s| s.to_string()).collect();
@@ -1550,7 +1580,12 @@ mod tests {
             // gleiche Parameter, gleiche Pflichtfelder
             assert_eq!(s.parameters["required"], d.schema["required"], "{}", s.name);
             let keys = |v: &Value| v["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-            assert_eq!(keys(&s.parameters), keys(&d.schema), "{}", s.name);
+            // #554 A: `search_tickets.filter` nur mit angehaktem Struktur-Werkzeug (siehe `saved_filter_parameter_comes_with_the_structure_tools`)
+            let mut want = keys(&d.schema);
+            if s.name == "search_tickets" && !STRUCTURE_TOOLS.iter().any(|t| tool_checked(&p.cfg, t)) {
+                want.retain(|k| k != "filter");
+            }
+            assert_eq!(keys(&s.parameters), want, "{}", s.name);
         }
         let get = |n: &str| specs.iter().find(|s| s.name == n).unwrap().description.clone();
         assert!(get("send_text").contains("Never your own session"));

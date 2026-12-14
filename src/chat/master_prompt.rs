@@ -1259,7 +1259,7 @@ pub fn approval_text(def: &ToolDef, ask_write: bool) -> &'static str {
 }
 
 /// Abschnitt eines Werkzeugs: Zweck, Stufe/Freigabe, Felder, Hinweise, Beispiele (`examples`, #341 abschaltbar).
-pub fn tool_section(def: &ToolDef, ask_write: bool, examples: bool) -> String {
+pub fn tool_section(def: &ToolDef, schema: &Value, ask_write: bool, examples: bool) -> String {
     let mut out = format!("### {}\n", def.name);
     match chat_doc(def.name) {
         Some(d) => {
@@ -1267,7 +1267,7 @@ pub fn tool_section(def: &ToolDef, ask_write: bool, examples: bool) -> String {
             out.push('\n');
             out.push_str(approval_text(def, ask_write));
             out.push('\n');
-            out.push_str(&fields_block(&def.schema));
+            out.push_str(&fields_block(schema));
             if !d.usage.is_empty() {
                 out.push_str("Notes:\n");
                 for u in d.usage {
@@ -1286,7 +1286,7 @@ pub fn tool_section(def: &ToolDef, ask_write: bool, examples: bool) -> String {
             out.push('\n');
             out.push_str(approval_text(def, ask_write));
             out.push('\n');
-            out.push_str(&fields_block(&def.schema));
+            out.push_str(&fields_block(schema));
         }
     }
     out
@@ -1652,7 +1652,10 @@ pub fn render_with(policy: &ToolPolicy, spec: &Spec) -> String {
             for d in &defs {
                 match policy.blocked_def(d) {
                     None => {
-                        out.push_str(&tool_section(d, policy.cfg.ask_write, examples));
+                        // #554 A: Parameter, die nur mit einem Haken kommen (`ToolPolicy::gate_params`)
+                        let mut schema = d.schema.clone();
+                        policy.gate_params(d.name, &mut schema);
+                        out.push_str(&tool_section(d, &schema, policy.cfg.ask_write, examples));
                         out.push('\n');
                     }
                     Some(b) => {
