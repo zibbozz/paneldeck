@@ -148,6 +148,9 @@ pub(super) struct BodyOpts {
     /// Agentenmodus steht oben die To-do-Leiste mit „Im Projektordner ohne Nachfrage“ und über der Eingabe die Statuszeile
     /// mit Stopp (Entscheidung 7).
     pub local_ai: bool,
+    /// Fläche um die Spalte des Chats (Local AI: schmale Spalte im breiten Fenster). Ein Klick dort zählt wie ein Klick in
+    /// leeren Raum des Verlaufs: Eingabe fokussieren (#187, #539).
+    pub side: Option<Rect>,
 }
 
 /// Höhe der Statuszeile über der Eingabe (Agentenmodus in Local AI, #482).
@@ -223,6 +226,12 @@ pub(super) fn chat_body_with(ui: &mut Ui, body: Rect, session: u64, chat: &mut C
     // Trennlinie über der Eingabe
     ui.painter().hline(bar_rect.x_range(), bar_rect.min.y + 0.5, Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.7)));
 
+    // Klick neben die Spalte: wie leerer Raum. Zuerst angemeldet, damit alles in der Spalte darüber liegt.
+    if let Some(side) = opts.side
+        && ui.interact(side, Id::new(("chat_side", session)), Sense::click()).no_pointer().clicked()
+    {
+        out.focus_input = true;
+    }
     // Klick in den Verlauf fokussiert nur die Eingabe – kein Knopf, darum ohne Hand (#187).
     let bg = ui.interact(list_rect, Id::new(("chat_bg", session)), Sense::click()).no_pointer();
     if bg.clicked() {
@@ -1591,20 +1600,30 @@ mod tests {
         /// Text, den der letzte Durchgang in die Zwischenablage gelegt hat.
         copied: Vec<String>,
         width: f32,
+        /// Wie im Reiter Local AI: Kopf darüber, Chat in der 880-pt-Spalte, Fläche daneben klickbar (`BodyOpts::side`).
+        local: bool,
     }
 
     impl H {
         fn new() -> H {
-            H { ctx: egui::Context::default(), t: 0.0, texts: Vec::new(), shapes: Vec::new(), copied: Vec::new(), width: 900.0 }
+            H { ctx: egui::Context::default(), t: 0.0, texts: Vec::new(), shapes: Vec::new(), copied: Vec::new(), width: 900.0, local: false }
         }
         fn frame(&mut self, chat: &mut ChatState, lang: Lang, focus: bool, events: Vec<Event>) -> ChatOut {
             self.t += 0.05;
             let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 700.0))), time: Some(self.t), events, ..Default::default() };
             let mut res = ChatOut::default();
+            let local = self.local;
             let full = self.ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let r = ui.available_rect_before_wrap();
-                    res = chat_body(ui, r, 1, chat, "echo-model", lang, focus);
+                    res = if local {
+                        let full = Rect::from_min_max(r.min + Vec2::new(0.0, 48.0), r.max);
+                        let w = full.width().min(crate::app::local_ai::CHAT_MAX_W);
+                        let body = Rect::from_min_max(Pos2::new(full.center().x - w / 2.0, full.min.y), Pos2::new(full.center().x + w / 2.0, full.max.y));
+                        chat_body_with(ui, body, 1, chat, "echo-model", lang, focus, BodyOpts { local_ai: true, side: Some(full) })
+                    } else {
+                        chat_body(ui, r, 1, chat, "echo-model", lang, focus)
+                    };
                 });
             });
             self.texts = full.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
@@ -1756,7 +1775,7 @@ mod tests {
     #[test]
     fn a_click_into_empty_space_gives_the_input_keyboard_focus_back_after_a_click_on_text() {
         let wrapped = format!("{} end", "lorem ipsum dolor ".repeat(40));
-        for (pairs, same_frame) in [(25usize, false), (25, true), (0, false), (0, true)] {
+        for (pairs, same_frame, local) in [(25usize, false, false), (25, true, false), (0, false, false), (0, true, false), (25, false, true), (0, true, true)] {
             let mut file = ChatFile::default();
             for k in 0..pairs {
                 file.messages.push(ChatMsg::new(Role::User, format!("older question {k}")));
@@ -1768,6 +1787,7 @@ mod tests {
             c.notice = Some("model does not fit, says the estimate".into());
             let mut h = H::new();
             h.width = 1500.0;
+            h.local = local;
             h.frame(&mut c, Lang::En, true, vec![]);
             for _ in 0..3 {
                 h.frame(&mut c, Lang::En, false, vec![]);
@@ -1809,11 +1829,17 @@ mod tests {
             let below = Pos2::new(first.center().x, regen.y + 16.0);
             let field = h.rect_of("Message … (Enter sends, Shift+Enter: new line)");
             assert!(below.y < field.top() - 8.0, "{pairs} Paare: {below:?} liegt über dem Eingabefeld {field:?}");
-            for p in [beside_last_row, regen + Vec2::new(300.0, 0.0), below, Pos2::new(own.left() - 100.0, own.center().y), Pos2::new(first.right() + 300.0, first.center().y)] {
+            let mut spots = vec![beside_last_row, regen + Vec2::new(300.0, 0.0), below, Pos2::new(own.left() - 100.0, own.center().y), Pos2::new(first.right() + 300.0, first.center().y)];
+            if local {
+                // Local AI: rechts und links neben der Spalte (außerhalb des Chats).
+                assert!(own.right() < 1300.0, "Spalte ist schmaler als das Fenster: {own:?}");
+                spots.extend([Pos2::new(1380.0, 300.0), Pos2::new(100.0, field.center().y)]);
+            }
+            for p in spots {
                 click(&mut h, &mut c, first.center());
                 assert!(!focused(&h), "{pairs} Paare: Klick auf Text nimmt der Eingabe den Fokus");
                 click(&mut h, &mut c, p);
-                assert!(focused(&h), "{pairs} Paare, Druck+Loslassen im selben Durchgang: {same_frame}: Klick bei {p:?} gibt der Eingabe den Fokus");
+                assert!(focused(&h), "{pairs} Paare, Druck+Loslassen im selben Durchgang: {same_frame}, Local AI: {local}: Klick bei {p:?} gibt der Eingabe den Fokus");
                 let before = c.draft.clone();
                 h.frame(&mut c, Lang::En, false, vec![Event::Text("x".into())]);
                 assert_eq!(c.draft, format!("{before}x"), "{pairs} Paare: getippter Text landet im Eingabefeld");

@@ -422,11 +422,20 @@ pub(crate) fn paint_text(ui: &Ui, sel: Option<&egui::Response>, pos: Pos2, galle
     }
     // Ein einfacher Klick (ohne Ziehen, kein Doppel-/Dreifachklick, ohne Umschalt) lässt bei egui eine leere Markierung
     // (nur die Schreibmarke) zurück: „Kopieren“ im Menü wäre aktiv und kopierte wie Strg+C den ganzen Absatz. Darum
-    // danach keine Markierung (#539).
-    let plain_click = r.clicked() && !r.double_clicked() && !r.triple_clicked() && !ui.input(|i| i.modifiers.shift);
+    // danach keine Markierung (#539) – ebenso nach Umschalt+Klick ohne vorherige Markierung (nichts zu erweitern).
+    let single = r.clicked() && !r.double_clicked() && !r.triple_clicked();
+    let shift = ui.input(|i| i.modifiers.shift);
+    let plain_click = single && !shift;
+    // Umschalt+Druck ohne Markierung: egui legt beim Druck eine leere an – merken, beim Loslassen ist sie schon da.
+    let fresh_id = egui::Id::new("md_shift_press_without_selection");
+    if shift && r.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
+        let had = ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        ui.data_mut(|d| d.insert_temp(fresh_id, !had));
+    }
+    let shift_fresh = single && shift && ui.data(|d| d.get_temp::<bool>(fresh_id)).unwrap_or(false);
     let beside = plain_click && r.interact_pointer_pos().is_some_and(|p| !galley.rows.iter().any(|row| row.rect().expand(2.0).contains((p - pos).to_pos2())));
     egui::text_selection::LabelSelectionState::label_text_selection(ui, &r, pos, galley, color, Stroke::NONE);
-    if plain_click {
+    if plain_click || shift_fresh {
         ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().clear_selection();
     }
     beside
@@ -1279,6 +1288,19 @@ mod tests {
         s.mods = egui::Modifiers::NONE;
         s.frame(vec![]);
         assert_eq!(s.ctrl_c(), vec!["alpha beta gamma".to_string()], "Umschalt+Klick erweitert die Markierung");
+        // Umschalt+Klick ohne Markierung: nichts zu erweitern, also keine (leere) Markierung – *Kopieren* bleibt grau.
+        let mut s = Sel::new("alpha beta gamma", sel_opts());
+        let a = s.rect_of("alpha beta gamma");
+        s.mods = egui::Modifiers::SHIFT;
+        s.click(a.center());
+        s.mods = egui::Modifiers::NONE;
+        s.frame(vec![]);
+        assert!(s.ctrl_c().is_empty(), "Strg+C nach Umschalt+Klick ohne Markierung kopiert nichts");
+        s.right_click(a.center());
+        let copy = s.rect_of("Copy");
+        s.click(copy.center());
+        s.frame(vec![]);
+        assert!(!s.asked_copy, "*Kopieren* nach Umschalt+Klick ohne Markierung ist grau");
     }
 
     #[test]
