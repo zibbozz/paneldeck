@@ -1615,6 +1615,53 @@ c.close()
       }
       $script:prestart = $null
     }
+    # Lokale KI und Themes (#527, Bereiche ai/themes): Allgemein bleibt hier „Wie global“ -> Themes brauchen Verwalten dort.
+    $thC = Tool 'run_app_command' @{ command = 'themes.theme.activate'; args = @{ theme = 'One Dark' } }
+    Check 'Themes: activate ohne Verwalten in Allgemein -> manage_level (#527)' ((Code $thC) -eq 'forbidden' -and $thC.data.error.reason -eq 'manage_level') $thC.text
+    $apl = Tool 'run_app_command' @{ command = 'ai.prompt.list' }
+    Check 'ai.prompt.list liest die Systemprompt-Bibliothek (#527)' (-not $apl.err -and $null -ne $apl.data.prompts -and $apl.data.note) $apl.text
+    $ail = Tool 'run_app_command' @{ command = 'ai.image.list' }
+    Check 'ai.image.list ohne Schalter -> forbidden/switch_off (#527)' ((Code $ail) -eq 'forbidden' -and $ail.data.error.reason -eq 'switch_off') $ail.text
+    $actl = Tool 'run_app_command' @{ command = 'ai.chain_template.rename'; args = @{ template = 'x'; name = 'y' } }
+    Check 'ai.chain_template.rename ohne Schalter -> switch_off (#527)' ((Code $actl) -eq 'forbidden' -and $actl.data.error.reason -eq 'switch_off') $actl.text
+    # Allgemein ausdruecklich auf Verwalten (fuer alle, die Bruecke ist ein externer Agent).
+    $gmSeed = @'
+import json, sys
+p = sys.argv[1]
+with open(p, encoding='utf-8-sig') as f:
+    j = json.load(f)
+j['agent_general'] = {'level': 'manage', 'for_all': True}
+with open(p, 'w', encoding='utf-8') as f:
+    json.dump(j, f, indent=2)
+'@
+    $gmFile = "$work\general-manage.py"; [IO.File]::WriteAllText($gmFile, $gmSeed, (New-Object Text.UTF8Encoding $false))
+    $script:prestart = { $env:PYTHONUTF8 = '1'; & python -I $gmFile "$data\settings.json"; if ($LASTEXITCODE -ne 0) { throw 'general-manage.py fehlgeschlagen' } }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $thA = Tool 'run_app_command' @{ command = 'themes.theme.activate'; args = @{ theme = 'One Dark' } }
+    $thU = @($thA.data.undo)
+    Check 'Themes: activate wechselt, undo nennt das alte Theme (#527)' (-not $thA.err -and $thA.data.theme -eq 'One Dark' -and $thU.Count -eq 1 -and $thU[0].args.theme -eq 'Dracula' -and (Tool 'theme_list').data.active -eq 'One Dark') $thA.text
+    if ($thU.Count -eq 1) {
+      $thR = Tool 'run_app_command' @{ command = $thU[0].command; args = $thU[0].args }
+      Check 'Themes: undo stellt das alte Theme wieder her (#527)' (-not $thR.err -and (Tool 'theme_list').data.active -eq 'Dracula') $thR.text
+    }
+    $thK = Tool 'run_app_command' @{ command = 'themes.theme.copy'; args = @{ theme = 'One Dark'; name = 'Agent Copy' } }
+    Check 'Themes: copy legt eine Datei an, undo null mit Hinweis (#527)' (-not $thK.err -and $thK.data.theme -eq 'Agent Copy' -and $null -eq $thK.data.undo -and $thK.data.undo_note -and @((Tool 'theme_list').data.themes | Where-Object { $_.name -eq 'Agent Copy' -and -not $_.builtin -and $_.file }).Count -eq 1) $thK.text
+    $thS = Tool 'run_app_command' @{ command = 'themes.color.set'; args = @{ theme = 'Agent Copy'; colors = @{ cursor = '#ffcc66'; link = $null } } }
+    $thSU = @($thS.data.undo)
+    Check 'Themes: color.set an der eigenen Kopie, undo mit alten Werten (#527)' (-not $thS.err -and $thS.data.changed -eq 2 -and $thSU.Count -eq 1 -and $thSU[0].args.colors.cursor -match '^#[0-9a-f]{6}$' -and (Tool 'theme_get' @{ name = 'Agent Copy' }).data.terminal.cursor -eq '#ffcc66') $thS.text
+    $thBg = (Tool 'theme_get' @{ name = 'Agent Copy' }).data.colors.window_bg
+    $thX = Tool 'run_app_command' @{ command = 'themes.color.set'; args = @{ theme = 'Agent Copy'; colors = @{ text = $thBg } } }
+    Check 'Themes: unlesbarer Text -> bad_args, nichts geaendert (#527)' ((Code $thX) -eq 'bad_args' -and (Tool 'theme_get' @{ name = 'Agent Copy' }).data.colors.text -ne $thBg) $thX.text
+    $thF = Tool 'run_app_command' @{ command = 'themes.color.set'; args = @{ theme = 'One Dark'; colors = @{ cursor = '#ffcc66' } } }
+    Check 'Themes: color.set an fremdem Theme -> forbidden (#527)' ((Code $thF) -eq 'forbidden') $thF.text
+    $thN = Tool 'run_app_command' @{ command = 'themes.theme.rename'; args = @{ theme = 'Agent Copy'; name = "Agent$([char]0x202E)Copy" } }
+    Check 'Themes: Name mit Bidi-Zeichen -> bad_args (#527)' ((Code $thN) -eq 'bad_args') $thN.text
+    $thM = Tool 'run_app_command' @{ command = 'themes.theme.rename'; args = @{ theme = 'Agent Copy'; name = 'Agent Copy 2' } }
+    Check 'Themes: rename benennt um, undo nennt den alten Namen (#527)' (-not $thM.err -and $thM.data.theme -eq 'Agent Copy 2' -and @($thM.data.undo)[0].args.name -eq 'Agent Copy') $thM.text
+    $thD = Tool 'run_app_command' @{ command = 'themes.theme.delete'; args = @{ theme = 'Agent Copy 2' } }
+    Check 'Themes: loeschen nie fuer Agenten (#527)' ((Code $thD) -eq 'forbidden' -and $thD.data.error.reason -eq 'never_for_agents') $thD.text
 
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'

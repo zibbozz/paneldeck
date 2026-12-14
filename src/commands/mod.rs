@@ -38,6 +38,9 @@ pub mod todo;
 pub mod calendar;
 pub mod sessions;
 pub mod processes;
+pub mod ai;
+pub mod names;
+pub mod themes;
 
 /// Bereich der Ticket-Befehle (Expertenmodus).
 pub const AREA_TICKETS: &str = tickets::AREA;
@@ -51,6 +54,8 @@ pub const AREAS: &[(&str, &[Command])] = &[
     (calendar::AREA, calendar::COMMANDS),
     (sessions::AREA, sessions::COMMANDS),
     (processes::AREA, processes::COMMANDS),
+    (ai::AREA, ai::COMMANDS),
+    (themes::AREA, themes::COMMANDS),
     // weitere Bereiche hier eintragen, z. B. (sessions::AREA, sessions::COMMANDS),
 ];
 

@@ -33,6 +33,9 @@ pub(crate) struct ChainUi {
     save_name: String,
     notice: Option<(String, bool)>,
     regions: Option<RegionEdit>,
+    /// Umbenennungen durch Agenten in diesem Lauf (#527): (gesetzter Name, voriger Name genau) – nur diese Gegenwerte
+    /// dürfen den Namensprüfungen ausweichen (Gegenbefehl `undo`).
+    pub(super) agent_renamed: Vec<(String, String)>,
 }
 
 /// Fenster „Bereiche ziehen“ einer Detail-Stufe.
@@ -431,6 +434,32 @@ impl App {
         let dir = self.dir.clone();
         if let Err(e) = self.chain_templates().save(&dir) {
             self.img.chain.notice = Some((format!("{} {e}", lang.t("Vorlagen nicht gespeichert:", "Templates not saved:")), true));
+        }
+    }
+
+    /// Vorlagen für App-Befehle von Agenten (#527): `Err` = `chain-templates.json` ist nicht lesbar (z. B. eine neuere
+    /// Version) – dann ändert und speichert niemand etwas.
+    pub(super) fn chain_templates_checked(&mut self) -> Result<&mut Templates, String> {
+        self.chain_templates();
+        if let Some(e) = self.img.chain.load_error.clone() {
+            return Err(e);
+        }
+        Ok(self.img.chain.templates.get_or_insert_with(Templates::default))
+    }
+
+    /// Vorlagen speichern (App-Befehle, #527); `Err` mit dem Grund. Eine unlesbare Datei wird nie überschrieben.
+    pub(super) fn chain_templates_store(&mut self) -> Result<(), String> {
+        if let Some(e) = self.img.chain.load_error.clone() {
+            return Err(e);
+        }
+        let dir = self.dir.clone();
+        self.chain_templates().save(&dir)
+    }
+
+    /// Eine Vorlage wurde umbenannt: das Feld „Als Vorlage speichern“ zeigt sie unter dem neuen Namen.
+    pub(super) fn chain_template_renamed(&mut self, old: &str, new: &str) {
+        if self.img.chain.save_name.trim().eq_ignore_ascii_case(old) {
+            self.img.chain.save_name = new.to_string();
         }
     }
 
