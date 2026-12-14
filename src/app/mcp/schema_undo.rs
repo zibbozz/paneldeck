@@ -50,6 +50,21 @@ pub(super) fn button(lang: Lang, check: Check, note: Option<&str>) -> Btn {
     Btn { label, enabled, tip }
 }
 
+/// Eine Zeile des Aufrufprotokolls mit dem Knopf rechts: Der Knopf wird zuerst rechts angeordnet und bleibt immer ganz
+/// sichtbar; der Text links bekommt den Rest der Breite und wird bei Bedarf mit „…“ gekürzt (ganzer Text als Tooltip).
+/// Vorher stand beides in einer Zeile ohne Umbruch – bei langen Einträgen lag der Knopf rechts außerhalb (bei der
+/// Standardbreite des Einstellungsfensters abgeschnitten). Liefert (Text, Knopf).
+pub(super) fn log_row(ui: &mut egui::Ui, line: RichText, b: &Btn) -> (egui::Response, egui::Response) {
+    egui::containers::Sides::new().shrink_left().truncate().show(
+        ui,
+        |ui| ui.add(egui::Label::new(line)),
+        |ui| {
+            let r = ui.add_enabled(b.enabled, egui::Button::new(RichText::new(b.label).small()));
+            if b.enabled { r.on_hover_text(&b.tip) } else { r.on_disabled_hover_text(&b.tip) }
+        },
+    )
+}
+
 impl App {
     /// Zustand des Knopfs je Protokolleintrag (`None` = keine Schema-Änderung).
     pub(super) fn schema_undo_checks(&self) -> Vec<Option<Check>> {
@@ -100,5 +115,35 @@ mod tests {
         assert!(button(Lang::De, Check::Created, None).tip.contains("löschen"));
         assert!(button(Lang::En, Check::Stale, None).tip.contains("changed again"));
         assert_eq!(button(Lang::En, Check::Undone, None).label, "Undone");
+    }
+
+    /// Abschluss-Durchgang: Der Knopf einer langen Zeile liegt immer ganz in der Breite (auch „Rückgängig gemacht“) und
+    /// überlappt den Text nicht – im Rollbereich wie im Aufrufprotokoll, bei Standard- und schmaler Breite.
+    #[test]
+    fn undo_button_of_a_long_row_stays_fully_visible() {
+        let long = format!("12s  run_app_command #7  {}", "tickets.type.update {\"project\":\"PAN\",\"name\":\"x\"} ".repeat(12));
+        for width in [916.0, 640.0, 360.0] {
+            for (lang, check) in [(Lang::De, Check::Ready), (Lang::De, Check::Undone), (Lang::En, Check::Stale)] {
+                let ctx = egui::Context::default();
+                let mut seen = None;
+                for i in 0..3 {
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))), time: Some(i as f64 * 0.05), ..Default::default() };
+                    let _ = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let outer = ui.max_rect();
+                            egui::ScrollArea::vertical().id_salt("log").show(ui, |ui| {
+                                let b = button(lang, check, None);
+                                let (text, btn) = log_row(ui, RichText::new(long.clone()).small().monospace(), &b);
+                                seen = Some((outer, text.rect, btn.rect));
+                            });
+                        });
+                    });
+                }
+                let (outer, text, btn) = seen.unwrap();
+                assert!(btn.width() > 10.0 && btn.right() <= outer.right() + 0.5 && btn.left() >= outer.left(), "{width} {check:?}: {btn:?} in {outer:?}");
+                assert!(text.right() <= btn.left(), "{width} {check:?}: Text {text:?} überlappt Knopf {btn:?}");
+                assert!(text.width() > 0.0, "{width}: Text sichtbar");
+            }
+        }
     }
 }

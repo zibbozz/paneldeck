@@ -482,7 +482,8 @@ fn pdf_child_output_is_parsed_defensively() {
     assert!(extract::pdf::read_stream(std::io::Cursor::new("")).is_err());
 }
 
-/// #527: Zahlen für Agenten ohne private Dokumente – `list_knowledge_bases` und `knowledge.base.get` (kein Orakel).
+/// #527: Zahlen für Agenten ohne private Dokumente – `list_knowledge_bases` und `knowledge.base.get` (kein Orakel), auch
+/// die Schritte der Warteschlange (`pending`/`failed`).
 #[test]
 fn visible_counts_leave_out_private_documents() {
     let d = temp_dir("counts");
@@ -496,8 +497,22 @@ fn visible_counts_leave_out_private_documents() {
     let secret_chunk: i64 = c.query_row("SELECT id FROM chunks WHERE doc = ?1 LIMIT 1", [secret], |r| r.get(0)).unwrap();
     store::set_vector(&c, secret_chunk, &[1.0, 0.0]).unwrap();
     assert_eq!((store::count_vectors(&c), store::count_vectors_visible(&c, false), store::count_vectors_visible(&c, true)), (1, 0, 1));
+    // Schritte der Warteschlange (Abschluss-Durchgang): offene und gescheiterte Schritte privater Dokumente zählen nicht.
+    let open_doc = docs.iter().find(|x| !x.private).unwrap().id;
+    c.execute("DELETE FROM jobs", []).unwrap();
+    store::add_job(&c, JobKind::Embed, open_doc, None, None).unwrap();
+    store::add_job(&c, JobKind::Embed, secret, None, None).unwrap();
+    store::add_job(&c, JobKind::Extras, secret, None, None).unwrap();
+    let secret_job: i64 = c.query_row("SELECT id FROM jobs WHERE doc = ?1 AND kind = 'extras'", [secret], |r| r.get(0)).unwrap();
+    for _ in 0..3 {
+        store::fail_job(&c, secret_job, "x").unwrap();
+    }
+    assert_eq!(store::job_counts(&c).1, 1, "ein gescheiterter Schritt (privat)");
+    assert_eq!(store::job_counts_visible(&c, false), (1, 0));
+    assert_eq!(store::job_counts_visible(&c, true), (2, 1));
     let v = api::list(&ctx(&d, vec![allowed("zahlen", false)]));
     assert_eq!(v["bases"][0]["chunks"], serde_json::json!(public));
+    assert_eq!(v["bases"][0]["pending"], serde_json::json!(1), "nur der Schritt des sichtbaren Dokuments");
     drop(c);
     let _ = std::fs::remove_dir_all(&d);
 }

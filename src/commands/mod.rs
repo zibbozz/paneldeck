@@ -32,31 +32,35 @@ pub const RUN_TOOL: &str = "run_app_command";
 // ---- Bereiche: je Bereich eine Datei `src/commands/<bereich>.rs` mit `AREA` und `COMMANDS`, hier je eine Zeile in `mod`
 // und in [`AREAS`]. Parallele Arbeit an verschiedenen Bereichen berührt so nur die eigene Datei und diese zwei Zeilen.
 pub mod tickets;
+pub mod sessions;
+pub mod processes;
 pub mod editor;
 pub mod knowledge;
 pub mod todo;
 pub mod calendar;
-pub mod sessions;
-pub mod processes;
 pub mod ai;
-pub mod names;
 pub mod themes;
+
+/// Gemeinsame Namensprüfung der Bereiche (kein Bereich).
+pub mod names;
 
 /// Bereich der Ticket-Befehle (Expertenmodus).
 pub const AREA_TICKETS: &str = tickets::AREA;
 
-/// Alle Bereiche: (Bereich, Befehle). Reihenfolge = Reihenfolge in `list_app_commands`.
+/// Alle Bereiche: (Bereich, Befehle). Reihenfolge = Reihenfolge in `list_app_commands` und in der Doku (App-Befehle):
+/// Tickets, Sitzungsbaum und Prozesse, Editor und Wissen, Todo und Kalender, lokale KI und Themes – Zusammengehöriges
+/// steht beieinander.
 pub const AREAS: &[(&str, &[Command])] = &[
     (tickets::AREA, tickets::COMMANDS),
+    (sessions::AREA, sessions::COMMANDS),
+    (processes::AREA, processes::COMMANDS),
     (editor::AREA, editor::COMMANDS),
     (knowledge::AREA, knowledge::COMMANDS),
     (todo::AREA, todo::COMMANDS),
     (calendar::AREA, calendar::COMMANDS),
-    (sessions::AREA, sessions::COMMANDS),
-    (processes::AREA, processes::COMMANDS),
     (ai::AREA, ai::COMMANDS),
     (themes::AREA, themes::COMMANDS),
-    // weitere Bereiche hier eintragen, z. B. (sessions::AREA, sessions::COMMANDS),
+    // weitere Bereiche hier eintragen
 ];
 
 /// Typ eines Parameters (für die Beschreibung und die Vorprüfung).
@@ -638,6 +642,20 @@ mod tests {
         let avail = |l: &Value, id: &str| l["commands"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["available"].clone();
         assert_eq!((avail(&simple, "todo.card.update"), avail(&all, "todo.card.update")), (json!(true), json!(false)));
         assert_eq!((avail(&simple, "todo.tag.list"), avail(&all, "todo.tag.list")), (json!(true), json!(true)));
+        // Bereiche ohne Modus (Abschluss-Durchgang): in beiden Modi verfügbar, sofern die Stufe reicht.
+        for id in ["sessions.folder.list", "editor.tab.list", "knowledge.base.get", "ai.prompt.list"] {
+            assert_eq!((avail(&simple, id), avail(&all, id)), (json!(true), json!(true)), "{id}");
+        }
+        assert_eq!(avail(&simple, "themes.theme.activate"), json!(true), "Verwalten bei globaler Stufe Verwalten");
+        assert_eq!(avail(&all, "themes.theme.activate"), json!(false), "Verwalten bei globaler Stufe Steuern");
+        // Die Liste ist nach Bereichen gruppiert, in der Reihenfolge von `AREAS` (wie `areas`).
+        let order: Vec<&str> = all["commands"].as_array().unwrap().iter().map(|c| c["area"].as_str().unwrap()).fold(Vec::new(), |mut v, a| {
+            if v.last() != Some(&a) {
+                v.push(a);
+            }
+            v
+        });
+        assert_eq!(json!(order), all["areas"], "jeder Bereich genau ein zusammenhängender Block");
         assert!(list(&json!({"level": "root"}), McpLevel::Manage, true).is_err());
         assert!(list(&json!({"x": 1}), McpLevel::Manage, true).is_err());
         assert!(all["never_for_agents"].as_array().unwrap().iter().any(|w| w == "changing app settings" || w == "App-Einstellungen ändern"));

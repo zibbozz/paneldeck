@@ -344,19 +344,14 @@ const OPEN_MAX_AGE: Duration = Duration::from_secs(600);
 
 /// Zeichen, die Text anders aussehen lassen können, als er ist (#390): Format-Zeichen (Unicode-Kategorie Cf: Richtung,
 /// unsichtbare Trenner, weiche Trennung …), Zeilen-/Absatztrenner (Zl, Zp), Hangul-Füllzeichen, Varianten-Selektoren,
-/// Tag-Zeichen und die Zeichen für Interlinear-Anmerkungen.
-fn deceptive(c: char) -> bool {
+/// Tag-Zeichen und die Zeichen für Interlinear-Anmerkungen. Auch Grundlage der einen Namensprüfung für Agenten
+/// (`commands::names::has_bad_char`, #527), die solche Zeichen ablehnt statt sie zu entschärfen.
+pub(crate) fn deceptive(c: char) -> bool {
     matches!(c as u32,
         0x00AD | 0x034F | 0x061C | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x0600..=0x0605 | 0x06DD | 0x115F | 0x1160
         | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x3164
         | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3
         | 0x1D173..=0x1D17A | 0xE0000..=0xE007F | 0xE0100..=0xE01EF)
-}
-
-/// Enthält der Text Steuerzeichen (auch Zeilenumbrüche) oder täuschende Zeichen ([`deceptive`], u. a. Richtungszeichen
-/// U+202A–202E, U+2066–2069, Trenner U+2028/2029)? Für kurze Namen von Agenten (#550), die abgelehnt statt entschärft werden.
-pub(crate) fn has_deceptive_chars(s: &str) -> bool {
-    s.chars().any(|c| c.is_control() || deceptive(c))
 }
 
 /// Fremden Text für die Anzeige entschärfen (#390): Zeilenumbrüche bleiben, Tabulatoren werden Leerzeichen, andere

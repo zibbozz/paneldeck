@@ -16,6 +16,9 @@
 use super::*;
 use crate::access::{self as acc, AccessMap, Area, Caller};
 use crate::commands::{processes as pcmd, sessions as scmd};
+// Steuer- und täuschende Zeichen (Bidi, unsichtbare Trenner …) nie in Namen, Ordnern, Tags und Gruppen von Agenten (sie
+// könnten die Anzeige umdrehen oder einen anderen Namen vortäuschen): eine Prüfung für alle Bereiche.
+use crate::commands::names::has_bad_char;
 use crate::procs;
 use crate::state::Project;
 
@@ -28,22 +31,6 @@ pub(in crate::app) const MAX_FOLDERS: usize = 200;
 const MAX_TAGS: usize = 20;
 const MAX_TAG_CHARS: usize = 40;
 const MAX_GROUP: usize = 60;
-
-/// Steuer- und Formatzeichen (Unicode Cc und Cf – u. a. Bidi U+202A–202E, U+2066–2069, unsichtbare Trenner –, dazu
-/// Zeilen-/Absatztrenner U+2028/2029): nie in Namen, Ordnern, Tags und Gruppen von Agenten (sie könnten die Anzeige
-/// umdrehen oder einen anderen Namen vortäuschen).
-pub(in crate::app) fn bad_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}' | '\u{06dd}' | '\u{070f}' | '\u{0890}'..='\u{0891}' | '\u{08e2}'
-            | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
-            | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
-}
-
-fn has_bad_char(s: &str) -> bool {
-    s.chars().any(bad_char)
-}
 
 fn no_format_chars(what: &str) -> (String, String) {
     bad(format!("{what}: keine Steuer- oder Formatzeichen (z. B. Schreibrichtung)"), format!("{what}: no control or format characters (e.g. text direction)"))
@@ -371,13 +358,21 @@ impl App {
         }
     }
 
-    /// Stufe im Bereich prüfen; bei einem gesperrten Bereich einmal der Hinweis „Freigeben …“.
-    fn cmd_gate(&mut self, have: McpLevel, need: McpLevel, project: u64, caller: Option<u64>, how: &str) -> Result<(), (String, String)> {
+    /// Stufe `have` im Bereich `area` gegen `need` prüfen (`acc::gate`: `project_locked` bzw. `manage_level`); bei einem
+    /// gesperrten Bereich einmal der Hinweis „Freigeben …“. Gemeinsame Hilfe der App-Befehle aller Bereiche.
+    pub(in crate::app) fn cmd_gate(&mut self, have: McpLevel, need: McpLevel, area: Area, caller: Option<u64>, how: &str) -> Result<(), (String, String)> {
         let r = acc::gate(have, need);
         if r.as_ref().is_err_and(|(code, _)| code == acc::LOCKED_CODE) {
-            self.access_hint(caller, how, area_of(project));
+            self.access_hint(caller, how, area);
         }
         r
+    }
+
+    /// [`App::cmd_gate`] im Bereich „Allgemein“ mit der Momentaufnahme aus `access_for` (Chats und `chat_rooted`-Sitzungen
+    /// höchstens Steuern).
+    pub(in crate::app) fn general_gate(&mut self, need: McpLevel, caller: Option<u64>, how: &str) -> Result<(), (String, String)> {
+        let (m, who) = self.access_for(caller, how);
+        self.cmd_gate(m.general(who), need, Area::General, caller, how)
     }
 
     /// Läuft die Sitzung als Administrator (Profil eingerechnet, wie `session_admin`)?
@@ -392,8 +387,9 @@ impl App {
         check_target(&self.entries, m, who, &raw, need, self.mcp.unattributable, caller, &|e| self.admin_of(e))
     }
 
-    /// Hinweis „Agent …: …“ (Quelle wie bei Tickets) und speichern.
-    fn cmd_changed(&mut self, caller: Option<u64>, change: &str) {
+    /// Hinweis „Agent …: …“ (Quelle wie bei Tickets; Name des Agenten entschärft) – gemeinsame Hilfe der App-Befehle aller
+    /// Bereiche.
+    pub(in crate::app) fn cmd_changed(&mut self, caller: Option<u64>, change: &str) {
         let who = caller
             .and_then(|id| self.entries.get(&id).map(|e| (id, e.display_name().to_string())))
             .map(|(id, name)| if name.trim().is_empty() { format!("#{id}") } else { access_gate::toast_name(&name) })
@@ -414,7 +410,7 @@ impl App {
         // Ordner und Projekt: Zielprojekt wählen und prüfen.
         let project = |app: &mut App| -> Result<u64, (String, String)> {
             let pid = pick_project(&app.projects, &m, who, text(a, "project"), app.cmd_home(who))?;
-            app.cmd_gate(m.sidebar(who, pid), need, pid, caller, how)?;
+            app.cmd_gate(m.sidebar(who, pid), need, area_of(pid), caller, how)?;
             if !app.projects.iter().any(|p| p.id == pid) {
                 return Err(no_project(&pid.to_string()));
             }
@@ -529,7 +525,7 @@ impl App {
             }
             scmd::Op::TemplateRename => {
                 // Vorlagen sind global: Bereich „Allgemein“.
-                self.cmd_gate(m.general(who), need, 0, caller, how)?;
+                self.cmd_gate(m.general(who), need, Area::General, caller, how)?;
                 let open = self.template_dialog_open();
                 let (old, name) = template_rename(&mut self.templates, text(a, "template"), text(a, "name"), open)?;
                 crate::templates::save(&self.dir, &self.templates);
@@ -556,7 +552,7 @@ impl App {
         let key = a.get("process").cloned().unwrap_or(Value::Null);
         let Some(d) = procs::find(&visible, &key) else { return Err(access_gate::proc_not_found(&visible, &key.to_string(), false)) };
         let (id, project) = (d.id, d.project);
-        self.cmd_gate(area_level(&m, who, project), need, project, caller, how)?;
+        self.cmd_gate(area_level(&m, who, project), need, area_of(project), caller, how)?;
         if let Some(why) = self.procs.save_blocked() {
             return Err(er("internal", why.to_string()));
         }
@@ -745,7 +741,7 @@ mod tests {
     #[test]
     fn control_and_format_characters_and_sizes_are_refused() {
         for c in ['\u{202e}', '\u{2066}', '\u{2069}', '\u{200b}', '\u{feff}', '\u{2028}', '\u{00ad}', '\u{e0041}', '\u{1b}', '\u{85}'] {
-            assert!(bad_char(c), "{:04x}", c as u32);
+            assert!(crate::commands::names::bad_char(c), "{:04x}", c as u32);
             let s = format!("a{c}b");
             assert_eq!(clean_name(&s, "name").unwrap_err().0, "bad_args");
             assert_eq!(parse_tags(&s).unwrap_err().0, "bad_args");
@@ -756,7 +752,7 @@ mod tests {
             assert_eq!(p.folders.len(), 1, "nichts angelegt");
         }
         for c in ['ä', 'é', '日', '😀', '-', ' '] {
-            assert!(!bad_char(c), "{c}");
+            assert!(!crate::commands::names::has_bad_char(&c.to_string()), "{c}");
         }
         let mut p = project(1, "Alpha", &[]);
         assert_eq!(folder_create(&mut p, &"x".repeat(61)).unwrap_err().0, "bad_args", "Ordnername zu lang");

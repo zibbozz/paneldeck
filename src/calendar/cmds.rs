@@ -309,9 +309,10 @@ fn label_arg(ctx: &Ctx, a: &Map<String, Value>) -> Result<Option<String>, Err> {
     }
 }
 
-/// Namen mit Steuer- oder Richtungszeichen (#550) werden abgelehnt statt entschärft gespeichert.
+/// Namen mit Steuer- oder Richtungszeichen (#550) werden abgelehnt statt entschärft gespeichert (eine Prüfung für alle
+/// Bereiche: `commands::names::has_bad_char`).
 fn plain(ctx: &Ctx, k: &str, s: &str) -> Result<(), Err> {
-    if crate::hooks::has_deceptive_chars(s) {
+    if crate::commands::names::has_bad_char(s) {
         return Err(bad(ctx, format!("{k}: Steuer- oder Richtungszeichen sind nicht erlaubt"), format!("{k}: control or text-direction characters are not allowed")));
     }
     Ok(())
