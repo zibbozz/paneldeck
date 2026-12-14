@@ -32,8 +32,12 @@ use chrono::{Datelike, NaiveDate};
 pub const MAX_TICKETS: usize = 100;
 /// Höchstzahl Einträge in Reihenfolge-Listen.
 const MAX_LIST: usize = 500;
-/// Längste Beschreibung eines Boards (wie die Datenschicht) und Längenbegrenzung der Eingaben.
-const MAX_DESC: usize = 2_000;
+/// Längen wie in der Datenschicht (dieselbe Grenze, aber die einheitliche Meldung `too_large` mit dem Parameternamen):
+/// Namen und Titel, Beschreibungen von Versionen/Meilensteinen, Sprint-Ziele, Beschreibungen von Boards.
+const NAME_MAX: usize = crate::planning::common::MAX_NAME_CHARS;
+const RELEASE_DESC_MAX: usize = crate::planning::sprints::MAX_DESCRIPTION_CHARS;
+const GOAL_MAX: usize = crate::planning::sprints::MAX_GOAL_CHARS;
+const BOARD_DESC_MAX: usize = crate::planning::views::MAX_DESCRIPTION_CHARS;
 
 /// Ausführung je Befehl; `None` = kein Befehl dieser Datei.
 pub(super) fn dispatch(ctx: &Ctx, cmd: &Command, v: &Value) -> Option<R> {
@@ -193,7 +197,7 @@ fn check_text(ctx: &Ctx, k: &str, s: &str) -> Result<(), ToolError> {
 }
 
 fn opt_name(a: &Args, k: &str) -> Result<Option<String>, ToolError> {
-    let s = a.opt_str(k, MAX_NAME_CHARS)?;
+    let s = a.opt_str(k, NAME_MAX)?;
     if let Some(s) = &s {
         check_name(a.ctx, k, s)?;
     }
@@ -201,7 +205,7 @@ fn opt_name(a: &Args, k: &str) -> Result<Option<String>, ToolError> {
 }
 
 fn req_name(a: &Args, k: &str) -> Result<String, ToolError> {
-    let s = a.req_str(k, MAX_NAME_CHARS)?;
+    let s = a.req_str(k, NAME_MAX)?;
     check_name(a.ctx, k, &s)?;
     Ok(s)
 }
@@ -321,7 +325,7 @@ fn rel_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let kind = rel_kind(cmd);
     let a = args(ctx, v, &names(cmd))?;
     let p = project_arg(ctx, &a, "project")?;
-    let n = NewRelease { project_id: p.id, name: req_name(&a, "name")?, description: opt_text(&a, "description", MAX_DESC)?.unwrap_or_default(), due_date: opt_date(&a, "due")? };
+    let n = NewRelease { project_id: p.id, name: req_name(&a, "name")?, description: opt_text(&a, "description", RELEASE_DESC_MAX)?.unwrap_or_default(), due_date: opt_date(&a, "due")? };
     let id = sp(ctx, rel::create_release(ctx.conn, kind, &n))?;
     let r = sp(ctx, rel::get_release(ctx.conn, kind, id))?;
     wrote(
@@ -337,7 +341,7 @@ fn rel_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let r = get_rel(ctx, &a, kind)?;
     let u = UpdateRelease {
         name: opt_name(&a, "name")?,
-        description: opt_text(&a, "description", MAX_DESC)?,
+        description: opt_text(&a, "description", RELEASE_DESC_MAX)?,
         due_date: if a.has("due") { Some(opt_date(&a, "due")?) } else { None },
     };
     let mut old = Map::new();
@@ -457,7 +461,7 @@ fn sprint_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let n = NewSprint {
         project_id: p.id,
         name: req_name(&a, "name")?,
-        goal: opt_text(&a, "goal", MAX_DESC)?.unwrap_or_default(),
+        goal: opt_text(&a, "goal", GOAL_MAX)?.unwrap_or_default(),
         start: opt_date(&a, "start")?,
         end: opt_date(&a, "end")?,
         default_days: days_arg(&a)?,
@@ -476,7 +480,7 @@ fn sprint_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let s = get_sp(ctx, &a)?;
     let u = UpdateSprint {
         name: opt_name(&a, "name")?,
-        goal: opt_text(&a, "goal", MAX_DESC)?,
+        goal: opt_text(&a, "goal", GOAL_MAX)?,
         start: if a.has("start") { Some(opt_date(&a, "start")?) } else { None },
         end: if a.has("end") { Some(opt_date(&a, "end")?) } else { None },
         default_days: days_arg(&a)?,
@@ -545,17 +549,10 @@ fn leftover_arg(ctx: &Ctx, a: &Args, s: &Sprint) -> Result<Leftover, ToolError> 
     }
 }
 
-/// Schlüssel der Tickets, die der Agent sieht (private fehlen), und die Zahl der übrigen.
-fn visible_keys(ctx: &Ctx, ids: &[i64]) -> (Vec<String>, usize) {
-    let mut keys = Vec::new();
-    let mut hidden = 0;
-    for id in ids {
-        match get_ticket(ctx.conn, *id) {
-            Ok(t) if ctx.ticket_visible(&t) => keys.push(t.key()),
-            _ => hidden += 1,
-        }
-    }
-    (keys, hidden)
+/// Schlüssel der Tickets, die der Agent sieht. Private fehlen ohne Hinweis – auch nicht als Zahl (sonst ein Zähl-Orakel für
+/// private Tickets, #386).
+fn visible_keys(ctx: &Ctx, ids: &[i64]) -> Vec<String> {
+    ids.iter().filter_map(|id| get_ticket(ctx.conn, *id).ok()).filter(|t| ctx.ticket_visible(t)).map(|t| t.key()).collect()
 }
 
 fn sprint_complete(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
@@ -563,24 +560,24 @@ fn sprint_complete(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let s = get_sp(ctx, &a)?;
     let leftover = leftover_arg(ctx, &a, &s)?;
     let res = sp(ctx, spr::complete_sprint(ctx.conn, s.id, leftover))?;
-    let (done, done_hidden) = visible_keys(ctx, &res.done);
-    let (open, open_hidden) = visible_keys(ctx, &res.leftover);
+    // Private Tickets nennt die Antwort nicht und zählt sie nicht (#386); die Meldung (nur für den Nutzer) nennt alle.
+    let done = visible_keys(ctx, &res.done);
+    let open = visible_keys(ctx, &res.leftover);
     let to = match leftover {
         Leftover::ToBacklog => json!("backlog"),
         Leftover::ToSprint(id) => json!(id),
     };
+    let text = ctx.tx(format!("{} abgeschlossen ({} erledigt, {} offen)", sprint_label(ctx, &res.sprint), res.done.len(), res.leftover.len()), format!("completed {} ({} done, {} open)", sprint_label(ctx, &res.sprint).to_lowercase(), res.done.len(), res.leftover.len()));
     wrote(
         json!({
             "sprint": sprint_json(ctx, &res.sprint),
             "done": done,
             "open": open,
             "open_moved_to": to,
-            // Private Tickets nennt die Antwort nicht (#386), sie zählen nur.
-            "other_tickets": done_hidden + open_hidden,
             "undo": Value::Null,
             "no_undo": no_undo(ctx),
         }),
-        ctx.tx(format!("{} abgeschlossen ({} erledigt, {} offen)", sprint_label(ctx, &res.sprint), res.done.len(), res.leftover.len()), format!("completed {} ({} done, {} open)", sprint_label(ctx, &res.sprint).to_lowercase(), res.done.len(), res.leftover.len())),
+        text,
         project_key(ctx, res.sprint.project_id),
     )
 }
@@ -736,7 +733,7 @@ fn board_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let p = project_arg(ctx, &a, "project")?;
     let name = req_name(&a, "name")?;
-    let description = opt_text(&a, "description", MAX_DESC)?.unwrap_or_default();
+    let description = opt_text(&a, "description", BOARD_DESC_MAX)?.unwrap_or_default();
     let config = match config_arg(ctx, &a)? {
         Some(c) => c,
         None => vw(ctx, bd::default_board_for(ctx.conn, p.id, ctx.lang))?.config,
@@ -753,7 +750,7 @@ fn board_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 fn board_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let b = get_bd(ctx, &a)?;
-    let u = bd::UpdateBoard { name: opt_name(&a, "name")?, description: opt_text(&a, "description", MAX_DESC)?, config: config_arg(ctx, &a)? };
+    let u = bd::UpdateBoard { name: opt_name(&a, "name")?, description: opt_text(&a, "description", BOARD_DESC_MAX)?, config: config_arg(ctx, &a)? };
     let mut old = Map::new();
     old.insert("board".into(), json!(b.id));
     if u.name.is_some() {
@@ -806,24 +803,66 @@ fn get_dash(ctx: &Ctx, a: &Args) -> Result<Dashboard, ToolError> {
     Ok(d)
 }
 
-/// Hat das Layout Kacheln mit einem Projekt, das der Agent nicht sieht?
-fn hidden_tiles(ctx: &Ctx, l: &Layout) -> bool {
-    ctx.view.is_some() && l.tiles.iter().filter_map(|t| tile_project(&t.kind)).any(|p| !ctx.project_visible(p))
+/// Was eine Kachel dem Agenten verbirgt (A20): ihre Abfrage ([`jql_hidden`]) und ihren Titel samt Spalten, wenn sie einen
+/// Schlüssel nennen, den er nicht sieht ([`names_hidden_key`]).
+#[derive(Default, Clone, Copy)]
+struct TileHide {
+    jql: bool,
+    title: bool,
+}
+
+impl TileHide {
+    fn any(self) -> bool {
+        self.jql || self.title
+    }
+}
+
+/// `scope` = Projekt des Dashboards (die Kacheln eines Projekt-Dashboards fragen in diesem Projekt), `None` = global.
+fn tile_hide(ctx: &Ctx, scope: Option<i64>, k: &TileKind<i64>) -> TileHide {
+    match k {
+        TileKind::Search { jql, columns, title } => TileHide { jql: jql_hidden(ctx, scope, jql), title: names_hidden_key(ctx, title) || columns.iter().any(|c| names_hidden_key(ctx, c)) },
+        TileKind::Counts { jql, .. } => TileHide { jql: jql_hidden(ctx, scope, jql), title: false },
+        _ => TileHide::default(),
+    }
+}
+
+/// Hat das Layout Kacheln mit einem Projekt, das der Agent nicht sieht, oder mit verborgenem Inhalt (A9, A20)?
+fn hidden_tiles(ctx: &Ctx, scope: Option<i64>, l: &Layout) -> bool {
+    ctx.view.is_some() && l.tiles.iter().any(|t| tile_project(&t.kind).is_some_and(|p| !ctx.project_visible(p)) || tile_hide(ctx, scope, &t.kind).any())
 }
 
 fn dash_json(ctx: &Ctx, d: &Dashboard) -> Value {
     // Projekte, die der Agent nicht sieht, nennt die Antwort nicht (die Kachel zeigt dann `project_id: null`).
     let mut layout = d.layout.clone();
-    let hidden = hidden_tiles(ctx, &layout);
-    if hidden {
+    let mut hidden = false;
+    if ctx.view.is_some() {
         for t in &mut layout.tiles {
             if let TileKind::Sprint { project_id } | TileKind::Burndown { project_id } | TileKind::TimeTracking { project_id, .. } = &mut t.kind {
                 if project_id.is_some_and(|p| !ctx.project_visible(p)) {
                     *project_id = None;
+                    hidden = true;
                 }
             }
         }
     }
+    let hides: Vec<TileHide> = d.layout.tiles.iter().map(|t| tile_hide(ctx, d.project_id, &t.kind)).collect();
+    let mut lj = serde_json::to_value(&layout).unwrap_or(Value::Null);
+    // Abfragen, Titel und Spalten mit Unsichtbarem: `null` mit Kennzeichen (A20)
+    if let Some(tiles) = lj.get_mut("tiles").and_then(Value::as_array_mut) {
+        for (t, h) in tiles.iter_mut().zip(&hides) {
+            let Some(cfg) = t.get_mut("config").and_then(Value::as_object_mut) else { continue };
+            if h.jql {
+                cfg.insert("jql".into(), Value::Null);
+                cfg.insert("jql_hidden".into(), json!(true));
+            }
+            if h.title {
+                cfg.insert("title".into(), Value::Null);
+                cfg.insert("columns".into(), Value::Null);
+                cfg.insert("title_hidden".into(), json!(true));
+            }
+        }
+    }
+    hidden |= hides.iter().any(|h| h.any());
     json!({
         "id": d.id,
         "name": d.name,
@@ -831,26 +870,31 @@ fn dash_json(ctx: &Ctx, d: &Dashboard) -> Value {
         "project": d.project_id.and_then(|p| project_key(ctx, p)),
         "position": d.position,
         "default": d.is_default,
-        "layout": serde_json::to_value(&layout).unwrap_or(Value::Null),
+        "layout": lj,
         "layout_editable": !hidden,
     })
 }
 
 /// Layout vom Agenten: Titel ohne täuschende Zeichen, Kachel-Projekte müssen für ihn sichtbar sein (sonst dieselbe Meldung
-/// wie bei einem unbekannten Projekt – kein Orakel).
-fn layout_arg(ctx: &Ctx, a: &Args) -> Result<Option<Layout>, ToolError> {
+/// wie bei einem unbekannten Projekt – kein Orakel). Abfragen der Kacheln werden wie gespeicherte Filter geprüft, Titel und
+/// Spalten dürfen keine Schlüssel nennen, die er nicht sieht (A20) – sonst entstünde eine Kachel, die er selbst nicht lesen darf.
+/// `scope` = Projekt des Dashboards, `None` = global.
+fn layout_arg(ctx: &Ctx, a: &Args, scope: Option<i64>) -> Result<Option<Layout>, ToolError> {
     let Some(v) = a.get("layout") else { return Ok(None) };
     let l: Layout = from_json(ctx, "layout", v)?;
     for t in &l.tiles {
         if let TileKind::Search { title, columns, jql } = &t.kind {
             check_name(ctx, "layout.tiles.title", title)?;
-            check_text(ctx, "layout.tiles.jql", jql)?;
+            check_jql(ctx, "layout.tiles.jql", scope, jql)?;
             for c in columns {
                 check_name(ctx, "layout.tiles.columns", c)?;
             }
+            if names_hidden_key(ctx, title) || columns.iter().any(|c| names_hidden_key(ctx, c)) {
+                return Err(hidden_key_err(ctx, "layout.tiles.title"));
+            }
         }
         if let TileKind::Counts { jql, .. } = &t.kind {
-            check_text(ctx, "layout.tiles.jql", jql)?;
+            check_jql(ctx, "layout.tiles.jql", scope, jql)?;
         }
         if let Some(p) = tile_project(&t.kind) {
             if ctx.view.is_some() && !ctx.project_visible(p) {
@@ -882,7 +926,7 @@ fn dash_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let scope = scope_arg(ctx, &a)?;
     let name = req_name(&a, "name")?;
-    let layout = layout_arg(ctx, &a)?;
+    let layout = layout_arg(ctx, &a, scope.as_ref().map(|p| p.id))?;
     let id = vw(ctx, dsh::create_dashboard(ctx.conn, &dsh::NewDashboard { name, project_id: scope.as_ref().map(|p| p.id), layout }))?;
     let d = vw(ctx, dsh::get_dashboard(ctx.conn, id))?;
     let place = scope.as_ref().map(|p| p.key.clone());
@@ -899,14 +943,15 @@ fn dash_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 fn dash_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let d = get_dash(ctx, &a)?;
-    let layout = layout_arg(ctx, &a)?;
-    if layout.is_some() && hidden_tiles(ctx, &d.layout) {
+    // Das alte Layout stünde sonst im Gegenbefehl (`undo`).
+    if a.get("layout").is_some() && hidden_tiles(ctx, d.project_id, &d.layout) {
         return Err(ctx.err(
             "forbidden",
-            "Das Dashboard hat Kacheln von Projekten, die du nicht siehst – sein Layout ändert nur der Nutzer.",
-            "The dashboard has tiles of projects you cannot see – only the user changes its layout.",
+            "Das Dashboard hat Kacheln mit Projekten, Abfragen oder Titeln, die du nicht siehst – sein Layout ändert nur der Nutzer.",
+            "The dashboard has tiles with projects, queries or titles you cannot see – only the user changes its layout.",
         ));
     }
+    let layout = layout_arg(ctx, &a, d.project_id)?;
     let u = dsh::UpdateDashboard { name: opt_name(&a, "name")?, layout };
     let mut old = Map::new();
     old.insert("dashboard".into(), json!(d.id));
@@ -962,22 +1007,89 @@ fn get_flt(ctx: &Ctx, a: &Args) -> Result<SavedFilter, ToolError> {
     Ok(f)
 }
 
+/// Ein gespeicherter Filter für den Agenten: eine Abfrage, die etwas nennt, das er nicht sieht, kommt als `jql: null` mit
+/// `jql_hidden: true` (A20).
 pub(super) fn filter_json(ctx: &Ctx, f: &SavedFilter) -> Value {
-    json!({"id": f.id, "name": f.name, "jql": f.jql, "project": f.project_id.and_then(|p| project_key(ctx, p)), "scope": if f.project_id.is_some() { "project" } else { "global" }, "position": f.position})
+    let hidden = jql_hidden(ctx, f.project_id, &f.jql);
+    json!({
+        "id": f.id,
+        "name": f.name,
+        "jql": if hidden { Value::Null } else { json!(f.jql) },
+        "jql_hidden": hidden,
+        "project": f.project_id.and_then(|p| project_key(ctx, p)),
+        "scope": if f.project_id.is_some() { "project" } else { "global" },
+        "position": f.position,
+    })
 }
 
-/// Prüft die Abfrage wie `search_tickets` (Sicht des Agenten: nur Namen erreichbarer Projekte).
-fn check_jql(ctx: &Ctx, project: Option<i64>, jql: &str) -> Result<(), ToolError> {
-    check_text(ctx, "jql", jql)?;
-    let scope = match project {
+fn search_scope(project: Option<i64>) -> crate::planning::search::Scope {
+    match project {
         Some(p) => crate::planning::search::Scope::Project(p),
         None => crate::planning::search::Scope::All,
-    };
+    }
+}
+
+/// Abfrage in der Sicht des Agenten vorbereiten (nur Namen erreichbarer Projekte, Sprints, Versionen …).
+fn prepare_for_agent(ctx: &Ctx, project: Option<i64>, jql: &str) -> Result<(), crate::planning::search::SearchError> {
     let mut sctx = crate::planning::search::Ctx::new(&ctx.now.format("%Y-%m-%d").to_string(), ctx.lang);
     if let Some(view) = ctx.view {
         sctx = sctx.for_agent(view.project_ids());
     }
-    crate::planning::search::prepare(ctx.conn, &sctx, scope, jql).map(|_| ()).map_err(|e| super::query::search_err(ctx.lang, e))
+    crate::planning::search::prepare(ctx.conn, &sctx, search_scope(project), jql).map(|_| ())
+}
+
+/// Sieht aus wie ein Ticket-Schlüssel (`ABC-12`, `abc_1-7`): Buchstabe, dann Buchstaben/Ziffern/`_`, Bindestrich, Ziffern.
+fn looks_like_key(tok: &str) -> bool {
+    let Some((p, n)) = tok.rsplit_once('-') else { return false };
+    p.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Nennt der Text (Abfrage, Titel einer Kachel) einen Ticket-Schlüssel, der für den Agenten kein sichtbares Ticket ist (A20)?
+/// Unbekannte Schlüssel zählen wie private oder gesperrte – sonst verriete die Antwort, ob es sie gibt. Ohne Sicht: nie.
+fn names_hidden_key(ctx: &Ctx, text: &str) -> bool {
+    ctx.view.is_some()
+        && text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .filter(|t| looks_like_key(t))
+            .any(|t| !matches!(ticket_by_key(ctx.conn, t), Ok(tk) if ctx.ticket_visible(&tk)))
+}
+
+/// Verbirgt der Agent-Sicht die Abfrage eines gespeicherten Filters oder einer Kachel (A20)? Ja, wenn sie einen Schlüssel
+/// nennt, den er nicht sieht ([`names_hidden_key`]), oder sich in seiner Sicht nicht prüfen lässt (z. B. `project = HR` mit
+/// gesperrtem HR, ein Sprint oder eine Version eines unsichtbaren Projekts; eine ungültige Abfrage ebenso). Ohne Sicht: nie.
+pub(super) fn jql_hidden(ctx: &Ctx, project: Option<i64>, jql: &str) -> bool {
+    ctx.view.is_some() && (names_hidden_key(ctx, jql) || prepare_for_agent(ctx, project, jql).is_err())
+}
+
+/// Meldung für eine Abfrage oder einen Titel des Agenten mit einem Schlüssel, den er nicht sieht (gleich, ob es ihn gibt).
+fn hidden_key_err(ctx: &Ctx, k: &str) -> ToolError {
+    ctx.bad(
+        format!("{k} nennt einen Ticket-Schlüssel, den du nicht siehst (oder den es nicht gibt)"),
+        format!("{k} names a ticket key you cannot see (or that does not exist)"),
+    )
+}
+
+/// Prüft die Abfrage wie `search_tickets` (Sicht des Agenten: nur Namen erreichbarer Projekte) und lehnt Schlüssel ab, die
+/// er nicht sieht – sonst könnte er Abfragen speichern, die er selbst nicht lesen darf (A20).
+fn check_jql(ctx: &Ctx, k: &str, project: Option<i64>, jql: &str) -> Result<(), ToolError> {
+    check_text(ctx, k, jql)?;
+    prepare_for_agent(ctx, project, jql).map_err(|e| super::query::search_err(ctx.lang, e))?;
+    if names_hidden_key(ctx, jql) {
+        return Err(hidden_key_err(ctx, k));
+    }
+    Ok(())
+}
+
+/// Ist der globale Filter Quelle eines Boards in einem Projekt, in dem der Aufrufer unter Steuern liegt (auch gesperrt oder
+/// unsichtbar)? Dann würde eine Änderung das Board des Nutzers dort ändern.
+fn feeds_foreign_board(ctx: &Ctx, filter: i64) -> bool {
+    if ctx.view.is_none() {
+        return false;
+    }
+    ordered_ids(ctx, "SELECT DISTINCT project_id FROM boards ORDER BY project_id", None)
+        .into_iter()
+        .filter(|p| ctx.level_in(*p) < McpLevel::Control)
+        .any(|p| bd::list_boards(ctx.conn, p).map(|list| list.iter().any(|b| b.config.source_filter_id == Some(filter))).unwrap_or(true))
 }
 
 fn filter_list(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
@@ -1009,7 +1121,7 @@ fn filter_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let name = req_name(&a, "name")?;
     let jql = a.req_str("jql", crate::planning::search::MAX_QUERY_CHARS)?;
     let pid = scope.as_ref().map(|p| p.id);
-    check_jql(ctx, pid, &jql)?;
+    check_jql(ctx, "jql", pid, &jql)?;
     let id = vw(ctx, flt::create_filter(ctx.conn, &flt::NewFilter { project_id: pid, name, jql }))?;
     let f = vw(ctx, flt::get_filter(ctx.conn, id))?;
     let place = scope.map(|p| p.key);
@@ -1026,9 +1138,26 @@ fn filter_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
 fn filter_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let f = get_flt(ctx, &a)?;
+    // Ein globaler Filter als Quelle eines Boards in einem Projekt, das der Agent nicht steuern darf: die Änderung träfe das
+    // Board dort (Meldung ohne Projektnamen).
+    if f.project_id.is_none() && feeds_foreign_board(ctx, f.id) {
+        return Err(ctx.err(
+            "forbidden",
+            "Der Filter ist Quelle eines Boards in einem Projekt, das du nicht steuern darfst – ändern kann ihn nur der Nutzer.",
+            "The filter feeds a board in a project you may not control – only the user can change it.",
+        ));
+    }
     let jql = a.opt_str("jql", crate::planning::search::MAX_QUERY_CHARS)?;
     if let Some(q) = &jql {
-        check_jql(ctx, f.project_id, q)?;
+        // Die alte Abfrage stünde sonst im Gegenbefehl (`undo`).
+        if jql_hidden(ctx, f.project_id, &f.jql) {
+            return Err(ctx.err(
+                "forbidden",
+                "Die Abfrage des Filters nennt etwas, das du nicht siehst – ändern kann sie nur der Nutzer (Umbenennen geht).",
+                "The filter's query names something you cannot see – only the user can change it (renaming works).",
+            ));
+        }
+        check_jql(ctx, "jql", f.project_id, q)?;
     }
     let u = flt::UpdateFilter { name: opt_name(&a, "name")?, jql };
     let mut old = Map::new();
@@ -1072,7 +1201,7 @@ fn kind_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     };
     need_at(ctx, Some(k.project_id), What::WorkKind, id)?;
     // Leerer Name: zurück zum eingebauten Namen (nur Einträge der Standardliste; sonst Fehler der Datenschicht).
-    let name = a.opt_str("name", MAX_NAME_CHARS)?.unwrap_or_default();
+    let name = a.opt_str("name", NAME_MAX)?.unwrap_or_default();
     check_name(ctx, "name", &name)?;
     pl(ctx, wk::rename_work_kind(ctx.conn, k.id, &name))?;
     let n = pl(ctx, wk::get_work_kind(ctx.conn, k.id))?;
@@ -1109,8 +1238,10 @@ pub(super) fn filter_arg(ctx: &Ctx, project: Option<&Project>, v: &Value) -> Res
         need_at(ctx, f.project_id, What::Filter, id)?;
         Ok(f)
     };
+    // Eine Abfrage, die der Agent nicht sehen darf (A20), läuft auch nicht für ihn: dieselbe Meldung wie unbekannt.
+    let visible = |f: SavedFilter| -> Result<SavedFilter, ToolError> { if jql_hidden(ctx, f.project_id, &f.jql) { Err(no_such(ctx, What::Filter, f.id)) } else { Ok(f) } };
     match v {
-        Value::Number(n) => by_id(n.as_i64().filter(|i| *i > 0).ok_or_else(|| ctx.bad("filter: Kennung oder Name", "filter: id or name"))?),
+        Value::Number(n) => visible(by_id(n.as_i64().filter(|i| *i > 0).ok_or_else(|| ctx.bad("filter: Kennung oder Name", "filter: id or name"))?)?),
         Value::String(s) => {
             let name = s.trim();
             if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
@@ -1125,10 +1256,10 @@ pub(super) fn filter_arg(ctx: &Ctx, project: Option<&Project>, v: &Value) -> Res
             }
             let want = name.to_lowercase();
             if let Some(f) = list.iter().find(|f| f.name.to_lowercase() == want) {
-                return Ok(f.clone());
+                return visible(f.clone());
             }
             match name.parse::<i64>() {
-                Ok(id) => by_id(id),
+                Ok(id) => visible(by_id(id)?),
                 Err(_) => Err(not_found_in(ctx, "Den gespeicherten Filter", "saved filter", name, list.iter().map(|f| f.name.clone()).collect())),
             }
         }
@@ -1278,10 +1409,144 @@ mod tests {
         assert!(st["undo"].is_null() && st["no_undo"].is_string());
         let e = run(&ctx, "tickets.sprint.complete", json!({"sprint": s1})).unwrap_err();
         assert_eq!(e.code, "bad_args");
+        // Ein privates Ticket im Sprint: weder genannt noch gezählt (kein Zähl-Orakel, #386)
+        let p = f.mk(f.story, "Private");
+        f.c.execute("UPDATE tickets SET private = 1 WHERE id = ?1", [p.id]).unwrap();
+        spr::move_tickets_to_sprint(&f.c, s1, &[p.id]).unwrap();
         let done = ok(&ctx, "tickets.sprint.complete", json!({"sprint": s1, "move_open_to": "next"}));
         assert_eq!(done["open_moved_to"], json!(s2));
         assert_eq!(done["open"], json!([a.key()]));
+        assert!(done.get("other_tickets").is_none() && !done.to_string().contains(&p.key()), "{done}");
         assert_eq!(spr::sprint_of(&f.c, a.id), Some(s2));
+        assert_eq!(spr::sprint_of(&f.c, p.id), Some(s2));
+    }
+
+    /// Längen wie die Datenschicht (Fund 8): Namen 80, Sprint-Ziel und Board-Beschreibung 500, Versions-Beschreibung 2000 –
+    /// jeweils `too_large` mit dem Parameternamen statt einer Meldung der Datenschicht.
+    #[test]
+    fn lengths_follow_the_data_layer() {
+        let (f, _) = setup();
+        let ctx = with(&f, None);
+        let long = |n: usize| "x".repeat(n);
+        let e = run(&ctx, "tickets.sprint.create", json!({"project": "PAN", "name": long(NAME_MAX + 1)})).unwrap_err();
+        assert_eq!(e.code, "too_large");
+        ok(&ctx, "tickets.sprint.create", json!({"project": "PAN", "name": long(NAME_MAX), "goal": long(GOAL_MAX)}));
+        let e = run(&ctx, "tickets.sprint.create", json!({"project": "PAN", "name": "S2", "goal": long(GOAL_MAX + 1)})).unwrap_err();
+        assert!(e.code == "too_large" && e.message.contains("goal"), "{}", e.message);
+        let e = run(&ctx, "tickets.board.create", json!({"project": "PAN", "name": "B", "description": long(BOARD_DESC_MAX + 1)})).unwrap_err();
+        assert!(e.code == "too_large" && e.message.contains("description"), "{}", e.message);
+        ok(&ctx, "tickets.board.create", json!({"project": "PAN", "name": "B", "description": long(BOARD_DESC_MAX)}));
+        ok(&ctx, "tickets.version.create", json!({"project": "PAN", "name": "V", "description": long(RELEASE_DESC_MAX)}));
+        assert_eq!(run(&ctx, "tickets.version.create", json!({"project": "PAN", "name": "W", "description": long(RELEASE_DESC_MAX + 1)})).unwrap_err().code, "too_large");
+    }
+
+    /// Fund 2: ein globaler Filter als Quelle eines Boards in einem Projekt unter Steuern (gesperrt oder nur lesbar) lässt sich
+    /// vom Agenten nicht ändern – die Meldung nennt das Projekt nicht.
+    #[test]
+    fn global_filter_feeding_a_foreign_board_stays_untouched() {
+        let (f, sec) = setup();
+        let admin = with(&f, None);
+        let fid = ok(&admin, "tickets.filter.create", json!({"name": "Shared", "jql": "statusCategory != done"}))["filter"]["id"].as_i64().unwrap();
+        let mut cfg = bd::default_board_for(&f.c, sec, Lang::En).unwrap().config;
+        cfg.source_filter_id = Some(fid);
+        bd::create_board(&f.c, &bd::NewBoard { project_id: sec, name: "Sec board".into(), description: String::new(), config: cfg.clone() }).unwrap();
+        let v = view(&f, sec, AreaLevel::Manage, AreaLevel::Control);
+        let ctx = with(&f, Some(&v));
+        for args in [json!({"filter": fid, "jql": "statusCategory = done"}), json!({"filter": fid, "name": "Renamed"})] {
+            let e = run(&ctx, "tickets.filter.update", args).unwrap_err();
+            assert_eq!(e.code, "forbidden");
+            assert!(!e.message.contains("SEC") && !e.message.contains("Sec board"), "{}", e.message);
+        }
+        assert_eq!(flt::get_filter(&f.c, fid).unwrap().jql, "statusCategory != done");
+        // PAN nur lesbar, Board dort: ebenso gesperrt; ohne fremdes Board geht es
+        let other = ok(&admin, "tickets.filter.create", json!({"name": "Other", "jql": "statusCategory = todo"}))["filter"]["id"].as_i64().unwrap();
+        let mut pcfg = bd::default_board_for(&f.c, f.project, Lang::En).unwrap().config;
+        pcfg.source_filter_id = Some(other);
+        bd::create_board(&f.c, &bd::NewBoard { project_id: f.project, name: "Pan board".into(), description: String::new(), config: pcfg }).unwrap();
+        let ro = view(&f, sec, AreaLevel::Read, AreaLevel::Control);
+        assert_eq!(run(&with(&f, Some(&ro)), "tickets.filter.update", json!({"filter": other, "jql": "type = Epic"})).unwrap_err().code, "forbidden");
+        ok(&ctx, "tickets.filter.update", json!({"filter": other, "jql": "type = Epic"}));
+    }
+
+    /// Fund 3 (A20): Abfragen gespeicherter Filter und Kacheln, die Unsichtbares nennen, kommen als `jql: null`
+    /// (`jql_hidden`), laufen nicht in search_tickets (not_found wie unbekannt) und lassen sich nicht anlegen.
+    #[test]
+    fn hidden_queries_never_reach_the_agent() {
+        let (f, sec) = setup();
+        let admin = with(&f, None);
+        let a = f.mk(f.story, "Visible");
+        let p = f.mk(f.story, "Private");
+        f.c.execute("UPDATE tickets SET private = 1 WHERE id = ?1", [p.id]).unwrap();
+        let mk = |name: &str, jql: &str| ok(&admin, "tickets.filter.create", json!({"name": name, "jql": jql}))["filter"]["id"].as_i64().unwrap();
+        let by_project = mk("HR open", "project = SEC AND statusCategory != done");
+        let by_key = mk("HR key", "key = SEC-1");
+        let by_private = mk("Private key", &format!("key = {}", p.key()));
+        let fine = mk("Visible key", &format!("key = {}", a.key()));
+        let v = view(&f, sec, AreaLevel::Manage, AreaLevel::Manage);
+        let ctx = with(&f, Some(&v));
+        for id in [by_project, by_key, by_private] {
+            let g = ok(&ctx, "tickets.filter.get", json!({"filter": id}));
+            assert!(g["filter"]["jql"].is_null() && g["filter"]["jql_hidden"] == json!(true), "{g}");
+            assert!(!g.to_string().contains("SEC") && !g.to_string().contains(&p.key()), "{g}");
+            let e = super::super::call(&ctx, "search_tickets", &json!({"filter": id}), true).unwrap_err();
+            let u = super::super::call(&ctx, "search_tickets", &json!({"filter": 99_999}), true).unwrap_err();
+            assert_eq!((e.code, e.message.replace(&id.to_string(), "N")), (u.code, u.message.replace("99999", "N")));
+            // Ändern der Abfrage: alte stünde im undo
+            assert_eq!(run(&ctx, "tickets.filter.update", json!({"filter": id, "jql": "type = Epic"})).unwrap_err().code, "forbidden");
+        }
+        let list = ok(&ctx, "tickets.filter.list", json!({}));
+        assert!(!list.to_string().contains("SEC"), "{list}");
+        let g = ok(&ctx, "tickets.filter.get", json!({"filter": fine}));
+        assert_eq!((g["filter"]["jql"].clone(), g["filter"]["jql_hidden"].clone()), (json!(format!("key = {}", a.key())), json!(false)));
+        // Der Nutzer sieht alles
+        assert_eq!(ok(&admin, "tickets.filter.get", json!({"filter": by_key}))["filter"]["jql"], json!("key = SEC-1"));
+        // Anlegen: unbekannter und verborgener Schlüssel melden dasselbe (kein Orakel)
+        let e1 = run(&ctx, "tickets.filter.create", json!({"name": "X", "jql": "key = SEC-1"})).unwrap_err();
+        let e2 = run(&ctx, "tickets.filter.create", json!({"name": "X", "jql": "key = ZZZ-1"})).unwrap_err();
+        assert_eq!((e1.code, e1.message.clone()), (e2.code, e2.message.clone()));
+        assert_eq!(e1.code, "bad_args");
+        // Dashboard: Kachel mit verborgener Abfrage und Titel mit fremdem Schlüssel
+        let layout = json!({"version": 1, "tiles": [
+            {"id": 1, "x": 0, "y": 0, "w": 6, "h": 8, "kind": "search", "config": {"jql": "project = SEC", "columns": [], "title": "SEC-7 follow-up"}},
+            {"id": 2, "x": 6, "y": 0, "w": 6, "h": 8, "kind": "counts", "config": {"jql": "key = SEC-2", "group_by": "status", "chart": "bar"}},
+            {"id": 3, "x": 0, "y": 8, "w": 6, "h": 8, "kind": "search", "config": {"jql": "statusCategory = done", "columns": [], "title": "Done"}}
+        ]});
+        let d = ok(&admin, "tickets.dashboard.create", json!({"name": "Global", "layout": layout}))["dashboard"]["id"].as_i64().unwrap();
+        let g = ok(&ctx, "tickets.dashboard.get", json!({"dashboard": d}));
+        let tiles = &g["dashboard"]["layout"]["tiles"];
+        assert!(tiles[0]["config"]["jql"].is_null() && tiles[0]["config"]["jql_hidden"] == json!(true) && tiles[0]["config"]["title"].is_null() && tiles[0]["config"]["title_hidden"] == json!(true), "{g}");
+        assert!(tiles[1]["config"]["jql"].is_null() && tiles[1]["config"]["jql_hidden"] == json!(true), "{g}");
+        assert_eq!((tiles[2]["config"]["jql"].clone(), tiles[2]["config"]["title"].clone()), (json!("statusCategory = done"), json!("Done")));
+        assert_eq!(g["dashboard"]["layout_editable"], json!(false));
+        assert!(!g.to_string().contains("SEC"), "{g}");
+        assert_eq!(run(&ctx, "tickets.dashboard.update", json!({"dashboard": d, "layout": {"version": 1, "tiles": []}})).unwrap_err().code, "forbidden");
+        ok(&ctx, "tickets.dashboard.update", json!({"dashboard": d, "name": "Renamed"}));
+        // Kachel des Agenten mit fremdem Schlüssel im Titel oder ungültiger Abfrage: abgelehnt
+        let bad_title = json!({"version": 1, "tiles": [{"id": 1, "x": 0, "y": 0, "w": 6, "h": 8, "kind": "search", "config": {"jql": "", "columns": [], "title": "SEC-1"}}]});
+        assert_eq!(run(&ctx, "tickets.dashboard.create", json!({"name": "T", "project": "PAN", "layout": bad_title})).unwrap_err().code, "bad_args");
+        let bad_jql = json!({"version": 1, "tiles": [{"id": 1, "x": 0, "y": 0, "w": 6, "h": 8, "kind": "counts", "config": {"jql": "project = SEC", "group_by": "status", "chart": "pie"}}]});
+        assert_eq!(run(&ctx, "tickets.dashboard.create", json!({"name": "T", "project": "PAN", "layout": bad_jql})).unwrap_err().code, "invalid_query");
+        // get_board mit verborgener Quelle: Meldung ohne Namen
+        let mut cfg = bd::default_board_for(&f.c, f.project, Lang::En).unwrap().config;
+        cfg.source_filter_id = Some(by_project);
+        bd::create_board(&f.c, &bd::NewBoard { project_id: f.project, name: "Fed".into(), description: String::new(), config: cfg }).unwrap();
+        let e = super::super::call(&ctx, "get_board", &json!({"project": "PAN", "board": "Fed"}), true).unwrap_err();
+        assert!(e.code == "forbidden" && !e.message.contains("SEC"), "{} {}", e.code, e.message);
+    }
+
+    /// Fund 7 (I18): list_versions und export_project nennen den importierten Zeitpunkt und die Zähler.
+    #[test]
+    fn imported_time_and_counts_in_list_versions_and_export() {
+        let (f, _) = setup();
+        let ctx = with(&f, None);
+        let id = ok(&ctx, "tickets.version.create", json!({"project": "PAN", "name": "0.9"}))["version"]["id"].as_i64().unwrap();
+        ok(&ctx, "tickets.version.release", json!({"version": id, "released_at": "2026-10-01"}));
+        let lv = super::super::call(&ctx, "list_versions", &json!({"project": "PAN"}), true).unwrap().result;
+        let v = &lv["versions"][0];
+        assert_eq!((v["done_at_imported"].clone(), v["released"].clone(), v["tickets"].clone()), (json!(true), json!(true), json!(0)));
+        let ex = super::super::call(&ctx, "export_project", &json!({"project": "PAN", "include": ["schema"]}), true).unwrap().result;
+        let r = &ex["schema"]["versions"][0];
+        assert_eq!((r["done_at_imported"].clone(), r["progress"]["tickets"].clone(), r["progress"]["percent"].is_number()), (json!(true), json!(0), true), "{r}");
     }
 
     #[test]

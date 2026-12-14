@@ -340,12 +340,6 @@ impl ToolPolicy {
         first
     }
 
-    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
-    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
-    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
-    /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
-    /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17), oder im Agentenmodus (#328) für eine
-    /// Rolle, die die Wissensdatenbank lesen darf (Hauptagent, Explore, Plan; `AgentEnv::knowledge_agent`).
     /// Parameter, die Chats nur mit einem Haken bekommen (#554 A: `search_tickets.filter` mit einem Struktur-Werkzeug,
     /// [`STRUCTURE_TOOLS`]) – für die Werkzeug-Definitionen und die Felder im Prompt.
     pub fn gate_params(&self, name: &str, schema: &mut serde_json::Value) {
@@ -356,11 +350,17 @@ impl ToolPolicy {
         }
     }
 
+    /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
+    /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17), oder im Agentenmodus (#328) für eine
+    /// Rolle, die die Wissensdatenbank lesen darf (Hauptagent, Explore, Plan; `AgentEnv::knowledge_agent`).
     fn checked(&self, name: &str) -> bool {
         tool_checked(&self.cfg, name)
             || (crate::knowledge::agent::TOOLS.contains(&name) && (self.agent.knowledge || (self.agent.knowledge_agent && self.agent_role.is_some_and(|r| r.may_search()))))
     }
 
+    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
+    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
+    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
     pub fn ready(&self, name: &str) -> bool {
         if !self.enabled() {
             return false;

@@ -2684,6 +2684,10 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, E
 - [ ] **Export:** `export_project {project: "PAN"}` → Seite 1 mit `schema`, `tickets_total`, `pages`, `next_page`; privates Ticket fehlt; `include: ["links"]` ohne Kommentare.
 - [ ] **Kein Orakel:** `tickets.version.update` / `tickets.board.get` mit der Kennung eines SEC-Eintrags und mit `99999` → beide `not_found` mit demselben Text (bis auf die Zahl).
 - [ ] **Zeichen:** Name mit `\u202e` → `bad_args`; Beschreibung mit Zeilenumbruch geht.
+- [ ] **Verborgene Abfragen (A20):** von Hand einen globalen Filter `project = SEC` und einen `key = SEC-1` anlegen (*Allgemein* für diesen Schritt auf *Steuern*) → `tickets.filter.get`/`list` zeigen `jql: null` mit `jql_hidden: true`, nirgends „SEC“; `search_tickets {filter: <id>}` → `not_found` wie `filter: 99999`; `tickets.filter.update` mit `jql` → `forbidden`; `tickets.filter.create` mit `key = SEC-1` und mit `key = ZZZ-1` → dieselbe `bad_args`-Meldung. Dashboard (von Hand) mit Suchkachel `project = SEC`, Titel „SEC-7“ → `tickets.dashboard.get` zeigt `jql: null`/`jql_hidden`, `title: null`/`title_hidden`, `layout_editable: false`.
+- [ ] **Fremdes Board:** den globalen Filter von Hand als Quelle eines Boards in SEC eintragen → `tickets.filter.update` (auch nur `name`) → `forbidden` ohne Projektnamen; `get_board` eines PAN-Boards mit verborgenem Filter als Quelle → `forbidden` ohne Namen.
+- [ ] **Sprint abschließen mit privatem Ticket:** ein privates Ticket im aktiven Sprint → `complete` nennt es nicht und hat kein Feld `other_tickets`.
+- [ ] **Längen:** Name mit 81 Zeichen, Sprint-Ziel oder Board-Beschreibung mit 501 → `too_large` mit dem Parameternamen; `list_versions` und `export_project` (Schema) nennen `done_at_imported`, der Export dazu `progress`.
 
 **Maus/Tastatur:**
 

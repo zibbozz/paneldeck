@@ -485,7 +485,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Read,
         expert_only: true,
-        summary: "Read one dashboard: name, scope, default flag and layout {tiles: [{id, x, y, w, h, kind, config}]} on a 12-column grid. Tile kinds: search {jql, columns, title}, sprint {project_id}, burndown {project_id}, counts {jql, group_by: status|type|priority, chart: pie|bar}, time_tracking {range: day|week, project_id}, favorites, flagged, projects.",
+        summary: "Read one dashboard: name, scope, default flag and layout {tiles: [{id, x, y, w, h, kind, config}]} on a 12-column grid. Tile kinds: search {jql, columns, title}, sprint {project_id}, burndown {project_id}, counts {jql, group_by: status|type|priority, chart: pie|bar}, time_tracking {range: day|week, project_id}, favorites, flagged, projects. A tile query or title naming something you cannot see comes as null with jql_hidden/title_hidden.",
         params: &[DASHBOARD],
     },
     Command {
@@ -526,7 +526,7 @@ pub const COMMANDS: &[Command] = &[
         area: AREA,
         level: McpLevel::Read,
         expert_only: true,
-        summary: "Read one saved filter (name, JQL query, project or global).",
+        summary: "Read one saved filter (name, JQL query, project or global). A query naming something you cannot see comes as jql null with jql_hidden true.",
         params: &[FILTER],
     },
     Command {

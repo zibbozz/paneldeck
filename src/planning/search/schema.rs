@@ -451,7 +451,6 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     reg.add(&nm("key", "Schlüssel"), FieldType::Text, false, Store::Key);
     reg.add(&nm("type", "Typ"), FieldType::Option(type_set.flat_names()), false, Store::Type(type_set));
     reg.add(&nm("status", "Status"), FieldType::Option(status_set.flat_names()), false, Store::Status(status_set));
-    reg.add(&nm("statusCategory", "Statuskategorie"), FieldType::Option(category_set.flat_names()), false, Store::Status(category_set));
     let mut title_names = vec!["summary".to_string(), "title".to_string()];
     if de {
         title_names.push("Titel".into());
@@ -594,8 +593,10 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
         }
     }
 
-    // ---- #554 A: `version` und `milestone` über alle Felder dieser Art (z. B. `milestone = "M17"`). Nach den eigenen Feldern
-    // registriert: Heißt ein eigenes Feld schon so, behält es den Namen (gespeicherte Filter bleiben gültig).
+    // ---- #554 A: `statusCategory` sowie `version` und `milestone` über alle Felder dieser Art (z. B. `milestone = "M17"`).
+    // Nach den eigenen Feldern registriert: Heißt ein eigenes Feld schon so, behält es den Namen (gespeicherte Filter bleiben
+    // gültig).
+    reg.add(&nm("statusCategory", "Statuskategorie"), FieldType::Option(category_set.flat_names()), false, Store::Status(category_set));
     if versions_on {
         for (class, kind, names) in [(Class::Version, FieldKind::Version, nm("version", "Version")), (Class::Milestone, FieldKind::Milestone, nm("milestone", "Meilenstein"))] {
             let fields: Vec<ValField> = fields_in_order.iter().filter(|f| f.kind == kind).map(|f| ValField { id: f.id, kind: f.kind }).collect();

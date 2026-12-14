@@ -63,6 +63,18 @@ pub(super) fn get_board_tool(ctx: &Ctx, v: &Value) -> R {
             }
         },
     };
+    // Quelle des Boards: ein gespeicherter Filter, dessen Abfrage der Agent nicht sehen darf (A20) – die Fehlermeldung der
+    // Abfrage nennte sonst, was er nicht sieht. Meldung ohne Namen.
+    if let Some(f) = board.config.source_filter_id {
+        let jql = crate::planning::views::filters::get_filter(ctx.conn, f).map(|f| f.jql).unwrap_or_default();
+        if super::structure_cmds::jql_hidden(ctx, Some(p.id), &jql) {
+            return Err(ctx.err(
+                "forbidden",
+                "Die Quelle des Boards (gespeicherter Filter) nennt etwas, das du nicht siehst – das Board liest nur der Nutzer.",
+                "The board's source (saved filter) names something you cannot see – only the user can read this board.",
+            ));
+        }
+    }
     if a.get("sprint").is_some() && a.get("version").is_some() {
         return Err(ctx.bad("sprint und version lassen sich nicht verbinden", "sprint and version cannot be combined"));
     }
@@ -125,9 +137,21 @@ pub(super) fn export_project_tool(ctx: &Ctx, v: &Value) -> R {
             o.remove("note");
         }
         if p.use_versions {
-            let rel = |r: &crate::planning::sprints::Release| json!({"id": r.id, "name": r.name, "description": r.description, "due": r.due_date.map(|d| d.to_string()), "done": r.done, "done_at": r.done_at});
-            schema["versions"] = Value::Array(list_versions(ctx.conn, p.id).unwrap_or_default().iter().map(rel).collect());
-            schema["milestones"] = Value::Array(list_milestones(ctx.conn, p.id).unwrap_or_default().iter().map(rel).collect());
+            // Wie list_versions: Zeitpunkt aus einem Import (I18) und Zähler (`progress`, ohne private Tickets)
+            let rel = |r: &crate::planning::sprints::Release| -> Result<Value, ToolError> {
+                Ok(json!({
+                    "id": r.id,
+                    "name": r.name,
+                    "description": r.description,
+                    "due": r.due_date.map(|d| d.to_string()),
+                    "done": r.done,
+                    "done_at": r.done_at,
+                    "done_at_imported": r.done && crate::planning::sprints::releases::release_done_imported(ctx.conn, r.kind, r.id),
+                    "progress": super::sprints::release_counts(ctx, r)?,
+                }))
+            };
+            schema["versions"] = Value::Array(list_versions(ctx.conn, p.id).unwrap_or_default().iter().map(rel).collect::<Result<_, _>>()?);
+            schema["milestones"] = Value::Array(list_milestones(ctx.conn, p.id).unwrap_or_default().iter().map(rel).collect::<Result<_, _>>()?);
         }
         if p.use_sprints {
             schema["sprints"] = Value::Array(
