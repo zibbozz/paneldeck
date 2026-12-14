@@ -2,7 +2,7 @@
 
 # Editor
 
-The **Editor** tab is a plain text editor inside Paneldeck, independent of the terminals: its own folder tree, its own tabs and splits. Open it with the **Editor** tab in the title bar or **Alt+Shift+3** (configurable in *Settings → Shortcuts*). *(Since 3.0.0.)*
+The **Editor** tab is a plain text editor inside Paneldeck, independent of the terminals: its own folder tree, its own tabs and splits. Open it with the **Editor** tab in the title bar or **Alt+Shift+4** (configurable in *Settings → Shortcuts*). *(Since 3.0.0.)*
 
 ![Editor tab with folder tree, two splits with tabs and the status bar](../images/editor.png)
 

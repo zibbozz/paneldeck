@@ -182,8 +182,8 @@ All shortcuts can be changed under *Settings → Shortcuts*.
 | `Ctrl+Shift+M` | Prompt composer |
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Jump to previous / next command |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session (also minimized ones) |
-| `Ctrl+1` / `Ctrl+2` (also `Alt+Shift+1` / `Alt+Shift+2`) | *Terminal Hub* / *Todo list* tab |
-| `Alt+Shift+3` / `Alt+Shift+4` | *Editor* / *Time* tab |
+| `Ctrl+1` / `Ctrl+2` (also `Alt+Shift+1` / `Alt+Shift+2`) | *Terminal Hub* / *Local AI* tab |
+| `Alt+Shift+3` / `Alt+Shift+4` / `Alt+Shift+5` | *Todo list* / *Editor* / *Time* tab (same order as the tabs in the title bar) |
 | `Ctrl`+click on a title bar tab | Open the tab in a new window |
 | (none) | *Reload session*, *Close all sessions* – assign a key under *Settings → Shortcuts* |
 | `Ctrl+Shift+1`…`9` (fixed) | Switch to project 1–9 |
