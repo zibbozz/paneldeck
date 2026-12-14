@@ -5316,13 +5316,32 @@ fn chat_out_actions(id: u64, o: chat_ui::ChatOut, actions: &mut Vec<Action>) {
 /// ist eine andere Kombination – sonst löste Strg+Umschalt+1 das Kürzel Strg+1 aus und Strg+AltGr+2 („²“) Strg+2.
 /// `physical`: auch die physische Taste erkennen – mit Umschalt liefert die Tastatur eine andere logische Taste
 /// (Umschalt+1 = „!“ bzw. „/“ je nach Belegung), `consume_key` sähe dann nicht `Key::Num1`.
+/// Auch das Zeichen, das derselbe Tastendruck erzeugt (`Event::Text` direkt danach, z. B. „$“ bei Alt+Umschalt+4 auf
+/// deutscher Tastatur), wird verbraucht – sonst landete es nach dem Reiterwechsel im fokussierten Textfeld (Klicktest 3.12.0:
+/// Alt+Umschalt+4 öffnete den Editor und tippte „$“ ins Dokument).
 fn consume_key_exact(i: &mut egui::InputState, m: Modifiers, k: Key, physical: bool) -> bool {
-    let before = i.events.len();
-    i.events.retain(|e| {
-        !matches!(e, Event::Key { key, physical_key, pressed: true, modifiers, .. }
-            if (*key == k || (physical && *physical_key == Some(k))) && modifiers.matches_exact(m))
+    let mut hit = false;
+    // Das nächste `Event::Text` gehört noch zum verbrauchten Tastendruck (bis zum nächsten gedrückten Key).
+    let mut eat_text = false;
+    i.events.retain(|e| match e {
+        Event::Key { key, physical_key, pressed: true, modifiers, .. }
+            if (*key == k || (physical && *physical_key == Some(k))) && modifiers.matches_exact(m) =>
+        {
+            hit = true;
+            eat_text = true;
+            false
+        }
+        Event::Key { pressed: true, .. } => {
+            eat_text = false;
+            true
+        }
+        Event::Text(_) if eat_text => {
+            eat_text = false;
+            false
+        }
+        _ => true,
     });
-    i.events.len() != before
+    hit
 }
 
 /// Nächster Bereich in Richtung `nav` vom fokussierten aus (Strg+Alt+Pfeil); `None`, wenn dort keiner liegt.
@@ -7322,6 +7341,33 @@ mod shortcut_match_tests {
         assert_eq!(run(vec![key(Key::T, Key::T, cs)], |i| consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::T, false)), (true, 0));
         // Ohne `physical` zählt nur die logische Taste
         assert_eq!(run(vec![key(Key::Exclamationmark, Key::Num1, cs)], |i| consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::Num1, false)), (false, 1));
+    }
+
+    /// Klicktest 3.12.0: Alt+Umschalt+4 (Reiter „Editor“) tippte „$“ ins Dokument – das Zeichen des verbrauchten
+    /// Tastendrucks wird mit verbraucht, Text anderer Tastendrücke bleibt.
+    #[test]
+    fn the_character_of_a_consumed_shortcut_is_consumed_too() {
+        let as_ = Modifiers::ALT | Modifiers::SHIFT;
+        let texts = |events: Vec<Event>, k: Key| {
+            let ctx = egui::Context::default();
+            let (mut hit, mut left) = (false, Vec::new());
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                hit = ctx.input_mut(|i| consume_key_exact(i, as_, k, true));
+                left = ctx.input(|i| i.events.iter().filter_map(|e| if let Event::Text(t) = e { Some(t.clone()) } else { None }).collect::<Vec<_>>());
+            });
+            (hit, left)
+        };
+        let t = |s: &str| Event::Text(s.into());
+        // Alt+Umschalt+4 („$“): Taste und Zeichen weg
+        assert_eq!(texts(vec![key(Key::Num4, Key::Num4, as_), t("$")], Key::Num4), (true, vec![]));
+        // Davor und danach getippter Text bleibt; nur das eine Zeichen direkt nach der Taste geht
+        let a = key(Key::A, Key::A, Modifiers::NONE);
+        assert_eq!(texts(vec![a.clone(), t("a"), key(Key::Num4, Key::Num4, as_), t("$"), a, t("a")], Key::Num4), (true, vec!["a".to_string(), "a".to_string()]));
+        // Ein anderer Tastendruck dazwischen: dessen Text gehört nicht zum Kürzel
+        let b = key(Key::B, Key::B, Modifiers::NONE);
+        assert_eq!(texts(vec![key(Key::Num4, Key::Num4, as_), b, t("b")], Key::Num4), (true, vec!["b".to_string()]));
+        // Nicht verbraucht (andere Taste): Text bleibt
+        assert_eq!(texts(vec![key(Key::Num5, Key::Num5, as_), t("%")], Key::Num4), (false, vec!["%".to_string()]));
     }
 
     #[test]
