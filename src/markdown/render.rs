@@ -401,13 +401,20 @@ pub(crate) fn paint_text(ui: &Ui, sel: Option<&egui::Response>, pos: Pos2, galle
         ui.painter().galley(pos, galley, color);
         return;
     };
-    // egui setzt die Markierung bei jedem Druck auf den Text zurück (auch mit der rechten Taste) und löscht sie, wenn
-    // nichts „überfahren“ ist (Klick ins Menü). Beides würde „Kopieren“ im Menü sinnlos machen: Solange die rechte
-    // Taste gedrückt oder das Menü offen ist, sieht egui den Text nur als überfahren, nicht als getroffen.
+    // egui setzt die Markierung bei jedem Druck auf den Text zurück – auch bei der rechten Taste (`any_pressed`) – und
+    // löscht sie, wenn nichts „überfahren“ ist (Klick ins Menü). Beides würde „Kopieren“ im Menü sinnlos machen.
+    // Darum sieht egui in jedem Durchgang mit rechter Taste (Druck, Loslassen, gehalten – bei echter Maus oft alles in
+    // einem Durchgang) oder offenem Menü den Text nur als überfahren: keine Klick-/Zieh-Flags und kein Zieh-Sinn
+    // (ohne ihn setzt egui bei einem Druck nichts zurück); „überfahren“ bleibt, damit nicht abgewählt wird.
+    let secondary = ui.input(|i| {
+        use egui::PointerButton::Secondary;
+        i.pointer.button_down(Secondary) || i.pointer.button_pressed(Secondary) || i.pointer.button_released(Secondary) || i.pointer.button_clicked(Secondary)
+    });
     let mut r = resp.clone();
-    let hover = if resp.context_menu_opened() { egui::response::Flags::HOVERED } else { r.flags & egui::response::Flags::HOVERED };
-    if resp.context_menu_opened() || ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
+    if secondary || resp.context_menu_opened() {
+        let hover = if resp.context_menu_opened() { egui::response::Flags::HOVERED } else { r.flags & egui::response::Flags::HOVERED };
         r.flags = (r.flags & egui::response::Flags::ENABLED) | hover;
+        r.sense = Sense::hover();
     }
     egui::text_selection::LabelSelectionState::label_text_selection(ui, &r, pos, galley, color, Stroke::NONE);
 }
@@ -1153,6 +1160,62 @@ mod tests {
         let m = s.rect_of("Copy message");
         s.click(m.center());
         assert!(s.copy_message);
+    }
+
+    /// Wie die echte Maus: Taste unten und oben im SELBEN Durchgang (SendInput kann beides in einen Frame legen).
+    fn right_click_same_frame(s: &mut Sel, pos: Pos2) {
+        s.frame(vec![egui::Event::PointerMoved(pos)]);
+        let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+        s.frame(vec![b(true), b(false)]);
+        s.frame(vec![]);
+        s.frame(vec![]);
+    }
+
+    /// Wie `right_click_same_frame`, aber Druck und Loslassen in getrennten Durchgängen ohne Zwischenzeit, Maus schon dort.
+    fn right_click_split(s: &mut Sel, pos: Pos2) {
+        s.frame(vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+        s.frame(vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        s.frame(vec![]);
+        s.frame(vec![]);
+    }
+
+    fn selection_survives_right_click(click: fn(&mut Sel, Pos2)) {
+        let mut s = Sel::new("alpha beta gamma\n\n- delta epsilon\n\nzeta eta", sel_opts());
+        let (a, z) = (s.rect_of("alpha beta gamma"), s.rect_of("zeta eta"));
+        s.drag(a.left_center() + Vec2::new(1.0, 0.0), z.right_center() - Vec2::new(1.0, 0.0));
+        let d = s.rect_of("delta epsilon");
+        click(&mut s, d.center());
+        assert!(s.shapes.iter().any(|sh| matches!(&sh.shape, egui::Shape::Text(t) if t.galley.text() == "Copy")), "Menü offen");
+        let sel = s.ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        assert!(sel, "Markierung bleibt");
+        let copy = s.rect_of("Copy");
+        s.click(copy.center());
+        s.frame(vec![]);
+        assert!(s.asked_copy);
+        let copied = s.ctrl_c();
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        assert!(copied[0].starts_with("alpha beta gamma") && copied[0].contains("delta epsilon") && copied[0].ends_with("zeta eta"), "{copied:?}");
+    }
+
+    #[test]
+    fn right_click_keeps_the_selection_when_press_and_release_share_a_frame() {
+        selection_survives_right_click(right_click_same_frame);
+    }
+
+    #[test]
+    fn right_click_keeps_the_selection_when_press_and_release_come_in_two_frames() {
+        selection_survives_right_click(right_click_split);
+    }
+
+    #[test]
+    fn right_click_without_a_selection_creates_none_so_copy_stays_disabled() {
+        for click in [right_click_same_frame as fn(&mut Sel, Pos2), right_click_split, Sel::right_click] {
+            let mut s = Sel::new("alpha beta gamma\n\nzeta eta", sel_opts());
+            let a = s.rect_of("alpha beta gamma");
+            click(&mut s, a.center());
+            assert!(s.shapes.iter().any(|sh| matches!(&sh.shape, egui::Shape::Text(t) if t.galley.text() == "Copy")), "Menü offen");
+            assert!(!s.ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection(), "keine Markierung");
+        }
     }
 
     #[test]
