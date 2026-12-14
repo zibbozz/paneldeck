@@ -28,7 +28,7 @@ use crate::planning::time_entries::{delete_time_entry, edit_time_entry, get_time
 use crate::planning::types::TicketType;
 use crate::planning::workflow::workflow_statuses;
 use chrono::NaiveDateTime;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Höchstens so viele Tickets je `create_tickets`.
 pub const MAX_BATCH: usize = 100;
@@ -43,6 +43,9 @@ const CREATE_PARAMS: [&str; 15] =
 const ITEM_PARAMS: [&str; 17] = [
     "type", "title", "parent", "fields", "description", "due", "labels", "status", "created_at", "resolved_at", "version", "milestone", "sprint", "external_id", "comments", "links", "ref",
 ];
+/// Parameter eines Kommentars bzw. einer Verknüpfung in einem Element von `create_tickets`.
+const COMMENT_PARAMS: [&str; 3] = ["body", "original_author", "original_date"];
+const LINK_PARAMS: [&str; 5] = ["type", "to_ticket", "url", "branch", "repo"];
 const UPDATE_PARAMS: [&str; 15] =
     ["ticket", "title", "fields", "description", "due", "labels", "parent", "type", "status_map", "rank_before", "rank_after", "version", "milestone", "sprint", "external_id"];
 const UPDATE_CHANGES: [&str; 13] = ["title", "fields", "description", "due", "labels", "parent", "type", "rank_before", "rank_after", "version", "milestone", "sprint", "external_id"];
@@ -309,7 +312,7 @@ fn ref_arg(ctx: &Ctx, a: &Args) -> Result<Option<String>, ToolError> {
     }
     let looks_like_key = r.split_once('-').is_some_and(|(p, n)| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()) && p.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     if looks_like_key {
-        return Err(ctx.bad("ref darf nicht wie ein Ticket-Schlüssel aussehen (z. B. „item-1“ statt „PAN-1“ wählen)", "ref must not look like a ticket key (use e.g. “item_1” instead of “PAN-1”)"));
+        return Err(ctx.bad("ref darf nicht wie ein Ticket-Schlüssel aussehen (z. B. „item_1“ statt „PAN-1“ wählen)", "ref must not look like a ticket key (use e.g. “item_1” instead of “PAN-1”)"));
     }
     Ok(Some(r))
 }
@@ -361,6 +364,23 @@ pub(super) fn create_tickets_tool(ctx: &Ctx, v: &Value) -> R {
     if items.len() > MAX_BATCH {
         return Err(ctx.err("too_large", format!("items: höchstens {MAX_BATCH} Tickets je Aufruf"), format!("items: at most {MAX_BATCH} tickets per call")));
     }
+    // Vorprüfung (Review #554): Form und Grenzen aller Elemente (Parameter, ref, Anzahl und Form von comments/links) in
+    // einem Durchgang, bevor etwas in die Datenbank geht.
+    let mut seen: HashSet<String> = HashSet::new();
+    for (i, item) in items.iter().enumerate() {
+        let ia = args(ctx, item, &ITEM_PARAMS).map_err(|e| item_err(ctx, i, None, e))?;
+        let rf = ref_arg(ctx, &ia).map_err(|e| item_err(ctx, i, None, e))?;
+        let at = |e: ToolError| item_err(ctx, i, rf.as_deref(), e);
+        if rf.as_ref().is_some_and(|r| !seen.insert(r.clone())) {
+            return Err(at(ctx.bad("Dieser ref kommt schon in einem früheren Element vor", "this ref is already used by an earlier item")));
+        }
+        for c in obj_list(ctx, &ia, "comments", MAX_ITEM_COMMENTS).map_err(at)? {
+            args(ctx, c, &COMMENT_PARAMS).map_err(at)?;
+        }
+        for l in obj_list(ctx, &ia, "links", MAX_ITEM_LINKS).map_err(at)? {
+            args(ctx, l, &LINK_PARAMS).map_err(at)?;
+        }
+    }
     let created: Vec<(Ticket, Option<String>)> = in_tx(ctx, || {
         let mut refs: HashMap<String, i64> = HashMap::new();
         let mut out: Vec<(Ticket, Option<String>)> = Vec::new();
@@ -369,17 +389,13 @@ pub(super) fn create_tickets_tool(ctx: &Ctx, v: &Value) -> R {
             let ia = args(ctx, item, &ITEM_PARAMS).map_err(|e| item_err(ctx, i, None, e))?;
             let rf = ref_arg(ctx, &ia).map_err(|e| item_err(ctx, i, None, e))?;
             let at = |e: ToolError| item_err(ctx, i, rf.as_deref(), e);
-            if rf.as_ref().is_some_and(|r| refs.contains_key(r)) {
-                return Err(at(ctx.bad("Dieser ref kommt schon in einem früheren Element vor", "this ref is already used by an earlier item")));
-            }
             let t = create_one(ctx, &ia, &p, &refs).map_err(at)?;
             for c in obj_list(ctx, &ia, "comments", MAX_ITEM_COMMENTS).map_err(at)? {
-                let ca = args(ctx, c, &["body", "original_author", "original_date"]).map_err(at)?;
+                let ca = args(ctx, c, &COMMENT_PARAMS).map_err(at)?;
                 let body = ca.req_str("body", MAX_TEXT_CHARS).map_err(at)?;
                 let (author, date) = original_args(ctx, &ca).map_err(at)?;
                 tk(ctx, add_comment_original(ctx.conn, t.id, &body, author.as_deref(), date.as_deref(), &ctx.source)).map_err(at)?;
             }
-            obj_list(ctx, &ia, "links", MAX_ITEM_LINKS).map_err(at)?;
             if let Some(r) = &rf {
                 refs.insert(r.clone(), t.id);
             }
@@ -391,7 +407,7 @@ pub(super) fn create_tickets_tool(ctx: &Ctx, v: &Value) -> R {
             let (t, rf) = &out[i];
             let at = |e: ToolError| item_err(ctx, i, rf.as_deref(), e);
             for l in obj_list(ctx, &ia, "links", MAX_ITEM_LINKS).map_err(at)? {
-                let la = args(ctx, l, &["type", "to_ticket", "url", "branch", "repo"]).map_err(at)?;
+                let la = args(ctx, l, &LINK_PARAMS).map_err(at)?;
                 let (kind, target, _shown) = link_target(ctx, &la, &refs).map_err(at)?;
                 let lt = pick_link_type(ctx, la.opt_str("type", MAX_NAME_CHARS).map_err(at)?.as_deref(), kind).map_err(at)?;
                 tk(ctx, add_link(ctx.conn, t.id, lt.id, target, &ctx.source)).map_err(at)?;
@@ -441,7 +457,9 @@ fn mapped_status(ctx: &Ctx, a: &Args, t: &Ticket) -> Result<Option<i64>, ToolErr
 }
 
 /// Typwechsel im selben Projekt: keine verlorenen Werte, keine gelöste Hierarchie; Status über `status_map` oder Startstatus.
-fn change_type(ctx: &Ctx, a: &Args, t: &Ticket) -> Result<bool, ToolError> {
+/// Bei einem Wechsel (`true`) sind `fields`, `description`/`due`/`labels`, `external_id`, `version` und `milestone` schon
+/// gesetzt.
+fn change_type(ctx: &Ctx, a: &Args, t: &Ticket, p: &Project) -> Result<bool, ToolError> {
     let Some(tn) = nonempty(a.opt_str("type", MAX_NAME_CHARS)?) else {
         if a.has("status_map") {
             return Err(ctx.bad("status_map gehört nur zu type", "status_map only goes with type"));
@@ -477,8 +495,14 @@ fn change_type(ctx: &Ctx, a: &Args, t: &Ticket) -> Result<bool, ToolError> {
             details: Some(json!({"parent_removed": pv.parent_removed, "detaches_children": !pv.detached_children.is_empty()})),
         });
     }
+    // Werte des Aufrufs gegen die Felder des Zieltyps (Review #554): sie gehen in den Wechsel selbst, damit ein Pflichtfeld
+    // des Zieltyps im selben Aufruf gefüllt werden kann (sonst schlüge der Wechsel immer mit `required_missing` fehl).
+    let target = pl(ctx, list_fields(ctx.conn, ty.id))?;
+    let mut values = parse_fields(ctx, a, &target)?;
+    builtin_args(ctx, a, &target, &mut values)?;
+    content_values(ctx, a, p, &target, &mut values)?;
     let status = mapped_status(ctx, a, t)?;
-    tk(ctx, change_type_to_status(ctx.conn, t.id, ty.id, &[], status, &ctx.source))?;
+    tk(ctx, change_type_to_status(ctx.conn, t.id, ty.id, &values, status, &ctx.source))?;
     Ok(true)
 }
 
@@ -522,16 +546,23 @@ pub(super) fn update_ticket_tool(ctx: &Ctx, v: &Value) -> R {
     }
     let p = pl(ctx, get_project(ctx.conn, t.project_id))?;
     let changed = in_tx(ctx, || {
-        let mut changed = change_type(ctx, &a, &t)?;
+        let type_changed = change_type(ctx, &a, &t, &p)?;
+        let mut changed = type_changed;
         let t = tk(ctx, get_ticket(ctx.conn, t.id))?;
         let title = match a.get("title") {
             Some(_) => Some(a.req_str("title", 1_000)?),
             None => None,
         };
-        let fields = pl(ctx, list_fields(ctx.conn, t.type_id))?;
-        let mut values = parse_fields(ctx, &a, &fields)?;
-        builtin_args(ctx, &a, &fields, &mut values)?;
-        content_values(ctx, &a, &p, &fields, &mut values)?;
+        // nach einem Typwechsel sind die Werte schon gesetzt (change_type)
+        let values = if type_changed {
+            Vec::new()
+        } else {
+            let fields = pl(ctx, list_fields(ctx.conn, t.type_id))?;
+            let mut values = parse_fields(ctx, &a, &fields)?;
+            builtin_args(ctx, &a, &fields, &mut values)?;
+            content_values(ctx, &a, &p, &fields, &mut values)?;
+            values
+        };
         if title.is_some() || !values.is_empty() {
             changed |= tk(ctx, update_ticket(ctx.conn, t.id, &TicketUpdate { title, values }, &ctx.source))?.is_some();
         }
@@ -639,6 +670,12 @@ pub(super) fn unlink_ticket_tool(ctx: &Ctx, v: &Value) -> R {
     if !visible {
         return Err(nf());
     }
+    // Rechte (Review #554): eine Verknüpfung, die von einem anderen Ticket ausgeht, gehört zu dessen Projekt – lösen nur
+    // mit Steuern auch dort (sonst könnte ein Agent mit Lesen in B die Verknüpfung B-1 → A-1 über A-1 löschen).
+    if rec.from_ticket_id != t.id {
+        let from = get_ticket(ctx.conn, rec.from_ticket_id).map_err(|_| nf())?;
+        ctx.check_project(from.project_id, McpLevel::Control)?;
+    }
     let lt = pl(ctx, crate::planning::link_types::get_link_type(ctx.conn, rec.link_type_id))?;
     let undo = link_undo(ctx, &rec, &lt);
     tk(ctx, remove_link(ctx.conn, rec.id, &ctx.source))?;
@@ -737,7 +774,16 @@ pub(super) fn restore_ticket_tool(ctx: &Ctx, v: &Value) -> R {
         Err(e) if e.is_not_found() => return Err(nf()),
         Err(e) => return Err(ticket_err(ctx.lang, e)),
     };
-    ctx.check_project(t.project_id, McpLevel::Control)?;
+    // Unter Steuern (Review #554): ein Ticket im Papierkorb antwortet wie ein unbekanntes – sonst verriete `forbidden`,
+    // dass es den Schlüssel im Papierkorb gibt. Sichtbare Tickets dürfen `forbidden` sagen (der Agent sieht sie ohnehin).
+    if ctx.level_in(t.project_id) < McpLevel::Control {
+        if t.trashed {
+            return Err(nf());
+        }
+        ctx.check_project(t.project_id, McpLevel::Control)?;
+    }
+    // Die Todo-Liste (System-Projekt) ist im Expertenmodus schreibgeschützt – wie bei delete_ticket.
+    system_check(ctx, &pl(ctx, get_project(ctx.conn, t.project_id))?)?;
     if !t.trashed {
         return Err(ctx.bad(format!("{} liegt nicht im Papierkorb", t.key()), format!("{} is not in the trash", t.key())));
     }

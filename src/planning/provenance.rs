@@ -12,7 +12,7 @@
 use super::access::Origin;
 use super::history::{self, HistoryField, Source};
 use super::ticket_error::TRes;
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub const MIGRATION: &str = "
@@ -30,15 +30,15 @@ pub const MAX_AUTHOR_CHARS: usize = 100;
 /// Gespeichertes Datumsformat (wie `common::now`).
 pub const ISO: &str = "%Y-%m-%dT%H:%M:%S";
 
-/// Ein Datum aus einem Fremdsystem: `JJJJ-MM-TT` (= 00:00) oder `JJJJ-MM-TTTHH:MM[:SS]` (auch mit Leerzeichen statt `T`).
+/// Ein Datum aus einem Fremdsystem: `JJJJ-MM-TT` (= 00:00) oder `JJJJ-MM-TTTHH:MM[:SS]` (auch mit Leerzeichen statt `T`),
+/// frühestens 1970 (wie die Erledigt-Zeitpunkte von Versionen, #554 Teil A).
 pub fn parse_past(s: &str) -> Option<NaiveDateTime> {
     let t = s.trim().replacen(' ', "T", 1);
-    for f in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"] {
-        if let Ok(d) = NaiveDateTime::parse_from_str(&t, f) {
-            return Some(d);
-        }
-    }
-    chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0))
+    let d = ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"]
+        .iter()
+        .find_map(|f| NaiveDateTime::parse_from_str(&t, f).ok())
+        .or_else(|| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)))?;
+    (d.year() >= 1970).then_some(d)
 }
 
 /// Import-Angaben eines Tickets.
@@ -98,6 +98,10 @@ mod tests {
         assert_eq!(d(" 2024-03-01 09:30:15 ").as_deref(), Some("2024-03-01T09:30:15"));
         assert_eq!(d("01.03.2024"), None);
         assert_eq!(d("gestern"), None);
+        // frühestens 1970 (Review #554, wie Teil A)
+        assert_eq!(d("1970-01-01").as_deref(), Some("1970-01-01T00:00:00"));
+        assert_eq!(d("1969-12-31T23:59"), None);
+        assert_eq!(d("0001-01-01"), None);
     }
 
     #[test]

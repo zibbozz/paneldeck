@@ -314,11 +314,31 @@ fn run(conn: &Connection, doc: &ProjectDoc, key: &str, renumber: bool, progress:
         };
         check_ts(w, &t.created_at)?;
         check_ts(w, &t.updated_at)?;
+        for d in [&t.imported_at, &t.resolved_at].into_iter().flatten() {
+            check_ts(w, d)?;
+        }
         let number = if renumber { i as i64 + 1 } else { t.number };
         conn.prepare_cached(
-            "INSERT INTO tickets (project_id, number, type_id, title, status_id, parent_id, rank, flagged, starred, created_at, updated_at, archived, private, origin, origin_detail) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO tickets (project_id, number, type_id, title, status_id, parent_id, rank, flagged, starred, created_at, updated_at, archived, private, origin, origin_detail, imported_at, resolved_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )?
-        .execute(params![pid, number, type_id, title, status, t.rank, t.flagged as i64, t.starred as i64, t.created_at, t.updated_at, t.archived as i64, t.private as i64, crate::planning::access::Origin::parse(t.origin.as_deref().unwrap_or("user")).as_str(), t.origin_detail])?;
+        .execute(params![
+            pid,
+            number,
+            type_id,
+            title,
+            status,
+            t.rank,
+            t.flagged as i64,
+            t.starred as i64,
+            t.created_at,
+            t.updated_at,
+            t.archived as i64,
+            t.private as i64,
+            crate::planning::access::Origin::parse(t.origin.as_deref().unwrap_or("user")).as_str(),
+            t.origin_detail,
+            t.imported_at,
+            t.resolved_at
+        ])?;
         let id = conn.last_insert_rowid();
         map.tickets.insert(t.number, id);
         real_type.insert(t.number, type_id);
@@ -393,13 +413,23 @@ fn run(conn: &Connection, doc: &ProjectDoc, key: &str, renumber: bool, progress:
             }
             check_ts(w, &c.created_at)?;
             check_ts(w, &c.updated_at)?;
-            conn.prepare_cached("INSERT INTO comments (ticket_id, body, created_at, updated_at, origin, origin_detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?.execute(params![
+            // Originalautor/-datum (#554): Fremdeingabe – geprüft wie bei add_comment
+            let author = c.original_author.as_deref().map(str::trim).filter(|a| !a.is_empty());
+            if author.is_some_and(|a| a.chars().count() > crate::planning::provenance::MAX_AUTHOR_CHARS || a.chars().any(char::is_control) || crate::commands::names::has_bad_char(a)) {
+                return Err(BackupError::At(w(), Problem::OriginalAuthor));
+            }
+            if let Some(d) = &c.original_date {
+                check_ts(w, d)?;
+            }
+            conn.prepare_cached("INSERT INTO comments (ticket_id, body, created_at, updated_at, origin, origin_detail, original_author, original_date) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?.execute(params![
                 id,
                 body,
                 c.created_at,
                 c.updated_at,
                 crate::planning::access::Origin::parse(c.origin.as_deref().unwrap_or("user")).as_str(),
-                c.origin_detail
+                c.origin_detail,
+                author,
+                c.original_date
             ])?;
             report.comments += 1;
         }

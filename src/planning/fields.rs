@@ -157,11 +157,23 @@ pub const MAX_EXTERNAL_ID_CHARS: u32 = 100;
 /// Längste Link-Vorlage.
 pub const MAX_URL_TEMPLATE_CHARS: usize = 500;
 
-/// Prüft eine Link-Vorlage der externen Kennung: http/https, enthält `{id}`, ohne Leerraum und täuschende Zeichen.
+/// Prüft eine Link-Vorlage der externen Kennung: http/https, ein fester Host, `{id}` erst danach (Pfad, Abfrage, Anker –
+/// nie in Host, Port oder Anmeldedaten, sonst bestimmte die Kennung das Ziel), ohne Leerraum und täuschende Zeichen.
 pub fn valid_url_template(t: &str) -> bool {
     let lower = t.to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://"))
-        && t.contains("{id}")
+    let scheme = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return false;
+    };
+    let rest = &t[scheme..];
+    let Some(end) = rest.find(['/', '?', '#']) else { return false };
+    let authority = &rest[..end];
+    !authority.is_empty()
+        && !authority.contains('{')
+        && rest[end..].contains("{id}")
         && t.chars().count() <= MAX_URL_TEMPLATE_CHARS
         && !t.chars().any(|c| c.is_whitespace() || c.is_control())
         && !crate::commands::names::has_bad_char(t)
@@ -545,7 +557,7 @@ pub fn create_field(conn: &Connection, n: &NewField) -> Res<i64> {
     // externe Kennung (#554): immer mit dem Schlüssel `external_id` (höchstens eines je Typ), nur als Textfeld
     let external = n.options.external_id == Some(true);
     if external && n.kind != FieldKind::Text {
-        return Err(PlanError::Options(OptionsProblem::UrlTemplate));
+        return Err(PlanError::Options(OptionsProblem::ExternalIdMark));
     }
     let n = &NewField { key: if external { Some(EXTERNAL_ID_KEY.to_string()) } else { n.key.clone() }, ..n.clone() };
     if !external && n.key.as_deref() == Some(EXTERNAL_ID_KEY) {
@@ -610,6 +622,17 @@ pub fn update_field(conn: &Connection, id: i64, u: &UpdateField) -> Res<()> {
         None => cur.name.clone(),
     };
     let mut options = u.options.clone().unwrap_or_else(|| cur.options.clone());
+    // Markierung „externe Kennung“ (Review #554): unveränderlich wie die Art. Fehlt sie in den neuen Optionen, bleibt sie
+    // (z. B. nur `url_template` ändern); eine ausdrücklich abweichende Angabe wird abgelehnt.
+    match options.external_id {
+        None if cur.is_external_id() => options.external_id = Some(true),
+        None => {}
+        Some(m) if m == cur.is_external_id() => {}
+        Some(_) => return Err(PlanError::Options(OptionsProblem::ExternalIdMark)),
+    }
+    if options.external_id == Some(false) {
+        options.external_id = None;
+    }
     validate_options(conn, t.project_id, cur.kind, &mut options)?;
     let default = match &u.default_value {
         Some(d) => d.clone(),
@@ -1008,5 +1031,40 @@ mod tests {
         o.values.push(OptionValue::new("c"));
         update_field(&c, id, &UpdateField { options: Some(o), ..Default::default() }).unwrap();
         assert_eq!(get_field(&c, id).unwrap().options.values.iter().map(|v| v.id).collect::<Vec<_>>(), vec![2, 3]);
+    }
+
+    #[test]
+    fn the_external_id_marker_is_fixed_and_the_link_template_keeps_the_host() {
+        // Review #554: die Markierung lässt sich weder nachträglich setzen noch still entfernen; an Nicht-Textfeldern gibt es sie nicht.
+        let c = db();
+        let (_p, t) = setup(&c);
+        let ext = |o: FieldOptions| FieldOptions { external_id: Some(true), ..o };
+        let mut n = NewField::new(t, "Jira", FieldKind::Text);
+        n.options = ext(FieldOptions { url_template: Some("https://j.example/browse/{id}".into()), ..Default::default() });
+        let id = create_field(&c, &n).unwrap();
+        // ohne Markierung in den neuen Optionen: sie bleibt (nur die Vorlage ändert sich)
+        update_field(&c, id, &UpdateField { options: Some(FieldOptions { url_template: Some("https://j.example/i?k={id}".into()), ..Default::default() }), ..Default::default() }).unwrap();
+        let f = get_field(&c, id).unwrap();
+        assert!(f.is_external_id() && f.options.url_template.as_deref() == Some("https://j.example/i?k={id}"));
+        let off = FieldOptions { external_id: Some(false), ..Default::default() };
+        assert_eq!(update_field(&c, id, &UpdateField { options: Some(off.clone()), ..Default::default() }), Err(PlanError::Options(OptionsProblem::ExternalIdMark)));
+        assert!(get_field(&c, id).unwrap().is_external_id());
+        // ein normales Textfeld wird keine externe Kennung
+        let plain = create_field(&c, &NewField::new(t, "Note", FieldKind::Text)).unwrap();
+        assert_eq!(update_field(&c, plain, &UpdateField { options: Some(ext(FieldOptions::default())), ..Default::default() }), Err(PlanError::Options(OptionsProblem::ExternalIdMark)));
+        update_field(&c, plain, &UpdateField { options: Some(off), ..Default::default() }).unwrap();
+        assert!(!get_field(&c, plain).unwrap().is_external_id());
+        // nur als Textfeld (eigene Meldung, nicht die der Link-Vorlage)
+        let mut n = NewField::new(t, "Num", FieldKind::Number);
+        n.options = ext(FieldOptions::default());
+        assert_eq!(create_field(&c, &n), Err(PlanError::Options(OptionsProblem::ExternalIdMark)));
+        // Link-Vorlage: {id} erst nach dem Host
+        for ok in ["https://j.example/{id}", "http://j.example:8080/x/{id}", "https://j.example?q={id}", "https://j.example/#/{id}", "HTTPS://J.example/{id}"] {
+            assert!(valid_url_template(ok), "{ok}");
+        }
+        for bad in ["https://{id}/", "https://{id}.example/x", "https://u:{id}@h.example/", "https://h.example:{id}/", "https:///{id}", "https://h.example", "https://h.example/", "ftp://h/{id}", "javascript:{id}"] {
+            assert!(!valid_url_template(bad), "{bad}");
+        }
+        assert_eq!(external_url(&FieldOptions { url_template: Some("https://{id}/".into()), ..Default::default() }, "evil.example"), None);
     }
 }

@@ -375,3 +375,114 @@ fn field_create_knows_the_external_id_kind() {
     assert_ne!(e.code, "");
     ok(&f, "create_ticket", json!({"project": "PAN", "type": "Epic", "title": "x", "external_id": "J-1"}));
 }
+
+/// Sicht mit festen Stufen je Ticket-Projekt (ohne Umweg über Seitenleisten-Projekte).
+fn levels(projects: &[(i64, crate::mcp::McpLevel)]) -> crate::access::AgentView {
+    crate::access::AgentView { projects: projects.iter().copied().collect(), ..Default::default() }
+}
+
+#[test]
+fn unlink_ticket_needs_control_where_the_link_starts() {
+    // Review #554: Steuern in PAN, Lesen in OTH; der Nutzer legte OTH-1 → PAN-1 an. Über PAN-1 darf der Agent sie nicht lösen.
+    use crate::mcp::McpLevel;
+    let f = setup();
+    let oth = f.other_project("OTH");
+    let a = f.mk(f.story, "A");
+    let b = ok(&f, "create_ticket", json!({"project": "OTH", "type": "User Story", "title": "B"})).result["ticket"]["key"].as_str().unwrap().to_string();
+    let id = ok(&f, "link_ticket", json!({"ticket": b, "to_ticket": a.key()})).result["link_id"].as_i64().unwrap();
+    let read_in_oth = levels(&[(f.project, McpLevel::Control), (oth, McpLevel::Read)]);
+    let c = Ctx { view: Some(&read_in_oth), ..ctx(&f) };
+    for v in [json!({"ticket": a.key(), "link": id}), json!({"ticket": a.key(), "type": "relates", "to_ticket": b})] {
+        assert_eq!(call(&c, "unlink_ticket", &v, true).unwrap_err().code, "forbidden", "{v}");
+    }
+    assert_eq!(count(&f, "SELECT COUNT(*) FROM links"), 1, "nichts gelöst");
+    // Eine Verknüpfung, die von PAN-1 ausgeht, löst er auch mit Lesen am Ziel
+    let own = ok(&f, "link_ticket", json!({"ticket": a.key(), "to_ticket": b, "type": "blocks"})).result["link_id"].as_i64().unwrap();
+    assert!(call(&c, "unlink_ticket", &json!({"ticket": a.key(), "link": own}), true).is_ok());
+    // Mit Steuern auch in OTH: erlaubt
+    let control = levels(&[(f.project, McpLevel::Control), (oth, McpLevel::Control)]);
+    let c = Ctx { view: Some(&control), ..ctx(&f) };
+    assert!(call(&c, "unlink_ticket", &json!({"ticket": a.key(), "link": id}), true).is_ok());
+    assert_eq!(count(&f, "SELECT COUNT(*) FROM links"), 0);
+}
+
+#[test]
+fn a_type_change_can_fill_a_required_field_of_the_target_type() {
+    // Review #554: ohne Werte gegen den Zieltyp schlug ein Wechsel auf einen Typ mit Pflichtfeld immer fehl.
+    let f = setup();
+    let must = f.add_field(f.task, "Component", FieldKind::Text, FieldOptions::default(), true);
+    let t = f.mk(f.story, "S");
+    let dev = crate::planning::types::get_type(&f.c, f.task).unwrap().display(Lang::En);
+    let e = fail(&f, "update_ticket", json!({"ticket": t.key(), "type": dev}));
+    assert_eq!(e.code, "required_missing");
+    let d = ok(&f, "update_ticket", json!({"ticket": t.key(), "type": dev, "title": "S2", "fields": {"Component": "core"}, "description": "Text"}));
+    assert_eq!(d.result["changed"], true);
+    let g = ok(&f, "get_ticket", json!({"ticket": t.key()})).result;
+    assert_eq!((g["type"].as_str(), g["title"].as_str(), g["description"].as_str()), (Some(dev.as_str()), Some("S2"), Some("Text")));
+    let stored = crate::planning::values::get_value(&f.c, t.id, &must).unwrap();
+    assert_eq!(stored, Some(json!("core")));
+    // ein Feld, das nur der alte Typ hat, ist beim Wechsel unbekannt
+    let s = f.mk(f.story, "S3");
+    assert_eq!(fail(&f, "update_ticket", json!({"ticket": s.key(), "type": dev, "fields": {"Tracker": "x", "Component": "c"}})).code, "bad_args");
+}
+
+#[test]
+fn restore_ticket_is_no_oracle_and_leaves_the_todo_list_alone() {
+    use crate::mcp::McpLevel;
+    let f = setup();
+    let t = f.mk(f.story, "T");
+    crate::planning::access::trash_ticket(&f.c, t.id, &Source::ui()).unwrap();
+    let same = |e: ToolError, key: &str| e.message.replace(key, "K");
+    // Lesen: ein Ticket im Papierkorb antwortet wie ein unbekanntes
+    let read = levels(&[(f.project, McpLevel::Read)]);
+    let c = Ctx { view: Some(&read), ..ctx(&f) };
+    let trashed = call(&c, "restore_ticket", &json!({"ticket": t.key()}), true).unwrap_err();
+    let unknown = call(&c, "restore_ticket", &json!({"ticket": "PAN-999"}), true).unwrap_err();
+    assert_eq!((trashed.code, unknown.code), ("not_found", "not_found"));
+    assert_eq!(same(trashed, &t.key()), same(unknown, "PAN-999"), "kein Orakel");
+    // ein sichtbares Ticket darf forbidden sagen
+    let v = f.mk(f.story, "V");
+    assert_eq!(call(&c, "restore_ticket", &json!({"ticket": v.key()}), true).unwrap_err().code, "forbidden");
+    // Steuern, aber privat: ebenfalls wie unbekannt
+    let p = f.mk(f.story, "P");
+    crate::planning::access::set_ticket_private(&f.c, p.id, true, &Source::ui()).unwrap();
+    crate::planning::access::trash_ticket(&f.c, p.id, &Source::ui()).unwrap();
+    let control = levels(&[(f.project, McpLevel::Control)]);
+    let c = Ctx { view: Some(&control), ..ctx(&f) };
+    let private = call(&c, "restore_ticket", &json!({"ticket": p.key()}), true).unwrap_err();
+    let unknown = call(&c, "restore_ticket", &json!({"ticket": "PAN-999"}), true).unwrap_err();
+    assert_eq!(private.code, "not_found");
+    assert_eq!(same(private, &p.key()), same(unknown, "PAN-999"));
+    assert!(call(&c, "restore_ticket", &json!({"ticket": t.key()}), true).is_ok(), "Steuern: geht");
+    // System-Projekt (Todo-Liste): schreibgeschützt wie bei delete_ticket
+    let (pid, tid) = crate::planning::todo_bridge::todo_project(&f.c).unwrap();
+    f.c.execute("INSERT INTO tickets (project_id, number, type_id, title, created_at, updated_at) VALUES (?1, 1, ?2, 'card', '2026-01-01T00:00:00', '2026-01-01T00:00:00')", rusqlite::params![pid, tid]).unwrap();
+    let id = f.c.last_insert_rowid();
+    crate::planning::access::trash_ticket(&f.c, id, &Source::ui()).unwrap();
+    let key = crate::planning::tickets::get_ticket(&f.c, id).unwrap().key();
+    assert_eq!(fail(&f, "restore_ticket", json!({"ticket": key})).code, "forbidden");
+    assert!(crate::planning::tickets::get_ticket(&f.c, id).unwrap().trashed, "bleibt im Papierkorb");
+}
+
+#[test]
+fn create_tickets_checks_every_item_before_writing() {
+    // Review #554: Grenzen und Form von comments/links aller Elemente vor der Datenbank-Arbeit
+    let f = setup();
+    let before = count(&f, "SELECT COUNT(*) FROM tickets");
+    let links: Vec<Value> = (0..21).map(|i| json!({"url": format!("https://example.org/{i}"), "type": "see"})).collect();
+    let e = fail(&f, "create_tickets", json!({"project": "PAN", "items": [{"type": "Nope", "title": "a"}, {"type": "Epic", "title": "b", "links": links}]}));
+    assert_eq!((e.code, e.details.as_ref().unwrap()["index"].as_i64()), ("too_large", Some(1)), "{e:?}");
+    let e = fail(&f, "create_tickets", json!({"project": "PAN", "items": [{"type": "Nope", "title": "a"}, {"type": "Epic", "title": "b", "comments": [{"body": "x", "author": "y"}]}]}));
+    assert_eq!((e.code, e.details.as_ref().unwrap()["index"].as_i64()), ("bad_args", Some(1)), "{e:?}");
+    let e = fail(&f, "create_tickets", json!({"project": "PAN", "items": [{"type": "Nope", "title": "a"}, {"type": "Epic", "title": "b", "links": ["x"]}]}));
+    assert_eq!(e.details.as_ref().unwrap()["index"].as_i64(), Some(1));
+    assert_eq!(count(&f, "SELECT COUNT(*) FROM tickets"), before);
+}
+
+#[test]
+fn the_german_ref_hint_suggests_a_valid_ref() {
+    let f = setup();
+    let c = Ctx { lang: Lang::De, ..ctx(&f) };
+    let e = call(&c, "create_tickets", &json!({"project": "PAN", "items": [{"ref": "PAN-9", "type": "Epic", "title": "y"}]}), true).unwrap_err();
+    assert!(e.message.contains("„item_1“"), "{}", e.message);
+}

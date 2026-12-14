@@ -29,7 +29,7 @@ Optionen mit Wert lassen sich auch als `--option=wert` schreiben (`--profile=arb
 | `--no-update-check` | Keine automatische Update-Prüfung für diesen Start |
 | `--version` | Version ausgeben und beenden |
 | `--help`, `-h`, `-?` | Hilfe ausgeben und beenden |
-| `<ordner>` | Ein einzelner Ordner ohne Option wirkt wie `--open <ordner>` |
+| `<ordner>` | Ein einzelner Ordner ohne Option wirkt wie `--open <ordner>` (ein Ordner namens `mcp` oder `tickets` braucht einen Pfad wie `.\tickets`) |
 | `mcp` | Agenten-Schnittstelle (MCP-Server über stdin/stdout) |
 
 `--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm. `--statusline` (seit 3.6.0) ist der Statuszeilen-Befehl von Claude Code, den Paneldeck einträgt, wenn *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* an ist: Er liest das Statuszeilen-JSON von Claude aus stdin, meldet die Zahlen an den Hub und gibt die bisherige Statuszeile aus (oder eine kurze eigene). Zum Aufruf von Hand ist er nicht gedacht.
@@ -132,7 +132,7 @@ Liest seit 3.12.0 (#554) Tickets des laufenden Paneldeck und gibt **JSON auf std
     paneldeck.exe tickets export --project <KEY> [--out <datei> [--force]] [--json]
 
 - `search` führt die [Abfragesprache](agent-interface.md#werkzeuge) von `search_tickets` aus (`--query`) oder einen gespeicherten Filter (`--filter`, nach Namen); `get` liefert ein Ticket wie `get_ticket`, mit `--history` auch die erste Seite seines Verlaufs; `export` liefert das ganze Projekt (`export_project`); `--out` schreibt es in eine Datei und überschreibt eine vorhandene Datei nur mit `--force`. `--json` ist freiwillig (JSON ist die einzige Ausgabe).
-- Spricht wie `mcp` mit der laufenden Instanz (gleiche Suche des Hubs, `--data-dir`/`--profile`) und **zählt als Agent mit der Stufe *Lesen***: Die Agenten-Schnittstelle muss an sein, gesperrte Projekte antworten `project_locked`, private Tickets bleiben unsichtbar (`not_found`). Es wird nur gelesen.
+- Spricht wie `mcp` mit der laufenden Instanz (gleiche Suche des Hubs, `--data-dir`/`--profile`) und **ruft nur Lese-Werkzeuge auf, braucht also mindestens die Stufe *Lesen***: Die Agenten-Schnittstelle muss an sein, gesperrte Projekte antworten `project_locked`, private Tickets bleiben unsichtbar (`not_found`). Es wird nur gelesen. Steuer- und täuschende Zeichen aus Ticket-Texten (auch C1- und Bidi-Steuerzeichen) erscheinen als `\uXXXX`, die Ausgabe kann das Terminal also nicht steuern.
 - Unter Windows ist `paneldeck.exe` ein Fensterprogramm: Eine interaktive cmd oder PowerShell wartet nicht darauf. Für JSON und Exit-Code die Ausgabe umleiten oder weiterreichen (`> datei.json`, `| ConvertFrom-Json`).
 - Fehler stehen auf **stderr** als `Paneldeck: <code>: <meldung>`, stdout bleibt leer: kein laufendes Paneldeck → `hub_not_running`, Agenten-Schnittstelle aus → `mcp_disabled`, eine Instanz ohne `export_project` → `not_supported`, vorhandene `--out`-Datei → `exists`. Exit-Codes: 0 = ok, 1 = Fehler, 2 = ungültige Kommandozeile. `paneldeck.exe tickets --help` zeigt die Hilfe (Deutsch oder Englisch).
 

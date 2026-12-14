@@ -228,12 +228,12 @@ pub fn normalize_value(conn: &Connection, ctx: &RefCtx, field: &Field, v: &Value
 }
 
 /// Ticket (Kennung, Schlüssel) des Projekts, das die externe Kennung `id` schon trägt (ohne Groß-/Kleinschreibung, auch im
-/// Papierkorb oder Archiv), außer `except`.
+/// Papierkorb oder Archiv), außer `except`. Das Feld erkennt die Abfrage wie [`Field::is_external_id`] an Art und Markierung.
 pub fn external_id_owner(conn: &Connection, project_id: i64, id: &str, except: Option<i64>) -> TRes<Option<(i64, String)>> {
     Ok(conn
         .query_row(
             "SELECT t.id, p.key || '-' || t.number FROM ticket_values v JOIN fields f ON f.id = v.field_id JOIN tickets t ON t.id = v.ticket_id JOIN projects p ON p.id = t.project_id
-             WHERE t.project_id = ?1 AND f.kind = 'text' AND f.key = 'external_id' AND f.options LIKE '%\"external_id\":true%'
+             WHERE t.project_id = ?1 AND f.kind = 'text' AND f.options LIKE '%\"external_id\":true%'
                AND lower(trim(v.text)) = lower(trim(?2)) AND (?3 IS NULL OR t.id <> ?3) ORDER BY t.id LIMIT 1",
             params![project_id, id, except],
             |r| Ok((r.get(0)?, r.get(1)?)),

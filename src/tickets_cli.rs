@@ -3,7 +3,9 @@
 //! * Spricht wie `paneldeck mcp` mit der laufenden Instanz (Port und Token aus `ipc.json`) und ruft dieselben Werkzeuge
 //!   (`search_tickets`, `get_ticket`, `export_project`) – also dieselben Rechte, Sperren, privaten Regeln und dasselbe
 //!   `not_found` ohne Existenz-Orakel wie ein Agent. Nur Lesen: keine anderen Werkzeuge.
-//! * Ausgabe: JSON auf stdout (Zeichen unter U+0020 und ESC sind von JSON maskiert, also keine Terminal-Escapes).
+//! * Ausgabe: JSON auf stdout. JSON maskiert nur Zeichen unter U+0020; [`escape_terminal`] maskiert zusätzlich alle
+//!   übrigen Steuer- und täuschenden Zeichen (DEL, C1 U+0080–U+009F, Bidi-Steuerzeichen …) als `\uXXXX` – also keine
+//!   Terminal-Escapes und keine umgedrehte Schrift aus Ticket-Texten; das JSON bedeutet dasselbe. Fehlermeldungen ebenso.
 //!   Fehler: Meldung auf stderr, stdout bleibt leer, Exit-Code 1 (Aufruf) bzw. 2 (Kommandozeile).
 //! * `export --out <datei>` überschreibt eine vorhandene Datei nur mit `--force`.
 //! * `export_project` baut Teil A von #554; kennt die laufende Instanz das Werkzeug nicht, kommt `not_supported`.
@@ -183,6 +185,23 @@ fn open_out(path: &PathBuf, force: bool) -> std::io::Result<std::fs::File> {
     o.open(path)
 }
 
+/// Maskiert Steuer- und täuschende Zeichen ([`crate::commands::names::bad_char`]: DEL, C1, Bidi-Steuerzeichen …) außer dem
+/// Zeilenumbruch als `\uXXXX` (über U+FFFF als Ersatzpaar). In JSON stehen sie nur in Zeichenketten, die Bedeutung bleibt.
+pub fn escape_terminal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c != '\n' && crate::commands::names::bad_char(c) {
+            let mut buf = [0u16; 2];
+            for u in c.encode_utf16(&mut buf) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Führt den Befehl gegen den Datenordner `dir` aus. Ok = Text für stdout; Err = (Code, Meldung) für stderr.
 pub fn execute(opts: &Opts, dir: &std::path::Path, l: Lang) -> Result<String, (String, String)> {
     let Some((tool, args)) = tool_call(&opts.cmd) else { return Ok(help(l)) };
@@ -219,7 +238,7 @@ pub fn execute(opts: &Opts, dir: &std::path::Path, l: Lang) -> Result<String, (S
             o.remove("next_page");
         }
     }
-    let text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| "null".to_string());
+    let text = escape_terminal(&serde_json::to_string_pretty(&v).unwrap_or_else(|_| "null".to_string()));
     match &opts.cmd {
         Cmd::Export { out: Some(p), force, .. } => {
             let mut f = open_out(p, *force).map_err(|e| ("io".to_string(), format!("{} {}: {e}", l.t("Datei lässt sich nicht schreiben:", "Cannot write the file:"), p.display())))?;
@@ -279,7 +298,7 @@ pub fn run(all: &[String]) -> i32 {
             0
         }
         Err((code, msg)) => {
-            crate::platform::console::error_plain(&format!("Paneldeck: {code}: {msg}"));
+            crate::platform::console::error_plain(&escape_terminal(&format!("Paneldeck: {code}: {msg}")));
             1
         }
     }
@@ -413,6 +432,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "keep");
         assert!(open_out(&out, false).is_err() && open_out(&out, true).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn terminal_escapes_and_bidi_controls_are_masked_and_the_json_stays_the_same() {
+        // Review #554: serde_json maskiert DEL, C1 (z. B. U+009B = CSI) und Bidi-Steuerzeichen nicht
+        let v = json!({"title": "a\u{9b}31mb\u{202e}gpj.exe\u{7f}", "x": "\u{e0041}tag", "ok": "äöü – 😀"});
+        let raw = serde_json::to_string_pretty(&v).unwrap();
+        let out = escape_terminal(&raw);
+        assert!(!out.chars().any(|c| c != '\n' && crate::commands::names::bad_char(c)), "{out}");
+        assert!(out.contains("\\u009b") && out.contains("\\u202e") && out.contains("\\u007f") && out.contains("\\udb40\\udc41"), "{out}");
+        assert!(out.contains("äöü – 😀"), "gewöhnliche Zeichen bleiben");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), v);
+        assert_eq!(escape_terminal("a\u{1b}[2Jb"), "a\\u001b[2Jb");
     }
 
     #[test]

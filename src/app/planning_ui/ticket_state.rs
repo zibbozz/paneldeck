@@ -685,7 +685,7 @@ mod tests {
             TicketOp::Mark { ticket: 1, kind: MarkKind::Flag, before: false, after: true, source: src.clone() },
             TicketOp::Mark { ticket: 1, kind: MarkKind::Star, before: false, after: true, source: src.clone() },
             TicketOp::Parent { ticket: 1, before: None, after: Some(2), source: src.clone() },
-            TicketOp::Created { snapshot: TicketSnapshot { ticket: ticket(1, 1, "x"), values: vec![] }, present: true, source: src.clone() },
+            TicketOp::Created { snapshot: TicketSnapshot { ticket: ticket(1, 1, "x"), values: vec![], import: Default::default() }, present: true, source: src.clone() },
         ];
         for op in ops {
             let (de, en) = (op_label(&op, Lang::De), op_label(&op, Lang::En));
