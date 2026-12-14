@@ -447,7 +447,7 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
         ui.add_space(S1);
     }
     let area = egui::ScrollArea::vertical().id_salt(("chat_scroll", session)).stick_to_bottom(true).auto_shrink([false, false]);
-    area.show_viewport(ui, |ui, viewport| {
+    let scrolled = area.show_viewport(ui, |ui, viewport| {
         let content_top = ui.max_rect().min.y;
         ui.add_space(S2);
         if let Some(w) = warning.clone() {
@@ -554,6 +554,15 @@ fn messages(ui: &mut Ui, session: u64, chat: &mut ChatState, model: &str, lang: 
             ui.ctx().request_repaint(); // Höhen haben sich geändert: Positionen im nächsten Bild stimmen
         }
     });
+    // Langer Chat (#187): Läuft der Verlauf über, legt die ScrollArea eine Zieh-Fläche (`id.with("area")`) über den
+    // Hintergrund `chat_bg`; egui findet dann für einen Klick in leeren Raum kein Klick-Ziel. Gleiche Id mit Klick-Sinn
+    // = egui vereinigt die Sinne (die Fläche bleibt unter dem Inhalt): ein Klick fokussiert, ein Ziehen nicht.
+    if scrolled.content_size.y > scrolled.inner_rect.height() {
+        let area_bg = ui.interact(scrolled.inner_rect, scrolled.id.with("area"), Sense::click()).no_pointer();
+        if area_bg.clicked() {
+            out.focus = true;
+        }
+    }
     if agent_out.resume {
         chat.resume_interrupted();
     }
@@ -1696,6 +1705,35 @@ mod tests {
         let tbl = h.rect_of("c2");
         for p in [Pos2::new(1250.0, 300.0), Pos2::new(1250.0, 100.0), Pos2::new(1250.0, 50.0), Pos2::new(tbl.right() + 150.0, tbl.center().y), Pos2::new(1380.0, tbl.center().y)] {
             assert!(h.click_focuses(&mut c, p), "Klick bei {p:?} fokussiert die Eingabe");
+        }
+    }
+
+    /// #187 (langer Chat, der scrollt): Ziehen über Text markiert und fokussiert die Eingabe nicht; ein Klick in leeren
+    /// Raum daneben fokussiert; im kurzen Chat gilt dasselbe.
+    #[test]
+    fn dragging_over_text_in_a_long_chat_selects_and_does_not_focus_but_empty_space_does() {
+        for pairs in [25usize, 0] {
+            let mut file = ChatFile::default();
+            for k in 0..pairs {
+                file.messages.push(ChatMsg::new(Role::User, format!("older question {k}")));
+                file.messages.push(ChatMsg::new(Role::Assistant, format!("older answer {k}\n\nsecond paragraph {k}")));
+            }
+            file.messages.push(ChatMsg::new(Role::User, "my own question"));
+            file.messages.push(ChatMsg::new(Role::Assistant, "first paragraph here\n\nsecond paragraph here"));
+            let mut c = ChatState::new(file, None);
+            let mut h = H::new();
+            for _ in 0..3 {
+                h.frame(&mut c, Lang::En, false, vec![]);
+            }
+            let (a, b) = (h.rect_of("first paragraph here"), h.rect_of("second paragraph here"));
+            let focused = h.drag(&mut c, a.left_center() + Vec2::new(1.0, 0.0), b.right_center() - Vec2::new(1.0, 0.0));
+            assert!(!focused, "{pairs} Paare: ein Ziehen über Text fokussiert die Eingabe nicht");
+            h.frame(&mut c, Lang::En, false, vec![Event::Copy]);
+            assert_eq!(h.copied.len(), 1, "{pairs} Paare: Markierung bleibt: {:?}", h.copied);
+            assert!(h.copied[0].starts_with("first paragraph here") && h.copied[0].ends_with("second paragraph here"), "{:?}", h.copied);
+            // Ziehen im leeren Raum rechts neben dem Text fokussiert ebenfalls nicht, Klick dort schon.
+            let empty = Pos2::new(a.right() + 200.0, a.center().y);
+            assert!(h.click_focuses(&mut c, empty), "{pairs} Paare: Klick in leeren Raum fokussiert");
         }
     }
 
