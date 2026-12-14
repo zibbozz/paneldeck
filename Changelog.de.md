@@ -26,6 +26,9 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 - **Neue MCP-Werkzeuge `get_board` und `export_project`** (#554, *Lesen*, Expertenmodus): ein Board als Spalten mit seinen Tickets (optional nur ein Sprint oder eine Version) und ein ganzes Projekt seitenweise als JSON (Schema, Tickets, Kommentare, Links; nie private Tickets); lokale Chats bekommen beide nur, wenn sie beim Modell angehakt sind. `search_tickets` nimmt einen gespeicherten Filter (`filter`, Name oder Kennung), mit `query` durch UND verbunden.
 - **Abfragesprache** (#554): neue Felder `statusCategory` (`todo`, `progress`, `done`), `version` und `milestone` (alle Felder dieser Art), z. B. `milestone = "M17" AND statusCategory != done`.
 
+### Changed
+- **Tab-Kürzel folgen der Reihenfolge der Reiter** (#555): Die Fensterleiste zeigt Terminals, Local AI, Todo, Editor, Zeit, und die Standardkürzel passen jetzt dazu: **Alt+Umschalt+1 … 5** in dieser Reihenfolge (vorher: Todo 2, Editor 3, Zeit 4, Local AI 5). **Strg+2 öffnet jetzt Local AI** statt der Todo-Liste (Strg+1 bleibt Terminals); Todo, Editor und Zeit haben keine zweite Belegung (Strg+3 und höher gehören dem Terminal). Nur die Standards ändern sich: Selbst gesetzte Kürzel bleiben, wie sie sind. Ein gespeichertes Kürzel, das nun einem anderen Standard gleicht, steht unter *Einstellungen → Tastenkürzel* als *Doppelt belegt!*; ändere oder setze eines davon zurück. Tutorial, Tooltips und Hilfe folgen den neuen Kürzeln.
+
 ### Deprecated
 - MCP-Werkzeug `create_project` auf der Stufe *Steuern* ist veraltet (#546): ab 4.0.0 braucht es die Stufe *Verwalten* wie der App-Befehl `tickets.project.create` (der Schalter *Agenten dürfen Projekte anlegen* bleibt nötig; Fehlergrund `manage_level`). Bis dahin funktioniert es unverändert.
 

@@ -26,6 +26,9 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 - **New MCP tools `get_board` and `export_project`** (#554, *Read*, expert mode): a board as columns with its tickets (optionally only one sprint or version), and a whole project as JSON page by page (schema, tickets, comments, links; never private tickets); local chats get both only when ticked for the model. `search_tickets` takes a saved `filter` (name or id), combined with `query` by AND.
 - **Query language** (#554): new fields `statusCategory` (`todo`, `progress`, `done`), `version` and `milestone` (all fields of that kind), e.g. `milestone = "M17" AND statusCategory != done`.
 
+### Changed
+- **Tab shortcuts follow the order of the tabs** (#555): the title bar shows Terminals, Local AI, Todo, Editor, Time, and the default shortcuts now match: **Alt+Shift+1 … 5** in that order (before: Todo 2, Editor 3, Time 4, Local AI 5). **Ctrl+2 now opens Local AI** instead of the to-do list (Ctrl+1 stays Terminals); Todo, Editor and Time have no second shortcut (Ctrl+3 and up belong to the terminal). Only the defaults change: shortcuts you set yourself are kept as they are. A saved shortcut that now equals another default is shown as *Duplicate!* under *Settings → Shortcuts*; change or reset one of them. The tutorial, the tooltips and the help follow the new shortcuts.
+
 ### Deprecated
 - MCP tool `create_project` at level *Control* is deprecated (#546): from 4.0.0 it requires level *Manage* like the app command `tickets.project.create` (the switch *Agents may create projects* stays required; error reason `manage_level`). Until then it works unchanged.
 

@@ -1376,7 +1376,7 @@ const ABOUT: &str = concat!(
     "\n",
     "### Where things are in the UI\n",
     "- **Sidebar** (left, Terminal Hub): sessions and chats in projects and folders, *New session …* (Ctrl+Shift+T), the spark button for a new Claude session, the speech-bubble button for a new chat, the \"Waiting for you\" inbox, the cost overview, the *Processes* section and the *Templates* section.\n",
-    "- **Title bar**: the tabs *Terminal Hub* (Ctrl+1) and *Todo list* (Ctrl+2); Ctrl+click opens a tab in a new window.\n",
+    "- **Title bar**: the tabs *Terminal Hub* (Ctrl+1), *Local AI* (Ctrl+2), *Todo list* (Alt+Shift+3); Ctrl+click opens a tab in a new window.\n",
     "- **Command palette**: Ctrl+Shift+P (also finds tickets).\n",
     "- **Settings**: *Settings → Models → Servers & models* (chat servers, models, levels), *Settings → Agents → Access* (MCP interface for external agents, call log), *Settings → Claude* (Claude mode, defaults for new sessions, costs, hooks), *Settings → Terminal → Shell & environment* (shell integration), *Settings → General* (notifications, window & tray, confirm close), *Settings → Appearance*, *Settings → Data & backup → Care & clean-up* (Clean up window).\n",
     "- **Chat pane**: Enter sends, Shift+Enter adds a line, Stop ends an answer, ↻ regenerates the last answer, ✎ edits the last message; approval prompts appear in the chat with Allow, Always for this chat and Deny; questions from ask_user appear as a small form with Submit and Cancel. Messages that start with [Paneldeck] come from Paneldeck itself (for example when a background command ended), not from the user.\n",
