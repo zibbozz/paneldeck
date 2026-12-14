@@ -1020,7 +1020,7 @@ fn handle_keyboard(ui: &Ui, session: &mut Session) {
     // Index des `Event::Text`, das zur gerade kodierten Taste gehört und mit ihr schon gesendet ist.
     let mut skip: Option<usize> = None;
     // Das vorige Ereignis war ein nicht verbrauchter Tastendruck. Text mit reinem Alt gilt nur dann: Kürzel des Hubs
-    // (Alt+1…9, Alt+Umschalt+1/2, eigene Alt-Belegungen) verbraucht egui nur als Taste, ihr Text bliebe übrig.
+    // (Alt+1…9, Alt+Umschalt+1…5, eigene Alt-Belegungen) verbraucht egui nur als Taste, ihr Text bliebe übrig.
     let mut after_key = false;
     // Modifikatoren des Tastendrucks, zu dem ein folgendes `Event::Text` gehört: `i.modifiers` ist der Stand am Ende des
     // Bilds – ein Buchstabe und ein danach gedrücktes Alt/Strg im selben Bild kämen sonst als `ESC a` an (#252).

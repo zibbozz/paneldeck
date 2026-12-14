@@ -51,7 +51,7 @@ Installer und `paneldeck.exe` sind **nicht code-signiert**. Ein Zertifikat koste
 1. **Installer** `Paneldeck-Setup-<Version>.exe` ausführen – oder das **portable ZIP** entpacken und `paneldeck.exe` starten.
 2. Paneldeck startet mit einem leeren Terminal Hub: **Strg+Umschalt+T** öffnet eine neue Sitzung, **Strg+Umschalt+P** die Befehls-Palette, **Strg+Umschalt+D/E** teilt einen Bereich.
 3. Für Claude: Button mit dem Funken-Symbol, Ordner wählen, fertig.
-4. **Strg+2** (oder der Reiter *Todo-Liste* in der Fensterleiste) öffnet die Todo-Liste, **Strg+1** führt zurück zum Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster.
+4. **Alt+Umschalt+3** (oder der Reiter *Todo-Liste* in der Fensterleiste) öffnet die Todo-Liste, **Strg+1** führt zurück zum Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster.
 5. Beim ersten Start bietet Paneldeck eine **kurze Tour** (etwa 3 Minuten) direkt im Fenster an; sie und ihre Kapitel stehen jederzeit in der Befehls-Palette (*Tutorial*) und unter *Einstellungen → Info → Tutorial* – siehe [Tutorial](docs/de/tutorial.md).
 
 Alle Kürzel lassen sich unter *Einstellungen → Tastenkürzel* ändern.

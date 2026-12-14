@@ -1,7 +1,7 @@
 [← README](../../README.de.md) · [English](../en/todo-and-tickets.md) · **Deutsch**
 
 # Todo-Liste und Tickets
-Die Fensterleiste oben hat zwei Reiter: **Terminal Hub** (siehe [Terminals und Sitzungen](terminals.md)) und **Todo-Liste**. Umgeschaltet wird per Klick, `Strg+1` / `Strg+2` oder `Alt+Umschalt+1` / `Alt+Umschalt+2`. Paneldeck startet immer im Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster (siehe [Mehrere Fenster](windows.md)). Die Fensterknöpfe (Minimieren, Maximieren, Schließen) sitzen rechts in der Fensterleiste; unter Windows 11 zeigt der Maximieren-Knopf auch das Snap-Layouts-Menü.
+Die Fensterleiste oben hat zwei Reiter: **Terminal Hub** (siehe [Terminals und Sitzungen](terminals.md)) und **Todo-Liste**. Umgeschaltet wird per Klick, `Strg+1` für den Terminal Hub oder `Alt+Umschalt+3` für die Todo-Liste (`Alt+Umschalt+1` ist ebenfalls der Terminal Hub; die Kürzel folgen der Reihenfolge der Reiter). Paneldeck startet immer im Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster (siehe [Mehrere Fenster](windows.md)). Die Fensterknöpfe (Minimieren, Maximieren, Schließen) sitzen rechts in der Fensterleiste; unter Windows 11 zeigt der Maximieren-Knopf auch das Snap-Layouts-Menü.
 
 ## Einfacher Modus (Standard)
 Ist der Schalter **Expertenmodus** im Kopf des Reiters *Todo-Liste* aus, ist der Reiter eine schlichte Todo-Liste:
@@ -143,7 +143,7 @@ Im Terminal Hub (bei eingeschaltetem Expertenmodus und mindestens einem Projekt)
 ## Tastenkürzel
 | Kürzel | Aktion |
 |---|---|
-| `Strg+1` / `Strg+2`, `Alt+Umschalt+1` / `Alt+Umschalt+2` | Terminal Hub / Todo-Liste |
+| `Strg+1` / `Alt+Umschalt+1`, `Alt+Umschalt+3` | Terminal Hub, Todo-Liste |
 | `Strg+N` | neues To-do (Eingabezeile fokussieren) |
 | `Enter`, `Strg+Enter` | Karte aus der Eingabezeile anlegen, Karten-Formular speichern |
 | `Strg+Z`, `Strg+Y` (auch `Strg+Umschalt+Z`) | Rückgängig / Wiederholen in der Todo-Liste |

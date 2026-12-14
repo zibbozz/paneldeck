@@ -1,7 +1,7 @@
 [← README](../../README.md) · **English** · [Deutsch](../de/todo-and-tickets.md)
 
 # Todo list and tickets
-The title bar at the top of the window has two tabs: **Terminal Hub** (see [Terminals and sessions](terminals.md)) and **Todo list**. Switch with a click, `Ctrl+1` / `Ctrl+2` or `Alt+Shift+1` / `Alt+Shift+2`. Paneldeck always starts in the Terminal Hub. **Ctrl+click** on a tab opens it in a new window (see [Multiple windows](windows.md)). Window controls (minimize, maximize, close) sit at the right of the title bar; on Windows 11 the maximize button also shows the Snap Layouts menu.
+The title bar at the top of the window has two tabs: **Terminal Hub** (see [Terminals and sessions](terminals.md)) and **Todo list**. Switch with a click, `Ctrl+1` for the Terminal Hub or `Alt+Shift+3` for the Todo list (`Alt+Shift+1` is the Terminal Hub too; the shortcuts follow the order of the tabs). Paneldeck always starts in the Terminal Hub. **Ctrl+click** on a tab opens it in a new window (see [Multiple windows](windows.md)). Window controls (minimize, maximize, close) sit at the right of the title bar; on Windows 11 the maximize button also shows the Snap Layouts menu.
 
 ## Simple mode (default)
 With the **Expert mode** switch in the header of the *Todo list* tab turned off, the tab is a plain to-do list:
@@ -143,7 +143,7 @@ In the Terminal Hub (with expert mode on and at least one project) every termina
 ## Keyboard shortcuts
 | Shortcut | Action |
 |---|---|
-| `Ctrl+1` / `Ctrl+2`, `Alt+Shift+1` / `Alt+Shift+2` | Terminal Hub / Todo list |
+| `Ctrl+1` / `Alt+Shift+1`, `Alt+Shift+3` | Terminal Hub, Todo list |
 | `Ctrl+N` | new to-do (focus the entry line) |
 | `Enter`, `Ctrl+Enter` | add the card from the entry line, save the card form |
 | `Ctrl+Z`, `Ctrl+Y` (also `Ctrl+Shift+Z`) | undo / redo in the to-do list |
