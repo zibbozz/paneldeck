@@ -201,10 +201,53 @@ pub fn quote(arg: &str) -> String {
     out
 }
 
+/// Pfade, nach denen ein Befehl prüft und handelt (#559). `selection` = Auswahl, die Explorer diesem Aufruf übergibt
+/// (leer bei Hintergrund-Klick – und bei Unterbefehlen oft auch, Explorer reicht das `IShellItemArray` dort nicht immer
+/// durch), `sub` = Unterbefehl (Eintrag oder Untergruppe unter „Paneldeck ▸“), `last` = was die Gruppe zuletzt gesehen
+/// hat, `site` = Ordner der Ansicht. Ein Unterbefehl ohne Auswahl nimmt zuerst `last` – vorher gewann der Ordner der
+/// Ansicht, und Dateieinträge (PDF ▸ …) blieben im Untermenü verborgen, weil ein Ordner keine `.pdf` ist.
+/// Zweiter Wert: ob das Ergebnis als `last` gemerkt wird.
+pub fn resolve_paths(selection: Vec<String>, sub: bool, last: &[String], site: impl FnOnce() -> Option<String>) -> (Vec<String>, bool) {
+    if !selection.is_empty() {
+        return (selection, true);
+    }
+    if sub && !last.is_empty() {
+        return (last.to_vec(), false);
+    }
+    match site() {
+        Some(f) => (vec![f], true),
+        None => (last.to_vec(), false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// #559: Untereinträge ohne eigene Auswahl erben die Dateien der Gruppe, nicht den Ordner der Ansicht.
+    #[test]
+    fn sub_commands_without_selection_keep_the_files_of_the_group() {
+        let files = vec![r"C:\d\a.pdf".to_string(), r"C:\d\b.pdf".to_string()];
+        let folder = || Some(r"C:\d".to_string());
+        // Gruppe mit Auswahl: gemerkt
+        assert_eq!(resolve_paths(files.clone(), false, &[], folder), (files.clone(), true));
+        // Untereintrag (z. B. PDF ▸ Komprimieren) ohne Auswahl: die Dateien, nicht der Ordner
+        assert_eq!(resolve_paths(Vec::new(), true, &files, folder), (files.clone(), false));
+        // Untereintrag mit eigener Auswahl: diese
+        assert_eq!(resolve_paths(vec![r"C:\d\c.pdf".into()], true, &files, folder), (vec![r"C:\d\c.pdf".to_string()], true));
+        // Hintergrund-Klick: oberste Ebene nimmt den Ordner der Ansicht und merkt ihn
+        assert_eq!(resolve_paths(Vec::new(), false, &files, folder), (vec![r"C:\d".to_string()], true));
+        // Untereintrag ohne Auswahl und ohne Gemerktes: Ordner der Ansicht
+        assert_eq!(resolve_paths(Vec::new(), true, &[], folder), (vec![r"C:\d".to_string()], true));
+        // nichts bekannt
+        assert_eq!(resolve_paths(Vec::new(), true, &[], || None), (Vec::new(), false));
+        // Ende-zu-Ende mit `fits`: PDF-Eintrag passt zu den geerbten Dateien, nicht zum Ordner
+        let s = spec(&[&[("Label", "Komprimieren"), ("Target", "files"), ("Ext", "pdf"), ("Group", "PDF")]]).unwrap();
+        let (p, _) = resolve_paths(Vec::new(), true, &files, folder);
+        assert!(s.items[0].fits(&p, &|_| false));
+        assert!(!s.items[0].fits(&[r"C:\d".to_string()], &|_| true));
+    }
 
     fn spec(items: &[&[(&str, &str)]]) -> Option<Spec> {
         let root: HashMap<&str, &str> = [("Version", "1"), ("Command", r#""C:\P\paneldeck.exe""#), ("Title", "Paneldeck")].into_iter().collect();

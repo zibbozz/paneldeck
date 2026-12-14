@@ -175,19 +175,16 @@ struct Command {
 }
 
 impl Command {
-    /// Pfade der Auswahl; ohne Auswahl (Ordner-Hintergrund) der Ordner der Ansicht; Unterbefehle ohne beides nehmen,
-    /// was die Gruppe zuletzt gesehen hat.
+    /// Pfade der Auswahl; Unterbefehle ohne eigene Auswahl nehmen, was die Gruppe zuletzt gesehen hat; sonst (Ordner-
+    /// Hintergrund) der Ordner der Ansicht ([`crate::resolve_paths`], #559).
     fn paths(&self, a: Ref<IShellItemArray>) -> Vec<String> {
-        let mut p = paths_of(a);
-        if p.is_empty() {
+        let last = self.shared.last.lock().map(|l| l.clone()).unwrap_or_default();
+        let site = || {
             let site = self.shared.site.lock().ok().and_then(|s| s.clone());
-            if let Some(f) = site.as_ref().and_then(folder_of_site) {
-                p = vec![f];
-            } else if self.node.is_some() {
-                return self.shared.last.lock().map(|l| l.clone()).unwrap_or_default();
-            }
-        }
-        if let Ok(mut l) = self.shared.last.lock() {
+            site.as_ref().and_then(folder_of_site)
+        };
+        let (p, remember) = crate::resolve_paths(paths_of(a), self.node.is_some(), &last, site);
+        if remember && let Ok(mut l) = self.shared.last.lock() {
             l.clone_from(&p);
         }
         p
