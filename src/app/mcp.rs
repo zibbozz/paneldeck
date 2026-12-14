@@ -1758,12 +1758,12 @@ impl App {
         let call = crate::commands::resolve(args, self.plan.expert)?;
         match call.command.area {
             crate::commands::AREA_TICKETS => self.mcp_planning(tool, args, caller, how),
+            crate::commands::sessions::AREA => self.mcp_cmd_sessions(args, caller, how),
+            crate::commands::processes::AREA => self.mcp_cmd_processes(args, caller, how),
             crate::commands::editor::AREA => self.mcp_cmd_editor(args, caller, how),
             crate::commands::knowledge::AREA => self.mcp_cmd_knowledge(args, caller, how),
             crate::commands::todo::AREA => self.mcp_planning(tool, args, caller, how),
             crate::commands::calendar::AREA => self.mcp_calendar_cmd(args, caller, how),
-            crate::commands::sessions::AREA => self.mcp_cmd_sessions(args, caller, how),
-            crate::commands::processes::AREA => self.mcp_cmd_processes(args, caller, how),
             crate::commands::ai::AREA => self.mcp_cmd_ai(args, caller, how),
             crate::commands::themes::AREA => self.mcp_cmd_themes(args, caller, how),
             // weitere Bereiche hier eintragen
@@ -3420,8 +3420,8 @@ impl App {
         let hint_top = ui.cursor().min.y;
         ui.label(
             RichText::new(lang.t(
-                "Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“ (Todo-Liste und Kalender nicht).",
-                "An agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here (not the to-do list and calendar).",
+                "Nur Änderungen eines Agenten am Ticket-Schema (Typen, Felder, Status, Workflows …) haben hier einen Knopf „Rückgängig“. Andere Bereiche geben ihre Gegenbefehle (undo) nur dem Agenten zurück.",
+                "Only an agent's changes to the ticket schema (types, fields, statuses, workflows …) have an “Undo” button here. Other areas return their counter-commands (undo) to the agent only.",
             ))
             .small()
             .color(style::dim(ui)),
@@ -3440,15 +3440,12 @@ impl App {
                 let line = RichText::new(format!("{}s  {}{}  {}", age, e.tool, sess, e.info)).small().monospace().color(col);
                 match (&e.undo, checks.get(i).copied().flatten()) {
                     (Some(u), Some(check)) => {
-                        ui.horizontal(|ui| {
-                            ui.label(if u.undone { line.strikethrough() } else { line });
-                            let b = schema_undo_ui::button(lang, check, u.note.as_deref());
-                            let r = ui.add_enabled(b.enabled, egui::Button::new(RichText::new(b.label).small()));
-                            let r = if b.enabled { r.on_hover_text(b.tip) } else { r.on_disabled_hover_text(b.tip) };
-                            if r.clicked() {
-                                run_undo = Some(i);
-                            }
-                        });
+                        // Knopf rechts immer ganz sichtbar, langer Text gekürzt (`log_row`).
+                        let b = schema_undo_ui::button(lang, check, u.note.as_deref());
+                        let (_, r) = schema_undo_ui::log_row(ui, if u.undone { line.strikethrough() } else { line }, &b);
+                        if r.clicked() {
+                            run_undo = Some(i);
+                        }
                     }
                     _ => {
                         ui.label(line);
@@ -3515,8 +3512,8 @@ pub(super) fn level_selector(ui: &mut egui::Ui, level: &mut McpLevel, lang: Lang
             McpLevel::Manage,
             lang.t("Verwalten", "Manage"),
             lang.t(
-                "Zusätzlich Struktur ändern: Tickettypen, Felder, Quick Actions, Relationen, Workflows und Projekte – nur in Projekten, die du ausdrücklich auf „Verwalten“ stellst. Nie: eigene Rechte, Einstellungen, Sicherheitsfunktionen, Geheimnisse, endgültiges Löschen.",
-                "Also change structure: ticket types, fields, quick actions, relations, workflows and projects – only in projects you set to “Manage” explicitly. Never: own rights, settings, safety features, secrets, permanent deletion.",
+                "Zusätzlich Struktur ändern: Ticket-Schema und Projekte, Ordner im Sitzungsbaum, Prozessliste, Wissensdatenbanken, Tags, Weltuhren, Kalenderquellen, Kettenvorlagen und Themes – nur in Projekten, die du ausdrücklich auf „Verwalten“ stellst. Nie: eigene Rechte, Einstellungen, Sicherheitsfunktionen, Geheimnisse, endgültiges Löschen.",
+                "Also change structure: ticket schema and projects, folders in the session tree, process list, knowledge bases, tags, world clocks, calendar sources, chain templates and themes – only in projects you set to “Manage” explicitly. Never: own rights, settings, safety features, secrets, permanent deletion.",
             ),
         ),
     ] {

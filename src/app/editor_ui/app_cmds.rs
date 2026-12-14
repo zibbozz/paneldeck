@@ -13,12 +13,10 @@
 //! * Jede Änderung: Hinweis mit dem Agenten als Quelle; Antwort mit `undo` (Gegenbefehle) bzw. `undo: null` + Hinweis.
 
 use super::panes::Panes;
-use crate::access as acc;
 use crate::app::App;
 use crate::commands::editor::{self as ecmd, Op};
 use crate::editor::syntax::Mode;
 use crate::layout::Dir;
-use crate::mcp::McpLevel;
 use crate::state::{self, t, Lang};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -191,13 +189,7 @@ impl App {
         let Some(op) = ecmd::op(call.command.id) else {
             return Err(("not_found".into(), t("Unbekannter Befehl", "Unknown command").into()));
         };
-        let (m, who) = self.access_for(caller, how);
-        if let Err(e) = acc::gate(m.general(who), call.command.level) {
-            if e.0 == acc::LOCKED_CODE {
-                self.access_hint(caller, how, acc::Area::General);
-            }
-            return Err(e);
-        }
+        self.general_gate(call.command.level, caller, how)?;
         let hidden = self.locked_folders(caller, how);
         let a = &call.args;
         match op {
@@ -239,16 +231,10 @@ impl App {
         self.mcp.own.cur_agent.as_ref().map(agent_owner_key)
     }
 
-    /// „Agent (Name)“ für Hinweise; der Name ist entschärft (er stammt u. U. vom Agenten).
-    fn ed_cmd_who(&self, caller: Option<u64>) -> String {
-        let name = caller.and_then(|c| self.entries.get(&c)).map(|e| crate::app::mcp::access_gate::toast_name(&e.display_name())).unwrap_or_default();
-        crate::planning::history::Source::agent(&name).label(self.settings.language)
-    }
-
+    /// Hinweis „Agent (Name): …“ über die gemeinsame Hilfe aller Bereiche (`cmd_changed`, Name entschärft).
     fn ed_cmd_toast(&mut self, caller: Option<u64>, de_text: String, en_text: String) {
-        let who = self.ed_cmd_who(caller);
-        let text = crate::mcp::short(&format!("{who}: {}", if self.settings.language == Lang::De { de_text } else { en_text }), 140);
-        self.push_toast(text, crate::app::toasts::ToastKind::Info, None);
+        let text = if self.settings.language == Lang::De { de_text } else { en_text };
+        self.cmd_changed(caller, &text);
     }
 
     fn ed_cmd_title(&self, id: u64) -> String {
@@ -458,6 +444,8 @@ fn smart_refused() -> Er {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access as acc;
+    use crate::mcp::McpLevel;
 
     fn panes(groups: &[&[u64]]) -> Panes<()> {
         let mut p: Panes<()> = Panes::default();

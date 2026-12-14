@@ -108,7 +108,6 @@ pub fn list(ctx: &Ctx) -> Value {
         let sig = store::meta_get(&c, store::META_EMBED).unwrap_or_default();
         // Abschnitte und Vektoren privater Dokumente zählen nur mit, wenn sie sichtbar sind (#527, kein Orakel).
         let vectors = ctx.embedding.as_ref().is_some_and(|(_, s)| *s == sig) && store::count_vectors_visible(&c, b.include_private) > 0;
-        let (open_jobs, _) = store::job_counts(&c);
         out.push(json!({
             "id": b.id,
             "name": b.name,
@@ -116,7 +115,8 @@ pub fn list(ctx: &Ctx) -> Value {
             "documents": docs,
             "chunks": store::count_chunks_visible(&c, b.include_private),
             "vectors": vectors,
-            "pending": open_jobs.iter().map(|(_, n)| n).sum::<i64>(),
+            // Offene Schritte ebenso nur sichtbarer Dokumente (#527, Abschluss-Durchgang).
+            "pending": store::job_counts_visible(&c, b.include_private).0,
         }));
     }
     json!({"bases": out, "note": untrusted_note(ctx.lang)})
