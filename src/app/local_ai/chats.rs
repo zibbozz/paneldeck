@@ -275,7 +275,7 @@ impl App {
             self.want_focus = None;
         }
         let Some(chat) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut()) else { return };
-        let o = chat_ui::chat_body_with(ui, body, id, chat, &model, lang, grab, chat_ui::BodyOpts { local_ai: true });
+        let o = chat_ui::chat_body_with(ui, body, id, chat, &model, lang, grab, chat_ui::BodyOpts { local_ai: true, side: Some(Rect::from_min_max(Pos2::new(full.min.x, head.max.y), full.max)) });
         llama_ui::mark_shown(ui.ctx(), id);
         // Auswahl im Kopf (Wissen) und im Verlauf zusammen auswerten.
         let mut o = o;
