@@ -7,7 +7,7 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
-## [3.12.0] - WIP
+## [3.12.0] - 2026-12-15
 
 ### Added
 - **App-Befehle für Agenten** (#527): Eine Befehls-Schicht macht Aktionen der Oberfläche zu Befehlen mit Kennung, Beschreibung, Parameterschema, Stufe und Bereich. Zwei neue MCP-Werkzeuge: `list_app_commands` (Suche nach Wörtern, Filter nach Bereich und Stufe, mit Parametern und ob ein Befehl gerade verfügbar ist) und `run_app_command` (Befehl per Kennung mit seinen Parametern ausführen; unbekannte Parameter werden abgelehnt). Das Shell-Werkzeug `run_command` bleibt unverändert.
@@ -1153,7 +1153,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
-[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...HEAD
+[3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/zibbozz/paneldeck/compare/v3.8.0...v3.9.0

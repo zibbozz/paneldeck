@@ -128,6 +128,7 @@ A model you have never set a level for counts as **Off** everywhere – when sen
 
 ## Using a chat
 - Type your message; **Enter** sends, **Shift+Enter** adds a new line. The answer is streamed and shown as Markdown; code blocks have a **Copy** button.
+- **Selecting and copying** *(since 3.12.0)*: select message text with the mouse – your own messages, answers, code blocks, tables, tool parameters and results, also across paragraphs – and copy it with **Ctrl+C** or *Copy* in the right-click menu. *Copy message* in the same menu copies the Markdown source of the whole message. A click on empty space in the history focuses the input.
 - **Stop** ends a running answer (the text so far stays). **↻** under the last answer generates it again (it replaces the old one). **✎** next to your last message puts it back into the input ("Editing the last message – sending replaces it."); **Esc** or *Cancel* aborts editing.
 - While no answer has arrived yet, the chat shows "…", from 3 seconds on "Waiting for the model … N s" and from 10 seconds on also that the server is probably still loading the model (the first load can take a while). A model that only thinks shows "Thinking …".
 - An error (server not reachable, model not found, an answer without text …) appears as a red box with **Retry**.
