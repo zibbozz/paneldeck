@@ -13,6 +13,7 @@ pub fn text(l: Lang) -> String {
 const EN: &str = r#"Usage:
   paneldeck.exe [options]
   paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de] [--tools <list>]
+  paneldeck.exe tickets <search|get|export> [options] (read tickets as JSON; paneldeck.exe tickets --help)
 
 Options:
   --open <folder>         Open a new session in <folder> (a file opens its folder).
@@ -30,6 +31,7 @@ Options:
   --version               Print the version and exit.
   --help, -h, -?          Print this help and exit.
   mcp                     Agent interface (MCP server over stdin/stdout).
+  tickets                 Read tickets of the running Paneldeck as JSON (search, get, export).
 
 Data folder (first match wins):
   1. --data-dir <folder>
@@ -143,11 +145,20 @@ Details and examples:
       claude mcp add paneldeck --scope user -- "C:\Program Files\Paneldeck\paneldeck.exe" mcp
       paneldeck.exe mcp --profile work
       paneldeck.exe mcp --tools core,editor_read
+
+  tickets
+    Reads tickets from the running Paneldeck and prints JSON on stdout: search
+    (--project, --query, --filter), get <KEY-N> (--history), export (--project, --out,
+    --force). It counts as an agent with the level Read: the agent interface must be on,
+    locks and private tickets apply. Errors go to stderr. Details: paneldeck.exe tickets --help
+      paneldeck.exe tickets get PAN-12 --history
+      paneldeck.exe tickets search --project PAN --query "status != Done"
 "#;
 
 const DE: &str = r#"Aufruf:
   paneldeck.exe [Optionen]
   paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]
+  paneldeck.exe tickets <search|get|export> [Optionen] (Tickets als JSON lesen; paneldeck.exe tickets --help)
 
 Optionen:
   --open <ordner>         Neue Sitzung in <ordner> öffnen (eine Datei öffnet ihren Ordner).
@@ -165,6 +176,7 @@ Optionen:
   --version               Version ausgeben und beenden.
   --help, -h, -?          Diese Hilfe ausgeben und beenden.
   mcp                     Agenten-Schnittstelle (MCP-Server über stdin/stdout).
+  tickets                 Tickets des laufenden Paneldeck als JSON lesen (search, get, export).
 
 Datenordner (der erste Treffer gilt):
   1. --data-dir <ordner>
@@ -279,6 +291,14 @@ Einzelheiten und Beispiele:
       claude mcp add paneldeck --scope user -- "C:\Program Files\Paneldeck\paneldeck.exe" mcp
       paneldeck.exe mcp --profile arbeit
       paneldeck.exe mcp --tools core,editor_read
+
+  tickets
+    Liest Tickets aus dem laufenden Paneldeck und gibt JSON auf stdout aus: search
+    (--project, --query, --filter), get <KEY-N> (--history), export (--project, --out,
+    --force). Zählt als Agent mit der Stufe Lesen: Die Agenten-Schnittstelle muss an sein,
+    Sperren und private Tickets gelten. Fehler stehen auf stderr. Details: paneldeck.exe tickets --help
+      paneldeck.exe tickets get PAN-12 --history
+      paneldeck.exe tickets search --project PAN --query "status != Done"
 "#;
 
 #[cfg(test)]
@@ -322,6 +342,11 @@ mod tests {
                 }
                 if !cur.is_empty() {
                     args.push(cur);
+                }
+                // `tickets` (#554) zerlegt eine eigene Kommandozeile (vor `cli::parse`, siehe main.rs)
+                if args.get(1).map(String::as_str) == Some("tickets") {
+                    assert!(crate::tickets_cli::parse(&args[2..]).is_ok(), "{line}");
+                    continue;
                 }
                 assert!(crate::cli::parse(&args, &|s| std::path::PathBuf::from(s), &|_| Some(true)).is_ok(), "{line}");
             }

@@ -157,6 +157,13 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "delete_ticket" => ("Ticket in den Papierkorb verschieben (nur mit dem Schalter „Löschen“).", "Move a ticket to the trash (needs the user's switch)."),
         "update_comment" => ("Text eines von einem Agenten geschriebenen Kommentars ändern.", "Change the text of a comment written by an agent."),
         "delete_comment" => ("Von einem Agenten geschriebenen Kommentar in den Papierkorb verschieben (nur mit dem Schalter zum Löschen).", "Move a comment written by an agent to the trash (needs the user's switch)."),
+        // #554 Teil B (3.12.0): Ticket-Inhalt
+        "create_tickets" => ("Bis zu 100 Tickets auf einmal anlegen (alles oder nichts, mit Kommentaren und Verknüpfungen).", "Create up to 100 tickets at once (all or nothing, with comments and links)."),
+        "clone_ticket" => ("Ticket klonen (optional mit Kind-Tickets, Verknüpfungen und Kommentaren).", "Clone a ticket (optionally with subtasks, links and comments)."),
+        "unlink_ticket" => ("Verknüpfung eines Tickets lösen (Antwort mit undo).", "Remove a link of a ticket (the answer has undo)."),
+        "update_time_entry" => ("Von einem Agenten erfassten Zeiteintrag ändern.", "Change a time entry logged by an agent."),
+        "delete_time_entry" => ("Von einem Agenten erfassten Zeiteintrag löschen (nur mit dem Schalter zum Löschen).", "Delete a time entry logged by an agent (needs the user's switch)."),
+        "restore_ticket" => ("Ticket aus dem Papierkorb holen.", "Restore a ticket from the trash."),
         // Wissensdatenbank (#458)
         "list_knowledge_bases" => ("Wissensdatenbanken des Nutzers (Bücher, Dokumente) mit ihren Dokumenten.", "The user's knowledge bases (books, documents) with their documents."),
         "search_knowledge" => ("In den Wissensdatenbanken suchen (Volltext, Vektoren oder beides), Treffer mit Quellenangabe.", "Search the knowledge bases (full text, vectors or both); results with a citation."),

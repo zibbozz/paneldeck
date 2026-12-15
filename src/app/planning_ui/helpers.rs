@@ -128,6 +128,11 @@ pub fn kind_label(k: FieldKind, lang: Lang) -> &'static str {
     }
 }
 
+/// Feldart „externe Kennung“ (#554): ein Textfeld mit Markierung, in der Oberfläche eine eigene Art.
+pub fn external_label(lang: Lang) -> &'static str {
+    lang.t("Externe Kennung", "External ID")
+}
+
 pub fn category_label(c: StatusCategory, lang: Lang) -> &'static str {
     match c {
         StatusCategory::Todo => lang.t("Zu erledigen", "To Do"),

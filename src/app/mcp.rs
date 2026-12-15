@@ -467,6 +467,13 @@ fn planning_log_info(tool: &str, args: &Value) -> String {
         "get_sprint" => args.get("sprint").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
         "log_time" => format!("{} {}", s("ticket"), args.get("duration").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default()),
         "transition_ticket" => format!("{} -> {}", s("ticket"), s("status")),
+        // #554 Teil B: Sammel-Anlegen nur mit Projekt und Anzahl, Zeiteinträge über ihre Kennung (eine Zahl)
+        "create_tickets" => format!("{} ({} items)", s("project"), args.get("items").and_then(|v| v.as_array()).map_or(0, |a| a.len())),
+        "update_time_entry" | "delete_time_entry" => format!("entry {}", args.get("entry").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default()),
+        "unlink_ticket" => match args.get("link") {
+            Some(l) => format!("{} link {}", s("ticket"), l.to_string().trim_matches('"')),
+            None => s("ticket"),
+        },
         "list_todos" | "list_projects" => String::new(),
         _ => s("ticket"),
     };
@@ -4070,6 +4077,18 @@ mod tests {
         assert_eq!(planning_log_info("log_time", &json!({"ticket": "PAN-1", "duration": 2})), "PAN-1 2");
         assert_eq!(planning_log_info("set_todo_done", &json!({"id": "TODO-4"})), "TODO-4");
         assert!(planning_log_info("add_todo", &json!({"text": long})).chars().count() <= 81);
+        // #554 Teil B: kein leerer Protokolltext, keine Inhalte
+        let items: Vec<Value> = (0..3).map(|_| json!({"type": "Epic", "title": long})).collect();
+        assert_eq!(planning_log_info("create_tickets", &json!({"project": "PAN", "items": items})), "PAN (3 items)");
+        assert_eq!(planning_log_info("update_time_entry", &json!({"entry": 12, "comment": long})), "entry 12");
+        assert_eq!(planning_log_info("delete_time_entry", &json!({"entry": 12})), "entry 12");
+        assert_eq!(planning_log_info("clone_ticket", &json!({"ticket": "PAN-1", "title_suffix": long})), "PAN-1");
+        assert_eq!(planning_log_info("unlink_ticket", &json!({"ticket": "PAN-1", "link": 7})), "PAN-1 link 7");
+        assert_eq!(planning_log_info("unlink_ticket", &json!({"ticket": "PAN-1", "url": long})), "PAN-1");
+        assert_eq!(planning_log_info("restore_ticket", &json!({"ticket": "PAN-1"})), "PAN-1");
+        for t in ["create_tickets", "update_time_entry", "delete_time_entry", "clone_ticket", "unlink_ticket", "restore_ticket"] {
+            assert!(agent::TOOLS.contains(&t), "{t}");
+        }
     }
 
     #[test]

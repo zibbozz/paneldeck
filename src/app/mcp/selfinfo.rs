@@ -70,7 +70,7 @@ impl App {
         }
         let off = match def.name {
             "create_project" => !self.settings.agent_create_projects,
-            "delete_ticket" | "delete_comment" => !self.settings.agent_delete,
+            "delete_ticket" | "delete_comment" | "delete_time_entry" => !self.settings.agent_delete,
             _ => false,
         };
         if off {

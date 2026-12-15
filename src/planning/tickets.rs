@@ -251,7 +251,7 @@ pub(crate) fn create_ticket_noted(conn: &Connection, n: &NewTicket, source: &Sou
         history::log(conn, id, source, batch, &HistoryField::Created, None, note.as_deref())?;
         super::access::note_ticket_origin(conn, id, source)?;
         let ticket = get_ticket(conn, id)?;
-        let op = TicketOp::Created { snapshot: TicketSnapshot { ticket: ticket.clone(), values: final_values }, present: true, source: source.clone() };
+        let op = TicketOp::Created { snapshot: TicketSnapshot { ticket: ticket.clone(), values: final_values, import: Default::default() }, present: true, source: source.clone() };
         Ok((ticket, op))
     })
 }

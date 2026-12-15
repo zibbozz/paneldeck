@@ -53,6 +53,8 @@ pub struct TicketSnapshot {
     pub ticket: Ticket,
     /// Gesetzte Feldwerte.
     pub values: Vec<(i64, Value)>,
+    /// Import-Angaben (#554: `imported_at`/`resolved_at`), damit ein wieder angelegtes Ticket sie behält.
+    pub import: super::provenance::ImportInfo,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,11 +118,30 @@ impl TicketOp {
     }
 }
 
-fn insert_ticket(conn: &Connection, t: &Ticket) -> TRes<()> {
+fn insert_ticket(conn: &Connection, s: &TicketSnapshot) -> TRes<()> {
+    let t = &s.ticket;
     conn.execute(
-        "INSERT INTO tickets (id, project_id, number, type_id, title, status_id, parent_id, rank, flagged, starred, created_at, updated_at, private, origin, origin_detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-        // Privat und Herkunft (#386) bleiben beim Wiederholen erhalten.
-        params![t.id, t.project_id, t.number, t.type_id, t.title, t.status_id, t.parent_id, t.rank, t.flagged as i64, t.starred as i64, t.created_at, t.updated_at, t.private as i64, t.origin.as_str(), t.origin_detail],
+        "INSERT INTO tickets (id, project_id, number, type_id, title, status_id, parent_id, rank, flagged, starred, created_at, updated_at, private, origin, origin_detail, imported_at, resolved_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        // Privat und Herkunft (#386) sowie die Import-Angaben (#554) bleiben beim Wiederholen erhalten.
+        params![
+            t.id,
+            t.project_id,
+            t.number,
+            t.type_id,
+            t.title,
+            t.status_id,
+            t.parent_id,
+            t.rank,
+            t.flagged as i64,
+            t.starred as i64,
+            t.created_at,
+            t.updated_at,
+            t.private as i64,
+            t.origin.as_str(),
+            t.origin_detail,
+            s.import.imported_at,
+            s.import.resolved_at
+        ],
     )?;
     Ok(())
 }
@@ -141,7 +162,7 @@ fn run(conn: &Connection, op: &TicketOp) -> TRes<()> {
         let batch = history::next_batch(conn)?;
         match op {
             TicketOp::Created { snapshot, present: true, source } => {
-                insert_ticket(conn, &snapshot.ticket)?;
+                insert_ticket(conn, snapshot)?;
                 for (fid, v) in &snapshot.values {
                     let f = super::fields::get_field(conn, *fid)?;
                     values::write_value(conn, snapshot.ticket.id, &f, Some(v))?;
@@ -506,5 +527,32 @@ mod tests {
         assert_eq!(flags.len(), 2);
         assert!(flags.iter().all(|e| e.source.kind == SourceKind::Agent));
         assert_eq!(flags[1].new.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn recreating_a_ticket_keeps_its_import_details() {
+        // Review #554: das Wiederanlegen (Wiederholen nach Rückgängig des Anlegens) setzt imported_at/resolved_at wieder.
+        // Der Schnappschuss aus `create_ticket` entsteht vor dem Import; hier wird er wie nach dem Import gebaut.
+        use crate::planning::provenance::{import_info, mark_imported, ISO};
+        let f = Fx::new();
+        let (t, op) = create_ticket(&f.c, &NewTicket::new(f.project, f.story, "Imported"), &ui()).unwrap();
+        let TicketOp::Created { mut snapshot, source, .. } = op else { panic!("Created erwartet") };
+        assert_eq!(snapshot.import, Default::default(), "beim Anlegen noch nicht importiert");
+        let at = |s: &str| chrono::NaiveDateTime::parse_from_str(s, ISO).unwrap();
+        let batch = history::next_batch(&f.c).unwrap();
+        mark_imported(&f.c, t.id, &at("2024-03-01T00:00:00"), Some(&at("2024-03-05T10:00:00")), &Source::agent("I"), batch).unwrap();
+        snapshot.ticket = get_ticket(&f.c, t.id).unwrap();
+        snapshot.import = import_info(&f.c, t.id).unwrap();
+        let op = TicketOp::Created { snapshot, present: true, source };
+        roundtrip(
+            &f,
+            &op,
+            &|f| {
+                let i = import_info(&f.c, t.id).unwrap();
+                assert!(i.imported() && i.resolved_at.as_deref() == Some("2024-03-05T10:00:00"), "{i:?}");
+                assert_eq!(get_ticket(&f.c, t.id).unwrap().created_at, "2024-03-01T00:00:00");
+            },
+            &|f| assert!(get_ticket(&f.c, t.id).is_err()),
+        );
     }
 }

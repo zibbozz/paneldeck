@@ -182,6 +182,8 @@ pub struct Detail {
     pub quick: Vec<QuickButton>,
     /// Schwellen der Fälligkeit des Projekts (mit dem Detail geladen).
     pub due_thresholds: Vec<crate::due::DueThreshold>,
+    /// Import durch einen Agenten (#554): Originaldatum steht in `created_at`, hier die echte Importzeit und das Erledigt-Datum.
+    pub import: crate::planning::provenance::ImportInfo,
 }
 
 impl Detail {
@@ -212,6 +214,7 @@ impl Detail {
         Ok(Detail {
             quick,
             due_thresholds: crate::planning::projects::due_thresholds(conn, sum.project.id).unwrap_or_default(),
+            import: crate::planning::provenance::import_info(conn, id).unwrap_or_default(),
             links: links_of(conn, id, lang)?,
             comments: comments_of(conn, id)?,
             time: entries_of(conn, id)?,

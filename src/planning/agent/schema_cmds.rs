@@ -233,7 +233,8 @@ fn schema_get(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
                     "id": f.id,
                     "key": f.key,
                     "name": f.display(ctx.lang),
-                    "kind": f.kind.as_str(),
+                    "kind": f.kind_name(),
+                    "url_template": f.options.url_template,
                     "required": f.required,
                     "default": f.default_value,
                     "help": f.help,
@@ -412,9 +413,12 @@ fn field_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let a = args(ctx, v, &names(cmd))?;
     let t = get_type(ctx, &a)?;
     let kind_s = a.req_str("kind", 32)?;
-    let kind = match fl::FieldKind::parse(&kind_s.to_ascii_lowercase()) {
+    // #554: „external_id“ ist ein Textfeld mit Markierung (Speicherform siehe `fields::FieldOptions::external_id`)
+    let external = kind_s.eq_ignore_ascii_case(fl::EXTERNAL_ID_KEY);
+    let kind = match if external { Some(fl::FieldKind::Text) } else { fl::FieldKind::parse(&kind_s.to_ascii_lowercase()) } {
         Some(fl::FieldKind::Labels) | None => {
-            let all: Vec<&str> = fl::FieldKind::ALL.iter().filter(|k| **k != fl::FieldKind::Labels).map(|k| k.as_str()).collect();
+            let mut all: Vec<&str> = fl::FieldKind::ALL.iter().filter(|k| **k != fl::FieldKind::Labels).map(|k| k.as_str()).collect();
+            all.push(fl::EXTERNAL_ID_KEY);
             return Err(ctx.bad(format!("kind „{kind_s}“ gibt es nicht ({})", all.join(", ")), format!("There is no kind “{kind_s}” ({})", all.join(", "))));
         }
         Some(k) => k,
@@ -422,6 +426,12 @@ fn field_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let mut n = fl::NewField::new(t.id, &a.req_str("name", MAX_NAME_CHARS)?, kind);
     if let Some(o) = a.get("options") {
         n.options = from_json(ctx, "options", o)?;
+    }
+    if external {
+        n.options.external_id = Some(true);
+        n.options.url_template = a.opt_str("url_template", fl::MAX_URL_TEMPLATE_CHARS)?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    } else if a.get("url_template").is_some() {
+        return Err(ctx.bad("url_template gehört nur zu kind external_id", "url_template only goes with kind external_id"));
     }
     n.required = a.opt_bool("required")?.unwrap_or(false);
     n.default_value = a.get("default").cloned();
@@ -431,7 +441,7 @@ fn field_create(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let id = pl(ctx, fl::create_field(ctx.conn, &n))?;
     let f = pl(ctx, fl::get_field(ctx.conn, id))?;
     wrote(
-        json!({"field": {"id": f.id, "type": t.id, "name": f.display(ctx.lang), "kind": f.kind.as_str(), "options": serde_json::to_value(&f.options).unwrap_or(Value::Null)}, "undo": Value::Null, "undo_note": created_note(ctx)}),
+        json!({"field": {"id": f.id, "type": t.id, "name": f.display(ctx.lang), "kind": f.kind_name(), "options": serde_json::to_value(&f.options).unwrap_or(Value::Null)}, "undo": Value::Null, "undo_note": created_note(ctx)}),
         ctx.tx(format!("Feld {} an {} angelegt", quoted(ctx, &f.display(ctx.lang)), quoted(ctx, &t.display(ctx.lang))), format!("added field {} to {}", quoted(ctx, &f.display(ctx.lang)), quoted(ctx, &t.display(ctx.lang)))),
         project_key(ctx, t.project_id),
     )
@@ -479,7 +489,7 @@ fn field_update(ctx: &Ctx, cmd: &Command, v: &Value) -> R {
     let n = pl(ctx, fl::get_field(ctx.conn, f.id))?;
     let t = pl(ctx, ty::get_type(ctx.conn, n.type_id))?;
     wrote(
-        json!({"field": {"id": n.id, "name": n.display(ctx.lang), "kind": n.kind.as_str(), "required": n.required, "options": serde_json::to_value(&n.options).unwrap_or(Value::Null)}, "undo": undo1("tickets.field.update", Value::Object(old)), "undo_partial": u.options.is_some(), "undo_note": if u.options.is_some() { Some(ctx.tx("Neu vergebene Kennungen von Auswahlwerten kommen beim Rückgängig nicht zurück.", "Ids of option values given out anew do not come back with undo.")) } else { None }}),
+        json!({"field": {"id": n.id, "name": n.display(ctx.lang), "kind": n.kind_name(), "required": n.required, "options": serde_json::to_value(&n.options).unwrap_or(Value::Null)}, "undo": undo1("tickets.field.update", Value::Object(old)), "undo_partial": u.options.is_some(), "undo_note": if u.options.is_some() { Some(ctx.tx("Neu vergebene Kennungen von Auswahlwerten kommen beim Rückgängig nicht zurück.", "Ids of option values given out anew do not come back with undo.")) } else { None }}),
         ctx.tx(format!("Feld {} geändert", quoted(ctx, &n.display(ctx.lang))), format!("changed field {}", quoted(ctx, &n.display(ctx.lang)))),
         project_key(ctx, t.project_id),
     )

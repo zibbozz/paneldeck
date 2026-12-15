@@ -491,7 +491,12 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     let desc_idx = reg.add(&desc_names, FieldType::Text, false, Store::Values(Vals { class: Class::Text, fields: desc_fields, opts: OptionSet::default(), links: false }));
     let due_idx = reg.add(&due_names, FieldType::DateTime, false, Store::Values(Vals { class: Class::Due, fields: due_fields, opts: OptionSet::default(), links: false }));
     let labels_idx = reg.add(&labels_names, FieldType::Labels, true, Store::Values(Vals { class: Class::Labels, fields: labels_fields, opts: OptionSet::default(), links: false }));
-    fields_in_order.retain(|f| !f.is_fixed());
+    // #554 Teil B: externe Kennung (Textfeld mit Markierung, je Typ höchstens eins) – `external_id = "559"`, auch über den
+    // Feldnamen; über alle Projekte nur die festen Namen (wie oben). Namen und Felder hier, registriert erst nach den eigenen
+    // Feldern (unten, wie `statusCategory`/`version`/`milestone`): ein eigenes Feld gleichen Namens behält den Namen.
+    let ext_names = builtin_names(&["external_id", "External ID", "Externe Kennung"], &of(Field::is_external_id), in_project);
+    let ext_fields = vf(Field::is_external_id);
+    fields_in_order.retain(|f| !f.is_fixed() && !f.is_external_id());
     let named = |g_names: &[String], set: &[String]| g_names.iter().any(|n| set.iter().any(|s| eq_ci(s, n)));
 
     // ---- benutzerdefinierte Felder: nach Name und Art gruppieren
@@ -604,6 +609,8 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
             reg.add(&names, ty, false, Store::Values(Vals { class, fields, opts: OptionSet::default(), links: false }));
         }
     }
+    // #554 Teil B: externe Kennung (Namen und Felder oben vor dem Aussortieren gesammelt)
+    reg.add(&ext_names, FieldType::Text, false, Store::Values(Vals { class: Class::Text, fields: ext_fields, opts: OptionSet::default(), links: false }));
 
     // ---- Schlüsselwörter
     let mut preds: Vec<(String, Pred)> = Vec::new();

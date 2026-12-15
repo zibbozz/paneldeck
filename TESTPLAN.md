@@ -2695,6 +2695,35 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, E
 - [ ] **Rückgängig im Aufrufprotokoll:** Einstellungen → Agenten → *Aufrufprotokoll*: Umbenennen eines Boards durch den Agenten → *Rückgängig* stellt den Namen her; nach einer Änderung von Hand am selben Board meldet *Rückgängig* „veraltet“; Anlegen zeigt „neu angelegt“, Starten/Abschließen eines Sprints hat keinen Rückgängig-Knopf.
 - [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle, Deutsch und Englisch.
 
+## 161 · Ticket-Inhalt: Import, externe Kennung, Klonen, Lese-Kommandozeile (#554 Teil B, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, globale Stufe *Steuern*, Expertenmodus an. Ticket-Projekt *PAN* (Standardinhalte, Versionen und Sprints an, Version *1.0*, Meilenstein *Beta*, Sprint *Sprint 1*), verknüpft mit Seitenleisten-Projekt *A*; Projekt *SEC* für Agenten gesperrt. MCP-Brücke aus einem Terminal von *A*.
+
+**MCP:**
+
+- [ ] **Feld anlegen:** `run_app_command {command: "tickets.field.create", args: {type: <User Story>, name: "Jira", kind: "external_id", url_template: "https://jira.example/browse/{id}"}}` → Feld mit `kind: "external_id"`; zweites solches Feld am selben Typ → Fehler; `url_template: "javascript:{id}"` → `invalid_value`/`bad_args`.
+- [ ] **Import einzeln:** `create_ticket {project: "PAN", type: "User Story", title: "Alt", status: "Done", created_at: "2024-03-01", resolved_at: "2024-03-05", version: "1.0", milestone: "Beta", sprint: "Sprint 1", external_id: "PAN-OLD-1"}` → Antwort mit `imported: true`, `resolved_at`, `external_url`; Ticket steht im Sprint; Verlauf (`get_ticket {history: true}`) zeigt Agent als Quelle, Statuswechsel und Eintrag mit `source: "import"`.
+- [ ] **Prüfungen:** `created_at` in der Zukunft, `resolved_at` ohne `created_at`, `resolved_at` vor `created_at`, `resolved_at` bei offenem Status → je `bad_args`; unbekannter `status`/`sprint` → `not_found`, kein Ticket angelegt.
+- [ ] **Externe Kennung:** gleiche Kennung in anderer Schreibweise → `conflict` mit `details.existing`; nach *Privat* am vorhandenen Ticket → `conflict` ohne Schlüssel; Typ ohne Feld → `bad_args` mit „the ticket type has no External ID field; add one first …“; `search_tickets {query: "external_id = \"PAN-OLD-1\""}` und `{query: "Jira = PAN-OLD-1"}` finden genau das Ticket.
+- [ ] **Stapel:** `create_tickets` mit Epic (`ref: "e"`), zwei Stories (`parent: "e"`, eine mit `comments` samt `original_author`/`original_date`, `links` auf `ref` der anderen) → drei Schlüssel in Reihenfolge, **ein** Hinweis; drittes Element mit unbekanntem Status → `not_found`, `details.index: 2`, **kein** Ticket und kein Kommentar angelegt; 101 Elemente → `too_large`; `ref: "PAN-9"` → `bad_args`.
+- [ ] **Ändern:** `update_ticket` mit `parent`, dann `parent: null`; `rank_before`/`rank_after` → Reihenfolge im Backlog stimmt; `sprint: "backlog"`; `type: "Task"` mit `status_map` → Typ und Status gewechselt; Ticket mit externer Kennung nach *Task* (ohne Feld) → `bad_args` mit `details.lost_fields`, nichts geändert.
+- [ ] **Kommentar:** `add_comment {original_author: "Jane", original_date: "2023-05-06"}` → `get_ticket` liefert beides; Autor mit Steuerzeichen oder RTL-Override → `bad_args`; Datum in der Zukunft → `bad_args`.
+- [ ] **Klonen:** `clone_ticket` ohne Optionen → ohne Kinder, Verknüpfungen, Kommentare und ohne externe Kennung; mit `with_subtasks`, `with_links`, `with_comments` → alles kopiert, Kommentare behalten Originalautor.
+- [ ] **Verknüpfung lösen:** `unlink_ticket {ticket, link: <id>}` → weg, Antwort mit `undo`; `undo` ausführen → wieder da; `{type: "relates", to_ticket}` von der anderen Seite → weg. Steuern in *PAN*, Lesen in einem zweiten Projekt *OTH*, im Fenster *OTH-1 → PAN-1* anlegen: `unlink_ticket {ticket: PAN-1, link}` und über `type`/`to_ticket` → `forbidden`, Verknüpfung bleibt.
+- [ ] **Zeiten:** `log_time` als Agent, dann `update_time_entry` → geändert (`origin: agent`); Eintrag des Nutzers → `not_found` mit demselben Text wie eine unbekannte Nummer; `delete_time_entry` mit Schalter *Löschen* aus → `forbidden`, an → gelöscht, Antwort mit `undo`.
+- [ ] **Papierkorb:** `delete_ticket` (Schalter an), dann `restore_ticket` → wieder sichtbar; noch einmal → `bad_args`; Ticket in *SEC* → `not_found`. Projekt auf *Lesen* gestellt: ein Ticket im Papierkorb → `not_found` mit demselben Text wie `PAN-999`.
+- [ ] **Verlauf seitenweise:** `get_ticket {history: true, history_limit: 3, history_page: 2}` → `history_paged` mit `page`, `pages`, `total`, neueste zuerst; `history_page` ohne `history` → `bad_args`.
+- [ ] **Lese-Kommandozeile:** aus einem Terminal `paneldeck.exe tickets get PAN-1 --history` → JSON auf stdout, Exit-Code 0; `tickets search --project PAN --query "status = Done"` → Liste; `tickets search --project SEC` → `project_locked` auf stderr, stdout leer, Exit-Code 1; Agenten-Schnittstelle aus → `mcp_disabled`; Paneldeck beendet → `hub_not_running`; `tickets export --project PAN --out x.json` zweimal → beim zweiten Mal `exists`, mit `--force` überschrieben, die Datei enthält alle Tickets samt `imported`/`resolved_at`/`external_id` und Kommentare mit `original_author`; `tickets search --project PAN --filter "<gespeicherter Filter>" --query "…"` → nur Treffer beider; `tickets delete` → Exit-Code 2; `tickets --help --lang de` → deutsche Hilfe.
+
+**Maus/Tastatur:**
+
+- [ ] **Feldart:** Projekteinstellungen → Felder → *Neues Feld* → Art *Externe Kennung* wählbar, Eingabe *Link-Vorlage* mit Hinweis; ungültige Vorlage → Fehlermeldung, Speichern gesperrt; kein Standardwert.
+- [ ] **Ticketfenster:** importiertes Ticket zeigt *(Import)* im Kopf mit Tooltip (Importzeit, Erledigt-Datum); externe Kennung als Link, Klick öffnet die URL; Kommentar mit Originalautor zeigt „Ursprünglich von Jane am … (Import)“ bzw. „Originally by Jane on … (import)“.
+- [ ] **Klonen-Dialog:** Häkchen *Verknüpfungen kopieren (Tickets, URLs, Branches)* und *Kommentare kopieren* standardmäßig aus; mit Häkchen kopiert, ohne nicht; externe Kennung nie kopiert.
+- [ ] **Suche im Fenster:** Suchfeld/Abfrage `external_id = "PAN-OLD-1"` und über den Feldnamen findet das Ticket; Feld *Jira* erscheint nicht doppelt in der Feldliste der Abfrage-Hilfe.
+- [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“, `create_tickets` zeigt einen Hinweis „… 3 Tickets angelegt“; Deutsch und Englisch.
+- [ ] **Chat (lokales Modell, Expertenmodus):** ohne Haken bei `create_tickets` (Einstellungen → Modelle → Server & Modelle) nennt die Werkzeugliste bei `create_ticket` kein `external_id`/`status`/`created_at`; mit Haken stehen sie da, und `create_tickets` ist aufrufbar (mit Freigabe).
+
 ## 162 · Editor: Schnellaktionen „Umwandeln“, Symbol-Umschalter, Profil `editor` (#558, 3.12.0)
 
 Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`, `notiz.md`, `liste.txt`, `code.rs`, `doku.pdf`.

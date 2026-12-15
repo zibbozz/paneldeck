@@ -17,7 +17,7 @@
 //! * Die Ticket-Suche steht hinter [`run_search`]; `search_tickets` kennt zusätzlich eine Abfrage (`query`, siehe `query.rs`).
 //! * Lesende Werkzeuge für Sprints, Versionen und Meilensteine stehen in `sprints.rs`.
 
-use super::comments::{add_comment, comments_of};
+use super::comments::comments_of;
 use super::fields::{list_fields, Field, FieldKind};
 use super::history::{history_of, Source};
 use super::link_types::{link_type_by_key, list_link_types, LinkType, TargetKind};
@@ -41,6 +41,9 @@ use chrono::NaiveDateTime;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+mod content;
+#[cfg(test)]
+mod content_tests;
 mod maintenance;
 mod query;
 mod schema_cmds;
@@ -180,6 +183,15 @@ pub fn ticket_err(lang: Lang, e: TicketError) -> ToolError {
         TicketError::LinkDuplicate => mk("already_exists", None),
         TicketError::LinkTargetMissing => mk("not_found", None),
         TicketError::TodoAlreadyConverted { .. } | TicketError::CannotUndoCreate | TicketError::SprintChanged => mk("conflict", None),
+        // ohne Schlüssel des anderen Tickets (kein Existenz-Orakel); `tk` ergänzt ihn, wenn der Agent das Ticket sieht
+        TicketError::ExternalIdTaken { field, .. } => ToolError {
+            code: "conflict",
+            message: match lang {
+                Lang::De => format!("Der Wert im Feld {} ist im Projekt schon vergeben.", lang.q(&field.de)),
+                Lang::En => format!("The value of the field {} is already used by another ticket of this project.", lang.q(&field.en)),
+            },
+            details: Some(json!({"field": field.text(lang)})),
+        },
         TicketError::TitleEmpty
         | TicketError::TitleTooLong { .. }
         | TicketError::TypeNotInProject
@@ -206,7 +218,18 @@ fn task_err(lang: Lang, e: TaskError) -> ToolError {
 }
 
 fn tk<T>(ctx: &Ctx, r: TRes<T>) -> Result<T, ToolError> {
-    r.map_err(|e| ticket_err(ctx.lang, e))
+    r.map_err(|e| {
+        let visible_owner = match &e {
+            TicketError::ExternalIdTaken { ticket, key, .. } => get_ticket(ctx.conn, *ticket).ok().filter(|t| ctx.ticket_visible(t)).map(|_| key.clone()),
+            _ => None,
+        };
+        let mut te = ticket_err(ctx.lang, e);
+        if let Some(key) = visible_owner {
+            te.message = ctx.tx(format!("{} Schon vergeben an {key}.", te.message), format!("{} Already used by {key}.", te.message));
+            te.details = Some(json!({"field": te.details.as_ref().and_then(|d| d.get("field")).cloned().unwrap_or(Value::Null), "existing": key}));
+        }
+        te
+    })
 }
 
 fn pl<T>(ctx: &Ctx, r: Result<T, PlanError>) -> Result<T, ToolError> {
@@ -595,7 +618,7 @@ fn ticket_json(ctx: &Ctx, t: &Ticket) -> Value {
     let due = builtin_text(ctx, t, super::builtin_fields::DUE_KEY);
     let thresholds = super::projects::due_thresholds(ctx.conn, t.project_id).unwrap_or_default();
     let done = status.as_ref().is_some_and(|s| s.category == super::statuses::StatusCategory::Done);
-    json!({
+    let mut out = json!({
         "key": t.key(),
         "id": t.id,
         "title": t.title,
@@ -614,7 +637,9 @@ fn ticket_json(ctx: &Ctx, t: &Ticket) -> Value {
         "due_state": due_state_json(ctx, &thresholds, due.as_deref(), done),
         "due": due,
         "labels": builtin_value(ctx, t, super::builtin_fields::LABELS_KEY).unwrap_or_else(|| json!([])),
-    })
+    });
+    content::ticket_extra(ctx, t, &mut out);
+    out
 }
 
 /// Alle Felder des Typs mit ihrem Wert (leer = `null`), damit der Agent sieht, was sich setzen lässt.
@@ -627,7 +652,7 @@ fn fields_json(ctx: &Ctx, t: &Ticket) -> TRes<Value> {
                     "id": x.field.id,
                     "key": x.field.key,
                     "name": x.field.display(ctx.lang),
-                    "kind": x.field.kind.as_str(),
+                    "kind": x.field.kind_name(),
                     "required": x.field.required,
                     "value": x.value.as_ref().map(|v| value_out(ctx, &x.field, v)),
                 })
@@ -642,6 +667,11 @@ fn with_fields(ctx: &Ctx, t: &Ticket) -> Result<Value, ToolError> {
     // Titel und Feldtexte stammen vom Nutzer (oder von anderen Agenten): auch in den Antworten der Schreibwerkzeuge kennzeichnen
     v["note"] = json!(untrusted(ctx.lang));
     Ok(v)
+}
+
+/// Ein Kommentar wie in `get_ticket` und `export_project` (#554: mit Originalautor/-datum eines Imports).
+fn comment_json(c: &super::comments::Comment) -> Value {
+    json!({"id": c.id, "body": clip(&c.body), "origin": c.origin.as_str(), "created_at": c.created_at, "updated_at": c.updated_at, "original_author": c.original_author, "original_date": c.original_date})
 }
 
 fn link_json(ctx: &Ctx, l: &super::links::LinkView) -> Value {
@@ -673,6 +703,7 @@ fn time_entry_json(ctx: &Ctx, e: &super::time_entries::TimeEntry, kinds: &[super
         "work_kind": e.work_kind_id.and_then(|k| kinds.iter().find(|w| w.id == k)).map(|w| w.display(ctx.lang)),
         "comment": clip(&e.comment),
         "created_at": e.created_at,
+        "origin": super::provenance::time_entry_origin(ctx.conn, e.id).ok().flatten().map(|(o, _)| o.as_str()).unwrap_or("user"),
     })
 }
 
@@ -736,11 +767,14 @@ fn field_meta_json(ctx: &Ctx, f: &Field, type_names: &dyn Fn(i64) -> String) -> 
     if !o.target_types.is_empty() {
         opts.insert("target_types".into(), Value::Array(o.target_types.iter().map(|t| json!(type_names(*t))).collect()));
     }
+    if let Some(x) = &o.url_template {
+        opts.insert("url_template".into(), json!(x));
+    }
     json!({
         "id": f.id,
         "key": f.key,
         "name": f.display(ctx.lang),
-        "kind": f.kind.as_str(),
+        "kind": f.kind_name(),
         "format": format_hint(f.kind, ctx.lang),
         "required": f.required,
         "default": f.default_value.as_ref().map(|d| value_out(ctx, f, d)),
@@ -919,8 +953,14 @@ fn search_tickets_tool(ctx: &Ctx, v: &Value) -> R {
 // ------------------------------------------------------------------ Ticket lesen
 
 fn get_ticket_tool(ctx: &Ctx, v: &Value) -> R {
-    let a = args(ctx, v, &["ticket"])?;
+    let a = args(ctx, v, &["ticket", "history", "history_page", "history_limit"])?;
     let t = ticket_arg(ctx, &a, "ticket")?;
+    let paged = a.opt_bool("history")?.unwrap_or(false);
+    if !paged && (a.has("history_page") || a.has("history_limit")) {
+        return Err(ctx.bad("history_page/history_limit gehören zu history: true", "history_page/history_limit go with history: true"));
+    }
+    let history_page = a.opt_int("history_page", 1, 1_000_000)?.unwrap_or(1);
+    let history_limit = a.opt_int("history_limit", 1, MAX_LIMIT)?.unwrap_or(DEFAULT_LIMIT);
     let kinds = pl(ctx, list_work_kinds(ctx.conn, t.project_id))?;
     let children = tk(ctx, children_of(ctx.conn, t.id))?;
     let links = tk(ctx, links_of(ctx.conn, t.id, ctx.lang))?;
@@ -941,7 +981,7 @@ fn get_ticket_tool(ctx: &Ctx, v: &Value) -> R {
     out["children_total"] = json!(children.len());
     out["links"] = Value::Array(links.iter().take(LIST_LIMIT).map(|l| link_json(ctx, l)).collect());
     out["linked_terminals"] = json!(terminals);
-    out["comments"] = Value::Array(comments.iter().skip(recent(comments.len())).map(|c| json!({"id": c.id, "body": clip(&c.body), "origin": c.origin.as_str(), "created_at": c.created_at, "updated_at": c.updated_at})).collect());
+    out["comments"] = Value::Array(comments.iter().skip(recent(comments.len())).map(comment_json).collect());
     out["comments_total"] = json!(comments.len());
     out["history"] = Value::Array(
         history
@@ -952,6 +992,10 @@ fn get_ticket_tool(ctx: &Ctx, v: &Value) -> R {
             .collect(),
     );
     out["history_total"] = json!(history.len());
+    if paged {
+        // #554: ganzer Verlauf seitenweise (wer/was/wann; Quelle user/agent/import)
+        out["history_paged"] = content::history_page(ctx, &history, history_page, history_limit);
+    }
     out["time"] = json!({
         "total_minutes": total,
         "total": duration_text(ctx, total),
@@ -997,52 +1041,6 @@ fn quoted(ctx: &Ctx, s: &str) -> String {
     ctx.lang.q(&short(s, 60))
 }
 
-fn create_ticket_tool(ctx: &Ctx, v: &Value) -> R {
-    let a = args(ctx, v, &["project", "type", "title", "parent", "fields", "description", "due", "labels"])?;
-    let p = project_arg(ctx, &a, "project")?;
-    if p.system {
-        return Err(ctx.err("forbidden", "Das System-Projekt Todolist ist schreibgeschützt (add_todo gibt es nur im einfachen Modus).", "The system project Todolist is read-only (add_todo exists only in simple mode)."));
-    }
-    let types = pl(ctx, list_types(ctx.conn, p.id))?;
-    let tn = a.req_str("type", MAX_NAME_CHARS)?;
-    let Some(ty) = find_named(&types, &tn, |t| t.id, |t| t.key.as_deref(), |t| t.name.as_deref()) else {
-        return Err(not_found_in(ctx, "Der Typ", "type", &tn, types.iter().map(|t| t.display(ctx.lang)).collect()));
-    };
-    let title = a.req_str("title", 1_000)?;
-    let mut n = NewTicket::new(p.id, ty.id, &title);
-    if let Some(k) = a.opt_str("parent", 64)?.filter(|k| !k.trim().is_empty()) {
-        n.parent_id = Some(ticket_by_key_need(ctx, k.trim(), crate::mcp::McpLevel::Read)?.id);
-    }
-    let fields = pl(ctx, list_fields(ctx.conn, ty.id))?;
-    n.values = parse_fields(ctx, &a, &fields)?;
-    builtin_args(ctx, &a, &fields, &mut n.values)?;
-    let (t, _op) = tk(ctx, create_ticket(ctx.conn, &n, &ctx.source))?;
-    let text = ctx.tx(format!("{} angelegt: {}", t.key(), quoted(ctx, &t.title)), format!("created {}: {}", t.key(), quoted(ctx, &t.title)));
-    wrote(json!({"ticket": with_fields(ctx, &t)?}), text, Some(t.key()))
-}
-
-fn update_ticket_tool(ctx: &Ctx, v: &Value) -> R {
-    let a = args(ctx, v, &["ticket", "title", "fields", "description", "due", "labels"])?;
-    let t = ticket_arg(ctx, &a, "ticket")?;
-    if !["title", "fields", "description", "due", "labels"].iter().any(|k| a.has(k)) {
-        return Err(ctx.bad("Nichts zu ändern: title, description, due, labels oder fields angeben", "Nothing to change: give title, description, due, labels or fields"));
-    }
-    let title = match a.get("title") {
-        Some(_) => Some(a.req_str("title", 1_000)?),
-        None => None,
-    };
-    let fields = pl(ctx, list_fields(ctx.conn, t.type_id))?;
-    let mut values = parse_fields(ctx, &a, &fields)?;
-    builtin_args(ctx, &a, &fields, &mut values)?;
-    let op = tk(ctx, update_ticket(ctx.conn, t.id, &TicketUpdate { title, values }, &ctx.source))?;
-    let t = tk(ctx, get_ticket(ctx.conn, t.id))?;
-    let result = json!({"changed": op.is_some(), "ticket": with_fields(ctx, &t)?});
-    if op.is_none() {
-        return read(result);
-    }
-    wrote(result, ctx.tx(format!("{} geändert", t.key()), format!("updated {}", t.key())), Some(t.key()))
-}
-
 fn transition_ticket_tool(ctx: &Ctx, v: &Value) -> R {
     let a = args(ctx, v, &["ticket", "status", "fields"])?;
     let t = ticket_arg(ctx, &a, "ticket")?;
@@ -1061,14 +1059,6 @@ fn transition_ticket_tool(ctx: &Ctx, v: &Value) -> R {
     }
     let name = status_name(ctx, target);
     wrote(result, ctx.tx(format!("{} nach {} verschoben", t.key(), ctx.lang.q(&name)), format!("moved {} to {}", t.key(), ctx.lang.q(&name))), Some(t.key()))
-}
-
-fn add_comment_tool(ctx: &Ctx, v: &Value) -> R {
-    let a = args(ctx, v, &["ticket", "body"])?;
-    let t = ticket_arg(ctx, &a, "ticket")?;
-    let body = a.req_str("body", MAX_TEXT_CHARS)?;
-    let (id, _op) = tk(ctx, add_comment(ctx.conn, t.id, &body, &ctx.source))?;
-    wrote(json!({"comment_id": id, "ticket": t.key()}), ctx.tx(format!("Kommentar an {}", t.key()), format!("commented on {}", t.key())), Some(t.key()))
 }
 
 fn log_time_tool(ctx: &Ctx, v: &Value) -> R {
@@ -1306,7 +1296,7 @@ fn set_todo_done_tool(ctx: &Ctx, v: &Value) -> R {
 // ------------------------------------------------------------------ Einstieg
 
 /// Alle Werkzeuge dieser Datei (ohne `link_terminal`, das die Anwendung selbst aufruft, weil es Sitzungen kennen muss).
-pub const TOOLS: [&str; 25] = [
+pub const TOOLS: [&str; 31] = [
     "list_todos",
     "add_todo",
     "set_todo_done",
@@ -1332,6 +1322,12 @@ pub const TOOLS: [&str; 25] = [
     "delete_ticket",
     "update_comment",
     "delete_comment",
+    "create_tickets",
+    "clone_ticket",
+    "unlink_ticket",
+    "update_time_entry",
+    "delete_time_entry",
+    "restore_ticket",
 ];
 
 /// Führt ein Werkzeug aus. `todos_read_only` meldet `list_todos`, dass die Liste im aktuellen Modus nur lesbar ist.
@@ -1357,10 +1353,16 @@ pub fn call(ctx: &Ctx, tool: &str, v: &Value, todos_read_only: bool) -> R {
         "maintenance_report" => maintenance::maintenance_report_tool(ctx, v),
         "get_board" => structure_read::get_board_tool(ctx, v),
         "export_project" => structure_read::export_project_tool(ctx, v),
-        "create_ticket" => create_ticket_tool(ctx, v),
-        "update_ticket" => update_ticket_tool(ctx, v),
+        "create_ticket" => content::create_ticket_tool(ctx, v),
+        "update_ticket" => content::update_ticket_tool(ctx, v),
+        "create_tickets" => content::create_tickets_tool(ctx, v),
+        "clone_ticket" => content::clone_ticket_tool(ctx, v),
+        "unlink_ticket" => content::unlink_ticket_tool(ctx, v),
+        "update_time_entry" => content::update_time_entry_tool(ctx, v),
+        "delete_time_entry" => content::delete_time_entry_tool(ctx, v),
+        "restore_ticket" => content::restore_ticket_tool(ctx, v),
         "transition_ticket" => transition_ticket_tool(ctx, v),
-        "add_comment" => add_comment_tool(ctx, v),
+        "add_comment" => content::add_comment_tool(ctx, v),
         "log_time" => log_time_tool(ctx, v),
         "link_ticket" => link_ticket_tool(ctx, v),
         _ => Err(ctx.err("not_found", "Unbekanntes Werkzeug", "Unknown tool")),
@@ -1715,7 +1717,7 @@ mod tests {
     fn todo_tools_read_create_and_tick_off_but_never_delete() {
         let f = Fx::new();
         // Karten löscht ein Agent nie; Tickets/Kommentare nur in den Papierkorb (#386, Schalter, `scope.rs`).
-        assert!(!TOOLS.iter().any(|t| (t.contains("delete") || t.contains("remove")) && !["delete_ticket", "delete_comment"].contains(t)));
+        assert!(!TOOLS.iter().any(|t| (t.contains("delete") || t.contains("remove")) && !["delete_ticket", "delete_comment", "delete_time_entry"].contains(t)));
         assert!(!TOOLS.iter().any(|t| t.contains("todo") && t.contains("delete")));
         let d = ok(&f, "add_todo", json!({"title": "Buy milk", "text": "2 liters", "tags": ["home", "Home", "shop"]}));
         assert_eq!(d.result["todo"]["key"], "TODO-1");

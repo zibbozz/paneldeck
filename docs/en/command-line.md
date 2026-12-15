@@ -5,6 +5,7 @@
 ```
 paneldeck.exe [options]
 paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de] [--tools <list>]
+paneldeck.exe tickets search|get|export … [--data-dir <folder>] [--profile <name>] [--lang en|de]
 ```
 
 `paneldeck.exe --help` prints the same information, with an example for every option. The help, the version and error messages go to the console of the calling terminal (cmd, PowerShell); without a console (e.g. Win+R or a shortcut) a message box shows the text.
@@ -28,7 +29,7 @@ Options with a value can also be written as `--option=value` (`--profile=work`).
 | `--no-update-check` | No automatic update check for this start |
 | `--version` | Print the version and exit |
 | `--help`, `-h`, `-?` | Print the help and exit |
-| `<folder>` | A single folder without an option works like `--open <folder>` |
+| `<folder>` | A single folder without an option works like `--open <folder>` (a folder named `mcp` or `tickets` needs a path such as `.\tickets`) |
 | `mcp` | Agent interface (MCP server over stdin/stdout) |
 
 `--hook` and `--uninstall-hooks` are used internally by the Claude Code hooks and the uninstaller. `--statusline` (since 3.6.0) is the status line command of Claude Code that Paneldeck registers when *Settings → Claude → Hooks → Usage in the sidebar* is on: it reads Claude's status line JSON from stdin, reports the numbers to the hub and prints the previous status line (or a short line of its own). It is not meant to be called by hand.
@@ -122,6 +123,21 @@ Runs the MCP server for AI agents over stdin/stdout and talks to the running Pan
     paneldeck.exe mcp --tools core,editor_read
 
 `--tools <list>` (since 3.7.0) shows the agent only part of the tools in `tools/list`: the profiles `full` (default), `core`, `read`, `sessions`, `planning`, `editor` and single tool names, separated by commas (case does not matter). An unknown profile or tool, an empty list or `--tools` without `mcp` is an error (exit code 2). A profile is no security boundary: Paneldeck still accepts every call the level allows – see [Tool profiles](agent-interface.md#tool-profiles).
+
+### tickets
+Since 3.12.0 (#554) reads tickets of the running Paneldeck and prints **JSON on stdout** – for scripts and agents without MCP:
+
+    paneldeck.exe tickets search --project <KEY> [--query "<JQL>"] [--filter <name>] [--json]
+    paneldeck.exe tickets get <KEY-N> [--history] [--json]
+    paneldeck.exe tickets export --project <KEY> [--out <file> [--force]] [--json]
+
+- `search` runs the [query language](agent-interface.md#tools) of `search_tickets` (`--query`) or a saved filter (`--filter`, by name); `get` returns one ticket like `get_ticket`, with `--history` also the first page of its history; `export` returns the whole project (`export_project`); `--out` writes it to a file and never overwrites an existing file unless `--force` is given. `--json` is optional (JSON is the only output).
+- It talks to the running instance like `mcp` (same hub lookup, `--data-dir`/`--profile`) and **only calls read tools, so it needs at least the level *Read***: the agent interface must be on, locked projects answer `project_locked`, private tickets stay invisible (`not_found`). It only reads. Control and deceptive characters from ticket texts (also C1 and bidi controls) are printed as `\uXXXX`, so the output cannot drive the terminal.
+- On Windows `paneldeck.exe` is a windowed program: an interactive cmd or PowerShell does not wait for it. Redirect or pipe the output (`> file.json`, `| ConvertFrom-Json`) to get the JSON and the exit code reliably.
+- Errors go to **stderr** as `Paneldeck: <code>: <message>`, stdout stays empty: no running Paneldeck → `hub_not_running`, agent interface off → `mcp_disabled`, an instance without `export_project` → `not_supported`, an existing `--out` file → `exists`. Exit codes: 0 = ok, 1 = error, 2 = invalid command line. `paneldeck.exe tickets --help` shows the help (English or German).
+
+    paneldeck.exe tickets get PAN-12 --history > PAN-12.json
+    paneldeck.exe tickets search --project PAN --query "status != Done ORDER BY priority"
 
 ## Data folder lookup
 The data folder is chosen in this order (the first match wins):

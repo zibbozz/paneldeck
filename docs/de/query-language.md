@@ -29,8 +29,9 @@ Eine Bedingung ist *Feld Operator Wert*. Feldnamen und Texte mit Leerzeichen ste
 | Labels | `labels`, `Labels` | `labels = auth` |
 | Statuskategorie (seit 3.12) | `statusCategory`, `Statuskategorie` – Werte `todo`, `progress`, `done` (auch *Zu erledigen*, *In Arbeit*, *Erledigt*) | `statusCategory != done` |
 | Version, Meilenstein (seit 3.12, Projekte mit Versionen) | `version`, `milestone`, `Meilenstein` – alle Felder dieser Art, über den Namen | `milestone = "M17" AND statusCategory != done` |
+| Externe Kennung (seit 3.12) | `external_id`, `External ID`, `Externe Kennung` und der Name des Felds – alle Felder der Art *Externe Kennung* | `external_id = "OLD-559"` |
 
-- `version` und `milestone` treffen, wenn irgendein Versions- (Meilenstein-)Feld des Tickets den Wert hat; ein eigenes Feld gleichen Namens behält den Namen.
+- `version` und `milestone` treffen, wenn irgendein Versions- (Meilenstein-)Feld des Tickets den Wert hat; ein eigenes Feld gleichen Namens behält den Namen (auch bei `statusCategory` und den Namen von `external_id`).
 - `due` vergleicht eine Fälligkeit ohne Uhrzeit als Ende des Tages; ein Vergleich mit einem reinen Datum vergleicht nur den Tag (`due = 2026-11-20` trifft auch 14:30 an diesem Tag).
 - Ein eigenes Feld anderer Art, das ein eingebautes Feld verdeckt (z. B. ein eigenes Feld namens *Fällig* oder *Due*), erreichst du als `"<Name> (custom)"`, z. B. `"Fällig (custom)" = 2026-11-20`.
 - Eigene Felder mit Datum und Uhrzeit treffen Werte mit und ohne Sekunden.

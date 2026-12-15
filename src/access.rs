@@ -391,7 +391,7 @@ pub fn allowed_for_chats(name: &str, bits: u8) -> bool {
 pub fn offered_to_chats(name: &str, bits: u8) -> bool {
     match name {
         "create_project" => bits & SW_CREATE != 0,
-        "delete_ticket" | "delete_comment" => bits & SW_DELETE != 0,
+        "delete_ticket" | "delete_comment" | "delete_time_entry" => bits & SW_DELETE != 0,
         _ => true,
     }
 }

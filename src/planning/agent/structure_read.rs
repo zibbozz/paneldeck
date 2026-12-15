@@ -188,7 +188,7 @@ pub(super) fn export_project_tool(ctx: &Ctx, v: &Value) -> R {
             }
             if has("comments") {
                 let comments = tk(ctx, comments_of(ctx.conn, t.id))?;
-                j["comments"] = Value::Array(comments.iter().take(EXPORT_COMMENTS).map(|c| json!({"id": c.id, "body": clip(&c.body), "origin": c.origin.as_str(), "created_at": c.created_at, "updated_at": c.updated_at})).collect());
+                j["comments"] = Value::Array(comments.iter().take(EXPORT_COMMENTS).map(comment_json).collect());
                 j["comments_total"] = json!(comments.len());
             }
             if has("links") {
