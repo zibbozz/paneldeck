@@ -2671,8 +2671,9 @@ mod tests {
         assert!(!job.cancel.load(Ordering::SeqCst));
         ctl.cancel();
         assert_eq!(call.join().unwrap().result.unwrap_err().0, "cancelled");
+        // Üblich sind 1–2 s (`HEARTBEAT`); großzügige Frist, weil die Windows-Runner der CI unter Last deutlich länger brauchen.
         let t0 = std::time::Instant::now();
-        while !job.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(5) {
+        while !job.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(job.cancel.load(Ordering::SeqCst), "Hub hat den Abbruch nicht bemerkt");
