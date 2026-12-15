@@ -128,6 +128,7 @@ Ein Modell, für das du nie eine Stufe gewählt hast, gilt überall als **Aus** 
 
 ## Einen Chat benutzen
 - Nachricht tippen; **Enter** sendet, **Umschalt+Enter** macht eine neue Zeile. Die Antwort wird gestreamt und als Markdown angezeigt; Codeblöcke haben einen Knopf **Kopieren**.
+- **Markieren und Kopieren** *(seit 3.12.0)*: Nachrichtentext mit der Maus markieren – eigene Nachrichten, Antworten, Codeblöcke, Tabellen, Werkzeug-Parameter und -Ergebnisse, auch über mehrere Absätze – und mit **Strg+C** oder *Kopieren* im Rechtsklick-Menü kopieren. *Nachricht kopieren* im selben Menü kopiert den Markdown-Quelltext der ganzen Nachricht. Ein Klick in leeren Raum des Verlaufs setzt den Fokus in die Eingabe.
 - **Stopp** beendet eine laufende Antwort (der Text bis dahin bleibt). **↻** unter der letzten Antwort erzeugt sie neu (sie ersetzt die alte). **✎** neben deiner letzten Nachricht holt sie zurück ins Eingabefeld („Letzte Nachricht wird bearbeitet – Senden ersetzt sie.“); **Esc** oder *Abbrechen* bricht das Bearbeiten ab.
 - Solange noch keine Antwort angekommen ist, zeigt der Chat „…“, ab 3 Sekunden „Warte auf das Modell … N s“ und ab 10 Sekunden zusätzlich, dass der Server das Modell vermutlich noch lädt (das erste Laden kann länger dauern). Ein Modell, das nur nachdenkt, zeigt „Denkt nach …“.
 - Ein Fehler (Server nicht erreichbar, Modell nicht gefunden, Antwort ohne Text …) erscheint als roter Kasten mit **Wiederholen**.
