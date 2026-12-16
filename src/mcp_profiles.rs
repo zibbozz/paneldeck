@@ -45,6 +45,7 @@ const BASICS: &[&str] = &["overview", "whoami", "find_tool", "help", "get_server
 /// [`profile_tools`]).
 const SESSIONS: &[&str] = &[
     "list_sessions",
+    "list_windows",
     "get_session",
     "read_terminal",
     "screenshot",
@@ -108,6 +109,8 @@ pub fn profile_tools(profile: &str) -> Option<Vec<&'static str>> {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend(crate::editor_svc::tools::TOOLS.iter().copied());
             v.push("list_save_actions");
+            // Fensternummern für `editor_open` (#574).
+            v.push("list_windows");
             // App-Befehle (#558): Bereich `editor.*` (z. B. Tabs, Ansicht).
             v.extend([crate::commands::LIST_TOOL, crate::commands::RUN_TOOL]);
             pick(&v)

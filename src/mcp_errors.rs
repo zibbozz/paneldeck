@@ -103,6 +103,8 @@ pub const TABLE: &[Reason] = &[
     r("no_shell_integration", "no_shell_integration", false, "Shell integration is off, so run_command cannot see where a command ends. Use send_text and read_terminal.", "Die Shell-Integration ist aus, run_command erkennt das Ende eines Befehls nicht. Nutze send_text und read_terminal."),
     r("fullscreen_program", "fullscreen_program", false, "A full-screen program runs in the session. Use read_terminal with screen = true and send_keys.", "In der Sitzung läuft ein Vollbildprogramm. Nutze read_terminal mit screen = true und send_keys."),
     r("no_model", "no_model", false, "No LLM server or model is set up for chats (Settings → Models). Tell the user.", "Für Chats ist kein LLM-Server oder Modell eingerichtet (Einstellungen → Modelle). Sag es dem Nutzer."),
+    // ---- Fenster (#574)
+    r("window_not_found", "window_not_found", false, "No open Paneldeck window has this window_id; nothing was created or opened. Look the numbers up with list_windows, or leave window_id out to use your own window.", "Kein offenes Paneldeck-Fenster hat diese window_id; es wurde nichts angelegt oder geöffnet. Sieh die Nummern mit list_windows nach oder lass window_id weg, dann gilt dein eigenes Fenster."),
     // ---- Screenshots
     r("window_hidden", "window_hidden", true, "The Paneldeck window is minimized or in the tray. Ask the user to show it, then try again.", "Das Paneldeck-Fenster ist minimiert oder im Tray. Bitte den Nutzer, es anzuzeigen, dann erneut versuchen."),
     r("not_visible", "not_visible", true, "The session is not shown (or something covers it). Call focus_session first, then try again.", "Die Sitzung ist nicht zu sehen (oder etwas liegt darüber). Rufe zuerst focus_session auf, dann erneut versuchen."),

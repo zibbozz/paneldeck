@@ -584,6 +584,13 @@ enum Action {
     LinkTicket(u64),
     /// Ticket öffnen (Chip, Palette).
     OpenTicket(i64),
+    /// Wie `OpenTicket`, aus einem abgedockten Terminal angeklickt (#574).
+    OpenTicketFrom(i64, crate::links::ClickFrom),
+    /// Ein Klick aus einem anderen Fenster kommt hier an (#574): Editor, Ticket bzw. Datenbankpflege in *diesem* Fenster
+    /// zeigen, ohne noch einmal nach einem Ziel zu suchen.
+    ShowEditor,
+    ShowTicket(i64),
+    ShowMaintenance,
     /// Verknüpfung zwischen Sitzung und Ticket entfernen.
     UnlinkTicket(u64, i64),
     NewDialog(bool),
@@ -1931,7 +1938,15 @@ impl App {
         self.ctx_poll(ctx);
         let cmds: Vec<IpcCmd> = self.hook_server.as_ref().map(|h| h.cmd_rx.try_iter().collect()).unwrap_or_default();
         for c in cmds {
-            self.from_tray(ctx);
+            // Was im Editor erscheint, holt sein Fenster selbst nach vorn – das muss nicht das Hauptfenster sein (#574).
+            let to_editor = match &c {
+                IpcCmd::Edit { .. } => true,
+                IpcCmd::Ctx { call, .. } => Self::ctx_shows_editor(call.entry().id),
+                _ => false,
+            };
+            if !to_editor {
+                self.from_tray(ctx);
+            }
             if let IpcCmd::Ctx { call, paths, origin } = c {
                 // Kontextmenü (#525): sammeln (Explorer startet je Datei einen Prozess), ausgeführt in `ctx_poll`.
                 self.ctx_push(ctx, call, paths, origin, crate::ctxmenu::WINDOW);
@@ -1943,7 +1958,10 @@ impl App {
                 let (from, _) = self.open_origin(origin.as_ref());
                 match self.cli_path(&path, from) {
                     Ok(p) => self.editor_open_from_ipc(p),
-                    Err(e) => self.notify_text(format!("{} {path}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), e.message(self.settings.language))),
+                    Err(e) => {
+                        self.from_tray(ctx);
+                        self.notify_text(format!("{} {path}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), e.message(self.settings.language)))
+                    }
                 }
                 continue;
             }
@@ -4726,7 +4744,20 @@ impl App {
             }
             Action::TakeBackOwnership(id) => self.take_back_ownership(id),
             Action::LinkTicket(id) => self.tlinks_open_picker(id),
-            Action::OpenTicket(id) => self.open_ticket_from_anywhere(id),
+            Action::OpenTicket(id) => self.open_ticket_from_anywhere(ctx, id, self.click_here()),
+            Action::OpenTicketFrom(id, from) => self.open_ticket_from_anywhere(ctx, id, from),
+            Action::ShowEditor => {
+                self.editor_show_here();
+                ctx.request_repaint();
+            }
+            Action::ShowTicket(id) => {
+                self.show_ticket_here(id);
+                ctx.request_repaint();
+            }
+            Action::ShowMaintenance => {
+                self.show_maintenance_here();
+                ctx.request_repaint();
+            }
             Action::UnlinkTicket(session, ticket) => self.tlinks_unlink(ticket, session),
             Action::OpenSearch => {
                 if let Some(s) = self.entries.get_mut(&self.focused).and_then(|e| e.live.as_mut()) {
@@ -5533,6 +5564,7 @@ impl eframe::App for App {
             Some(e) => format!("{prefix}{} – Paneldeck", e.display_name()),
             None => format!("{prefix}Paneldeck"),
         };
+        let title = self.window_title(&title);
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;

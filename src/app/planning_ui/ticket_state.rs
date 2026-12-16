@@ -299,7 +299,7 @@ pub struct TicketUi {
     /// Ticket unter dem Mauszeiger in der Liste (für die Taste „.“ und das Kontextmenü).
     pub hover: Option<i64>,
     /// Von außerhalb (Terminal Hub) gewünschtes Ticket; wird im nächsten Bild von `PlanUi::header` geöffnet.
-    pub requested_open: Option<i64>,
+    pub requested_open: Option<(i64, bool)>,
     /// Version, Meilenstein und Terminal je Ticket für die Chips der Liste (ein Mal mit der Liste geladen).
     pub row_refs: std::collections::HashMap<i64, super::ref_display::RowRefs>,
     /// Diese Zeile soll in der Liste sichtbar werden (geöffnetes Ticket, zuletzt verlassenes Ticket); erledigt, sobald sie zu sehen ist.
