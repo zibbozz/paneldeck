@@ -123,6 +123,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "cleanup_sizes" => ("Größen und Anzahlen der Paneldeck-Daten je Bereich (nur lesend, löschen kann nur der Nutzer).", "Sizes and counts of Paneldeck's data per area (read-only; only the user can delete)."),
         "list_processes" => ("Einträge der Prozessliste (Entwicklungsserver) mit Status, Adressen und Fehlerzahl.", "Entries of the process list (dev servers) with status, addresses and error count."),
         "read_process_output" => ("Ausgabe eines Prozesses der Prozessliste lesen.", "Read the output of a process-list entry."),
+        "list_windows" => ("Offene Paneldeck-Fenster mit Nummer (window_id), Reiter und Vordergrund.", "Open Paneldeck windows with number (window_id), tab and foreground."),
         "get_session" => ("Alles über eine Sitzung: Laufzeitdaten, Status-Quelle, offene Freigabe.", "Everything about one session: runtime data, status source, pending approval."),
         "wait_for_output" => ("Warten, bis neue Ausgabe einen Text oder eine Regex enthält.", "Wait until new output contains a text or matches a regex."),
         "start_process" => ("Prozess oder Gruppe der Prozessliste starten.", "Start a process-list entry or group."),

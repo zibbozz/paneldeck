@@ -102,11 +102,36 @@ fn resolve(token: &str, cwd: &str, kind: &PathKind) -> Option<(String, bool)> {
     exists.then_some((p, linux))
 }
 
-/// Wünsche „im Editor öffnen“ aus dem Terminal (Pfad, Zeile ab 1); holt die App je Bild ab.
-static EDITOR_REQUESTS: std::sync::Mutex<Vec<(String, Option<usize>)>> = std::sync::Mutex::new(Vec::new());
+/// Woher ein Klick des Nutzers kommt (#574).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClickFrom {
+    /// Paneldeck-Fenster (intern gezählt, 0 = Hauptfenster); bei einer abgedockten Sitzung das, zu dem sie gehört.
+    pub window: u64,
+    /// Geklickt wurde nicht in diesem Fenster selbst (abgedocktes Terminal, Einstellungsfenster, anderes Programm): auch
+    /// es muss erst nach vorn kommen.
+    pub front: bool,
+}
+
+/// Wunsch „im Editor öffnen“ aus einem Terminal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorRequest {
+    pub path: String,
+    /// Zeile ab 1.
+    pub line: Option<usize>,
+    pub from: ClickFrom,
+}
+
+/// Wünsche „im Editor öffnen“ aus dem Terminal; holt die App je Bild ab.
+static EDITOR_REQUESTS: std::sync::Mutex<Vec<EditorRequest>> = std::sync::Mutex::new(Vec::new());
+/// Fenster, das gerade gezeichnet wird (setzt die App bei jedem Wechsel).
+static CLICK_FROM: std::sync::Mutex<ClickFrom> = std::sync::Mutex::new(ClickFrom { window: 0, front: false });
+
+pub fn set_click_from(from: ClickFrom) {
+    *CLICK_FROM.lock().unwrap_or_else(|e| e.into_inner()) = from;
+}
 
 /// Wünsche „im Editor öffnen“ abholen (App, je Bild).
-pub fn take_editor_requests() -> Vec<(String, Option<usize>)> {
+pub fn take_editor_requests() -> Vec<EditorRequest> {
     std::mem::take(&mut *EDITOR_REQUESTS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -117,7 +142,8 @@ pub fn activate(link: &Link) {
     let slow = crate::wsl::is_wsl_unc(&link.target) || crate::pathfmt::is_remote(&link.target);
     let is_dir = if slow { dir_cached(&link.target) } else { Some(Path::new(&link.target).is_dir()) };
     if link.linux && !link.target.starts_with("http") && !is_executable_like(&link.target) && is_dir == Some(false) {
-        EDITOR_REQUESTS.lock().unwrap_or_else(|e| e.into_inner()).push((link.target.clone(), link.line));
+        let from = *CLICK_FROM.lock().unwrap_or_else(|e| e.into_inner());
+        EDITOR_REQUESTS.lock().unwrap_or_else(|e| e.into_inner()).push(EditorRequest { path: link.target.clone(), line: link.line, from });
         return;
     }
     open(&link.target);

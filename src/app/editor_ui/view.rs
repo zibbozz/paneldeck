@@ -219,7 +219,9 @@ impl super::super::App {
         }
         // Aktionen beim Speichern (#383): Stand für Statusleiste/Reiter, danach Klicks daraus.
         self.sa_publish_view();
+        let held = self.editor_hold_focus();
         draw(ctx, &mut self.ed, &theme, &prefs, lang, &mut cmds);
+        self.editor_release_focus(held);
         self.editor_dialogs(ctx, &mut cmds);
         for c in cmds {
             self.editor_cmd(ctx, c);
