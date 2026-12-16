@@ -1485,6 +1485,12 @@ pub fn global_incomplete(path: &Path) -> bool {
     EVENTS.iter().any(|ev| !v["hooks"][ev].as_array().is_some_and(|a| a.iter().any(is_hub_entry)))
 }
 
+/// Nur lesend: Schaltet diese settings.json alle Hooks ab (`disableAllHooks`)? Dann meldet Claude nie eine Konversation.
+pub fn all_disabled(path: &Path) -> bool {
+    let Ok(s) = std::fs::read_to_string(path) else { return false };
+    serde_json::from_str::<Value>(crate::state::strip_bom(&s)).is_ok_and(|v| v["disableAllHooks"].as_bool() == Some(true))
+}
+
 /// `CLAUDE_CONFIG_DIR` aus den Umgebungsvariablen eines Profils (Zeilen `NAME=Wert`), falls gesetzt und nicht leer.
 pub fn profile_config_dir(profile_env: &str) -> Option<&str> {
     profile_env.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim().eq_ignore_ascii_case("CLAUDE_CONFIG_DIR")).map(|(_, v)| v.trim()).rfind(|v| !v.is_empty())
@@ -1651,6 +1657,18 @@ pub fn uninstall_global(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #535: `disableAllHooks` in einer settings.json von Claude Code.
+    #[test]
+    fn disabled_hooks_are_recognised() {
+        let p = std::env::temp_dir().join(format!("pd-hooks-off-{}.json", std::process::id()));
+        for (text, off) in [("{\"disableAllHooks\":true}", true), ("\u{feff}{\"disableAllHooks\":true}", true), ("{\"disableAllHooks\":false}", false), ("{}", false), ("kaputt", false)] {
+            std::fs::write(&p, text).unwrap();
+            assert_eq!(all_disabled(&p), off, "{text}");
+        }
+        let _ = std::fs::remove_file(&p);
+        assert!(!all_disabled(&p), "fehlende Datei");
+    }
 
     /// #392: eine Hook-Datei je Distribution, der Pfad der .exe in POSIX-Quoting; die alte gemeinsame Datei bleibt aktuell.
     #[test]

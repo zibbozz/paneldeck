@@ -577,7 +577,8 @@ pub struct SessionMeta {
     pub claude: bool,
     /// Zusätzliche claude-Optionen (Modell, Permission-Mode).
     pub claude_args: String,
-    /// Konversations-ID der Claude-Sitzung (aus den Hooks).
+    /// Konversations-ID der Claude-Sitzung (aus den Hooks); leer = keine bekannt, [`CONV_PENDING`] = neu begonnen, aber noch
+    /// nicht gemeldet.
     pub claude_session: String,
     /// Es wurde bereits ein Prompt gesendet, also gibt es etwas zum Fortsetzen.
     pub claude_started: bool,
@@ -867,6 +868,12 @@ pub enum ResumeMode {
     /// Ältere Versionen kennen den Wert nicht und lesen ihn als `Continue` (`claude_continue` bleibt an).
     Own,
 }
+
+/// Platzhalter in [`SessionMeta::claude_session`], nur im Modus [`ResumeMode::Own`] (#535): Die Sitzung soll eine neue
+/// Konversation beginnen bzw. hat es getan, aber der erste SessionStart fehlt noch. Ein weiterer Start (auch nach einem
+/// Programmstart) beginnt dann wieder neu – anders als bei leerer ID (Hooks aus), die `--continue` bedeutet und hier eine
+/// fremde Konversation des Ordners übernähme. Nie die ID einer echten Konversation (Nil-UUID).
+pub const CONV_PENDING: &str = "00000000-0000-0000-0000-000000000000";
 
 impl ResumeMode {
     /// Aus `claude_continue` (Dateien vor 2.4.1).

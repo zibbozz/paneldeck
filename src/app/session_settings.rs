@@ -17,8 +17,9 @@
 use super::closing::{confirm_window_keep, Outcome};
 use super::planning_ui::value_suggest;
 use crate::claude_opts::ClaudeOpts;
-use crate::state::ResumeMode;
+use crate::state::{ResumeMode, CONV_PENDING};
 use super::*;
+use std::path::Path;
 
 /// Wie Claude beim Start einer Sitzung beginnt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,13 @@ pub(super) enum ClaudeStart {
     /// Modus „Eigene Konversation fortsetzen“ (#535): die eigene Konversation lässt sich nicht fortsetzen – neu beginnen
     /// (wie `Fresh`), und der Nutzer bekommt einen Hinweis.
     Lost(Lost),
+}
+
+impl ClaudeStart {
+    /// Beginnt eine neue Konversation?
+    pub(super) fn is_new(&self) -> bool {
+        matches!(self, ClaudeStart::Fresh | ClaudeStart::Lost(_))
+    }
 }
 
 /// Warum die eigene Konversation einer Sitzung nicht fortgesetzt wird (#535).
@@ -78,32 +86,93 @@ impl OwnState {
     }
 }
 
-/// Gibt es das Transkript der Konversation `id` (Windows, #535)? Der von den Hooks gemeldete Pfad (`transcript`, nur wenn
-/// er zu `id` gehört) ist maßgeblich; sonst wird `projects/<Ordner>/<id>.jsonl` in allen Ordnern gesucht (der Ordnername
-/// kann abweichen). „Fehlt“ gilt nur, wenn `projects` lesbar ist und Claude nicht mit eigenem CLAUDE_CONFIG_DIR läuft
-/// (`custom_config`, dann liegen die Dateien woanders): sonst `Unknown`, und `--resume` entscheidet.
-pub(super) fn own_transcript(transcript: &str, id: &str, projects: Option<&std::path::Path>, custom_config: bool) -> OwnFile {
-    let file = format!("{id}.jsonl");
-    let reported = std::path::Path::new(transcript.trim());
-    if !transcript.trim().is_empty() && reported.file_stem().and_then(|s| s.to_str()) == Some(id) {
-        if reported.is_file() {
-            return OwnFile::Present;
-        }
-        if !custom_config {
-            return OwnFile::Missing;
-        }
-    }
-    let Some(dirs) = projects.and_then(|p| std::fs::read_dir(p).ok()) else { return OwnFile::Unknown };
-    if dirs.flatten().any(|d| d.path().join(&file).is_file()) {
-        OwnFile::Present
-    } else if custom_config {
-        OwnFile::Unknown
-    } else {
-        OwnFile::Missing
+/// Gibt es diese Datei? Nur „nicht gefunden“ zählt als fehlend, jeder andere Fehler (Zugriff, Netz) als unbekannt.
+fn probe_file(p: &Path) -> OwnFile {
+    match std::fs::metadata(p) {
+        Ok(m) if m.is_file() => OwnFile::Present,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => OwnFile::Missing,
+        _ => OwnFile::Unknown,
     }
 }
 
-/// Soll beim Start eine vorhandene Konversation fortgesetzt (bzw. ausgewählt) werden? Neu laden/Neu starten eine vorhandene Konversation fortgesetzt (bzw. ausgewählt) werden? Neu laden/Neu starten
+/// Sucht `file` in allen Ordnern von `projects` (der Ordnername kann vom erwarteten abweichen). Fehlt nur, wenn sich alles
+/// lesen ließ.
+fn find_in_projects(projects: &Path, file: &str) -> OwnFile {
+    let Ok(dirs) = std::fs::read_dir(projects) else { return OwnFile::Unknown };
+    let mut res = OwnFile::Missing;
+    for d in dirs {
+        let found = match d.and_then(|d| d.file_type().map(|t| (d, t))) {
+            Ok((_, t)) if t.is_file() => continue,
+            Ok((d, _)) => probe_file(&d.path().join(file)),
+            Err(_) => OwnFile::Unknown,
+        };
+        match found {
+            OwnFile::Present => return OwnFile::Present,
+            OwnFile::Unknown => res = OwnFile::Unknown,
+            OwnFile::Missing => {}
+        }
+    }
+    res
+}
+
+/// Gibt es das Transkript der Konversation `id` (#535)? Maßgeblich ist der von den Hooks gemeldete Pfad (`transcript`, nur
+/// wenn er zu `id` gehört), dann der `projects`-Ordner, in dem er liegt – das gilt auch mit eigenem CLAUDE_CONFIG_DIR.
+/// Ohne gemeldeten Pfad wird in `projects` (`~/.claude/projects`) gesucht; mit eigenem CLAUDE_CONFIG_DIR (`custom_config`)
+/// heißt „nicht da“ dort nichts. Fehlt nur, wenn es sicher ist; sonst `Unknown`, und `--resume` entscheidet. Liest das
+/// Dateisystem ohne Rücksicht auf langsame Pfade: im UI-Thread nur über [`own_transcript_quick`].
+pub(super) fn own_transcript(transcript: &str, id: &str, projects: Option<&Path>, custom_config: bool) -> OwnFile {
+    let file = format!("{id}.jsonl");
+    let reported = Path::new(transcript.trim());
+    if reported.file_name().and_then(|s| s.to_str()) == Some(file.as_str()) {
+        let found = probe_file(reported);
+        if found != OwnFile::Missing {
+            return found;
+        }
+        // Nicht (mehr) dort: nur sicher, wenn der zugehörige `projects`-Ordner lesbar ist (Laufwerk da, Zugriff erlaubt).
+        let Some(root) = reported.parent().and_then(Path::parent).filter(|r| r.file_name().is_some_and(|n| n == "projects")) else { return OwnFile::Unknown };
+        return match find_in_projects(root, &file) {
+            OwnFile::Missing if projects.is_some_and(|p| p != root && find_in_projects(p, &file) == OwnFile::Present) => OwnFile::Present,
+            r => r,
+        };
+    }
+    match projects.map_or(OwnFile::Unknown, |p| find_in_projects(p, &file)) {
+        OwnFile::Missing if custom_config => OwnFile::Unknown,
+        r => r,
+    }
+}
+
+/// Pfad, den der UI-Thread nie anfasst: Netzwerk (auch verbundene Laufwerke) und `\\wsl…` (startete womöglich die VM).
+pub(super) fn slow_path(p: &str) -> bool {
+    let p = p.trim();
+    crate::pathfmt::is_remote(p) || crate::wsl::is_wsl_unc(p) || p.replace('/', "\\").to_ascii_lowercase().starts_with(r"\\wsl")
+}
+
+/// [`own_transcript`] für den UI-Thread: Liegt der gemeldete Pfad oder `projects` im Netz oder in WSL, ungeprüft `Unknown`.
+pub(super) fn own_transcript_quick(transcript: &str, id: &str, projects: Option<&Path>, custom_config: bool) -> OwnFile {
+    if slow_path(transcript) || projects.is_some_and(|p| slow_path(&p.to_string_lossy())) {
+        return OwnFile::Unknown;
+    }
+    own_transcript(transcript, id, projects, custom_config)
+}
+
+/// Vermerkt in der Sitzung, wie Claude gestartet ist – erst nach dem geglückten Start der Shell, damit ein abgebrochener
+/// Start die gespeicherte Konversation nicht kostet (#535). `true` = es beginnt eine neue. Im Modus „Eigene Konversation
+/// fortsetzen“ steht bis zum ersten SessionStart [`CONV_PENDING`]; kommt der nie (`hooks_report` = `false`: Hooks aus),
+/// bleibt die ID leer.
+pub(super) fn commit_start(meta: &mut SessionMeta, start: &ClaudeStart, hooks_report: bool) -> bool {
+    if start.is_new() {
+        meta.claude_session = if hooks_report && meta.resume_mode() == ResumeMode::Own { CONV_PENDING.into() } else { String::new() };
+        meta.claude_started = false;
+        meta.transcript.clear();
+        return true;
+    }
+    if *start == ClaudeStart::Continue && meta.claude_session == CONV_PENDING {
+        meta.claude_session.clear();
+    }
+    false
+}
+
+/// Soll beim Start eine vorhandene Konversation fortgesetzt (bzw. ausgewählt) werden? Neu laden/Neu starten
 /// (`restart`), sofern „Fortsetzen nach Neustart“ nicht aus ist; beim Programmstart (`restore`) zusätzlich nach der
 /// globalen Einstellung. Der erste Start einer Sitzung (beides aus) beginnt immer neu.
 pub(super) fn resume_wanted(restore: bool, restart: bool, mode: ResumeMode, global_resume: bool) -> bool {
@@ -121,6 +190,7 @@ pub(super) fn own_check_wanted(restore: bool, restart: bool, meta: &SessionMeta,
     meta.resume_mode() == ResumeMode::Own
         && resume_wanted(restore, restart, ResumeMode::Own, global_resume)
         && meta.claude_started
+        && meta.claude_session != CONV_PENDING
         && crate::quote::is_uuid(&meta.claude_session)
 }
 
@@ -167,12 +237,13 @@ pub(super) fn launch_start(
 
 /// Start im Modus „Eigene Konversation fortsetzen“ (#535). Bekannte ID mit Inhalt: `--resume <id>`, außer sie gibt es nicht
 /// mehr oder läuft schon woanders (dann neu, mit Hinweis). Bekannte ID ohne Inhalt (nie ein Prompt, `/clear`, Ordner- oder
-/// Shell-Wechsel #245): neu, ohne Hinweis und ohne `--continue` (`claude --resume` schlüge fehl). Keine ID bekannt (Hooks
-/// aus, `--safe-mode`): wie „Fortsetzen“, also `--continue`, sofern es im Ordner eine Konversation gibt.
+/// Shell-Wechsel #245) oder neu begonnen und noch nicht gemeldet ([`CONV_PENDING`]): neu, ohne Hinweis und ohne
+/// `--continue` (`claude --resume` schlüge fehl). Keine ID bekannt (Hooks aus, `--safe-mode`): wie „Fortsetzen“, also
+/// `--continue`, sofern es im Ordner eine Konversation gibt.
 fn own_start(meta: &SessionMeta, has_conv: impl FnOnce(&SessionMeta) -> bool, own: impl FnOnce(&SessionMeta) -> OwnState) -> ClaudeStart {
     let id = meta.claude_session.as_str();
     if crate::quote::is_uuid(id) {
-        if !meta.claude_started {
+        if !meta.claude_started || id == CONV_PENDING {
             return ClaudeStart::Fresh;
         }
         return match own(meta) {
@@ -274,8 +345,8 @@ impl ReloadPlan {
                 "Before Claude starts you choose the conversation (or a new one).",
             ),
             ReloadPlan::ClaudeOwn => lang.t(
-                "Claude wird neu gestartet und setzt die eigene Konversation dieser Sitzung fort (claude --resume; ohne eigene Konversation oder wenn es sie nicht mehr gibt: neu).",
-                "Claude restarts and continues this session's own conversation (claude --resume; a new one if it has none or it no longer exists).",
+                "Claude wird neu gestartet und setzt die eigene Konversation dieser Sitzung fort (claude --resume). Hat sie noch keinen Inhalt, gibt es sie nicht mehr oder läuft sie in einer anderen Sitzung, beginnt eine neue; ist keine bekannt (Hooks aus), gilt „Fortsetzen“ (claude --continue).",
+                "Claude restarts and continues this session's own conversation (claude --resume). A new one begins if it has no content yet, no longer exists or runs in another session; if none is known (hooks off), “Continue” applies (claude --continue).",
             ),
             ReloadPlan::ClaudeFresh => lang.t("Claude wird mit einer neuen Konversation gestartet.", "Claude restarts with a new conversation."),
         }
@@ -974,8 +1045,8 @@ pub(super) fn resume_mode_tip(m: ResumeMode, lang: Lang) -> &'static str {
             "The first start begins a new conversation. From the first reload/restart on (and at program start, if that is on in Settings → Claude → General) Claude always continues the most recent conversation in the working folder (claude --continue). It can belong to another session, to a Claude started by hand or to a claude -p; several sessions in the same folder continue the same one at program start. If there is none yet, a new one begins. To choose: “Pick conversation”; with several sessions in the same folder: “Continue own conversation”.",
         ),
         ResumeMode::Own => lang.t(
-            "Der erste Start beginnt neu. Ab dem ersten Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) setzt Claude die eigene Konversation dieser Sitzung fort (claude --resume mit der gemerkten Konversation), nicht die neueste des Ordners – so behält jede von mehreren Sitzungen im selben Ordner ihre. Gibt es die Konversation nicht mehr (Claude räumt alte Verläufe nach etwa 30 Tagen weg) oder läuft sie schon in einer anderen Sitzung, beginnt eine neue, mit einem Hinweis. Ohne Inhalt (nie ein Prompt) beginnt ebenfalls eine neue. Ist keine bekannt (Hooks aus, --safe-mode), gilt „Fortsetzen“. Ein von Hand im Terminal gestartetes Claude zählt nie.",
-            "The first start begins a new conversation. From the first reload/restart on (and at program start, if that is on in Settings → Claude → General) Claude continues this session's own conversation (claude --resume with the remembered conversation), not the most recent one of the folder – so each of several sessions in the same folder keeps its own. If the conversation no longer exists (Claude removes old histories after about 30 days) or already runs in another session, a new one begins, with a notice. Without content (never a prompt) a new one begins too. If none is known (hooks off, --safe-mode), “Continue” applies. A Claude started by hand in the terminal never counts.",
+            "Der erste Start beginnt neu. Ab dem ersten Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) setzt Claude die eigene Konversation dieser Sitzung fort (claude --resume mit der gemerkten Konversation), nicht die neueste des Ordners – so behält jede von mehreren Sitzungen im selben Ordner ihre. Teilen sich mehrere Sitzungen einen Ordner, stell den Modus bei allen ein: „Fortsetzen“ in einer anderen kann diese Konversation übernehmen. Gibt es die Konversation nicht mehr (Claude räumt alte Verläufe nach etwa 30 Tagen weg) oder läuft Claude mit ihr schon in einer anderen Sitzung, beginnt eine neue, mit einem Hinweis; ist das nicht sicher, wird sie trotzdem versucht. Ohne Inhalt (nie ein Prompt) oder nach einem Wechsel von Ordner oder Shell beginnt ebenfalls eine neue. Ist keine bekannt (Hooks aus, --safe-mode), gilt „Fortsetzen“. Ein von Hand im Terminal gestartetes Claude zählt nie.",
+            "The first start begins a new conversation. From the first reload/restart on (and at program start, if that is on in Settings → Claude → General) Claude continues this session's own conversation (claude --resume with the remembered conversation), not the most recent one of the folder – so each of several sessions in the same folder keeps its own. If several sessions share a folder, set this mode in all of them: “Continue” in another one can take over this conversation. If the conversation no longer exists (Claude removes old histories after about 30 days) or Claude already runs with it in another session, a new one begins, with a notice; if that is not certain, it is tried anyway. Without content (never a prompt) or after changing the folder or shell a new one begins too. If none is known (hooks off, --safe-mode), “Continue” applies. A Claude started by hand in the terminal never counts.",
         ),
         ResumeMode::Pick => lang.t(
             "Der erste Start beginnt neu. Vor jedem Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) zeigt Paneldeck die Konversationen des Arbeitsordners zur Auswahl, dazu „Neue Konversation“. Gibt es keine, startet Claude ohne Rückfrage neu.",
@@ -1228,7 +1299,9 @@ impl App {
                 }
                 let id = f.id;
                 let Some(e) = self.entries.get_mut(&id) else { return };
+                let (was_moved, started) = (e.moved(), e.meta.claude_started);
                 let reload = f.apply(&mut e.meta, &self.settings.profiles, &default_shell);
+                e.settings_saved(was_moved, started);
                 let env_old = env_new.as_ref().map(|v| std::mem::replace(&mut e.meta.env, v.clone()));
                 if env_old.is_some() && reload {
                     // Neu laden wird ohnehin gefragt: die Variablen gelten dann mit.
@@ -1423,6 +1496,95 @@ mod tests {
         assert!(!own_check_wanted(false, true, &empty, true), "ohne Inhalt");
         assert!(!own_check_wanted(false, true, &own_meta("", true), true), "ohne ID");
         assert!(!own_check_wanted(false, true, &cont, true), "anderer Modus");
+    }
+
+    /// #535: Ein abgebrochener Start kostet die eigene Konversation nicht, und nach einem Neubeginn ohne SessionStart folgt
+    /// nie `--continue` (das übernähme eine fremde Konversation des Ordners).
+    #[test]
+    fn an_aborted_or_unreported_start_never_falls_back_to_continue() {
+        let reload = |m: &SessionMeta, own: OwnState| launch_start(false, true, None, false, true, m, |_| true, |_| own);
+        // Entscheiden ändert die Sitzung nicht: Bricht der Start danach ab (gesperrte geheime Variable, UAC, Fehler der
+        // Shell), versucht der nächste wieder dieselbe Konversation.
+        let mut m = SessionMeta { transcript: "t.jsonl".into(), ..own_meta(OWN, true) };
+        let lost = reload(&m, OwnState::Busy("A".into()));
+        assert!(lost.is_new());
+        assert_eq!(reload(&m, OwnState::Present), ClaudeStart::Resume(OWN.into()), "nach dem Abbruch");
+        // Fortgesetzt: nichts ändert sich
+        assert!(!commit_start(&mut m, &ClaudeStart::Resume(OWN.into()), true));
+        assert_eq!((m.claude_session.as_str(), m.claude_started, m.transcript.as_str()), (OWN, true, "t.jsonl"));
+        // Neu begonnen, der erste SessionStart fehlt noch: Neu laden und Programmstart beginnen wieder neu, auch aus state.json
+        assert!(commit_start(&mut m, &lost, true));
+        assert_eq!((m.claude_session.as_str(), m.claude_started, m.transcript.as_str()), (CONV_PENDING, false, ""));
+        let saved: SessionMeta = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        for m in [&m, &saved, &own_meta(CONV_PENDING, true)] {
+            for (restore, restart) in [(true, false), (false, true)] {
+                assert_eq!(launch_start(restore, restart, None, false, true, m, |_| true, |_| OwnState::Present), ClaudeStart::Fresh);
+                assert!(!own_check_wanted(restore, restart, m, true));
+            }
+        }
+        // Hooks aus: keine ID bekannt, also wie bisher `--continue`
+        assert!(commit_start(&mut m, &ClaudeStart::Fresh, false));
+        assert_eq!(m.claude_session, "");
+        assert_eq!(reload(&m, OwnState::Unknown), ClaudeStart::Continue);
+        // Ein gewünschter Start mit `--continue` („letzte im Ordner“) hebt den Platzhalter auf
+        let mut m = own_meta(CONV_PENDING, false);
+        assert!(!commit_start(&mut m, &ClaudeStart::Continue, true));
+        assert_eq!(m.claude_session, "");
+        // Andere Modi: wie bisher leer, kein Platzhalter
+        for mode in [ResumeMode::Off, ResumeMode::Continue, ResumeMode::Pick] {
+            let mut m = claude_meta(true, mode);
+            assert!(commit_start(&mut m, &ClaudeStart::Fresh, true));
+            assert_eq!((m.claude_session.as_str(), m.claude_started), ("", false), "{mode:?}");
+        }
+    }
+
+    /// #535: Nur „nicht gefunden“ in einem lesbaren `projects`-Ordner heißt „fehlt“; jeder andere Fehler ist „unbekannt“.
+    #[test]
+    fn own_transcript_tells_read_errors_from_missing_files() {
+        let root = std::env::temp_dir().join(format!("pd-own-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let projects = root.join("cfg").join("projects");
+        let standard = root.join("home").join("projects");
+        let slug = projects.join("slug");
+        std::fs::create_dir_all(&slug).unwrap();
+        std::fs::create_dir_all(standard.join("other")).unwrap();
+        let name = format!("{OWN}.jsonl");
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let reported = s(&slug.join(&name));
+        // Gelöscht: auch mit eigenem CLAUDE_CONFIG_DIR sicher; eine einzelne Datei in `projects` stört nicht
+        std::fs::write(projects.join("notiz.txt"), "x").unwrap();
+        for custom in [false, true] {
+            assert_eq!(own_transcript(&reported, OWN, Some(&standard), custom), OwnFile::Missing, "custom={custom}");
+            assert_eq!(own_transcript(&reported, OWN, None, custom), OwnFile::Missing, "custom={custom}");
+        }
+        // `projects` des gemeldeten Pfads nicht da (Laufwerk fehlt) oder unerwarteter Aufbau
+        assert_eq!(own_transcript(&s(&root.join("weg").join("projects").join("slug").join(&name)), OWN, Some(&standard), false), OwnFile::Unknown);
+        assert_eq!(own_transcript(&s(&root.join("cfg").join("slug").join(&name)), OWN, Some(&standard), false), OwnFile::Unknown);
+        // Anderer Fehler als „nicht gefunden“ (hier: ungültiger Name) und ein `projects`, das sich nicht auflisten lässt
+        assert_eq!(own_transcript(&s(&projects.join("a\0b").join(&name)), OWN, Some(&standard), false), OwnFile::Unknown);
+        assert_eq!(own_transcript("", OWN, Some(&projects.join("notiz.txt")), false), OwnFile::Unknown);
+        // Liegt sie in einem anderen Projektordner oder wieder unter `~/.claude`, ist sie da
+        std::fs::write(standard.join("other").join(&name), "{}").unwrap();
+        assert_eq!(own_transcript(&reported, OWN, Some(&standard), true), OwnFile::Present);
+        std::fs::create_dir_all(projects.join("other")).unwrap();
+        std::fs::write(projects.join("other").join(&name), "{}").unwrap();
+        assert_eq!(own_transcript(&reported, OWN, None, true), OwnFile::Present);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #535: Netzwerk- und WSL-Pfade fasst der UI-Thread nie an.
+    #[test]
+    fn slow_paths_are_never_probed_in_the_ui_thread() {
+        let root = std::env::temp_dir().join(format!("pd-own-slow-{}", std::process::id())).join("projects");
+        std::fs::create_dir_all(&root).unwrap();
+        for p in [r"\\server\share\projects\x", r"//server/share/projects/x", r"\\wsl.localhost\Ubuntu\home\u\.claude\projects\x", r"\\wsl$\Ubuntu\x"] {
+            assert!(slow_path(p), "{p}");
+            assert_eq!(own_transcript_quick(&format!("{p}\\{OWN}.jsonl"), OWN, Some(&root), false), OwnFile::Unknown, "{p}");
+            assert_eq!(own_transcript_quick("", OWN, Some(Path::new(p)), false), OwnFile::Unknown, "{p}");
+        }
+        assert!(!slow_path(""));
+        assert_eq!(own_transcript_quick("", OWN, Some(&root), false), OwnFile::Missing, "lokal: geprüft");
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
 
     /// #535: Zusammenführung von Dateisuche und „läuft schon woanders“.

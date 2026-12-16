@@ -631,6 +631,11 @@ impl App {
         senv::merge(&profile, &meta.env).iter().filter(|e| !e.secret && !e.remove && e.mode == Mode::Replace).map(|e| format!("{}={}", e.name, e.value)).collect::<Vec<_>>().join("\n")
     }
 
+    /// Setzt das Profil oder die Sitzung `CLAUDE_CONFIG_DIR` (auch als geheime Variable; nur der Name, #535)?
+    pub(super) fn own_config_dir(&self, meta: &SessionMeta) -> bool {
+        senv::names_config_dir(&meta.env) || self.profile(meta.profile).is_some_and(|p| senv::names_config_dir(&senv::from_profile(&p.env)))
+    }
+
     /// Namen der Profilvariablen (Anzeige im Reiter).
     pub(super) fn profile_env_names(&self, profile: u64) -> Option<(String, String)> {
         let p = self.profile(profile)?;
