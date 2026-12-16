@@ -528,15 +528,26 @@ impl App {
         self.tlinks.chips = if self.tlinks.enabled { build_chips(&db.conn, lang) } else { HashMap::new() };
     }
 
-    /// Ticket in der Ticket-Ansicht öffnen, von überall (Chip, Befehls-Palette, Mini-Suche): schaltet auf den Todolist-Reiter der
-    /// Titelleiste und meldet das Ticket an; `PlanUi::header` öffnet es im selben Bild (Projektwechsel, Seite oder Panel je nach
-    /// Modus, Expertenmodus wird bei Bedarf eingeschaltet). Ohne Datenbank passiert nichts.
-    pub(super) fn open_ticket_from_anywhere(&mut self, ticket_id: i64) {
+    /// Ticket in der Ticket-Ansicht öffnen, von überall (Chip, Befehls-Palette, Mini-Suche). Zeigt ein anderes Fenster schon
+    /// die Todo-Liste, öffnet es das Ticket dort und das angeklickte bleibt, wie es ist (#574). Ohne Datenbank passiert nichts.
+    pub(super) fn open_ticket_from_anywhere(&mut self, ctx: &egui::Context, ticket_id: i64, from: crate::links::ClickFrom) {
         if self.db.is_none() {
             return;
         }
+        match self.click_elsewhere(from, titlebar::Mode::Tasks) {
+            None => self.show_ticket_here(ticket_id),
+            Some(w) => self.route_to(ctx, w, Action::ShowTicket(ticket_id)),
+        }
+    }
+
+    /// Ticket in diesem Fenster öffnen: schaltet auf den Todolist-Reiter der Titelleiste und meldet das Ticket an;
+    /// `PlanUi::header` öffnet es im selben Bild (Projektwechsel, Seite oder Panel je nach Modus, Expertenmodus wird bei Bedarf
+    /// eingeschaltet).
+    pub(super) fn show_ticket_here(&mut self, ticket_id: i64) {
+        // „Zurück“ führt nur dann in den Terminal Hub, wenn dieses Fenster vorher nicht schon die Todo-Liste zeigte.
+        let back = self.mode != titlebar::Mode::Tasks;
         self.set_mode(titlebar::Mode::Tasks);
-        self.plan.request_open_ticket(ticket_id);
+        self.plan.request_open_ticket(ticket_id, back);
     }
 
     /// Zur Sitzung springen (aus der Ticket-Ansicht): schaltet auf den Terminal Hub und aktiviert die Sitzung.

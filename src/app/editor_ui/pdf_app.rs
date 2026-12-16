@@ -131,10 +131,7 @@ impl super::super::App {
             return false;
         }
         ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
-        if self.in_tray {
-            self.from_tray(ctx);
-        }
-        self.set_mode(super::super::titlebar::Mode::Editor);
+        self.show_editor_user(ctx, crate::links::ClickFrom { window: 0, front: true });
         let lang = self.settings.language;
         self.ed.set_hint(lang.t("Ungespeicherte PDFs: speichern oder verwerfen, dann Paneldeck erneut beenden.", "Unsaved PDFs: save or discard, then quit Paneldeck again.").to_string());
         let dir = self.dir.clone();

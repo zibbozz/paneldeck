@@ -76,7 +76,7 @@ impl App {
             if let Some(p) = pos {
                 b = b.with_position(p);
             }
-            let vid = egui::ViewportId::from_hash_of(("settings_win", self.wins.cur));
+            let vid = egui::ViewportId::from_hash_of(("settings_win", self.wins.serial_of(self.wins.cur)));
             ctx.show_viewport_immediate(vid, b, |vctx, class| {
                 if class == egui::ViewportClass::Embedded {
                     self.settings_in_hub(vctx);
@@ -388,7 +388,7 @@ impl App {
                 tut_cmd = self.settings_page(ui, cx);
                 if self.hub_dialog_sig() != before && self.settings_owns_dialogs() {
                     // Fenster des Hubs (Aufräumen, Theme-Editor, Regeln) liegen sonst hinter den Einstellungen.
-                    ui.ctx().send_viewport_cmd_to(super::multiwin::viewport_of(self.wins.cur), egui::ViewportCommand::Focus);
+                    ui.ctx().send_viewport_cmd_to(self.wins.viewport_of(self.wins.cur), egui::ViewportCommand::Focus);
                 }
                 // Ausgeblendete Zeilen (Suche) mit „Alle zeigen“.
                 let hidden = cx.hidden();

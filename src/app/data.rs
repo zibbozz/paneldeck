@@ -145,6 +145,22 @@ impl App {
         });
     }
 
+    /// Datenbankpflege der Wartungsseite öffnen – in dem Fenster, das die Todo-Liste zeigt (#574).
+    fn open_maintenance_page(&mut self, ctx: &egui::Context) {
+        // Geklickt wurde im Einstellungsfenster, also muss auch das eigene Fenster nach vorn.
+        let from = crate::links::ClickFrom { front: !self.settings_embedded(), ..self.click_here() };
+        match self.click_elsewhere(from, titlebar::Mode::Tasks) {
+            None => self.show_maintenance_here(),
+            Some(w) => self.route_to(ctx, w, Action::ShowMaintenance),
+        }
+    }
+
+    /// Die ganze Aktion läuft im Zielfenster: der Zustand der Todo-Ansicht gehört dem Fenster.
+    pub(super) fn show_maintenance_here(&mut self) {
+        self.plan.request_maintenance_db();
+        self.set_mode(titlebar::Mode::Tasks);
+    }
+
     /// *Einstellungen → Daten & Sicherung → Pflege & Aufräumen*: Weg zur Datenbankpflege, Aufräumen, Rückgängig-Schritte.
     pub(super) fn data_maintenance_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
         use super::settings_items::{block, srow};
@@ -152,9 +168,8 @@ impl App {
         // Datenbankpflege (#308) gibt es nur auf der Wartungsseite; hier nur der Weg dorthin.
         block(ui, cx, "db_care", true, |ui| {
             if ui.add_enabled(self.db.is_some(), egui::Button::new(lang.t("Wartungsseite öffnen", "Open the maintenance page"))).clicked() {
-                self.plan.request_maintenance_db();
-                self.set_mode(titlebar::Mode::Tasks);
                 self.settings_open = false;
+                self.open_maintenance_page(ui.ctx());
             }
         });
         block(ui, cx, "cleanup", true, |ui| {

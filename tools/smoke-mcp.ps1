@@ -443,6 +443,14 @@ try {
   $wq = Tool 'wait_for_output' @{ session = $sid; pattern = 'smoke-gibt-es-nie-460'; quiet_ms = 300; timeout_secs = 10 } 20000
   Check 'wait_for_output bei Lesen: ruhiges Terminal -> quiet, Cursor (#460)' (-not $wq.err -and $wq.data.matched -eq $false -and $wq.data.reason -in @('quiet', 'timeout') -and $wq.data.cursor -match '^pd1\.') $wq.text
   Check 'wait_for_output: session und process zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_output' @{ session = $sid; process = 1; pattern = 'x' })) -eq 'bad_args')
+  # #574: Fensternummern bei Stufe Lesen (window bleibt ab 0, window_id zaehlt ab 1)
+  $lw = Tool 'list_windows'
+  Check 'list_windows: ein Fenster, Hauptfenster = 1, Reiter terminals (#574)' (-not $lw.err -and @($lw.data.windows).Count -eq 1 -and $lw.data.windows[0].window_id -eq 1 -and $lw.data.windows[0].main -eq $true -and $lw.data.windows[0].tab -eq 'terminals' -and $lw.data.windows[0].yours -eq $false) $lw.text
+  Check 'list_windows: nennt weder Titel noch Projekt (#574)' (@($lw.data.windows[0].PSObject.Properties.Name | Where-Object { $_ -notin @('window_id', 'main', 'tab', 'foreground', 'yours') }).Count -eq 0) $lw.text
+  $g574 = Tool 'get_session' @{ session = $sid }
+  Check 'get_session: window 0 und window_id 1 (#574)' ($g574.data.window -eq 0 -and $g574.data.window_id -eq 1) $g574.text
+  $wi = Tool 'whoami'
+  Check 'whoami ausserhalb: window_id null (#574)' ($wi.data.PSObject.Properties.Name -contains 'window_id' -and $null -eq $wi.data.window_id) $wi.text
   Check 'get_usage' (-not (Tool 'get_usage').err)
   Check 'search_history' (-not (Tool 'search_history' @{ query = 'smoke-test-gibt-es-nicht-xyz' }).err)
   Check 'send_text verboten' ((Code (Tool 'send_text' @{ session = $sid; text = 'x' })) -eq 'forbidden')
@@ -2014,7 +2022,17 @@ c.close()
     extra_windows = @([ordered]@{ id = 2; tab = 'terminals'; project = 1; focused = 900 })
   }
   [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+  # Nur fuer diesen Abschnitt: Agenten duerfen Dateien oeffnen (editor_open mit window_id, #574); danach wieder zurueckgesetzt.
+  $w3Ed = $null
+  $w3Set = { param($ed)
+    $f = "$data\settings.json"; $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    if ($null -eq $ed) { $j.PSObject.Properties.Remove('editor') } else { $j | Add-Member -Force editor $ed }
+    [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  }
+  if (Test-Path "$data\settings.json") { $w3Ed = ([IO.File]::ReadAllText("$data\settings.json").TrimStart([char]0xFEFF) | ConvertFrom-Json).editor }
+  $script:prestart = { & $w3Set ([pscustomobject]@{ agent_open = $true }) }
   Set-Level 'Control' -Tray
+  $script:prestart = $null
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 4
   $w2 = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq 900 })
@@ -2027,6 +2045,40 @@ c.close()
   $kx = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Von-aussen-F' }
   Check 'create_session von aussen: Hauptfenster (window = 0)' (((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $kx.data.id }).window -eq 0)
   [void](InA 'close_session' @{ session = $K2 }); [void](Tool 'close_session' @{ session = $kx.data.id })
+  # #574: Fensternummern nach aussen ab 1 (gespeichertes Fenster 2 = #3), Ziel ueber window_id, unbekannte Nummer legt nichts an
+  $lw = Tool 'list_windows'
+  Check 'list_windows: Hauptfenster 1 und wiederhergestelltes Fenster 3 (#574)' ((@($lw.data.windows | ForEach-Object window_id) -join ',') -eq '1,3' -and $lw.data.windows[1].main -eq $false) $lw.text
+  Check 'list_sessions: window_id = window + 1 (#574)' ($w2.window_id -eq 3) ($w2 | ConvertTo-Json -Compress)
+  $lwA = InA 'list_windows' @{}
+  Check 'list_windows aus Fenster 3: yours nur dort (#574)' ((@($lwA.structuredContent.windows | Where-Object yours | ForEach-Object window_id) -join ',') -eq '3') ($lwA | ConvertTo-Json -Compress -Depth 6)
+  $wa = InA 'whoami' @{}
+  Check 'whoami aus Fenster 3: window_id 3 (#574)' ($wa.structuredContent.window_id -eq 3) ($wa | ConvertTo-Json -Compress -Depth 6)
+  $kw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Von-aussen-W3'; window_id = 3 }
+  $kwL = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $kw.data.id }
+  Check 'create_session window_id = 3 von aussen: dort angelegt, Projekt wie sonst (#574)' (-not $kw.err -and $kw.data.window_id -eq 3 -and $kwL.window -eq 2 -and $kwL.project -eq 'Standard') $kw.text
+  $km = InA 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'A-nach-1'; window_id = 1 }
+  Check 'create_session window_id = 1 aus Fenster 3: Hauptfenster, weiter Kind des Agenten (#574)' ($km.structuredContent.window_id -eq 1 -and $km.structuredContent.parent -eq 900) ($km | ConvertTo-Json -Compress -Depth 5)
+  [void](InA 'close_session' @{ session = $km.structuredContent.id }); [void](Tool 'close_session' @{ session = $kw.data.id })
+  $n0 = @((Tool 'list_sessions').data.sessions).Count
+  $uw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Nirgends'; window_id = 2 }
+  Check 'create_session unbekannte window_id -> window_not_found, Hinweis auf list_windows (#574)' ((Code $uw) -eq 'window_not_found' -and $uw.text -match 'list_windows' -and $uw.data.error.reason -eq 'window_not_found') $uw.text
+  foreach ($bad in @(0, -1, '3', 1.5)) {
+    Check "create_session window_id = $bad ($($bad.GetType().Name)) -> bad_args (#574)" ((Code (Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; window_id = $bad })) -eq 'bad_args')
+  }
+  Check 'create_session mit falscher window_id legt nichts an (#574)' (@((Tool 'list_sessions').data.sessions).Count -eq $n0)
+  # Zuletzt, weil Fenster 3 danach den Editor statt des Terminal Hub zeigt: Datei dort zeigen, Fenster 1 behaelt seinen Reiter.
+  $w3File = "$work\fenster3.txt"; [IO.File]::WriteAllText($w3File, "eins`r`n", (New-Object Text.UTF8Encoding $false))
+  $tabs0 = @((Tool 'list_windows').data.windows)
+  $tab1 = ($tabs0 | Where-Object { $_.window_id -eq 1 }).tab
+  Check 'list_windows: Fenster 3 zeigt vorher nicht den Editor (#574)' ($tab1 -and $tab1 -ne 'editor' -and ($tabs0 | Where-Object { $_.window_id -eq 3 }).tab -eq 'terminals') ($tabs0 | ConvertTo-Json -Compress)
+  Check 'editor_open unbekannte window_id -> window_not_found (#574)' ((Code (Tool 'editor_open' @{ path = $w3File; show = $true; window_id = 2 })) -eq 'window_not_found')
+  $eo3 = Tool 'editor_open' @{ path = $w3File; show = $true; window_id = 3 }
+  $tabs1 = @((Tool 'list_windows').data.windows)
+  Check 'editor_open window_id = 3, show: Fenster 3 zeigt den Editor, Reiter von Fenster 1 unveraendert (#574)' (-not $eo3.err -and ($tabs1 | Where-Object { $_.window_id -eq 3 }).tab -eq 'editor' -and ($tabs1 | Where-Object { $_.window_id -eq 1 }).tab -eq $tab1) "$($eo3.text) $($tabs1 | ConvertTo-Json -Compress)"
+  # Spuren fuer die folgenden Abschnitte entfernen: Schalter zurueck, die offene Datei vergessen.
+  Stop-Hub
+  & $w3Set $w3Ed
+  Remove-Item -LiteralPath "$data\editor-state.json" -ErrorAction SilentlyContinue
 
   Write-Host "== Chat-Sitzung (#63): Wiederherstellung aus state.json, kind/model, Terminal-Werkzeuge" -ForegroundColor Cyan
   Stop-Hub
@@ -3308,6 +3360,13 @@ c.close()
   $oa = Tool 'editor_open' @{ path = $edA }
   $A = $oa.data.doc
   Check 'Editor: editor_open oeffnet die Datei in einem neuen Tab' (-not $oa.err -and $A -and $oa.data.already_open -eq $false -and $oa.data.opened_by_agent -eq $true -and $oa.data.eol -eq 'crlf') $oa.text
+  # #574: window_id wird vor dem Oeffnen geprueft (auch ohne show); mit show wechselt der Reiter des genannten Fensters
+  $edW = Join-Path $edDir 'fenster574.txt'; [IO.File]::WriteAllText($edW, 'w')
+  foreach ($sh574 in @($false, $true)) {
+    Check "Editor: editor_open unbekannte window_id -> window_not_found (show = $sh574, #574)" ((Code (Tool 'editor_open' @{ path = $edW; window_id = 9; show = $sh574 })) -eq 'window_not_found')
+  }
+  Check 'Editor: editor_open window_id = 0 -> bad_args (#574)' ((Code (Tool 'editor_open' @{ path = $edW; window_id = 0 })) -eq 'bad_args')
+  Check 'Editor: nach window_not_found ist nichts offen (#574)' (@((Tool 'editor_list').data.docs | Where-Object { $_.path -match 'fenster574' }).Count -eq 0)
   $oa2 = Tool 'editor_open' @{ path = $edA.ToUpper() }
   Check 'Editor: zweites editor_open (andere Schreibweise) -> derselbe Tab, already_open' ($oa2.data.doc -eq $A -and $oa2.data.already_open -eq $true) $oa2.text
   $rd = Tool 'editor_read' @{ doc = $A }
