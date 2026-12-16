@@ -199,7 +199,7 @@ All new fields are optional: a missing field means the previous behaviour, and o
 
 ## New fields in 2.4.1
 - `state.json` and `templates.json` → per session `claude_resume_mode`: *Resume after restart* – `"off"`, `"continue"`, `"pick"` or `"own"` (since 3.12.1). Missing = taken from `claude_continue` (`false` → `off`, otherwise `continue`); written only when it is not `continue`. Unknown values load as if the field were missing and are lost when Paneldeck saves. `claude_continue` is still written (`false` only for `off`), so older versions keep working: they treat `pick` and `own` like their resume option (older versions do not know `own`: it loads as `continue` there and is lost when they save).
-- New Claude conversations are no longer started with `--session-id`; `claude_session` of a session stays empty until Claude reports its conversation through the hooks.
+- New Claude conversations are no longer started with `--session-id`; `claude_session` of a session stays empty until Claude reports its conversation through the hooks. (Since 3.12.1, with *Continue own conversation* it holds `00000000-0000-0000-0000-000000000000` until then: started new, not reported yet.)
 
 ## New fields in 2.6.0
 - `paneldeck.db` schema version 10 ([maintenance](todo-and-tickets.md#maintenance)): column `tickets.archived` and the tables `maintenance_settings` (target status *Won't Do*, thresholds, switched-off checks per project), `maintenance_ignored` (ignored findings), `maintenance_rules` (custom check rules) and `maintenance_log` (maintenance log, never deleted automatically). The update makes a backup first, as always.

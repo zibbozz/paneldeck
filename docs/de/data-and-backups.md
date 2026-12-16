@@ -199,7 +199,7 @@ Alle neuen Felder sind optional: Ein fehlendes Feld bedeutet das bisherige Verha
 
 ## Neue Felder in 2.4.1
 - `state.json` und `templates.json` → je Sitzung `claude_resume_mode`: *Fortsetzen nach Neustart* – `"off"`, `"continue"`, `"pick"` oder `"own"` (ab 3.12.1). Fehlt = aus `claude_continue` übernommen (`false` → `off`, sonst `continue`); geschrieben nur, wenn es nicht `continue` ist. Unbekannte Werte laden wie ein fehlendes Feld und gehen beim Speichern verloren. `claude_continue` wird weiter geschrieben (`false` nur bei `off`), damit ältere Versionen funktionieren: Sie behandeln `pick` und `own` wie ihr „fortsetzen“ (ältere Versionen kennen `own` nicht: Dort lädt es als `continue` und geht beim Speichern verloren).
-- Neue Claude-Konversationen starten nicht mehr mit `--session-id`; `claude_session` einer Sitzung bleibt leer, bis Claude seine Konversation über die Hooks meldet.
+- Neue Claude-Konversationen starten nicht mehr mit `--session-id`; `claude_session` einer Sitzung bleibt leer, bis Claude seine Konversation über die Hooks meldet. (Ab 3.12.1 steht dort im Modus *Eigene Konversation fortsetzen* bis dahin `00000000-0000-0000-0000-000000000000`: neu begonnen, noch nicht gemeldet.)
 
 ## Neue Felder in 2.6.0
 - `paneldeck.db` Schema-Version 10 ([Wartung](todo-and-tickets.md#wartung)): Spalte `tickets.archived` und die Tabellen `maintenance_settings` (Zielstatus *Won't Do*, Schwellen, abgeschaltete Prüfungen je Projekt), `maintenance_ignored` (ignorierte Befunde), `maintenance_rules` (eigene Prüfregeln) und `maintenance_log` (Wartungsprotokoll, wird nie automatisch gelöscht). Das Update legt wie immer vorher eine Sicherung an.
