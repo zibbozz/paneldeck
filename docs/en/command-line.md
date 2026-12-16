@@ -32,7 +32,7 @@ Options with a value can also be written as `--option=value` (`--profile=work`).
 | `<folder>` | A single folder without an option works like `--open <folder>` (a folder named `mcp` or `tickets` needs a path such as `.\tickets`) |
 | `mcp` | Agent interface (MCP server over stdin/stdout) |
 
-`--hook` and `--uninstall-hooks` are used internally by the Claude Code hooks and the uninstaller. `--statusline` (since 3.6.0) is the status line command of Claude Code that Paneldeck registers when *Settings → Claude → Hooks → Usage in the sidebar* is on: it reads Claude's status line JSON from stdin, reports the numbers to the hub and prints the previous status line (or a short line of its own). It is not meant to be called by hand.
+`--hook` and `--uninstall-hooks` are used internally by the Claude Code hooks and the uninstaller. `--statusline` (since 3.6.0) is the status line command of Claude Code that Paneldeck registers when *Settings → Claude → Hooks → Usage in the sidebar* is on: it reads Claude's status line JSON from stdin, reports the numbers to the hub and prints the previous status line (or a short line of its own). It is not meant to be called by hand. `--statusline --wsl` (since 3.12.1, internal) is the variant used by the one-line `sh` command that Paneldeck gives Claude sessions in WSL: it reads the status line JSON and the distribution's `settings.json` from stdin, reports the numbers and tells the shell which command of yours to run or prints its own line; without `--wsl` everything works as before.
 
 ## Options in detail
 

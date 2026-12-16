@@ -187,6 +187,10 @@ fn main() -> eframe::Result<()> {
     }
     // Statuszeile von Claude Code (`--statusline`, #457): ebenfalls vor der Weiterleitung; blockiert nie.
     if statusline::is_invocation(&std::env::args().collect::<Vec<_>>()) {
+        // `--statusline --wsl` (#572, intern): Statuszeile einer WSL-Sitzung; ohne `--wsl` wie bisher.
+        if statusline::is_wsl_invocation(&std::env::args().collect::<Vec<_>>()) {
+            std::process::exit(statusline::run_wsl_client());
+        }
         std::process::exit(statusline::run_client());
     }
     // Interner Kindprozess der Wissensdatenbank (#458): liest eine PDF und schreibt JSON-Zeilen auf stdout. Nicht Teil der

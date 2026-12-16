@@ -32,7 +32,7 @@ Optionen mit Wert lassen sich auch als `--option=wert` schreiben (`--profile=arb
 | `<ordner>` | Ein einzelner Ordner ohne Option wirkt wie `--open <ordner>` (ein Ordner namens `mcp` oder `tickets` braucht einen Pfad wie `.\tickets`) |
 | `mcp` | Agenten-Schnittstelle (MCP-Server über stdin/stdout) |
 
-`--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm. `--statusline` (seit 3.6.0) ist der Statuszeilen-Befehl von Claude Code, den Paneldeck einträgt, wenn *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* an ist: Er liest das Statuszeilen-JSON von Claude aus stdin, meldet die Zahlen an den Hub und gibt die bisherige Statuszeile aus (oder eine kurze eigene). Zum Aufruf von Hand ist er nicht gedacht.
+`--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm. `--statusline` (seit 3.6.0) ist der Statuszeilen-Befehl von Claude Code, den Paneldeck einträgt, wenn *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* an ist: Er liest das Statuszeilen-JSON von Claude aus stdin, meldet die Zahlen an den Hub und gibt die bisherige Statuszeile aus (oder eine kurze eigene). Zum Aufruf von Hand ist er nicht gedacht. `--statusline --wsl` (seit 3.12.1, intern) ist die Variante des einzeiligen `sh`-Befehls, den Paneldeck Claude-Sitzungen in WSL mitgibt: Sie liest das Statuszeilen-JSON und die `settings.json` der Distribution von stdin, meldet die Zahlen und sagt der Shell, welchen Befehl von dir sie ausführen soll, oder gibt ihre eigene Zeile aus; ohne `--wsl` bleibt alles wie bisher.
 
 ## Optionen im Einzelnen
 

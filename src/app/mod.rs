@@ -2361,6 +2361,8 @@ impl App {
         };
         if !on {
             self.statusboard = statusline::Board::default();
+            // WSL-Sitzungen (#572): die eigenen Settings-Dateien der Distributionen sofort ohne Statuszeile.
+            hooks::remove_wsl_statusline(&self.dir);
         }
         self.refresh_statusline();
     }
@@ -2461,7 +2463,7 @@ impl App {
         let mut c = String::from(style.claude_program());
         if is_wsl {
             // WSL: eigene Hook-Datei mit WSL-Pfad zur .exe (Aufruf über Interop); die globale Windows-Konfiguration gilt dort nicht.
-            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid) {
+            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid, self.statusline_on) {
                 c += &format!(" --settings {}", crate::quote::quote(kind, &pathfmt::convert(&sid, &f.to_string_lossy())));
             }
         } else if hooks::session_needs_settings(
