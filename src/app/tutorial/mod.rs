@@ -713,7 +713,7 @@ impl App {
                 return;
             }
         }
-        if let Err(e) = self.editor_open(&path, false, false) {
+        if let Err(e) = self.editor_open(&path, None, false) {
             self.notify_text(format!("{}: {e}", path.display()));
         }
     }

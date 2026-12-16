@@ -584,6 +584,13 @@ enum Action {
     LinkTicket(u64),
     /// Ticket öffnen (Chip, Palette).
     OpenTicket(i64),
+    /// Wie `OpenTicket`, aus einem abgedockten Terminal angeklickt (#574).
+    OpenTicketFrom(i64, crate::links::ClickFrom),
+    /// Ein Klick aus einem anderen Fenster kommt hier an (#574): Editor, Ticket bzw. Datenbankpflege in *diesem* Fenster
+    /// zeigen, ohne noch einmal nach einem Ziel zu suchen.
+    ShowEditor,
+    ShowTicket(i64),
+    ShowMaintenance,
     /// Verknüpfung zwischen Sitzung und Ticket entfernen.
     UnlinkTicket(u64, i64),
     NewDialog(bool),
@@ -1946,7 +1953,15 @@ impl App {
         self.ctx_poll(ctx);
         let cmds: Vec<IpcCmd> = self.hook_server.as_ref().map(|h| h.cmd_rx.try_iter().collect()).unwrap_or_default();
         for c in cmds {
-            self.from_tray(ctx);
+            // Was im Editor erscheint, holt sein Fenster selbst nach vorn – das muss nicht das Hauptfenster sein (#574).
+            let to_editor = match &c {
+                IpcCmd::Edit { .. } => true,
+                IpcCmd::Ctx { call, .. } => Self::ctx_shows_editor(call.entry().id),
+                _ => false,
+            };
+            if !to_editor {
+                self.from_tray(ctx);
+            }
             if let IpcCmd::Ctx { call, paths, origin } = c {
                 // Kontextmenü (#525): sammeln (Explorer startet je Datei einen Prozess), ausgeführt in `ctx_poll`.
                 self.ctx_push(ctx, call, paths, origin, crate::ctxmenu::WINDOW);
@@ -1958,7 +1973,10 @@ impl App {
                 let (from, _) = self.open_origin(origin.as_ref());
                 match self.cli_path(&path, from) {
                     Ok(p) => self.editor_open_from_ipc(p),
-                    Err(e) => self.notify_text(format!("{} {path}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), e.message(self.settings.language))),
+                    Err(e) => {
+                        self.from_tray(ctx);
+                        self.notify_text(format!("{} {path}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), e.message(self.settings.language)))
+                    }
                 }
                 continue;
             }
@@ -2352,7 +2370,13 @@ impl App {
     /// Sicherung des früheren Befehls noch zu ihrer Prüfsumme?
     fn refresh_statusline(&mut self) {
         let path = hooks::global_settings_path();
+        let was_on = self.statusline_on;
         self.statusline_on = path.as_deref().is_some_and(statusline::installed);
+        if was_on && !self.statusline_on {
+            // Von außen ausgeschaltet (B6): WSL-Dateien und Anzeige wie beim Ausschalten hier aufräumen.
+            hooks::remove_wsl_statusline(&self.dir);
+            self.statusboard = statusline::Board::default();
+        }
         self.statusline_blocked = self.statusline_on && path.as_deref().is_some_and(|p| statusline::previous_command(p, std::slice::from_ref(&self.dir)) == statusline::Previous::Blocked);
         self.statusline_checked = Some(Instant::now());
     }
@@ -2376,6 +2400,8 @@ impl App {
         };
         if !on {
             self.statusboard = statusline::Board::default();
+            // WSL-Sitzungen (#572): die eigenen Settings-Dateien der Distributionen sofort ohne Statuszeile.
+            hooks::remove_wsl_statusline(&self.dir);
         }
         self.refresh_statusline();
     }
@@ -2384,6 +2410,15 @@ impl App {
     fn poll_statusline(&mut self) {
         let msgs: Vec<statusline::Report> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
         if msgs.is_empty() {
+            return;
+        }
+        // Nur bei eingeschaltetem Schalter (B3); der Stand wird höchstens alle paar Sekunden neu gelesen.
+        let mut gate = statusline::gate(self.statusline_on, self.statusline_checked.map(|t| t.elapsed()));
+        if gate == statusline::Gate::Recheck {
+            self.refresh_statusline();
+            gate = statusline::gate(self.statusline_on, Some(Duration::ZERO));
+        }
+        if gate != statusline::Gate::Accept {
             return;
         }
         let now = statusline::now_secs();
@@ -2397,9 +2432,6 @@ impl App {
             }
         }
         self.statusboard.retain_sessions(|id| self.entries.contains_key(&id));
-        if self.statusline_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
-            self.refresh_statusline();
-        }
     }
 
     /// Hat ein Terminal den Tastaturfokus?
@@ -2489,7 +2521,7 @@ impl App {
         let mut hooks_set = false;
         if is_wsl {
             // WSL: eigene Hook-Datei mit WSL-Pfad zur .exe (Aufruf über Interop); die globale Windows-Konfiguration gilt dort nicht.
-            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid) {
+            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid, hooks::global_settings_path().as_deref().is_some_and(statusline::installed)) {
                 c += &format!(" --settings {}", crate::quote::quote(kind, &pathfmt::convert(&sid, &f.to_string_lossy())));
                 hooks_set = true;
             }
@@ -4781,7 +4813,20 @@ impl App {
             }
             Action::TakeBackOwnership(id) => self.take_back_ownership(id),
             Action::LinkTicket(id) => self.tlinks_open_picker(id),
-            Action::OpenTicket(id) => self.open_ticket_from_anywhere(id),
+            Action::OpenTicket(id) => self.open_ticket_from_anywhere(ctx, id, self.click_here()),
+            Action::OpenTicketFrom(id, from) => self.open_ticket_from_anywhere(ctx, id, from),
+            Action::ShowEditor => {
+                self.editor_show_here();
+                ctx.request_repaint();
+            }
+            Action::ShowTicket(id) => {
+                self.show_ticket_here(id);
+                ctx.request_repaint();
+            }
+            Action::ShowMaintenance => {
+                self.show_maintenance_here();
+                ctx.request_repaint();
+            }
             Action::UnlinkTicket(session, ticket) => self.tlinks_unlink(ticket, session),
             Action::OpenSearch => {
                 if let Some(s) = self.entries.get_mut(&self.focused).and_then(|e| e.live.as_mut()) {
@@ -5588,6 +5633,7 @@ impl eframe::App for App {
             Some(e) => format!("{prefix}{} – Paneldeck", e.display_name()),
             None => format!("{prefix}Paneldeck"),
         };
+        let title = self.window_title(&title);
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;

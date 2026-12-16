@@ -710,6 +710,24 @@ fn undo_step_follows_the_call_log() {
     }
 }
 
+/// #574 (3.12.1): Der Schritt zu den Fensternummern folgt in der kurzen Tour auf „Weitere Fenster“, zeigt auf die Reiter der
+/// Fensterleiste und nennt Nummer, Klick und Agenten.
+#[test]
+fn window_numbers_step_follows_more_windows() {
+    let s = step("basics.window_numbers");
+    assert_eq!((s.since, s.spot), ("3.12.1", Some(Spot::TitlebarTabs)));
+    let basics: Vec<&str> = steps::tour("basics").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| basics.iter().position(|s| *s == id);
+    assert_eq!(at("basics.window_numbers"), at("basics.windows").map(|i| i + 1), "{basics:?}");
+    assert!(steps::whats_new_steps("3.12.0", "3.12.1").iter().any(|s| s.id == "basics.window_numbers"));
+    assert!(!steps::whats_new_steps("3.12.1", "3.12.1").iter().any(|s| s.id == "basics.window_numbers"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in ["#1", lang.t("Hauptfenster", "main window"), lang.t("Ticket", "ticket"), lang.t("Agenten", "Agents")] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
+}
+
 /// Die Schritte im Editor arbeiten in einer eigenen Beispieldatei der Tour im Temp-Ordner, nie in einer des Nutzers.
 #[test]
 fn the_editor_sample_belongs_to_the_tour() {

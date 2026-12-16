@@ -219,7 +219,9 @@ impl super::super::App {
         }
         // Aktionen beim Speichern (#383): Stand für Statusleiste/Reiter, danach Klicks daraus.
         self.sa_publish_view();
+        let held = self.editor_hold_focus();
         draw(ctx, &mut self.ed, &theme, &prefs, lang, &mut cmds);
+        self.editor_release_focus(held);
         self.editor_dialogs(ctx, &mut cmds);
         for c in cmds {
             self.editor_cmd(ctx, c);
@@ -1509,24 +1511,16 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     ed.poll_md_exports();
     super::format::dialogs(ctx, ed, lang, cmds);
     super::convert::dialog(ctx, ed, lang, cmds);
-    // Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54).
-    if std::mem::take(&mut ed.blur)
-        && let Some(f) = ctx.memory(|m| m.focused())
-        && ed.panes.groups.keys().any(|g| text_id(*g) == f)
-    {
-        ctx.memory_mut(|m| m.surrender_focus(f));
-    }
+    yield_focus_to_agent(ctx, ed);
     // Minimiert (Windows meldet dann 0×0) nichts zeichnen: egui passte sonst die Breite des Ordnerbaums an den fehlenden
     // Platz an und merkte sie sich, und das nicht gezeichnete Textfeld verlöre die Tastatur.
     if !keep_focus_across_deactivation(ctx, ed) {
         return;
     }
     // Fenster bekommt den Fokus: Vergleiche und Änderungsmarken lesen die Stände in git/auf der Platte neu (#385).
-    let active = ctx.input(|i| i.focused);
-    if active && !ed.was_active {
+    if became_active(ctx) {
         ed.generation += 1;
     }
-    ed.was_active = active;
     egui::TopBottomPanel::bottom(style::salted(Id::new("ed_status")))
         .exact_height(STATUS_H)
         .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill).inner_margin(Margin::symmetric(10, 0)))
@@ -2097,6 +2091,40 @@ fn mark_popup(ui: &mut Ui, anchor: Pos2, width: f32, g: u64, doc: u64, line: usi
     if esc || (pressed && pos.is_some_and(|p| !r.contains(p) && p.x > anchor.x - 40.0 && !(p.y > anchor.y - 30.0 && p.y < anchor.y && p.x < anchor.x))) {
         cmds.push(Cmd::ClosePopup);
     }
+}
+
+/// Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54). Den Editor
+/// teilen sich alle Fenster, die Tastatur hat bei egui jedes für sich: Darum merkt sich jedes Fenster (`ctx.data` gehört
+/// dem Fenster) den zuletzt gesehenen Stand von `EditorUi::agent_switches`, und sein Textfeld gibt die Tastatur ab, sobald er
+/// sich geändert hat – egal, welches Fenster zuerst zeichnet (#574). Im ersten Bild eines Fensters gibt es noch kein
+/// fokussiertes Textfeld, dort wird der Stand nur gemerkt. Gilt auch im minimierten Fenster, also vor
+/// [`keep_focus_across_deactivation`] aufrufen.
+fn yield_focus_to_agent(ctx: &egui::Context, ed: &EditorUi) {
+    let seen: Option<u64> = ctx.data_mut(|d| {
+        let key = Id::new("pd_ed_agent_seen");
+        let seen = d.get_temp(key);
+        d.insert_temp(key, ed.agent_switches);
+        seen
+    });
+    if seen.is_some_and(|s| s != ed.agent_switches)
+        && let Some(f) = ctx.memory(|m| m.focused())
+        && ed.panes.groups.keys().any(|g| text_id(*g) == f)
+    {
+        ctx.memory_mut(|m| m.surrender_focus(f));
+    }
+}
+
+/// Hat dieses Fenster seit seinem letzten Bild den Fokus bekommen? Je Fenster gemerkt: Zeigen zwei den Editor, ist immer
+/// nur eines aktiv, und ein gemeinsamer Stand würde in jedem Bild wechseln (#574).
+fn became_active(ctx: &egui::Context) -> bool {
+    let active = ctx.input(|i| i.focused);
+    let before = ctx.data_mut(|d| {
+        let key = Id::new("pd_ed_active");
+        let before = d.get_temp(key).unwrap_or(false);
+        d.insert_temp(key, active);
+        before
+    });
+    active && !before
 }
 
 /// Tastatur über einen Fensterwechsel retten (#54): Wird das Fenster inaktiv oder minimiert, merkt es sich (je Fenster),

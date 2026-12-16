@@ -29,6 +29,8 @@ mod pdf;
 mod app_cmds;
 #[path = "mcp/schema_undo.rs"]
 mod schema_undo_ui;
+#[path = "mcp/windows.rs"]
+mod windows;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -1517,6 +1519,7 @@ impl App {
             }),
             "help" => Out::Now(self.mcp_help(args, caller, how)),
             "find_tool" => Out::Now(self.mcp_find_tool(args, caller, how)),
+            "list_windows" => Out::Now(Ok(self.mcp_list_windows(caller))),
             "list_sessions" => {
                 let mut list = self.mcp_list(args, caller, how);
                 // #446: Git-Werte, die älter als `MAX_AGE_MS` sind (der Hintergrund-Thread läuft nur alle 4 s), werden jetzt
@@ -1676,7 +1679,13 @@ impl App {
                 }
                 Err(e) => Out::Now(Err(e)),
             },
-            t if crate::editor_svc::tools::TOOLS.contains(&t) => Out::Now(self.editor_unlocked(args, caller, how).and_then(|hidden| self.mcp_editor(ctx, t, args, hidden))),
+            t if crate::editor_svc::tools::TOOLS.contains(&t) => Out::Now(self.editor_unlocked(args, caller, how).and_then(|hidden| {
+                // `window_id` (#574): nur `editor_open` zeigt etwas; geprüft auch ohne `show`, aber erst nach dem Schalter
+                // „Agenten dürfen Dateien öffnen“ (ist er aus, lehnt `mcp_editor` mit `forbidden` ab).
+                let opens = t == "editor_open" && self.settings.editor.allows(crate::editor_svc::settings::AgentRight::Open);
+                let window = if opens { self.mcp_window(args, caller)? } else { 0 };
+                self.mcp_editor(ctx, t, args, hidden, window)
+            })),
             // Reiter „Zeit“ (#164): Wecker, Timer, Stoppuhren (lesen/steuern), Weltuhren und Geburtstage (nur lesen).
             t if crate::time::agent::TOOLS.contains(&t) => Out::Now(self.mcp_time(t, args, caller, how)),
             // Kalender (#164): `calendar::agent`, Oberfläche `calendar_ui`.
@@ -1992,7 +2001,7 @@ impl App {
     /// Wer bin ich? Sitzung des Aufrufers samt Ordner/Projekt und den von ihm angelegten Sitzungen.
     fn mcp_whoami(&self, caller: Option<u64>, how: &str) -> Value {
         let Some(id) = caller else {
-            let mut v = json!({"session": null, "identified_by": "none", "access": self.access_json(None, how), "note": tr("Der Agent läuft nicht in einem Paneldeck-Terminal (oder in WSL ohne durchgereichte Variable PANELDECK_SESSION).", "The agent is not running in a Paneldeck terminal (or in WSL without the PANELDECK_SESSION variable passed through).")});
+            let mut v = json!({"session": null, "identified_by": "none", "window_id": null, "access": self.access_json(None, how), "note": tr("Der Agent läuft nicht in einem Paneldeck-Terminal (oder in WSL ohne durchgereichte Variable PANELDECK_SESSION).", "The agent is not running in a Paneldeck terminal (or in WSL without the PANELDECK_SESSION variable passed through).")});
             // Besitz (#460): Kurzname der eigenen Brücke (nie der Schlüssel) und die Sitzungen, die dir gehören.
             let visible = self.visible_sessions(None, how);
             v["agent_label"] = match &self.mcp.own.cur_agent {
@@ -2018,6 +2027,8 @@ impl App {
             "claude": e.is_claude(),
             "status": status_str(e),
             "children": children,
+            // Nummer des eigenen Fensters wie im Titel (#574); dort zeigt und legt der Agent ohne `window_id` alles an.
+            "window_id": self.own_window_id(caller),
             // Sitzungen, die diesem Agenten gehören (#460): schließen und verknüpfen darf er nur diese.
             "owned": self.owned_sessions(caller, &visible),
             "handle": self.mcp.own.handle(id),
@@ -2069,6 +2080,8 @@ impl App {
                     "shown": self.session_shown(*id),
                     "minimized": e.meta.minimized,
                     "window": window,
+                    // Dasselbe Fenster mit der Nummer aus dem Titel (ab 1, #574).
+                    "window_id": super::multiwin::public_id(window),
                     "queue_len": e.meta.queue.len(),
                     // Einträge der Warteschlange (#460): Kennung, Zustand, ob vom Aufrufer – ohne Texte (die liefert `get_session`).
                     "queue": e.queue_tags.view(queue::QueueBy::Agent(caller), false),
@@ -2257,6 +2270,9 @@ impl App {
     #[allow(clippy::type_complexity)]
     fn mcp_create_inner(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>, checked: Option<(crate::wsl::DirCheck, String, String)>, profile: Option<u64>) -> Result<Result<Value, (String, String)>, (String, String)> {
         let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+        // Zielfenster (#574) zuerst: ein unbekanntes legt nichts an und startet auch keine Ordnerprüfung; nach der Prüfung in
+        // WSL wird es hier erneut geprüft (es kann inzwischen zu sein).
+        let window = self.mcp_window(args, caller)?;
         let chat = match s("kind").as_deref() {
             None | Some("terminal") => false,
             Some("chat") => true,
@@ -2338,8 +2354,9 @@ impl App {
             // Shell der Vorlage, wenn es sie hier gibt (sonst entscheidet das Profil bzw. die Standard-Shell).
             None => item.map(|it| it.shell_id.clone()).filter(|id| self.shells.iter().any(|x| &x.id == id)),
         };
-        // Läuft der Agent in einer Hub-Sitzung, kommt das Kind in deren Fenster und Projekt (#110), sonst ins Hauptfenster.
-        let (window, mut project) = super::multiwin::child_home(caller.and_then(|c| self.entries.get(&c)).map(|e| (e.meta.window, e.meta.project)), self.active_project);
+        // Läuft der Agent in einer Hub-Sitzung, kommt das Kind in deren Projekt (#110), sonst in das des Hauptfensters – auch mit
+        // `window_id`: das Fenster ändert das Projekt nie (#574).
+        let (_, mut project) = super::multiwin::child_home(caller.and_then(|c| self.entries.get(&c)).map(|e| (e.meta.window, e.meta.project)), self.active_project);
         // Zugriff je Projekt (#386): Ziel `project` bzw. Heimatprojekt mit Steuern; Terminals der Chat-Befehle (`profile`) sind Teil der Agenten-Werkzeuge des Chats.
         if profile.is_none() {
             let how = if caller.is_some_and(|c| self.entries.get(&c).is_some_and(|e| e.is_chat())) { "chat" } else { "bridge" };
@@ -2472,7 +2489,7 @@ impl App {
             _ => None,
         };
         let e = &self.entries[&id];
-        let mut v = json!({"id": id, "queue_id": first_queue_id, "name": e.display_name(), "group": e.meta.group, "parent": self.mcp.created.get(&id).and_then(|c| c.parent()), "shell": e.eff_shell(), "cwd": e.cwd_now(), "claude": e.is_claude(), "env": crate::session_env::exposed(&e.meta.env), "note": tr("Die Sitzung ist angelegt, aber nicht im Fenster geöffnet (focus_session zeigt sie).", "The session was created but is not opened in the window (focus_session shows it).")});
+        let mut v = json!({"id": id, "queue_id": first_queue_id, "name": e.display_name(), "group": e.meta.group, "parent": self.mcp.created.get(&id).and_then(|c| c.parent()), "shell": e.eff_shell(), "cwd": e.cwd_now(), "claude": e.is_claude(), "window_id": super::multiwin::public_id(e.meta.window), "env": crate::session_env::exposed(&e.meta.env), "note": tr("Die Sitzung ist angelegt, aber nicht im Fenster geöffnet (focus_session zeigt sie).", "The session was created but is not opened in the window (focus_session shows it).")});
         add_claude_opts(&mut v, e);
         // Linux-`cwd`: ob der Ordner geprüft werden konnte (false = WSL antwortete nicht rechtzeitig, trotzdem angelegt).
         if let Some(c) = cwd_checked {
@@ -2536,8 +2553,10 @@ impl App {
         self.chat_root(c, caller.and_then(|id| self.entries.get(&id)).map(|e| e.meta.project).unwrap_or(self.active_project))
     }
 
-    /// `create_session` mit `kind = chat`: Chat mit einem eingerichteten Modell, im Fenster/Projekt des Aufrufers.
+    /// `create_session` mit `kind = chat`: Chat mit einem eingerichteten Modell, im Fenster und Projekt des Aufrufers (auch mit
+    /// `window_id`, siehe `mcp_chat_window`).
     fn mcp_create_chat(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>) -> R {
+        let window = self.mcp_chat_window(args, caller)?;
         let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
         let flags = args.get("claude_flags").is_some_and(|v| !v.is_null());
         if s("shell").is_some() || s("prompt").is_some() || s("initial_prompt").is_some() || s("effort").is_some() || s("permission_mode").is_some() || s("agent").is_some() || flags || args.get("claude").and_then(|v| v.as_bool()) == Some(true) {
@@ -2558,7 +2577,6 @@ impl App {
             }
         }
         let meta = resolve_chat_model(&self.settings.llm_servers, self.settings.last_chat_model.as_ref(), s("server").as_deref(), s("model").as_deref())?;
-        let (window, _) = super::multiwin::child_home(caller.and_then(|c| self.entries.get(&c)).map(|e| (e.meta.window, e.meta.project)), self.active_project);
         let project = self.create_project_target(args, caller, if caller.is_some_and(|c| self.entries.get(&c).is_some_and(|e| e.is_chat())) { "chat" } else { "bridge" })?;
         let group = self.mcp_child_group(s("group"), caller);
         let id = self.new_session(ctx, NewOpts { cwd, name: s("name"), group, quiet: true, window: Some(window), project: Some(project), chat: Some(meta.clone()), ..NewOpts::default() });

@@ -413,6 +413,7 @@ pub fn defs() -> Vec<ToolDef> {
                     "untitled": {"type": "boolean", "description": "Open a new untitled tab instead of a file"},
                     "text": {"type": "string", "description": "Only with untitled=true: initial text (at most 1 MB)"},
                     "show": {"type": "boolean", "description": "Switch to the Editor tab and show the file (default false)"},
+                    "window_id": {"type": "integer", "description": "With show = true: the Paneldeck window that switches to the Editor tab - the number in the window title, see list_windows (1 = main window). Default: the window you run in, outside Paneldeck 1. It does not come to the front. Unknown numbers return window_not_found and nothing is opened. All windows share the same open files"},
                     "as_text": {"type": "boolean", "description": "Open the file as text even if it is an image (SVG, otherwise binary files); default false"}
                 }),
                 &[],

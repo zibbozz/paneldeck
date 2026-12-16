@@ -593,8 +593,16 @@ impl App {
                 "Status line: no data (Claude reports nothing, e.g. a project with its own statusLine).",
             );
             status_tip.push('\n');
+            if e.eff_shell().starts_with("wsl") {
+                status_tip += lang.t(
+                    "WSL: Nach dem Einschalten der Nutzungsanzeige muss die Sitzung neu gestartet werden (Neu laden).",
+                    "WSL: after switching the usage display on, the session has to be restarted (Reload).",
+                );
+                status_tip.push('\n');
+            }
         }
-        if claude && self.statusline_blocked {
+        // Die Sicherung gehört zur Windows-`settings.json`; WSL-Sitzungen führen sie nie aus.
+        if claude && self.statusline_blocked && !e.eff_shell().starts_with("wsl") {
             // Die Sicherung des früheren Statuszeilen-Befehls wurde außerhalb von Paneldeck geändert (#457 Review L4).
             status_tip += lang.t(
                 "Statuszeile: Die Sicherung des früheren Befehls (paneldeck-statusline-backup.json) wurde außerhalb von Paneldeck geändert und wird nicht ausgeführt – Claude zeigt Paneldecks eigene Zeile. Prüfe die Datei; Ausschalten stellt ihren Eintrag in der settings.json wieder her.",

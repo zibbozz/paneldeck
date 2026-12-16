@@ -143,7 +143,14 @@ impl App {
         }
     }
 
+    /// Einträge, die etwas im Editor zeigen: Welches Fenster dafür nach vorn kommt, entscheidet sich erst beim Ausführen
+    /// (#574); alle anderen gehören ins Hauptfenster.
+    pub(super) fn ctx_shows_editor(id: &str) -> bool {
+        matches!(id, "open" | "editor_folder" | "compare")
+    }
+
     fn ctx_run(&mut self, ctx: &egui::Context, call: Call, paths: Vec<String>, origin: Origin) {
+        let outside = crate::links::ClickFrom { window: 0, front: true };
         let lang = self.settings.language;
         let from = origin.session;
         // Linux-Pfade (#392) in der Sitzung des Aufrufs bzw. der WSL-Standard-Distribution.
@@ -152,6 +159,9 @@ impl App {
         // WSL-Pfade nicht prüfen (kann die WSL-VM starten): sie gelten als das, was der Eintrag erwartet.
         let is_dir = |p: &str| if crate::wsl::is_wsl_unc(p) { e.target == Target::Folder } else { std::path::Path::new(p).is_dir() };
         if let Err(msg) = ctxmenu::check(&call, &paths, &is_dir, lang) {
+            if Self::ctx_shows_editor(e.id) {
+                self.from_tray(ctx); // sonst sieht niemand, warum nichts passiert
+            }
             self.notify_text(format!("{} {}", e.label(lang), msg));
             return;
         }
@@ -186,11 +196,11 @@ impl App {
                 self.new_chat = Some(d);
             }
             "editor_folder" => {
-                self.set_mode(titlebar::Mode::Editor);
+                self.show_editor_user(ctx, outside);
                 self.editor_ctx_root(ctx, first.into());
             }
             "compare" => {
-                self.set_mode(titlebar::Mode::Editor);
+                self.show_editor_user(ctx, outside);
                 self.editor_ctx_compare(ctx, first.into(), paths[1].clone().into());
             }
             "project" => {
