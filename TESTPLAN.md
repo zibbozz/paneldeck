@@ -562,7 +562,7 @@ Vorbereitung: eigener Datenordner. Automatisch: `tools\smoke-mcp.ps1` (Start ohn
 - [ ] **Neues Terminal** → öffnet sich; schließen → wieder der leere Hub.
 - [ ] **Wiederherstellen:** eine Sitzung offen, beenden, neu starten → Sitzung wiederhergestellt, kein zusätzliches Terminal.
 - [ ] **Tooltips der Reiter:** „Strg+Klick: in neuem Fenster öffnen“ (EN: „Ctrl+click: open in a new window“).
-- [ ] **Neues Fenster:** Strg+Klick auf *Terminal Hub* → zweites Fenster (versetzt, gleiche Größe, eigene Fensterleiste, runde Ecken, Titel „Paneldeck (2)“ bzw. „<Sitzung> – Paneldeck (2)“), leerer Hub mit „Noch keine Sitzung in diesem Fenster“; das Hauptfenster bleibt unverändert.
+- [ ] **Neues Fenster:** Strg+Klick auf *Terminal Hub* → zweites Fenster (versetzt, gleiche Größe, eigene Fensterleiste, runde Ecken, Titel „#2 · Paneldeck“ bzw. „#2 · <Sitzung> – Paneldeck“, siehe Abschnitt 163), leerer Hub mit „Noch keine Sitzung in diesem Fenster“; das Hauptfenster bleibt unverändert.
 - [ ] **Eigene Sitzungen:** In Fenster 2 neues Terminal + Teilen → nur in der Seitenleiste von Fenster 2; Tippen landet im richtigen Terminal. Reiterwechsel in Fenster 2 betrifft nur Fenster 2. Ziehen, Doppelklick, Größe ändern, Minimieren funktionieren (kein Snap-Menü an weiteren Fenstern).
 - [ ] **Todo-Fenster:** Strg+Klick auf *Todo-Liste* in Fenster 2 → Fenster 3 mit der Todo-Liste; dort anlegen/ändern → erscheint im Hauptfenster und umgekehrt.
 - [ ] **Sprung über Fenster:** Palette im Hauptfenster, eine Sitzung von Fenster 2 wählen → Fenster 2 kommt mit dieser Sitzung nach vorn; ebenso der Terminal-Chip eines Tickets.
@@ -2745,3 +2745,40 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`,
 **MCP:**
 
 - [ ] **Profil:** `paneldeck.exe mcp --tools editor` → `tools/list` enthält zusätzlich `list_app_commands` und `run_app_command`; `list_app_commands {area: "editor"}` antwortet; Stufen/Sperren wie bei `full` (Stufe *Nur lesen* → `run_app_command` für Steuer-Befehle `forbidden`).
+
+## 163 · Fenster-IDs: Nummer im Titel, Klicks und Agenten im richtigen Fenster (#574, #573, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und `b.txt`; Expertenmodus an, ein Projekt mit einem Ticket (z. B. `DEMO-1`). Automatisch: Unit-Tests (`multiwin`, `mcp/windows`), `tools\smoke-mcp.ps1` (`list_windows`, `window_id`, `window_not_found`).
+
+**Nummern (Maus/Tastatur):**
+
+- [ ] **Ein Fenster:** Titel ohne Nummer, in der Fensterleiste und in der Taskleiste.
+- [ ] **Zwei Fenster:** Strg+Klick auf *Editor* → neues Fenster „#2 · …“, das Hauptfenster heißt jetzt „#1 · …“ (Fensterleiste, Taskleiste, Alt+Tab).
+- [ ] **Kleinste freie Nummer:** drittes Fenster öffnen (#3), #2 schließen → #3 bleibt #3; neues Fenster → wieder #2. Das neue Fenster hat Größe, Animationen und Inhalt eines frischen Fensters, nichts vom alten #2.
+- [ ] **Letztes weiteres Fenster schließen:** die Nummer verschwindet auch im Hauptfenster.
+- [ ] **Neustart** mit #1 und #3 offen → beide kommen mit ihrer Nummer zurück; nächstes neues Fenster = #2.
+- [ ] **Ohne Nummer:** abgedocktes Terminal und Einstellungsfenster (auch aus Fenster #2 geöffnet).
+- [ ] **Rückgängig-Hinweis:** in #2 eine Aktion mit *Rückgängig* auslösen, #2 schließen, neues Fenster #2 öffnen, im Hinweis klicken → im neuen #2 ändert sich nichts.
+
+**Klicks (Fenster #1 = Terminal Hub, #2 = Editor):**
+
+- [ ] **Datei:** im Terminal von #1 Strg+Klick auf `a.txt` → #2 kommt nach vorn, zeigt die Datei und hat die Tastatur (tippen landet in der Datei); #1 zeigt weiter das Terminal, auch der Bereich dort ist unverändert fokussiert.
+- [ ] **Minimiert:** #2 minimieren, dasselbe mit `b.txt` → #2 kommt zurück nach vorn.
+- [ ] **Zuletzt benutzt:** auch #3 auf *Editor* stellen, einmal in #2 klicken, dann in #1 eine Datei anklicken → #2, nicht #3. Danach einmal in #3 klicken und wiederholen → #3.
+- [ ] **Selbes Fenster:** aus dem Editor von #2 heraus eine Datei öffnen (Ordnerbaum, Suche in Dateien, Gehe zu Definition) → bleibt in #2, auch wenn #3 ebenfalls den Editor zeigt.
+- [ ] **Keins zeigt den Editor:** alle Fenster auf *Terminal Hub*, Datei in #1 anklicken → #1 wechselt den Reiter wie bisher; in #2 anklicken → #2 wechselt.
+- [ ] **Ticket:** #2 auf *Todo-Liste*, im Terminal von #1 Strg+Klick auf `DEMO-1` → Ticket in #2, #1 unverändert; „Zurück“ im Ticket bleibt in der Todo-Liste von #2. Ohne Todo-Fenster: #1 wechselt, „Zurück“ führt wieder in den Terminal Hub.
+- [ ] **Weitere Auslöser:** Datei bzw. Ticket aus einem Chat (Local AI), aus dem Verlauf und aus der globalen Suche → gleiche Regel.
+- [ ] **Abgedocktes Terminal** einer Sitzung aus #2: Datei anklicken → geht vom Fenster #2 aus (zeigt es den Editor, dann dort; sonst das zuletzt benutzte Editor-Fenster, sonst wechselt #2); das Fenster kommt nach vorn.
+- [ ] **Von außen:** `paneldeck.exe --edit a.txt` und Explorer → *In Paneldeck öffnen*: #2 (Editor) kommt nach vorn, #1 bleibt. Hauptfenster im Tray, #2 zeigt den Editor: das Hauptfenster bleibt im Tray. Kein Fenster mit Editor, Hauptfenster im Tray: es kommt heraus und zeigt die Datei.
+
+**Agenten (Claude in einer Sitzung von #1, Stufe Steuern, *Agenten dürfen Dateien öffnen* an):**
+
+- [ ] `list_windows` → beide Fenster, richtige Reiter, `yours` nur bei #1; `foreground` beim Fenster, in dem du gerade arbeitest.
+- [ ] `editor_open {path, show: true}` → #1 wechselt in den Editor, obwohl #2 ihn schon zeigt; kein Fenster kommt nach vorn, die Tastatur bleibt, wo sie war (während des Aufrufs in #2 weitertippen: kein Buchstabe landet woanders).
+- [ ] `editor_open {…, window_id: 2}` → #2 zeigt die Datei, #1 bleibt; liegt #2 hinter einem anderen Programm oder ist minimiert, bleibt es dort.
+- [ ] `create_session {window_id: 2, placement: "split_right"}` → Terminal in #2, im Projekt des Agenten; kein Fokuswechsel. Ohne `window_id` → in #1.
+- [ ] `create_session {window_id: 9}` → `window_not_found`, es entsteht nichts.
+- [ ] **WSL:** `create_session` mit Linux-`cwd` und `window_id: 2`, #2 sofort nach dem Aufruf schließen → `window_not_found` oder die Sitzung ist mit #2 geschlossen, nie eine Sitzung ohne Fenster.
+- [ ] **Lokaler Chat** im Agentenmodus, nur in #2 offen: `editor_open {show: true}` → #2 wechselt, #1 nicht. Haken bei `list_windows` (Einstellungen → Modelle → Server & Modelle) aus: das Werkzeug und der Parameter `window_id` fehlen in der Liste; an: beide da.
+- [ ] **Sprachen:** Meldung von `window_not_found` und Tutorial-Schritt „Fenster haben Nummern“ in Deutsch und Englisch.
