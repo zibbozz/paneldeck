@@ -978,18 +978,54 @@ pub const WSL_SEP: u8 = 0x1f;
 const WSL_SETTINGS_MAX: usize = 1024 * 1024;
 const WSL_COMMAND_MAX: usize = 64 * 1024;
 
-/// Das Shell-Skript der Statuszeile für WSL-Sitzungen (läuft in der Distribution unter `sh -c`, `$1` = Pfad der .exe).
-/// Ohne `'` und ohne doppelten Backslash, damit es in einfachen Anführungszeichen jeder Shell (auch fish) unverändert
-/// bleibt. Ablauf: Eingabe merken (`x` schützt abschließende Zeilenumbrüche), Eingabe + [`WSL_SEP`] + `settings.json` der
-/// Distribution an die .exe, Antwort lesen: `C<eigene Zeile>US<Befehl>` = den Befehl des Nutzers mit derselben Eingabe
+/// Das Shell-Skript der Statuszeile für WSL-Sitzungen (läuft in der Distribution unter `sh -c`, `$1` = Pfad der .exe in
+/// Linux-Schreibweise, `$2` = Windows-Pfad der .exe). Ohne `'` und ohne doppelten Backslash, damit es in einfachen
+/// Anführungszeichen jeder Shell (auch fish) unverändert bleibt. Ablauf: Ist `$1` nicht ausführbar (z. B. eigenes
+/// `[automount] root`, das Paneldeck noch nicht kannte), gilt `wslpath -u "$2"`. Eingabe merken (`x` schützt abschließende
+/// Zeilenumbrüche), Eingabe + [`WSL_SEP`] + `settings.json` der Distribution an die .exe, Antwort lesen. Nur genau diese
+/// Antworten gelten (B1: ein Präfix mit Trenner, damit eine gewöhnliche Zeile – etwa von einer älteren .exe, die `--wsl`
+/// ignoriert – nie als Befehl läuft): `PD1C<US><eigene Zeile><US><Befehl>` = den Befehl des Nutzers mit derselben Eingabe
 /// ausführen (mit [`ENV_NESTED`], auch über `WSLENV` für .exe-Aufrufe darin; bleibt seine Ausgabe leer, gilt die eigene
-/// Zeile), `L<Zeile>` = nur die eigene Zeile, alles andere (leer, Interop aus) = keine Ausgabe.
-const WSL_SCRIPT: &str = r#"exec 2>/dev/null; exe=$1; sep=$(printf "\037"); inp=$(cat; echo x); inp=${inp%x}; st=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; echo x); st=${st%x}; r=$(printf "%s%s%s" "$inp" "$sep" "$st" | "$exe" --statusline --wsl); case $r in C*) r=${r#C}; own=${r%%"$sep"*}; cmd=${r#*"$sep"}; u=$(printf "%s" "$inp" | PANELDECK_STATUSLINE_NESTED=1 WSLENV=${WSLENV:+$WSLENV:}PANELDECK_STATUSLINE_NESTED sh -c "$cmd"); case $u in *[![:space:]]*) printf "%s\n" "$u";; *) [ -z "$own" ] || printf "%s\n" "$own";; esac;; L*) r=${r#L}; [ -z "$r" ] || printf "%s\n" "$r";; esac; exit 0"#;
+/// Zeile), `PD1L<US><Zeile>` = nur die eigene Zeile. Alles andere (leer, Interop aus, fremder Text) = keine Ausgabe.
+const WSL_SCRIPT: &str = r#"exec 2>/dev/null; exe=$1; [ -x "$exe" ] || exe=$(wslpath -u "$2"); sep=$(printf "\037"); inp=$(cat; echo x); inp=${inp%x}; st=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; echo x); st=${st%x}; r=$(printf "%s%s%s" "$inp" "$sep" "$st" | "$exe" --statusline --wsl); case $r in "PD1C$sep"*"$sep"*) r=${r#"PD1C$sep"}; own=${r%%"$sep"*}; cmd=${r#*"$sep"}; u=$(printf "%s" "$inp" | PANELDECK_STATUSLINE_NESTED=1 WSLENV=${WSLENV:+$WSLENV:}PANELDECK_STATUSLINE_NESTED sh -c "$cmd"); case $u in *[![:space:]]*) printf "%s\n" "$u";; *) [ -z "$own" ] || printf "%s\n" "$own";; esac;; "PD1L$sep"*) r=${r#"PD1L$sep"}; [ -z "$r" ] || printf "%s\n" "$r";; esac; exit 0"#;
 
-/// `statusLine.command` für WSL-Sitzungen: `sh -c '<Skript>' sh '<Pfad der .exe in Linux-Schreibweise>'`. Nur der Pfad
-/// kommt aus Daten und wird POSIX-gequotet; das Skript ist fest.
-pub fn command_wsl(wsl_exe: &str) -> String {
-    format!("sh -c '{WSL_SCRIPT}' sh {}", crate::quote::quote(crate::quote::Kind::Posix, wsl_exe))
+/// `statusLine.command` für WSL-Sitzungen: `sh -c '<Skript>' sh '<Linux-Pfad der .exe>' '<Windows-Pfad der .exe>'`. Nur die
+/// Pfade kommen aus Daten und werden POSIX-gequotet; das Skript ist fest.
+pub fn command_wsl(wsl_exe: &str, win_exe: &str) -> String {
+    use crate::quote::{quote, Kind};
+    format!("sh -c '{WSL_SCRIPT}' sh {} {}", quote(Kind::Posix, wsl_exe), quote(Kind::Posix, win_exe))
+}
+
+/// Ist `wsl_exe` ein brauchbarer Linux-Pfad (absolut, kein `//server/…` einer nicht umgerechneten UNC-Adresse)? Sonst
+/// bekommt die WSL-Sitzung keine `statusLine`, und die eigene Zeile des Nutzers läuft normal weiter.
+pub fn wsl_exe_usable(wsl_exe: &str) -> bool {
+    wsl_exe.starts_with('/') && !wsl_exe.starts_with("//")
+}
+
+/// Was `poll_statusline` mit Meldungen tun soll (B3): sie zählen nur bei eingeschaltetem Schalter; der Stand
+/// (`statusline_on`) wird höchstens alle `RECHECK` neu gelesen, weil ein anderes Paneldeck oder der Nutzer den Eintrag
+/// geändert haben kann.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Accept,
+    Drop,
+    Recheck,
+}
+
+pub const RECHECK: Duration = Duration::from_secs(3);
+
+/// `on`: letzter bekannter Stand; `since`: Zeit seit dem letzten Lesen (`None` = noch nie).
+pub fn gate(on: bool, since: Option<Duration>) -> Gate {
+    match since {
+        Some(d) if d < RECHECK => {
+            if on {
+                Gate::Accept
+            } else {
+                Gate::Drop
+            }
+        }
+        _ => Gate::Recheck,
+    }
 }
 
 /// Ist das ein Paneldeck-Eintrag in der `settings.json` einer Distribution (Linux-Schreibweise, auch ein
@@ -1040,13 +1076,15 @@ pub fn wsl_output(raw: &[u8], nested: bool, send_to_hub: impl FnOnce(&Info)) -> 
     let mut out = Vec::new();
     match user {
         Some(cmd) => {
-            out.push(b'C');
+            out.extend_from_slice(b"PD1C");
+            out.push(WSL_SEP);
             out.extend_from_slice(own.as_bytes());
             out.push(WSL_SEP);
             out.extend_from_slice(cmd.as_bytes());
         }
         None => {
-            out.push(b'L');
+            out.extend_from_slice(b"PD1L");
+            out.push(WSL_SEP);
             out.extend_from_slice(own.as_bytes());
         }
     }
@@ -1651,13 +1689,33 @@ mod tests {
     fn wsl_command_is_one_line_with_quoted_exe_and_no_quote_in_the_script() {
         assert!(!WSL_SCRIPT.contains('\''), "das Skript steht in einfachen Anführungszeichen");
         assert!(!WSL_SCRIPT.contains("\\\\") && !WSL_SCRIPT.contains('\n'));
-        let c = command_wsl("/mnt/c/Program Files/Pane'ldeck/paneldeck.exe");
+        let c = command_wsl("/mnt/c/Program Files/Pane'ldeck/paneldeck.exe", r"C:\Program Files\Pane'ldeck\paneldeck.exe");
         assert!(c.starts_with("sh -c '") && !c.contains('\n'), "{c}");
-        assert!(c.ends_with("' sh '/mnt/c/Program Files/Pane'\\''ldeck/paneldeck.exe'"), "{c}");
+        assert!(c.ends_with("' sh '/mnt/c/Program Files/Pane'\\''ldeck/paneldeck.exe' 'C:\\Program Files\\Pane'\\''ldeck\\paneldeck.exe'"), "{c}");
         // Der Pfad kommt nur als Argument vor, nie im Skript.
         assert!(!WSL_SCRIPT.contains("paneldeck.exe"));
         // Der Befehl der Windows-Statuszeile bleibt, wie er war.
         assert!(command(&exe()).ends_with(" --statusline") && !command(&exe()).contains("--wsl"));
+    }
+
+    #[test]
+    fn wsl_exe_path_must_be_a_linux_path() {
+        assert!(wsl_exe_usable("/mnt/c/Program Files/Paneldeck/paneldeck.exe"));
+        assert!(wsl_exe_usable("/opt/p/paneldeck"));
+        assert!(!wsl_exe_usable("//server/share/paneldeck.exe"), "nicht umgerechnete UNC-Adresse");
+        assert!(!wsl_exe_usable(r"C:\Paneldeck\paneldeck.exe"));
+        assert!(!wsl_exe_usable(""));
+    }
+
+    #[test]
+    fn ignored_messages_while_switched_off_are_decided_by_a_pure_function() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert_eq!(gate(true, s(0)), Gate::Accept);
+        assert_eq!(gate(false, s(0)), Gate::Drop, "aus: verwerfen");
+        assert_eq!(gate(false, s(2)), Gate::Drop);
+        assert_eq!(gate(true, s(3)), Gate::Recheck, "Stand veraltet: neu lesen");
+        assert_eq!(gate(false, s(60)), Gate::Recheck, "auch von aus aus: ein anderes Paneldeck kann eingeschaltet haben");
+        assert_eq!(gate(false, None), Gate::Recheck);
     }
 
     #[test]
@@ -1727,7 +1785,8 @@ mod tests {
         let out = wsl_output(&input, false, |i| got = Some(i.clone()));
         assert_eq!(got.unwrap().model.as_deref(), Some("Claude X"), "Zahlen gemeldet");
         let out = String::from_utf8(out).unwrap();
-        let (own, cmd) = out.strip_prefix('C').unwrap().split_once(WSL_SEP as char).unwrap();
+        let rest = out.strip_prefix("PD1C\u{1f}").unwrap();
+        let (own, cmd) = rest.split_once(WSL_SEP as char).unwrap();
         assert_eq!(cmd, "~/line.sh");
         assert!(own.starts_with("Claude X") && own.contains("5h 42%") && !own.contains('\n'), "{own}");
         // Ohne eigene Zeile des Nutzers, mit kaputter oder fehlender settings.json: nur unsere Zeile.
@@ -1736,14 +1795,14 @@ mod tests {
             input.push(WSL_SEP);
             input.extend(tail);
             let out = String::from_utf8(wsl_output(&input, false, |_| {})).unwrap();
-            assert!(out.starts_with("LClaude X") && !out.contains(WSL_SEP as char), "{out}");
+            assert!(out.starts_with("PD1L\u{1f}Claude X") && !out[5..].contains(WSL_SEP as char), "{out}");
         }
         // Kein Trenner: alles ist die Eingabe.
         let out = wsl_output(sample().to_string().as_bytes(), false, |_| {});
-        assert!(out.starts_with(b"LClaude X"));
+        assert!(out.starts_with(b"PD1L\x1fClaude X"));
         // Müll als Eingabe: nichts gemeldet, leere Zeile, kein Befehl.
         let mut sent = false;
-        assert_eq!(wsl_output(b"nonsense", false, |_| sent = true), b"L");
+        assert_eq!(wsl_output(b"nonsense", false, |_| sent = true), b"PD1L\x1f");
         assert!(!sent);
     }
 
@@ -1755,7 +1814,7 @@ mod tests {
         let mut sent = false;
         let out = wsl_output(&input, true, |_| sent = true);
         assert!(!sent, "kein Doppel-Meldung");
-        assert!(out.starts_with(b"LClaude X"), "nur die eigene Zeile, kein Befehl");
+        assert!(out.starts_with(b"PD1L\x1fClaude X"), "nur die eigene Zeile, kein Befehl");
     }
 
     #[test]
@@ -1764,16 +1823,33 @@ mod tests {
         let mut input = v.to_string().into_bytes();
         input.push(WSL_SEP);
         let out = wsl_output(&input, false, |_| {});
-        assert!(!out[1..].contains(&WSL_SEP) && !out.contains(&b'\n'), "{:?}", String::from_utf8_lossy(&out));
+        assert!(!out[5..].contains(&WSL_SEP) && !out.contains(&b'\n'), "{:?}", String::from_utf8_lossy(&out));
     }
 
-    /// Das Shell-Skript wirklich ausführen (mit einem Schein-Programm statt `paneldeck.exe`). Nur wenn eine `sh` da ist.
+    /// Das Shell-Skript wirklich ausführen (mit einem Schein-Programm statt `paneldeck.exe`), mit `sh` und – falls vorhanden –
+    /// `dash`. Unter Linux/macOS muss `sh` da sein; unter Windows ohne `sh` meldet der Test das sichtbar und läuft nicht.
     mod shell {
         use super::*;
         use std::process::{Command, Stdio};
 
-        fn sh_ok() -> bool {
-            Command::new("sh").args(["-c", "exit 0"]).stdin(Stdio::null()).status().is_ok_and(|s| s.success())
+        fn works(sh: &str) -> bool {
+            Command::new(sh).args(["-c", "exit 0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        }
+
+        /// Alle zu prüfenden Shells (`sh`, zusätzlich `dash`, wenn es eine gibt).
+        fn shells() -> Vec<&'static str> {
+            let mut v = Vec::new();
+            if works("sh") {
+                v.push("sh");
+            } else if cfg!(windows) {
+                eprintln!("SKIPPED: keine `sh` gefunden, die Shell-Tests der WSL-Statuszeile laufen nicht");
+            } else {
+                panic!("`sh` fehlt: die Shell-Tests der WSL-Statuszeile können nicht laufen");
+            }
+            if works("dash") {
+                v.push("dash");
+            }
+            v
         }
 
         fn fwd(p: &Path) -> String {
@@ -1783,14 +1859,16 @@ mod tests {
         struct Rig {
             dir: PathBuf,
             fake: PathBuf,
+            sh: &'static str,
         }
 
         impl Rig {
             /// Ordner mit Leerzeichen und `'` im Namen; das Schein-Programm schreibt seine Eingabe nach `got.bin` und
             /// antwortet mit dem Inhalt von `reply.bin`.
-            fn new(name: &str) -> Rig {
-                let dir = tmp(name).join("a b'c");
+            fn new(name: &str, sh: &'static str) -> Rig {
+                let dir = tmp(&format!("{name}-{sh}")).join("a b'c");
                 std::fs::create_dir_all(dir.join("home/.claude")).unwrap();
+                std::fs::create_dir_all(dir.join("bin")).unwrap();
                 let fake = dir.join("fake paneldeck.exe");
                 std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = \"--statusline\" ] && [ \"$2\" = \"--wsl\" ] || exit 3\ncat > got.bin\ncat reply.bin\n").unwrap();
                 #[cfg(unix)]
@@ -1798,7 +1876,7 @@ mod tests {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
                 }
-                Rig { dir, fake }
+                Rig { dir, fake, sh }
             }
 
             fn reply(&self, bytes: &[u8]) {
@@ -1806,7 +1884,7 @@ mod tests {
             }
 
             fn run(&self, command: &str, input: &[u8], extra_env: &[(&str, &str)]) -> (String, i32) {
-                let mut c = Command::new("sh");
+                let mut c = Command::new(self.sh);
                 c.arg("-c").arg(command).current_dir(&self.dir).env("HOME", fwd(&self.dir.join("home"))).env_remove("CLAUDE_CONFIG_DIR").env_remove("WSLENV");
                 for (k, v) in extra_env {
                     c.env(k, v);
@@ -1826,110 +1904,175 @@ mod tests {
                 std::fs::read(self.dir.join("got.bin")).unwrap()
             }
 
+            /// Befehl mit dem Schein-Programm als Linux- und als Windows-Pfad.
             fn cmd(&self) -> String {
-                command_wsl(&fwd(&self.fake))
+                command_wsl(&fwd(&self.fake), "C:\\nicht\\da\\paneldeck.exe")
             }
         }
 
+        const US: u8 = WSL_SEP;
+
         fn reply_c(own: &str, cmd: &str) -> Vec<u8> {
-            let mut r = b"C".to_vec();
+            let mut r = b"PD1C".to_vec();
+            r.push(US);
             r.extend(own.as_bytes());
-            r.push(WSL_SEP);
+            r.push(US);
             r.extend(cmd.as_bytes());
+            r
+        }
+
+        fn reply_l(line: &str) -> Vec<u8> {
+            let mut r = b"PD1L".to_vec();
+            r.push(US);
+            r.extend(line.as_bytes());
             r
         }
 
         #[test]
         fn input_and_settings_go_to_the_program_and_its_line_is_printed() {
-            if !sh_ok() {
-                return;
+            for sh in shells() {
+                let r = Rig::new("sh-line", sh);
+                let settings = "{\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}\n";
+                std::fs::write(r.dir.join("home/.claude/settings.json"), settings).unwrap();
+                r.reply(&reply_l("model | ctx 5%"));
+                let input = b"{\"a\":\"100% \\\\ %s \\n\"}\n";
+                let (out, code) = r.run(&r.cmd(), input, &[]);
+                assert_eq!((out.as_str(), code), ("model | ctx 5%\n", 0), "{sh}");
+                let mut want = input.to_vec();
+                want.push(US);
+                want.extend(settings.as_bytes());
+                assert_eq!(r.got(), want, "{sh}: Eingabe, Trenner, settings.json – Byte für Byte");
+                // CLAUDE_CONFIG_DIR gilt vor ~/.claude.
+                let other = r.dir.join("cfg dir");
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(other.join("settings.json"), "{\"other\":1}").unwrap();
+                r.run(&r.cmd(), b"{}", &[("CLAUDE_CONFIG_DIR", &fwd(&other))]);
+                assert_eq!(r.got(), [b"{}".as_slice(), &[US], b"{\"other\":1}"].concat(), "{sh}");
             }
-            let r = Rig::new("sh-line");
-            let settings = "{\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}\n";
-            std::fs::write(r.dir.join("home/.claude/settings.json"), settings).unwrap();
-            r.reply(b"Lmodel | ctx 5%");
-            let input = b"{\"a\":\"100% \\\\ %s \\n\"}\n";
-            let (out, code) = r.run(&r.cmd(), input, &[]);
-            assert_eq!((out.as_str(), code), ("model | ctx 5%\n", 0));
-            let mut want = input.to_vec();
-            want.push(WSL_SEP);
-            want.extend(settings.as_bytes());
-            assert_eq!(r.got(), want, "Eingabe, Trenner, settings.json – Byte für Byte");
-            // CLAUDE_CONFIG_DIR gilt vor ~/.claude.
-            let other = r.dir.join("cfg dir");
-            std::fs::create_dir_all(&other).unwrap();
-            std::fs::write(other.join("settings.json"), "{\"other\":1}").unwrap();
-            r.run(&r.cmd(), b"{}", &[("CLAUDE_CONFIG_DIR", &fwd(&other))]);
-            assert_eq!(r.got(), [b"{}".as_slice(), &[WSL_SEP], b"{\"other\":1}"].concat());
         }
 
         #[test]
         fn missing_settings_and_missing_program_give_no_output() {
-            if !sh_ok() {
-                return;
+            for sh in shells() {
+                let r = Rig::new("sh-missing", sh);
+                r.reply(&reply_l("zeile"));
+                let (out, _) = r.run(&r.cmd(), b"{}\n", &[]);
+                assert_eq!(out, "zeile\n", "{sh}");
+                assert_eq!(r.got(), [b"{}\n".as_slice(), &[US]].concat(), "{sh}: fehlende settings.json: leer");
+                // Antwort leer / fremd: keine Ausgabe.
+                for reply in [&b""[..], b"garbage", b"L", b"interop error", b"PD1L", b"PD1L\x1f"] {
+                    r.reply(reply);
+                    let (out, code) = r.run(&r.cmd(), b"{}", &[]);
+                    assert_eq!((out.as_str(), code), ("", 0), "{sh} {reply:?}");
+                }
+                // Programm fehlt (Interop aus, kein wslpath): keine Ausgabe, kein Fehlertext, Ende mit 0.
+                let (out, code) = r.run(&command_wsl("/nonexistent/dir/paneldeck.exe", r"C:\x\paneldeck.exe"), b"{}", &[]);
+                assert_eq!((out.as_str(), code), ("", 0), "{sh}");
             }
-            let r = Rig::new("sh-missing");
-            r.reply(b"Lzeile");
-            let (out, _) = r.run(&r.cmd(), b"{}\n", &[]);
-            assert_eq!(out, "zeile\n");
-            assert_eq!(r.got(), [b"{}\n".as_slice(), &[WSL_SEP]].concat(), "fehlende settings.json: leer");
-            // Antwort leer / fremd: keine Ausgabe.
-            for reply in [&b""[..], b"garbage", b"L", b"interop error"] {
-                r.reply(reply);
-                let (out, code) = r.run(&r.cmd(), b"{}", &[]);
-                assert_eq!((out.as_str(), code), ("", 0), "{reply:?}");
+        }
+
+        /// B1: nichts, was nicht genau das Antwortmuster hat, darf als Befehl laufen (Markerdatei `pwned`).
+        #[test]
+        fn foreign_or_malformed_replies_never_run_anything() {
+            for sh in shells() {
+                let r = Rig::new("sh-b1", sh);
+                let sep = char::from(US);
+                let cases: Vec<Vec<u8>> = vec![
+                    b"Claude Opus | main; touch pwned".to_vec(),
+                    b"C; touch pwned".to_vec(),
+                    b"Cx; touch pwned".to_vec(),
+                    b"L; touch pwned".to_vec(),
+                    b"PD1C; touch pwned".to_vec(),
+                    b"PD1Cx; touch pwned".to_vec(),
+                    format!("PD1C{sep}touch pwned").into_bytes(),
+                    format!("PD1C{sep}own; touch pwned").into_bytes(),
+                    format!("C{sep}own{sep}touch pwned").into_bytes(),
+                    format!("PD1X{sep}own{sep}touch pwned").into_bytes(),
+                    format!("xPD1C{sep}own{sep}touch pwned").into_bytes(),
+                ];
+                for c in cases {
+                    r.reply(&c);
+                    let (out, code) = r.run(&r.cmd(), b"{}", &[]);
+                    assert!(!r.dir.join("pwned").exists(), "{sh}: {:?} hat etwas ausgeführt", String::from_utf8_lossy(&c));
+                    assert_eq!(code, 0);
+                    assert_eq!(out, "", "{sh}: {:?}", String::from_utf8_lossy(&c));
+                }
+                // Das richtige Muster läuft dagegen.
+                r.reply(&reply_c("own", "touch pwned"));
+                r.run(&r.cmd(), b"{}", &[]);
+                assert!(r.dir.join("pwned").exists(), "{sh}");
             }
-            // Programm fehlt (Interop aus): keine Ausgabe, kein Fehlertext, Ende mit 0.
-            let (out, code) = r.run(&command_wsl("/nonexistent/dir/paneldeck.exe"), b"{}", &[]);
-            assert_eq!((out.as_str(), code), ("", 0));
+        }
+
+        /// B2b: ist `$1` nicht ausführbar, nimmt das Skript `wslpath -u "$2"` (Schein-`wslpath` im PATH, Pfade mit Leerzeichen und `'`).
+        #[test]
+        fn falls_back_to_wslpath_when_the_first_path_is_not_executable() {
+            for sh in shells() {
+                let r = Rig::new("sh-wslpath", sh);
+                r.reply(&reply_l("via wslpath"));
+                let win = "C:\\Program Files\\Pane'ldeck\\paneldeck.exe";
+                // Schein-wslpath: gibt für genau diesen Windows-Pfad das Schein-Programm aus, sonst nichts.
+                let wslpath = r.dir.join("bin/wslpath");
+                std::fs::write(&wslpath, format!("#!/bin/sh\n[ \"$1\" = \"-u\" ] && [ \"$2\" = '{}' ] && printf '%s' '{}'\n", win.replace('\'', "'\\''"), fwd(&r.fake).replace('\'', "'\\''"))).unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&wslpath, std::fs::Permissions::from_mode(0o755)).unwrap();
+                }
+                let path = format!("{}{}{}", fwd(&r.dir.join("bin")), if cfg!(windows) { ";" } else { ":" }, std::env::var("PATH").unwrap_or_default());
+                let cmd = command_wsl("/mnt/c/gibt/es/nicht/paneldeck.exe", win);
+                let (out, _) = r.run(&cmd, b"{}", &[("PATH", &path)]);
+                assert_eq!(out, "via wslpath\n", "{sh}");
+                // Ohne passenden wslpath-Treffer: keine Ausgabe.
+                let cmd = command_wsl("/mnt/c/gibt/es/nicht/paneldeck.exe", "C:\\anderer\\Pfad.exe");
+                let (out, code) = r.run(&cmd, b"{}", &[("PATH", &path)]);
+                assert_eq!((out.as_str(), code), ("", 0), "{sh}");
+            }
         }
 
         #[test]
         fn the_user_command_runs_with_the_same_input_and_the_chain_guard() {
-            if !sh_ok() {
-                return;
-            }
-            let r = Rig::new("sh-user");
-            // Eingabe unverändert durchgereicht; Zeilenumbruch am Ende bleibt für den Nutzerbefehl erhalten.
-            r.reply(&reply_c("own", "cat"));
-            let input = b"{\"a\":\"%s \\\\n $HOME `x` 'q'\"}\n";
-            let (out, _) = r.run(&r.cmd(), input, &[]);
-            assert_eq!(out.as_bytes(), input, "Ausgabe des Nutzerbefehls (cat) unverändert");
-            // Kettenschutz: Markierung gesetzt, WSLENV bleibt erhalten und wird ergänzt.
-            r.reply(&reply_c("own", "printf '%s|%s' \"$PANELDECK_STATUSLINE_NESTED\" \"$WSLENV\""));
-            let (out, _) = r.run(&r.cmd(), b"{}", &[("WSLENV", "FOO/p:BAR")]);
-            assert_eq!(out, "1|FOO/p:BAR:PANELDECK_STATUSLINE_NESTED\n");
-            let (out, _) = r.run(&r.cmd(), b"{}", &[]);
-            assert_eq!(out, "1|PANELDECK_STATUSLINE_NESTED\n", "ohne vorhandenes WSLENV");
-            // Der Hub-Aufruf selbst sieht die Markierung nicht (sie wird erst für den Nutzerbefehl gesetzt).
-            // Anführungszeichen, `$`, Zeilenumbrüche im Nutzerbefehl bleiben, was sie waren.
-            r.reply(&reply_c("own", "printf '%s|' \"a b\" '$HOME'\nprintf 'x'"));
-            let (out, _) = r.run(&r.cmd(), b"{}", &[]);
-            assert_eq!(out, "a b|$HOME|x\n");
-            // Leere oder nur aus Leerraum bestehende Ausgabe: die eigene Zeile.
-            for quiet in ["true", "printf '  \\n \\n'", "exit 3"] {
-                r.reply(&reply_c("own line", quiet));
+            for sh in shells() {
+                let r = Rig::new("sh-user", sh);
+                // Eingabe unverändert durchgereicht; Zeilenumbruch am Ende bleibt für den Nutzerbefehl erhalten.
+                r.reply(&reply_c("own", "cat"));
+                let input = b"{\"a\":\"%s \\\\n $HOME `x` 'q'\"}\n";
+                let (out, _) = r.run(&r.cmd(), input, &[]);
+                assert_eq!(out.as_bytes(), input, "{sh}: Ausgabe des Nutzerbefehls (cat) unverändert");
+                // Kettenschutz: Markierung gesetzt, WSLENV bleibt erhalten und wird ergänzt.
+                r.reply(&reply_c("own", "printf '%s|%s' \"$PANELDECK_STATUSLINE_NESTED\" \"$WSLENV\""));
+                let (out, _) = r.run(&r.cmd(), b"{}", &[("WSLENV", "FOO/p:BAR")]);
+                assert_eq!(out, "1|FOO/p:BAR:PANELDECK_STATUSLINE_NESTED\n", "{sh}");
                 let (out, _) = r.run(&r.cmd(), b"{}", &[]);
-                assert_eq!(out, "own line\n", "{quiet}");
+                assert_eq!(out, "1|PANELDECK_STATUSLINE_NESTED\n", "{sh}: ohne vorhandenes WSLENV");
+                // Anführungszeichen, `$`, Zeilenumbrüche im Nutzerbefehl bleiben, was sie waren.
+                r.reply(&reply_c("own", "printf '%s|' \"a b\" '$HOME'\nprintf 'x'"));
+                let (out, _) = r.run(&r.cmd(), b"{}", &[]);
+                assert_eq!(out, "a b|$HOME|x\n", "{sh}");
+                // Leere oder nur aus Leerraum bestehende Ausgabe: die eigene Zeile.
+                for quiet in ["true", "printf '  \\n \\n'", "exit 3"] {
+                    r.reply(&reply_c("own line", quiet));
+                    let (out, _) = r.run(&r.cmd(), b"{}", &[]);
+                    assert_eq!(out, "own line\n", "{sh} {quiet}");
+                }
+                r.reply(&reply_c("", "true"));
+                assert_eq!(r.run(&r.cmd(), b"{}", &[]).0, "", "{sh}: nichts zu sagen: nichts ausgeben");
             }
-            r.reply(&reply_c("", "true"));
-            assert_eq!(r.run(&r.cmd(), b"{}", &[]).0, "", "nichts zu sagen: nichts ausgeben");
         }
 
         #[test]
         fn data_never_becomes_shell_code_except_the_user_command() {
-            if !sh_ok() {
-                return;
+            for sh in shells() {
+                let r = Rig::new("sh-inject", sh);
+                // Die eigene Zeile enthält Shell-Sonderzeichen: wörtlich ausgeben.
+                r.reply(&reply_l("$(touch pwned) `touch pwned` ; touch pwned #"));
+                let (out, _) = r.run(&r.cmd(), b"{\"x\":\"$(touch pwned)\"}", &[]);
+                assert_eq!(out, "$(touch pwned) `touch pwned` ; touch pwned #\n", "{sh}");
+                r.reply(&reply_c("$(touch pwned)", "true"));
+                let (out, _) = r.run(&r.cmd(), b"{\"x\":\"$(touch pwned)\"}", &[]);
+                assert_eq!(out, "$(touch pwned)\n", "{sh}");
+                assert!(!r.dir.join("pwned").exists(), "{sh}");
             }
-            let r = Rig::new("sh-inject");
-            // Die eigene Zeile enthält Shell-Sonderzeichen: wörtlich ausgeben.
-            r.reply(b"L$(touch pwned) `touch pwned` ; touch pwned #");
-            let (out, _) = r.run(&r.cmd(), b"{\"x\":\"$(touch pwned)\"}", &[]);
-            assert_eq!(out, "$(touch pwned) `touch pwned` ; touch pwned #\n");
-            r.reply(&reply_c("$(touch pwned)", "true"));
-            let (out, _) = r.run(&r.cmd(), b"{\"x\":\"$(touch pwned)\"}", &[]);
-            assert_eq!(out, "$(touch pwned)\n");
-            assert!(!r.dir.join("pwned").exists());
         }
     }
 }

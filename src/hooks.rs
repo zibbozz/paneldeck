@@ -1398,15 +1398,17 @@ pub fn write_session_settings(dir: &Path, exe: &Path) -> Option<PathBuf> {
 /// (#392: der Einhängepunkt der Laufwerke kann sich unterscheiden), der Pfad in POSIX-Quoting (`'…'`). Die frühere
 /// gemeinsame Datei `claude-hooks-wsl.json` wird weiter aktuell gehalten, solange es sie gibt (noch laufende
 /// Claude-Sitzungen eines älteren Starts lesen sie); sie bekommt nie eine `statusLine`.
-/// `statusline` (Schalter *Nutzung in der Seitenleiste*, #572): zusätzlich `statusLine` (Befehl [`crate::statusline::command_wsl`]),
+/// `statusline` (Schalter *Nutzung in der Seitenleiste*, #572): zusätzlich `statusLine` (Befehl [`crate::statusline::command_wsl`], nur mit brauchbarem Linux-Pfad der .exe),
 /// weil Claude in WSL nicht die Windows-`settings.json` liest; `--settings` überdeckt die Statuszeile des Nutzers, der
 /// Befehl führt sie deshalb selbst weiter aus.
 pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str, statusline: bool) -> Option<PathBuf> {
     let path = dir.join(wsl_hooks_file(shell_id));
     let wsl_exe = crate::pathfmt::convert(shell_id, &exe.to_string_lossy());
     let mut v = json!({ "hooks": hooks_value(&wsl_hook_command(&wsl_exe)) });
-    if statusline {
-        v["statusLine"] = json!({"type": "command", "command": crate::statusline::command_wsl(&wsl_exe)});
+    // Ohne brauchbaren Linux-Pfad (z. B. Paneldeck auf einem UNC-Pfad, die Umrechnung fällt auf `//server/…` zurück) keine
+    // `statusLine`: Sonst verschwände auch die eigene Zeile des Nutzers; die Hooks bleiben unverändert.
+    if statusline && crate::statusline::wsl_exe_usable(&wsl_exe) {
+        v["statusLine"] = json!({"type": "command", "command": crate::statusline::command_wsl(&wsl_exe, &exe.to_string_lossy())});
     }
     std::fs::write(&path, serde_json::to_string_pretty(&v).ok()?).ok()?;
     let legacy = dir.join("claude-hooks-wsl.json");
@@ -1418,8 +1420,8 @@ pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str, status
 }
 
 /// Schalter *Nutzung in der Seitenleiste* aus (#572): den `statusLine`-Eintrag sofort aus allen vorhandenen
-/// `claude-hooks-wsl-*.json` entfernen (laufende Claude-Sitzungen lesen sie neu; Einschalten wirkt erst beim nächsten
-/// Start, wenn die Datei neu geschrieben wird). Gibt die Zahl der geänderten Dateien zurück; Fehler werden übergangen.
+/// `claude-hooks-wsl-*.json` entfernen. Sicher gilt das ab dem nächsten Start einer Sitzung; ob Claude die `--settings`-Datei
+/// zur Laufzeit neu liest, ist nicht belegt. Einschalten wirkt erst, wenn die Datei beim Start neu geschrieben wird. Gibt die Zahl der geänderten Dateien zurück; Fehler werden übergangen.
 pub fn remove_wsl_statusline(dir: &Path) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     let mut n = 0;
@@ -1727,7 +1729,7 @@ mod tests {
         assert!(cmd.starts_with("sh -c '") && !cmd.contains('\n') && cmd.contains(" --statusline --wsl"), "{cmd}");
         assert!(v["hooks"]["Stop"].is_array(), "Hooks bleiben");
         assert!(read(&legacy).get("statusLine").is_none(), "alte gemeinsame Datei ohne statusLine");
-        // Eine zweite Distribution und die alte Datei bleiben unberührt, wenn ausgeschaltet wird.
+        // Ausschalten entfernt die `statusLine` aus beiden Distributionsdateien (2 Dateien); die Windows-Datei bleibt unberührt.
         let other = write_session_settings_wsl(&dir, &exe, "wsl:Debian", true).unwrap();
         std::fs::write(dir.join("claude-hooks.json"), "{\"statusLine\":1}").unwrap();
         assert_eq!(remove_wsl_statusline(&dir), 2);
@@ -1735,6 +1737,11 @@ mod tests {
         assert!(read(&on)["hooks"].is_object(), "Hooks bleiben");
         assert_eq!(read(&dir.join("claude-hooks.json"))["statusLine"], 1, "Windows-Datei nicht angefasst");
         assert_eq!(remove_wsl_statusline(&dir), 0);
+        // UNC-Pfad der .exe: Umrechnung scheitert, also keine statusLine (Hooks bleiben).
+        if cfg!(windows) {
+            let unc = write_session_settings_wsl(&dir, std::path::Path::new(r"\\server\share\paneldeck.exe"), "wsl:Ubuntu", true).unwrap();
+            assert!(read(&unc).get("statusLine").is_none() && read(&unc)["hooks"].is_object());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
