@@ -2905,7 +2905,7 @@ c.close()
       $me = @((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $c.data.id })
       Check "ConPTY: list_sessions console_host = $want ($sh)" ($me.Count -eq 1 -and $me[0].console_host -eq $want) ($me | ConvertTo-Json -Compress)
       $r = Tool 'run_command' @{ session = $c.data.id; command = 'echo conpty-ok'; timeout_secs = 25 }
-      Check "ConPTY: run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'conpty-ok') "out='$($r.data.output)' q=$($r.data.quality)"
+      Check "ConPTY: run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'conpty-ok') "out='$($r.data.output)' q=$($r.data.quality) $($r.text)"
       $r = Tool 'run_command' @{ session = $c.data.id; command = 'cmd /c exit 4'; timeout_secs = 25 }
       if ($sh -eq 'cmd') { Check 'ConPTY: run_command cmd (Befehl beendet)' ($r.data.finished) $r.text }
       else { Check 'ConPTY: run_command powershell (Exit-Code 4)' ($r.data.exit_code -eq 4) $r.text; Test-WrapWidth $c.data.id $sh 'ConPTY: ' }
@@ -2969,7 +2969,10 @@ c.close()
       }
     }
     # WSL (falls eine Distribution eingerichtet ist; docker-desktop-Distributionen haben keine Shell).
-    $distro = @(& wsl.exe -l -q 2>$null | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' }) | Select-Object -First 1
+    # Ohne WSL meldet wsl.exe das auf stderr (bricht mit ErrorActionPreference Stop ab) und stdout (kein Distributionsname).
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $distros = @(& wsl.exe -l -q 2>$null | ForEach-Object { "$_".Replace("`0", '').Trim() }); if ($LASTEXITCODE) { $distros = @() } } catch { $distros = @() } finally { $ErrorActionPreference = $eap }
+    $distro = $distros | Where-Object { $_ -and $_ -notmatch '\s' -and $_ -notlike 'docker-desktop*' } | Select-Object -First 1
     if ($distro) {
       $w = Tool 'create_session' @{ shell = "wsl:$distro"; cwd = "$plant"; name = 'smoke-conpty-wsl' }
       Check "ConPTY: create_session wsl:$distro" (-not $w.err) $w.text
