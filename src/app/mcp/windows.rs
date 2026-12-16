@@ -43,6 +43,11 @@ impl App {
         self.agent_window(window_arg(args)?, caller).map_err(window_not_found)
     }
 
+    /// Fenster für einen neuen Chat: `window_id` wird geprüft, ändert aber nichts (siehe `multiwin::agent_chat_target`).
+    pub(super) fn mcp_chat_window(&self, args: &Value, caller: Option<u64>) -> Result<u64, (String, String)> {
+        self.agent_chat_window(window_arg(args)?, caller).map_err(window_not_found)
+    }
+
     /// `window_id` des Fensters, in dem der Aufrufer läuft (bei einem Chat: das ihn zeigt); `None` außerhalb von Paneldeck.
     pub(super) fn own_window_id(&self, caller: Option<u64>) -> Option<u64> {
         let id = caller.filter(|c| self.entries.contains_key(c))?;

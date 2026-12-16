@@ -2312,7 +2312,7 @@ impl App {
         // Grenzen, nie geheim). Werte stehen nie in Fehlertexten oder im Protokoll.
         let agent_env = agent_env_of(args, chat, self.settings.mcp_session_env, &self.settings.mcp_env_allow)?;
         if chat {
-            return self.mcp_create_chat(ctx, args, caller, window).map(Ok);
+            return self.mcp_create_chat(ctx, args, caller).map(Ok);
         }
         if s("server").is_some() {
             return Err(er("bad_args", tr("server gibt es nur mit kind = „chat“.", "server only applies with kind = “chat”.")));
@@ -2553,9 +2553,10 @@ impl App {
         self.chat_root(c, caller.and_then(|id| self.entries.get(&id)).map(|e| e.meta.project).unwrap_or(self.active_project))
     }
 
-    /// `create_session` mit `kind = chat`: Chat mit einem eingerichteten Modell, im Fenster (`window`, schon geprüft) und
-    /// Projekt des Aufrufers.
-    fn mcp_create_chat(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>, window: u64) -> R {
+    /// `create_session` mit `kind = chat`: Chat mit einem eingerichteten Modell, im Fenster und Projekt des Aufrufers (auch mit
+    /// `window_id`, siehe `mcp_chat_window`).
+    fn mcp_create_chat(&mut self, ctx: &egui::Context, args: &Value, caller: Option<u64>) -> R {
+        let window = self.mcp_chat_window(args, caller)?;
         let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
         let flags = args.get("claude_flags").is_some_and(|v| !v.is_null());
         if s("shell").is_some() || s("prompt").is_some() || s("initial_prompt").is_some() || s("effort").is_some() || s("permission_mode").is_some() || s("agent").is_some() || flags || args.get("claude").and_then(|v| v.as_bool()) == Some(true) {

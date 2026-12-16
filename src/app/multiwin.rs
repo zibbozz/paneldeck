@@ -326,6 +326,13 @@ pub(super) fn agent_target(want: Option<u64>, at: AgentAt, views: &[WinInfo]) ->
     }
 }
 
+/// Fenster, zu dem ein Chat gehört, den ein Agent anlegt (#574). Chats erscheinen im Reiter „Local AI“ jedes Fensters, `want`
+/// wird darum nur geprüft: Gehörte der Chat dorthin, ginge er samt Verlauf verloren, wenn der Nutzer das Fenster schließt.
+pub(super) fn agent_chat_target(want: Option<u64>, at: AgentAt, views: &[WinInfo]) -> Result<u64, u64> {
+    agent_target(want, at, views)?;
+    agent_target(None, at, views)
+}
+
 /// Darf das Fenster `cur`, das den (gemeinsamen) Editor zeichnet, dessen wartenden Tastaturwunsch annehmen? Zeigen mehrere
 /// Fenster den Editor, gehört er dem Fenster, in dem die Datei geöffnet wurde (`owner`), sonst dem im Vordergrund – nicht
 /// einfach dem, das zuerst zeichnet.
@@ -705,12 +712,20 @@ impl App {
 
     /// Fenster für das, was ein Agent zeigt oder anlegt (siehe [`agent_target`]); `Err` = das gewünschte gibt es nicht.
     pub(super) fn agent_window(&self, want: Option<u64>, caller: Option<u64>) -> Result<u64, u64> {
-        let at = match caller.and_then(|c| self.entries.get(&c)) {
+        agent_target(want, self.agent_at(caller), &self.wins.views)
+    }
+
+    /// Fenster für einen Chat, den ein Agent anlegt (siehe [`agent_chat_target`]); `Err` = das gewünschte gibt es nicht.
+    pub(super) fn agent_chat_window(&self, want: Option<u64>, caller: Option<u64>) -> Result<u64, u64> {
+        agent_chat_target(want, self.agent_at(caller), &self.wins.views)
+    }
+
+    fn agent_at(&self, caller: Option<u64>) -> AgentAt {
+        match caller.and_then(|c| self.entries.get(&c)) {
             Some(e) if e.is_chat() => AgentAt::Chat(e.meta.id),
             Some(e) => AgentAt::Window(e.meta.window),
             None => AgentAt::Outside,
-        };
-        agent_target(want, at, &self.wins.views)
+        }
     }
 
     /// Fenster `window` ist zu. Seine Nummer bekommt vielleicht schon das nächste Fenster: nichts darf darauf zeigen (#574).
@@ -1591,6 +1606,19 @@ mod tests {
             assert_eq!(agent_target(Some(4), at, &v), Err(4), "nicht offen: Fehler statt Ersatz");
         }
         assert_eq!(agent_target(Some(0), AgentAt::Outside, &[]), Ok(0), "das Hauptfenster gibt es immer");
+    }
+
+    #[test]
+    fn an_agents_chat_never_moves_to_the_named_window() {
+        use titlebar::Mode::Terminals;
+        let v = [view(0, Terminals, 9), view(1, Terminals, 3), view(2, Terminals, 6)];
+        for at in [AgentAt::Window(1), AgentAt::Chat(50), AgentAt::Outside] {
+            let home = agent_target(None, at, &v);
+            assert_eq!(agent_chat_target(None, at, &v), home);
+            assert_eq!(agent_chat_target(Some(2), at, &v), home, "{at:?}: Fenster 2 zu schließen darf den Chat nicht löschen");
+            assert_eq!(agent_chat_target(Some(4), at, &v), Err(4), "{at:?}: geprüft wird die Nummer trotzdem");
+        }
+        assert_eq!(agent_chat_target(Some(2), AgentAt::Window(1), &v), Ok(1));
     }
 
     #[test]
