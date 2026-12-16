@@ -390,6 +390,19 @@ const BASICS: &[Step] = &[
         need: None,
     },
     Step {
+        id: "basics.window_numbers",
+        since: "3.12.1",
+        spot: Some(Spot::TitlebarTabs),
+        title: tx("Fenster haben Nummern", "Windows have numbers"),
+        body: tx(
+            "Sobald mehr als ein Fenster offen ist, steht vor jedem Titel seine Nummer: #1 ist das Hauptfenster. Klickst du im Terminal auf eine Datei oder ein Ticket, erscheint sie in dem Fenster, das den Editor bzw. die Todo-Liste schon zeigt – dein Terminal bleibt stehen. Agenten bleiben in ihrem Fenster; sag ihnen die Nummer, wenn sie ein anderes nehmen sollen.",
+            "As soon as more than one window is open, every title starts with its number: #1 is the main window. Click a file or a ticket in a terminal and it appears in the window that already shows the editor or the to-do list – your terminal stays where it is. Agents stay in their own window; tell them the number if they should use another one.",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "basics.editor",
         since: "3.0.0",
         spot: Some(Spot::TitlebarEditor),
@@ -2157,7 +2170,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.12.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";
