@@ -863,6 +863,9 @@ pub enum ResumeMode {
     Continue,
     /// Bei jedem Neu laden/Neustart die Konversation aus der Liste des Arbeitsordners auswählen.
     Pick,
+    /// Erster Start neu, ab dem ersten Neu laden/Neustart `claude --resume <eigene Konversation der Sitzung>` (#535).
+    /// Ältere Versionen kennen den Wert nicht und lesen ihn als `Continue` (`claude_continue` bleibt an).
+    Own,
 }
 
 impl ResumeMode {
@@ -2271,6 +2274,7 @@ mod kind_tests {
             (ResumeMode::Off, false, Some(r#""claude_resume_mode":"off""#)),
             (ResumeMode::Continue, true, None),
             (ResumeMode::Pick, true, Some(r#""claude_resume_mode":"pick""#)),
+            (ResumeMode::Own, true, Some(r#""claude_resume_mode":"own""#)),
         ] {
             let mut meta = SessionMeta { id: 2, claude: true, ..SessionMeta::default() };
             meta.set_resume_mode(m);
@@ -2291,6 +2295,12 @@ mod kind_tests {
         assert_eq!((m.id, m.resume_mode()), (3, ResumeMode::Off));
         let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_resume_mode":7}"#).unwrap();
         assert_eq!(m.resume_mode(), ResumeMode::Continue);
+        // #535: „own“ lesen wie „pick“; eine ältere Version kennt den Wert nicht und fällt mit `claude_continue: true`
+        // auf „Fortsetzen“ zurück (hier nachgestellt: unbekannter Wert + `claude_continue`)
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_continue":true,"claude_resume_mode":"own"}"#).unwrap();
+        assert_eq!(m.resume_mode(), ResumeMode::Own);
+        let old_reader: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_continue":true,"claude_resume_mode":"unbekannt"}"#).unwrap();
+        assert_eq!(old_reader.resume_mode(), ResumeMode::Continue);
     }
 
     /// #508: Zusatzordner eines Chats – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen laden als

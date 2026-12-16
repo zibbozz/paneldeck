@@ -30,9 +30,80 @@ pub(super) enum ClaudeStart {
     /// Neue Konversation: nur `claude` (samt Hook-Einstellungen und Optionen), ohne Konversations-ID (#302). Welche
     /// Konversation daraus wird, meldet der erste SessionStart des gestarteten Claude (`hooks::ConvBinding`).
     Fresh,
+    /// Modus „Eigene Konversation fortsetzen“ (#535): die eigene Konversation lässt sich nicht fortsetzen – neu beginnen
+    /// (wie `Fresh`), und der Nutzer bekommt einen Hinweis.
+    Lost(Lost),
 }
 
-/// Soll beim Start eine vorhandene Konversation fortgesetzt (bzw. ausgewählt) werden? Neu laden/Neu starten
+/// Warum die eigene Konversation einer Sitzung nicht fortgesetzt wird (#535).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Lost {
+    /// Die Konversation gibt es nicht mehr (Claude räumt alte Verläufe weg).
+    Gone,
+    /// Sie läuft schon in der Sitzung mit diesem Namen (z. B. dupliziert).
+    Busy(String),
+}
+
+/// Stand der eigenen Konversation einer Sitzung im Modus „Eigene Konversation fortsetzen“ (#535).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum OwnState {
+    /// Vorhanden und frei: `--resume`.
+    Present,
+    /// Gibt es nicht mehr.
+    Gone,
+    /// Läuft gerade in einer anderen Sitzung (Name).
+    Busy(String),
+    /// Nicht sicher zu bestimmen (eigenes CLAUDE_CONFIG_DIR, WSL ohne Prüfung): `--resume` versuchen.
+    Unknown,
+}
+
+/// Ergebnis der Suche nach der Transkript-Datei einer Konversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OwnFile {
+    Present,
+    Missing,
+    Unknown,
+}
+
+impl OwnState {
+    /// Aus dem Ergebnis der Dateisuche und der Sitzung, in der die Konversation läuft (`busy`): Läuft sie irgendwo, gibt es
+    /// sie, aber sie ist nicht frei.
+    pub(super) fn of(file: OwnFile, busy: Option<String>) -> Self {
+        match (busy, file) {
+            (Some(n), _) => OwnState::Busy(n),
+            (None, OwnFile::Missing) => OwnState::Gone,
+            (None, OwnFile::Present) => OwnState::Present,
+            (None, OwnFile::Unknown) => OwnState::Unknown,
+        }
+    }
+}
+
+/// Gibt es das Transkript der Konversation `id` (Windows, #535)? Der von den Hooks gemeldete Pfad (`transcript`, nur wenn
+/// er zu `id` gehört) ist maßgeblich; sonst wird `projects/<Ordner>/<id>.jsonl` in allen Ordnern gesucht (der Ordnername
+/// kann abweichen). „Fehlt“ gilt nur, wenn `projects` lesbar ist und Claude nicht mit eigenem CLAUDE_CONFIG_DIR läuft
+/// (`custom_config`, dann liegen die Dateien woanders): sonst `Unknown`, und `--resume` entscheidet.
+pub(super) fn own_transcript(transcript: &str, id: &str, projects: Option<&std::path::Path>, custom_config: bool) -> OwnFile {
+    let file = format!("{id}.jsonl");
+    let reported = std::path::Path::new(transcript.trim());
+    if !transcript.trim().is_empty() && reported.file_stem().and_then(|s| s.to_str()) == Some(id) {
+        if reported.is_file() {
+            return OwnFile::Present;
+        }
+        if !custom_config {
+            return OwnFile::Missing;
+        }
+    }
+    let Some(dirs) = projects.and_then(|p| std::fs::read_dir(p).ok()) else { return OwnFile::Unknown };
+    if dirs.flatten().any(|d| d.path().join(&file).is_file()) {
+        OwnFile::Present
+    } else if custom_config {
+        OwnFile::Unknown
+    } else {
+        OwnFile::Missing
+    }
+}
+
+/// Soll beim Start eine vorhandene Konversation fortgesetzt (bzw. ausgewählt) werden? Neu laden/Neu starten eine vorhandene Konversation fortgesetzt (bzw. ausgewählt) werden? Neu laden/Neu starten
 /// (`restart`), sofern „Fortsetzen nach Neustart“ nicht aus ist; beim Programmstart (`restore`) zusätzlich nach der
 /// globalen Einstellung. Der erste Start einer Sitzung (beides aus) beginnt immer neu.
 pub(super) fn resume_wanted(restore: bool, restart: bool, mode: ResumeMode, global_resume: bool) -> bool {
@@ -42,6 +113,15 @@ pub(super) fn resume_wanted(restore: bool, restart: bool, mode: ResumeMode, glob
 /// Soll vor diesem Start die Auswahl der Konversation erscheinen (Modus „Konversation auswählen“, #302)?
 pub(super) fn pick_wanted(restore: bool, restart: bool, mode: ResumeMode, global_resume: bool) -> bool {
     mode == ResumeMode::Pick && resume_wanted(restore, restart, mode, global_resume)
+}
+
+/// Soll vor diesem Start im Hintergrund geprüft werden, ob die eigene Konversation noch da ist (Modus „Eigene
+/// Konversation fortsetzen“ in WSL, #535)? Nur mit bekannter, nicht leerer Konversation (`claude_started`).
+pub(super) fn own_check_wanted(restore: bool, restart: bool, meta: &SessionMeta, global_resume: bool) -> bool {
+    meta.resume_mode() == ResumeMode::Own
+        && resume_wanted(restore, restart, ResumeMode::Own, global_resume)
+        && meta.claude_started
+        && crate::quote::is_uuid(&meta.claude_session)
 }
 
 /// Entscheidung, wie Claude startet (#245, #302). `resume_id` = ausdrücklich gewählte Konversation (Verlauf oder
@@ -72,12 +152,50 @@ pub(super) fn launch_start(
     global_resume: bool,
     meta: &SessionMeta,
     has_conv: impl FnOnce(&SessionMeta) -> bool,
+    own: impl FnOnce(&SessionMeta) -> OwnState,
 ) -> ClaudeStart {
     let mode = meta.resume_mode();
-    let wanted = mode == ResumeMode::Continue && resume_wanted(restore, restart, mode, global_resume);
     let id_given = resume_id.is_some_and(crate::quote::is_uuid);
+    // „Eigene Konversation fortsetzen“ (#535): ab dem ersten Neu laden/Neustart die gespeicherte Konversation der Sitzung.
+    if mode == ResumeMode::Own && resume_wanted(restore, restart, mode, global_resume) && !id_given && !continue_last {
+        return own_start(meta, has_conv, own);
+    }
+    let wanted = mode == ResumeMode::Continue && resume_wanted(restore, restart, mode, global_resume);
     let has = wanted && !continue_last && !id_given && has_conv(meta);
     claude_start(resume_id, wanted, continue_last, has)
+}
+
+/// Start im Modus „Eigene Konversation fortsetzen“ (#535). Bekannte ID mit Inhalt: `--resume <id>`, außer sie gibt es nicht
+/// mehr oder läuft schon woanders (dann neu, mit Hinweis). Bekannte ID ohne Inhalt (nie ein Prompt, `/clear`, Ordner- oder
+/// Shell-Wechsel #245): neu, ohne Hinweis und ohne `--continue` (`claude --resume` schlüge fehl). Keine ID bekannt (Hooks
+/// aus, `--safe-mode`): wie „Fortsetzen“, also `--continue`, sofern es im Ordner eine Konversation gibt.
+fn own_start(meta: &SessionMeta, has_conv: impl FnOnce(&SessionMeta) -> bool, own: impl FnOnce(&SessionMeta) -> OwnState) -> ClaudeStart {
+    let id = meta.claude_session.as_str();
+    if crate::quote::is_uuid(id) {
+        if !meta.claude_started {
+            return ClaudeStart::Fresh;
+        }
+        return match own(meta) {
+            OwnState::Present | OwnState::Unknown => ClaudeStart::Resume(id.to_string()),
+            OwnState::Gone => ClaudeStart::Lost(Lost::Gone),
+            OwnState::Busy(n) => ClaudeStart::Lost(Lost::Busy(n)),
+        };
+    }
+    if has_conv(meta) {
+        ClaudeStart::Continue
+    } else {
+        ClaudeStart::Fresh
+    }
+}
+
+/// Hinweis, dass die eigene Konversation nicht fortgesetzt wurde (#535).
+pub(super) fn lost_note(name: &str, why: &Lost, de: bool) -> String {
+    match (why, de) {
+        (Lost::Gone, true) => format!("{name}: Die eigene Konversation gibt es nicht mehr – Claude startet mit einer neuen Konversation."),
+        (Lost::Gone, false) => format!("{name}: its own conversation no longer exists – Claude starts with a new conversation."),
+        (Lost::Busy(other), true) => format!("{name}: Die eigene Konversation läuft schon in der Sitzung „{other}“ – Claude startet mit einer neuen Konversation."),
+        (Lost::Busy(other), false) => format!("{name}: its own conversation is already running in the session “{other}” – Claude starts with a new conversation."),
+    }
 }
 
 /// Gibt es im Arbeitsordner der Sitzung eine Konversation, die `claude --continue` fortsetzen kann (#302)? Windows: eine
@@ -120,6 +238,8 @@ pub(super) enum ReloadPlan {
     ClaudeContinue,
     /// Vor dem Start erscheint die Auswahl der Konversationen des Arbeitsordners (#302).
     ClaudePick,
+    /// Claude startet neu und setzt die eigene Konversation der Sitzung fort (`--resume <id>`, #535).
+    ClaudeOwn,
     /// Claude startet neu mit einer neuen Konversation.
     ClaudeFresh,
 }
@@ -135,6 +255,7 @@ pub(super) fn reload_plan(meta: &SessionMeta) -> Option<ReloadPlan> {
         match meta.resume_mode() {
             ResumeMode::Continue => ReloadPlan::ClaudeContinue,
             ResumeMode::Pick => ReloadPlan::ClaudePick,
+            ResumeMode::Own => ReloadPlan::ClaudeOwn,
             ResumeMode::Off => ReloadPlan::ClaudeFresh,
         }
     })
@@ -152,6 +273,10 @@ impl ReloadPlan {
                 "Vor dem Start von Claude wählst du die Konversation aus (oder eine neue).",
                 "Before Claude starts you choose the conversation (or a new one).",
             ),
+            ReloadPlan::ClaudeOwn => lang.t(
+                "Claude wird neu gestartet und setzt die eigene Konversation dieser Sitzung fort (claude --resume; ohne eigene Konversation oder wenn es sie nicht mehr gibt: neu).",
+                "Claude restarts and continues this session's own conversation (claude --resume; a new one if it has none or it no longer exists).",
+            ),
             ReloadPlan::ClaudeFresh => lang.t("Claude wird mit einer neuen Konversation gestartet.", "Claude restarts with a new conversation."),
         }
     }
@@ -162,6 +287,7 @@ impl ReloadPlan {
             ReloadPlan::Shell => lang.t("Neu laden – Shell neu starten", "Reload – restart the shell"),
             ReloadPlan::ClaudeContinue => lang.t("Neu laden – Claude neu starten und die letzte Konversation fortsetzen", "Reload – restart Claude and continue the last conversation"),
             ReloadPlan::ClaudePick => lang.t("Neu laden – Claude neu starten, Konversation auswählen", "Reload – restart Claude and choose the conversation"),
+            ReloadPlan::ClaudeOwn => lang.t("Neu laden – Claude neu starten und die eigene Konversation fortsetzen", "Reload – restart Claude and continue its own conversation"),
             ReloadPlan::ClaudeFresh => lang.t("Neu laden – Claude mit neuer Konversation starten", "Reload – start Claude with a new conversation"),
         }
     }
@@ -833,6 +959,7 @@ pub(super) fn resume_mode_label(m: ResumeMode, lang: Lang) -> &'static str {
         ResumeMode::Off => lang.t("Aus", "Off"),
         ResumeMode::Continue => lang.t("Fortsetzen", "Continue"),
         ResumeMode::Pick => lang.t("Konversation auswählen", "Pick conversation"),
+        ResumeMode::Own => lang.t("Eigene Konversation fortsetzen", "Continue own conversation"),
     }
 }
 
@@ -843,8 +970,12 @@ pub(super) fn resume_mode_tip(m: ResumeMode, lang: Lang) -> &'static str {
             "Every start (also reload, restart and program start) begins a new conversation.",
         ),
         ResumeMode::Continue => lang.t(
-            "Der erste Start beginnt neu. Ab dem ersten Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) setzt Claude immer die neueste Konversation im Arbeitsordner fort (claude --continue). Die kann einer anderen Sitzung, einem von Hand gestarteten Claude oder einem claude -p gehören; mehrere Sitzungen im selben Ordner setzen beim Programmstart dieselbe fort. Gibt es noch keine, beginnt eine neue. Zum Wählen: „Konversation auswählen“.",
-            "The first start begins a new conversation. From the first reload/restart on (and at program start, if that is on in Settings → Claude → General) Claude always continues the most recent conversation in the working folder (claude --continue). It can belong to another session, to a Claude started by hand or to a claude -p; several sessions in the same folder continue the same one at program start. If there is none yet, a new one begins. To choose: “Pick conversation”.",
+            "Der erste Start beginnt neu. Ab dem ersten Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) setzt Claude immer die neueste Konversation im Arbeitsordner fort (claude --continue). Die kann einer anderen Sitzung, einem von Hand gestarteten Claude oder einem claude -p gehören; mehrere Sitzungen im selben Ordner setzen beim Programmstart dieselbe fort. Gibt es noch keine, beginnt eine neue. Zum Wählen: „Konversation auswählen“; bei mehreren Sitzungen im selben Ordner: „Eigene Konversation fortsetzen“.",
+            "The first start begins a new conversation. From the first reload/restart on (and at program start, if that is on in Settings → Claude → General) Claude always continues the most recent conversation in the working folder (claude --continue). It can belong to another session, to a Claude started by hand or to a claude -p; several sessions in the same folder continue the same one at program start. If there is none yet, a new one begins. To choose: “Pick conversation”; with several sessions in the same folder: “Continue own conversation”.",
+        ),
+        ResumeMode::Own => lang.t(
+            "Der erste Start beginnt neu. Ab dem ersten Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) setzt Claude die eigene Konversation dieser Sitzung fort (claude --resume mit der gemerkten Konversation), nicht die neueste des Ordners – so behält jede von mehreren Sitzungen im selben Ordner ihre. Gibt es die Konversation nicht mehr (Claude räumt alte Verläufe nach etwa 30 Tagen weg) oder läuft sie schon in einer anderen Sitzung, beginnt eine neue, mit einem Hinweis. Ohne Inhalt (nie ein Prompt) beginnt ebenfalls eine neue. Ist keine bekannt (Hooks aus, --safe-mode), gilt „Fortsetzen“. Ein von Hand im Terminal gestartetes Claude zählt nie.",
+            "The first start begins a new conversation. From the first reload/restart on (and at program start, if that is on in Settings → Claude → General) Claude continues this session's own conversation (claude --resume with the remembered conversation), not the most recent one of the folder – so each of several sessions in the same folder keeps its own. If the conversation no longer exists (Claude removes old histories after about 30 days) or already runs in another session, a new one begins, with a notice. Without content (never a prompt) a new one begins too. If none is known (hooks off, --safe-mode), “Continue” applies. A Claude started by hand in the terminal never counts.",
         ),
         ResumeMode::Pick => lang.t(
             "Der erste Start beginnt neu. Vor jedem Neu laden/Neustart (und beim Programmstart, wenn das unter Einstellungen → Claude → Allgemein an ist) zeigt Paneldeck die Konversationen des Arbeitsordners zur Auswahl, dazu „Neue Konversation“. Gibt es keine, startet Claude ohne Rückfrage neu.",
@@ -859,7 +990,7 @@ pub(super) fn resume_combo(ui: &mut Ui, salt: &str, m: &mut ResumeMode, lang: La
         .selected_text(resume_mode_label(*m, lang))
         .width(320.0)
         .show_ui(ui, |ui| {
-            for x in [ResumeMode::Off, ResumeMode::Continue, ResumeMode::Pick] {
+            for x in [ResumeMode::Off, ResumeMode::Continue, ResumeMode::Own, ResumeMode::Pick] {
                 ui.selectable_value(m, x, resume_mode_label(x, lang)).on_hover_text(resume_mode_tip(x, lang));
             }
         })
@@ -877,18 +1008,21 @@ pub(super) enum ConvChoice {
     ContinueLast,
     /// Erster Start neu, vor jedem Neu laden/Neustart die Auswahl.
     Pick,
+    /// Erster Start neu, danach `--resume` mit der eigenen Konversation der Sitzung (#535).
+    Own,
     /// Bei jedem Start eine neue Konversation.
     AlwaysNew,
 }
 
 impl ConvChoice {
-    pub(super) const ALL: [ConvChoice; 4] = [ConvChoice::AlwaysNew, ConvChoice::Resume, ConvChoice::Pick, ConvChoice::ContinueLast];
+    pub(super) const ALL: [ConvChoice; 5] = [ConvChoice::AlwaysNew, ConvChoice::Resume, ConvChoice::Own, ConvChoice::Pick, ConvChoice::ContinueLast];
 
     /// Auswahl zu Modus und „letzte im Ordner“ (Vorlage, Sitzung).
     pub(super) fn of(mode: ResumeMode, continue_last: bool) -> Self {
         match mode {
             ResumeMode::Off => ConvChoice::AlwaysNew,
             ResumeMode::Pick => ConvChoice::Pick,
+            ResumeMode::Own => ConvChoice::Own,
             ResumeMode::Continue if continue_last => ConvChoice::ContinueLast,
             ResumeMode::Continue => ConvChoice::Resume,
         }
@@ -904,6 +1038,7 @@ impl ConvChoice {
         match self {
             ConvChoice::Resume | ConvChoice::ContinueLast => ResumeMode::Continue,
             ConvChoice::Pick => ResumeMode::Pick,
+            ConvChoice::Own => ResumeMode::Own,
             ConvChoice::AlwaysNew => ResumeMode::Off,
         }
     }
@@ -1142,11 +1277,12 @@ mod tests {
         // Claude mit „fortsetzen“ (Standard) bzw. ohne
         assert_eq!(reload_plan(&claude_meta(true, ResumeMode::Continue)), Some(ReloadPlan::ClaudeContinue));
         assert_eq!(reload_plan(&claude_meta(true, ResumeMode::Pick)), Some(ReloadPlan::ClaudePick));
+        assert_eq!(reload_plan(&claude_meta(true, ResumeMode::Own)), Some(ReloadPlan::ClaudeOwn));
         assert_eq!(reload_plan(&claude_meta(true, ResumeMode::Off)), Some(ReloadPlan::ClaudeFresh));
         // Chat: kein Neu laden
         assert_eq!(reload_plan(&SessionMeta { kind: SessionKind::Chat, ..SessionMeta::default() }), None);
         // Texte in beiden Sprachen vorhanden und verschieden
-        for p in [ReloadPlan::Shell, ReloadPlan::ClaudeContinue, ReloadPlan::ClaudePick, ReloadPlan::ClaudeFresh] {
+        for p in [ReloadPlan::Shell, ReloadPlan::ClaudeContinue, ReloadPlan::ClaudePick, ReloadPlan::ClaudeOwn, ReloadPlan::ClaudeFresh] {
             assert_ne!(p.text(Lang::De), p.text(Lang::En));
             assert_ne!(p.tip(Lang::De), p.tip(Lang::En));
         }
@@ -1211,26 +1347,117 @@ mod tests {
     #[test]
     fn continue_mode_uses_continue_from_the_first_reload_on() {
         let m = claude_meta(false, ResumeMode::Continue);
-        assert_eq!(launch_start(false, false, None, false, true, &m, |_| true), ClaudeStart::Fresh, "erster Start");
+        assert_eq!(launch_start(false, false, None, false, true, &m, |_| true, |_| OwnState::Unknown), ClaudeStart::Fresh, "erster Start");
         for (restore, restart) in [(true, false), (false, true)] {
-            assert_eq!(launch_start(restore, restart, None, false, true, &m, |_| true), ClaudeStart::Continue);
-            assert_eq!(launch_start(restore, restart, None, false, true, &m, |_| false), ClaudeStart::Fresh, "keine Konversation");
+            assert_eq!(launch_start(restore, restart, None, false, true, &m, |_| true, |_| OwnState::Unknown), ClaudeStart::Continue);
+            assert_eq!(launch_start(restore, restart, None, false, true, &m, |_| false, |_| OwnState::Unknown), ClaudeStart::Fresh, "keine Konversation");
         }
         // Programmstart mit globaler Einstellung aus: neu, ohne zu suchen
         let mut asked = false;
-        assert_eq!(launch_start(true, false, None, false, false, &m, |_| { asked = true; true }), ClaudeStart::Fresh);
+        assert_eq!(launch_start(true, false, None, false, false, &m, |_| { asked = true; true }, |_| OwnState::Unknown), ClaudeStart::Fresh);
         assert!(!asked);
         // Aus: immer neu, ohne zu suchen
         let off = claude_meta(true, ResumeMode::Off);
-        assert_eq!(launch_start(false, true, None, false, true, &off, |_| { asked = true; true }), ClaudeStart::Fresh);
+        assert_eq!(launch_start(false, true, None, false, true, &off, |_| { asked = true; true }, |_| OwnState::Unknown), ClaudeStart::Fresh);
         assert!(!asked);
         // Auswählen: nur die vorher gewählte ID; ohne Auswahl (abgebrochen, „Neue Konversation“, MCP) neu
         let pick = claude_meta(true, ResumeMode::Pick);
         let other = "ffffffff-0000-4000-8000-000000000000";
-        assert_eq!(launch_start(false, true, Some(other), false, true, &pick, |_| true), ClaudeStart::Resume(other.into()));
-        assert_eq!(launch_start(true, false, Some(other), false, true, &pick, |_| true), ClaudeStart::Resume(other.into()));
-        assert_eq!(launch_start(false, true, None, false, true, &pick, |_| { asked = true; true }), ClaudeStart::Fresh);
+        assert_eq!(launch_start(false, true, Some(other), false, true, &pick, |_| true, |_| OwnState::Unknown), ClaudeStart::Resume(other.into()));
+        assert_eq!(launch_start(true, false, Some(other), false, true, &pick, |_| true, |_| OwnState::Unknown), ClaudeStart::Resume(other.into()));
+        assert_eq!(launch_start(false, true, None, false, true, &pick, |_| { asked = true; true }, |_| OwnState::Unknown), ClaudeStart::Fresh);
         assert!(!asked, "auswählen fragt hier nicht nach dem Ordner");
+    }
+
+    fn own_meta(id: &str, started: bool) -> SessionMeta {
+        SessionMeta { claude_session: id.into(), ..claude_meta(started, ResumeMode::Own) }
+    }
+
+    const OWN: &str = "aaaaaaaa-1111-4111-8111-111111111111";
+
+    /// #535: Entscheidungstabelle des Modus „Eigene Konversation fortsetzen“.
+    #[test]
+    fn own_mode_decision_table() {
+        let st = |restore, restart, global, m: &SessionMeta, has: bool, own: OwnState| launch_start(restore, restart, None, false, global, m, |_| has, |_| own);
+        let m = own_meta(OWN, true);
+        // Erster Start (weder Programmstart noch Neu laden): immer neu, ohne Prüfung
+        assert_eq!(st(false, false, true, &m, true, OwnState::Present), ClaudeStart::Fresh);
+        // Neu laden/Neustart und Programmstart mit globaler Einstellung: --resume mit der eigenen ID
+        for (restore, restart) in [(true, false), (false, true)] {
+            assert_eq!(st(restore, restart, true, &m, true, OwnState::Present), ClaudeStart::Resume(OWN.into()));
+            assert_eq!(st(restore, restart, true, &m, false, OwnState::Present), ClaudeStart::Resume(OWN.into()), "ohne --continue-Konversation im Ordner");
+            // nicht sicher zu bestimmen: --resume versuchen
+            assert_eq!(st(restore, restart, true, &m, false, OwnState::Unknown), ClaudeStart::Resume(OWN.into()));
+            // gibt es nicht mehr / läuft woanders: neu mit Grund – nie --continue
+            assert_eq!(st(restore, restart, true, &m, true, OwnState::Gone), ClaudeStart::Lost(Lost::Gone));
+            assert_eq!(st(restore, restart, true, &m, true, OwnState::Busy("A".into())), ClaudeStart::Lost(Lost::Busy("A".into())));
+        }
+        // Programmstart mit ausgeschalteter globaler Einstellung: neu (Neu laden bleibt davon unberührt)
+        assert_eq!(st(true, false, false, &m, true, OwnState::Present), ClaudeStart::Fresh);
+        assert_eq!(st(false, true, false, &m, true, OwnState::Present), ClaudeStart::Resume(OWN.into()));
+        // ID ohne Inhalt (nie ein Prompt, /clear, Ordnerwechsel): neu, ohne Hinweis, ohne --continue, ohne Prüfung
+        let empty = own_meta(OWN, false);
+        let mut asked = false;
+        for (restore, restart) in [(true, false), (false, true)] {
+            assert_eq!(launch_start(restore, restart, None, false, true, &empty, |_| true, |_| { asked = true; OwnState::Present }), ClaudeStart::Fresh);
+        }
+        assert!(!asked);
+        // Keine ID bekannt (Hooks aus, --safe-mode) oder kaputte ID: wie „Fortsetzen“
+        for id in ["", "x; rm -rf"] {
+            let none = own_meta(id, true);
+            assert_eq!(st(false, true, true, &none, true, OwnState::Present), ClaudeStart::Continue, "{id:?}");
+            assert_eq!(st(false, true, true, &none, false, OwnState::Present), ClaudeStart::Fresh, "{id:?}: keine Konversation im Ordner");
+        }
+        // Aus bleibt aus; eine ausdrücklich gewählte Konversation (Verlauf) geht vor
+        let other = "ffffffff-0000-4000-8000-000000000000";
+        assert_eq!(launch_start(false, true, Some(other), false, true, &m, |_| true, |_| OwnState::Gone), ClaudeStart::Resume(other.into()));
+        let off = SessionMeta { claude_session: OWN.into(), ..claude_meta(true, ResumeMode::Off) };
+        assert_eq!(st(false, true, true, &off, true, OwnState::Present), ClaudeStart::Fresh);
+        // Die anderen Modi ändern sich nicht: „Fortsetzen“ nimmt auch bei bekannter eigener ID `--continue`
+        let cont = SessionMeta { claude_session: OWN.into(), ..claude_meta(true, ResumeMode::Continue) };
+        assert_eq!(st(false, true, true, &cont, true, OwnState::Present), ClaudeStart::Continue);
+        // Bedingung für die Hintergrundprüfung (WSL)
+        assert!(own_check_wanted(false, true, &m, true));
+        assert!(!own_check_wanted(false, false, &m, true), "erster Start");
+        assert!(!own_check_wanted(true, false, &m, false), "Programmstart ohne globale Einstellung");
+        assert!(!own_check_wanted(false, true, &empty, true), "ohne Inhalt");
+        assert!(!own_check_wanted(false, true, &own_meta("", true), true), "ohne ID");
+        assert!(!own_check_wanted(false, true, &cont, true), "anderer Modus");
+    }
+
+    /// #535: Zusammenführung von Dateisuche und „läuft schon woanders“.
+    #[test]
+    fn own_state_prefers_busy_over_the_file() {
+        assert_eq!(OwnState::of(OwnFile::Missing, Some("A".into())), OwnState::Busy("A".into()));
+        assert_eq!(OwnState::of(OwnFile::Missing, None), OwnState::Gone);
+        assert_eq!(OwnState::of(OwnFile::Present, None), OwnState::Present);
+        assert_eq!(OwnState::of(OwnFile::Unknown, None), OwnState::Unknown);
+    }
+
+    /// #535: Transkript der eigenen Konversation – gemeldeter Pfad, Suche in allen Projektordnern, eigenes CLAUDE_CONFIG_DIR.
+    #[test]
+    fn own_transcript_is_found_or_reported_missing_only_when_sure() {
+        let root = std::env::temp_dir().join(format!("pd-own-{}", std::process::id()));
+        let projects = root.join("projects");
+        let other_dir = projects.join("some-other-slug");
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let file = other_dir.join(format!("{OWN}.jsonl"));
+        // noch keine Datei: fehlt (Projekte lesbar, Standard-Konfiguration)
+        assert_eq!(own_transcript("", OWN, Some(&projects), false), OwnFile::Missing);
+        // mit eigenem CLAUDE_CONFIG_DIR, ohne Projekte oder ohne lesbaren Ordner: unbekannt
+        assert_eq!(own_transcript("", OWN, Some(&projects), true), OwnFile::Unknown);
+        assert_eq!(own_transcript("", OWN, None, false), OwnFile::Unknown);
+        assert_eq!(own_transcript("", OWN, Some(&root.join("fehlt")), false), OwnFile::Unknown);
+        std::fs::write(&file, "{}\n").unwrap();
+        // gefunden, auch unter einem anderen Ordnernamen als erwartet
+        assert_eq!(own_transcript("", OWN, Some(&projects), false), OwnFile::Present);
+        assert_eq!(own_transcript("", OWN, Some(&projects), true), OwnFile::Present);
+        // gemeldeter Pfad ist maßgeblich; ein Pfad einer anderen Konversation zählt nicht
+        assert_eq!(own_transcript(&file.to_string_lossy(), OWN, None, true), OwnFile::Present);
+        let gone = other_dir.join("bbbbbbbb-2222-4222-8222-222222222222.jsonl");
+        assert_eq!(own_transcript(&gone.to_string_lossy(), "bbbbbbbb-2222-4222-8222-222222222222", Some(&projects), false), OwnFile::Missing);
+        assert_eq!(own_transcript(&gone.to_string_lossy(), OWN, Some(&projects), false), OwnFile::Present, "fremder Pfad wird ignoriert");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #245/#302: WSL wird im UI-Thread nie geprüft; dort zählt nur, was die Hooks gemeldet haben.
@@ -1240,13 +1467,13 @@ mod tests {
         assert_eq!(SessionMeta::default().resume_mode(), ResumeMode::Continue, "Standard bleibt: fortsetzen");
         assert!(!folder_has_conversation(&m, true, None, "/home/u"));
         for (restore, restart) in [(true, false), (false, true)] {
-            let s = launch_start(restore, restart, None, false, true, &m, |m| folder_has_conversation(m, true, None, "/home/u"));
+            let s = launch_start(restore, restart, None, false, true, &m, |m| folder_has_conversation(m, true, None, "/home/u"), |_| OwnState::Unknown);
             assert_eq!(s, ClaudeStart::Fresh, "restore={restore}");
         }
         // Nach dem ersten Prompt (Hooks): fortsetzen
         let m = SessionMeta { claude_started: true, ..m };
         assert!(folder_has_conversation(&m, true, None, "/home/u"));
-        assert_eq!(launch_start(false, true, None, false, true, &m, |m| folder_has_conversation(m, true, None, "/home/u")), ClaudeStart::Continue);
+        assert_eq!(launch_start(false, true, None, false, true, &m, |m| folder_has_conversation(m, true, None, "/home/u"), |_| OwnState::Unknown), ClaudeStart::Continue);
     }
 
     /// #302: Windows entscheidet nach den Transkripten im Ordner des Arbeitsordners (geht auch ohne Hooks).
@@ -1416,7 +1643,7 @@ mod tests {
         assert_eq!(meta.tags, vec!["x", "y", "z"]);
         assert_eq!(meta.notes, "n");
         // „Fortsetzen nach Neustart“ allein: wirkt beim nächsten Neu laden, keine Rückfrage
-        for m in [ResumeMode::Off, ResumeMode::Pick, ResumeMode::Continue] {
+        for m in [ResumeMode::Off, ResumeMode::Pick, ResumeMode::Own, ResumeMode::Continue] {
             let mut f = form(&meta);
             f.v.resume_mode = m;
             assert!(!f.apply(&mut meta, &p, "pwsh"));
@@ -1921,7 +2148,7 @@ mod tests {
                 let s = launch_start(false, false, None, conv.continue_last(), global, &m, |m| {
                     asked = true;
                     folder_has_conversation(m, wsl, Some(&projects), home)
-                });
+                }, |_| OwnState::Unknown);
                 let want = if conv.continue_last() { ClaudeStart::Continue } else { ClaudeStart::Fresh };
                 assert_eq!(s, want, "{conv:?} started={started} wsl={wsl}");
                 assert!(!asked, "beim ersten Start wird nach keiner Konversation gesucht");
@@ -1930,8 +2157,8 @@ mod tests {
         // Nur der Verlauf („Fortsetzen“) gibt beim Anlegen eine ID vor – genau diese
         let m = claude_meta(false, ResumeMode::Continue);
         let other = "11111111-1111-4111-8111-111111111111";
-        assert_eq!(launch_start(false, false, Some(other), false, true, &m, |_| true), ClaudeStart::Resume(other.into()));
-        assert_eq!(launch_start(false, false, Some("kein-uuid"), false, true, &m, |_| true), ClaudeStart::Fresh);
+        assert_eq!(launch_start(false, false, Some(other), false, true, &m, |_| true, |_| OwnState::Unknown), ClaudeStart::Resume(other.into()));
+        assert_eq!(launch_start(false, false, Some("kein-uuid"), false, true, &m, |_| true, |_| OwnState::Unknown), ClaudeStart::Fresh);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1948,15 +2175,15 @@ mod tests {
         let m = SessionMeta { cwd: String::new(), ..claude_meta(false, ResumeMode::Continue) };
         let exists = |m: &SessionMeta| folder_has_conversation(m, false, Some(&projects), home);
         for (restore, restart) in [(true, false), (false, true)] {
-            assert_eq!(launch_start(restore, restart, None, false, true, &m, exists), ClaudeStart::Fresh, "noch keine Konversation");
+            assert_eq!(launch_start(restore, restart, None, false, true, &m, exists, |_| OwnState::Unknown), ClaudeStart::Fresh, "noch keine Konversation");
         }
         std::fs::write(dir.join("11111111-1111-4111-8111-111111111111.jsonl"), "{\"type\":\"user\",\"message\":{\"content\":\"hallo\"}}\n").unwrap();
         for (restore, restart) in [(true, false), (false, true)] {
-            assert_eq!(launch_start(restore, restart, None, false, true, &m, exists), ClaudeStart::Continue);
+            assert_eq!(launch_start(restore, restart, None, false, true, &m, exists, |_| OwnState::Unknown), ClaudeStart::Continue);
         }
         let never = claude_meta(false, ResumeMode::Off);
-        assert_eq!(launch_start(false, true, None, false, true, &SessionMeta { cwd: String::new(), ..never }, exists), ClaudeStart::Fresh);
-        assert_eq!(launch_start(true, false, None, false, false, &m, exists), ClaudeStart::Fresh);
+        assert_eq!(launch_start(false, true, None, false, true, &SessionMeta { cwd: String::new(), ..never }, exists, |_| OwnState::Unknown), ClaudeStart::Fresh);
+        assert_eq!(launch_start(true, false, None, false, false, &m, exists, |_| OwnState::Unknown), ClaudeStart::Fresh);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

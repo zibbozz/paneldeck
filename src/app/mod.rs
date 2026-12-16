@@ -2487,10 +2487,27 @@ impl App {
         // Einstellung (`session_settings::resume_wanted`): „Fortsetzen“ = `--continue`, aber nur, wenn es im Ordner schon
         // eine Konversation gibt (sonst schlüge es fehl); „Konversation auswählen“ = die vorher gewählte (`resume_id`).
         // Der erste Start einer neuen Sitzung beginnt immer neu, außer der Verlauf gibt eine ID vor oder „letzte im Ordner“.
-        let start = session_settings::launch_start(l.restore, l.restart, l.resume_id, l.continue_last, self.settings.claude_resume, meta, |m| {
-            session_settings::folder_has_conversation(m, is_wsl, crate::history::projects_dir().as_deref(), &home_dir())
-        });
-        let fresh = start == session_settings::ClaudeStart::Fresh;
+        // „Eigene Konversation fortsetzen“ (#535): `--resume <eigene ID>`, außer es gibt sie nicht mehr oder sie läuft schon in
+        // einer anderen Sitzung (auch einer eben gestarteten). WSL wird hier nie geprüft (`conv_pick::begin_own_check`).
+        let custom_config = std::env::var_os("CLAUDE_CONFIG_DIR").is_some() || self.env_lines_of(meta).contains("CLAUDE_CONFIG_DIR");
+        let start = session_settings::launch_start(
+            l.restore,
+            l.restart,
+            l.resume_id,
+            l.continue_last,
+            self.settings.claude_resume,
+            meta,
+            |m| session_settings::folder_has_conversation(m, is_wsl, crate::history::projects_dir().as_deref(), &home_dir()),
+            |m| {
+                let file = if is_wsl {
+                    session_settings::OwnFile::Unknown
+                } else {
+                    session_settings::own_transcript(&m.transcript, &m.claude_session, crate::history::projects_dir().as_deref(), custom_config)
+                };
+                session_settings::OwnState::of(file, self.running_in(&m.claude_session, m.id))
+            },
+        );
+        let fresh = matches!(start, session_settings::ClaudeStart::Fresh | session_settings::ClaudeStart::Lost(_));
         let expect = match start {
             session_settings::ClaudeStart::Resume(id) => {
                 c += &format!(" --resume {id}");
@@ -2498,6 +2515,15 @@ impl App {
             }
             session_settings::ClaudeStart::Continue => {
                 c += " --continue";
+                None
+            }
+            session_settings::ClaudeStart::Lost(why) => {
+                // Die eigene Konversation lässt sich nicht fortsetzen (#535): neu beginnen und es sagen.
+                let name = if meta.name.trim().is_empty() { format!("#{}", meta.id) } else { meta.name.clone() };
+                let de = self.settings.language == Lang::De;
+                self.spawn_notes.borrow_mut().push(session_settings::lost_note(&name, &why, de));
+                meta.claude_session.clear();
+                meta.claude_started = false;
                 None
             }
             session_settings::ClaudeStart::Fresh => {
@@ -6107,11 +6133,14 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
                     // Kein Fehler: die Sitzung startet nach der Auswahl der Konversation (#302). Die Auswahl erscheint im
                     // Hauptfenster; von hier aus lässt sie sich dorthin holen oder überspringen.
                     ui.label(msg);
+                    // „Eigene Konversation fortsetzen“ (#535, WSL): nur eine Prüfung im Hintergrund, keine Auswahl.
+                    let own = entry.meta.resume_mode() == state::ResumeMode::Own;
                     ui.horizontal(|ui| {
-                        if ui.button(lang.t("Auswahl zeigen", "Show the choice")).clicked() {
+                        if !own && ui.button(lang.t("Auswahl zeigen", "Show the choice")).clicked() {
                             cx.actions.push(Action::ConvPickShow);
                         }
-                        if ui.button(lang.t("Ohne Auswahl neu starten", "Start new without choosing")).clicked() {
+                        let label = if own { lang.t("Neu starten ohne Prüfung", "Start new without checking") } else { lang.t("Ohne Auswahl neu starten", "Start new without choosing") };
+                        if ui.button(label).clicked() {
                             cx.actions.push(Action::ConvPickFresh(id));
                         }
                     });

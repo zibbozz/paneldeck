@@ -2745,3 +2745,26 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`,
 **MCP:**
 
 - [ ] **Profil:** `paneldeck.exe mcp --tools editor` → `tools/list` enthält zusätzlich `list_app_commands` und `run_app_command`; `list_app_commands {area: "editor"}` antwortet; Stufen/Sperren wie bei `full` (Stufe *Nur lesen* → `run_app_command` für Steuer-Befehle `forbidden`).
+
+## 165 · Eigene Konversation fortsetzen (#535, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`, kein echtes `claude`: Fake-`claude` im PATH, das seine Argumente und `session_id` per Hook meldet), Testordner `T`.
+
+**Maus/Tastatur:**
+
+- [ ] **Auswahl:** Dialog *Neue Sitzung* (Claude), Reiter *Claude* → *Fortsetzen nach Neustart* bietet *Eigene Konversation fortsetzen* (Tooltip nennt `claude --resume` und den Unterschied zu *Fortsetzen*); Standard bleibt *Fortsetzen*. Dasselbe in den Einstellungen der Sitzung und im Vorlagen-Editor; Tooltip von *Fortsetzen* verweist auf den neuen Eintrag.
+- [ ] **Zwei Sitzungen, ein Ordner:** zwei Claude-Sitzungen A und B mit *Eigene Konversation fortsetzen* in `T`; in beiden einen Prompt senden (verschiedene Konversationen). Paneldeck beenden und neu starten (Einstellungen → Claude → Allgemein *Beim Programmstart fortsetzen* an): A setzt A fort, B setzt B fort (kein `--continue`). Mit *Fortsetzen* dagegen setzen beide dieselbe fort.
+- [ ] **Neu laden:** *Neu laden* in A: Claude startet mit `--resume <Id von A>`; erster Start einer neuen Sitzung beginnt neu.
+- [ ] **Ohne Inhalt:** neue Sitzung, nie ein Prompt, *Neu laden*: neue Konversation, kein Hinweis, kein `--continue`. Ebenso nach `/clear` und nach Änderung von Ordner oder Shell in den Einstellungen der Sitzung.
+- [ ] **Konversation fehlt:** die `.jsonl` der Konversation in `~/.claude/projects/...` (Schein-Profil) löschen, *Neu laden*: neue Konversation und Hinweis mit dem Namen der Sitzung (Deutsch und Englisch); kein Fehler von `claude --resume`.
+- [ ] **Doppelt:** Sitzung duplizieren (Duplikat beginnt neu); A und Duplikat mit derselben Id von Hand erzwingen (state.json) und Programmstart: die erste setzt fort, die zweite beginnt neu mit Hinweis *läuft schon in der Sitzung …*.
+- [ ] **Keine Id:** Hooks aus bzw. `--safe-mode`: *Neu laden* verhält sich wie *Fortsetzen* (`--continue`, wenn es im Ordner eine Konversation gibt, sonst neu).
+- [ ] **Von Hand gestartet:** in einer Sitzung `/exit`, dann `claude` von Hand: die Sitzung übernimmt diese Konversation nicht; *Neu laden* nimmt die gemerkte.
+- [ ] **WSL:** dieselben Fälle in einer WSL-Sitzung: beim Neu laden zeigt der Bereich kurz *Prüft, ob die eigene Konversation noch da ist (WSL) …* mit *Neu starten ohne Prüfung*; fehlende Konversation in der Distribution: neu + Hinweis; Distribution nicht erreichbar/Zeitüberschreitung: `--resume` wird versucht.
+- [ ] **Tutorial:** *Was ist neu* ab 3.12.0 zeigt den Schritt *Eigene Konversation fortsetzen*, öffnet den Dialog mit Reiter *Claude* und markiert die Auswahl; „Weiter“ schließt den Dialog.
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP / Datenformat:**
+
+- [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
+- [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.

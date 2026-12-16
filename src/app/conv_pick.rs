@@ -8,6 +8,10 @@
 //! Sitzungen (Programmstart) kommen nacheinander an die Reihe. Bis dahin hat die Sitzung keinen Prozess
 //! (`Entry::pick_pending`; im Bereich: „Auswahl zeigen“, „Ohne Auswahl neu starten“; die Suche darf 15 s dauern). Über MCP gibt es keinen Weg, die Auswahl auszulösen: Starts ohne vorherige Auswahl beginnen
 //! in diesem Modus neu (`session_settings::launch_start`).
+//!
+//! Dasselbe Warten ohne Dialog gibt es für „Eigene Konversation fortsetzen“ in WSL-Sitzungen (#535): Ob die eigene
+//! Konversation noch da ist, wird im Hintergrund auf der Linux-Seite geprüft (`begin_pick`, `scan_own`, `finish_own`);
+//! das Ergebnis entscheidet über `--resume` oder einen neuen Start mit Hinweis. Windows prüft in `claude_command` direkt.
 
 use super::*;
 use crate::history::ConvItem;
@@ -38,12 +42,22 @@ fn origin_of(meta: &SessionMeta) -> Origin {
     (meta.shell_id.clone(), meta.cwd.clone())
 }
 
+/// Ergebnis der Hintergrundsuche.
+enum Found {
+    /// Konversationen des Ordners (Auswahl).
+    Items(Vec<ConvItem>),
+    /// Gibt es die eigene Konversation noch? `None` = nicht zu bestimmen (#535).
+    Own(Option<bool>),
+}
+
 /// Eine Sitzung, die vor ihrem Start auf die Auswahl wartet.
 struct PickJob {
     id: u64,
     /// Programmstart (Scrollback wiederherstellen) statt Neu laden.
     restore: bool,
-    rx: Option<Receiver<Vec<ConvItem>>>,
+    /// Keine Auswahl: nur prüfen, ob die eigene Konversation (WSL) noch da ist (#535).
+    own: Option<String>,
+    rx: Option<Receiver<Found>>,
     items: Option<Vec<ConvItem>>,
     started: Instant,
     origin: Origin,
@@ -149,6 +163,21 @@ pub(super) fn wsl_projects_dir(distro: &str, home: &str, cwd: &str) -> Option<Pa
     Some(PathBuf::from(crate::wsl::linux_to_unc(distro, &projects)).join(crate::history::project_slug(&linux)?))
 }
 
+/// Gibt es die Konversation `id` auf der Linux-Seite noch (blockiert: nur im Hintergrund)? Gesucht wird in allen
+/// Projektordnern; `None`, wenn `projects` nicht lesbar ist (VM, Distribution nicht erreichbar) – dann gilt „unbekannt“.
+fn scan_own(t: Target, id: &str) -> Option<bool> {
+    let Target::Wsl { distro, cwd } = t else { return None };
+    use crate::wsl::Backend;
+    let be = crate::wsl::WslExe;
+    let distro = distro.or_else(|| be.default_distro())?;
+    let home = be.home(&distro)?;
+    let projects = wsl_projects_dir(&distro, &home, &cwd)?;
+    let projects = projects.parent()?;
+    let file = format!("{id}.jsonl");
+    let dirs = std::fs::read_dir(projects).ok()?;
+    Some(dirs.flatten().any(|d| d.path().join(&file).is_file()))
+}
+
 /// Sucht die Konversationen (blockiert: nur im Hintergrund).
 fn scan(t: Target) -> Vec<ConvItem> {
     match t {
@@ -177,7 +206,7 @@ impl App {
     }
 
     /// Name der Sitzung (außer `except`), in der die Konversation `conv` gerade läuft (wie beim Fortsetzen aus dem Verlauf).
-    fn running_in(&self, conv: &str, except: u64) -> Option<String> {
+    pub(super) fn running_in(&self, conv: &str, except: u64) -> Option<String> {
         self.entries.iter().find(|(id, e)| **id != except && e.launched_claude && !e.exited() && e.meta.claude_session == conv).map(|(_, e)| e.display_name())
     }
 
@@ -193,7 +222,11 @@ impl App {
         if entry.is_chat() || !entry.meta.claude || !self.settings.claude_mode {
             return false;
         }
-        if !session_settings::pick_wanted(restore, restart, entry.meta.resume_mode(), self.settings.claude_resume) {
+        let pick = session_settings::pick_wanted(restore, restart, entry.meta.resume_mode(), self.settings.claude_resume);
+        // „Eigene Konversation fortsetzen“ (#535): nur in WSL im Hintergrund prüfen (Windows prüft beim Start selbst).
+        let own = session_settings::own_check_wanted(restore, restart, &entry.meta, self.settings.claude_resume)
+            && matches!(self.pick_target(&entry.meta), Target::Wsl { .. });
+        if !pick && !own {
             return false;
         }
         // Administrator-Sitzungen starten in einem eigenen Fenster bzw. beim Programmstart gar nicht: keine Auswahl.
@@ -203,7 +236,14 @@ impl App {
         let lang = self.settings.language;
         entry.live = None;
         entry.pick_pending = true;
-        entry.error = Some(lang.t("Wartet auf die Auswahl der Konversation (im Hauptfenster) …", "Waiting for the conversation to be chosen (in the main window) …").to_string());
+        entry.error = Some(
+            if own {
+                lang.t("Prüft, ob die eigene Konversation noch da ist (WSL) …", "Checking whether its own conversation still exists (WSL) …")
+            } else {
+                lang.t("Wartet auf die Auswahl der Konversation (im Hauptfenster) …", "Waiting for the conversation to be chosen (in the main window) …")
+            }
+            .to_string(),
+        );
         // Nichts aus dem vorigen Start gilt noch (Status, Hook-Meldungen übrig gebliebener Prozesse).
         entry.status = ClaudeStatus::Unknown;
         entry.clear_status_msg();
@@ -217,11 +257,16 @@ impl App {
         let target = self.pick_target(&entry.meta);
         let (tx, rx) = channel();
         let c = ctx.clone();
+        let own_id = own.then(|| entry.meta.claude_session.clone());
+        let scan_id = own_id.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(scan(target));
+            let _ = tx.send(match scan_id {
+                Some(cid) => Found::Own(scan_own(target, &cid)),
+                None => Found::Items(scan(target)),
+            });
             c.request_repaint();
         });
-        self.conv_pick.jobs.push(PickJob { id, restore, rx: Some(rx), items: None, started: Instant::now(), origin: origin_of(&entry.meta) });
+        self.conv_pick.jobs.push(PickJob { id, restore, own: own_id, rx: Some(rx), items: None, started: Instant::now(), origin: origin_of(&entry.meta) });
         ctx.request_repaint_after(SCAN_TIMEOUT);
         true
     }
@@ -237,30 +282,34 @@ impl App {
         }
         let mut fresh = Vec::new();
         let mut late = Vec::new();
+        // Geprüfte eigene Konversationen (#535): Sitzung, Programmstart, Ergebnis (`None` = unbekannt), Herkunft.
+        let mut own_done: Vec<(u64, bool, Option<bool>, Origin)> = Vec::new();
         for j in &mut self.conv_pick.jobs {
             let Some(rx) = &j.rx else { continue };
-            match rx.try_recv() {
-                Ok(items) => {
-                    j.rx = None;
-                    if items.is_empty() {
-                        fresh.push((j.id, j.restore));
-                    } else {
-                        j.items = Some(items);
-                    }
-                }
-                Err(TryRecvError::Disconnected) => {
-                    j.rx = None;
-                    fresh.push((j.id, j.restore));
-                }
+            let got = match rx.try_recv() {
+                Ok(found) => Some(found),
+                Err(TryRecvError::Disconnected) => None,
                 Err(TryRecvError::Empty) if j.started.elapsed() >= SCAN_TIMEOUT => {
-                    j.rx = None;
-                    fresh.push((j.id, j.restore));
-                    late.push(j.id);
+                    // Nur die Auswahl meldet die Zeitüberschreitung; die Prüfung der eigenen Konversation zählt als „unbekannt“.
+                    if j.own.is_none() {
+                        late.push(j.id);
+                    }
+                    None
                 }
-                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => continue,
+            };
+            j.rx = None;
+            match (got, j.own.is_some()) {
+                (Some(Found::Items(items)), false) if !items.is_empty() => j.items = Some(items),
+                (Some(Found::Own(r)), true) => own_done.push((j.id, j.restore, r, j.origin.clone())),
+                (None, true) => own_done.push((j.id, j.restore, None, j.origin.clone())),
+                _ => fresh.push((j.id, j.restore)),
             }
         }
-        self.conv_pick.jobs.retain(|j| !fresh.iter().any(|(id, _)| *id == j.id));
+        self.conv_pick.jobs.retain(|j| !fresh.iter().any(|(id, _)| *id == j.id) && !own_done.iter().any(|(id, ..)| *id == j.id));
+        for (id, restore, found, origin) in own_done {
+            self.finish_own(ctx, id, restore, found, origin);
+        }
         let lang = self.settings.language;
         for (id, restore) in fresh {
             if late.contains(&id) {
@@ -311,10 +360,38 @@ impl App {
         self.entries.insert(id, e);
     }
 
+    /// Prüfung der eigenen Konversation (WSL) fertig (#535): gibt es sie noch und läuft sie nicht in einer anderen
+    /// Sitzung, `--resume <id>`; sonst neu, mit Hinweis. Unbekannt (Zeit, nicht erreichbar) zählt wie vorhanden – dann
+    /// entscheidet `claude --resume` selbst.
+    fn finish_own(&mut self, ctx: &egui::Context, id: u64, restore: bool, found: Option<bool>, origin: Origin) {
+        let Some(e) = self.entries.get(&id) else { return };
+        let (name, own) = (if e.meta.name.trim().is_empty() { format!("#{id}") } else { e.meta.name.clone() }, e.meta.claude_session.clone());
+        let why = match (self.running_in(&own, id), found) {
+            (Some(n), _) => Some(session_settings::Lost::Busy(n)),
+            (None, Some(false)) => Some(session_settings::Lost::Gone),
+            _ => None,
+        };
+        match why {
+            Some(why) => {
+                self.notify_text(session_settings::lost_note(&name, &why, self.settings.language == Lang::De));
+                if let Some(e) = self.entries.get_mut(&id) {
+                    // Ohne Inhalt: `launch_start` beginnt neu (weder `--resume` noch `--continue`).
+                    e.meta.claude_started = false;
+                }
+                self.finish_pick(ctx, id, restore, None);
+            }
+            None => self.finish_pick_from(ctx, id, restore, Some(own), Some(&origin)),
+        }
+    }
+
     /// Knopf „Ohne Auswahl neu starten“ im Bereich einer wartenden Sitzung.
     pub(super) fn pick_fresh(&mut self, ctx: &egui::Context, id: u64) {
         if !self.entries.get(&id).is_some_and(|e| e.pick_pending) {
             return;
+        }
+        // „Eigene Konversation fortsetzen“ (#535): ohne Prüfung neu starten heißt: die eigene Konversation lassen.
+        if let Some(e) = self.entries.get_mut(&id).filter(|e| e.meta.resume_mode() == crate::state::ResumeMode::Own) {
+            e.meta.claude_started = false;
         }
         let restore = self.conv_pick.restore_of(id).unwrap_or(false);
         self.conv_pick.forget(id);
