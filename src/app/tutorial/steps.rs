@@ -395,8 +395,8 @@ const BASICS: &[Step] = &[
         spot: Some(Spot::TitlebarTabs),
         title: tx("Fenster haben Nummern", "Windows have numbers"),
         body: tx(
-            "Sobald mehr als ein Fenster offen ist, steht vor jedem Titel seine Nummer: #1 ist das Hauptfenster. Klickst du im Terminal auf eine Datei oder ein Ticket, erscheint sie in dem Fenster, das den Editor bzw. die Todo-Liste schon zeigt – dein Terminal bleibt stehen. Agenten bleiben in ihrem Fenster; sag ihnen die Nummer, wenn sie ein anderes nehmen sollen.",
-            "As soon as more than one window is open, every title starts with its number: #1 is the main window. Click a file or a ticket in a terminal and it appears in the window that already shows the editor or the to-do list – your terminal stays where it is. Agents stay in their own window; tell them the number if they should use another one.",
+            "Sobald mehr als ein Fenster offen ist, steht vor jedem Titel seine Nummer: #1 ist das Hauptfenster. Klickst du auf den Ticket-Chip einer Sitzung oder mit Strg auf einen Dateipfad in Git Bash oder WSL, öffnet sich das in dem Fenster, das die Todo-Liste bzw. den Editor schon zeigt – dein Terminal bleibt stehen. Windows-Pfade öffnen wie bisher im Standardprogramm. Agenten bleiben in ihrem Fenster; sag ihnen die Nummer, wenn sie ein anderes nehmen sollen.",
+            "As soon as more than one window is open, every title starts with its number: #1 is the main window. Click the ticket chip of a session, or Ctrl+click a file path in Git Bash or WSL, and it opens in the window that already shows the to-do list or the editor – your terminal stays where it is. Windows paths still open in the default program. Agents stay in their own window; tell them the number if they should use another one.",
         ),
         prep: HUB,
         done: None,

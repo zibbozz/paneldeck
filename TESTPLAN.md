@@ -2748,7 +2748,7 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`,
 
 ## 163 · Fenster-IDs: Nummer im Titel, Klicks und Agenten im richtigen Fenster (#574, #573, 3.12.1)
 
-Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und `b.txt`; Expertenmodus an, ein Projekt mit einem Ticket (z. B. `DEMO-1`). Automatisch: Unit-Tests (`multiwin`, `mcp/windows`), `tools\smoke-mcp.ps1` (`list_windows`, `window_id`, `window_not_found`).
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und `b.txt`; Expertenmodus an, ein Projekt mit einem Ticket (z. B. `DEMO-1`). In #1 eine **Git-Bash-Sitzung** in diesem Ordner (nur Pfade in Linux-Schreibweise öffnen im Editor; `ls` zeigt die Namen zum Anklicken), das Ticket mit ihr verknüpft (Chip in Seitenleiste und Kopfzeile). Automatisch: Unit-Tests (`multiwin`, `mcp/windows`, `editor_ui`), `tools\smoke-mcp.ps1` (`list_windows`, `window_id`, `window_not_found`).
 
 **Nummern (Maus/Tastatur):**
 
@@ -2762,23 +2762,26 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und
 
 **Klicks (Fenster #1 = Terminal Hub, #2 = Editor):**
 
-- [ ] **Datei:** im Terminal von #1 Strg+Klick auf `a.txt` → #2 kommt nach vorn, zeigt die Datei und hat die Tastatur (tippen landet in der Datei); #1 zeigt weiter das Terminal, auch der Bereich dort ist unverändert fokussiert.
+- [ ] **Datei:** in der Git-Bash-Sitzung von #1 Strg+Klick auf `a.txt` → #2 kommt nach vorn, zeigt die Datei und hat die Tastatur (tippen landet in der Datei); #1 zeigt weiter das Terminal, auch der Bereich dort ist unverändert fokussiert.
 - [ ] **Minimiert:** #2 minimieren, dasselbe mit `b.txt` → #2 kommt zurück nach vorn.
 - [ ] **Zuletzt benutzt:** auch #3 auf *Editor* stellen, einmal in #2 klicken, dann in #1 eine Datei anklicken → #2, nicht #3. Danach einmal in #3 klicken und wiederholen → #3.
-- [ ] **Selbes Fenster:** aus dem Editor von #2 heraus eine Datei öffnen (Ordnerbaum, Suche in Dateien, Gehe zu Definition) → bleibt in #2, auch wenn #3 ebenfalls den Editor zeigt.
+- [ ] **Windows-Pfad unverändert:** in einer PowerShell-Sitzung von #1 Strg+Klick auf `a.txt` → Standardprogramm, kein Fenster von Paneldeck wechselt den Reiter.
+- [ ] **Selbes Fenster:** aus dem Editor von #2 heraus eine Datei öffnen (Ordnerbaum, Gehe zu Definition) → bleibt in #2, auch wenn #3 ebenfalls den Editor zeigt.
 - [ ] **Keins zeigt den Editor:** alle Fenster auf *Terminal Hub*, Datei in #1 anklicken → #1 wechselt den Reiter wie bisher; in #2 anklicken → #2 wechselt.
-- [ ] **Ticket:** #2 auf *Todo-Liste*, im Terminal von #1 Strg+Klick auf `DEMO-1` → Ticket in #2, #1 unverändert; „Zurück“ im Ticket bleibt in der Todo-Liste von #2. Ohne Todo-Fenster: #1 wechselt, „Zurück“ führt wieder in den Terminal Hub.
-- [ ] **Weitere Auslöser:** Datei bzw. Ticket aus einem Chat (Local AI), aus dem Verlauf und aus der globalen Suche → gleiche Regel.
-- [ ] **Abgedocktes Terminal** einer Sitzung aus #2: Datei anklicken → geht vom Fenster #2 aus (zeigt es den Editor, dann dort; sonst das zuletzt benutzte Editor-Fenster, sonst wechselt #2); das Fenster kommt nach vorn.
+- [ ] **Ticket:** #2 auf *Todo-Liste*, in #1 Klick auf den Ticket-Chip `DEMO-1` der Sitzung (Seitenleiste, dann Kopfzeile) → Ticket in #2, #1 unverändert; „Zurück“ im Ticket bleibt in der Todo-Liste von #2. Ohne Todo-Fenster: #1 wechselt, „Zurück“ führt wieder in den Terminal Hub.
+- [ ] **Ticket aus der Palette:** in #1 Strg+Umschalt+P, `DEMO-1` eingeben, Eingabe → gleiche Regel.
+- [ ] **Abgedocktes Terminal** (Git Bash) einer Sitzung aus #2: Datei anklicken → geht vom Fenster #2 aus (zeigt es den Editor, dann dort; sonst das zuletzt benutzte Editor-Fenster, sonst wechselt #2); das Fenster kommt nach vorn.
 - [ ] **Von außen:** `paneldeck.exe --edit a.txt` und Explorer → *In Paneldeck öffnen*: #2 (Editor) kommt nach vorn, #1 bleibt. Hauptfenster im Tray, #2 zeigt den Editor: das Hauptfenster bleibt im Tray. Kein Fenster mit Editor, Hauptfenster im Tray: es kommt heraus und zeigt die Datei.
 
 **Agenten (Claude in einer Sitzung von #1, Stufe Steuern, *Agenten dürfen Dateien öffnen* an):**
 
 - [ ] `list_windows` → beide Fenster, richtige Reiter, `yours` nur bei #1; `foreground` beim Fenster, in dem du gerade arbeitest.
-- [ ] `editor_open {path, show: true}` → #1 wechselt in den Editor, obwohl #2 ihn schon zeigt; kein Fenster kommt nach vorn, die Tastatur bleibt, wo sie war (während des Aufrufs in #2 weitertippen: kein Buchstabe landet woanders).
+- [ ] `editor_open {path, show: true}` → #1 wechselt in den Editor, obwohl #2 ihn schon zeigt; kein Fenster kommt nach vorn, die Tastatur bleibt, wo sie war (während des Aufrufs im Terminal von #2 weitertippen: kein Buchstabe landet woanders).
+- [ ] **Tippen im Editor von #2**, während der Agent aus #1 `editor_open {path: b.txt, show: true}` aufruft → beide Fenster zeigen `b.txt`, das Textfeld in #2 hat keine Tastatur mehr, kein Zeichen landet in `b.txt`; nach einem Klick in den Text tippst du normal weiter.
 - [ ] `editor_open {…, window_id: 2}` → #2 zeigt die Datei, #1 bleibt; liegt #2 hinter einem anderen Programm oder ist minimiert, bleibt es dort.
 - [ ] `create_session {window_id: 2, placement: "split_right"}` → Terminal in #2, im Projekt des Agenten; kein Fokuswechsel. Ohne `window_id` → in #1.
 - [ ] `create_session {window_id: 9}` → `window_not_found`, es entsteht nichts.
+- [ ] `create_session {kind: "chat", window_id: 2}`, dann #2 schließen → der Chat mit Verlauf ist im Reiter *Local AI* von #1 noch da.
 - [ ] **WSL:** `create_session` mit Linux-`cwd` und `window_id: 2`, #2 sofort nach dem Aufruf schließen → `window_not_found` oder die Sitzung ist mit #2 geschlossen, nie eine Sitzung ohne Fenster.
 - [ ] **Lokaler Chat** im Agentenmodus, nur in #2 offen: `editor_open {show: true}` → #2 wechselt, #1 nicht. Haken bei `list_windows` (Einstellungen → Modelle → Server & Modelle) aus: das Werkzeug und der Parameter `window_id` fehlen in der Liste; an: beide da.
 - [ ] **Sprachen:** Meldung von `window_not_found` und Tutorial-Schritt „Fenster haben Nummern“ in Deutsch und Englisch.

@@ -19,7 +19,12 @@
 - **For agents** the same number is the `window_id` ("open this in window 2") – see [Agents](#agents).
 
 ## Where files and tickets open
-*(Since 3.12.1.)* All windows share the same editor and the same to-do list; only the tab belongs to each window. When you click a file or a ticket (in a terminal, a chat, the history, a search …), Paneldeck decides in this order:
+*(Since 3.12.1.)* All windows share the same editor and the same to-do list; only the tab belongs to each window. The order below decides which window shows what you click. It applies to:
+
+- **files in a terminal** that open in the [editor](editor.md) with Ctrl+click: paths in Linux spelling in Git Bash and WSL sessions (`/c/work/a.txt`, `~/a.txt`, `src/main.rs:12`). In PowerShell and cmd only `~/…` and `/mnt/c/…` count as such; Windows paths (`C:\…`) and relative paths there still open in the default program, and so do all paths on Linux and macOS;
+- **tickets**: the ticket chip of a session (sidebar and pane header) and ticket results in the command palette.
+
+The order:
 
 1. The window you clicked in already shows the matching tab (editor or to-do list): it opens right there.
 2. Another window shows it: the one you **used last** comes to the front – also when it is minimized – and gets the keyboard. The window you clicked in stays as it is, so your terminal remains visible.

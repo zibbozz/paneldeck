@@ -19,7 +19,12 @@
 - **Für Agenten** ist dieselbe Nummer die `window_id` („öffne das in Fenster 2“) – siehe [Agenten](#agenten).
 
 ## Wo Dateien und Tickets aufgehen
-*(Seit 3.12.1.)* Alle Fenster teilen sich denselben Editor und dieselbe Todo-Liste; nur der Reiter gehört jedem Fenster selbst. Klickst du auf eine Datei oder ein Ticket (im Terminal, im Chat, im Verlauf, in einer Suche …), entscheidet Paneldeck in dieser Reihenfolge:
+*(Seit 3.12.1.)* Alle Fenster teilen sich denselben Editor und dieselbe Todo-Liste; nur der Reiter gehört jedem Fenster selbst. Welches Fenster zeigt, was du anklickst, entscheidet die Reihenfolge unten. Sie gilt für:
+
+- **Dateien im Terminal**, die per Strg+Klick im [Editor](editor.md) öffnen: Pfade in Linux-Schreibweise in Git-Bash- und WSL-Sitzungen (`/c/work/a.txt`, `~/a.txt`, `src/main.rs:12`). In PowerShell und cmd zählen nur `~/…` und `/mnt/c/…` dazu; Windows-Pfade (`C:\…`) und relative Pfade öffnen dort weiter im Standardprogramm, ebenso alle Pfade unter Linux und macOS;
+- **Tickets**: der Ticket-Chip einer Sitzung (Seitenleiste und Kopfzeile des Bereichs) und Ticket-Treffer in der Befehls-Palette.
+
+Die Reihenfolge:
 
 1. Das angeklickte Fenster zeigt den passenden Reiter (Editor bzw. Todo-Liste) schon: Es öffnet sich gleich dort.
 2. Ein anderes Fenster zeigt ihn: Das **zuletzt benutzte** davon kommt nach vorn – auch wenn es minimiert ist – und bekommt die Tastatur. Das angeklickte Fenster bleibt, wie es ist; dein Terminal bleibt also zu sehen.
