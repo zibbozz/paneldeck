@@ -711,6 +711,7 @@ mod tests {
             include_str!("mcp.rs"),
             include_str!("hooks.rs"),
             include_str!("app/mcp.rs"),
+            include_str!("app/mcp/windows.rs"),
             include_str!("planning/agent.rs"),
             include_str!("planning/agent/query.rs"),
             include_str!("planning/agent/sprints.rs"),
@@ -721,7 +722,7 @@ mod tests {
             "admin_profile", "spawn_failed", "session_not_running", "session_exited", "session_closed", "not_claude", "not_a_terminal", "claude_session", "claude_mode_off",
             "status_unavailable", "no_shell_integration", "fullscreen_program", "not_a_chat", "no_model", "plan_pending", "window_hidden", "not_visible", "screenshot_timeout",
             "empty_image", "invalid_value", "required_missing", "transition_needs_fields", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed",
-            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable",
+            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable", "window_not_found",
         ];
         for c in codes {
             assert!(all.contains(c), "Fehlercode {c} steht in keiner Werkzeugbeschreibung");

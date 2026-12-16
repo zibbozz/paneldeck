@@ -1680,8 +1680,10 @@ impl App {
                 Err(e) => Out::Now(Err(e)),
             },
             t if crate::editor_svc::tools::TOOLS.contains(&t) => Out::Now(self.editor_unlocked(args, caller, how).and_then(|hidden| {
-                // `window_id` (#574): nur `editor_open` zeigt etwas; geprüft auch ohne `show`.
-                let window = if t == "editor_open" { self.mcp_window(args, caller)? } else { 0 };
+                // `window_id` (#574): nur `editor_open` zeigt etwas; geprüft auch ohne `show`, aber erst nach dem Schalter
+                // „Agenten dürfen Dateien öffnen“ (ist er aus, lehnt `mcp_editor` mit `forbidden` ab).
+                let opens = t == "editor_open" && self.settings.editor.allows(crate::editor_svc::settings::AgentRight::Open);
+                let window = if opens { self.mcp_window(args, caller)? } else { 0 };
                 self.mcp_editor(ctx, t, args, hidden, window)
             })),
             // Reiter „Zeit“ (#164): Wecker, Timer, Stoppuhren (lesen/steuern), Weltuhren und Geburtstage (nur lesen).
