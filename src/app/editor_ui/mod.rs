@@ -305,12 +305,10 @@ pub(crate) struct EditorUi {
     pub(super) want_focus: bool,
     /// Paneldeck-Fenster, dem `want_focus` gehört (#574); `None` = dem im Vordergrund ([`App::editor_hold_focus`]).
     pub(super) focus_owner: Option<u64>,
-    /// Ein Agent hat das gezeigte Dokument gewechselt: Hat ein Textfeld des Editors die Tastatur, gibt es sie im nächsten
-    /// Bild ab (Aufrufe von Agenten nehmen nie die Tastatur, [`EditorUi::end_agent`]).
-    pub(super) blur: bool,
-    /// Zählt, wie oft ein Agent das gezeigte Dokument gewechselt hat: Lag so ein Wechsel in der Zeit, in der das Fenster
-    /// inaktiv oder minimiert war, bekommt das Textfeld die Tastatur danach nicht zurück
-    /// (`view::keep_focus_across_deactivation`).
+    /// Zählt, wie oft ein Agent das gezeigte Dokument gewechselt hat ([`EditorUi::end_agent`]). Jedes Fenster vergleicht den
+    /// Stand mit dem, den es zuletzt gesehen hat: Hat dort ein Textfeld des Editors die Tastatur, gibt es sie ab
+    /// (`view::yield_focus_to_agent`). Lag der Wechsel in der Zeit, in der das Fenster inaktiv oder minimiert war, bekommt
+    /// das Textfeld sie danach nicht zurück (`view::keep_focus_across_deactivation`).
     pub(super) agent_switches: u64,
     /// Flächen der Gruppen im letzten Bild (Fokus per Strg+Alt+Pfeil, Ablage gezogener Reiter).
     pub(super) group_rects: HashMap<u64, eframe::egui::Rect>,
@@ -351,7 +349,6 @@ pub(crate) struct EditorUi {
     /// Wächst nach dem Speichern und wenn das Fenster den Fokus bekommt: Vergleiche und Marken lesen die Stände in
     /// git und auf der Platte neu.
     pub(super) generation: u64,
-    pub(super) was_active: bool,
     /// Zu dieser Zeile springen, sobald das (im Hintergrund geladene) Dokument da ist (#392: Strg+Klick auf
     /// `datei:12` aus WSL).
     pub(super) pending_goto: Option<(u64, usize)>,
@@ -978,12 +975,12 @@ impl EditorUi {
     /// Nach einem Aufruf eines Agenten: Agenten dürfen Reiter zeigen und in den Editor-Reiter wechseln, nehmen aber nie
     /// die Tastatur – sonst landeten Tasten des Nutzers in einer Datei, die der Agent gerade geöffnet hat. Ein vom Aufruf
     /// gesetztes `want_focus` fällt weg; ist danach eine andere Teilung aktiv oder zeigt sie ein anderes Dokument, gibt
-    /// ein Textfeld des Editors, das die Tastatur hat, sie im nächsten Bild ab.
+    /// ein Textfeld des Editors, das die Tastatur hat, sie im nächsten Bild ab – in jedem Fenster, das den Editor zeigt. Auch
+    /// ein noch wartender Wunsch des Nutzers fällt dann weg: er galt dem Dokument, das er gerade geöffnet hatte.
     pub(super) fn end_agent(&mut self, m: AgentMark) {
         self.want_focus = m.want_focus;
         if (self.panes.focused, self.active_doc()) != m.active {
-            self.blur = true;
-            // Auch nach einem Fensterwechsel bekommt das Textfeld die Tastatur dann nicht zurück.
+            self.want_focus = false;
             self.agent_switches += 1;
         }
     }
