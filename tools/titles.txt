@@ -24,3 +24,4 @@
 3.10.0|Paneldeck 3.10.0 – Local image generation
 3.11.0|Paneldeck 3.11.0 – PDF, images and Markdown in the editor
 3.12.0|Paneldeck 3.12.0 – App commands for agents and ticket import
+3.12.1|Paneldeck 3.12.1 – Window numbers, WSL usage, continue own conversation
