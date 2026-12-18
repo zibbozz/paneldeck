@@ -123,6 +123,9 @@ pub(super) enum Prep {
     /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
     /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
     NewDialog,
+    /// Dialog „Neue Sitzung“ für Claude offen, Reiter „Claude“ (#535: dort steht „Fortsetzen nach Neustart“). Wie `NewDialog`
+    /// schließt die Tour ihn beim nächsten Schritt wieder.
+    NewDialogClaude,
     /// Editor einer neuen Terminal-Vorlage ohne Claude offen, Reiter „Allgemein“ (#534: dort stehen die „Startbefehle“).
     /// Den so geöffneten Editor schließt die Tour beim nächsten Schritt und am Ende wieder (gespeichert wird nichts).
     TplEditor,
@@ -1217,6 +1220,20 @@ const CLAUDE: &[Step] = &[
             "The spark button opens “New Claude session”: folder, model, effort, permission mode and more. The tour does not start Claude for you.",
         ),
         prep: HUB,
+        done: None,
+        need: Some(Need::Claude),
+    },
+    Step {
+        // Eigene Konversation fortsetzen (#535, 3.12.1).
+        id: "claude.resume_own",
+        since: "3.12.1",
+        spot: Some(Spot::NewSessionResume),
+        title: tx("Eigene Konversation fortsetzen", "Continue own conversation"),
+        body: tx(
+            "„Fortsetzen nach Neustart“ kennt jetzt auch „Eigene Konversation fortsetzen“: Nach Neu laden, Neustart und Programmstart setzt Claude genau die Konversation dieser Sitzung fort (claude --resume) statt der neuesten des Ordners. Das lohnt sich, wenn mehrere Sitzungen im selben Ordner arbeiten – stell es dann bei allen ein. Gibt es die Konversation nicht mehr oder läuft Claude mit ihr schon in einer anderen Sitzung, beginnt eine neue, und ein Hinweis nennt die Sitzung. „Fortsetzen“ bleibt der Standard; ändern lässt sich die Wahl auch in den Einstellungen der Sitzung und in Vorlagen.",
+            "“Resume after restart” now also offers “Continue own conversation”: after reload, restart and program start Claude continues exactly this session's conversation (claude --resume) instead of the most recent one of the folder. That helps when several sessions work in the same folder – then set it in all of them. If the conversation no longer exists or Claude already runs with it in another session, a new one begins and a notice names the session. “Continue” stays the default; you can change the choice in the session settings and in templates too.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialogClaude],
         done: None,
         need: Some(Need::Claude),
     },

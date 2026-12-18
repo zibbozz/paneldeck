@@ -57,7 +57,7 @@ pub struct TplItem {
     /// Beim Start einmalig die letzte Konversation im Ordner fortsetzen (`--continue`, #244); nur Starts des Nutzers.
     #[serde(skip_serializing_if = "is_false", deserialize_with = "lenient")]
     pub continue_last: bool,
-    /// „Fortsetzen nach Neustart“ der Sitzung (seit 2.4.1, #302): `off` / `pick`; fehlt = aus `claude_continue`
+    /// „Fortsetzen nach Neustart“ der Sitzung (seit 2.4.1, #302): `off` / `pick` / `own` (#535); fehlt = aus `claude_continue`
     /// (`false` → aus, sonst fortsetzen). Unbekannte Werte laden wie fehlend. Nur über [`TplItem::resume_mode`] /
     /// [`TplItem::set_resume_mode`] lesen und setzen.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::state::ResumeMode::lenient")]
@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn resume_mode_round_trips_in_templates() {
         use crate::state::ResumeMode;
-        for (m, cont) in [(ResumeMode::Off, Some(false)), (ResumeMode::Continue, None), (ResumeMode::Pick, None)] {
+        for (m, cont) in [(ResumeMode::Off, Some(false)), (ResumeMode::Continue, None), (ResumeMode::Pick, None), (ResumeMode::Own, None)] {
             let mut it = TplItem::default();
             it.set_resume_mode(m);
             assert_eq!(it.claude_continue, cont, "{m:?}");
@@ -414,6 +414,9 @@ mod tests {
         }
         let it: TplItem = serde_json::from_str(r#"{"claude_resume_mode":"irgendwas"}"#).unwrap();
         assert_eq!(it.resume_mode(), ResumeMode::Continue);
+        // #535: „own“ lesen; eine ältere Version liest den Wert nicht und nimmt „Fortsetzen“ (kein `claude_continue: false`)
+        let it: TplItem = serde_json::from_str(r#"{"claude_resume_mode":"own"}"#).unwrap();
+        assert_eq!(it.resume_mode(), ResumeMode::Own);
     }
 
     #[test]

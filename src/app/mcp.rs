@@ -2461,7 +2461,7 @@ impl App {
         // „Fortsetzen nach Neustart“ übernimmt die Sitzung aber wie jede andere (#302): Der Schutz vor fremden Konversationen
         // gilt nicht für „Fortsetzen“ per `--continue` beim Neu laden/Neustart/Programmstart – die neueste Konversation des
         // Ordners kann einer anderen Sitzung, einem von Hand gestarteten Claude oder `claude -p` gehören. So hat es der
-        // Nutzer entschieden.
+        // Nutzer entschieden. „Eigene Konversation fortsetzen“ (#535) nimmt nur die gemerkte Konversation der Sitzung selbst.
         let resume_mode = item.map(|it| it.resume_mode());
         // Variablen der Vorlage (#384) bis auf die, die ein Agent nie setzen dürfte (die Datei kann weitergegeben sein);
         // die des Agenten gehen vor.

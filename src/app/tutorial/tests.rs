@@ -165,6 +165,7 @@ enum Home {
     Time(super::super::time_ui::Sub),
     /// Dialog „Neue Sitzung“ ohne Claude (#422).
     NewDialog,
+    NewDialogClaude,
     /// Editor einer neuen Terminal-Vorlage ohne Claude (#534).
     TplEditor,
     /// Reiter „Local AI“ mit dieser Ansicht (#482).
@@ -221,6 +222,7 @@ fn home(s: Spot) -> Home {
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
         NewSessionStartup | NewSessionAdmin => Home::NewDialog,
+        NewSessionResume => Home::NewDialogClaude,
         TemplateStartup => Home::TplEditor,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
@@ -254,11 +256,16 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
                 assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
             }
+            Home::NewDialogClaude => {
+                assert!(has(Prep::NewDialogClaude) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ für Claude im Terminal Hub", s.id);
+                assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
+            }
             Home::TplEditor => assert!(has(Prep::TplEditor) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Vorlagen-Editor im Terminal Hub", s.id),
         }
         assert_eq!(has(Prep::TplEditor), home(spot) == Home::TplEditor, "{}: Vorlagen-Editor", s.id);
         // Nur Schritte mit dem Ziel im Dialog öffnen ihn (die Tour schließt ihn beim nächsten Schritt wieder).
         assert_eq!(has(Prep::NewDialog), home(spot) == Home::NewDialog, "{}: Dialog „Neue Sitzung“", s.id);
+        assert_eq!(has(Prep::NewDialogClaude), home(spot) == Home::NewDialogClaude, "{}: Dialog „Neue Sitzung“ für Claude", s.id);
         // Ziele, die eine Sitzung brauchen
         if matches!(spot, Spot::SessionRow | Spot::PaneSplit | Spot::PaneMinimize) {
             assert!(has(Prep::Session), "{}: braucht eine Sitzung", s.id);
@@ -534,6 +541,43 @@ fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
             assert!(seen.is_none(), "Claude-Sitzung: kein Feld, kein Ziel");
         } else {
             assert!(seen.is_some_and(|x| x.rect.is_positive()), "Terminal ohne Claude: Ziel gemeldet");
+        }
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #535 (3.12.1): Der Schritt „Eigene Konversation fortsetzen“ steht im Kapitel „Claude Code im Detail“, ist in „Was ist neu“
+/// ab 3.12.0 dabei und zeigt auf die Auswahl „Fortsetzen nach Neustart“ im Dialog „Neue Sitzung“ (Reiter „Claude“) – nur bei
+/// einer Claude-Sitzung.
+#[test]
+fn resume_own_step_points_at_the_choice_in_the_new_session_dialog() {
+    let s = step("claude.resume_own");
+    assert_eq!((s.since, s.spot), ("3.12.1", Some(Spot::NewSessionResume)));
+    assert!(steps::whats_new_steps("3.12.0", "3.12.1").iter().any(|s| s.id == "claude.resume_own"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let name = lang.t("Eigene Konversation fortsetzen", "Continue own conversation");
+        assert!(text.contains(name), "{lang:?}: nennt den Eintrag: {text}");
+        assert!(text.contains("--resume"), "{lang:?}: nennt claude --resume: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::NewDialog::new("pwsh".into(), claude, crate::claude_opts::ClaudeOpts::default());
+        for i in 1..=3 {
+            if i == 2 {
+                super::super::opts_tabs::set(&ctx, "newdlg", super::super::opts_tabs::Tab::Claude);
+            }
+            marks::begin_frame(true, Some(Spot::NewSessionResume));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let target = super::super::folder_picker::Target::Windows;
+                let _ = super::super::dialogs::new_dialog_ui(ctx, &mut d, &shells, &[], true, &Default::default(), target, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::NewSessionResume);
+        if claude {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Claude-Sitzung, Reiter Claude: Ziel gemeldet");
+        } else {
+            assert!(seen.is_none(), "Terminal ohne Claude: keine Auswahl, kein Ziel");
         }
     }
     marks::begin_frame(false, None);

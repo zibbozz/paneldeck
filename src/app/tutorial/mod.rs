@@ -560,7 +560,7 @@ impl App {
     fn tut_prep(&mut self, ctx: &egui::Context, preps: &[Prep]) {
         // Den Dialog „Neue Sitzung“ eines vorigen Schritts (#422) nicht in den nächsten mitnehmen.
         let ours = std::mem::take(&mut self.tut.new_dialog);
-        if ours && !preps.contains(&Prep::NewDialog) {
+        if ours && !preps.contains(&Prep::NewDialog) && !preps.contains(&Prep::NewDialogClaude) {
             self.new_dialog = None;
         }
         // Ebenso den Vorlagen-Editor (#534).
@@ -644,6 +644,21 @@ impl App {
                     if !open {
                         self.editor_svc.find.cancel();
                     }
+                }
+                // Dialog für Claude (#535), Reiter „Claude“: dort steht „Fortsetzen nach Neustart“.
+                Prep::NewDialogClaude => {
+                    match self.new_dialog.as_mut() {
+                        Some(d) => {
+                            d.claude = true;
+                            d.focus = true;
+                            self.tut.new_dialog = ours;
+                        }
+                        None => {
+                            self.new_dialog = Some(NewDialog::new(self.settings.default_shell.clone(), true, self.dialog_claude_opts()));
+                            self.tut.new_dialog = true;
+                        }
+                    }
+                    super::opts_tabs::set(ctx, "newdlg", super::opts_tabs::Tab::Claude);
                 }
                 Prep::NewDialog => {
                     // Wie „+“ in der Seitenleiste, aber immer ohne Claude: nur dann zeigt der Dialog das Feld „Startbefehl“.
