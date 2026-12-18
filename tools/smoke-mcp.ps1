@@ -443,6 +443,14 @@ try {
   $wq = Tool 'wait_for_output' @{ session = $sid; pattern = 'smoke-gibt-es-nie-460'; quiet_ms = 300; timeout_secs = 10 } 20000
   Check 'wait_for_output bei Lesen: ruhiges Terminal -> quiet, Cursor (#460)' (-not $wq.err -and $wq.data.matched -eq $false -and $wq.data.reason -in @('quiet', 'timeout') -and $wq.data.cursor -match '^pd1\.') $wq.text
   Check 'wait_for_output: session und process zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_output' @{ session = $sid; process = 1; pattern = 'x' })) -eq 'bad_args')
+  # #574: Fensternummern bei Stufe Lesen (window bleibt ab 0, window_id zaehlt ab 1)
+  $lw = Tool 'list_windows'
+  Check 'list_windows: ein Fenster, Hauptfenster = 1, Reiter terminals (#574)' (-not $lw.err -and @($lw.data.windows).Count -eq 1 -and $lw.data.windows[0].window_id -eq 1 -and $lw.data.windows[0].main -eq $true -and $lw.data.windows[0].tab -eq 'terminals' -and $lw.data.windows[0].yours -eq $false) $lw.text
+  Check 'list_windows: nennt weder Titel noch Projekt (#574)' (@($lw.data.windows[0].PSObject.Properties.Name | Where-Object { $_ -notin @('window_id', 'main', 'tab', 'foreground', 'yours') }).Count -eq 0) $lw.text
+  $g574 = Tool 'get_session' @{ session = $sid }
+  Check 'get_session: window 0 und window_id 1 (#574)' ($g574.data.window -eq 0 -and $g574.data.window_id -eq 1) $g574.text
+  $wi = Tool 'whoami'
+  Check 'whoami ausserhalb: window_id null (#574)' ($wi.data.PSObject.Properties.Name -contains 'window_id' -and $null -eq $wi.data.window_id) $wi.text
   Check 'get_usage' (-not (Tool 'get_usage').err)
   Check 'search_history' (-not (Tool 'search_history' @{ query = 'smoke-test-gibt-es-nicht-xyz' }).err)
   Check 'send_text verboten' ((Code (Tool 'send_text' @{ session = $sid; text = 'x' })) -eq 'forbidden')
@@ -888,7 +896,13 @@ $wait
     $wireOk = @{ model = 'Smoke Model'; cwd = "$proj"; ctx_used = 120000; ctx_size = 1000000; ctx_percent = 12; five_hour = @{ percent = 37.5; resets_at = ($now + 3600) }; seven_day = @{ percent = 12; resets_at = ($now + 86400) } }
     Status-Msg @{ junk = 1 } $cid 'falsches-token'
     Check 'Statuszeile (#457): Meldung mit falschem Token wird ignoriert' ($null -eq (Tool 'get_usage').data.claude_limits)
-    Status-Msg $wireOk
+    # Seit 3.12.1 (#572) zaehlen Meldungen nur, solange "Nutzung in der Seitenleiste" an ist (Eintrag statusLine in der
+    # settings.json des Schein-Profils); der Hub liest den Stand hoechstens alle 3 s neu.
+    $slFile = "$($script:iso.Profile)\.claude\settings.json"
+    Start-Sleep 4; Status-Msg $wireOk
+    Check 'Statuszeile: Schalter aus, gueltige Meldung zaehlt nicht (#572)' ($null -eq (Tool 'get_usage').data.claude_limits)
+    [IO.File]::WriteAllText($slFile, (@{ statusLine = [ordered]@{ type = 'command'; command = '"' + ("$work\hub\paneldeck.exe" -replace '\\', '/') + '" --statusline' } } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
+    Start-Sleep 4; Status-Msg $wireOk
     $ul = (Tool 'get_usage').data
     Check 'get_usage (#457): claude_limits.five_hour (used_percent, resets_at, updated_at, stale)' ($ul.claude_limits.five_hour.used_percent -eq 37.5 -and $ul.claude_limits.five_hour.resets_at -eq ($now + 3600) -and $ul.claude_limits.five_hour.updated_at -gt 0 -and $ul.claude_limits.five_hour.stale -eq $false) ($ul | ConvertTo-Json -Compress -Depth 6)
     Check 'get_usage (#457): claude_limits.seven_day' ($ul.claude_limits.seven_day.used_percent -eq 12 -and $ul.claude_limits.seven_day.stale -eq $false)
@@ -917,6 +931,9 @@ $wait
     Check 'Statuszeile (#457): Reset-Zeit weit in der Zukunft wird ignoriert' ((Tool 'get_usage').data.claude_limits.five_hour.resets_at -eq ($now + 3600) -and (Tool 'get_usage').data.claude_limits.seven_day.resets_at -eq ($now + 86400))
     Status-Msg @{ model = 'Evil <b>; `rm`!' }
     Check 'Statuszeile (#457): Modellname nur mit einfachen Zeichen' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Evil b rm') ((Tool 'get_usage' @{ session = $cid }).data.statusline | ConvertTo-Json -Compress)
+    Remove-Item -LiteralPath $slFile
+    Start-Sleep 4; Status-Msg @{ model = 'Nach dem Ausschalten' }
+    Check 'Statuszeile: nach dem Ausschalten verschwinden die Angaben und kommen nicht wieder (#572)' ($null -eq (Tool 'get_usage').data.claude_limits -and $null -eq (Tool 'get_usage' @{ session = $cid }).data.statusline) (Tool 'get_usage').text
     # #260: Meldungen ohne bzw. mit fremdem Schluessel oder aus einer anderen Konversation aendern den Status nicht.
     $stOf = { ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $cid }).status }
     Hook 'Notification' @{ notification_type = 'permission_prompt'; message = 'gefaelscht' } ''; Start-Sleep 0.5
@@ -2014,7 +2031,17 @@ c.close()
     extra_windows = @([ordered]@{ id = 2; tab = 'terminals'; project = 1; focused = 900 })
   }
   [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+  # Nur fuer diesen Abschnitt: Agenten duerfen Dateien oeffnen (editor_open mit window_id, #574); danach wieder zurueckgesetzt.
+  $w3Ed = $null
+  $w3Set = { param($ed)
+    $f = "$data\settings.json"; $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    if ($null -eq $ed) { $j.PSObject.Properties.Remove('editor') } else { $j | Add-Member -Force editor $ed }
+    [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  }
+  if (Test-Path "$data\settings.json") { $w3Ed = ([IO.File]::ReadAllText("$data\settings.json").TrimStart([char]0xFEFF) | ConvertFrom-Json).editor }
+  $script:prestart = { & $w3Set ([pscustomobject]@{ agent_open = $true }) }
   Set-Level 'Control' -Tray
+  $script:prestart = $null
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 4
   $w2 = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq 900 })
@@ -2027,6 +2054,40 @@ c.close()
   $kx = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Von-aussen-F' }
   Check 'create_session von aussen: Hauptfenster (window = 0)' (((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $kx.data.id }).window -eq 0)
   [void](InA 'close_session' @{ session = $K2 }); [void](Tool 'close_session' @{ session = $kx.data.id })
+  # #574: Fensternummern nach aussen ab 1 (gespeichertes Fenster 2 = #3), Ziel ueber window_id, unbekannte Nummer legt nichts an
+  $lw = Tool 'list_windows'
+  Check 'list_windows: Hauptfenster 1 und wiederhergestelltes Fenster 3 (#574)' ((@($lw.data.windows | ForEach-Object window_id) -join ',') -eq '1,3' -and $lw.data.windows[1].main -eq $false) $lw.text
+  Check 'list_sessions: window_id = window + 1 (#574)' ($w2.window_id -eq 3) ($w2 | ConvertTo-Json -Compress)
+  $lwA = InA 'list_windows' @{}
+  Check 'list_windows aus Fenster 3: yours nur dort (#574)' ((@($lwA.structuredContent.windows | Where-Object yours | ForEach-Object window_id) -join ',') -eq '3') ($lwA | ConvertTo-Json -Compress -Depth 6)
+  $wa = InA 'whoami' @{}
+  Check 'whoami aus Fenster 3: window_id 3 (#574)' ($wa.structuredContent.window_id -eq 3) ($wa | ConvertTo-Json -Compress -Depth 6)
+  $kw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Von-aussen-W3'; window_id = 3 }
+  $kwL = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $kw.data.id }
+  Check 'create_session window_id = 3 von aussen: dort angelegt, Projekt wie sonst (#574)' (-not $kw.err -and $kw.data.window_id -eq 3 -and $kwL.window -eq 2 -and $kwL.project -eq 'Standard') $kw.text
+  $km = InA 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'A-nach-1'; window_id = 1 }
+  Check 'create_session window_id = 1 aus Fenster 3: Hauptfenster, weiter Kind des Agenten (#574)' ($km.structuredContent.window_id -eq 1 -and $km.structuredContent.parent -eq 900) ($km | ConvertTo-Json -Compress -Depth 5)
+  [void](InA 'close_session' @{ session = $km.structuredContent.id }); [void](Tool 'close_session' @{ session = $kw.data.id })
+  $n0 = @((Tool 'list_sessions').data.sessions).Count
+  $uw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Nirgends'; window_id = 2 }
+  Check 'create_session unbekannte window_id -> window_not_found, Hinweis auf list_windows (#574)' ((Code $uw) -eq 'window_not_found' -and $uw.text -match 'list_windows' -and $uw.data.error.reason -eq 'window_not_found') $uw.text
+  foreach ($bad in @(0, -1, '3', 1.5)) {
+    Check "create_session window_id = $bad ($($bad.GetType().Name)) -> bad_args (#574)" ((Code (Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; window_id = $bad })) -eq 'bad_args')
+  }
+  Check 'create_session mit falscher window_id legt nichts an (#574)' (@((Tool 'list_sessions').data.sessions).Count -eq $n0)
+  # Zuletzt, weil Fenster 3 danach den Editor statt des Terminal Hub zeigt: Datei dort zeigen, Fenster 1 behaelt seinen Reiter.
+  $w3File = "$work\fenster3.txt"; [IO.File]::WriteAllText($w3File, "eins`r`n", (New-Object Text.UTF8Encoding $false))
+  $tabs0 = @((Tool 'list_windows').data.windows)
+  $tab1 = ($tabs0 | Where-Object { $_.window_id -eq 1 }).tab
+  Check 'list_windows: Fenster 3 zeigt vorher nicht den Editor (#574)' ($tab1 -and $tab1 -ne 'editor' -and ($tabs0 | Where-Object { $_.window_id -eq 3 }).tab -eq 'terminals') ($tabs0 | ConvertTo-Json -Compress)
+  Check 'editor_open unbekannte window_id -> window_not_found (#574)' ((Code (Tool 'editor_open' @{ path = $w3File; show = $true; window_id = 2 })) -eq 'window_not_found')
+  $eo3 = Tool 'editor_open' @{ path = $w3File; show = $true; window_id = 3 }
+  $tabs1 = @((Tool 'list_windows').data.windows)
+  Check 'editor_open window_id = 3, show: Fenster 3 zeigt den Editor, Reiter von Fenster 1 unveraendert (#574)' (-not $eo3.err -and ($tabs1 | Where-Object { $_.window_id -eq 3 }).tab -eq 'editor' -and ($tabs1 | Where-Object { $_.window_id -eq 1 }).tab -eq $tab1) "$($eo3.text) $($tabs1 | ConvertTo-Json -Compress)"
+  # Spuren fuer die folgenden Abschnitte entfernen: Schalter zurueck, die offene Datei vergessen.
+  Stop-Hub
+  & $w3Set $w3Ed
+  Remove-Item -LiteralPath "$data\editor-state.json" -ErrorAction SilentlyContinue
 
   Write-Host "== Chat-Sitzung (#63): Wiederherstellung aus state.json, kind/model, Terminal-Werkzeuge" -ForegroundColor Cyan
   Stop-Hub
@@ -2070,7 +2131,7 @@ c.close()
   # Je Sitzung ein eigener Arbeitsordner (die Zeilen in calls.txt unterscheiden sich an cwd=). Konversationen liegen im
   # Schein-Profil unter .claude\projects\<Ordnername> (wie Claude Code: alles ausser a-z A-Z 0-9 wird '-').
   $rsDirs = @{}
-  foreach ($n in 'r302-cont', 'r302-empty', 'r302-pick', 'r302-off') { $rsDirs[$n] = (New-Item -ItemType Directory -Force "$work\$n").FullName.TrimEnd('\') }
+  foreach ($n in 'r302-cont', 'r302-empty', 'r302-pick', 'r302-off', 'r535-own', 'r535-gone', 'r535-noid') { $rsDirs[$n] = (New-Item -ItemType Directory -Force "$work\$n").FullName.TrimEnd('\') }
   $slugOf = { param($p) $p -replace '[^A-Za-z0-9]', '-' }
   $u8r = New-Object Text.UTF8Encoding $false
   foreach ($n in 'r302-cont', 'r302-off') {
@@ -2078,13 +2139,28 @@ c.close()
     New-Item -ItemType Directory -Force $pd | Out-Null
     [IO.File]::WriteAllText((Join-Path $pd "$([guid]::NewGuid()).jsonl"), '{"type":"user","message":{"role":"user","content":"smoke 302"}}' + "`n", $u8r)
   }
+  # #535 (Eigene Konversation fortsetzen): A und B teilen sich einen Ordner, in dem eine dritte Konversation die neueste ist;
+  # die von R535-Gone ist geloescht (ihr Ordner projects ist lesbar), von R535-NoId ist keine ID bekannt.
+  $id535 = @{ A = "$([guid]::NewGuid())"; B = "$([guid]::NewGuid())"; Neu = "$([guid]::NewGuid())"; Gone = "$([guid]::NewGuid())" }
+  $file535 = { param($n, $id) Join-Path (Join-Path "$($script:iso.Profile)\.claude\projects" (& $slugOf $rsDirs[$n])) "$id.jsonl" }
+  foreach ($x in @(@('r535-own', $id535.A), @('r535-own', $id535.B), @('r535-own', $id535.Neu), @('r535-gone', "$([guid]::NewGuid())"), @('r535-noid', "$([guid]::NewGuid())"))) {
+    $f535 = & $file535 $x[0] $x[1]; New-Item -ItemType Directory -Force (Split-Path $f535) | Out-Null
+    [IO.File]::WriteAllText($f535, '{"type":"user","message":{"role":"user","content":"smoke 535"}}' + "`n", $u8r)
+    if ($x[1] -ne $id535.Neu) { (Get-Item -LiteralPath $f535).LastWriteTime = (Get-Date).AddHours(-1) }
+  }
+  $own535 = { param($i, $name, $dir, $conv)
+    $o = [ordered]@{ id = $i; name = $name; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs[$dir]; project = 1; claude = $true; claude_resume_mode = 'own' }
+    if ($conv) { $o.claude_session = $conv; $o.claude_started = $true; $o.transcript = (& $file535 $dir $conv) }
+    $o }
   $st = [ordered]@{
     sessions = @(
       [ordered]@{ id = 970; name = 'R302-Cont'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-cont']; project = 1; claude = $true },
       [ordered]@{ id = 971; name = 'R302-Empty'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-empty']; project = 1; claude = $true },
       [ordered]@{ id = 972; name = 'R302-Pick'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-pick']; project = 1; claude = $true; claude_resume_mode = 'pick' },
-      [ordered]@{ id = 973; name = 'R302-Off'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-off']; project = 1; claude = $true; claude_continue = $false; claude_resume_mode = 'off' })
-    next_id = 974; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+      [ordered]@{ id = 973; name = 'R302-Off'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-off']; project = 1; claude = $true; claude_continue = $false; claude_resume_mode = 'off' },
+      (& $own535 974 'R535-A' 'r535-own' $id535.A), (& $own535 975 'R535-B' 'r535-own' $id535.B),
+      (& $own535 976 'R535-Gone' 'r535-gone' $id535.Gone), (& $own535 977 'R535-NoId' 'r535-noid' ''))
+    next_id = 978; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
   }
   [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), $u8r)
   Set-Level 'Control' -Tray
@@ -2110,6 +2186,19 @@ c.close()
   Check 'Programmstart, Auswaehlen ohne Konversation: ohne Rueckfrage neu (#302)' ($lp -and $lp -notmatch '--cont|--sess|--resu') "line='$lp'"
   $lo = & $lineOf 'r302-off' 973
   Check 'Programmstart, Aus: neu trotz Konversation im Ordner (#302)' ($lo -and $lo -notmatch '--cont|--sess|--resu') "line='$lo'"
+  # #535: die Befehlszeile steht im Terminal der Sitzung (zwei Sitzungen teilen sich den Ordner, cwd= reicht hier nicht).
+  $scr535 = { param($sid)
+    for ($w = 0; $w -lt 40; $w++) {
+      $x = (Tool 'read_terminal' @{ session = $sid; lines = 60 }).data.text -replace '\s+', ''
+      if ($x -match 'FakeClaude') { return $x }
+      Start-Sleep -Milliseconds 500
+    }
+    $x }
+  $a5 = & $scr535 974; $b5 = & $scr535 975; $g5 = & $scr535 976; $n5 = & $scr535 977
+  Check 'Eigene Konversation: A setzt im geteilten Ordner A fort (--resume, nicht --continue) (#535)' ($a5 -match "--resume$($id535.A)" -and $a5 -notmatch '--continue') $a5
+  Check 'Eigene Konversation: B setzt im geteilten Ordner B fort (#535)' ($b5 -match "--resume$($id535.B)" -and $b5 -notmatch '--continue') $b5
+  Check 'Eigene Konversation geloescht: neu, weder --resume noch --continue (#535)' ($g5 -match 'FakeClaude' -and $g5 -notmatch '--resume|--continue') $g5
+  Check 'Eigene Konversation ohne bekannte ID: wie Fortsetzen (--continue) (#535)' ($n5 -match '--continue' -and $n5 -notmatch '--resume') $n5
   # #455: wie die Claude-Sitzungen zurueckkamen (fortgesetzt bzw. neu); geprueft nach dem Beenden unten.
   $rl = @((Tool 'list_sessions').data.sessions)
   $script:r455 = @{ cont = ($rl | Where-Object { $_.id -eq 970 }).restored_as; off = ($rl | Where-Object { $_.id -eq 973 }).restored_as }
@@ -2118,6 +2207,8 @@ c.close()
   $sj = [IO.File]::ReadAllText("$data\state.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
   $sp = $sj.sessions | Where-Object { $_.id -eq 972 }; $so = $sj.sessions | Where-Object { $_.id -eq 973 }; $sc = $sj.sessions | Where-Object { $_.id -eq 970 }
   Check 'state.json: claude_resume_mode bleibt (pick/off), claude_continue fuer aeltere Versionen (#302)' ($sp.claude_resume_mode -eq 'pick' -and $so.claude_resume_mode -eq 'off' -and $so.claude_continue -eq $false -and $null -eq $sc.claude_resume_mode) ($sj.sessions | ConvertTo-Json -Compress -Depth 4)
+  $s5 = @{}; foreach ($i in 974, 975) { $s5[$i] = $sj.sessions | Where-Object { $_.id -eq $i } }
+  Check 'state.json: Modus own und die IDs von A und B bleiben, claude_continue nicht false (#535)' ($s5[974].claude_resume_mode -eq 'own' -and $s5[974].claude_session -eq $id535.A -and $s5[975].claude_session -eq $id535.B -and $s5[974].claude_continue -ne $false) ($s5[974] | ConvertTo-Json -Compress)
   Check 'list_sessions nach Programmstart (#455): Claude fortgesetzt = restored_as claude_resumed' ($script:r455.cont -eq 'claude_resumed' -and $script:r455.off -eq 'claude_new') "cont=$($script:r455.cont) off=$($script:r455.off)"
 
   Write-Host "== Herkunft und Wiederherstellung nach Neustart (#450, #455)" -ForegroundColor Cyan
@@ -2905,7 +2996,7 @@ c.close()
       $me = @((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $c.data.id })
       Check "ConPTY: list_sessions console_host = $want ($sh)" ($me.Count -eq 1 -and $me[0].console_host -eq $want) ($me | ConvertTo-Json -Compress)
       $r = Tool 'run_command' @{ session = $c.data.id; command = 'echo conpty-ok'; timeout_secs = 25 }
-      Check "ConPTY: run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'conpty-ok') "out='$($r.data.output)' q=$($r.data.quality)"
+      Check "ConPTY: run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'conpty-ok') "out='$($r.data.output)' q=$($r.data.quality) $($r.text)"
       $r = Tool 'run_command' @{ session = $c.data.id; command = 'cmd /c exit 4'; timeout_secs = 25 }
       if ($sh -eq 'cmd') { Check 'ConPTY: run_command cmd (Befehl beendet)' ($r.data.finished) $r.text }
       else { Check 'ConPTY: run_command powershell (Exit-Code 4)' ($r.data.exit_code -eq 4) $r.text; Test-WrapWidth $c.data.id $sh 'ConPTY: ' }
@@ -2969,7 +3060,10 @@ c.close()
       }
     }
     # WSL (falls eine Distribution eingerichtet ist; docker-desktop-Distributionen haben keine Shell).
-    $distro = @(& wsl.exe -l -q 2>$null | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' }) | Select-Object -First 1
+    # Ohne WSL meldet wsl.exe das auf stderr (bricht mit ErrorActionPreference Stop ab) und stdout (kein Distributionsname).
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $distros = @(& wsl.exe -l -q 2>$null | ForEach-Object { "$_".Replace("`0", '').Trim() }); if ($LASTEXITCODE) { $distros = @() } } catch { $distros = @() } finally { $ErrorActionPreference = $eap }
+    $distro = $distros | Where-Object { $_ -and $_ -notmatch '\s' -and $_ -notlike 'docker-desktop*' } | Select-Object -First 1
     if ($distro) {
       $w = Tool 'create_session' @{ shell = "wsl:$distro"; cwd = "$plant"; name = 'smoke-conpty-wsl' }
       Check "ConPTY: create_session wsl:$distro" (-not $w.err) $w.text
@@ -3305,6 +3399,13 @@ c.close()
   $oa = Tool 'editor_open' @{ path = $edA }
   $A = $oa.data.doc
   Check 'Editor: editor_open oeffnet die Datei in einem neuen Tab' (-not $oa.err -and $A -and $oa.data.already_open -eq $false -and $oa.data.opened_by_agent -eq $true -and $oa.data.eol -eq 'crlf') $oa.text
+  # #574: window_id wird vor dem Oeffnen geprueft (auch ohne show); mit show wechselt der Reiter des genannten Fensters
+  $edW = Join-Path $edDir 'fenster574.txt'; [IO.File]::WriteAllText($edW, 'w')
+  foreach ($sh574 in @($false, $true)) {
+    Check "Editor: editor_open unbekannte window_id -> window_not_found (show = $sh574, #574)" ((Code (Tool 'editor_open' @{ path = $edW; window_id = 9; show = $sh574 })) -eq 'window_not_found')
+  }
+  Check 'Editor: editor_open window_id = 0 -> bad_args (#574)' ((Code (Tool 'editor_open' @{ path = $edW; window_id = 0 })) -eq 'bad_args')
+  Check 'Editor: nach window_not_found ist nichts offen (#574)' (@((Tool 'editor_list').data.docs | Where-Object { $_.path -match 'fenster574' }).Count -eq 0)
   $oa2 = Tool 'editor_open' @{ path = $edA.ToUpper() }
   Check 'Editor: zweites editor_open (andere Schreibweise) -> derselbe Tab, already_open' ($oa2.data.doc -eq $A -and $oa2.data.already_open -eq $true) $oa2.text
   $rd = Tool 'editor_read' @{ doc = $A }

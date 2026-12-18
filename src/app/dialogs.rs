@@ -1417,6 +1417,8 @@ pub(super) fn new_dialog_ui(
                             ui.label(lang.t("Fortsetzen nach Neustart", "Resume after restart"));
                             let r = session_settings::conv_combo(ui, "newdlg_conv", conv, lang);
                             dlg_mark(ui, "conv", &r);
+                            // Ziel des Tutorial-Schritts `claude.resume_own` (#535).
+                            let _ = r.spot(Spot::NewSessionResume);
                             ui.end_row();
                         },
                         |ui| {
@@ -1981,6 +1983,7 @@ mod layout_tests {
         assert_eq!((ConvChoice::Resume.continue_last(), ConvChoice::Resume.mode()), (false, ResumeMode::Continue));
         assert_eq!((ConvChoice::ContinueLast.continue_last(), ConvChoice::ContinueLast.mode()), (true, ResumeMode::Continue));
         assert_eq!((ConvChoice::Pick.continue_last(), ConvChoice::Pick.mode()), (false, ResumeMode::Pick));
+        assert_eq!((ConvChoice::Own.continue_last(), ConvChoice::Own.mode()), (false, ResumeMode::Own));
         assert_eq!((ConvChoice::AlwaysNew.continue_last(), ConvChoice::AlwaysNew.mode()), (false, ResumeMode::Off));
         for c in ConvChoice::ALL {
             assert_eq!(ConvChoice::of(c.mode(), c.continue_last()), c);

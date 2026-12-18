@@ -421,6 +421,8 @@ const OWN_TOOLS: &[&str] = &[
     // Überblick (#460): filtert Sitzungen und Prozesse selbst (wie `list_sessions`/`list_processes`).
     "overview",
     "list_sessions",
+    // Offene Fenster (#574): nur Nummer, Reiter und Vordergrund, nie Titel oder Projekte.
+    "list_windows",
     "screenshot",
     "create_session",
     "list_processes",

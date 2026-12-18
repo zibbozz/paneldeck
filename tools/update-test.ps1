@@ -52,7 +52,7 @@ function Install($setup, [string]$label) {
   try { $p = Start-Process $setup -ArgumentList '/S', "/D=$inst" -PassThru; if (-not $p.WaitForExit(120000)) { $p.Kill(); return -999 }; return $p.ExitCode }
   finally { Exit-IsolatedTestEnv $iso }
 }
-function Reg($path, $name = $null) { if ($name) { (Get-ItemProperty $path -Name $name -ErrorAction SilentlyContinue).$name } else { (Get-Item $path -ErrorAction SilentlyContinue).GetValue('') } }
+function Reg($path, $name = $null) { if ($name) { (Get-ItemProperty $path -Name $name -ErrorAction SilentlyContinue).$name } else { $k = Get-Item $path -ErrorAction SilentlyContinue; if ($k) { $k.GetValue('') } } }
 # Nur die Nutzerdaten (nicht instance.lock/ipc.json u. ä., die ein laufender Hub hält).
 function Hashes($dir) { $h = @{}; Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'settings.json','state.json','prompts.json' -or $_.DirectoryName -like '*\themes' } | ForEach-Object { $h[$_.FullName.Substring($dir.Length)] = (Get-FileHash $_.FullName).Hash }; $h }
 function SameHashes($a, $b) { ($a.Keys.Count -eq $b.Keys.Count) -and -not ($a.Keys | Where-Object { $a[$_] -ne $b[$_] }) }
@@ -94,7 +94,8 @@ try {
   Check 'paneldeck.exe vorhanden' (Test-Path "$inst\paneldeck.exe")
   $oldExeHash = (Get-FileHash "$inst\paneldeck.exe").Hash
   $oldVersion = Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck' 'DisplayVersion'
-  Check 'Kontextmenü (alt) angelegt' ([bool](Reg 'HKCU:\Software\Classes\Directory\shell\Paneldeck'))
+  # Seit 3.11.0 (#525) eine Gruppe mit PaneldeckCommand und Untereinträgen, davor flache Einträge.
+  Check 'Kontextmenü (alt) angelegt' ([bool]((Reg 'HKCU:\Software\Classes\Directory\shell\Paneldeck' 'PaneldeckCommand') -or (Reg 'HKCU:\Software\Classes\Directory\shell\Paneldeck')))
   Check 'Desktop-Verknüpfung im Schein-Profil' (Test-Path (Join-Path $prof 'Desktop\Paneldeck.lnk'))
   Check 'Autostart standardmäßig aus' (-not (Reg $runKey 'Paneldeck'))
 
@@ -121,8 +122,8 @@ try {
   Check 'Version in der Programmliste aktualisiert' ((Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck' 'DisplayVersion') -ne $oldVersion)
   Check 'Einstellungen/Sitzungen/Prompts/Themes unverändert' (SameHashes $dataBefore (Hashes $data))
   Check 'Autostart bleibt erhalten' ((Reg $runKey 'Paneldeck') -eq $runVal)
-  Check 'Kontextmenü bleibt (Ordner)' ((Reg 'HKCU:\Software\Classes\Directory\shell\Paneldeck\command') -like "*$inst\paneldeck.exe*--open*")
-  Check 'Kontextmenü bleibt (Hintergrund, mit Claude)' ((Reg 'HKCU:\Software\Classes\Directory\Background\shell\PaneldeckClaude\command') -like '*--claude*')
+  Check 'Kontextmenü bleibt (Ordner)' ((Reg 'HKCU:\Software\Classes\Directory\shell\Paneldeck\shell\01terminal\command') -like "*$inst\paneldeck.exe*--open*")
+  Check 'Kontextmenü bleibt (Hintergrund, mit Claude)' ((Reg 'HKCU:\Software\Classes\Directory\Background\shell\Paneldeck\shell\02claude\command') -like '*--claude*')
   Check 'Deinstaller vorhanden' (Test-Path "$inst\Uninstall.exe")
   Check 'Lizenzen installiert (LICENSE, THIRD_PARTY_LICENSES.txt, licenses)' ((Test-Path "$inst\LICENSE") -and (Test-Path "$inst\THIRD_PARTY_LICENSES.txt") -and (Test-Path "$inst\licenses\LICENSE-Cascadia.txt"))
   Check 'Mitgelieferte ConPTY installiert (conpty.dll, OpenConsole.exe, Lizenz, NOTICE)' ((Test-Path "$inst\conpty.dll") -and (Test-Path "$inst\OpenConsole.exe") -and (Test-Path "$inst\licenses\LICENSE-ConPTY.txt") -and (Test-Path "$inst\licenses\NOTICE-ConPTY.md"))

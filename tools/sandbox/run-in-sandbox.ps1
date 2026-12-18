@@ -54,7 +54,7 @@ try {
   # ------------------------------------------------------------------ A
   Note '== A: tools\update-test.ps1'
   $utArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'tools\update-test.ps1'), '-Old', $old, '-New', $new, '-TempRoot', 'C:\pdtmp')
-  if ($cfg.full) { $utArgs += @('-Full', $newFull) }
+  if ($cfg.full) { $utArgs += @('-Full', $newFull, '-Sd') }
   $utArgs += @('-Exe', (Join-Path $in 'paneldeck.exe'))
   if (Test-Path (Join-Path $in 'paneldeck-ls.exe')) { $utArgs += @('-Ls', (Join-Path $in 'paneldeck-ls.exe')) }
   New-Item -ItemType Directory -Force 'C:\pdtmp' | Out-Null
