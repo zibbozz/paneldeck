@@ -8,10 +8,16 @@
 //! Sitzungen (Programmstart) kommen nacheinander an die Reihe. Bis dahin hat die Sitzung keinen Prozess
 //! (`Entry::pick_pending`; im Bereich: „Auswahl zeigen“, „Ohne Auswahl neu starten“; die Suche darf 15 s dauern). Über MCP gibt es keinen Weg, die Auswahl auszulösen: Starts ohne vorherige Auswahl beginnen
 //! in diesem Modus neu (`session_settings::launch_start`).
+//!
+//! Dasselbe Warten ohne Dialog gibt es für „Eigene Konversation fortsetzen“ in WSL-Sitzungen (#535): Ob die eigene
+//! Konversation noch da ist, wird im Hintergrund auf der Linux-Seite geprüft (`begin_pick`, `scan_own`, `finish_own`);
+//! das Ergebnis entscheidet über `--resume` oder einen neuen Start mit Hinweis (`claude_command`). Windows prüft dort direkt.
 
 use super::*;
 use crate::history::ConvItem;
-use std::path::PathBuf;
+use crate::state::ResumeMode;
+use session_settings::OwnFile;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -38,12 +44,22 @@ fn origin_of(meta: &SessionMeta) -> Origin {
     (meta.shell_id.clone(), meta.cwd.clone())
 }
 
+/// Ergebnis der Hintergrundsuche.
+enum Found {
+    /// Konversationen des Ordners (Auswahl).
+    Items(Vec<ConvItem>),
+    /// Gibt es die eigene Konversation noch (#535)?
+    Own(OwnFile),
+}
+
 /// Eine Sitzung, die vor ihrem Start auf die Auswahl wartet.
 struct PickJob {
     id: u64,
     /// Programmstart (Scrollback wiederherstellen) statt Neu laden.
     restore: bool,
-    rx: Option<Receiver<Vec<ConvItem>>>,
+    /// Keine Auswahl: nur prüfen, ob die eigene Konversation (WSL) noch da ist (#535).
+    own: bool,
+    rx: Option<Receiver<Found>>,
     items: Option<Vec<ConvItem>>,
     started: Instant,
     origin: Origin,
@@ -149,6 +165,41 @@ pub(super) fn wsl_projects_dir(distro: &str, home: &str, cwd: &str) -> Option<Pa
     Some(PathBuf::from(crate::wsl::linux_to_unc(distro, &projects)).join(crate::history::project_slug(&linux)?))
 }
 
+/// Was für die Prüfung der eigenen Konversation in WSL bekannt ist (#535).
+struct OwnCheck {
+    id: String,
+    /// Von den Hooks gemeldeter Pfad (`meta.transcript`, schon als Windows-Pfad).
+    reported: String,
+    /// Profil, Sitzung oder Paneldeck setzen `CLAUDE_CONFIG_DIR`.
+    custom_config: bool,
+    /// Die Shell läuft als anderer Benutzer (`wsl.exe -u`).
+    other_user: bool,
+}
+
+/// Startet `wsl.exe` mit diesen Argumenten einen anderen Benutzer als den der Distribution?
+fn other_user(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-u" || a == "--user" || a.starts_with("--user="))
+}
+
+/// Gibt es die eigene Konversation auf der Linux-Seite noch (blockiert: nur im Hintergrund)?
+fn scan_own(t: Target, c: &OwnCheck) -> OwnFile {
+    let Target::Wsl { distro, .. } = t else { return OwnFile::Unknown };
+    use crate::wsl::Backend;
+    let be = crate::wsl::WslExe;
+    let Some(distro) = distro.or_else(|| be.default_distro()) else { return OwnFile::Unknown };
+    let projects = be.home(&distro).map(|h| PathBuf::from(crate::wsl::linux_to_unc(&distro, &format!("{}/.claude/projects", h.trim_end_matches('/')))));
+    wsl_own_file(c, projects.as_deref())
+}
+
+/// Entscheidung zu [`scan_own`] ohne WSL (`projects` = `~/.claude/projects` des Standardbenutzers, `None` = unbekannt): Als
+/// anderer Benutzer ist nie sicher, dass die Konversation fehlt (dessen Dateien sieht Windows womöglich nicht).
+fn wsl_own_file(c: &OwnCheck, projects: Option<&Path>) -> OwnFile {
+    match session_settings::own_transcript(&c.reported, &c.id, projects, c.custom_config) {
+        OwnFile::Missing if c.other_user => OwnFile::Unknown,
+        f => f,
+    }
+}
+
 /// Sucht die Konversationen (blockiert: nur im Hintergrund).
 fn scan(t: Target) -> Vec<ConvItem> {
     match t {
@@ -177,8 +228,17 @@ impl App {
     }
 
     /// Name der Sitzung (außer `except`), in der die Konversation `conv` gerade läuft (wie beim Fortsetzen aus dem Verlauf).
-    fn running_in(&self, conv: &str, except: u64) -> Option<String> {
+    pub(super) fn running_in(&self, conv: &str, except: u64) -> Option<String> {
         self.entries.iter().find(|(id, e)| **id != except && e.launched_claude && !e.exited() && e.meta.claude_session == conv).map(|(_, e)| e.display_name())
+    }
+
+    /// Wie [`Self::running_in`], aber für „Eigene Konversation fortsetzen“ (#535): Ist Claude dort beendet und nur noch die
+    /// Shell offen, ist die Konversation frei.
+    pub(super) fn own_running_in(&self, conv: &str, except: u64) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|(id, e)| **id != except && e.launched_claude && !e.exited() && e.meta.claude_session == conv && !e.conversation_free(conv))
+            .map(|(_, e)| e.display_name())
     }
 
     /// Ist das Hauptfenster (mit der Auswahl) gerade nicht zu sehen?
@@ -193,7 +253,11 @@ impl App {
         if entry.is_chat() || !entry.meta.claude || !self.settings.claude_mode {
             return false;
         }
-        if !session_settings::pick_wanted(restore, restart, entry.meta.resume_mode(), self.settings.claude_resume) {
+        let pick = session_settings::pick_wanted(restore, restart, entry.meta.resume_mode(), self.settings.claude_resume);
+        // „Eigene Konversation fortsetzen“ (#535): nur in WSL im Hintergrund prüfen (Windows prüft beim Start selbst).
+        let own = session_settings::own_check_wanted(restore, restart, &entry.meta, self.settings.claude_resume)
+            && matches!(self.pick_target(&entry.meta), Target::Wsl { .. });
+        if !pick && !own {
             return false;
         }
         // Administrator-Sitzungen starten in einem eigenen Fenster bzw. beim Programmstart gar nicht: keine Auswahl.
@@ -203,7 +267,14 @@ impl App {
         let lang = self.settings.language;
         entry.live = None;
         entry.pick_pending = true;
-        entry.error = Some(lang.t("Wartet auf die Auswahl der Konversation (im Hauptfenster) …", "Waiting for the conversation to be chosen (in the main window) …").to_string());
+        entry.error = Some(
+            if own {
+                lang.t("Prüft, ob die eigene Konversation noch da ist (WSL) …", "Checking whether its own conversation still exists (WSL) …")
+            } else {
+                lang.t("Wartet auf die Auswahl der Konversation (im Hauptfenster) …", "Waiting for the conversation to be chosen (in the main window) …")
+            }
+            .to_string(),
+        );
         // Nichts aus dem vorigen Start gilt noch (Status, Hook-Meldungen übrig gebliebener Prozesse).
         entry.status = ClaudeStatus::Unknown;
         entry.clear_status_msg();
@@ -217,11 +288,20 @@ impl App {
         let target = self.pick_target(&entry.meta);
         let (tx, rx) = channel();
         let c = ctx.clone();
+        let check = own.then(|| OwnCheck {
+            id: entry.meta.claude_session.clone(),
+            reported: entry.meta.transcript.clone(),
+            custom_config: std::env::var_os("CLAUDE_CONFIG_DIR").is_some() || self.own_config_dir(&entry.meta),
+            other_user: self.shell_by_id(&entry.meta.shell_id).is_some_and(|s| other_user(&s.args)),
+        });
         std::thread::spawn(move || {
-            let _ = tx.send(scan(target));
+            let _ = tx.send(match check {
+                Some(check) => Found::Own(scan_own(target, &check)),
+                None => Found::Items(scan(target)),
+            });
             c.request_repaint();
         });
-        self.conv_pick.jobs.push(PickJob { id, restore, rx: Some(rx), items: None, started: Instant::now(), origin: origin_of(&entry.meta) });
+        self.conv_pick.jobs.push(PickJob { id, restore, own, rx: Some(rx), items: None, started: Instant::now(), origin: origin_of(&entry.meta) });
         ctx.request_repaint_after(SCAN_TIMEOUT);
         true
     }
@@ -237,30 +317,34 @@ impl App {
         }
         let mut fresh = Vec::new();
         let mut late = Vec::new();
+        // Geprüfte eigene Konversationen (#535): Sitzung, Programmstart, Ergebnis, Herkunft.
+        let mut own_done: Vec<(u64, bool, OwnFile, Origin)> = Vec::new();
         for j in &mut self.conv_pick.jobs {
             let Some(rx) = &j.rx else { continue };
-            match rx.try_recv() {
-                Ok(items) => {
-                    j.rx = None;
-                    if items.is_empty() {
-                        fresh.push((j.id, j.restore));
-                    } else {
-                        j.items = Some(items);
-                    }
-                }
-                Err(TryRecvError::Disconnected) => {
-                    j.rx = None;
-                    fresh.push((j.id, j.restore));
-                }
+            let got = match rx.try_recv() {
+                Ok(found) => Some(found),
+                Err(TryRecvError::Disconnected) => None,
                 Err(TryRecvError::Empty) if j.started.elapsed() >= SCAN_TIMEOUT => {
-                    j.rx = None;
-                    fresh.push((j.id, j.restore));
-                    late.push(j.id);
+                    // Nur die Auswahl meldet die Zeitüberschreitung; die Prüfung der eigenen Konversation zählt als „unbekannt“.
+                    if !j.own {
+                        late.push(j.id);
+                    }
+                    None
                 }
-                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => continue,
+            };
+            j.rx = None;
+            match (got, j.own) {
+                (Some(Found::Items(items)), false) if !items.is_empty() => j.items = Some(items),
+                (Some(Found::Own(r)), true) => own_done.push((j.id, j.restore, r, j.origin.clone())),
+                (None, true) => own_done.push((j.id, j.restore, OwnFile::Unknown, j.origin.clone())),
+                _ => fresh.push((j.id, j.restore)),
             }
         }
-        self.conv_pick.jobs.retain(|j| !fresh.iter().any(|(id, _)| *id == j.id));
+        self.conv_pick.jobs.retain(|j| !fresh.iter().any(|(id, _)| *id == j.id) && !own_done.iter().any(|(id, ..)| *id == j.id));
+        for (id, restore, found, origin) in own_done {
+            self.finish_own(ctx, id, restore, found, origin);
+        }
         let lang = self.settings.language;
         for (id, restore) in fresh {
             if late.contains(&id) {
@@ -307,11 +391,25 @@ impl App {
         e.error = None;
         let resume = resume.filter(|_| origin.is_none_or(|o| *o == origin_of(&e.meta)));
         // Ohne gewählte ID beginnt der Modus „Konversation auswählen“ in `launch_start` immer neu.
-        self.spawn_into(ctx, &mut e, Launch { restore, restart: !restore, continue_last: false, prompt: None, resume_id: resume.as_deref() });
+        self.spawn_into(ctx, &mut e, Launch { restore, restart: !restore, continue_last: false, prompt: None, resume_id: resume.as_deref(), own: None });
         self.entries.insert(id, e);
     }
 
-    /// Knopf „Ohne Auswahl neu starten“ im Bereich einer wartenden Sitzung.
+    /// Prüfung der eigenen Konversation (WSL) fertig (#535): starten. `claude_command` entscheidet mit dem Ergebnis über
+    /// `--resume` oder einen neuen Start mit Hinweis; unbekannt (Zeit, nicht erreichbar) zählt wie vorhanden – dann
+    /// entscheidet `claude --resume` selbst. Wurde der Modus inzwischen geändert, gilt der neue.
+    fn finish_own(&mut self, ctx: &egui::Context, id: u64, restore: bool, found: OwnFile, origin: Origin) {
+        let Some(mut e) = self.entries.remove(&id) else { return };
+        e.error = None;
+        let found = if origin == origin_of(&e.meta) { found } else { OwnFile::Unknown };
+        if e.meta.resume_mode() == ResumeMode::Own || !self.begin_pick(ctx, &mut e, restore, !restore) {
+            self.spawn_into(ctx, &mut e, Launch { restore, restart: !restore, continue_last: false, prompt: None, resume_id: None, own: Some(found) });
+        }
+        self.entries.insert(id, e);
+    }
+
+    /// Knopf „Ohne Auswahl neu starten“ im Bereich einer wartenden Sitzung; im Modus „Eigene Konversation fortsetzen“
+    /// (#535) „Ohne Prüfung fortsetzen“: überspringt nur die Prüfung, `--resume` wird versucht.
     pub(super) fn pick_fresh(&mut self, ctx: &egui::Context, id: u64) {
         if !self.entries.get(&id).is_some_and(|e| e.pick_pending) {
             return;
@@ -434,7 +532,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::ResumeMode;
 
     fn wants(mode: ResumeMode, restore: bool, restart: bool, global: bool) -> bool {
         session_settings::pick_wanted(restore, restart, mode, global)
@@ -450,6 +547,41 @@ mod tests {
         assert_eq!(linux_cwd(r"\\wsl.localhost\Ubuntu\home\u\p", "/home/u").as_deref(), Some("/home/u/p"));
         let d = wsl_projects_dir("Ubuntu", "/home/u", "~/app").unwrap();
         assert_eq!(d, PathBuf::from(r"\\wsl.localhost\Ubuntu\home\u\.claude\projects").join("-home-u-app"));
+    }
+
+    /// #535: Entscheidung für WSL, ohne WSL (Temp-Ordner statt `\\wsl.localhost\…`).
+    #[test]
+    fn the_wsl_check_reports_missing_only_when_sure() {
+        let id = "aaaaaaaa-1111-4111-8111-111111111111";
+        let root = std::env::temp_dir().join(format!("pd-own-wsl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home").join("projects");
+        let cfg = root.join("cfg").join("projects");
+        std::fs::create_dir_all(home.join("-home-u-app")).unwrap();
+        std::fs::create_dir_all(cfg.join("-home-u-app")).unwrap();
+        let file = format!("{id}.jsonl");
+        let in_cfg = cfg.join("-home-u-app").join(&file);
+        let check = |reported: &Path, custom_config, other_user, projects: Option<&Path>| {
+            wsl_own_file(&OwnCheck { id: id.into(), reported: reported.to_string_lossy().into_owned(), custom_config, other_user }, projects)
+        };
+        let none = Path::new("");
+        // Ohne gemeldeten Pfad: „fehlt“ nur beim Standardbenutzer ohne eigenes CLAUDE_CONFIG_DIR und mit lesbarem Ordner
+        assert_eq!(check(none, false, false, Some(&home)), OwnFile::Missing);
+        assert_eq!(check(none, true, false, Some(&home)), OwnFile::Unknown);
+        assert_eq!(check(none, false, true, Some(&home)), OwnFile::Unknown);
+        assert_eq!(check(none, false, false, None), OwnFile::Unknown, "Home unbekannt");
+        assert_eq!(check(none, false, false, Some(&root.join("weg"))), OwnFile::Unknown, "Distribution nicht erreichbar");
+        // Gemeldeter Pfad zuerst: dort gelöscht ist sicher, außer bei einem anderen Benutzer
+        assert_eq!(check(&in_cfg, true, false, Some(&home)), OwnFile::Missing);
+        assert_eq!(check(&in_cfg, true, true, Some(&home)), OwnFile::Unknown);
+        std::fs::write(&in_cfg, "{}").unwrap();
+        assert_eq!(check(&in_cfg, true, false, Some(&home)), OwnFile::Present);
+        assert_eq!(check(&in_cfg, false, true, None), OwnFile::Present);
+        let _ = std::fs::remove_dir_all(&root);
+
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(other_user(&args(&["-d", "Ubuntu", "-u", "root"])) && other_user(&args(&["--user", "root"])));
+        assert!(!other_user(&args(&["-d", "Ubuntu", "--cd", "~"])) && !other_user(&[]));
     }
 
     #[test]

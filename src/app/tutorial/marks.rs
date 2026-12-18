@@ -142,6 +142,8 @@ spots! {
     NewSessionStartup = "dialog.new_session.startup",
     // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“
     NewSessionAdmin = "dialog.new_session.admin",
+    // Fortsetzen nach Neustart (#535, 3.12.1): Auswahl im Dialog „Neue Sitzung“, Reiter „Claude“
+    NewSessionResume = "dialog.new_session.resume",
     // Reiter „Local AI“ (#482, 3.9.0)
     TitlebarLocalAi = "titlebar.local_ai",
     LocalAiViews = "local_ai.views",

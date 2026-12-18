@@ -164,6 +164,8 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     // Projektstruktur (#554 A, 3.12.0): Board lesen, Projekt exportieren (große Antworten)
     "get_board",
     "export_project",
+    // Fenster (#574, 3.12.1): Nummern nachschlagen; schaltet auch die Parameter aus [`WINDOW_PARAMS`] frei
+    "list_windows",
 ];
 
 /// Struktur-Werkzeuge (#554 A): angehakt bringt eines davon auch den Parameter `filter` von `search_tickets` mit.
@@ -184,6 +186,14 @@ pub const IMPORT_PARAMS: [(&str, &[&str]); 4] = [
 
 /// Werkzeug, dessen Haken die [`IMPORT_PARAMS`] einschaltet.
 pub const IMPORT_SWITCH: &str = "create_tickets";
+
+/// Werkzeuge mit `window_id` (#574): Chats sehen den Parameter nur mit angehaktem `list_windows` ([`WINDOW_SWITCH`]) – ohne die
+/// Nummern nützt er nichts, und ohne ihn erscheint alles im Fenster, das den Chat zeigt. Auch hier geht es nur um den Platz im
+/// Prompt, nicht um Rechte (siehe [`IMPORT_PARAMS`]).
+pub const WINDOW_PARAMS: [&str; 2] = ["create_session", "editor_open"];
+
+/// Werkzeug, dessen Haken `window_id` in den [`WINDOW_PARAMS`] einschaltet.
+pub const WINDOW_SWITCH: &str = "list_windows";
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
 pub fn default_off(name: &str) -> bool {
@@ -486,7 +496,8 @@ impl ToolPolicy {
 
     /// Schema eines Paneldeck-Werkzeugs, wie der Chat es bekommt (#554): ohne die [`IMPORT_PARAMS`], solange [`IMPORT_SWITCH`]
     /// nicht angehakt ist (Teil B), und `search_tickets` ohne `filter`, solange kein Werkzeug aus [`STRUCTURE_TOOLS`]
-    /// angehakt ist (Teil A: gespeicherte Filter gehören zu den Struktur-Werkzeugen). Gilt für die Werkzeug-Definitionen,
+    /// angehakt ist (Teil A: gespeicherte Filter gehören zu den Struktur-Werkzeugen); dazu ohne `window_id`, solange
+    /// [`WINDOW_SWITCH`] nicht angehakt ist (#574). Gilt für die Werkzeug-Definitionen,
     /// die Felder im Prompt und die Prüfung der Argumente; der Hub nimmt die Parameter weiter an.
     pub fn chat_schema(&self, name: &str, mut schema: Value) -> Value {
         let mut hidden: Vec<&str> = Vec::new();
@@ -495,6 +506,9 @@ impl ToolPolicy {
         }
         if name == "search_tickets" && !STRUCTURE_TOOLS.iter().any(|t| self.checked(t)) {
             hidden.push("filter");
+        }
+        if WINDOW_PARAMS.contains(&name) && !self.checked(WINDOW_SWITCH) {
+            hidden.push("window_id");
         }
         if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             for k in hidden {
@@ -1421,7 +1435,7 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 48, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 49, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }
@@ -1610,6 +1624,24 @@ mod tests {
                 assert!(props(&on, tool).contains(&k.to_string()), "{tool}.{k}: mit Haken da");
             }
         }
+    }
+
+    /// #574: `window_id` sehen Chats erst mit angehaktem `list_windows`; externe Agenten immer.
+    #[test]
+    fn window_params_follow_the_list_windows_check() {
+        let off = policy(McpLevel::Control, &[], true);
+        let mut on = policy(McpLevel::Control, &[], true);
+        on.cfg.enabled_tools = vec![WINDOW_SWITCH.to_string()];
+        let defs = mcp::tools();
+        for tool in WINDOW_PARAMS {
+            let full = &defs.iter().find(|d| d.name == tool).unwrap().schema;
+            assert!(full["properties"]["window_id"].is_object(), "{tool}: externe Agenten");
+            assert!(off.chat_schema(tool, full.clone())["properties"].get("window_id").is_none(), "{tool}: ohne Haken verborgen");
+            assert_eq!(&on.chat_schema(tool, full.clone()), full, "{tool}: mit Haken da");
+        }
+        // Kein Werkzeug mit `window_id` fehlt in der Liste.
+        let with: Vec<&str> = defs.iter().filter(|d| d.schema["properties"].get("window_id").is_some()).map(|d| d.name).collect();
+        assert_eq!(with.len(), WINDOW_PARAMS.len(), "{with:?}");
     }
 
     fn compact_specs_of(p: &ToolPolicy) {
