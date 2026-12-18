@@ -1246,7 +1246,8 @@ impl App {
                 ui.colored_label(Color32::LIGHT_RED, &self.hooks_msg);
             }
         });
-        // Nutzung in der Seitenleiste (#457): trägt Paneldeck als Statuszeile ein bzw. stellt den früheren Eintrag wieder her.
+        // Nutzung in der Seitenleiste (#457): trägt Paneldeck als Statuszeile ein bzw. stellt den früheren Eintrag wieder her;
+        // für von Paneldeck gestartete WSL-Sitzungen (#572) wirkt derselbe Schalter über deren eigene Settings-Datei (Text: settings_items.rs).
         let mut on = self.statusline_on;
         srow(ui, cx, "claude_statusline", |ui| {
             style::toggle(ui, &mut on);

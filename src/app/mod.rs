@@ -2355,7 +2355,13 @@ impl App {
     /// Sicherung des früheren Befehls noch zu ihrer Prüfsumme?
     fn refresh_statusline(&mut self) {
         let path = hooks::global_settings_path();
+        let was_on = self.statusline_on;
         self.statusline_on = path.as_deref().is_some_and(statusline::installed);
+        if was_on && !self.statusline_on {
+            // Von außen ausgeschaltet (B6): WSL-Dateien und Anzeige wie beim Ausschalten hier aufräumen.
+            hooks::remove_wsl_statusline(&self.dir);
+            self.statusboard = statusline::Board::default();
+        }
         self.statusline_blocked = self.statusline_on && path.as_deref().is_some_and(|p| statusline::previous_command(p, std::slice::from_ref(&self.dir)) == statusline::Previous::Blocked);
         self.statusline_checked = Some(Instant::now());
     }
@@ -2379,6 +2385,8 @@ impl App {
         };
         if !on {
             self.statusboard = statusline::Board::default();
+            // WSL-Sitzungen (#572): die eigenen Settings-Dateien der Distributionen sofort ohne Statuszeile.
+            hooks::remove_wsl_statusline(&self.dir);
         }
         self.refresh_statusline();
     }
@@ -2387,6 +2395,15 @@ impl App {
     fn poll_statusline(&mut self) {
         let msgs: Vec<statusline::Report> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
         if msgs.is_empty() {
+            return;
+        }
+        // Nur bei eingeschaltetem Schalter (B3); der Stand wird höchstens alle paar Sekunden neu gelesen.
+        let mut gate = statusline::gate(self.statusline_on, self.statusline_checked.map(|t| t.elapsed()));
+        if gate == statusline::Gate::Recheck {
+            self.refresh_statusline();
+            gate = statusline::gate(self.statusline_on, Some(Duration::ZERO));
+        }
+        if gate != statusline::Gate::Accept {
             return;
         }
         let now = statusline::now_secs();
@@ -2400,9 +2417,6 @@ impl App {
             }
         }
         self.statusboard.retain_sessions(|id| self.entries.contains_key(&id));
-        if self.statusline_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
-            self.refresh_statusline();
-        }
     }
 
     /// Hat ein Terminal den Tastaturfokus?
@@ -2479,7 +2493,7 @@ impl App {
         let mut c = String::from(style.claude_program());
         if is_wsl {
             // WSL: eigene Hook-Datei mit WSL-Pfad zur .exe (Aufruf über Interop); die globale Windows-Konfiguration gilt dort nicht.
-            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid) {
+            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid, hooks::global_settings_path().as_deref().is_some_and(statusline::installed)) {
                 c += &format!(" --settings {}", crate::quote::quote(kind, &pathfmt::convert(&sid, &f.to_string_lossy())));
             }
         } else if hooks::session_needs_settings(

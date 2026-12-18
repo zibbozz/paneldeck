@@ -2785,3 +2785,35 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und
 - [ ] **WSL:** `create_session` mit Linux-`cwd` und `window_id: 2`, #2 sofort nach dem Aufruf schließen → `window_not_found` oder die Sitzung ist mit #2 geschlossen, nie eine Sitzung ohne Fenster.
 - [ ] **Lokaler Chat** im Agentenmodus, nur in #2 offen: `editor_open {show: true}` → #2 wechselt, #1 nicht. Haken bei `list_windows` (Einstellungen → Modelle → Server & Modelle) aus: das Werkzeug und der Parameter `window_id` fehlen in der Liste; an: beide da.
 - [ ] **Sprachen:** Meldung von `window_not_found` und Tutorial-Schritt „Fenster haben Nummern“ in Deutsch und Englisch.
+
+## 164 · Claude-Nutzung (Limits, Kontext, Modell) in WSL-Sitzungen (#572, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`), Einstellungen → Claude → Hooks: *Nutzung in der Seitenleiste* zunächst **aus**. WSL mit einer Distribution, in der Claude Code läuft (wenn möglich ein Test-Konto/`CLAUDE_CONFIG_DIR` in der Distribution, nicht die echte Konfiguration verändern). Der Ordner `~/.claude` der Distribution wird von Paneldeck nie geändert: vorher/nachher `ls -l` und `sha256sum ~/.claude/settings.json`.
+
+**Maus/Tastatur:**
+
+- [ ] **Aus (Standard):** neue Claude-Sitzung in WSL starten → Datenordner enthält `claude-hooks-wsl-<Distribution>.json` **ohne** `statusLine`; Seitenleiste zeigt keine Balken/Kontext/Modell für diese Sitzung.
+- [ ] **Einschalten:** Schalter an → Windows-`settings.json` bekommt die `statusLine` wie bisher. Eine **bereits laufende** WSL-Sitzung zeigt noch nichts (wirkt erst beim nächsten Start; Tooltip/Hilfetext des Schalters nennt WSL).
+- [ ] **Neue WSL-Sitzung:** `claude-hooks-wsl-<Distribution>.json` enthält jetzt `statusLine` mit einem `sh -c '…' sh '/mnt/…/paneldeck.exe'`-Befehl; Pfad mit Leerzeichen (z. B. `Program Files`) ist korrekt gequotet. Nach der ersten Antwort von Claude: **5h/7d-Balken** oben in der Seitenleiste, **ctx** und **Modell** an der Sitzungszeile; Tooltip der Zeile nennt Ordner. Claude in der Sitzung zeigt unter dem Eingabefeld Paneldecks kurze Zeile (`Modell | ctx … | 5h … | 7d …`), wenn der Nutzer keine eigene Statuszeile hat.
+- [ ] **Eigene Statuszeile in der Distribution:** in `~/.claude/settings.json` der Distribution `statusLine` = ein eigenes Skript setzen (z. B. gibt `echo "mein-status $(date +%T)"` aus). Neue Sitzung: Claude zeigt **deine** Zeile (nicht Paneldecks), die Balken in der Seitenleiste laufen trotzdem. Skript ändern (andere Ausgabe) → schon die nächste Aktualisierung zeigt die neue Ausgabe (ohne Neustart der Sitzung). Skript mit Anführungszeichen, `$`, `%`, Backslash und mehrzeiliger Ausgabe prüfen.
+- [ ] **Leere Ausgabe:** Skript, das nichts ausgibt → Paneldecks eigene Zeile erscheint.
+- [ ] **Paneldeck selbst als Eintrag:** `statusLine` der Distribution = `/mnt/c/…/paneldeck.exe --statusline` → keine Schleife, Claude zeigt Paneldecks Zeile, die Zahlen kommen genau einmal an.
+- [ ] **Hüllskript:** Skript der Distribution ruft intern `/mnt/c/…/paneldeck.exe --statusline` auf und gibt dessen Ausgabe aus → Zahlen werden nicht doppelt gemeldet, kein Hängen, keine Endlosschleife (Prozessliste in WSL prüfen).
+- [ ] **Projekt-Statuszeile:** Projektordner mit eigener `.claude/settings.json` + `statusLine` (Skript schreibt eine Marke in eine Datei) → Paneldeck führt die Projektzeile **nie** aus (Marke erscheint nicht, Prozessliste prüfen). Beobachten und im Bericht festhalten, welche Zeile Claude zeigt (die per `--settings` übergebene hat voraussichtlich Vorrang vor der des Projekts; dann zeigt Claude Paneldecks Zeile bzw. die Nutzerzeile aus der Distribution).
+- [ ] **`disableAllHooks`:** in der `settings.json` der Distribution `"disableAllHooks": true` setzen und beobachten, ob Claude die Statuszeile der `--settings`-Datei trotzdem ausführt (im Bericht festhalten; dann zeigt Claude ggf. keine Zeile).
+- [ ] **Eigenes `[automount] root`:** in `/etc/wsl.conf` z. B. `root = /w/`; Paneldeck neu starten und gleich eine WSL-Claude-Sitzung öffnen (Zwischenspeicher noch leer): Balken kommen trotzdem (Rückfall auf `wslpath -u` mit dem zweiten Argument). Dasselbe mit Paneldeck in einem Ordner mit Leerzeichen und `'` im Namen.
+- [ ] **Paneldeck auf UNC-Pfad / verschoben:** Paneldeck von `\\server\share` starten: `claude-hooks-wsl-*.json` hat Hooks, aber **keine** `statusLine`; die eigene Zeile des Nutzers läuft normal. .exe bei laufender Sitzung verschieben: Statuszeile bleibt leer, nach Neustart der Sitzung wieder da.
+- [ ] **Läuft die Datei zur Laufzeit neu?** Schalter bei laufender WSL-Sitzung an und aus: beobachten und im Bericht festhalten, ob Claude die `--settings`-Datei ohne Neustart neu liest (sicher gilt nur: ab dem nächsten Start).
+- [ ] **Nach dem Ausschalten:** laufende WSL-Sitzung meldet weiter (Claude liest die Datei evtl. nicht neu) – die Seitenleiste bleibt leer und füllt sich nicht wieder. Wird der Eintrag in der Windows-`settings.json` von Hand entfernt, räumt Paneldeck innerhalb weniger Sekunden nach der nächsten Meldung auf.
+- [ ] **Tooltip:** WSL-Sitzung ohne Daten nach dem Einschalten: Tooltip nennt „Sitzung neu starten“; der Hinweis zur Sicherung (`paneldeck-statusline-backup.json`) erscheint bei WSL-Sitzungen nie.
+- [ ] **Kaputte settings.json:** in der Distribution absichtlich kaputtes JSON → Paneldecks Zeile erscheint, kein Fehlertext in Claude. (Danach wiederherstellen.)
+- [ ] **Interop aus:** in `/etc/wsl.conf` `[interop] enabled=false` → Statusbereich von Claude bleibt leer, keine Fehlermeldung, Claude arbeitet normal. (Danach zurücksetzen.)
+- [ ] **Ausschalten:** Schalter aus → `claude-hooks-wsl-*.json` verlieren sofort die `statusLine`; für eine laufende WSL-Sitzung ist das Verschwinden der Zeile sicher erst ab dem nächsten Start (siehe „Läuft die Datei zur Laufzeit neu?“); die Windows-`settings.json` ist wie zuvor. ↺ neben dem Schalter in der Einstellungsliste verhält sich wie Ausschalten.
+- [ ] **Nur WSL:** Schein-Profil ohne `~/.claude` unter Windows: Schalter an → legt `~/.claude/settings.json` mit der `statusLine` an (Windows hat kein Claude); Balken kommen aus WSL-Sitzungen. Ausschalten räumt wieder auf.
+- [ ] **Windows unverändert:** Claude-Sitzung in PowerShell/Git Bash zeigt wie bisher Balken/ctx/Modell; `paneldeck.exe --statusline` ohne `--wsl` verhält sich wie in 3.12.0 (Testplan 125).
+- [ ] **Sprachen:** Text und Tooltip des Schalters in Deutsch und Englisch nennen WSL.
+
+**MCP:**
+
+- [ ] `get_usage` (ohne Parameter) enthält nach der ersten Meldung einer WSL-Sitzung `claude_limits`; mit `session` der WSL-Sitzung `statusline` (Modell, Kontext).
+- [ ] Meldungen anderer Sitzungen/ohne Schlüssel ändern nichts (wie Testplan 125).
