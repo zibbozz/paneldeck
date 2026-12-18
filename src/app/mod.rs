@@ -2541,7 +2541,10 @@ impl App {
         } else {
             // Globale Hooks: nicht die einer anderen paneldeck.exe (kein Schlüssel) und nicht, wenn ein `CLAUDE_CONFIG_DIR`,
             // dessen Wert hier nicht bekannt ist (geheim), woandershin zeigen kann.
-            hooks_set = self.hooks_foreign.is_none() && (!own_config_dir || hooks::profile_config_dir(&env_lines).is_some());
+            // `hooks_global` ist zwischengespeichert: Sind die Hooks seitdem entfernt, meldet sich Claude nicht (dann `--continue`).
+            hooks_set = self.hooks_foreign.is_none()
+                && (!own_config_dir || hooks::profile_config_dir(&env_lines).is_some())
+                && (meta.resume_mode() != state::ResumeMode::Own || hooks::global_settings_path().as_deref().is_some_and(hooks::global_installed));
         }
         // Gespeicherte Optionen nur in harmloser Form übernehmen (state.json ist eine Vertrauensgrenze):
         // geprüfte Startoptionen (#161, #182; Pfade erst hier auf Existenz geprüft und für WSL umgerechnet), gequotet für
