@@ -896,7 +896,13 @@ $wait
     $wireOk = @{ model = 'Smoke Model'; cwd = "$proj"; ctx_used = 120000; ctx_size = 1000000; ctx_percent = 12; five_hour = @{ percent = 37.5; resets_at = ($now + 3600) }; seven_day = @{ percent = 12; resets_at = ($now + 86400) } }
     Status-Msg @{ junk = 1 } $cid 'falsches-token'
     Check 'Statuszeile (#457): Meldung mit falschem Token wird ignoriert' ($null -eq (Tool 'get_usage').data.claude_limits)
-    Status-Msg $wireOk
+    # Seit 3.12.1 (#572) zaehlen Meldungen nur, solange "Nutzung in der Seitenleiste" an ist (Eintrag statusLine in der
+    # settings.json des Schein-Profils); der Hub liest den Stand hoechstens alle 3 s neu.
+    $slFile = "$($script:iso.Profile)\.claude\settings.json"
+    Start-Sleep 4; Status-Msg $wireOk
+    Check 'Statuszeile: Schalter aus, gueltige Meldung zaehlt nicht (#572)' ($null -eq (Tool 'get_usage').data.claude_limits)
+    [IO.File]::WriteAllText($slFile, (@{ statusLine = [ordered]@{ type = 'command'; command = '"' + ("$work\hub\paneldeck.exe" -replace '\\', '/') + '" --statusline' } } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
+    Start-Sleep 4; Status-Msg $wireOk
     $ul = (Tool 'get_usage').data
     Check 'get_usage (#457): claude_limits.five_hour (used_percent, resets_at, updated_at, stale)' ($ul.claude_limits.five_hour.used_percent -eq 37.5 -and $ul.claude_limits.five_hour.resets_at -eq ($now + 3600) -and $ul.claude_limits.five_hour.updated_at -gt 0 -and $ul.claude_limits.five_hour.stale -eq $false) ($ul | ConvertTo-Json -Compress -Depth 6)
     Check 'get_usage (#457): claude_limits.seven_day' ($ul.claude_limits.seven_day.used_percent -eq 12 -and $ul.claude_limits.seven_day.stale -eq $false)
@@ -925,6 +931,9 @@ $wait
     Check 'Statuszeile (#457): Reset-Zeit weit in der Zukunft wird ignoriert' ((Tool 'get_usage').data.claude_limits.five_hour.resets_at -eq ($now + 3600) -and (Tool 'get_usage').data.claude_limits.seven_day.resets_at -eq ($now + 86400))
     Status-Msg @{ model = 'Evil <b>; `rm`!' }
     Check 'Statuszeile (#457): Modellname nur mit einfachen Zeichen' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Evil b rm') ((Tool 'get_usage' @{ session = $cid }).data.statusline | ConvertTo-Json -Compress)
+    Remove-Item -LiteralPath $slFile
+    Start-Sleep 4; Status-Msg @{ model = 'Nach dem Ausschalten' }
+    Check 'Statuszeile: nach dem Ausschalten verschwinden die Angaben und kommen nicht wieder (#572)' ($null -eq (Tool 'get_usage').data.claude_limits -and $null -eq (Tool 'get_usage' @{ session = $cid }).data.statusline) (Tool 'get_usage').text
     # #260: Meldungen ohne bzw. mit fremdem Schluessel oder aus einer anderen Konversation aendern den Status nicht.
     $stOf = { ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $cid }).status }
     Hook 'Notification' @{ notification_type = 'permission_prompt'; message = 'gefaelscht' } ''; Start-Sleep 0.5
@@ -2122,7 +2131,7 @@ c.close()
   # Je Sitzung ein eigener Arbeitsordner (die Zeilen in calls.txt unterscheiden sich an cwd=). Konversationen liegen im
   # Schein-Profil unter .claude\projects\<Ordnername> (wie Claude Code: alles ausser a-z A-Z 0-9 wird '-').
   $rsDirs = @{}
-  foreach ($n in 'r302-cont', 'r302-empty', 'r302-pick', 'r302-off') { $rsDirs[$n] = (New-Item -ItemType Directory -Force "$work\$n").FullName.TrimEnd('\') }
+  foreach ($n in 'r302-cont', 'r302-empty', 'r302-pick', 'r302-off', 'r535-own', 'r535-gone', 'r535-noid') { $rsDirs[$n] = (New-Item -ItemType Directory -Force "$work\$n").FullName.TrimEnd('\') }
   $slugOf = { param($p) $p -replace '[^A-Za-z0-9]', '-' }
   $u8r = New-Object Text.UTF8Encoding $false
   foreach ($n in 'r302-cont', 'r302-off') {
@@ -2130,13 +2139,28 @@ c.close()
     New-Item -ItemType Directory -Force $pd | Out-Null
     [IO.File]::WriteAllText((Join-Path $pd "$([guid]::NewGuid()).jsonl"), '{"type":"user","message":{"role":"user","content":"smoke 302"}}' + "`n", $u8r)
   }
+  # #535 (Eigene Konversation fortsetzen): A und B teilen sich einen Ordner, in dem eine dritte Konversation die neueste ist;
+  # die von R535-Gone ist geloescht (ihr Ordner projects ist lesbar), von R535-NoId ist keine ID bekannt.
+  $id535 = @{ A = "$([guid]::NewGuid())"; B = "$([guid]::NewGuid())"; Neu = "$([guid]::NewGuid())"; Gone = "$([guid]::NewGuid())" }
+  $file535 = { param($n, $id) Join-Path (Join-Path "$($script:iso.Profile)\.claude\projects" (& $slugOf $rsDirs[$n])) "$id.jsonl" }
+  foreach ($x in @(@('r535-own', $id535.A), @('r535-own', $id535.B), @('r535-own', $id535.Neu), @('r535-gone', "$([guid]::NewGuid())"), @('r535-noid', "$([guid]::NewGuid())"))) {
+    $f535 = & $file535 $x[0] $x[1]; New-Item -ItemType Directory -Force (Split-Path $f535) | Out-Null
+    [IO.File]::WriteAllText($f535, '{"type":"user","message":{"role":"user","content":"smoke 535"}}' + "`n", $u8r)
+    if ($x[1] -ne $id535.Neu) { (Get-Item -LiteralPath $f535).LastWriteTime = (Get-Date).AddHours(-1) }
+  }
+  $own535 = { param($i, $name, $dir, $conv)
+    $o = [ordered]@{ id = $i; name = $name; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs[$dir]; project = 1; claude = $true; claude_resume_mode = 'own' }
+    if ($conv) { $o.claude_session = $conv; $o.claude_started = $true; $o.transcript = (& $file535 $dir $conv) }
+    $o }
   $st = [ordered]@{
     sessions = @(
       [ordered]@{ id = 970; name = 'R302-Cont'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-cont']; project = 1; claude = $true },
       [ordered]@{ id = 971; name = 'R302-Empty'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-empty']; project = 1; claude = $true },
       [ordered]@{ id = 972; name = 'R302-Pick'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-pick']; project = 1; claude = $true; claude_resume_mode = 'pick' },
-      [ordered]@{ id = 973; name = 'R302-Off'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-off']; project = 1; claude = $true; claude_continue = $false; claude_resume_mode = 'off' })
-    next_id = 974; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+      [ordered]@{ id = 973; name = 'R302-Off'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-off']; project = 1; claude = $true; claude_continue = $false; claude_resume_mode = 'off' },
+      (& $own535 974 'R535-A' 'r535-own' $id535.A), (& $own535 975 'R535-B' 'r535-own' $id535.B),
+      (& $own535 976 'R535-Gone' 'r535-gone' $id535.Gone), (& $own535 977 'R535-NoId' 'r535-noid' ''))
+    next_id = 978; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
   }
   [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), $u8r)
   Set-Level 'Control' -Tray
@@ -2162,6 +2186,19 @@ c.close()
   Check 'Programmstart, Auswaehlen ohne Konversation: ohne Rueckfrage neu (#302)' ($lp -and $lp -notmatch '--cont|--sess|--resu') "line='$lp'"
   $lo = & $lineOf 'r302-off' 973
   Check 'Programmstart, Aus: neu trotz Konversation im Ordner (#302)' ($lo -and $lo -notmatch '--cont|--sess|--resu') "line='$lo'"
+  # #535: die Befehlszeile steht im Terminal der Sitzung (zwei Sitzungen teilen sich den Ordner, cwd= reicht hier nicht).
+  $scr535 = { param($sid)
+    for ($w = 0; $w -lt 40; $w++) {
+      $x = (Tool 'read_terminal' @{ session = $sid; lines = 60 }).data.text -replace '\s+', ''
+      if ($x -match 'FakeClaude') { return $x }
+      Start-Sleep -Milliseconds 500
+    }
+    $x }
+  $a5 = & $scr535 974; $b5 = & $scr535 975; $g5 = & $scr535 976; $n5 = & $scr535 977
+  Check 'Eigene Konversation: A setzt im geteilten Ordner A fort (--resume, nicht --continue) (#535)' ($a5 -match "--resume$($id535.A)" -and $a5 -notmatch '--continue') $a5
+  Check 'Eigene Konversation: B setzt im geteilten Ordner B fort (#535)' ($b5 -match "--resume$($id535.B)" -and $b5 -notmatch '--continue') $b5
+  Check 'Eigene Konversation geloescht: neu, weder --resume noch --continue (#535)' ($g5 -match 'FakeClaude' -and $g5 -notmatch '--resume|--continue') $g5
+  Check 'Eigene Konversation ohne bekannte ID: wie Fortsetzen (--continue) (#535)' ($n5 -match '--continue' -and $n5 -notmatch '--resume') $n5
   # #455: wie die Claude-Sitzungen zurueckkamen (fortgesetzt bzw. neu); geprueft nach dem Beenden unten.
   $rl = @((Tool 'list_sessions').data.sessions)
   $script:r455 = @{ cont = ($rl | Where-Object { $_.id -eq 970 }).restored_as; off = ($rl | Where-Object { $_.id -eq 973 }).restored_as }
@@ -2170,6 +2207,8 @@ c.close()
   $sj = [IO.File]::ReadAllText("$data\state.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
   $sp = $sj.sessions | Where-Object { $_.id -eq 972 }; $so = $sj.sessions | Where-Object { $_.id -eq 973 }; $sc = $sj.sessions | Where-Object { $_.id -eq 970 }
   Check 'state.json: claude_resume_mode bleibt (pick/off), claude_continue fuer aeltere Versionen (#302)' ($sp.claude_resume_mode -eq 'pick' -and $so.claude_resume_mode -eq 'off' -and $so.claude_continue -eq $false -and $null -eq $sc.claude_resume_mode) ($sj.sessions | ConvertTo-Json -Compress -Depth 4)
+  $s5 = @{}; foreach ($i in 974, 975) { $s5[$i] = $sj.sessions | Where-Object { $_.id -eq $i } }
+  Check 'state.json: Modus own und die IDs von A und B bleiben, claude_continue nicht false (#535)' ($s5[974].claude_resume_mode -eq 'own' -and $s5[974].claude_session -eq $id535.A -and $s5[975].claude_session -eq $id535.B -and $s5[974].claude_continue -ne $false) ($s5[974] | ConvertTo-Json -Compress)
   Check 'list_sessions nach Programmstart (#455): Claude fortgesetzt = restored_as claude_resumed' ($script:r455.cont -eq 'claude_resumed' -and $script:r455.off -eq 'claude_new') "cont=$($script:r455.cont) off=$($script:r455.off)"
 
   Write-Host "== Herkunft und Wiederherstellung nach Neustart (#450, #455)" -ForegroundColor Cyan
