@@ -7,6 +7,24 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
+## [3.12.1] - WIP
+
+### Added
+- **Eigene Konversation fortsetzen** (#535): *Fortsetzen nach Neustart* hat eine neue Auswahl. Nach Neu laden, Neustart und Programmstart setzt Claude genau die eigene Konversation dieser Sitzung fort (`claude --resume`) statt der neuesten des Ordners; so behält jede von mehreren Sitzungen im selben Ordner ihre (bei allen einstellen). Gibt es die Konversation nicht mehr oder läuft sie schon in einer anderen Sitzung, beginnt eine neue, und ein Hinweis sagt es; ist das nicht sicher, versucht Paneldeck trotzdem, sie fortzusetzen. Ist keine Konversation bekannt (z. B. Hooks aus), gilt *Fortsetzen*. *Fortsetzen* bleibt der Standard, bestehende Sitzungen ändern sich nicht.
+- **Fensternummern** (#574): Solange mehr als ein Fenster offen ist, steht vor jedem Titel seine Nummer (`#1` = Hauptfenster). Ein neues Fenster bekommt die kleinste freie Nummer; offene Fenster behalten ihre, auch nach einem Neustart.
+- **Fenster für Agenten** (#574): neues MCP-Werkzeug `list_windows`, optionaler Parameter `window_id` für `create_session` und `editor_open` (bei Chats nur geprüft), Feld `window_id` in `list_sessions`, `get_session`, `whoami` und `create_session`, Fehlercode `window_not_found`. Ohne `window_id` bleibt ein Agent in seinem Fenster. Für Chats mit lokalen Modellen ist `list_windows` standardmäßig aus. Das ältere Feld `window` (ab 0) bleibt unverändert.
+- Tutorial: neue Schritte zu Fensternummern und *Eigene Konversation fortsetzen* (auch in *Was ist neu*).
+- Datenformat (#535): `claude_resume_mode` in `state.json` und `templates.json` nimmt zusätzlich `own` an; ältere Versionen lesen es als *Fortsetzen*. Mit dieser Auswahl kann `claude_session` in `state.json` eine ID nur aus Nullen enthalten, bis Claude seine Konversation gemeldet hat.
+
+### Changed
+- Dateien, die ein Agent zeigt, erscheinen jetzt im Fenster des Agenten statt immer im Hauptfenster (#574).
+
+### Fixed
+- **Klicks öffnen im richtigen Fenster** (#573): Strg+Klick auf einen Dateipfad in einem Git-Bash- oder WSL-Terminal und das Öffnen eines Tickets über den Ticket-Chip einer Sitzung oder die Befehls-Palette schalten das angeklickte Fenster nicht mehr um, wenn ein anderes Fenster den Editor bzw. die Todo-Liste schon zeigt; stattdessen kommt dieses nach vorn.
+- **Claude-Nutzung für WSL-Sitzungen** (#572): *Nutzung in der Seitenleiste* (Limits, Kontext, Modell) funktioniert jetzt auch bei Claude-Sitzungen, die Paneldeck in WSL startet, ab dem nächsten Start der Sitzung. Deine eigene Statuszeile aus der `settings.json` der Distribution läuft weiter, und in der Distribution wird nichts geändert. Liegt Paneldeck auf einem Netzwerkpfad, wird keine Statuszeile ergänzt, und nur deine eigene läuft.
+- Ist der Editor in mehreren Fenstern offen, landet Getipptes nicht mehr in einer Datei, die ein Agent in diesem Moment zeigt (#574).
+- Ist der Editor in zwei Fenstern offen, lesen Vergleiche und Änderungsmarken Git und die Platte nicht mehr ständig neu (#574).
+
 ## [3.12.0] - 2026-12-15
 
 ### Added
@@ -1153,6 +1171,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
+[3.12.1]: https://github.com/zibbozz/paneldeck/compare/v3.12.0...HEAD
 [3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0

@@ -381,10 +381,11 @@ fn agent_calls_never_take_the_keyboard_focus() {
     frame(&ctx, &mut ed, vec![Event::Text("1".into())], &mut t);
     assert_eq!(ed.docs[&ida].text().unwrap(), "1mine\n", "der Nutzer tippt in a.txt");
     // Agent öffnet b.txt: Reiter wird aktiv, die Tastatur bekommt er nicht.
+    let switches = ed.agent_switches;
     let m = ed.begin_agent();
     let idb = ed.open_path(&b, false);
     ed.end_agent(m);
-    assert!(!ed.want_focus && ed.blur);
+    assert!(!ed.want_focus && ed.agent_switches == switches + 1);
     for _ in 0..2 {
         frame(&ctx, &mut ed, vec![], &mut t);
     }
@@ -405,12 +406,129 @@ fn agent_calls_never_take_the_keyboard_focus() {
     frame(&ctx, &mut ed, vec![Event::Text("Z".into())], &mut t);
     assert_eq!(ed.docs[&idc].text().unwrap(), "Zuser\n");
     // Ein Agent, der nichts am gezeigten Reiter ändert, lässt die Tastatur dem Nutzer.
+    let switches = ed.agent_switches;
     let m = ed.begin_agent();
     ed.open_path(&c, false);
     ed.end_agent(m);
-    assert!(!ed.blur);
+    assert_eq!(ed.agent_switches, switches);
     frame(&ctx, &mut ed, vec![Event::Text("W".into())], &mut t);
     assert_eq!(ed.docs[&idc].text().unwrap(), "ZWuser\n");
+    // Der Nutzer öffnet eine Datei, und vor dem nächsten Bild zeigt der Agent eine andere: der Wunsch galt nicht ihr.
+    ed.open_path(&a, false);
+    assert!(ed.want_focus);
+    let m = ed.begin_agent();
+    ed.open_path(&b, false);
+    ed.end_agent(m);
+    frame(&ctx, &mut ed, vec![], &mut t);
+    frame(&ctx, &mut ed, vec![Event::Text("V".into())], &mut t);
+    assert_eq!(ed.docs[&idb].text().unwrap(), "agent\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Zwei Fenster zeigen den gemeinsamen Editor (#574; je Fenster ein eigener Kontext, wie in der App eigene Daten und eigene
+/// Tastatur je Viewport). Der Nutzer tippt in Fenster 2, ein Agent zeigt eine andere Datei, Fenster 1 zeichnet zuerst:
+/// Fenster 2 muss die Tastatur trotzdem abgeben, schon im selben Bild. Danach fokussiert ein Klick wie gewohnt.
+#[test]
+fn an_agent_switch_takes_the_keyboard_from_every_window() {
+    let dir = test_dir("agentfocus2");
+    let a = write(&dir, "a.txt", "mine\n");
+    let b = write(&dir, "b.txt", "agent\n");
+    let (one, two) = (egui::Context::default(), egui::Context::default());
+    let mut t = 0.0;
+    let mut ed = EditorUi::default();
+    let ida = ed.open_path(&a, false);
+    let text = |s: &str| vec![Event::Text(s.into())];
+    // Der Nutzer arbeitet in Fenster 2; danach zeichnet immer Fenster 1 (ohne Fokus) zuerst.
+    for _ in 0..2 {
+        frame_at(&two, &mut ed, vec![], &mut t, BIG, true);
+    }
+    frame_at(&one, &mut ed, vec![], &mut t, BIG, false);
+    frame_at(&two, &mut ed, text("1"), &mut t, BIG, true);
+    assert_eq!(ed.docs[&ida].text().unwrap(), "1mine\n", "der Nutzer tippt in a.txt");
+    let m = ed.begin_agent();
+    let idb = ed.open_path(&b, false);
+    ed.end_agent(m);
+    for s in ["X", "Y"] {
+        frame_at(&one, &mut ed, vec![], &mut t, BIG, false);
+        frame_at(&two, &mut ed, text(s), &mut t, BIG, true);
+        assert_eq!(two.memory(|m| m.focused()), None);
+    }
+    assert_eq!(ed.active_doc(), Some(idb));
+    assert_eq!(ed.docs[&idb].text().unwrap(), "agent\n", "keine Taste in der Datei des Agenten");
+    assert_eq!(ed.docs[&ida].text().unwrap(), "1mine\n");
+    // Ein Klick des Nutzers in den Text fokussiert, und die Tastatur bleibt dort.
+    let p = ed.group_rects[&ed.panes.focused].center();
+    frame_at(&two, &mut ed, click_at(p), &mut t, BIG, true);
+    for s in ["Z", "W"] {
+        frame_at(&one, &mut ed, vec![], &mut t, BIG, false);
+        frame_at(&two, &mut ed, text(s), &mut t, BIG, true);
+    }
+    let typed = ed.docs[&idb].text().unwrap();
+    assert!(typed.contains("ZW"), "{typed:?}");
+    // Ein neues Fenster kennt noch keinen Stand: ein Wunsch des Nutzers fokussiert dort gleich im ersten Bild.
+    let three = egui::Context::default();
+    ed.want_focus = true;
+    frame_at(&three, &mut ed, vec![], &mut t, BIG, true);
+    frame_at(&three, &mut ed, text("Q"), &mut t, BIG, true);
+    assert!(ed.docs[&idb].text().unwrap().contains('Q'));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fenster 2 ist minimiert, während der Agent wechselt, und Fenster 1 zeichnet weiter: Auch nach dem Wiederherstellen
+/// bekommt das Textfeld von Fenster 2 die Tastatur nicht zurück.
+#[test]
+fn an_agent_switch_while_another_window_is_minimized_keeps_the_keyboard_away() {
+    let dir = test_dir("agentfocus3");
+    let a = write(&dir, "a.txt", "mine\n");
+    let b = write(&dir, "b.txt", "agent\n");
+    let (one, two) = (egui::Context::default(), egui::Context::default());
+    let mut t = 0.0;
+    let mut ed = EditorUi::default();
+    ed.open_path(&a, false);
+    for _ in 0..2 {
+        frame_at(&two, &mut ed, vec![], &mut t, BIG, true);
+    }
+    assert_eq!(two.memory(|m| m.focused()), Some(view::text_id(ed.panes.focused)));
+    frame_at(&one, &mut ed, vec![], &mut t, BIG, true);
+    frame_at(&two, &mut ed, vec![], &mut t, Vec2::ZERO, false);
+    let m = ed.begin_agent();
+    let idb = ed.open_path(&b, false);
+    ed.end_agent(m);
+    frame_at(&one, &mut ed, vec![], &mut t, BIG, true);
+    frame_at(&two, &mut ed, vec![], &mut t, Vec2::ZERO, false);
+    frame_at(&one, &mut ed, vec![], &mut t, BIG, false);
+    for s in ["X", "Y"] {
+        frame_at(&two, &mut ed, vec![Event::Text(s.into())], &mut t, BIG, true);
+    }
+    assert_eq!(ed.docs[&idb].text().unwrap(), "agent\n");
+    assert_eq!(two.memory(|m| m.focused()), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Zwei Fenster zeigen den Editor, nur eines ist aktiv (#574): Die Stände aus git und von der Platte werden neu gelesen,
+/// wenn ein Fenster den Fokus bekommt, nicht in jedem Bild.
+#[test]
+fn two_windows_reread_only_when_one_gets_the_focus() {
+    let dir = test_dir("twoactive");
+    let a = write(&dir, "a.txt", "x\n");
+    let (one, two) = (egui::Context::default(), egui::Context::default());
+    let mut t = 0.0;
+    let mut ed = EditorUi::default();
+    ed.open_path(&a, false);
+    let mut both = |ed: &mut EditorUi, first: bool| {
+        frame_at(&one, ed, vec![], &mut t, BIG, first);
+        frame_at(&two, ed, vec![], &mut t, BIG, !first);
+        ed.generation
+    };
+    let start = both(&mut ed, true);
+    for _ in 0..5 {
+        assert_eq!(both(&mut ed, true), start, "Fenster 1 bleibt aktiv");
+    }
+    assert_eq!(both(&mut ed, false), start + 1, "Fenster 2 bekommt den Fokus");
+    for _ in 0..5 {
+        assert_eq!(both(&mut ed, false), start + 1);
+    }
+    assert_eq!(both(&mut ed, true), start + 2, "zurück zu Fenster 1");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

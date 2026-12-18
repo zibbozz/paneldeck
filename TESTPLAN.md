@@ -562,7 +562,7 @@ Vorbereitung: eigener Datenordner. Automatisch: `tools\smoke-mcp.ps1` (Start ohn
 - [ ] **Neues Terminal** → öffnet sich; schließen → wieder der leere Hub.
 - [ ] **Wiederherstellen:** eine Sitzung offen, beenden, neu starten → Sitzung wiederhergestellt, kein zusätzliches Terminal.
 - [ ] **Tooltips der Reiter:** „Strg+Klick: in neuem Fenster öffnen“ (EN: „Ctrl+click: open in a new window“).
-- [ ] **Neues Fenster:** Strg+Klick auf *Terminal Hub* → zweites Fenster (versetzt, gleiche Größe, eigene Fensterleiste, runde Ecken, Titel „Paneldeck (2)“ bzw. „<Sitzung> – Paneldeck (2)“), leerer Hub mit „Noch keine Sitzung in diesem Fenster“; das Hauptfenster bleibt unverändert.
+- [ ] **Neues Fenster:** Strg+Klick auf *Terminal Hub* → zweites Fenster (versetzt, gleiche Größe, eigene Fensterleiste, runde Ecken, Titel „#2 · Paneldeck“ bzw. „#2 · <Sitzung> – Paneldeck“, siehe Abschnitt 163), leerer Hub mit „Noch keine Sitzung in diesem Fenster“; das Hauptfenster bleibt unverändert.
 - [ ] **Eigene Sitzungen:** In Fenster 2 neues Terminal + Teilen → nur in der Seitenleiste von Fenster 2; Tippen landet im richtigen Terminal. Reiterwechsel in Fenster 2 betrifft nur Fenster 2. Ziehen, Doppelklick, Größe ändern, Minimieren funktionieren (kein Snap-Menü an weiteren Fenstern).
 - [ ] **Todo-Fenster:** Strg+Klick auf *Todo-Liste* in Fenster 2 → Fenster 3 mit der Todo-Liste; dort anlegen/ändern → erscheint im Hauptfenster und umgekehrt.
 - [ ] **Sprung über Fenster:** Palette im Hauptfenster, eine Sitzung von Fenster 2 wählen → Fenster 2 kommt mit dieser Sitzung nach vorn; ebenso der Terminal-Chip eines Tickets.
@@ -2745,3 +2745,101 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`,
 **MCP:**
 
 - [ ] **Profil:** `paneldeck.exe mcp --tools editor` → `tools/list` enthält zusätzlich `list_app_commands` und `run_app_command`; `list_app_commands {area: "editor"}` antwortet; Stufen/Sperren wie bei `full` (Stufe *Nur lesen* → `run_app_command` für Steuer-Befehle `forbidden`).
+
+## 163 · Fenster-IDs: Nummer im Titel, Klicks und Agenten im richtigen Fenster (#574, #573, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und `b.txt`; Expertenmodus an, ein Projekt mit einem Ticket (z. B. `DEMO-1`). In #1 eine **Git-Bash-Sitzung** in diesem Ordner (nur Pfade in Linux-Schreibweise öffnen im Editor; `ls` zeigt die Namen zum Anklicken), das Ticket mit ihr verknüpft (Chip in Seitenleiste und Kopfzeile). Automatisch: Unit-Tests (`multiwin`, `mcp/windows`, `editor_ui`), `tools\smoke-mcp.ps1` (`list_windows`, `window_id`, `window_not_found`).
+
+**Nummern (Maus/Tastatur):**
+
+- [ ] **Ein Fenster:** Titel ohne Nummer, in der Fensterleiste und in der Taskleiste.
+- [ ] **Zwei Fenster:** Strg+Klick auf *Editor* → neues Fenster „#2 · …“, das Hauptfenster heißt jetzt „#1 · …“ (Fensterleiste, Taskleiste, Alt+Tab).
+- [ ] **Kleinste freie Nummer:** drittes Fenster öffnen (#3), #2 schließen → #3 bleibt #3; neues Fenster → wieder #2. Das neue Fenster hat Größe, Animationen und Inhalt eines frischen Fensters, nichts vom alten #2.
+- [ ] **Letztes weiteres Fenster schließen:** die Nummer verschwindet auch im Hauptfenster.
+- [ ] **Neustart** mit #1 und #3 offen → beide kommen mit ihrer Nummer zurück; nächstes neues Fenster = #2.
+- [ ] **Ohne Nummer:** abgedocktes Terminal und Einstellungsfenster (auch aus Fenster #2 geöffnet).
+- [ ] **Rückgängig-Hinweis:** in #2 eine Aktion mit *Rückgängig* auslösen, #2 schließen, neues Fenster #2 öffnen, im Hinweis klicken → im neuen #2 ändert sich nichts.
+
+**Klicks (Fenster #1 = Terminal Hub, #2 = Editor):**
+
+- [ ] **Datei:** in der Git-Bash-Sitzung von #1 Strg+Klick auf `a.txt` → #2 kommt nach vorn, zeigt die Datei und hat die Tastatur (tippen landet in der Datei); #1 zeigt weiter das Terminal, auch der Bereich dort ist unverändert fokussiert.
+- [ ] **Minimiert:** #2 minimieren, dasselbe mit `b.txt` → #2 kommt zurück nach vorn.
+- [ ] **Zuletzt benutzt:** auch #3 auf *Editor* stellen, einmal in #2 klicken, dann in #1 eine Datei anklicken → #2, nicht #3. Danach einmal in #3 klicken und wiederholen → #3.
+- [ ] **Windows-Pfad unverändert:** in einer PowerShell-Sitzung von #1 Strg+Klick auf `a.txt` → Standardprogramm, kein Fenster von Paneldeck wechselt den Reiter.
+- [ ] **Selbes Fenster:** aus dem Editor von #2 heraus eine Datei öffnen (Ordnerbaum, Gehe zu Definition) → bleibt in #2, auch wenn #3 ebenfalls den Editor zeigt.
+- [ ] **Keins zeigt den Editor:** alle Fenster auf *Terminal Hub*, Datei in #1 anklicken → #1 wechselt den Reiter wie bisher; in #2 anklicken → #2 wechselt.
+- [ ] **Ticket:** #2 auf *Todo-Liste*, in #1 Klick auf den Ticket-Chip `DEMO-1` der Sitzung (Seitenleiste, dann Kopfzeile) → Ticket in #2, #1 unverändert; „Zurück“ im Ticket bleibt in der Todo-Liste von #2. Ohne Todo-Fenster: #1 wechselt, „Zurück“ führt wieder in den Terminal Hub.
+- [ ] **Ticket aus der Palette:** in #1 Strg+Umschalt+P, `DEMO-1` eingeben, Eingabe → gleiche Regel.
+- [ ] **Abgedocktes Terminal** (Git Bash) einer Sitzung aus #2: Datei anklicken → geht vom Fenster #2 aus (zeigt es den Editor, dann dort; sonst das zuletzt benutzte Editor-Fenster, sonst wechselt #2); das Fenster kommt nach vorn.
+- [ ] **Von außen:** `paneldeck.exe --edit a.txt` und Explorer → *In Paneldeck öffnen*: #2 (Editor) kommt nach vorn, #1 bleibt. Hauptfenster im Tray, #2 zeigt den Editor: das Hauptfenster bleibt im Tray. Kein Fenster mit Editor, Hauptfenster im Tray: es kommt heraus und zeigt die Datei.
+
+**Agenten (Claude in einer Sitzung von #1, Stufe Steuern, *Agenten dürfen Dateien öffnen* an):**
+
+- [ ] `list_windows` → beide Fenster, richtige Reiter, `yours` nur bei #1; `foreground` beim Fenster, in dem du gerade arbeitest.
+- [ ] `editor_open {path, show: true}` → #1 wechselt in den Editor, obwohl #2 ihn schon zeigt; kein Fenster kommt nach vorn, die Tastatur bleibt, wo sie war (während des Aufrufs im Terminal von #2 weitertippen: kein Buchstabe landet woanders).
+- [ ] **Tippen im Editor von #2**, während der Agent aus #1 `editor_open {path: b.txt, show: true}` aufruft → beide Fenster zeigen `b.txt`, das Textfeld in #2 hat keine Tastatur mehr, kein Zeichen landet in `b.txt`; nach einem Klick in den Text tippst du normal weiter.
+- [ ] `editor_open {…, window_id: 2}` → #2 zeigt die Datei, #1 bleibt; liegt #2 hinter einem anderen Programm oder ist minimiert, bleibt es dort.
+- [ ] `create_session {window_id: 2, placement: "split_right"}` → Terminal in #2, im Projekt des Agenten; kein Fokuswechsel. Ohne `window_id` → in #1.
+- [ ] `create_session {window_id: 9}` → `window_not_found`, es entsteht nichts.
+- [ ] `create_session {kind: "chat", window_id: 2}`, dann #2 schließen → der Chat mit Verlauf ist im Reiter *Local AI* von #1 noch da.
+- [ ] **WSL:** `create_session` mit Linux-`cwd` und `window_id: 2`, #2 sofort nach dem Aufruf schließen → `window_not_found` oder die Sitzung ist mit #2 geschlossen, nie eine Sitzung ohne Fenster.
+- [ ] **Lokaler Chat** im Agentenmodus, nur in #2 offen: `editor_open {show: true}` → #2 wechselt, #1 nicht. Haken bei `list_windows` (Einstellungen → Modelle → Server & Modelle) aus: das Werkzeug und der Parameter `window_id` fehlen in der Liste; an: beide da.
+- [ ] **Sprachen:** Meldung von `window_not_found` und Tutorial-Schritt „Fenster haben Nummern“ in Deutsch und Englisch.
+
+## 164 · Claude-Nutzung (Limits, Kontext, Modell) in WSL-Sitzungen (#572, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`), Einstellungen → Claude → Hooks: *Nutzung in der Seitenleiste* zunächst **aus**. WSL mit einer Distribution, in der Claude Code läuft (wenn möglich ein Test-Konto/`CLAUDE_CONFIG_DIR` in der Distribution, nicht die echte Konfiguration verändern). Der Ordner `~/.claude` der Distribution wird von Paneldeck nie geändert: vorher/nachher `ls -l` und `sha256sum ~/.claude/settings.json`.
+
+**Maus/Tastatur:**
+
+- [ ] **Aus (Standard):** neue Claude-Sitzung in WSL starten → Datenordner enthält `claude-hooks-wsl-<Distribution>.json` **ohne** `statusLine`; Seitenleiste zeigt keine Balken/Kontext/Modell für diese Sitzung.
+- [ ] **Einschalten:** Schalter an → Windows-`settings.json` bekommt die `statusLine` wie bisher. Eine **bereits laufende** WSL-Sitzung zeigt noch nichts (wirkt erst beim nächsten Start; Tooltip/Hilfetext des Schalters nennt WSL).
+- [ ] **Neue WSL-Sitzung:** `claude-hooks-wsl-<Distribution>.json` enthält jetzt `statusLine` mit einem `sh -c '…' sh '/mnt/…/paneldeck.exe'`-Befehl; Pfad mit Leerzeichen (z. B. `Program Files`) ist korrekt gequotet. Nach der ersten Antwort von Claude: **5h/7d-Balken** oben in der Seitenleiste, **ctx** und **Modell** an der Sitzungszeile; Tooltip der Zeile nennt Ordner. Claude in der Sitzung zeigt unter dem Eingabefeld Paneldecks kurze Zeile (`Modell | ctx … | 5h … | 7d …`), wenn der Nutzer keine eigene Statuszeile hat.
+- [ ] **Eigene Statuszeile in der Distribution:** in `~/.claude/settings.json` der Distribution `statusLine` = ein eigenes Skript setzen (z. B. gibt `echo "mein-status $(date +%T)"` aus). Neue Sitzung: Claude zeigt **deine** Zeile (nicht Paneldecks), die Balken in der Seitenleiste laufen trotzdem. Skript ändern (andere Ausgabe) → schon die nächste Aktualisierung zeigt die neue Ausgabe (ohne Neustart der Sitzung). Skript mit Anführungszeichen, `$`, `%`, Backslash und mehrzeiliger Ausgabe prüfen.
+- [ ] **Leere Ausgabe:** Skript, das nichts ausgibt → Paneldecks eigene Zeile erscheint.
+- [ ] **Paneldeck selbst als Eintrag:** `statusLine` der Distribution = `/mnt/c/…/paneldeck.exe --statusline` → keine Schleife, Claude zeigt Paneldecks Zeile, die Zahlen kommen genau einmal an.
+- [ ] **Hüllskript:** Skript der Distribution ruft intern `/mnt/c/…/paneldeck.exe --statusline` auf und gibt dessen Ausgabe aus → Zahlen werden nicht doppelt gemeldet, kein Hängen, keine Endlosschleife (Prozessliste in WSL prüfen).
+- [ ] **Projekt-Statuszeile:** Projektordner mit eigener `.claude/settings.json` + `statusLine` (Skript schreibt eine Marke in eine Datei) → Paneldeck führt die Projektzeile **nie** aus (Marke erscheint nicht, Prozessliste prüfen). Beobachten und im Bericht festhalten, welche Zeile Claude zeigt (die per `--settings` übergebene hat voraussichtlich Vorrang vor der des Projekts; dann zeigt Claude Paneldecks Zeile bzw. die Nutzerzeile aus der Distribution).
+- [ ] **`disableAllHooks`:** in der `settings.json` der Distribution `"disableAllHooks": true` setzen und beobachten, ob Claude die Statuszeile der `--settings`-Datei trotzdem ausführt (im Bericht festhalten; dann zeigt Claude ggf. keine Zeile).
+- [ ] **Eigenes `[automount] root`:** in `/etc/wsl.conf` z. B. `root = /w/`; Paneldeck neu starten und gleich eine WSL-Claude-Sitzung öffnen (Zwischenspeicher noch leer): Balken kommen trotzdem (Rückfall auf `wslpath -u` mit dem zweiten Argument). Dasselbe mit Paneldeck in einem Ordner mit Leerzeichen und `'` im Namen.
+- [ ] **Paneldeck auf UNC-Pfad / verschoben:** Paneldeck von `\\server\share` starten: `claude-hooks-wsl-*.json` hat Hooks, aber **keine** `statusLine`; die eigene Zeile des Nutzers läuft normal. .exe bei laufender Sitzung verschieben: Statuszeile bleibt leer, nach Neustart der Sitzung wieder da.
+- [ ] **Läuft die Datei zur Laufzeit neu?** Schalter bei laufender WSL-Sitzung an und aus: beobachten und im Bericht festhalten, ob Claude die `--settings`-Datei ohne Neustart neu liest (sicher gilt nur: ab dem nächsten Start).
+- [ ] **Nach dem Ausschalten:** laufende WSL-Sitzung meldet weiter (Claude liest die Datei evtl. nicht neu) – die Seitenleiste bleibt leer und füllt sich nicht wieder. Wird der Eintrag in der Windows-`settings.json` von Hand entfernt, räumt Paneldeck innerhalb weniger Sekunden nach der nächsten Meldung auf.
+- [ ] **Tooltip:** WSL-Sitzung ohne Daten nach dem Einschalten: Tooltip nennt „Sitzung neu starten“; der Hinweis zur Sicherung (`paneldeck-statusline-backup.json`) erscheint bei WSL-Sitzungen nie.
+- [ ] **Kaputte settings.json:** in der Distribution absichtlich kaputtes JSON → Paneldecks Zeile erscheint, kein Fehlertext in Claude. (Danach wiederherstellen.)
+- [ ] **Interop aus:** in `/etc/wsl.conf` `[interop] enabled=false` → Statusbereich von Claude bleibt leer, keine Fehlermeldung, Claude arbeitet normal. (Danach zurücksetzen.)
+- [ ] **Ausschalten:** Schalter aus → `claude-hooks-wsl-*.json` verlieren sofort die `statusLine`; für eine laufende WSL-Sitzung ist das Verschwinden der Zeile sicher erst ab dem nächsten Start (siehe „Läuft die Datei zur Laufzeit neu?“); die Windows-`settings.json` ist wie zuvor. ↺ neben dem Schalter in der Einstellungsliste verhält sich wie Ausschalten.
+- [ ] **Nur WSL:** Schein-Profil ohne `~/.claude` unter Windows: Schalter an → legt `~/.claude/settings.json` mit der `statusLine` an (Windows hat kein Claude); Balken kommen aus WSL-Sitzungen. Ausschalten räumt wieder auf.
+- [ ] **Windows unverändert:** Claude-Sitzung in PowerShell/Git Bash zeigt wie bisher Balken/ctx/Modell; `paneldeck.exe --statusline` ohne `--wsl` verhält sich wie in 3.12.0 (Testplan 125).
+- [ ] **Sprachen:** Text und Tooltip des Schalters in Deutsch und Englisch nennen WSL.
+
+**MCP:**
+
+- [ ] `get_usage` (ohne Parameter) enthält nach der ersten Meldung einer WSL-Sitzung `claude_limits`; mit `session` der WSL-Sitzung `statusline` (Modell, Kontext).
+- [ ] Meldungen anderer Sitzungen/ohne Schlüssel ändern nichts (wie Testplan 125).
+
+## 165 · Eigene Konversation fortsetzen (#535, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`, kein echtes `claude`: Fake-`claude` im PATH, das seine Argumente und `session_id` per Hook meldet), Testordner `T`.
+
+**Maus/Tastatur:**
+
+- [ ] **Auswahl:** Dialog *Neue Sitzung* (Claude), Reiter *Claude* → *Fortsetzen nach Neustart* bietet *Eigene Konversation fortsetzen* (Tooltip nennt `claude --resume` und den Unterschied zu *Fortsetzen*); Standard bleibt *Fortsetzen*. Dasselbe in den Einstellungen der Sitzung und im Vorlagen-Editor; Tooltip von *Fortsetzen* verweist auf den neuen Eintrag.
+- [ ] **Zwei Sitzungen, ein Ordner:** zwei Claude-Sitzungen A und B mit *Eigene Konversation fortsetzen* in `T`; in beiden einen Prompt senden (verschiedene Konversationen). Paneldeck beenden und neu starten (Einstellungen → Claude → Allgemein *Beim Programmstart fortsetzen* an): A setzt A fort, B setzt B fort (kein `--continue`). Mit *Fortsetzen* dagegen setzen beide dieselbe fort.
+- [ ] **Neu laden:** *Neu laden* in A: Claude startet mit `--resume <Id von A>`; erster Start einer neuen Sitzung beginnt neu.
+- [ ] **Ohne Inhalt:** neue Sitzung, nie ein Prompt, *Neu laden*: neue Konversation, kein Hinweis, kein `--continue`. Ebenso nach `/clear` und nach Änderung von Ordner oder Shell in den Einstellungen der Sitzung.
+- [ ] **Vor der ersten Meldung:** in `T` gibt es schon eine Konversation einer anderen Sitzung; neue Sitzung mit *Eigene Konversation fortsetzen*, Fake-`claude` meldet (noch) keinen SessionStart; *Neu laden* und Neustart von Paneldeck: jedes Mal neu, nie `--continue`.
+- [ ] **Abgebrochener Start:** Sitzung mit gemerkter Konversation; `state.json` so ändern, dass eine geheime Umgebungsvariable sich nicht entschlüsseln lässt; *Neu laden*: Start bricht ab. Wert neu eingeben: Claude startet mit `--resume <Id>`. Dasselbe mit einer gelöschten Konversation: Der Hinweis erscheint erst beim geglückten Start.
+- [ ] **Ordner geändert, Neuladen abgelehnt:** Ordner in den Einstellungen der Sitzung ändern, *Jetzt neu laden?* ablehnen, im laufenden Claude noch einen Prompt senden, dann *Neu laden* (und ebenso Paneldeck neu starten): neue Konversation im neuen Ordner, kein `--resume`. Ordner vor dem Neuladen zurückstellen: `--resume <Id>`. Dasselbe mit Wechsel zwischen Windows- und WSL-Shell.
+- [ ] **Konversation fehlt:** die `.jsonl` der Konversation in `~/.claude/projects/...` (Schein-Profil) löschen, *Neu laden*: neue Konversation und Hinweis mit dem Namen der Sitzung (Deutsch und Englisch); kein Fehler von `claude --resume`. Ebenso mit eigenem `CLAUDE_CONFIG_DIR` (im Profil, normal und geheim). Ordner `projects` nur umbenennen: `--resume` wird versucht.
+- [ ] **Doppelt:** Sitzung duplizieren (Duplikat beginnt neu); A und Duplikat mit derselben Id von Hand erzwingen (state.json) und Programmstart: die erste setzt fort, die zweite beginnt neu mit Hinweis *läuft schon in der Sitzung …*. Danach in der ersten `/exit` (Shell bleibt offen) und in der zweiten dieselbe Id erzwingen: sie setzt fort.
+- [ ] **Keine Id:** Hooks aus (`"disableAllHooks": true` in der settings.json des Schein-Profils) bzw. `--safe-mode`: *Neu laden* verhält sich wie *Fortsetzen* (`--continue`, wenn es im Ordner eine Konversation gibt, sonst neu).
+- [ ] **Von Hand gestartet:** in einer Sitzung `/exit`, dann `claude` von Hand: die Sitzung übernimmt diese Konversation nicht; *Neu laden* nimmt die gemerkte.
+- [ ] **WSL:** dieselben Fälle in einer WSL-Sitzung: beim Neu laden zeigt der Bereich kurz *Prüft, ob die eigene Konversation noch da ist (WSL) …* mit *Ohne Prüfung fortsetzen* (startet sofort mit `--resume <Id>`); fehlende Konversation in der Distribution: neu + Hinweis; Distribution nicht erreichbar/Zeitüberschreitung, Profil mit `-u <Benutzer>` oder `CLAUDE_CONFIG_DIR`: `--resume` wird versucht. Im Modus *Konversation auswählen* heißt der Knopf weiter *Ohne Auswahl neu starten* und beginnt neu.
+- [ ] **Tutorial:** *Was ist neu* ab 3.12.0 zeigt den Schritt *Eigene Konversation fortsetzen*, öffnet den Dialog mit Reiter *Claude* und markiert die Auswahl; „Weiter“ schließt den Dialog.
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP / Datenformat:**
+
+- [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
+- [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.

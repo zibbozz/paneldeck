@@ -123,6 +123,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "cleanup_sizes" => ("Größen und Anzahlen der Paneldeck-Daten je Bereich (nur lesend, löschen kann nur der Nutzer).", "Sizes and counts of Paneldeck's data per area (read-only; only the user can delete)."),
         "list_processes" => ("Einträge der Prozessliste (Entwicklungsserver) mit Status, Adressen und Fehlerzahl.", "Entries of the process list (dev servers) with status, addresses and error count."),
         "read_process_output" => ("Ausgabe eines Prozesses der Prozessliste lesen.", "Read the output of a process-list entry."),
+        "list_windows" => ("Offene Paneldeck-Fenster mit Nummer (window_id), Reiter und Vordergrund.", "Open Paneldeck windows with number (window_id), tab and foreground."),
         "get_session" => ("Alles über eine Sitzung: Laufzeitdaten, Status-Quelle, offene Freigabe.", "Everything about one session: runtime data, status source, pending approval."),
         "wait_for_output" => ("Warten, bis neue Ausgabe einen Text oder eine Regex enthält.", "Wait until new output contains a text or matches a regex."),
         "start_process" => ("Prozess oder Gruppe der Prozessliste starten.", "Start a process-list entry or group."),
@@ -710,6 +711,7 @@ mod tests {
             include_str!("mcp.rs"),
             include_str!("hooks.rs"),
             include_str!("app/mcp.rs"),
+            include_str!("app/mcp/windows.rs"),
             include_str!("planning/agent.rs"),
             include_str!("planning/agent/query.rs"),
             include_str!("planning/agent/sprints.rs"),
@@ -720,7 +722,7 @@ mod tests {
             "admin_profile", "spawn_failed", "session_not_running", "session_exited", "session_closed", "not_claude", "not_a_terminal", "claude_session", "claude_mode_off",
             "status_unavailable", "no_shell_integration", "fullscreen_program", "not_a_chat", "no_model", "plan_pending", "window_hidden", "not_visible", "screenshot_timeout",
             "empty_image", "invalid_value", "required_missing", "transition_needs_fields", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed",
-            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable",
+            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable", "window_not_found",
         ];
         for c in codes {
             assert!(all.contains(c), "Fehlercode {c} steht in keiner Werkzeugbeschreibung");

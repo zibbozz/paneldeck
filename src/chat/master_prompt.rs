@@ -338,6 +338,12 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[(r#"{"process": "web", "lines": 100}"#, "the last 100 lines of the entry named web")],
     },
     ToolDoc {
+        name: "list_windows",
+        purpose: "Lists the open Paneldeck windows: `window_id` (the number in the window title, 1 = main window), the tab each one shows, which one is in the foreground and which one is yours.",
+        usage: &["Only needed to use another window: pass its `window_id` to create_session or editor_open (`window_not_found` if it is not open). Without `window_id` everything appears in your own window."],
+        examples: &[("{}", "which windows are open")],
+    },
+    ToolDoc {
         name: "get_session",
         purpose: "Returns everything about one session: the list_sessions fields plus runtime data (start times, shell pid and exit code, foreground program, folder source, status source and since when, and a pending approval).",
         usage: &[
@@ -1468,6 +1474,7 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("no_shell_integration", "Shell integration is off (Settings → General), so run_command cannot see where a command ends. Use send_text and read_terminal instead."),
     ("fullscreen_program", "A full-screen program runs in the session; run_command does not work there. Use read_terminal with screen = true and send_keys."),
     ("no_model", "No LLM server or model is set up for that chat (Settings → Models → Servers & models)."),
+    ("window_not_found", "No open Paneldeck window has that window_id; nothing was created or opened. Look the number up with list_windows or leave window_id out."),
     ("window_hidden", "The Paneldeck window is minimized or in the tray; screenshots need a visible window."),
     ("not_visible", "The session is not shown in the main window; call focus_session first."),
     ("screenshot_timeout", "No image came from the window."),
@@ -1537,6 +1544,8 @@ fn error_scope(code: &str) -> &'static [&'static str] {
         "not_claude" | "claude_mode_off" | "status_unavailable" => &["queue_prompt", "wait_for_status"],
         "claude_session" | "no_shell_integration" | "fullscreen_program" => &["run_command"],
         "no_model" => &["create_session", "send_chat_message"],
+        // Chats sehen `window_id` nur mit angehaktem `list_windows` (#574).
+        "window_not_found" => &["list_windows"],
         "not_a_chat" => &["read_chat", "send_chat_message", "stop_chat"],
         "agent_unavailable" => &["send_chat_message"],
         "knowledge_off" => &["list_knowledge_bases", "search_knowledge", "read_knowledge"],
@@ -1898,7 +1907,7 @@ fn short_purpose(name: &str) -> &'static str {
 /// Fehlercodes der Kurzfassung, nach Reaktion zusammengefasst (eine Zeile je Gruppe; nur die passenden Codes).
 const ERROR_GROUPS: &[(&str, &[&str])] = &[
     ("Fix the arguments and call again (the message names the field and shows a correct example)", &["bad_args", "unknown_tool", "invalid_value", "required_missing", "transition_needs_fields", "invalid_query", "too_large", "vector_unavailable"]),
-    ("Look the id or name up with a list tool", &["not_found"]),
+    ("Look the id or name up with a list tool", &["not_found", "window_not_found"]),
     ("Not possible – do not retry, tell the user", &["forbidden", "project_locked", "denied", "wrong_mode", "admin_profile", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed", "already_exists", "feature_disabled", "no_workflow", "status_not_in_workflow", "no_model", "claude_mode_off", "status_unavailable", "memory_warning", "knowledge_off", "agent_unavailable", "hook_blocked"]),
     ("Wait or try later; never answer an approval yourself", &["permission_pending", "input_not_empty", "busy", "ownership_denied", "timeout", "interrupted", "conflict", "skipped", "no_result", "cancelled", "embedding_failed"]),
     ("Wrong kind of session or session not running", &["not_a_terminal", "not_a_chat", "not_claude", "claude_session", "no_shell_integration", "fullscreen_program", "session_not_running", "session_exited", "session_closed", "spawn_failed"]),
@@ -2459,6 +2468,8 @@ mod tests {
             (include_str!("../app/mcp/bg.rs"), calls),
             // Besitz von Sitzungen (#460)
             (include_str!("../app/mcp/owner.rs"), calls),
+            // Fenster (#574)
+            (include_str!("../app/mcp/windows.rs"), calls),
             // Agentenmodus (#328): Subagenten
             (include_str!("agent_mode.rs"), calls),
             (include_str!("agent_run.rs"), calls),
