@@ -7,7 +7,7 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen unter der Nummer des nächsten Releases mit `WIP` statt Datum (z. B. `## [1.1.0] - WIP`).
 
-## [3.12.1] - WIP
+## [3.12.1] - 2026-12-18
 
 ### Added
 - **Eigene Konversation fortsetzen** (#535): *Fortsetzen nach Neustart* hat eine neue Auswahl. Nach Neu laden, Neustart und Programmstart setzt Claude genau die eigene Konversation dieser Sitzung fort (`claude --resume`) statt der neuesten des Ordners; so behält jede von mehreren Sitzungen im selben Ordner ihre (bei allen einstellen). Gibt es die Konversation nicht mehr oder läuft sie schon in einer anderen Sitzung, beginnt eine neue, und ein Hinweis sagt es; ist das nicht sicher, versucht Paneldeck trotzdem, sie fortzusetzen. Ist keine Konversation bekannt (z. B. Hooks aus), gilt *Fortsetzen*. *Fortsetzen* bleibt der Standard, bestehende Sitzungen ändern sich nicht.
@@ -1171,7 +1171,7 @@ Erste öffentliche Version. Ab hier gilt die öffentliche API (MCP-Schnittstelle
 - Alle `unwrap()`/`expect()` im Programmcode sind durch Fehlerbehandlung ersetzt (der Release-Build bricht bei einem Panic komplett ab); die `unsafe`-Blöcke sind begründet.
 - Die Programmdatei enthält keine Pfade des Build-Rechners.
 
-[3.12.1]: https://github.com/zibbozz/paneldeck/compare/v3.12.0...HEAD
+[3.12.1]: https://github.com/zibbozz/paneldeck/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/zibbozz/paneldeck/compare/v3.9.0...v3.10.0
