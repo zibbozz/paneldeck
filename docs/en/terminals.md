@@ -118,6 +118,9 @@ Wherever you enter, pick, drop, insert or click a path, Paneldeck uses the path 
 - Agents choose where a session appears with `placement` (see [Agent interface](agent-interface.md#placement-and-visibility)).
 - Minimized sessions stay minimized after a restart. Panes keep a **minimum size** of about 120 × 70 px, also in deep splits and while dragging a divider.
 
+### Layouts
+Since 3.18.0 the window *Session templates* has a section *Layouts*: save under a name which panes this window shows and how they are split, and apply it later (also from the command palette). Only sessions that still exist are rearranged; all others keep running, minimized. Layouts belong to a project. Agents can use them, too, but never overwrite yours ([Agent interface](agent-interface.md#named-layouts)).
+
 ## Reload and session settings
 - **Reload** (button in the pane header – also in detached windows –, *Reload …* in the sidebar context menu, *Reload session …* in the palette, optional shortcut *Reload session* without a default) restarts the session's shell, or Claude Code according to the session's options. While a program is running it asks first (*Reload session?*); if the session has background programs, see [Closing sessions](#closing-sessions-and-background-programs). *Restart* of an ended session and *Restart ended sessions* ask first in the same way.
 - **Session settings** (*Settings …* in the sidebar context menu, *Session settings …* in the palette) change an existing session: profile, shell, start folder, [start command](#start-command-per-session), name, color, tree folder, tags, notes, Claude on/off, the Claude start options (see [Claude Code](claude-code.md#start-options)) and the session's [environment variables](#environment-variables). Changes that only take effect on the next start offer *Reload now?*. For a WSL session the start folder has the same **Windows path / WSL path** switch as *New session*, so Linux paths work here too.
@@ -186,6 +189,7 @@ All shortcuts can be changed under *Settings → Shortcuts*.
 | `Alt+Shift+3` / `Alt+Shift+4` / `Alt+Shift+5` | *Todo list* / *Editor* / *Time* tab (same order as the tabs in the title bar) |
 | `Ctrl`+click on a title bar tab | Open the tab in a new window |
 | (none) | *Reload session*, *Close all sessions* – assign a key under *Settings → Shortcuts* |
+| (none) | *Stop agents (emergency stop)* – only stops; releasing takes a click (since 3.18.0, see [Agent interface](agent-interface.md#emergency-stop)) |
 | `Ctrl+Shift+1`…`9` (fixed) | Switch to project 1–9 |
 | `Alt+1`…`9` (fixed) | Session 1–9 of the current project |
 | `Ctrl+Alt+arrows` (fixed) | Focus the neighbouring pane |

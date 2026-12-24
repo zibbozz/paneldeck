@@ -365,6 +365,10 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects, and the agent level of ticket projects accept the new value `manage` (level [Manage](agent-interface.md#access-per-project)). Older versions read it as *Off*.
 - `state.json` → `sessions[].chat_rooted` (default `false`, only written when on): the session was created or written into by a chat with a local model, so it gets at most *Control*. Older versions ignore the field.
 
+## New fields in 3.18.0
+- `layouts.json` (new file): named [layouts](terminals.md#layouts) – per layout `id`, `name`, `project`, the split tree, `agent` (empty = yours) and `saved_at`. Missing or unreadable = no layouts. Older versions ignore the file.
+- `settings.json` → `agents_stopped` (default `false`): the [emergency stop](agent-interface.md#emergency-stop) is on. `agent_limit_writes`, `agent_limit_sessions` (default `0` = no limit). `agent_times` (default `false`): *Agents may change my times*. `editor.agent_wsl` (default `false`): *Agents may open WSL files*. Shortcut `stop_agents` (default none).
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 

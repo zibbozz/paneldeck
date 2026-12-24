@@ -365,6 +365,10 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder
 - `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und die Agenten-Stufe der Ticket-Projekte kennen den neuen Wert `manage` (Stufe [Verwalten](agent-interface.md#zugriff-je-projekt)). Ältere Versionen lesen ihn als *Aus*.
 - `state.json` → `sessions[].chat_rooted` (Standard `false`, nur geschrieben, wenn an): Die Sitzung wurde von einem Chat mit einem lokalen Modell angelegt oder beschrieben und bekommt deshalb höchstens *Steuern*. Ältere Versionen ignorieren das Feld.
 
+## Neue Felder in 3.18.0
+- `layouts.json` (neue Datei): benannte [Layouts](terminals.md#layouts) – je Layout `id`, `name`, `project`, der Baum der Teilungen, `agent` (leer = deins) und `saved_at`. Fehlt oder ist sie unlesbar, gibt es keine Layouts. Ältere Versionen beachten die Datei nicht.
+- `settings.json` → `agents_stopped` (Standard `false`): der [Not-Aus](agent-interface.md#not-aus) ist an. `agent_limit_writes`, `agent_limit_sessions` (Standard `0` = keine Grenze). `agent_times` (Standard `false`): *Agenten dürfen meine Zeiten ändern*. `editor.agent_wsl` (Standard `false`): *Agenten dürfen WSL-Dateien öffnen*. Tastenkürzel `stop_agents` (Standard keins).
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

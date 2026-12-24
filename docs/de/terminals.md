@@ -118,6 +118,9 @@ Wo du einen Pfad eingibst, wählst, ablegst, einfügst oder anklickst, nimmt Pan
 - Agenten bestimmen mit `placement`, wo eine Sitzung erscheint (siehe [Agenten-Schnittstelle](agent-interface.md#platzierung-und-sichtbarkeit)).
 - Minimierte Sitzungen bleiben auch nach einem Neustart minimiert. Bereiche behalten eine **Mindestgröße** von etwa 120 × 70 px, auch in tiefen Teilungen und beim Ziehen einer Trennlinie.
 
+### Layouts
+Seit 3.18.0 hat das Fenster *Sitzungs-Vorlagen* einen Abschnitt *Layouts*: Speichere unter einem Namen, welche Bereiche dieses Fenster zeigt und wie sie geteilt sind, und wende es später wieder an (auch über die Befehlspalette). Umgeordnet werden nur Sitzungen, die es noch gibt; alle anderen laufen minimiert weiter. Layouts gehören zu einem Projekt. Agenten können sie auch nutzen, überschreiben deine aber nie ([Agenten-Schnittstelle](agent-interface.md#benannte-layouts)).
+
 ## Neu laden und Einstellungen der Sitzung
 - **Neu laden** (Knopf im Kopf des Bereichs – auch in abgedockten Fenstern –, *Neu laden …* im Kontextmenü der Seitenleiste, *Sitzung neu laden …* in der Palette, optionales Tastenkürzel *Sitzung neu laden* ohne Vorbelegung) startet die Shell der Sitzung neu bzw. Claude Code nach den Optionen der Sitzung. Läuft ein Programm, fragt es vorher (*Sitzung neu laden?*); hat die Sitzung Hintergrundprogramme, siehe [Sitzungen schließen](#sitzungen-schließen-und-hintergrundprogramme). *Neu starten* einer beendeten Sitzung und *Beendete Sitzungen neu starten* fragen genauso vorher.
 - **Einstellungen der Sitzung** (*Einstellungen …* im Kontextmenü der Seitenleiste, *Einstellungen der Sitzung …* in der Palette) ändern eine bestehende Sitzung: Profil, Shell, Startordner, [Startbefehl](#startbefehl-je-sitzung), Name, Farbe, Baum-Ordner, Tags, Notizen, Claude an/aus, die Claude-Startoptionen (siehe [Claude Code](claude-code.md#startoptionen)) und die [Umgebungsvariablen](#umgebungsvariablen) der Sitzung. Änderungen, die erst beim nächsten Start wirken, bieten *Jetzt neu laden?* an. Bei einer WSL-Sitzung hat der Startordner denselben Umschalter **Windows-Pfad / WSL-Pfad** wie *Neue Sitzung*, Linux-Pfade gehen also auch hier.
@@ -186,6 +189,7 @@ Alle Kürzel lassen sich unter *Einstellungen → Tastenkürzel* ändern.
 | `Alt+Umschalt+3` / `Alt+Umschalt+4` / `Alt+Umschalt+5` | Reiter *Todo-Liste* / *Editor* / *Zeit* (gleiche Reihenfolge wie die Reiter in der Fensterleiste) |
 | `Strg`+Klick auf einen Reiter der Fensterleiste | Reiter in einem neuen Fenster öffnen |
 | (keins) | *Sitzung neu laden*, *Alle Sitzungen schließen* – Taste unter *Einstellungen → Tastenkürzel* zuweisen |
+| (keins) | *Agenten anhalten (Not-Aus)* – hält nur an; aufheben geht per Klick (seit 3.18.0, siehe [Agenten-Schnittstelle](agent-interface.md#not-aus)) |
 | `Strg+Umschalt+1`…`9` (fest) | Zu Projekt 1–9 wechseln |
 | `Alt+1`…`9` (fest) | Sitzung 1–9 des aktuellen Projekts |
 | `Strg+Alt+Pfeile` (fest) | Nachbarbereich fokussieren |
