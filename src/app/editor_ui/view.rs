@@ -2423,6 +2423,8 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         let others = closing(Some(i));
         let all = closing(None);
         let path = path.clone();
+        // Datei außerhalb des Baums (z. B. per Doppelklick geöffnet, #464): ihr Ordner lässt sich im Baum öffnen.
+        let outside = path.as_deref().filter(|p| !crate::wsl::is_wsl_unc(&p.to_string_lossy())).and_then(Path::parent).filter(|d| !ed.root.as_deref().is_some_and(|r| folder_within(d, r))).map(Path::to_path_buf);
         let conv_tab = super::convert::entries_tab(ed, &grp.tabs[i], lang);
         resp.context_menu(|ui| {
             if ui.button(lang.t("Schließen", "Close")).clicked() {
@@ -2476,6 +2478,12 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
                     cmds.push(Cmd::CopyLinuxPath(p.clone()));
                     ui.close();
                 }
+                if let Some(d) = &outside {
+                    if ui.button(lang.t("Ordner im Baum öffnen", "Open folder in tree")).clicked() {
+                        cmds.push(Cmd::SetRoot(d.clone()));
+                        ui.close();
+                    }
+                }
                 if crate::platform::open::FILE_MANAGER && ui.button(if cfg!(windows) { lang.t("Im Explorer anzeigen", "Show in Explorer") } else { lang.t("Im Dateimanager anzeigen", "Show in file manager") }).clicked() {
                     crate::platform::open::show_in_file_manager(&p.to_string_lossy(), false);
                     ui.close();
@@ -2501,6 +2509,13 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         let b = style::icon_btn_small(&mut child, Icon::Convert, lang.t("Umwandeln …", "Convert …"));
         egui::Popup::menu(&b).show(|ui| super::convert::menu_items(ui, &conv, cmds));
     }
+}
+
+/// Liegt `dir` im Ordner `root` (Schreibweise wie Windows vergleicht)?
+fn folder_within(dir: &Path, root: &Path) -> bool {
+    let n = |p: &Path| crate::launch::norm_path(&p.to_string_lossy());
+    let (d, r) = (n(dir), n(root));
+    d == r || d.starts_with(&format!("{r}\\"))
 }
 
 fn tab_tooltip(path: Option<&Path>, dirty: bool, agent: bool, lang: Lang) -> String {

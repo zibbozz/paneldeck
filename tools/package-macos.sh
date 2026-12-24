@@ -82,6 +82,30 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <string>6.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
+    <!-- Als Standardprogramm (#464): nur zur Wahl („Alternate“), nie von selbst Standard. -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Text and source code</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.plain-text</string>
+                <string>public.text</string>
+                <string>public.source-code</string>
+                <string>public.script</string>
+                <string>public.shell-script</string>
+                <string>net.daringfireball.markdown</string>
+                <string>public.json</string>
+                <string>public.yaml</string>
+                <string>public.xml</string>
+            </array>
+        </dict>
+    </array>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key>

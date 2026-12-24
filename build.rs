@@ -11,8 +11,11 @@ fn main() {
             .join("icon.ico")
             .to_string_lossy()
             .replace('\\', "/");
+        // Dokumentsymbol der Dateitypen (#464), Ressource 101 (`filetypes::windows::ICON_ID`).
+        let file_icon = icon.replace("/icon.ico", "/file-icon.ico");
         let rc = format!(
             r#"1 ICON "{icon}"
+101 ICON "{file_icon}"
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},{d}
 PRODUCTVERSION {a},{b},{c},{d}
@@ -41,5 +44,6 @@ END
         embed_resource::compile(&path, embed_resource::NONE).manifest_required().unwrap();
     }
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/file-icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
 }

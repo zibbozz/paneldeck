@@ -32,12 +32,14 @@ pub(super) struct EditorServices {
     map_buf: Option<Vec<(String, String)>>,
     /// Fenster „In Dateien suchen“ offen und seine Eingaben.
     pub search_open: bool,
+    /// Als Standardprogramm (#464): Einstellungszeile, Dialog, Rückfrage bei sehr großen Dateien.
+    pub(super) ft: super::file_types_ui::FileTypesUi,
     pub search: super::editor_search_ui::SearchInput,
 }
 
 impl Default for EditorServices {
     fn default() -> Self {
-        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
+        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), excludes_buf: None, map_buf: None, search_open: false, search: Default::default(), ft: Default::default() }
     }
 }
 
@@ -96,6 +98,10 @@ impl App {
         if self.wins.cur != 0 {
             return;
         }
+        // Vom System übergebene Dateien (#464, macOS): wie `--edit`, mit Fenster nach vorn.
+        let wake = ctx.clone();
+        crate::platform::open_files::set_waker(Box::new(move || wake.request_repaint()));
+        self.editor_svc.open_queue.extend(crate::platform::open_files::take().into_iter().map(|p| (p, true)));
         for (path, front) in std::mem::take(&mut self.editor_svc.open_queue) {
             // Kein angeklicktes Fenster: vom Hauptfenster aus (#574).
             let from = ClickFrom { window: 0, front };
@@ -110,6 +116,13 @@ impl App {
                     continue;
                 }
             };
+            // Über 512 MB erst nachfragen (#464).
+            if self.file_types_hold_huge(&path, from) {
+                if front {
+                    self.from_tray(ctx);
+                }
+                continue;
+            }
             // WSL-Dateien laden im Hintergrund (#392), lokale wie bisher.
             let r = if crate::wsl::is_wsl_unc(&path.to_string_lossy()) { self.editor_open_user(ctx, &path, None, from).map(|_| ()) } else { self.editor_bridge_open(ctx, &path, from) };
             if let Err(e) = r {
@@ -119,6 +132,7 @@ impl App {
                 self.notify_text(format!("{} {}: {e}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), path.display()));
             }
         }
+        self.poll_file_types(ctx);
         // Strg+Klick auf einen Pfad im Terminal (#392): Textdatei im Editor an der Zeile.
         for crate::links::EditorRequest { path, line, from } in crate::links::take_editor_requests() {
             if let Err(e) = self.editor_open_user(ctx, Path::new(&path), line, from) {
@@ -354,6 +368,8 @@ impl App {
         srow(ui, cx, "menu_bar", |ui| {
             style::toggle(ui, &mut self.settings.editor.menu_bar);
         });
+        // Als Standardprogramm (#464).
+        self.file_types_row(ui, cx);
         // PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer).
         let pdf_top = ui.cursor().min.y;
         srow(ui, cx, "pdf_author", |ui| {
@@ -849,7 +865,7 @@ impl App {
 
     /// Datei in einem neuen Editor-Tab öffnen (offene Datei: nach vorn holen). Für `--edit` und das Explorer-Menü –
     /// eine Aktion des Nutzers, nie „von einem Agenten“.
-    fn editor_bridge_open(&mut self, ctx: &egui::Context, path: &Path, from: ClickFrom) -> Result<(), String> {
+    pub(super) fn editor_bridge_open(&mut self, ctx: &egui::Context, path: &Path, from: ClickFrom) -> Result<(), String> {
         self.editor_open(path, None, false)?;
         self.show_editor_user(ctx, from);
         Ok(())

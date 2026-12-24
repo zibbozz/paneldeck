@@ -980,6 +980,8 @@ Section "un.$(NAME_UnMain)" SecUnMain
   DeleteRegKey HKCU "Software\Classes\*\shell\PaneldeckEdit"
   ; Datei-Gruppe "Paneldeck" (#525); die Eintraege fuer das Windows-11-Menue liegen unter Software\Paneldeck\ShellMenu
   DeleteRegKey HKCU "Software\Classes\*\shell\Paneldeck"
+  ; Als Standardprogramm (#464): die Dateitypen entfernt --uninstall-hooks, Capabilities liegt unter Software\Paneldeck
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Paneldeck"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paneldeck"
   DeleteRegKey HKCU "Software\Paneldeck"
 SectionEnd

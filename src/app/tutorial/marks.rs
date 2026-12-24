@@ -138,6 +138,8 @@ spots! {
     EditorEmmet = "settings.editor.emmet",
     // PDF im Editor (#523, 3.11.0): Zeile „PDF: Autor von Anmerkungen“
     EditorPdf = "settings.editor.pdf_author",
+    // Als Standardprogramm (#464, 3.15.0): Zeile auf Einstellungen → Editor → Allgemein
+    EditorFileTypes = "settings.editor.file_types",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
     // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“

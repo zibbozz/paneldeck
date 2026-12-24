@@ -281,6 +281,7 @@ impl App {
                 )
             };
             note(ui, cx, where_);
+            items::link(ui, cx, lang.t("Text- und Codedateien per Doppelklick im Editor:", "Text and code files in the editor on double click:"), super::settings_nav::Page::EditorGeneral);
             if let Some(cmd) = self.ctx_status.other() {
                 let t = match lang {
                     state::Lang::De => format!("Das Kontextmenü zeigt auf ein anderes Paneldeck:\n{cmd}\nEinschalten eines Eintrags übernimmt es für diese Instanz."),

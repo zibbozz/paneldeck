@@ -59,6 +59,7 @@ mod env_ui;
 use env_ui::env_locked_text;
 // Editor-Reiter (#54): Einstellungen, MCP-Werkzeuge, Plattenänderungen, --edit, Explorer-Eintrag, Suche in Dateien.
 mod editor_services;
+mod file_types_ui;
 mod langpack_ui;
 mod editor_search_ui;
 pub(crate) mod folder_picker;
@@ -3993,7 +3994,8 @@ impl App {
     /// (ihre Pfadart: WSL-Distribution, Git Bash), sonst in der WSL-Standard-Distribution; Ergebnis ein Windows-Pfad.
     /// Andere Pfade bleiben.
     pub(super) fn cli_path(&self, path: &str, origin: Option<u64>) -> Result<String, crate::targetpath::PathErr> {
-        if !crate::wsl::looks_linux(path.trim()) {
+        // Unter Linux/macOS ist `/…` ein eigener Pfad, nie einer aus WSL (#464: Doppelklick bzw. `--edit`).
+        if cfg!(not(windows)) || !crate::wsl::looks_linux(path.trim()) {
             return Ok(path.to_string());
         }
         cli_path_kind(origin.and_then(|id| self.entries.get(&id)).and_then(|e| e.live.as_ref().map(|s| &s.spec)), path).to_windows(path)

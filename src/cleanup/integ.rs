@@ -25,6 +25,8 @@ pub struct State {
     pub context: Option<Vec<(String, Option<String>, String)>>,
     /// Vorhandene Schlüssel des Kontextmenüs (Anzeige, ohne `Software\Classes\`), z. B. `Directory\shell\Paneldeck`.
     pub context_keys: Vec<String>,
+    /// Dateiendungen, die für dieses Programm eingetragen sind (#464).
+    pub file_types: Vec<String>,
     /// `~/.claude.json` (bzw. `$CLAUDE_CONFIG_DIR/.claude.json`).
     pub claude_json: Option<PathBuf>,
     /// `mcpServers`-Namen darin, die auf diese .exe zeigen.
@@ -74,7 +76,8 @@ impl State {
         let context_keys = if ours { ctxwin::all_keys().into_iter().filter(|k| registry::exists(k)).map(|k| k.trim_start_matches(r"Software\Classes\").to_string()).collect() } else { Vec::new() };
         let claude_json = claude_json_path().filter(|p| p.is_file());
         let claude_json_servers = claude_json.as_deref().map(|p| servers_in(p, exe)).unwrap_or_default();
-        State { run_values, context, context_keys, claude_json, claude_json_servers }
+        let file_types = crate::filetypes::sys::owned(exe);
+        State { run_values, context, context_keys, file_types, claude_json, claude_json_servers }
     }
 
     /// Einträge des Fenster-Eintrags „Explorer-Kontextmenü“: die vorhandenen Schlüssel (Gruppen und alte Einträge).
@@ -199,11 +202,39 @@ pub fn remove(ctx: &Ctx, item: Item, r: &mut ItemReport) {
                 Err(e) => r.errors.push(e),
             }
         }
+        Item::FileTypes => {
+            if ctx.system_integration && !st.file_types.is_empty() {
+                remove_file_types(&ctx.exe, ctx.safety_dir(), st.file_types.len() as u64, r);
+            }
+        }
         Item::ClaudeJson => {
             let Some(path) = st.claude_json.filter(|_| !st.claude_json_servers.is_empty()) else { return };
             remove_claude_json(&path, &ctx.exe, ctx.safety_dir(), r);
         }
         _ => {}
+    }
+}
+
+/// Dateitypen (#464): erst sichern (Windows `.reg`, Linux Kopien der Dateien), dann die Einträge dieses Programms
+/// entfernen.
+fn remove_file_types(exe: &Path, dir: &Path, count: u64, r: &mut ItemReport) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        r.errors.push(format!("{}: {e}", dir.display()));
+        return;
+    }
+    for (name, bytes) in crate::filetypes::sys::backup(exe) {
+        let (stem, ext) = name.rsplit_once('.').map(|(s, e)| (s.to_string(), format!(".{e}"))).unwrap_or((name.clone(), String::new()));
+        let path = super::free_name(dir, &stem, &ext);
+        if let Err(e) = std::fs::write(&path, bytes) {
+            r.errors.push(format!("{}: {e}", path.display()));
+            return; // ohne Sicherung nichts ändern
+        }
+        let p = path.display().to_string();
+        r.notes.push((format!("Gesichert: {p}"), format!("Saved: {p}")));
+    }
+    match crate::filetypes::sys::remove_owned(exe) {
+        Ok(()) => r.entries += count,
+        Err(e) => r.errors.push(e),
     }
 }
 

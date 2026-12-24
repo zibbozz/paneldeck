@@ -826,6 +826,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.default_program",
+        since: "3.15.0",
+        spot: Some(Spot::EditorFileTypes),
+        title: tx("Editor als Standardprogramm", "Editor as default program"),
+        body: tx(
+            "Standardmäßig aus: Hier trägst du Paneldeck für Text- und Codedateien ein. Schalter an, Endungen wählen – dann steht Paneldeck unter „Öffnen mit“. Den Standard setzt du selbst: unter Windows über „Standard-Apps“, unter Linux und macOS zeigt „Anleitung“ den Weg. Programme, Verknüpfungen und Archive sind gesperrt; bei Skripten wie .ps1 führt der Doppelklick dann nicht mehr aus. Eine so geöffnete Datei erscheint als Reiter, der Ordner im Baum bleibt.",
+            "Off by default: here you register Paneldeck for text and code files. Switch on, choose extensions – Paneldeck then appears under “Open with”. You set the default yourself: on Windows via “Default apps”, on Linux and macOS “Instructions” shows the way. Programs, shortcuts and archives are blocked; for scripts such as .ps1 a double click then no longer runs them. A file opened this way appears as a tab; the folder in the tree stays.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorGeneral)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.ai",
         since: "3.5.0",
         spot: Some(Spot::EditorStatus),
@@ -2187,7 +2200,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
+pub(super) const TUTORIAL_VERSION: &str = "3.15.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

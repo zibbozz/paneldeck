@@ -417,6 +417,15 @@ fn build() -> Vec<Item> {
         ),
         // ---- Editor › Allgemein
         it(EditorGeneral, "editor_font", ("Schrift", "Font"), ("Standard: die Terminalschrift", "Default: the terminal font"), &["font", "schriftart", "monospace"], f!(editor.font)),
+        it(
+            EditorGeneral,
+            "file_types",
+            ("Als Standardprogramm", "As default program"),
+            ("Paneldeck unter „Öffnen mit“ und als Standard-App für die angehakten Endungen; Standard aus", "Paneldeck under “Open with” and as default app for the ticked extensions; off by default"),
+            &["standardprogramm", "default app", "default program", "öffnen mit", "open with", "dateityp", "file type", "endung", "extension", "verknüpfung", "association", "doppelklick", "double click"],
+            fm!(editor.file_types),
+        )
+        .risky(),
         it(EditorGeneral, "large_file_mb", ("Große Dateien ab", "Large files from"), ("Ohne Minimap, Umbruch und Syntaxfarben; die Suche in Dateien überspringt sie", "Without minimap, wrapping and syntax colours; search in files skips them"), &["mb", "groß", "large", "minimap"], f!(editor.large_file_mb)),
         it(EditorGeneral, "image_view", ("Bildansicht", "Image view"), ("Bilder (PNG, JPEG, GIF, WebP, SVG, TIFF …) öffnen in einer Ansicht zum Zoomen, Verschieben und Drehen statt als Text; es wird nichts verändert", "Open images (PNG, JPEG, GIF, WebP, SVG, TIFF …) in a view for zooming, panning and rotating instead of as text; nothing is changed"), &["bild", "image", "png", "jpg", "svg", "zoom", "gif"], f!(editor.views.image_view)),
         it(EditorGeneral, "image_memory_mb", ("Speichergrenze für Bilder", "Memory limit for images"), ("0 = automatisch (kleinerer Wert aus 1 GB und einem Viertel des Arbeitsspeichers); größere Bilder öffnen nicht", "0 = automatic (the smaller of 1 GB and a quarter of the RAM); larger images do not open"), &["bild", "image", "speicher", "memory", "ram", "limit"], f!(editor.views.image_memory_mb)),

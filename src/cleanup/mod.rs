@@ -108,13 +108,14 @@ pub enum Item {
     SettingsKeys,
     Autostart,
     ContextMenu,
+    FileTypes,
     ClaudeJson,
     Hooks,
     FactoryReset,
 }
 
 impl Item {
-    pub const ALL: [Item; 28] = [
+    pub const ALL: [Item; 29] = [
         Item::DbBackups,
         Item::MaintenanceBackups,
         Item::Clipboard,
@@ -140,6 +141,7 @@ impl Item {
         Item::SettingsKeys,
         Item::Autostart,
         Item::ContextMenu,
+        Item::FileTypes,
         Item::ClaudeJson,
         Item::Hooks,
         Item::FactoryReset,
@@ -173,6 +175,7 @@ impl Item {
             Item::SettingsKeys => "settings_shortcuts",
             Item::Autostart => "autostart",
             Item::ContextMenu => "context_menu",
+            Item::FileTypes => "file_types",
             Item::ClaudeJson => "claude_json",
             Item::Hooks => "hooks",
             Item::FactoryReset => "factory_reset",
@@ -190,7 +193,7 @@ impl Item {
             ScrollbackOrphaned | ScrollbackAll | ChatsOrphaned | ChatsAll | ChatImages | CrashLog | McpLog => Group::History,
             Prompts | Templates | Themes | SystemPrompt | Database | Sessions => Group::Content,
             SettingsAll | SettingsModels | SettingsClaude | SettingsKeys => Group::Settings,
-            Autostart | ContextMenu | ClaudeJson | Hooks => Group::Integration,
+            Autostart | ContextMenu | FileTypes | ClaudeJson | Hooks => Group::Integration,
             FactoryReset => Group::Everything,
         }
     }
@@ -277,6 +280,7 @@ impl Item {
             SettingsKeys => l.t("Tastenkürzel", "Keyboard shortcuts"),
             Autostart => l.t("Autostart", "Autostart"),
             ContextMenu => l.t("Explorer-Kontextmenü", "Explorer context menu"),
+            FileTypes => l.t("Dateitypen (Als Standardprogramm)", "File types (default program)"),
             ClaudeJson => l.t("Einträge in ~/.claude.json", "Entries in ~/.claude.json"),
             Hooks => l.t("Hook-Dateien für Claude Code", "Hook files for Claude Code"),
             FactoryReset => l.t("Paneldeck komplett zurücksetzen", "Reset Paneldeck completely"),
@@ -311,6 +315,7 @@ impl Item {
             SettingsKeys => l.t("Eigene Tastenkürzel – zurück zu den Standards.", "Custom shortcuts – back to the defaults."),
             Autostart => l.t("Run-Werte (auch von Profilen), die auf diese paneldeck.exe zeigen.", "Run values (profiles too) that point to this paneldeck.exe."),
             ContextMenu => l.t("„In Paneldeck öffnen“ und „In Paneldeck-Editor öffnen“, wenn sie auf diese paneldeck.exe zeigen.", "“Open in Paneldeck” and “Open in Paneldeck editor”, if they point to this paneldeck.exe."),
+            FileTypes => l.t("„Öffnen mit“-Einträge und Dateitypen des Editors, wenn sie auf dieses Programm zeigen.", "“Open with” entries and file types of the editor, if they point to this program."),
             ClaudeJson => l.t("paneldeck*-MCP-Einträge, die auf diese .exe zeigen (Datei wird vorher gesichert).", "paneldeck* MCP entries pointing to this .exe (the file is backed up first)."),
             Hooks => l.t("claude-hooks*.json im Datenordner (auch für WSL).", "claude-hooks*.json in the data folder (also for WSL)."),
             FactoryReset => l.t("Alles oben, samt Integration. Vorher ZIP-Sicherung, danach Neustart wie beim ersten Start.", "Everything above, including integration. ZIP backup first, then a restart like the first start."),
@@ -831,6 +836,7 @@ pub fn scan(ctx: &Ctx) -> Scan {
             Item::SettingsKeys => Found { entries: settings.keys.keys().cloned().collect(), ..Default::default() },
             Item::Autostart => Found { entries: integ_state.run_values.iter().map(|(n, _)| n.clone()).collect(), ..Default::default() },
             Item::ContextMenu => Found { entries: integ_state.context_entries(), ..Default::default() },
+            Item::FileTypes => Found { entries: integ_state.file_types.iter().map(|e| format!(".{e}")).collect(), ..Default::default() },
             Item::ClaudeJson => Found { entries: integ_state.claude_json_servers.clone(), ..Default::default() },
             Item::Hooks => Found { files: files_in_followed(d, |n| n.starts_with("claude-hooks") && n.ends_with(".json")), ..Default::default() },
             Item::FactoryReset => {
@@ -1106,7 +1112,7 @@ pub fn execute(ctx: &Ctx, scan: &Scan, sel: &Selection, opts: &Opts, phase: Phas
                 // Nur in der Startphase (im laufenden Betrieb ändert die Oberfläche die geladenen Einstellungen).
                 apply_setting_file(ctx, item, &mut r);
             }
-            Item::Autostart | Item::ContextMenu | Item::ClaudeJson => integ::remove(ctx, item, &mut r),
+            Item::Autostart | Item::ContextMenu | Item::FileTypes | Item::ClaudeJson => integ::remove(ctx, item, &mut r),
             _ => {
                 let o = if reset { Opts { older_than_days: None, ..opts.clone() } } else { opts.clone() };
                 let files: Vec<&FileEntry> = selected_files(item, found, &o, now);

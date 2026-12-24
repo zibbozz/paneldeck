@@ -34,6 +34,8 @@ pub(super) fn trust_bar(ui: &mut Ui, r: Rect, root: &Path, lang: Lang, cmds: &mu
         } else {
             format!("Smart mode: a language server reads and runs files of this project. Trust the folder “{}”? Until then: Syntax mode.", root.display())
         };
+        // Temp und Downloads (#464): dort liegen meist fremde Dateien (Anhänge, ZIP-Inhalte).
+        let t = if crate::filetypes::risky_folder_here(root) { format!("{} {t}", lang.t("Nicht empfohlen (Ordner unter Temp bzw. Downloads).", "Not recommended (folder under Temp or Downloads).")) } else { t };
         // Review 3.5.0: ausführlich im Tooltip – eingeschaltete Werkzeuge laufen nur hier, manche führen Skript-Befehle aus.
         let more = lang.t(
             "Vertrauen heißt: Sprachserver und eingeschaltete Formatierer/Linter laufen für Dateien dieses Ordners und lesen dessen Konfiguration. ISCC (#expr Exec) und makensis (!system, !execute) führen beim Prüfen Befehle aus dem Skript aus – nur Ordnern vertrauen, deren Inhalt du kennst.",

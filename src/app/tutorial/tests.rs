@@ -175,7 +175,7 @@ enum Home {
 fn home(s: Spot) -> Home {
     use Spot::*;
     match s {
-        TabEditor | EditorPdf => Home::Settings(Page::EditorGeneral),
+        TabEditor | EditorPdf | EditorFileTypes => Home::Settings(Page::EditorGeneral),
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
@@ -433,7 +433,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0", "3.15.0"].contains(&s.since))));
     // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
     let ai = ids("3.3.0", "3.5.0");
     assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
@@ -1062,4 +1062,11 @@ fn the_ownership_step_names_the_menu_entry_and_is_new_in_3_7_0() {
     }
     let ids: Vec<&str> = steps::whats_new_steps("3.6.0", "3.7.0").iter().map(|s| s.id).collect();
     assert!(ids.contains(&"mcp.ownership"), "{ids:?}");
+}
+
+#[test]
+fn the_default_program_step_is_new_in_3_15() {
+    let s = step("editor.default_program");
+    assert_eq!((s.since, s.spot), ("3.15.0", Some(Spot::EditorFileTypes)));
+    assert!(steps::whats_new_steps("3.12.1", "3.15.0").iter().any(|x| x.id == s.id));
 }
