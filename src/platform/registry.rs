@@ -27,6 +27,8 @@ pub trait Store {
     fn subkeys(&self, key: &str) -> Vec<String>;
     /// Gibt es den Schlüssel?
     fn exists(&self, key: &str) -> bool;
+    /// Zeichenketten-Werte des Schlüssels (Name, Inhalt; der Standardwert hat einen leeren Namen).
+    fn values(&self, key: &str) -> Vec<(String, String)>;
     /// Plan ausführen.
     fn apply(&mut self, ops: &[RegOp]) -> Result<(), String>;
 }
@@ -43,6 +45,9 @@ impl Store for System {
     }
     fn exists(&self, key: &str) -> bool {
         exists(key)
+    }
+    fn values(&self, key: &str) -> Vec<(String, String)> {
+        values(key)
     }
     fn apply(&mut self, ops: &[RegOp]) -> Result<(), String> {
         apply(ops)
@@ -102,6 +107,9 @@ impl Store for Mem {
     }
     fn exists(&self, key: &str) -> bool {
         self.keys.contains_key(&Self::norm(key))
+    }
+    fn values(&self, key: &str) -> Vec<(String, String)> {
+        self.keys.get(&Self::norm(key)).map(|(_, v)| v.iter().map(|(n, d)| (n.clone().unwrap_or_default(), d.clone())).collect()).unwrap_or_default()
     }
     fn apply(&mut self, ops: &[RegOp]) -> Result<(), String> {
         for op in ops {

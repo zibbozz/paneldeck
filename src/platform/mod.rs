@@ -78,6 +78,7 @@ pub mod fs;
 pub mod keyboard;
 pub mod notify;
 pub mod open;
+pub mod open_files;
 pub mod process;
 pub mod registry;
 pub mod secret;

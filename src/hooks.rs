@@ -1048,7 +1048,7 @@ fn parse_cmd(raw: &str, token: &str) -> Option<IpcCmd> {
 
 /// Port und Token für zweite Instanzen im Datenordner ablegen.
 pub fn write_ipc_file(dir: &Path, port: u16, token: &str) {
-    let _ = crate::state::write_atomic(&dir.join("ipc.json"), json!({"port": port, "token": token}).to_string().as_bytes());
+    let _ = crate::state::write_atomic(&dir.join("ipc.json"), json!({"port": port, "token": token, "pid": std::process::id()}).to_string().as_bytes());
 }
 
 /// Befehl an eine bereits laufende Instanz mit demselben Datenordner schicken.
@@ -1059,6 +1059,10 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
     let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str()) else { return false };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port as u16));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
+    // #464: Ein Aufruf aus dem Explorer darf nach vorn; er gibt das Recht an den Hub weiter.
+    if let (IpcCmd::Edit { .. }, Some(pid)) = (cmd, v["pid"].as_u64()) {
+        crate::platform::window::allow_foreground(pid as u32);
+    }
     let body = match cmd {
         IpcCmd::Show => json!({"token": token, "cmd": "show"}),
         IpcCmd::Open { path, claude, .. } => json!({"token": token, "cmd": "open", "path": path, "claude": claude}),
@@ -1073,6 +1077,17 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
     reply == "ok"
+}
+
+/// Bis zu `tries` Mal nach je `step` erneut versuchen (wartende Aufrufe, während der Hub startet, #464).
+pub fn forward_waiting(tries: u32, step: Duration, mut send: impl FnMut() -> bool) -> bool {
+    for _ in 0..tries {
+        std::thread::sleep(step);
+        if send() {
+            return true;
+        }
+    }
+    false
 }
 
 fn mcp_err(code: &str, message: &str) -> Value {

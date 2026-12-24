@@ -110,3 +110,15 @@ pub fn work_area(x: f32, y: f32) -> Option<[f32; 4]> {
 pub fn work_area(_x: f32, _y: f32) -> Option<[f32; 4]> {
     None
 }
+
+/// Let the process `pid` bring its window to the front (a file opened from Explorer goes to the running hub, #464).
+/// Only works while the caller itself may do so; a no-op elsewhere.
+pub fn allow_foreground(pid: u32) {
+    #[cfg(windows)]
+    // SAFETY: AllowSetForegroundWindow only takes a process id; it fails harmlessly.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+}

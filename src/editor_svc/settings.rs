@@ -142,6 +142,9 @@ pub struct EditorSettings {
     pub pdf: crate::pdf::PdfSettings,
     /// Bild- und Markdown-Ansicht (3.11.0, #522/#526).
     pub views: super::views::ViewSettings,
+    /// Als Standardprogramm für Dateiendungen (#464, 3.15.0; standardmäßig aus, keine Endung).
+    #[serde(default)]
+    pub file_types: crate::filetypes::FileTypes,
 }
 
 impl Default for EditorSettings {
@@ -174,6 +177,7 @@ impl Default for EditorSettings {
             ai: super::ai::AiSettings::default(),
             pdf: crate::pdf::PdfSettings::default(),
             views: super::views::ViewSettings::default(),
+            file_types: crate::filetypes::FileTypes::default(),
         }
     }
 }
@@ -259,6 +263,7 @@ impl EditorSettings {
             ai: super::ai::AiSettings::from_value(o.get("ai")),
             pdf: crate::pdf::PdfSettings::from_value(o.get("pdf")),
             views: super::views::ViewSettings::from_value(o.get("views")),
+            file_types: crate::filetypes::FileTypes::from_value(o.get("file_types")),
         }
     }
 
@@ -364,6 +369,7 @@ mod tests {
                 "diff_context",
                 "diff_ignore_whitespace",
                 "diff_layout",
+                "file_types",
                 "font",
                 "language_map",
                 "language_modes",

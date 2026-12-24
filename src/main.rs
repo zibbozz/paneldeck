@@ -19,6 +19,7 @@ mod editor;
 mod clip;
 mod conhost_wrap;
 mod emoji;
+mod filetypes;
 mod full_backup;
 mod pathfmt;
 mod targetpath;
@@ -255,6 +256,8 @@ fn main() -> eframe::Result<()> {
         integration::remove_instance_autostarts();
         // Kontextmenü (#525; auch die alten Einträge bis 3.10), wenn es auf diese .exe zeigt.
         integration::ctx_remove_if_ours();
+        // Dateitypen (#464): nur die Einträge dieser .exe.
+        let _ = filetypes::sys::remove_owned(&filetypes::sys::this_exe());
         std::process::exit(if ok { 0 } else { 1 });
     }
     // Sprache für Hilfe und Meldungen: --lang > settings.json des Datenordners > Englisch.
@@ -352,10 +355,12 @@ fn main() -> eframe::Result<()> {
     let lock = acquire_instance_lock();
     if matches!(lock, InstanceLock::Busy) {
         // Die andere Instanz startet gerade noch: ihren IPC-Server abwarten und an sie übergeben, statt Daten doppelt zu öffnen.
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            if hooks::forward_to_running(&dir, &cmd) {
-                break;
+        // Bis 30 s warten (#464: der Explorer startet bei Mehrfachauswahl je Datei einen Prozess; ein langsamer Start darf
+        // keine Datei verlieren). Sonst Fehler mit Dateiname.
+        if !hooks::forward_waiting(120, std::time::Duration::from_millis(250), || hooks::forward_to_running(&dir, &cmd)) {
+            if let hooks::IpcCmd::Edit { path, .. } = &cmd {
+                console::error(&format!("Paneldeck: {} {path}", state::t("Die Datei ließ sich nicht öffnen, Paneldeck antwortet nicht:", "Could not open the file, Paneldeck does not answer:")));
+                std::process::exit(1);
             }
         }
         return Ok(());
@@ -399,6 +404,8 @@ fn main() -> eframe::Result<()> {
     platform::unix_proc::become_subreaper();
     // Windows: Strg+C in den Shells auch dann, wenn der Hub von einem Prozess gestartet wurde, der es ignoriert (vererbt).
     platform::conpty::allow_ctrl_c_in_children();
+    // Vom Finder geöffnete Dateien (#464; nur macOS, sonst wirkungslos).
+    platform::open_files::install();
     eframe::run_native(
         "Paneldeck",
         options,
