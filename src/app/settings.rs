@@ -514,6 +514,7 @@ impl App {
                 block(ui, cx, "save_actions", false, |ui| self.save_actions_settings_ui(ui));
                 link(ui, cx, cx.lang.t("Formatieren ohne Regel:", "Formatting without a rule:"), Page::EditorSearchFormat);
             }
+            Page::EditorRun => self.editor_run_page(ui, cx),
             Page::Shortcuts => self.page_shortcuts(ui, cx),
             Page::ClaudeGeneral => self.page_claude_general(ui, cx),
             Page::ClaudeSession => self.page_claude_defaults(ui, cx, opts_tabs::Tab::Claude),

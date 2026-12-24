@@ -387,6 +387,8 @@ pub(super) struct TextOut {
     pub bulb_click: Option<Pos2>,
     /// Eintrag des Smart-Modus im Kontextmenü (#397).
     pub smart_pick: Option<SmartPick>,
+    /// Eintrag „Ausführen“ im Kontextmenü (#369).
+    pub run_pick: Option<super::run_view::RunCmd>,
     /// Kontextmenü geöffnet (Rechtsklick; #397: Code-Aktionen holen).
     pub context_opened: bool,
     /// Klick auf ein Farbkästchen (#437): Index in [`TextCx::swatches`] und Unterkante des Kästchens (Anker des Farbwählers).
@@ -663,6 +665,21 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         if ui.add_enabled(doc.can_redo(), egui::Button::new(l.t("Wiederholen", "Redo"))).clicked() {
             menu_op = Some(Op::Redo);
             ui.close();
+        }
+        // Ausführen und Tests (#369), nur für gespeicherte Dateien.
+        if doc.path().is_some_and(crate::run::file::runnable) {
+            use super::run_view::RunCmd;
+            ui.separator();
+            for (t, c) in [
+                (l.t("Aktuelle Datei ausführen", "Run current file"), RunCmd::File),
+                (l.t("Auswahl oder Zeile ausführen", "Run selection or line"), RunCmd::Selection),
+                (l.t("Test am Cursor ausführen", "Run test at cursor"), RunCmd::TestAtCursor),
+            ] {
+                if ui.button(t).clicked() {
+                    out.run_pick = Some(c);
+                    ui.close();
+                }
+            }
         }
         // Smart-Modus (#397): Umbenennen, Quick-Fix und die Code-Aktionen der Cursorzeile.
         if let Some(m) = cx.smart_menu {

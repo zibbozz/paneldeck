@@ -119,6 +119,8 @@ pub(super) enum Cmd {
     OpenAt(u64, usize),
     /// Kurzer Hinweis in der Statusleiste.
     Hint(String),
+    /// Ausführen und Tests (#369).
+    Run(super::run_view::RunCmd),
     SetMarkers(bool),
     SetMarkerBase(crate::editor_svc::settings::MarkerBase),
     /// Nächste/vorige Änderung (F7 / Umschalt+F7).
@@ -219,6 +221,7 @@ impl super::super::App {
         }
         // Aktionen beim Speichern (#383): Stand für Statusleiste/Reiter, danach Klicks daraus.
         self.sa_publish_view();
+        self.run_publish_view(ctx);
         let held = self.editor_hold_focus();
         draw(ctx, &mut self.ed, &theme, &prefs, lang, &mut cmds);
         self.editor_release_focus(held);
@@ -297,6 +300,8 @@ impl super::super::App {
             .collect();
         // *Ohne Aktionen speichern* (#383): eigenes Kürzel, standardmäßig keins.
         let no_actions = self.binding("save_no_actions");
+        // Ausführen und Tests (#369)
+        let run_binds: Vec<(&super::run_view::RunCmd, Option<(Modifiers, Key)>)> = super::run_view::KEYS.iter().map(|(id, c)| (c, self.binding(id))).collect();
         let mut save_plain = false;
         let ctrl = Modifiers::CTRL;
         let cs = Modifiers::CTRL | Modifiers::SHIFT;
@@ -448,6 +453,13 @@ impl super::super::App {
                     } else {
                         cmds.push(Cmd::EditOp(g, op.clone()));
                     }
+                }
+            }
+            for (c, b) in &run_binds {
+                if let Some((m, k)) = b
+                    && super::super::consume_key_exact(i, *m, *k, false)
+                {
+                    cmds.push(Cmd::Run((*c).clone()));
                 }
             }
             for (id, b) in &binds {
@@ -851,6 +863,7 @@ impl super::super::App {
             }
             Cmd::SmartRetry(l) => self.ed.smart_retry(&l),
             Cmd::SmartShowLog(l) => self.ed.smart_show_log(&l),
+            Cmd::Run(c) => self.run_cmd(ctx, c),
             Cmd::ToggleProblems => self.ed.smart.problems_open = !self.ed.smart.problems_open,
             Cmd::StepProblem(forward) => {
                 let g = self.ed.panes.focused;
@@ -1534,6 +1547,12 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
         let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
         crate::panelsize::put("ed_problems_h", r.response.rect.height());
     }
+    // Bereich „Tests“ (#369) unten, neben der Problemliste.
+    if ed.run.tests_open {
+        let h = crate::panelsize::get("ed_tests_h", 200.0, 80.0, 700.0, ctx.content_rect().height(), 0.6);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_tests"))).resizable(true).default_height(h).show(ctx, |ui| super::run_view::tests_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_tests_h", r.response.rect.height());
+    }
     // Sprungliste der Gliederung (#397, Strg+R).
     if ed.smart.outline.jump.is_some() {
         super::smart_outline::jump_popup(ctx, ed, lang, cmds);
@@ -1880,7 +1899,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
     let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link, occurrences: occurrences.as_deref().map(Vec::as_slice), swatches: swatches.as_deref().map(Vec::as_slice) };
     let tcx_link_shown = tcx.link.is_some();
-    let out = text::show(ui, body, d, view, &tcx);
+    let mut out = text::show(ui, body, d, view, &tcx);
     // Geteilte Markdown-Ansicht (#526): läuft mit dem Text mit; scrollt der Nutzer die Ansicht, folgt der Text.
     if let Some(r) = md_right {
         let top = ed.panes.groups.get(&g).and_then(|grp| grp.tabs.get(idx)).map(|t| t.view.top_f32());
@@ -1894,6 +1913,9 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
     if let Some(at) = out.bulb_click {
         cmds.push(Cmd::QuickFix(g, Some(at)));
+    }
+    if let Some(c) = out.run_pick.take() {
+        cmds.push(Cmd::Run(c));
     }
     match out.smart_pick {
         Some(text::SmartPick::Rename) => cmds.push(Cmd::Rename(g)),
@@ -2299,7 +2321,8 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     let btn_w = 24.0;
     // Umwandeln (#558): ein dritter Knopf, nur wenn es für die Datei des aktiven Reiters Aktionen gibt.
     let conv = super::convert::entries(ed, g, lang);
-    let n_btn = if conv.is_empty() { 2.0 } else { 3.0 };
+    let runs = super::run_view::has_button(ed, g);
+    let n_btn = if conv.is_empty() { 2.0 } else { 3.0 } + if runs { 2.0 } else { 0.0 };
     let btn_r = Rect::from_min_max(Pos2::new(bar.right() - btn_w * n_btn - 6.0, bar.top()), bar.max);
     let tabs_r = Rect::from_min_max(bar.min, Pos2::new(btn_r.left(), bar.bottom()));
     let n = grp.tabs.len();
@@ -2500,6 +2523,9 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     if !conv.is_empty() {
         let b = style::icon_btn_small(&mut child, Icon::Convert, lang.t("Umwandeln …", "Convert …"));
         egui::Popup::menu(&b).show(|ui| super::convert::menu_items(ui, &conv, cmds));
+    }
+    if runs {
+        super::run_view::buttons(&mut child, ed, g, focused, lang, cmds);
     }
 }
 
@@ -2751,6 +2777,7 @@ fn status_bar(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, prefs: &super::EditorP
             ui.label(RichText::new(t).small().color(style::ui().info));
         }
         on_save_status(ui, ed, doc, lang);
+        super::run_view::status(ui, ed, lang, cmds);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (Some(id), Some((s, ..)), Some(syn)) = (doc, info, syn) else { return };
             language_picker(ui, ed, id, &syn, lang, cmds);

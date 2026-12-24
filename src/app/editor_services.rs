@@ -839,6 +839,10 @@ impl App {
         srow(ui, cx, "agent_selections", |ui| {
             style::toggle(ui, &mut ed.agent_selections);
         });
+        // #369
+        srow(ui, cx, "agent_env_file", |ui| {
+            style::toggle(ui, &mut ed.run.agent_env_file);
+        });
         super::tutorial::spot_since(ui, Spot::EditorAgentSwitches, top);
         link(ui, cx, lang.t("Stufe der Agenten-Schnittstelle:", "Level of the agent interface:"), Page::AgentsAccess);
     }

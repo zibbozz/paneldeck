@@ -46,6 +46,7 @@ pub(crate) mod pdf_sign;
 pub(crate) mod pdf_tab;
 pub(crate) mod pdf_view;
 mod persist;
+pub(crate) mod run_view;
 pub(crate) mod smart;
 pub(crate) mod smart_agent;
 #[cfg(test)]
@@ -327,6 +328,8 @@ pub(crate) struct EditorUi {
     pub(super) menu_rects: HashMap<u64, (eframe::egui::Rect, bool)>,
     /// Aktionen beim Speichern (#383): Stand für Statusleiste und Reiter, Klicks zurück an die App.
     pub(crate) on_save: super::save_actions_ui::OnSaveView,
+    /// Ausführen und Tests (#369): Stand für Leiste, Statusleiste und Bereich „Tests“.
+    pub(in crate::app) run: run_view::RunView,
     /// Vergleichs-Reiter (#385), Kennung → Zustand.
     pub(super) diffs: BTreeMap<u64, diff_tab::DiffTab>,
     next_diff: u64,
@@ -1558,6 +1561,8 @@ impl super::App {
         v.extend(menu::palette_entries(&self.ed, &prefs, self.settings.language));
         // Umwandeln (#558)
         v.extend(convert::palette_entries(&self.ed, self.settings.language));
+        // Ausführen und Tests (#369)
+        v.extend(run_view::palette_entries(&self.ed, self.settings.language).into_iter().map(|(l, k, c)| (l, self.binding_text(k), c)));
         v.into_iter().map(|(l, h, c)| (l, h, EditorAction(c))).collect()
     }
 

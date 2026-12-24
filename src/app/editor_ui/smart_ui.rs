@@ -222,15 +222,24 @@ pub(super) fn completion_popup(ui: &mut Ui, at: Pos2, ed: &mut EditorUi, lang: L
 pub(super) fn problems_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
     let list: Vec<(u64, String, usize, usize, Severity, String)> = ed.smart.all_problems().into_iter().map(|(d, s)| (d, ed.docs.get(&d).map(|e| e.title(lang)).unwrap_or_default(), s.line, s.col, s.severity, s.message.clone())).collect();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} ({})", lang.t("Probleme", "Problems"), list.len())).strong());
+        ui.label(RichText::new(format!("{} ({})", lang.t("Probleme", "Problems"), list.len() + ed.run.problems.len())).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("✕").on_hover_text(lang.t("Schließen (Strg+Umschalt+M)", "Close (Ctrl+Shift+M)")).clicked() {
                 cmds.push(Cmd::ToggleProblems);
             }
+            // Quelle (#369): Smart-Modus, Läufe oder beides.
+            super::run_view::problem_filter(ui, ed, lang);
         });
     });
+    let (smart, runs) = (ed.run.problem_filter != 2, ed.run.problem_filter != 1);
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        if list.is_empty() {
+        if runs {
+            super::run_view::problem_rows(ui, ed, lang, cmds);
+        }
+        if !smart {
+            return;
+        }
+        if list.is_empty() && ed.run.problems.is_empty() {
             ui.label(RichText::new(lang.t("Keine Probleme in Dateien im Smart-Modus.", "No problems in files in smart mode.")).small().color(style::dim(ui)));
         }
         let u = style::ui();

@@ -977,6 +977,13 @@ impl App {
         self.procs_quit_ui(ctx);
     }
 
+    /// Dialog „Neuer Prozess“ vorbelegt öffnen (*Als Prozess behalten* eines Lauf-Ziels, #369).
+    pub(super) fn proc_edit_new(&mut self, d: ProcDef) {
+        let mut e = Editor::of(&d);
+        e.id = None;
+        self.procs.editor = Some(e);
+    }
+
     fn proc_editor_ui(&mut self, ctx: &egui::Context) {
         let Some(mut ed) = self.procs.editor.take() else { return };
         let lang = self.settings.language;

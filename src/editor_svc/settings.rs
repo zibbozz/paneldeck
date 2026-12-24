@@ -142,6 +142,8 @@ pub struct EditorSettings {
     pub pdf: crate::pdf::PdfSettings,
     /// Bild- und Markdown-Ansicht (3.11.0, #522/#526).
     pub views: super::views::ViewSettings,
+    /// Ausführen per Klick und Tests (3.16.0, #369).
+    pub run: crate::run::settings::RunSettings,
 }
 
 impl Default for EditorSettings {
@@ -174,6 +176,7 @@ impl Default for EditorSettings {
             ai: super::ai::AiSettings::default(),
             pdf: crate::pdf::PdfSettings::default(),
             views: super::views::ViewSettings::default(),
+            run: Default::default(),
         }
     }
 }
@@ -259,6 +262,7 @@ impl EditorSettings {
             ai: super::ai::AiSettings::from_value(o.get("ai")),
             pdf: crate::pdf::PdfSettings::from_value(o.get("pdf")),
             views: super::views::ViewSettings::from_value(o.get("views")),
+            run: crate::run::settings::RunSettings::from_value(o.get("run")),
         }
     }
 
@@ -374,6 +378,7 @@ mod tests {
                 "multi_cursor_alt_click",
                 "multi_cursor_middle",
                 "pdf",
+                "run",
                 "search_exclude",
                 "search_include_ignored",
                 "smart",

@@ -105,6 +105,7 @@ pages! {
     EditorPack = "editor.langpack", Editor, "Sprachpaket", "Language pack", ["editor", "lsp", "langpack", "linter", "formatter", "prettier"];
     EditorDiff = "editor.diff", Editor, "Vergleich", "Comparison", ["editor", "diff", "compare"];
     EditorOnSave = "editor.on_save", Editor, "Aktionen beim Speichern", "Actions on save", ["editor", "save actions", "speichern"];
+    EditorRun = "editor.run", Editor, "Ausführen & Tests", "Run & tests", ["editor", "run", "test", "ausführen", "f5"];
     Shortcuts = "shortcuts", Shortcuts, "Tastenkürzel", "Shortcuts", ["keys", "tasten", "hotkey", "keyboard"];
     ClaudeGeneral = "claude.general", Claude, "Allgemein", "General", ["claude code"];
     ClaudeSession = "claude.session", Claude, "Neue Sitzungen", "New sessions", ["standards", "defaults", "modell", "model"];

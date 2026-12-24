@@ -70,6 +70,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // Smart-Modus (#367): Vervollständigen (für IME-Nutzer umbelegbar), Problemliste, nächstes/voriges Problem.
     ("ed_complete", "Ctrl+Space"),
     ("ed_problems", "Ctrl+Shift+M"),
+    // Editor: Ausführen per Klick und Tests (#369, 3.16.0) – nur im Editor-Reiter.
+    ("ed_run_file", "F5"),
+    ("ed_run_selection", "Ctrl+F5"),
+    ("ed_run_stop", "Shift+F5"),
+    ("ed_run_restart", "Ctrl+Shift+F5"),
+    ("ed_run_target", ""),
+    ("ed_run_test", ""),
+    ("ed_tests", ""),
     ("ed_next_problem", "F8"),
     ("ed_prev_problem", "Shift+F8"),
     // Smart-Modus, Navigation (#397): Gehe zu Definition, Vorschau, Verweise, zurück/vor – je mit leerer zweiter
@@ -262,6 +270,13 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_toggle_comment_alt" => ("Editor: Kommentar umschalten (zweite Belegung)", "Editor: toggle comment (alternative)"),
         "ed_complete" => ("Editor: Vervollständigen (Smart-Modus)", "Editor: complete (smart mode)"),
         "ed_problems" => ("Editor: Problemliste ein/aus", "Editor: toggle problem list"),
+        "ed_run_file" => ("Editor: Aktuelle Datei ausführen", "Editor: run current file"),
+        "ed_run_selection" => ("Editor: Auswahl oder Zeile in der REPL ausführen", "Editor: run selection or line in the REPL"),
+        "ed_run_stop" => ("Editor: Lauf stoppen", "Editor: stop run"),
+        "ed_run_restart" => ("Editor: Lauf neu starten", "Editor: restart run"),
+        "ed_run_target" => ("Editor: Letztes Ziel ausführen", "Editor: run last target"),
+        "ed_run_test" => ("Editor: Test am Cursor ausführen", "Editor: run test at cursor"),
+        "ed_tests" => ("Editor: Bereich „Tests“ ein/aus", "Editor: toggle tests panel"),
         "ed_next_problem" => ("Editor: nächstes Problem", "Editor: next problem"),
         "ed_prev_problem" => ("Editor: voriges Problem", "Editor: previous problem"),
         "ed_goto_definition" => ("Editor: Gehe zu Definition (Smart-Modus)", "Editor: go to definition (smart mode)"),

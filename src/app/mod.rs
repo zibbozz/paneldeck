@@ -92,6 +92,7 @@ mod paste_ask;
 mod planning_ui;
 mod procs_ui;
 mod save_actions_dialog;
+mod run_ui;
 mod save_actions_ui;
 mod session_settings;
 mod settings;
@@ -189,6 +190,8 @@ struct Entry {
     /// Die Sitzung wurde beim Programmstart wiederhergestellt (#455, `list_sessions.restored`): wann und wie. Nur für
     /// diesen Lauf; ein späteres Neu laden/Neustarten der Sitzung löscht es.
     restored: Option<Restored>,
+    /// Lauf-Ziel für den nächsten Start (#369); `spawn_into` nimmt es heraus, ein Neu laden startet nur die Shell.
+    run_launch: Option<Box<run_ui::RunLaunch>>,
     /// Die Warteschlange wartet, weil in der Eingabezeile von Claude ein Entwurf steht (#447; Hinweis in der Kopfzeile).
     queue_draft_wait: bool,
     /// Woher der Claude-Status zuletzt kam (#460, `status_source`): `"hooks"`, `"screen"`, `"fallback"` (Annahme,
@@ -261,7 +264,7 @@ impl Entry {
     fn new(meta: SessionMeta) -> Self {
         let launched_claude = meta.claude && meta.kind != SessionKind::Chat;
         let launched_opts = if launched_claude { meta.claude_opts_eff().0 } else { Default::default() };
-        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false, status_src: "none", cwd_src: "", created_ms: crate::gitinfo::now_ms().max(0) as u64, queue_tags: Default::default() }
+        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, run_launch: None, queue_draft_wait: false, status_src: "none", cwd_src: "", created_ms: crate::gitinfo::now_ms().max(0) as u64, queue_tags: Default::default() }
     }
     /// Chat-Sitzung mit geladenem Verlauf (kein Terminal, keine PTY).
     fn new_chat(meta: SessionMeta, chat: ChatState) -> Self {
@@ -766,6 +769,8 @@ struct NewOpts {
     /// Als Administrator starten (#533): nur aus dem Dialog „Neue Sitzung“ – nie von einem Agenten (MCP, Vorlagen,
     /// Chat-Befehle, Duplizieren setzen es nicht). Bei Claude-Sitzungen und Chats verworfen.
     admin: bool,
+    /// Lauf-Ziel (#369), das die Shell bei diesem einen Start ausführt (`run_ui`); nie gespeichert.
+    run: Option<Box<run_ui::RunLaunch>>,
 }
 
 /// „Als Administrator“ einer neuen Sitzung (#533): nur Terminals ohne Claude und nur, wo es den Weg gibt (Windows).
@@ -1242,6 +1247,8 @@ pub struct App {
     procs: procs_ui::ProcsState,
     /// Aktionen beim Speichern im Editor (#383).
     save_actions: save_actions_ui::SaState,
+    /// Ausführen per Klick und Tests (#369).
+    run: run_ui::RunUi,
     /// Dienste des Editor-Reiters (#54): Plattenänderungen, Suche in Dateien, `--edit`, Explorer-Eintrag.
     editor_svc: editor_services::EditorServices,
     detached: Vec<u64>,
@@ -1685,6 +1692,7 @@ impl App {
             quit_ok: false,
             procs: procs_state,
             save_actions: save_actions_state,
+            run: run_ui::RunUi::default(),
             editor_svc: editor_services::EditorServices::from_cli(),
             detached: saved.detached.clone(),
             settings_nav: settings_nav::Nav::default(),
@@ -2865,6 +2873,8 @@ impl App {
         }
         entry.shell_eff = shell.id.clone();
         entry.status = ClaudeStatus::Unknown;
+        let run = entry.run_launch.take();
+        let mut run_plan = crate::shellinit::Plan::default();
         if self.settings.shell_integration {
             // zsh/fish (#57): Hilfsdateien im Datenordner; ein ZDOTDIR aus Profil oder Sitzung bleibt das des Nutzers.
             let mut known: Vec<(String, String)> = user_ops
@@ -2877,6 +2887,13 @@ impl App {
             known.extend(env.iter().cloned());
             let plan = shells::integration(&shell, &self.dir, &crate::shellinit::EnvCtx { env: &known, inherit: self.settings.inherit_env });
             entry.shell_flavor = plan.flavor;
+            // Lauf-Ziel (#369): die Hülle baut Argumente und Umgebung aus dem Plan selbst (unten).
+            let plan = if run.is_some() {
+                run_plan = plan;
+                crate::shellinit::Plan::default()
+            } else {
+                plan
+            };
             shell.args.extend(plan.args);
             for (k, v) in plan.env {
                 if wsl {
@@ -2891,6 +2908,29 @@ impl App {
             }
         } else {
             entry.shell_flavor = None;
+        }
+        // Lauf-Ziel (#369): die Shell führt es vor ihrem ersten Prompt aus und bleibt danach offen. Werte der Umgebung
+        // stehen nur in der Umgebung des Prozesses, nie in der Sitzung oder auf der Befehlszeile.
+        if let Some(r) = run {
+            let w = match crate::run::wrap::wrap(&shell, &run_plan, &r.cmds, &r.token) {
+                Ok(w) => w,
+                Err(e) => {
+                    entry.error = Some(e.text(self.settings.language).to_string());
+                    entry.live = None;
+                    return;
+                }
+            };
+            if let Some(p) = w.program {
+                shell.program = p;
+            }
+            shell.args = w.args;
+            let extra = r.env.into_iter().chain([("NoDefaultCurrentDirectoryInExePath".to_string(), "1".to_string())]);
+            for (k, v) in extra.chain(w.env) {
+                if wsl && let Some(e) = env.iter_mut().rev().find(|(n, _)| n == "WSLENV") {
+                    e.1 = wslenv_with(&e.1, &k, if w.path_vars.contains(&k) { "/p" } else { "" });
+                }
+                env.push((k, v));
+            }
         }
         // Voranstellen/Anhängen/Entfernen in WSL (#384 Review): in der Syntax der erkannten Login-Shell (fish eigene);
         // ohne erkannte Shell oder für nicht wörtlich setzbare Schritte nicht – mit Hinweis, nie still.
@@ -2981,7 +3021,7 @@ impl App {
             Some(p) if !p.shell_id.is_empty() && o.shell_id.is_none() => p.shell_id.clone(),
             _ => o.shell_id.clone().unwrap_or_else(|| self.settings.default_shell.clone()),
         };
-        let o = NewOpts { cwd: o.cwd.filter(|c| !c.is_empty()).or_else(|| prof.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty())), ..o };
+        let mut o = NewOpts { cwd: o.cwd.filter(|c| !c.is_empty()).or_else(|| prof.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty())), ..o };
         let label = self.shell_by_id(&shell_id).map(|s| s.label).unwrap_or_else(|| "Shell".into());
         // Alle Wege (Dialog, MCP, Kontextmenü, --claude, IPC, Vorlagen, Duplikat, Verlauf) laufen hier durch;
         // bypassPermissions nur bei ausdrücklicher Wahl im Dialog.
@@ -3052,6 +3092,7 @@ impl App {
             }
             None => {
                 let mut entry = Entry::new(meta);
+                entry.run_launch = o.run.take();
                 self.spawn_into(
                     ctx,
                     &mut entry,
@@ -5519,6 +5560,7 @@ impl eframe::App for App {
         self.knowledge_poll(ctx);
         self.knowledge_goto();
         self.poll_save_actions(ctx);
+        self.poll_runs(ctx);
         // Ordnerfelder ohne eigene Shell (Arbeitsordner der Planung) folgen der Standard-Shell (#392).
         folder_picker::set_default_target(folder_picker::Target::for_shell(self.shell_by_id(&self.effective_shell_id(None, self.active_project)).as_ref(), false));
         self.poll_editor_services(ctx);
