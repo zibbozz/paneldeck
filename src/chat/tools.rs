@@ -166,6 +166,11 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "export_project",
     // Fenster (#574, 3.12.1): Nummern nachschlagen; schaltet auch die Parameter aus [`WINDOW_PARAMS`] frei
     "list_windows",
+    // Ausführen per Klick und Tests (#369, 3.16.0)
+    "list_run_targets",
+    "run_target",
+    "run_status",
+    "stop_run",
 ];
 
 /// Struktur-Werkzeuge (#554 A): angehakt bringt eines davon auch den Parameter `filter` von `search_tickets` mit.
@@ -1435,7 +1440,7 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 49, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 53, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574) + 4 Lauf-Ziele (#369)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }

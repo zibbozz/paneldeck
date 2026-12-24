@@ -3557,6 +3557,50 @@ c.close()
   Check 'PDF: mcp-log.jsonl nennt pdf_fill, aber keinen Feldwert' ($log -match 'pdf_fill' -and $log -notmatch 'SmokeValue42' -and $log -notmatch 'smoke note') ''
   $script:prestart = $null
 
+  Write-Host "== Laeufe und Tests (#369): Ziele auflisten, Vertrauen, geaenderte Ziele" -ForegroundColor Cyan
+  # Ein erfolgreicher run_target braucht einen vorherigen Lauf durch den Nutzer (Fingerabdruck) - das prueft der Klicktest.
+  $runDir = Join-Path $work 'run-project'
+  New-Item -ItemType Directory -Force $runDir | Out-Null
+  $runMark = Join-Path $runDir 'executed.txt'
+  [IO.File]::WriteAllText((Join-Path $runDir 'package.json'), ('{"name":"smoke","scripts":{"hello":"echo x> ' + 'executed.txt","test":"echo t> ' + 'executed.txt"}}'), $utf8)
+  [IO.File]::WriteAllText((Join-Path $runDir 'Makefile'), "X := `$(shell echo m > executed.txt)`nall:`n`techo hi`n", $utf8)
+  $script:runTrust = $false
+  $script:prestart = {
+    $st = [pscustomobject]@{ projects = @([pscustomobject]@{ id = 1; name = 'Run'; folder = "$runDir"; profile = 1 }); active_project = 1; next_id = 1 }
+    [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+    if ($script:runTrust) { [IO.File]::WriteAllText("$data\trust.json", (@{ version = 1; folders = @("$runDir") } | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) }
+    else { Remove-Item -LiteralPath "$data\trust.json" -ErrorAction SilentlyContinue }
+  }
+  $runInit = { [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }); Start-Sleep 2 }
+  Set-Level 'Read' -Tray
+  & $runInit
+  $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+  Check 'Laeufe, Nur lesen: list_run_targets/run_status in tools/list, run_target/stop_run nicht (#369)' ($names -contains 'list_run_targets' -and $names -contains 'run_status' -and $names -notcontains 'run_target' -and $names -notcontains 'stop_run') ($names -join ',')
+  Check 'Laeufe, Nur lesen: run_target verboten (Stufe)' ((Code (Tool 'run_target' @{ target = 'x' })) -eq 'forbidden')
+  $lu = Tool 'list_run_targets'
+  Check 'Laeufe: Ordner ohne Vertrauen -> forbidden/untrusted_folder, keine Ziele' ((Code $lu) -eq 'forbidden' -and $lu.data.error.reason -eq 'untrusted_folder' -and $lu.text -notmatch 'hello') $lu.text
+  $script:runTrust = $true
+  Set-Level 'Control' -Tray
+  & $runInit
+  $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+  Check 'Laeufe, Steuern: alle vier Werkzeuge in tools/list' (@('list_run_targets', 'run_status', 'run_target', 'stop_run' | Where-Object { $names -contains $_ }).Count -eq 4) ($names -join ',')
+  $lt = Tool 'list_run_targets' @{} 90000
+  $hello = @($lt.data.targets | Where-Object { $_.kind -eq 'npm' -and $_.name -match 'hello' }) | Select-Object -First 1
+  Check 'Laeufe: list_run_targets findet die Skripte der package.json und make, als untrusted markiert' (-not $lt.err -and $hello -and @($lt.data.targets | Where-Object kind -eq 'make').Count -ge 1 -and $lt.data.note -match 'untrusted|vertrauensw') $lt.text
+  Check 'Laeufe: Ziel ohne Lauf des Nutzers ist nicht erlaubt (target_changed_by_agent)' ($hello.allowed -eq $false -and $hello.reason -eq 'target_changed_by_agent') ($hello | ConvertTo-Json -Compress)
+  $rt = Tool 'run_target' @{ target = $hello.id } 90000
+  Check 'Laeufe: run_target auf ein neues Ziel -> forbidden/target_changed_by_agent' ((Code $rt) -eq 'forbidden' -and $rt.data.error.reason -eq 'target_changed_by_agent') $rt.text
+  Check 'Laeufe: run_target ohne target -> bad_args' ((Code (Tool 'run_target')) -eq 'bad_args')
+  Check 'Laeufe: run_target mit Befehl statt Kennung -> bad_args' ((Code (Tool 'run_target' @{ target = 'cmd /c echo x> executed.txt' } 90000)) -eq 'bad_args')
+  Check 'Laeufe: run_target mit unbekanntem Feld -> bad_args' ((Code (Tool 'run_target' @{ target = $hello.id; args = @('x') })) -eq 'bad_args')
+  Check 'Laeufe: gesperrtes/unbekanntes Projekt wird abgelehnt' ((Tool 'list_run_targets' @{ project = 987 }).err)
+  $rs = Tool 'run_status'
+  Check 'Laeufe: run_status ohne Laeufe -> leere Liste' (-not $rs.err -and @($rs.data.runs).Count -eq 0) $rs.text
+  Check 'Laeufe: run_status/stop_run mit unbekanntem Lauf -> not_found' ((Code (Tool 'run_status' @{ run = 99 })) -eq 'not_found' -and (Code (Tool 'stop_run' @{ run = 99 })) -eq 'not_found')
+  Check 'Laeufe: keine Sitzung angelegt, kein Projektcode ausgefuehrt' (@((Tool 'list_sessions').data.sessions).Count -eq 0 -and -not (Test-Path -LiteralPath $runMark))
+  $script:prestart = $null
+  Remove-Item -LiteralPath "$data\trust.json" -ErrorAction SilentlyContinue
+
   Write-Host "== Reiter Zeit (#164): Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage ueber MCP" -ForegroundColor Cyan
   Set-Level 'Read'
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })

@@ -74,6 +74,10 @@ const SESSIONS: &[&str] = &[
     "start_process",
     "stop_process",
     "restart_process",
+    "list_run_targets",
+    "run_target",
+    "run_status",
+    "stop_run",
 ];
 
 /// Namen aller Werkzeuge, die `mcp::tools()` kennt (beide To-do-Modi).
@@ -109,6 +113,8 @@ pub fn profile_tools(profile: &str) -> Option<Vec<&'static str>> {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend(crate::editor_svc::tools::TOOLS.iter().copied());
             v.push("list_save_actions");
+            // Lauf-Ziele (#369)
+            v.extend(["list_run_targets", "run_target", "run_status", "stop_run"]);
             // Fensternummern für `editor_open` (#574).
             v.push("list_windows");
             // App-Befehle (#558): Bereich `editor.*` (z. B. Tabs, Ansicht).

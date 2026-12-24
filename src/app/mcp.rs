@@ -31,6 +31,8 @@ mod app_cmds;
 mod schema_undo_ui;
 #[path = "mcp/windows.rs"]
 mod windows;
+#[path = "mcp/run.rs"]
+mod run_tools;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -167,6 +169,8 @@ enum Pend {
     WaitMany { ids: Vec<u64>, statuses: Vec<ClaudeStatus>, all: bool, started: Instant },
     /// `wait_for_output` (#460): sucht nur neue Ausgabe (`sessinfo::OutWait`).
     WaitOut(Box<sessinfo::OutWait>),
+    /// `list_run_targets`/`run_target` (#369): wartet auf die Erkennung im Hintergrund (`run_tools`).
+    RunJob(run_tools::RunPend),
 }
 
 pub(super) struct PendingMcp {
@@ -1099,7 +1103,17 @@ impl App {
                 if let Pend::Format { job, .. } = &p.kind {
                     job.cancel();
                 }
+                if let Pend::RunJob(run_tools::RunPend::Start { start, .. }) = &p.kind {
+                    self.run_agent_cancel(*start);
+                }
                 self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), Err(cancelled_error()));
+                continue;
+            }
+            if let Pend::RunJob(k) = &p.kind {
+                match self.mcp_run_step(ctx, &p, k) {
+                    None => self.mcp.pending.push(p),
+                    Some(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r),
+                }
                 continue;
             }
             if let Pend::AgentRun = &p.kind {
@@ -1610,6 +1624,8 @@ impl App {
             // PDF-Werkzeuge (#524): Stufe Steuern, nur neue Dateien, nie Schützen/Entsperren/Schwärzen/Signieren.
             crate::pdf_tools::agent::NAME => self.mcp_pdf_tool(ctx, args, caller, how, reply, tool),
             "list_processes" | "read_process_output" | "start_process" | "stop_process" | "restart_process" => Out::Now(self.mcp_procs_scoped(ctx, tool, args, caller, how)),
+            // Lauf-Ziele (#369): prüfen Projekt, Vertrauen und Änderungen durch Agenten selbst.
+            "list_run_targets" | "run_status" | "run_target" | "stop_run" => self.mcp_run_tool(ctx, tool, args, caller, how, reply),
             // Regeln für Ordner gesperrter Projekte fehlen (#386, Review 3.2.0).
             // Wissensdatenbank (#458): nur lesen, filtert selbst (privat, Projekte); Platte und ggf. Einbettung im Hilfsthread.
             t if crate::knowledge::agent::TOOLS.contains(&t) => match self.knowledge_ctx_for(caller, how) {
@@ -2964,7 +2980,7 @@ impl App {
     /// `Some(Ergebnis)`, wenn ein wartender Aufruf fertig ist (Erfolg, Ende der Sitzung oder Frist).
     fn mcp_check(&self, p: &PendingMcp) -> Option<R> {
         // `create_session` mit Ordnerprüfung und `format_file` erledigt `poll_mcp` selbst (braucht `&mut self`).
-        if let Pend::Create { .. } | Pend::Format { .. } | Pend::Smart { .. } = &p.kind {
+        if let Pend::Create { .. } | Pend::Format { .. } | Pend::Smart { .. } | Pend::RunJob(_) = &p.kind {
             return None;
         }
         // Mehrere Sitzungen (#460): eigene Prüfung, hängt an keiner einzelnen Sitzung.
@@ -3017,7 +3033,7 @@ impl App {
                 }
                 None
             }
-            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } | Pend::WaitMany { .. } | Pend::WaitOut(_) | Pend::Owner { .. } => None,
+            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } | Pend::WaitMany { .. } | Pend::WaitOut(_) | Pend::Owner { .. } | Pend::RunJob(_) => None,
             Pend::Run { cmd, prompt0, cwd0, start_abs, max_lines, cmd_shell, started, mark0, nested, zsh } => {
                 let Some(s) = &e.live else { return Some(Err(er("session_not_running", tr("Die Sitzung läuft nicht mehr.", "The session is no longer running.")))) };
                 let (advanced, exit, mark) = {

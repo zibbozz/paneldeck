@@ -386,6 +386,30 @@ pub const DOCS: &[ToolDoc] = &[
         examples: &[(r#"{"process": "web"}"#, "restart the entry named web")],
     },
     ToolDoc {
+        name: "list_run_targets",
+        purpose: "Lists what can be run in a project folder: programs, build, test and script targets found in its files, with their ids.",
+        usage: &["Call it before run_target. A target with allowed = false can only be started by the user.", "Only for folders the user trusts. Nothing of the project is executed by listing."],
+        examples: &[("{}", "targets of this chat's project")],
+    },
+    ToolDoc {
+        name: "run_target",
+        purpose: "Starts a target from list_run_targets by its id in its own terminal session. You cannot pass commands or arguments.",
+        usage: &["Returns at once with `run`; ask run_status for the result.", "target_changed_by_agent: the target is new or its files changed since the user last ran it. Ask the user to start it once."],
+        examples: &[(r#"{"target": "cargo:.:test"}"#, "run the tests of a Cargo project")],
+    },
+    ToolDoc {
+        name: "run_status",
+        purpose: "Result of a run: status, exit code, duration, test counts and failed tests with message and place.",
+        usage: &["Without `run`: the latest runs. evaluating = true means the test report is still being read: ask again."],
+        examples: &[(r#"{"run": 4}"#, "result of run 4")],
+    },
+    ToolDoc {
+        name: "stop_run",
+        purpose: "Stops a run: Ctrl+C first, after 5 seconds the processes below the shell are ended.",
+        usage: &["Returns at once with status stopping; run_status shows stopped once it has ended."],
+        examples: &[(r#"{"run": 4}"#, "stop run 4")],
+    },
+    ToolDoc {
         name: "list_save_actions",
         purpose: "Lists the user's actions on save for the Editor tab: per rule its name, scope, patterns, action kinds, whether it is on, its triggers and its last result.",
         usage: &["Command lines, targets and environment values are never returned. Only the user can create or change rules; editor_save reports which rules ran."],

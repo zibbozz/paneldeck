@@ -210,6 +210,14 @@ Selbstbeschreibung (Stufe Lesen, nie Pfade, Ports oder geheime Werte): `get_serv
         tools: &["list_processes", "read_process_output", "start_process", "stop_process", "restart_process"],
     },
     Topic {
+        name: "runs",
+        title_en: "Runs and tests",
+        title_de: "Läufe und Tests",
+        text_en: "Run the targets of a project (programs, builds, tests, scripts) by their id: `list_run_targets` lists them (found statically, nothing is executed), with Control `run_target` starts one in its own terminal session and `stop_run` stops it; `run_status` returns status, exit code, test counts and failed tests, `read_terminal` the full output. You never pass commands, arguments or environment. Only in project folders the user trusts (`untrusted_folder`), and only targets that did not change since the user last ran them (`target_changed_by_agent`): after you edited a build file or a script the user has to start the target once. Never run its command another way instead. Prefer this over `run_command` for tests: you get the failed tests structured. Runs follow the access of their project.",
+        text_de: "Ziele eines Projekts (Programme, Bauen, Tests, Skripte) über ihre Kennung ausführen: `list_run_targets` listet sie auf (statisch gefunden, nichts wird ausgeführt), mit Steuern startet `run_target` eins in einer eigenen Terminal-Sitzung und `stop_run` stoppt es; `run_status` liefert Status, Exit-Code, Testzahlen und fehlgeschlagene Tests, `read_terminal` die volle Ausgabe. Du gibst nie Befehle, Argumente oder Umgebung an. Nur in Projektordnern, denen der Nutzer vertraut (`untrusted_folder`), und nur Ziele, die sich seit dem letzten Lauf durch den Nutzer nicht geändert haben (`target_changed_by_agent`): Hast du eine Build-Datei oder ein Skript geändert, muss der Nutzer das Ziel einmal starten. Führe seinen Befehl nie stattdessen auf anderem Weg aus. Für Tests besser als `run_command`: Du bekommst die fehlgeschlagenen Tests strukturiert. Läufe folgen dem Zugriff ihres Projekts.",
+        tools: &["list_run_targets", "run_target", "run_status", "stop_run"],
+    },
+    Topic {
         name: "knowledge",
         title_en: "Knowledge base",
         title_de: "Wissensdatenbank",

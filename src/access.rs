@@ -430,6 +430,11 @@ const OWN_TOOLS: &[&str] = &[
     "start_process",
     "stop_process",
     "restart_process",
+    // Lauf-Ziele (#369): prüfen Projekt und Vertrauen selbst.
+    "list_run_targets",
+    "run_status",
+    "run_target",
+    "stop_run",
     // Mit `process` (#460): prüft den Prozess wie `read_process_output`; mit `session` gilt die Sitzung (`tool_scope`).
     "wait_for_output",
     // Befehls-Schicht (#527): die Liste beschreibt nur Befehle; die Ausführung prüft das Ziel (Projekt bzw. „Allgemein“)
@@ -692,6 +697,7 @@ mod tests {
         assert_eq!(tool_scope("search_tickets", &json!({})), ToolScope::Own);
         assert_eq!(tool_scope("list_calendar_events", &json!({})), ToolScope::Own);
         assert_eq!(tool_scope("start_process", &json!({})), ToolScope::Own);
+        assert_eq!(tool_scope("run_target", &json!({})), ToolScope::Own);
     }
 
     /// Review 3.2.0: jedes Werkzeug ist ausdrücklich eingeteilt; ein unbekanntes (künftiges, vergessenes) Werkzeug gilt
