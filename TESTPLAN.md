@@ -2887,8 +2887,8 @@ Vorbereitung wie in Abschnitt 170 (Kopie, eigener Datenordner, Rust-Projekt mit 
 
 Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
 
-- [ ] **Aufrufe:** Cursor auf eine Funktion → **Strg+Alt+H** → linker Bereich, Reiter *Hierarchie*: Wurzel und sofort die Aufrufer; *Aufgerufene* umschalten → ausgehende Aufrufe. Pfeil eines Eintrags → nächste Ebene lädt („…“), Aufrufstellen als Unterzeilen mit Zeilennummer und Text.
-- [ ] **Typen:** Cursor auf eine Klasse (TypeScript) → **Strg+Alt+Umschalt+H** → Obertypen/Untertypen. Server ohne Typhierarchie → Menü *Bearbeiten* → *Typhierarchie* ausgegraut mit „… unterstützt keine Typhierarchie.“, das Kürzel zeigt denselben Hinweis.
+- [ ] **Aufrufe:** Cursor auf eine Funktion → **Alt+Umschalt+H** → linker Bereich, Reiter *Hierarchie*: Wurzel und sofort die Aufrufer; *Aufgerufene* umschalten → ausgehende Aufrufe. Pfeil eines Eintrags → nächste Ebene lädt („…“), Aufrufstellen als Unterzeilen mit Zeilennummer und Text.
+- [ ] **Typen:** Cursor auf eine Klasse (TypeScript) → Rechtsklick → *Typhierarchie* (ohne Kürzel; auch Menü *Bearbeiten* und Palette) → Obertypen/Untertypen. Server ohne Typhierarchie → Menü *Bearbeiten* → *Typhierarchie* ausgegraut mit „… unterstützt keine Typhierarchie.“, im Kontextmenü ebenso ausgegraut. Strg+Alt+H bzw. AltGr+H löst nichts aus.
 - [ ] **Zyklus und Grenze:** rekursive Funktion → Eintrag mit ↻, nicht aufklappbar; sehr viele Aufrufer → höchstens 500 Einträge, Hinweis „Gekürzt“.
 - [ ] **Springen:** Klick auf Eintrag → Definition; Klick auf Aufrufstelle → Stelle; **Alt+←** zurück. Einträge aus Bibliotheken (außerhalb des Projekts) gedimmt.
 - [ ] **Neu laden und Verlauf:** ⟳ lädt den Baum neu; drei verschiedene Wurzeln öffnen → *Verlauf* listet sie (höchstens 10), Auswahl wechselt den Baum.
@@ -2901,6 +2901,7 @@ Vorbereitung wie in Abschnitt 172, zusätzlich ein Go-Projekt mit gopls. Jeden P
 - [ ] **Standard aus:** keine Hinweise. *Inlay-Hinweise* an → in Rust `let x = 5;` zeigt `: i32` gedämpft auf leichter Fläche, Aufrufe zeigen Parameternamen. Unterschalter *Typen*/*Parameternamen* blenden je Art aus.
 - [ ] **Kein Text:** Cursor mit ←/→ springt über den Hinweis (keine Stelle darin); Klick in den Hinweis setzt den Cursor an seine Stelle; Zeile markieren und kopieren → Zwischenablage ohne Hinweis; Suche findet ihn nicht; Speichern → Datei ohne Hinweis.
 - [ ] **Tooltip und Sprung:** Überfahren → Tooltip des Servers; **Strg+Klick** auf einen Typ-Hinweis → Sprung zur Typdefinition, Alt+← zurück.
+- [ ] **Umbruch:** Zeilenumbruch an, schmale Teilung → Zeilen mit Hinweisen brechen am Rand um, kein Text und kein Hinweis läuft rechts hinaus; Cursor ↑/↓, Pos1/Ende, Klick und Auswahl treffen in umbrochenen Zeilen genau; Hinweis genau am Anfang einer Zeile oder Bildschirmzeile ist sichtbar; Zeilen mit Tabs bleiben ausgerichtet. Fenster schmaler/breiter ziehen und Hinweise aus/an → Umbruch passt sich sofort an.
 - [ ] **Voreinstellungen:** gopls und typescript-language-server zeigen Hinweise nur mit eingeschaltetem Schalter (nach Server-Neustart); eigene `init_options` (z. B. `hints.parameterNames: false`) gewinnen.
 - [ ] **Grenzen:** Hinweis länger als 30 Zeichen → mit `…` gekürzt; sehr lange Zeile, große Datei, Minimap → keine Hinweise; Rollen in langer Datei → neue Anfrage nur für den sichtbaren Bereich (Protokoll).
 
@@ -2914,3 +2915,16 @@ Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
 - [ ] **Änderungslisten:** tippen → im Protokoll `semanticTokens/full/delta` mit `previousResultId`; Farben wandern beim Tippen mit und stimmen nach der Tipp-Pause.
 - [ ] **Große Datei:** Datei über 1 MB → `semanticTokens/range` nur für den sichtbaren Bereich, beim Rollen neu.
 - [ ] **Je Sprache aus:** Feld neben dem Schalter `rust` → Rust ohne Serverfarben, TypeScript mit.
+
+## 176 · Tutorial: Schritte der Editor-Ansicht (3.13.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** mit eigenem Datenordner. Per **Maus/Tastatur**, einmal auf Deutsch, einmal auf Englisch.
+
+- [ ] **Kapitel „Der Editor“:** hinter *Gliederung* kommen *Code einklappen*, *Brotkrümel und haftende Zeilen*, *Hierarchie*, *Code-Lens*, *Inlay-Hinweise*, *Farben des Sprachservers*; jeder Schritt hebt sein Ziel hervor (Textfeld, Leiste über dem Text, Reiter *Hierarchie* links, je eine Zeile unter *Editor → Smart-Modus*, in den sichtbaren Bereich gerollt).
+- [ ] **Brotkrümel ausgeschaltet:** *Brotkrümel* aus → der Schritt zeigt die Leiste trotzdem, danach ist sie wieder weg; die Einstellung bleibt aus.
+- [ ] **Kürzel im Text:** die eingestellten Kürzel stehen in den Schritten (Falten, Aufrufhierarchie); Kürzel ändern → Text zieht nach.
+- [ ] **Was ist neu:** Datenordner von 3.12.x → nach dem Start bietet *Was ist neu* genau diese Schritte an.
+
+## 177 · Einstellungssuche: Felder je llama.cpp-Server (#520, 3.13.0)
+
+- [ ] **Deutsch und Englisch:** in der Suche der Einstellungen „Automatisch neu berechnen“, „Recalculate automatically“, „Genaue Berechnung“, „Sicherheitsabstand“, „Build“, „CUDA“ → jeweils ein Treffer auf *Modelle → Server & Modelle*, mit und ohne angelegten llama.cpp-Server.
