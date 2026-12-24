@@ -4034,6 +4034,97 @@ c.close()
     Check 'Wissensdatenbank: read_knowledge liefert Abschnitt, Nachbarn und Zitat' (-not $kr.err -and $kr.data.chunk.text -match 'Mangoldbeet' -and $null -ne $kr.data.after -and [string]$kr.data.citation -ne '') $kr.text
   } else { Skip 'Wissensdatenbank: read_knowledge' 'kein Treffer' }
   Check 'Wissensdatenbank: Pflichtfeld fehlt -> bad_args' ((Code (Tool 'search_knowledge' @{})) -eq 'bad_args')
+
+  Write-Host "== Agenten-Schnittstelle, Welle 3 (#462): Not-Aus, dry_run, Schluessel, Bestaetigung, Resources" -ForegroundColor Cyan
+  $script:prestart = $null
+  Set-Level 'Read'
+  $ini = Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }
+  Check 'Resources: Faehigkeit ohne Abonnieren (#462)' ($ini.result.capabilities.resources.subscribe -eq $false) ($ini.result.capabilities | ConvertTo-Json -Compress)
+  $w3sid = @((Tool 'list_sessions').data.sessions)[0].id
+  $res = Rpc 'resources/list'
+  $uris = @($res.result.resources | ForEach-Object uri)
+  Check 'Resources: Leitfaden und Bildschirm der Sitzung gelistet (#462)' ($uris -contains 'paneldeck://guide' -and $uris -contains "paneldeck://session/$w3sid/screen") ($uris -join ',')
+  $rg = Rpc 'resources/read' @{ uri = 'paneldeck://guide/calls' }
+  Check 'Resources: Thema calls lesbar (#462)' ([string]$rg.result.contents[0].text -match 'request_confirmation') ($rg | ConvertTo-Json -Compress -Depth 6)
+  $rsn = Rpc 'resources/read' @{ uri = "paneldeck://session/$w3sid/screen" }
+  Check 'Resources: Bildschirm mit Hinweis "untrusted" (#462)' ([string]$rsn.result.contents[0].text -match 'untrusted') ($rsn | ConvertTo-Json -Compress -Depth 6)
+  Check 'Resources: Unbekanntes und Verborgenes -> -32002 (#462)' ((Rpc 'resources/read' @{ uri = 'paneldeck://session/999999/screen' }).error.code -eq -32002 -and (Rpc 'resources/read' @{ uri = 'file:///C:/Windows/win.ini' }).error.code -eq -32002)
+  $dg = Tool 'collect_diagnostics'
+  Check 'collect_diagnostics: Version, Schalter, keine Pfade (#462)' (-not $dg.err -and $dg.data.version -match '^\d+\.\d+\.\d+' -and $dg.data.switches.emergency_stop -eq $false -and $dg.text -notmatch '[A-Za-z]:\\\\') $dg.text
+  $portNow = ([IO.File]::ReadAllText("$data\ipc.json") | ConvertFrom-Json)
+  Check 'collect_diagnostics: weder Port noch Token (#462)' ($dg.text -notmatch [regex]::Escape([string]$portNow.token) -and $dg.text -notmatch "\b$($portNow.port)\b") ''
+  $hc = Tool 'health_check'
+  Check 'health_check: ok, Teile ui/database/data_folder (#462)' (-not $hc.err -and $hc.data.ok -eq $true -and $hc.text -match '"database"' -and $hc.text -match '"data_folder"') $hc.text
+  $rp = Tool 'resolve_path' @{ path = 'C:\Windows' }
+  Check 'resolve_path: Git-Bash-Schreibweise (#462)' (-not $rp.err -and $rp.data.git_bash -eq '/c/Windows' -and $rp.data.location -eq 'local') $rp.text
+  Check 'resolve_path: Linux-Pfad ohne Bezug -> bad_args (#462)' ((Code (Tool 'resolve_path' @{ path = '/home/x' })) -eq 'bad_args')
+  $pg = Tool 'list_sessions' @{ limit = 1 }
+  Check 'list_sessions: limit liefert total und offset (#462)' (-not $pg.err -and @($pg.data.sessions).Count -eq 1 -and $pg.data.total -ge 1) $pg.text
+  $gsi = Tool 'get_session' @{ sessionId = "$w3sid" }
+  Check 'Nachsichtig: sessionId als Text verstanden, normalized gemeldet, input ohne Text (#462)' (-not $gsi.err -and $gsi.data.id -eq $w3sid -and $null -ne $gsi.data.normalized -and $gsi.data.input.state -in @('empty', 'draft', 'unknown')) $gsi.text
+  Check 'Nachsichtig: ein anderer Name umgeht die Stufe nicht (#462)' ((Code (Tool 'send_text' @{ sessionId = "$w3sid"; text = 'x' })) -eq 'forbidden')
+  Check 'request_confirmation bei Nur lesen -> forbidden (#462)' ((Code (Tool 'request_confirmation' @{ tool = 'close_session'; arguments = @{ session = $w3sid } })) -eq 'forbidden')
+
+  Set-Level 'Control'
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  $a1 = Tool 'create_stopwatch' @{ name = 'Smoke-462'; start = $false; idempotency_key = 'smoke-462-a' }
+  $a2 = Tool 'create_stopwatch' @{ name = 'Smoke-462'; start = $false; idempotency_key = 'smoke-462-a' }
+  Check 'idempotency_key: zweiter Aufruf liefert dieselbe Antwort (#462)' (-not $a1.err -and -not $a2.err -and $a2.data.replayed -eq $true -and $a1.data.stopwatch.id -eq $a2.data.stopwatch.id) $a2.text
+  $a3 = Tool 'create_stopwatch' @{ name = 'Anders'; start = $false; idempotency_key = 'smoke-462-a' }
+  Check 'idempotency_key: andere Argumente -> idempotency_mismatch (#462)' ((Code $a3) -eq 'bad_args' -and $a3.data.error.reason -eq 'idempotency_mismatch') $a3.text
+  $n0 = @((Tool 'list_stopwatches').data.stopwatches).Count
+  Check 'dry_run ohne Vorschau wird abgelehnt und legt nichts an (#462)' ((Code (Tool 'create_stopwatch' @{ name = 'Nie'; dry_run = $true })) -eq 'bad_args' -and @((Tool 'list_stopwatches').data.stopwatches).Count -eq $n0)
+  $cf = Tool 'create_stopwatch' @{ name = 'Nie'; confirmation_id = 'erfunden' }
+  Check 'Erfundene confirmation_id -> confirmation_invalid, nichts ausgefuehrt (#462)' ((Code $cf) -eq 'bad_args' -and $cf.data.error.reason -eq 'confirmation_invalid' -and @((Tool 'list_stopwatches').data.stopwatches).Count -eq $n0) $cf.text
+  $cr = Tool 'request_confirmation' @{ tool = 'create_stopwatch'; arguments = @{ name = 'Karte' }; reason = 'Smoke-Test'; timeout_secs = 2 }
+  Check 'request_confirmation ohne Entscheidung -> timeout ohne Kennung (#462)' (-not $cr.err -and $cr.data.result -eq 'timeout' -and $null -eq $cr.data.confirmation_id) $cr.text
+  $w3new = Tool 'create_session' @{ name = 'Smoke-462' }
+  $w3id = $w3new.data.session
+  if ($w3id) {
+    Start-Sleep 4
+    $rc3 = Tool 'run_command' @{ session = $w3id; commands = @('echo eins', 'echo zwei'); timeout_secs = 40 } 60000
+    Check 'run_command commands: zwei Ergebnisse (#462)' (-not $rc3.err -and @($rc3.data.results).Count -eq 2 -and $rc3.text -match 'eins' -and $rc3.text -match 'zwei') $rc3.text
+  } else { Skip 'run_command commands (#462)' 'keine Sitzung angelegt' }
+  $ly = Tool 'save_layout' @{ name = 'Smoke-Layout' }
+  $ll = Tool 'list_layouts'
+  Check 'save_layout/list_layouts: eigenes Layout (#462)' (-not $ly.err -and @($ll.data.layouts | Where-Object { $_.name -eq 'Smoke-Layout' -and $_.by -eq 'agent' -and $_.yours }).Count -eq 1) "$($ly.text) $($ll.text)"
+  $ap = Tool 'apply_layout' @{ layout = 'Smoke-Layout' }
+  Check 'apply_layout (#462)' (-not $ap.err -and $ap.data.missing -eq 0) $ap.text
+
+  # Not-Aus: liegt in settings.json, gilt also gleich nach dem Start (uebersteht einen Neustart).
+  $script:prestart = {
+    $f = "$data\settings.json"
+    $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $j | Add-Member -Force agents_stopped $true
+    [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  }
+  Set-Level 'Control'
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  $es = Tool 'create_stopwatch' @{ name = 'Nie' }
+  Check 'Not-Aus nach Neustart: Schreiben -> forbidden/emergency_stop (#462)' ((Code $es) -eq 'forbidden' -and $es.data.error.reason -eq 'emergency_stop') $es.text
+  $w3s2 = @((Tool 'list_sessions').data.sessions)[0].id
+  Check 'Not-Aus: Text senden und Alias davon gesperrt (#462)' ((Tool 'send_text' @{ session = $w3s2; text = 'x' }).data.error.reason -eq 'emergency_stop' -and (Tool 'send_text' @{ sessionId = "$w3s2"; text = 'x' }).data.error.reason -eq 'emergency_stop')
+  Check 'Not-Aus: Lesen geht, get_capabilities meldet ihn (#462)' (-not (Tool 'read_terminal' @{ session = $w3s2; lines = 2 }).err -and (Tool 'get_capabilities').text -match '"emergency_stop":\s*true')
+  Check 'Not-Aus: kein Werkzeug hebt ihn auf (#462)' (-not (@((Tool 'list_app_commands' @{ limit = 500 }).text) -match 'agents_stopped|stop_agents'))
+  $script:prestart = {
+    $f = "$data\settings.json"
+    $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $j | Add-Member -Force agents_stopped $false
+    $j | Add-Member -Force agent_limit_writes 2
+    [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  }
+  Set-Level 'Control'
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  $lim = 1..3 | ForEach-Object { Tool 'create_stopwatch' @{ name = "Grenze $_"; start = $false } }
+  Check 'Grenze 2 je Minute: dritter Aufruf -> busy/rate_limited mit retry_after_ms (#462)' (-not $lim[0].err -and -not $lim[1].err -and (Code $lim[2]) -eq 'busy' -and $lim[2].data.error.reason -eq 'rate_limited' -and $lim[2].data.error.details.retry_after_ms -gt 0) $lim[2].text
+  $script:prestart = {
+    $f = "$data\settings.json"
+    $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $j | Add-Member -Force agent_limit_writes 0
+    [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  }
+  Set-Level 'Read'
+  $script:prestart = $null
   Stop-Hub
 } catch {
   # Abbruch (z. B. Sicherheitspruefung): als Fehler zaehlen, aufraeumen und die Schutzpruefung trotzdem ausfuehren.

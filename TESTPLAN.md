@@ -2843,3 +2843,67 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPRO
 
 - [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
 - [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.
+
+## 230 · Not-Aus und Grenzen je Agent (#462, 3.18.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil, Stufe *Steuern*, ein externer Agent (`tools/smoke-mcp.ps1`-Brücke oder JSON-RPC von Hand), ein Chat mit lokalem Modell (oder dem Ersatz-Server des Smoke-Tests).
+
+**Maus/Tastatur:**
+
+- [ ] **Knopf:** Bei Stufe *Lesen*, *Steuern* und *Verwalten* steht neben dem MCP-Status ein kleines Quadrat; Tooltip in Deutsch und Englisch. Bei *Aus* fehlt es. Schmales Fenster: Knopf weicht, überdeckt nichts.
+- [ ] **Anhalten:** Klick → sofort *Agenten angehalten · fortsetzen* und roter Status, keine Rückfrage, kein Fokuswechsel.
+- [ ] **Aufheben:** Klick auf denselben Knopf; ebenso über *Einstellungen → Agenten → Zugriff* und die Befehlspalette (*Agenten fortsetzen (Not-Aus aufheben)*).
+- [ ] **Tastenkürzel:** *Einstellungen → Tastenkürzel* → *Agenten anhalten*: standardmäßig leer; belegt hält es an, ein zweiter Druck hebt **nicht** auf. Wirkt auch in einem weiteren Fenster.
+- [ ] **Zurücksetzen der Einstellungsseite** hebt den Not-Aus nicht auf.
+- [ ] **Warteschlange:** Sitzung mit einem Prompt des Agenten und einem eigenen: Not-Aus pausiert die Schlange, beide Prompts bleiben; Aufheben setzt sie fort. Eine vorher von Hand pausierte bleibt pausiert. Eine Schlange nur mit eigenen Prompts läuft weiter.
+- [ ] **Neustart:** bei Not-Aus beenden und starten: weiter angehalten, Status rot; nach dem Aufheben setzt ▶ die pausierte Schlange fort.
+- [ ] **Laufendes:** ein Befehl im Terminal und eine arbeitende (Ersatz-)Claude-Sitzung laufen beim Not-Aus weiter.
+- [ ] **Chat:** Antwort mit Schreib-Werkzeug bei Not-Aus: das Werkzeug wird abgelehnt, Lesen geht.
+
+**MCP:**
+
+- [ ] `wait_for_status`, `run_command` und `request_confirmation` warten; Not-Aus → alle enden sofort mit `forbidden`/`emergency_stop`; offene Karten verschwinden.
+- [ ] Grenzen: *Schreibende Aufrufe je Minute* = 2 → der dritte liefert `busy`/`rate_limited` mit `retry_after_ms`; Lesen zählt nicht, `dry_run` und Wiederholungen mit `idempotency_key` wie in der Doku. *Neue Sitzungen je Stunde* = 1 ebenso für `create_session`. `0` = keine Grenze.
+
+## 231 · Bestätigung für einen Schritt (#462, 3.18.0)
+
+- [ ] **Karte:** `request_confirmation` (`close_session` einer eigenen Sitzung) → Karte oben rechts, darunter liegende Besitz-Karten werden nicht überdeckt. Sie nennt Agent, Werkzeug und Sitzungsnamen in Paneldecks Worten; die Begründung steht gekürzt und als Aussage des Agenten darunter.
+- [ ] **Täuschung:** Begründung mit Zeilenumbrüchen, sehr langem Text, Steuer- und Rechts-nach-links-Zeichen: Karte bleibt lesbar, die Beschreibung unverändert.
+- [ ] **Fokus und Tasten:** Tippen im Terminal läuft weiter; Eingabe, Leertaste und Tab lösen keinen Knopf aus. Knöpfe wirken erst nach 1 s.
+- [ ] **Zulassen:** Antwort `granted` mit `confirmation_id`; derselbe Aufruf mit ihr läuft, Antwort hat `confirmed: true`. Ein zweiter Aufruf mit ihr, ein anderes Argument, ein anderer Agent, nach 5 Minuten: `confirmation_invalid`, nichts ausgeführt.
+- [ ] **Ablehnen:** `denied`; dieselbe Frage ist 5 Minuten gesperrt.
+- [ ] **Regeln bleiben:** Stufe nach dem Zulassen auf *Lesen* senken oder Projekt sperren: Der Aufruf wird trotz Bestätigung abgelehnt.
+- [ ] **Mehrere:** drei offene Fragen, die vierte liefert `busy`. Sitzung des Agenten schließen: ihre Karten verschwinden. Zweites Fenster im Vordergrund: Karte ist sichtbar.
+
+## 232 · Editor: WSL-Dateien und Suchen/Ersetzen für Agenten (#462, 3.18.0)
+
+- [ ] **Schalter:** *Agenten dürfen WSL-Dateien öffnen* ist aus; `editor_open` mit `\\wsl.localhost\<Distro>\home\…` → `forbidden`. Mit Schalter (und *öffnen*) öffnet es, auch `\\wsl$\…` und Linux-Pfad mit `distro`.
+- [ ] **Speichern:** ändern, `editor_save` → Datei in WSL geändert, Rechte und Besitzer unverändert.
+- [ ] **Grenzen:** Symlink nach `/mnt/c`, nach `/proc` oder `/dev`, Ordner-Symlink in eine andere Distribution, nicht installierte Distribution, `\\server\freigabe`: `forbidden`. Datei nach dem Öffnen durch einen solchen Link ersetzen → Speichern wird abgelehnt.
+- [ ] **find_replace:** Text, Regex mit `$1`, *Groß/klein*, *ganzes Wort*; Dokument ungespeichert und *vom Agenten* markiert; **ein** Strg+Z nimmt alles zurück; `dry_run` ändert nichts. Mit ausgeschaltetem Bearbeiten-Schalter `forbidden`, auch die Vorschau.
+
+## 233 · Benannte Layouts (#462, 3.18.0)
+
+- [ ] **Speichern/Anwenden:** drei Bereiche teilen, Fenster *Sitzungs-Vorlagen* → *Layouts* → Namen eingeben, speichern; Anordnung ändern, *Anwenden*: alte Teilung und Größen, übrige Sitzungen laufen minimiert weiter.
+- [ ] **Fehlende Sitzung:** eine Sitzung schließen, anwenden: Rest erscheint, Hinweis nennt die fehlende. Alle fehlen: Hinweis, nichts ändert sich.
+- [ ] **Löschen** mit *Rückgängig* in der Zeile; *Überschreiben*; Befehlspalette *Layout anwenden: …* nur für das aktuelle Projekt.
+- [ ] **Agent:** `save_layout` mit deinem Namen → `forbidden`; `apply_layout` wechselt weder Projekt noch Fokus noch Fenster; bei offener Freigabe-Frage in einem betroffenen Bereich `busy`.
+- [ ] **Neustart:** Layouts stehen in `layouts.json` und sind danach da; beschädigte Datei → keine Layouts, kein Absturz.
+
+## 234 · Tickets und Zeiten für Agenten (#462, 3.18.0)
+
+- [ ] `bulk_update_tickets` mit drei Tickets: Todo-Reiter zeigt die Änderungen, der Hinweis *Rückgängig* nimmt alle in einem Schritt zurück. Ein Ticket mit unerlaubtem Übergang: keins ändert sich, `details.errors` nennt es.
+- [ ] `dry_run` bei `create_ticket`, `update_ticket`, `transition_ticket`, `log_time` und `bulk_update_tickets`: Board, Verlauf, nächste Ticketnummer und Zeiten unverändert; Aufrufprotokoll zeigt `[dry run]`.
+- [ ] *Agenten dürfen meine Zeiten ändern* aus: eigener Eintrag → `not_found`; an: Änderung geht, Verlauf nennt den Agenten. Löschen eigener Einträge geht nie.
+- [ ] `list_time_entries`: Summen je Tag und Ticket stimmen mit der Zeit-Ansicht überein; 93 Tage → `bad_args`; private Tickets fehlen auch in den Summen.
+
+## 235 · Diagnose, Pfade, Resources, Tutorial (#462, 3.18.0)
+
+- [ ] `collect_diagnostics` mit einem `crash.log`, das Benutzerpfade, `127.0.0.1:12345` und ein Token enthält: nichts davon in der Antwort, nur `<home>`, `<path>`, `<port>`, `<hidden>`. Namen von Sitzungen und Projekten fehlen.
+- [ ] `health_check`: `ok: true`; Datenordner schreibgeschützt → `data_folder.ok: false`.
+- [ ] `wsl_status` bei beendetem WSL (`wsl --shutdown` von Hand): WSL bleibt aus; mit `probe: true` startet es und antwortet.
+- [ ] `resolve_path` je mit PowerShell-, Git-Bash- und WSL-Sitzung: relative Pfade und `~`.
+- [ ] Resources in Claude Code (`@paneldeck:`): Leitfaden, Bildschirm, Ticket, Dokument; privates Ticket und gesperrtes Projekt fehlen bzw. `-32002`.
+- [ ] `input` in `get_session`: leere Claude-Zeile `empty`, angefangener Text `draft`; der Text selbst steht nirgends.
+- [ ] **Tutorial:** *Was ist neu* ab 3.12.1 zeigt *Not-Aus, Grenzen und Bestätigungen* und markiert die drei Zeilen unter *Einstellungen → Agenten → Zugriff*.
+- [ ] **Sprachen:** alle neuen Texte in Deutsch und Englisch.
