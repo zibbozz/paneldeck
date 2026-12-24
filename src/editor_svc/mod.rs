@@ -18,6 +18,7 @@
 pub mod agent_path;
 pub mod ai;
 pub mod find;
+pub mod find_replace;
 pub mod format_job;
 pub mod git_base;
 pub mod pdf_tools;
@@ -25,3 +26,5 @@ pub mod settings;
 pub mod tools;
 pub mod views;
 pub mod watch;
+pub mod wsl_path;
+pub mod wsl_tools;

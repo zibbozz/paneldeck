@@ -136,6 +136,7 @@ impl App {
             use super::editor_ui::DiskJobDone;
             match r {
                 DiskJobDone::Saved => {
+                    self.mcp.w3.wsl_saved(id, Ok(()));
                     self.ed.set_hint(format!("{title}: {}", lang.t("gespeichert", "saved")));
                     // Aktionen beim Speichern (#383), Vergleiche und Marken (#385) erst jetzt – die Datei ist geschrieben.
                     self.sa_disk_job_done(id, true);
@@ -147,6 +148,7 @@ impl App {
                     self.ed.generation += 1;
                 }
                 DiskJobDone::Failed(e) => {
+                    self.mcp.w3.wsl_saved(id, Err(e.clone()));
                     let extra = self.sa_disk_job_done(id, false);
                     let msg = match extra {
                         Some(x) => format!("{title}: {e} {x}"),
@@ -189,7 +191,7 @@ impl App {
         let settings = self.settings.editor.clone();
         let mut host = BridgeHost { app: self, hidden, window };
         let r = tools::call(tool, &mut host, &settings, args);
-        if r.is_ok() && matches!(tool, "editor_open" | "editor_edit" | "editor_save") {
+        if r.is_ok() && matches!(tool, "editor_open" | "editor_edit" | "editor_save" | "find_replace") {
             ctx.request_repaint();
         }
         r
@@ -248,12 +250,19 @@ impl App {
 
     /// Fertigen Lauf von `format_file` (Server) bzw. `fix_all` anwenden und die Antwort bauen (#397). Der Aufrufer hat
     /// Stufe und Zugriff erneut geprüft; der Schalter wird hier noch einmal geprüft (er kann inzwischen aus sein).
-    pub(super) fn mcp_smart_finish(&mut self, ctx: &egui::Context, tool: &str, job: u64, doc: u64) -> Result<Value, (String, String)> {
+    pub(super) fn mcp_smart_finish(&mut self, ctx: &egui::Context, tool: &str, job: u64, doc: u64, dry: bool) -> Result<Value, (String, String)> {
         if let Err(e) = tools::require_format(&self.settings.editor) {
             self.ed.agent_cancel(job);
             return Err(e);
         }
         let language = self.ed.agent_language(doc);
+        // Vorschau (#462): nichts anwenden.
+        if dry {
+            let new = self.ed.agent_finish(job, true)?.1.unwrap_or_default();
+            let mut v = self.editor_change_preview(doc, &new)?;
+            v["engine"] = serde_json::json!("server");
+            return Ok(v);
+        }
         let r = self.ed.agent_apply(job)?;
         if r.changed {
             ctx.request_repaint();
@@ -268,8 +277,22 @@ impl App {
 
     /// Ergebnis von `format_file` anwenden (Herkunft Agent; ein inzwischen geändertes Dokument bleibt unverändert) und
     /// die Antwort bauen.
-    pub(super) fn mcp_format_finish(&mut self, ctx: &egui::Context, doc: u64, op: crate::editor::format::Op, revision: u64, done: crate::editor_svc::format_job::Done) -> Result<Value, (String, String)> {
+    pub(super) fn mcp_format_finish(&mut self, ctx: &egui::Context, doc: u64, op: crate::editor::format::Op, revision: u64, done: crate::editor_svc::format_job::Done, dry: bool) -> Result<Value, (String, String)> {
         use crate::editor_svc::format_job::Done;
+        // Vorschau (#462): beschreiben statt anwenden. Prüfen und Fehler antworten wie sonst.
+        if dry && op != crate::editor::format::Op::Validate && matches!(done, Done::Changed { .. } | Done::Unchanged(_)) {
+            if self.ed.docs.get(&doc).and_then(|d| d.doc.as_ref()).map(|d| d.revision()) != Some(revision) {
+                return Err(("conflict".into(), state::t("Das Dokument wurde während des Formatierens geändert. Bitte noch einmal aufrufen.", "The document changed while formatting. Please call again.").into()));
+            }
+            let old = self.editor_text(doc).unwrap_or_default();
+            let new = match &done {
+                Done::Changed { edits, .. } => crate::editor_svc::find_replace::apply_chars(&old, &edits.iter().map(|e| (e.range.clone(), e.text.clone())).collect::<Vec<_>>()),
+                _ => old,
+            };
+            let mut v = self.editor_change_preview(doc, &new)?;
+            v["engine"] = serde_json::json!("builtin");
+            return Ok(v);
+        }
         if let Done::Changed { edits, .. } = &done {
             match self.editor_apply_agent_format(doc, revision, edits.clone()) {
                 Ok(()) => ctx.request_repaint(),
@@ -285,6 +308,14 @@ impl App {
         }
         let after = self.editor_list().into_iter().map(doc_info).find(|d| d.id == doc).unwrap_or_default();
         tools::format_reply(&after, op, &done)
+    }
+
+    /// `dry_run` (#462): Unterschied zwischen dem Dokument und dem Text `new`, ohne etwas zu ändern.
+    fn editor_change_preview(&mut self, doc: u64, new: &str) -> Result<Value, (String, String)> {
+        let gone = || ("not_found".to_string(), state::t("Das Dokument ist nicht mehr offen.", "The document is no longer open.").to_string());
+        let info = self.editor_list().into_iter().map(doc_info).find(|d| d.id == doc).ok_or_else(gone)?;
+        let old = self.editor_text(doc).ok_or_else(gone)?;
+        Ok(crate::editor_svc::find_replace::change_preview(&info, &old, new))
     }
 
     /// *Einstellungen → Editor → Allgemein*.
@@ -835,6 +866,10 @@ impl App {
         srow(ui, cx, "agent_format", |ui| {
             style::toggle(ui, &mut ed.agent_format);
         });
+        // #462: zusätzlich zu „öffnen“/„speichern“, Standard aus.
+        srow(ui, cx, "agent_wsl", |ui| {
+            style::toggle(ui, &mut ed.agent_wsl);
+        });
         // #394: ab Stufe „Nur lesen“ (editor_read), Standard aus.
         srow(ui, cx, "agent_selections", |ui| {
             style::toggle(ui, &mut ed.agent_selections);
@@ -1019,12 +1054,12 @@ pub(super) enum FormatStart {
 }
 
 /// Die App als `EditorHost` für die MCP-Werkzeuge (nur im Hauptdurchlauf).
-struct BridgeHost<'a> {
-    app: &'a mut App,
+pub(super) struct BridgeHost<'a> {
+    pub(super) app: &'a mut App,
     /// Ordner der für den Agenten gesperrten Projekte (#386, Review 3.2.0).
-    hidden: Vec<String>,
+    pub(super) hidden: Vec<String>,
     /// Paneldeck-Fenster für `show` (nur `mcp_editor`; die übrigen Werkzeuge zeigen nichts).
-    window: u64,
+    pub(super) window: u64,
 }
 
 /// Liegt das Dokument im Ordner eines gesperrten Projekts (`hidden`)? Unbenannte Tabs nie.
@@ -1070,6 +1105,10 @@ impl EditorHost for BridgeHost<'_> {
 
     fn open_file(&mut self, path: &Path, show: bool) -> Result<u64, String> {
         self.app.editor_open(path, show.then_some(self.window), true)
+    }
+
+    fn open_wsl(&mut self, path: &Path, show: bool) -> Result<u64, String> {
+        Ok(self.app.editor_open_wsl_agent(path, show.then_some(self.window)))
     }
 
     fn open_image(&mut self, path: &Path, show: bool) -> Option<Result<tools::ImageOpened, String>> {

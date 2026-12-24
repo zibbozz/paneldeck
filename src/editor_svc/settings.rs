@@ -115,6 +115,9 @@ pub struct EditorSettings {
     /// Agenten dürfen offene JSON/XML-Dokumente formatieren (MCP `format_file` außer `validate`; ungespeichert, als
     /// „vom Agenten“ markiert, rückgängig zu machen). Standard aus.
     pub agent_format: bool,
+    /// Agenten dürfen Dateien in WSL-Distributionen öffnen und speichern (#462; zusätzlich zu `agent_open`/`agent_save`).
+    /// Standard aus.
+    pub agent_wsl: bool,
     /// Änderungsmarken am linken Rand (#385), Standard aus.
     pub change_markers: bool,
     /// Grundlage der Änderungsmarken.
@@ -161,6 +164,7 @@ impl Default for EditorSettings {
             language_map: BTreeMap::new(),
             menu_bar: false,
             agent_format: false,
+            agent_wsl: false,
             change_markers: false,
             marker_base: MarkerBase::Git,
             diff_context: DEFAULT_DIFF_CONTEXT,
@@ -246,6 +250,7 @@ impl EditorSettings {
             // Standard aus (ab 3.4.0): an nur bei ausdrücklichem `true`, wie die anderen Schalter.
             menu_bar: flag("menu_bar"),
             agent_format: flag("agent_format"),
+            agent_wsl: flag("agent_wsl"),
             change_markers: flag("change_markers"),
             marker_base: o.get("marker_base").and_then(Value::as_str).and_then(MarkerBase::from_id).unwrap_or_default(),
             diff_context: num("diff_context", d.diff_context, DIFF_CONTEXT_RANGE),
@@ -338,7 +343,7 @@ mod tests {
         assert_eq!(d.font, "", "leer = Terminalschrift");
         assert_eq!(d.large_file_mb, 20);
         assert!(!d.autosave && !d.search_include_ignored);
-        assert!(!d.agent_open && !d.agent_edit && !d.agent_save && !d.agent_format, "Agenten-Schalter sind standardmäßig aus");
+        assert!(!d.agent_open && !d.agent_edit && !d.agent_save && !d.agent_format && !d.agent_wsl, "Agenten-Schalter sind standardmäßig aus");
         assert!(!d.menu_bar, "Menüleiste standardmäßig aus (ab 3.4.0)");
         assert_eq!(d.large_file_bytes(), 20 * 1024 * 1024);
         for r in [AgentRight::Open, AgentRight::Edit, AgentRight::Save, AgentRight::Format] {
@@ -356,6 +361,7 @@ mod tests {
                 "agent_open",
                 "agent_save",
                 "agent_selections",
+                "agent_wsl",
                 "ai",
                 "autosave",
                 "autosave_delay_ms",

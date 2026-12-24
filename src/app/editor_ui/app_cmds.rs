@@ -266,6 +266,7 @@ impl App {
                 "edit": s.agent_edit,
                 "save": s.agent_save,
                 "format": s.agent_format,
+                "wsl": s.agent_wsl,
                 "selections": s.agent_selections,
             },
             "default_mode": s.default_mode.id(),

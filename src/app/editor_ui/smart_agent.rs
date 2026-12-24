@@ -467,6 +467,11 @@ impl EditorUi {
     /// Fertigen Lauf anwenden: nur, wenn Dokument und Server noch genau auf dem Stand beim Fragen sind; alle Änderungen
     /// als **ein** Rückgängig-Schritt, ungespeichert, als „vom Agenten“ markiert, ohne Tastatur. Entfernt den Lauf.
     pub(crate) fn agent_apply(&mut self, id: u64) -> Result<AgentApplied, E> {
+        self.agent_finish(id, false).map(|(r, _)| r)
+    }
+
+    /// Wie [`Self::agent_apply`]; mit `dry` (#462, `dry_run`) ändert sich nichts, dafür kommt der Text zurück, der entstünde.
+    pub(crate) fn agent_finish(&mut self, id: u64, dry: bool) -> Result<(AgentApplied, Option<String>), E> {
         let Some(j) = self.smart.agent.jobs.remove(&id) else { return Err(er("internal", "job gone")) };
         match j.stage {
             Stage::Ready => {}
@@ -487,11 +492,14 @@ impl EditorUi {
         let skipped = j.merged.skipped.iter().map(|(t, s)| (t.clone(), s.code().to_string())).collect();
         let source = (j.kind == AgentKind::FixAll).then_some(if j.merged.applied.is_empty() { FixSource::None } else { j.source });
         let mut out = AgentApplied { changed: false, source, applied: j.merged.applied.clone(), skipped };
-        if edits.is_empty() {
-            return Ok(out);
-        }
         let text = self.docs.get(&j.doc).and_then(|e| e.text()).unwrap_or_default();
+        if edits.is_empty() {
+            return Ok((out, dry.then_some(text)));
+        }
         let chars = edit::char_edits(&text, &edits, j.enc).map_err(|r| er("server_error", format!("{} ({})", t("Antwort des Sprachservers abgelehnt – nichts wurde geändert.", "The language server's answer was refused – nothing was changed."), r.code())))?;
+        if dry {
+            return Ok((out, Some(crate::editor_svc::find_replace::apply_chars(&text, &chars))));
+        }
         let before = self.doc_rev(j.doc);
         let mark = self.begin_agent();
         let lang = crate::state::lang();
@@ -499,7 +507,7 @@ impl EditorUi {
         self.end_agent(mark);
         r?;
         out.changed = self.doc_rev(j.doc) != before;
-        Ok(out)
+        Ok((out, None))
     }
 }
 

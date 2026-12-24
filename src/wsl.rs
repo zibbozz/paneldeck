@@ -370,6 +370,16 @@ pub fn running_distros() -> Option<Vec<String>> {
     run(&["-l".into(), "--running".into(), "-q".into()], FAST_TIMEOUT).filter(|o| o.code == Some(0) && !o.truncated).map(|o| parse_distro_list(&o.stdout))
 }
 
+/// Installierte (sichtbare) Distributionen und die Standard-Distribution (startet keine VM; höchstens [`CACHE_TTL`] alt).
+pub fn distros_and_default() -> Option<(Vec<String>, Option<String>)> {
+    distro_info()
+}
+
+/// Antwortet die Distribution (`true` ohne Shell)? Startet die VM, wenn sie aus ist – nur auf ausdrücklichen Wunsch.
+pub fn answers(distro: &str) -> bool {
+    valid_distro(distro) && run(&["-d".into(), distro.into(), "-e".into(), "true".into()], SLOW_TIMEOUT).is_some_and(|o| o.code == Some(0))
+}
+
 /// `wsl.exe`-Argumente: Ordner auflisten (`-e` = ohne Shell). `dir` muss [`validate_linux_path`] bestehen.
 pub fn list_args(distro: &str, dir: &str) -> Vec<String> {
     ["-d", distro, "-e", "ls", "-1", "-p", "-A", "--", dir].iter().map(|s| s.to_string()).collect()
@@ -565,6 +575,30 @@ pub fn real_linux_path(distro: &str, path: &str) -> Option<String> {
     let out = run(&realpath_args(distro, path), FAST_TIMEOUT).filter(|o| o.code == Some(0) && !o.truncated)?;
     let p = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
     (p.starts_with('/') && validate_linux_path(&p).is_ok()).then_some(p)
+}
+
+/// `wsl.exe`-Argumente: Dateiart (`stat -c %F`) bzw. Dateisystem (`stat -f -c %T`) eines absoluten Pfads, ohne Shell (#462).
+/// `LC_ALL=C`: `%F` ist sonst übersetzt.
+pub fn stat_args(distro: &str, path: &str, fs: bool) -> Vec<String> {
+    let mut v = vec!["-d", distro, "-e", "env", "LC_ALL=C", "stat"];
+    if fs {
+        v.push("-f");
+    }
+    v.extend(["-c", if fs { "%T" } else { "%F" }, path]);
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+/// (Dateiart, Dateisystem) eines vorhandenen absoluten Linux-Pfads, z. B. `("regular file", "ext2/ext3")` (#462, WSL-Dateien
+/// für Agenten). Blockiert bis 2 × [`FAST_TIMEOUT`] – nur im Hintergrund. `None` = nicht ermittelbar; in Tests immer.
+pub fn file_kind(distro: &str, path: &str) -> Option<(String, String)> {
+    if cfg!(test) || !cfg!(windows) || !valid_distro(distro) || !path.starts_with('/') || validate_linux_path(path).is_err() {
+        return None;
+    }
+    let ask = |fs: bool| {
+        let out = run(&stat_args(distro, path, fs), FAST_TIMEOUT).filter(|o| o.code == Some(0) && !o.truncated)?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
+    };
+    Some((ask(false)?, ask(true)?))
 }
 
 /// Taugt `name` als Programmname eines Sprachservers (nur Buchstaben, Ziffern, `._+-`, nicht mit `-` am Anfang)?
@@ -954,6 +988,12 @@ fn run_env(_args: &[String], _env: &[(String, String)], _timeout: Duration) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stat_runs_without_a_shell_and_in_the_c_locale() {
+        assert_eq!(stat_args("Ubuntu", "/home/a b", false), ["-d", "Ubuntu", "-e", "env", "LC_ALL=C", "stat", "-c", "%F", "/home/a b"]);
+        assert_eq!(stat_args("Ubuntu", "/x", true), ["-d", "Ubuntu", "-e", "env", "LC_ALL=C", "stat", "-f", "-c", "%T", "/x"]);
+    }
 
     #[cfg(windows)]
     #[test]
