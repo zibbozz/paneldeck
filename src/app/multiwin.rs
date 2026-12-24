@@ -343,7 +343,7 @@ pub(super) fn takes_editor_focus(cur: u64, owner: Option<u64>, fg: Option<u64>, 
 
 /// Holt eine weitergereichte Aktion ihr Fenster nach vorn? Alle außer der Platzierung für einen Agenten (`Action::Place`).
 pub(super) fn brings_to_front(a: &Action) -> bool {
-    !matches!(a, Action::Place(..))
+    !matches!(a, Action::Place(..) | Action::LayoutApply(_, true))
 }
 
 /// Strg+Klick auf einen Reiter öffnet ihn in einem neuen Fenster, ein normaler Klick wechselt nur den Reiter.
@@ -1153,6 +1153,7 @@ impl App {
             self.time_overlay(ctx);
             // Besitz-Fragen (#460) dort, wo der Nutzer gerade arbeitet.
             self.ownership_ui(ctx);
+            self.confirm_ui(ctx);
         }
         self.text_prompt_ui(ctx, &mut actions);
         self.dialogs(ctx, &mut actions);
@@ -1336,6 +1337,26 @@ impl App {
         if !w.ask_close && !w.close {
             self.want_focus = Some(self.focused);
         }
+    }
+
+    /// Gezeigtes Projekt, Flächenbaum und Fokus eines offenen Fensters (#462, benannte Layouts).
+    pub(super) fn window_layout(&self, window: u64) -> Option<(u64, Option<Node>, u64)> {
+        if window == self.wins.cur {
+            return Some((self.active_project, self.layout.clone(), self.focused));
+        }
+        self.wins.list.iter().find(|w| w.id == window).map(|w| (w.view.active_project, w.view.layout.clone(), w.view.focused))
+    }
+
+    /// Flächenbaum eines Projekts in einem offenen Fenster, auch wenn dort gerade ein anderes gezeigt wird.
+    pub(super) fn window_project_layout(&self, window: u64, project: u64) -> Option<Node> {
+        let (active, tree, _) = self.window_layout(window)?;
+        if active == project {
+            return tree;
+        }
+        if window == self.wins.cur {
+            return self.projects.iter().find(|p| p.id == project).and_then(|p| p.layout.clone());
+        }
+        self.wins.list.iter().find(|w| w.id == window).and_then(|w| w.view.proj_views.iter().find(|v| v.0 == project).and_then(|v| v.1.clone()))
     }
 
     /// Weitere Fenster für `state.json`. Nur mit dem Hauptfenster in den Feldern aufrufen.

@@ -816,6 +816,8 @@ pub fn scan(ctx: &Ctx) -> Scan {
             Item::Database => Found { files: db_files(d), ..Default::default() },
             Item::Sessions => {
                 let mut files = one_file(&d.join("state.json"));
+                // Benannte Layouts (#462) nennen Sitzungen, die es danach nicht mehr gibt.
+                files.extend(one_file(&d.join("layouts.json")));
                 // Tabs, Teilungen und „zuletzt geöffnet“ des Editor-Reiters (#54).
                 files.extend(one_file(&d.join(EDITOR_STATE)));
                 files.extend(sb_all.iter().cloned());

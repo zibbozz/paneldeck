@@ -868,7 +868,8 @@ impl App {
             return Err(lang.t("Kein solches Dokument", "No such document").to_string());
         }
         // Agenten speichern nur lokale Windows-Dateien (#392; `editor_save` prüft das schon, hier die zweite Linie).
-        if origin == SaveOrigin::Agent && target.as_deref().is_some_and(|p| crate::wsl::is_wsl_unc(&p.to_string_lossy())) {
+        // Ausnahme (#462): der gerade geprüfte Aufruf mit dem Schalter „Agenten dürfen WSL-Dateien öffnen“ (`editor_wsl_save`).
+        if origin == SaveOrigin::Agent && !self.agent_wsl_save && target.as_deref().is_some_and(|p| crate::wsl::is_wsl_unc(&p.to_string_lossy())) {
             return Err(lang.t("Agenten speichern nur lokale Dateien, keine Dateien in WSL.", "Agents only save local files, not files in WSL.").to_string());
         }
         // Vor dem Schreiben: Text-Aktionen der Regeln (ein rückgängig machbarer Schritt), dann schreiben.

@@ -486,6 +486,17 @@ impl PlanUi {
         self.quick_finish(cx, m, &it, res);
     }
 
+    /// Schritt für „Rückgängig“ an einem Hinweis merken (auch Änderungen von Agenten, #462); liefert die Kennung.
+    pub(in crate::app) fn quick_push_undo(&mut self, op: crate::planning::ops::TicketOp) -> u64 {
+        self.quick.next_token += 1;
+        let token = self.quick.next_token;
+        self.quick.undo.push_back((token, op));
+        while self.quick.undo.len() > MAX_UNDO {
+            self.quick.undo.pop_front();
+        }
+        token
+    }
+
     /// Ergebnis auswerten: zuletzt benutzt, Rückgängig, Toast, Sitzungen; bei Fehlschlägen die Zusammenfassung zeigen.
     fn quick_finish(&mut self, cx: &Cx, m: &mut Menu, it: &Item, res: BatchResult) {
         let lang = cx.lang;
@@ -503,12 +514,7 @@ impl PlanUi {
             });
         }
         if let Some(op) = res.undo_op() {
-            self.quick.next_token += 1;
-            let token = self.quick.next_token;
-            self.quick.undo.push_back((token, op));
-            while self.quick.undo.len() > MAX_UNDO {
-                self.quick.undo.pop_front();
-            }
+            let token = self.quick_push_undo(op);
             self.quick.out.push(Out::Toast { text: text.clone(), error: false, undo: Some(token) });
         } else if !res.ok.is_empty() {
             self.quick.out.push(Out::Toast { text: text.clone(), error: false, undo: None });
