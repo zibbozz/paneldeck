@@ -134,6 +134,11 @@ impl QueueTags {
         }
     }
 
+    /// Zuletzt an die Sitzung gegangener Eintrag (#461, `get_events`).
+    pub fn last_sent(&self) -> Option<(u64, QueueBy)> {
+        self.sent.back().map(|t| (t.id, t.by))
+    }
+
     /// Eigenen wartenden Eintrag herausnehmen (auch aus `queue`). Liefert die neue Länge der Warteschlange.
     pub fn cancel(&mut self, queue: &mut Vec<String>, id: u64, by: QueueBy) -> Result<usize, CancelError> {
         self.sync(queue);

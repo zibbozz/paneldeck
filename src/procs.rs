@@ -102,6 +102,19 @@ fn is_zero_i(v: &i64) -> bool {
 fn is_false(v: &bool) -> bool {
     !*v
 }
+fn is_no_port(v: &u16) -> bool {
+    *v == 0
+}
+/// Falscher Typ = nicht gesetzt (statt den ganzen Eintrag zu verwerfen).
+fn lenient_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Value::deserialize(d)?.as_str().unwrap_or_default().to_string())
+}
+fn lenient_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool().unwrap_or(false))
+}
+fn lenient_port<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    Ok(Value::deserialize(d)?.as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0))
+}
 fn is_never(v: &Autostart) -> bool {
     *v == Autostart::Never
 }
@@ -136,6 +149,18 @@ pub struct ProcDef {
     /// Ausgabe zusätzlich in eine rotierende Protokolldatei schreiben (`process-logs/`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub log_file: bool,
+    /// Bereit, sobald eine Ausgabezeile diesen Text enthält (#461; leer = keine Bereit-Zeile) …
+    #[serde(default, skip_serializing_if = "String::is_empty", deserialize_with = "lenient_text")]
+    pub ready_pattern: String,
+    /// … bzw. auf diesen regulären Ausdruck passt.
+    #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient_flag")]
+    pub ready_regex: bool,
+    /// Bereit, sobald dieser Port auf diesem Rechner Verbindungen annimmt (0 = keiner).
+    #[serde(default, skip_serializing_if = "is_no_port", deserialize_with = "lenient_port")]
+    pub ready_port: u16,
+    /// Agent, der den Eintrag aus einer Vorlage angelegt hat (#461; fehlt = Nutzer).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::state::AgentOwner::lenient")]
+    pub created_by: Option<crate::state::AgentOwner>,
     /// Unbekannte Felder (aus neueren Versionen) bleiben beim Speichern erhalten.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -155,8 +180,25 @@ impl ProcDef {
             order: 0,
             autostart: Autostart::Never,
             log_file: false,
+            ready_pattern: String::new(),
+            ready_regex: false,
+            ready_port: 0,
+            created_by: None,
             extra: BTreeMap::new(),
         }
+    }
+
+    /// Ist eine Bereitschaft festgelegt (Zeile oder Port)?
+    pub fn has_ready(&self) -> bool {
+        self.ready_port != 0 || self.ready_matcher().is_some()
+    }
+
+    /// Suche nach der Bereit-Zeile; ein ungültiger Ausdruck zählt als keiner (der Dialog lässt ihn nicht zu).
+    pub fn ready_matcher(&self) -> Option<crate::readcursor::Matcher> {
+        if self.ready_pattern.trim().is_empty() {
+            return None;
+        }
+        crate::readcursor::Matcher::new(&self.ready_pattern, self.ready_regex).ok()
     }
 
     pub fn env_names(&self) -> Vec<String> {

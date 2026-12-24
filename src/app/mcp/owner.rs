@@ -22,9 +22,9 @@ pub(in crate::app) const DENY_BLOCK: Duration = Duration::from_secs(300);
 const ASK_DEFAULT_SECS: u64 = mcp::OWNER_ASK_DEFAULT_SECS;
 /// Höchstens so viele offene Fragen je Agent.
 const ASKS_PER_AGENT: usize = 5;
-/// Höchstens so viele gleichzeitig wartende `request_ownership` externer Agenten (von `mcp::MAX_ACTIVE` = 8 Plätzen
-/// des Hubs); darüber kehrt der Aufruf sofort mit `timeout` zurück, die Frage bleibt offen.
-const WAITING_MAX: usize = 4;
+/// Höchstens so viele gleichzeitig wartende Aufrufe externer Agenten (`App::long_waits`, von `mcp::MAX_ACTIVE` = 8
+/// Plätzen des Hubs); darüber kehrt der Aufruf sofort mit `timeout` zurück, die Frage bleibt offen.
+const WAITING_MAX: usize = events::LONG_WAITS_MAX;
 /// Länge des angegebenen Grundes im Hinweis (Zeichen).
 const REASON_CHARS: usize = 160;
 /// Die Knöpfe des Hinweises reagieren erst so lange nach seinem Erscheinen (ein Klick, der etwas anderem galt, trifft
@@ -56,7 +56,7 @@ pub(in crate::app) enum AgentId {
 }
 
 impl AgentId {
-    fn owner(&self) -> AgentOwner {
+    pub(in crate::app) fn owner(&self) -> AgentOwner {
         match self {
             AgentId::Session(s) => AgentOwner::Session(*s),
             AgentId::Bridge(b) => AgentOwner::Bridge { key: b.key.clone(), pid: b.pid },
@@ -77,7 +77,7 @@ pub(in crate::app) fn ext_label(key: &str) -> String {
 }
 
 /// Läuft die Brücke noch (gleiche PID mit gleicher Startzeit)?
-fn bridge_alive(key: &str, pid: u32) -> bool {
+pub(super) fn bridge_alive(key: &str, pid: u32) -> bool {
     crate::platform::process::process_born(pid).is_some_and(|born| keys_equal(&bridge_key(pid, born), key))
 }
 
@@ -369,7 +369,7 @@ pub(super) fn not_owner() -> (String, String) {
     )
 }
 
-fn no_identity() -> (String, String) {
+pub(super) fn no_identity() -> (String, String) {
     mcp::errors::er(
         "forbidden",
         "unattributable",
@@ -509,8 +509,7 @@ impl App {
         };
         ctx.request_repaint();
         // Plätze des Hubs (mcp::MAX_ACTIVE) nicht mit Wartenden füllen: dann sofort zurück, die Frage bleibt offen.
-        let waiting = self.mcp.pending.iter().filter(|p| matches!(p.kind, Pend::Owner { .. }) && p.how != "chat").count();
-        if how != "chat" && waiting >= WAITING_MAX {
+        if how != "chat" && self.long_waits() >= WAITING_MAX {
             let mut v = self.owner_result("timeout", id, now, caller, how);
             v["question_open"] = json!(true);
             v["note"] = json!(tr("Es warten schon andere Besitz-Fragen; diese bleibt offen – später erneut aufrufen.", "Other ownership questions are already waiting; this one stays open – call again later."));
@@ -609,7 +608,7 @@ impl App {
     }
 
     /// Wer fragt – so, wie Paneldeck ihn ermittelt hat (nie eine Angabe des Agenten).
-    fn ask_who(&self, agent: &AgentId, lang: Lang) -> String {
+    pub(super) fn ask_who(&self, agent: &AgentId, lang: Lang) -> String {
         match agent {
             AgentId::Session(s) => {
                 let name = self.entries.get(s).map(|e| access_gate::toast_name(&e.display_name())).unwrap_or_default();
@@ -644,6 +643,7 @@ impl App {
     /// übereinander.
     pub(in crate::app) fn ownership_ui(&mut self, ctx: &egui::Context) {
         if self.mcp.own.asks.is_empty() {
+            self.ask_user_ui(ctx, super::super::titlebar::BAR_HEIGHT + 10.0);
             return;
         }
         let lang = self.settings.language;
@@ -741,6 +741,8 @@ impl App {
                     ui.label(RichText::new(text).small());
                 });
         }
+        // Fragen der Agenten an den Nutzer (#461, `ask_user`) darunter.
+        self.ask_user_ui(ctx, if more > 0 { y + 20.0 } else { y });
         // Bis die Knöpfe scharf sind, regelmäßig neu zeichnen (sonst erst bei der nächsten Mausbewegung).
         if rows.iter().any(|r| !r.armed) {
             ctx.request_repaint_after(ARM / 4);

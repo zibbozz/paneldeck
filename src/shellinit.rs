@@ -263,6 +263,21 @@ if [[ -o interactive && -z "${__paneldeck_hooks-}" ]]; then
   typeset -ga precmd_functions preexec_functions
   precmd_functions=(__paneldeck_precmd ${precmd_functions:#__paneldeck_precmd} __paneldeck_prompt_end)
   preexec_functions=(${preexec_functions:#__paneldeck_preexec} __paneldeck_preexec)
+  # Optional (off by default): `claude` started by hand reports its status to Paneldeck. Your own alias or function wins.
+  if [[ -n "${PANELDECK_CLAUDE_SETTINGS-}" ]]; then
+    __paneldeck_claude() {
+      precmd_functions=(${precmd_functions:#__paneldeck_claude})
+      if [[ "$(builtin whence -w claude 2>/dev/null)" == *': command' || "$(builtin whence -w claude 2>/dev/null)" == *': hashed' ]]; then
+        function claude {
+          builtin local a
+          case "${1-}" in mcp|config|plugin|doctor|update|upgrade|install|auth|agents|setup-token|migrate-installer|help) command claude "$@"; return;; esac
+          for a in "$@"; do case "$a" in --settings|--settings=*) command claude "$@"; return;; esac; done
+          command claude --settings "$PANELDECK_CLAUDE_SETTINGS" "$@"
+        }
+      fi
+    }
+    precmd_functions+=(__paneldeck_claude)
+  fi
 fi
 "#;
 
@@ -291,6 +306,16 @@ if status is-interactive; and not set -q __paneldeck_hooks
     end
     function __paneldeck_preexec --on-event fish_preexec
         printf '\e]133;C\a'
+    end
+    # Optional (off by default): `claude` started by hand reports its status to Paneldeck. Your own alias or function wins.
+    if set -q PANELDECK_CLAUDE_SETTINGS; and not functions -q claude
+        function claude --wraps claude
+            if contains -- "$argv[1]" mcp config plugin doctor update upgrade install auth agents setup-token migrate-installer help; or string match -qr '^--settings(=|$)' -- $argv
+                command claude $argv
+            else
+                command claude --settings "$PANELDECK_CLAUDE_SETTINGS" $argv
+            end
+        end
     end
 end
 "#;

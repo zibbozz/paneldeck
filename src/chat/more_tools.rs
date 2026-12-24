@@ -21,7 +21,7 @@
 //! `create_project`, `delete_ticket`, `update_comment`, `delete_comment` (#386) – sind für Chats **standardmäßig aus** und
 //! je Modell anzuhaken (`tools::CHAT_DEFAULT_OFF`, `LlmModel::enabled_tools`); angehakt erscheinen sie hier wie jedes
 //! andere Werkzeug (Stufe, Schalter, Freigabe, Plan-Modus unverändert). Was Chats nie bekommen sollen, steht an genau
-//! einer Stelle: `tools::NOT_FOR_CHATS` (derzeit leer).
+//! einer Stelle: `tools::NOT_FOR_CHATS`.
 
 use super::agent;
 use super::master_prompt;

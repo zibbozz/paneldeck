@@ -203,7 +203,9 @@ fn home(s: Spot) -> Home {
         ClaudeBudget => Home::Settings(Page::ClaudeCosts),
         TabShortcuts => Home::Settings(Page::Shortcuts),
         TabProfiles => Home::Settings(Page::TerminalProfiles),
-        McpLevel | McpManage | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
+        McpLevel | McpManage | McpSessionEnv | AgentAccess | McpFocusGuard | McpAskUser => Home::Settings(Page::AgentsAccess),
+        McpActivity => Home::Settings(Page::AgentsLog),
+        HandHooks => Home::Settings(Page::TerminalShell),
         McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
         McpLog | McpUndo => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
@@ -691,6 +693,17 @@ fn manage_step_points_at_the_fourth_level_button() {
         assert_eq!(level, crate::mcp::McpLevel::Off, "nur Anzeigen setzt nichts");
     }
     marks::begin_frame(false, None);
+}
+
+/// #461 (3.14.0): Welle 2 der Agenten-Schnittstelle – fünf neue Schritte, die Sperre zuerst; sie erscheinen in „Was ist neu“.
+#[test]
+fn agent_wave_two_steps_are_new_in_3_14() {
+    let new: Vec<&str> = steps::whats_new_steps("3.13.0", "3.14.0").iter().map(|s| s.id).collect();
+    for id in ["mcp.hands_off", "mcp.ask_user", "mcp.activity", "claude.by_hand", "tools.process_templates"] {
+        assert_eq!(step(id).since, "3.14.0");
+        assert!(new.contains(&id), "{id}: {new:?}");
+    }
+    assert!(step("mcp.hands_off").body.de.contains("Für Agenten sperren") && step("mcp.hands_off").body.en.contains("Lock for agents"));
 }
 
 /// #545 (3.12.0): Der Schritt „Agenten-Änderungen rückgängig machen“ folgt im Kapitel MCP direkt auf das Aufrufprotokoll,

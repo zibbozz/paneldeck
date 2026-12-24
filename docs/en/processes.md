@@ -60,6 +60,13 @@ The *Processes* section sits in the Terminals sidebar above the templates (in th
 
 Changes to a running entry apply from its next start. An entry can only be deleted when it is not running.
 
+## Templates and ready
+Since 3.14.0:
+
+- **Ready when:** in the edit dialog you can enter a text (or a regular expression) of an output line, a port on this computer, or both. As soon as everything you entered is true, the entry counts as ready; agents can wait for it. Empty means Paneldeck does not judge it.
+- **Templates:** right-click an entry → *Save as template* remembers command, folder, shell, variables, group and ready conditions. *Process templates …* in the same menu renames and deletes templates and creates an entry from one.
+- With **For agents** ticked (off by default), agents from level *Control* on may create entries from the template. They choose only the name and the project. Such entries never start automatically, and you can change or delete them like any other.
+
 ## Running, stopping, states
 A process runs in a console without input (colours and progress bars work, typing is disabled). The output keeps the last **10,000 lines**. The pane's header has *Start* / *Stop*, *Restart*, *Search the output* (Ctrl+F), *Copy the whole output*, *Clear the output*, *Edit …* (gear) and **×** (back to the sessions), and while the process runs up to two buttons with detected local addresses. Selected text is copied with Ctrl+C or a right-click.
 
@@ -86,7 +93,7 @@ Paneldeck looks for addresses in the output (e.g. `http://localhost:4200/`). Onl
 ## Agents (MCP)
 Since 3.4.0 the list also shows the llama.cpp servers Paneldeck starts itself for chats (`llama.cpp: <model>`, see [Chats with local models](chat.md#llamacpp-started-by-paneldeck-since-340)): status, output, stop, restart and *Start with CPU*; they are not stored in `processes.json` and end with Paneldeck. Since 3.5.1 a server that ended normally (stopped, unloaded when idle, swapped out for another model) disappears from the list by itself; a crashed one or one that could not start stays with its message until you remove it with *Remove* in the context menu or load the model again. A running server cannot be removed.
 
-Agents can read the process list from level *Read* (`list_processes`, `read_process_output`; output and commands are marked as untrusted) and start, stop and restart entries or groups from level *Control* (`start_process`, `stop_process`, `restart_process`). Only you can add, change or delete entries. See [Agent interface](agent-interface.md#process-list).
+Agents can read the process list from level *Read* (`list_processes`, `read_process_output`; output and commands are marked as untrusted) and start, stop and restart entries or groups from level *Control* (`start_process`, `stop_process`, `restart_process`). Only you can add, change or delete entries – except entries an agent created from a [template](#templates-and-ready) you released. See [Agent interface](agent-interface.md#process-list).
 
 A program in the process list that calls Paneldeck's agent interface itself does not count as any session.
 

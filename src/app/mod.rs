@@ -90,6 +90,8 @@ mod vt_notify;
 mod panels;
 mod paste_ask;
 mod planning_ui;
+mod proc_ready;
+mod proc_tpl_ui;
 mod procs_ui;
 mod save_actions_dialog;
 mod save_actions_ui;
@@ -1813,6 +1815,7 @@ impl App {
         // Besitzer und Kurznamen (#460): ebenso zurück in den Speicher (`mcp.own`).
         let owners: Vec<(u64, Option<state::AgentOwner>, Option<String>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_owner.take(), e.meta.handle.take())).collect();
         app.restore_owners(&owners);
+        app.mcp.note_start(saved.last_boot.clone(), &owners);
         // Keine Id vergeben, zu der noch Verlauf/Scrollback daliegt (Absturz vor dem Speichern, zurückgesetzte state.json).
         app.next_id = app.next_id.max(chatmod::store::max_used_id(&app.dir).saturating_add(1));
         // Projekte: ältere Stände ohne Projekte bekommen ein Standardprojekt.
@@ -2497,6 +2500,19 @@ impl App {
         self.settings.last_claude_opts.clone().unwrap_or_else(|| self.settings.claude_defaults.clone()).sanitized(false)
     }
 
+    /// Hook-Datei für die Shell-Funktion `claude` (#461, `shell_claude`): nur mit dem Schalter, im Claude-Modus und wenn die
+    /// globalen Hooks in dieser Sitzung nicht schon gelten (sonst käme jede Meldung doppelt).
+    fn hand_hooks_file(&self, meta: &SessionMeta, shell: &ShellSpec, wsl: bool) -> Option<PathBuf> {
+        if !self.settings.claude_shell_function || !self.settings.claude_mode || self.hook_server.is_none() {
+            return None;
+        }
+        if wsl {
+            return hooks::write_session_settings_wsl(&self.dir, &self.exe, &shell.id, hooks::global_settings_path().as_deref().is_some_and(statusline::installed));
+        }
+        let needed = hooks::session_needs_settings(self.hooks_global, self.hooks_incomplete, self.hooks_foreign.is_some(), &self.env_lines_of(meta), hooks::global_settings_path().as_deref());
+        self.hooks_file.clone().filter(|_| needed)
+    }
+
     /// Schalten die Einstellungen von Claude Code, die für diese Windows-Sitzung gelten, alle Hooks ab (`disableAllHooks`)?
     /// Gelesen werden nur lokale Dateien.
     fn hooks_disabled_by_user(&self, meta: &SessionMeta, env_lines: &str) -> bool {
@@ -2877,7 +2893,11 @@ impl App {
                 })
                 .collect();
             known.extend(env.iter().cloned());
-            let plan = shells::integration(&shell, &self.dir, &crate::shellinit::EnvCtx { env: &known, inherit: self.settings.inherit_env });
+            let mut plan = shells::integration(&shell, &self.dir, &crate::shellinit::EnvCtx { env: &known, inherit: self.settings.inherit_env });
+            // Von Hand gestartetes Claude mit den Hooks von Paneldeck (#461, Standard aus).
+            if let Some(f) = self.hand_hooks_file(&entry.meta, &shell, wsl) {
+                crate::shell_claude::add(&mut plan, &f.to_string_lossy(), wsl);
+            }
             entry.shell_flavor = plan.flavor;
             shell.args.extend(plan.args);
             for (k, v) in plan.env {
@@ -3413,6 +3433,10 @@ impl App {
             detached: self.detached.clone(),
             composer_draft: self.composer_text.clone(),
             extra_windows: self.saved_windows(),
+            last_boot: {
+                let b = crate::mcp::hub_boot();
+                Some(state::BootRef { id: b.id.clone(), time: b.time.clone() })
+            },
         }
     }
 
@@ -5587,6 +5611,8 @@ impl eframe::App for App {
         self.imagegen_tick(ctx);
         self.window_edges(ctx);
         self.mode_shortcuts(ctx);
+        // Was Agenten gerade tun (#461, Standard aus); vor den Ansichten, damit sie den Rest bekommen.
+        self.activity_bar(ctx);
         if self.mode == titlebar::Mode::Terminals {
             self.shortcuts(ctx, &mut actions);
             self.sidebar(ctx, &mut actions);

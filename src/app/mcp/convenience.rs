@@ -269,6 +269,7 @@ impl App {
         let groups = group_paths(self.entries.iter().filter(|(id, _)| visible.contains(id)).map(|(_, e)| e.meta.group.as_str()));
         json!({
             "templates": templates_json(&self.templates, &self.settings.profiles, &locked),
+            "process_templates": self.process_templates_json(&locked),
             "groups": groups,
             "shells": shells_json(&self.shells, &self.settings.default_shell, state::lang()),
             "profiles": profiles_json(&self.settings.profiles),

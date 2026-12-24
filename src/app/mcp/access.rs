@@ -552,9 +552,21 @@ impl App {
             if let Some(k) = args.get("process").filter(|v| !v.is_null()) {
                 let Some(d) = procs::find(&visible_defs, k) else { return Err(proc_not_found(&visible_defs, &k.to_string(), false)) };
                 acc::gate(level_of(d.id), need)?;
+                // Von einem anderen Agenten angelegt (#461): nur lesen.
+                if need >= McpLevel::Control {
+                    self.proc_owner_gate(d, caller)?;
+                }
             }
             if let Some(g) = args.get("group").and_then(|v| v.as_str()).map(str::trim).filter(|g| !g.is_empty()) {
-                let members = group_plan(&visible_defs, g, tool)?;
+                let mut members = group_plan(&visible_defs, g, tool)?;
+                if need >= McpLevel::Control {
+                    let foreign = |id: &u64| visible_defs.iter().find(|d| d.id == *id).and_then(|d| self.proc_owner_gate(d, caller).err());
+                    let first = members.iter().find_map(foreign);
+                    members.retain(|id| foreign(id).is_none());
+                    if let (true, Some(e)) = (members.is_empty(), first) {
+                        return Err(e);
+                    }
+                }
                 for id in &members {
                     acc::gate(level_of(*id), need)?;
                 }
@@ -578,6 +590,10 @@ impl App {
             let visible: HashSet<u64> = self.procs.defs.iter().filter(|d| self.process_level(&m, who, d.project) > McpLevel::Off).map(|d| d.id).collect();
             if let Some(list) = v.get_mut("processes").and_then(|l| l.as_array_mut()) {
                 list.retain(|p| p["id"].as_u64().is_some_and(|id| visible.contains(&id)));
+                for p in list.iter_mut() {
+                    let own = self.procs.defs.iter().find(|d| p["id"].as_u64() == Some(d.id)).is_some_and(|d| d.created_by.is_some() && self.proc_owner_gate(d, caller).is_ok());
+                    p["you_created"] = json!(own);
+                }
             }
             let defs: Vec<procs::ProcDef> = self.procs.defs.iter().filter(|d| visible.contains(&d.id)).cloned().collect();
             v["groups"] = json!(procs::groups(&defs));

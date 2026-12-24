@@ -52,6 +52,7 @@ pub(super) fn forget(saved: SavedState, lang: Lang) -> SavedState {
         composer_draft: saved.composer_draft,
         extra_windows: Vec::new(),
         next_project_id: id + 1,
+        last_boot: saved.last_boot,
     }
 }
 
@@ -269,6 +270,7 @@ mod tests {
             composer_draft: "draft".into(),
             extra_windows: vec![state::SavedWindow { id: 1, project: 2, ..Default::default() }],
             next_project_id: 0,
+            last_boot: None,
         };
         assert!(worth_keeping(&saved));
         let f = forget(saved, Lang::En);

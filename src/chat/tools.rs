@@ -88,10 +88,11 @@ pub const AUTO_EDIT_TOOLS: &[&str] = &["edit_file", "multi_edit", "write_file", 
 /// Werkzeuge, die Chats nie bekommen – weder in der Werkzeug-Liste noch über `more_tools` noch beim Aufruf (#393: die eine
 /// Stelle dafür; `ToolPolicy::allowed` und `ToolPolicy::check`).
 ///
-/// Derzeit leer: Reiter „Zeit“ und Kalender (#164) standen hier, der Nutzer hat sie für Chats freigegeben (schaltbar je
+/// `ask_user` (#461): Chats haben ihr eigenes Werkzeug dieses Namens (`chat::ask`), das im Chat fragt; das der
+/// Agenten-Schnittstelle bekommen sie nie. Reiter „Zeit“ und Kalender (#164) standen hier, der Nutzer hat sie für Chats freigegeben (schaltbar je
 /// Modell, standardmäßig aus: [`CHAT_DEFAULT_OFF`]). Der Mechanismus bleibt für künftige Werkzeuge. Platz im Chat-Prompt
 /// ist **kein** Grund für einen Eintrag hier (Entscheidung des Nutzers: nichts kürzen, nichts aus Platzgründen ausschließen).
-pub const NOT_FOR_CHATS: &[&str] = &[];
+pub const NOT_FOR_CHATS: &[&str] = &["ask_user"];
 
 /// Werkzeuge, die Chats nur bekommen, wenn der Nutzer sie für das Modell anhakt (*Einstellungen → Modelle → Server & Modelle*, Liste der
 /// Werkzeuge; `LlmModel::enabled_tools`, #393). Alle neu in 3.2.0 (dazu ab 3.5.0 `get_diagnostics`/`fix_all`, #397); die Stelle, an der ein Standard umgestellt wird – ein
@@ -166,6 +167,13 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "export_project",
     // Fenster (#574, 3.12.1): Nummern nachschlagen; schaltet auch die Parameter aus [`WINDOW_PARAMS`] frei
     "list_windows",
+    // Agenten-Schnittstelle, Welle 2 (#461, 3.14.0): Sitzungen neu starten und kennzeichnen, Claude unterbrechen, Prozesse
+    // aus Vorlagen, Neustart bestätigen. Lesen (get_events, restore_report, read_claude_transcript) haben Chats immer.
+    "ack_restart",
+    "create_process",
+    "restart_session",
+    "claude_action",
+    "set_session_meta",
 ];
 
 /// Struktur-Werkzeuge (#554 A): angehakt bringt eines davon auch den Parameter `filter` von `search_tickets` mit.
@@ -1434,8 +1442,8 @@ mod tests {
     /// Schalter wie für jedes andere Werkzeug. Häkchen setzen und wegnehmen geht über `set_tool_checked`.
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
-        assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 49, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574)");
+        assert_eq!(NOT_FOR_CHATS, ["ask_user"], "Chats fragen mit ihrem eigenen Werkzeug");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 54, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574) + 5 aus #461 (ack_restart, create_process, restart_session, claude_action, set_session_meta)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }

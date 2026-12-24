@@ -45,6 +45,7 @@ mod pdf;
 mod pdf_tools;
 mod planning;
 mod platform;
+mod proc_templates;
 mod procs;
 mod save_actions;
 // Dienste des Editor-Reiters (#54): MCP-Werkzeuge, Suche in Dateien, Plattenänderungen, Einstellungen.
@@ -63,6 +64,7 @@ mod knowledge;
 mod llm;
 mod markdown;
 mod mcp;
+mod shell_claude;
 mod shellinit;
 mod shells;
 mod state;
@@ -76,6 +78,7 @@ mod tickets_cli;
 // Lese-Cursor, nur Neues lesen, Warten auf Ausgabe (#460).
 mod readcursor;
 mod terminal;
+mod transcript;
 mod undo;
 mod vtkeys;
 mod termview;

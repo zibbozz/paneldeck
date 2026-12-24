@@ -1168,8 +1168,8 @@ mod tests {
             // snake_case
             assert!(t.name.chars().all(|c| c.is_ascii_lowercase() || c == '_'), "{}", t.name);
         }
-        // nicht im externen MCP-Server (außer run_command, das es dort mit session gibt)
-        for n in NAMES.iter().filter(|n| **n != "run_command") {
+        // nicht im externen MCP-Server (außer run_command, das es dort mit session gibt, und ask_user für Agenten, #461)
+        for n in NAMES.iter().filter(|n| !["run_command", "ask_user"].contains(n)) {
             assert!(crate::mcp::tool_level(n).is_none(), "{n} darf nicht in mcp::tools() stehen");
         }
         assert!(TOOL_DOCS.iter().all(|x| is_agent_tool(x.name)), "Doku nennt ein unbekanntes Werkzeug");

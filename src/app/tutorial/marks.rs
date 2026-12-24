@@ -79,6 +79,11 @@ spots! {
     McpLog = "settings.agents.log",
     // Hinweis auf den Knopf „Rückgängig“ für Schema-Änderungen von Agenten im Aufrufprotokoll (#545, 3.12.0)
     McpUndo = "settings.agents.log.undo",
+    // Agenten-Schnittstelle, Welle 2 (#461, 3.14.0)
+    McpFocusGuard = "settings.agents.focus_guard",
+    McpAskUser = "settings.agents.ask_user",
+    McpActivity = "settings.agents.activity",
+    HandHooks = "settings.terminal.claude_function",
     ModelsServers = "settings.models.servers",
     ModelsCommands = "settings.models.commands",
     // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)

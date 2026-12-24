@@ -410,6 +410,7 @@ pub enum ToolScope {
 /// Werkzeuge, die ihre Ziele selbst prüfen und Listen selbst filtern ([`ToolScope::Own`]): ausdrücklich aufgezählt –
 /// ein neues, nicht eingeteiltes Werkzeug gilt als „Allgemein“ (sicherer Fall, nie „prüft selbst“).
 const OWN_TOOLS: &[&str] = &[
+    "ask_user",
     // Selbstbeschreibung (#460): nur über die Schnittstelle selbst, nie Inhalte eines Bereichs – eine Sperre von
     // „Allgemein“ darf sie nicht verhindern.
     "get_server_info",
@@ -430,6 +431,11 @@ const OWN_TOOLS: &[&str] = &[
     "start_process",
     "stop_process",
     "restart_process",
+    // Welle 2 (#461): Ereignisse und Neustart filtern selbst nach Projekt; `create_process` prüft sein Zielprojekt.
+    "get_events",
+    "ack_restart",
+    "restore_report",
+    "create_process",
     // Mit `process` (#460): prüft den Prozess wie `read_process_output`; mit `session` gilt die Sitzung (`tool_scope`).
     "wait_for_output",
     // Befehls-Schicht (#527): die Liste beschreibt nur Befehle; die Ausführung prüft das Ziel (Projekt bzw. „Allgemein“)
@@ -439,7 +445,7 @@ const OWN_TOOLS: &[&str] = &[
 ];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
-const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "stop_chat", "request_ownership", "release_ownership"];
+const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "stop_chat", "request_ownership", "release_ownership", "restart_session", "claude_action", "set_session_meta", "read_claude_transcript"];
 
 /// Einteilung der Werkzeuge (für die Prüfung vor der Ausführung, siehe `App::mcp_access_gate`). Alles, was weder eine
 /// Ziel-Sitzung hat noch in [`OWN_TOOLS`], bei den Todo-/Ticket- oder den Kalender-Werkzeugen steht, gehört zu

@@ -939,6 +939,18 @@ impl Session {
         self.last_input.load(Ordering::Relaxed)
     }
 
+    /// Zeitpunkt der letzten Eingabe des Nutzers (monotone ms, 0 = noch keine) – anders als [`Session::input_stamp`]
+    /// ohne Eingaben von Agenten (#461).
+    pub fn user_input_stamp(&self) -> u64 {
+        self.last_user_input.load(Ordering::Relaxed)
+    }
+
+    /// Zeigt die Eingabezeile von Claude Code keinen Text? `None` = keine Eingabezeile erkannt (#461).
+    pub fn input_line_empty(&self) -> Option<bool> {
+        let t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+        crate::claude_input::draft_of(&t).map(|d| !d)
+    }
+
     /// Eingabe eines Agenten: Text wie eingefügt (Bracketed Paste, falls angefordert), optional mit Enter, in EINEM
     /// Schreibvorgang, ohne Broadcast; scrollt vorher ans Ende.
     pub fn send_text_agent(&self, text: &str, submit: bool) {

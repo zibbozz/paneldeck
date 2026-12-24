@@ -124,12 +124,29 @@ impl App {
     /// Schalter und Zeit des Fokusschutzes (*Agenten › Zugriff*).
     pub(super) fn focus_guard_rows(&mut self, ui: &mut egui::Ui, cx: &crate::app::settings_items::RowCx) {
         use crate::app::settings_items::srow;
+        use crate::app::tutorial::{spot_since, Spot};
+        let top = ui.cursor().min.y;
         srow(ui, cx, "agent_focus_guard", |ui| {
             style::toggle(ui, &mut self.settings.agent_focus_guard);
         });
         if self.settings.agent_focus_guard {
             srow(ui, cx, "agent_focus_guard_secs", |ui| {
                 ui.add(egui::DragValue::new(&mut self.settings.agent_focus_guard_secs).range(GUARD_SECS).suffix(" s"));
+            });
+        }
+        spot_since(ui, Spot::McpFocusGuard, top);
+        // Übrige Schalter der Welle 2 (#461).
+        srow(ui, cx, "agent_transcripts_any", |ui| {
+            style::toggle(ui, &mut self.settings.agent_transcripts_any);
+        });
+        let top = ui.cursor().min.y;
+        srow(ui, cx, "agent_desktop_notify", |ui| {
+            style::toggle(ui, &mut self.settings.agent_desktop_notify);
+        });
+        spot_since(ui, Spot::McpAskUser, top);
+        if self.settings.agent_desktop_notify {
+            srow(ui, cx, "agent_desktop_notify_text", |ui| {
+                style::toggle(ui, &mut self.settings.agent_desktop_notify_text);
             });
         }
     }

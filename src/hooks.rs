@@ -1142,7 +1142,10 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     }
     // Wartezeit: bei Werkzeugen mit eigener Frist deren Wert (+ Reserve), sonst kurz.
     // Ohne Angabe die Standard-Frist des Werkzeugs (`mcp::default_wait_secs`, #460; `request_ownership` wartet 60 s auf den Nutzer).
-    let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).or_else(|| mcp::default_wait_secs(tool)).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
+    // `wait_secs`/`wait_ready_secs` (#461) sind eigene Fristen neben der kurzen Standard-Wartezeit.
+    let secs = |k: &str| args.get(k).and_then(|t| t.as_u64());
+    let wait = secs("timeout_secs").or_else(|| mcp::default_wait_secs(tool)).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
+    let wait = secs("wait_secs").max(secs("wait_ready_secs")).map_or(wait, |t| wait.max(t.min(mcp::MAX_WAIT_SECS) + 10));
     let caller = v.get("caller").and_then(|c| c.as_u64());
     let caller_key = v.get("caller_key").and_then(|c| c.as_str()).map(str::to_string);
     let request_id = v.get("request_id").and_then(|c| c.as_str()).filter(|r| mcp::valid_request_id(r)).map(str::to_string);

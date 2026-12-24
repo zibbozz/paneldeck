@@ -39,6 +39,8 @@ pub(super) struct ProcRun {
     pub leftover: bool,
     /// Nächste Prüfung auf solche Nachfahren (nach dem Ende, dann jede Sekunde, solange welche laufen).
     leftover_check: Option<Instant>,
+    /// Bereitschaft dieses Laufs (#461).
+    pub ready: super::proc_ready::Ready,
 }
 
 /// So lange muss die Ausgabe ruhen, bevor die Zeilen direkt über dem Cursor ausgewertet werden.
@@ -122,6 +124,9 @@ pub(super) struct Editor {
     order: i64,
     autostart: Autostart,
     log_file: bool,
+    ready_pattern: String,
+    ready_regex: bool,
+    ready_port: u16,
     env: Vec<EnvRow>,
     error: Option<String>,
     confirm_delete: bool,
@@ -140,6 +145,9 @@ impl Editor {
             order: d.order,
             autostart: d.autostart,
             log_file: d.log_file,
+            ready_pattern: d.ready_pattern.clone(),
+            ready_regex: d.ready_regex,
+            ready_port: d.ready_port,
             env: d.env.iter().map(|e| EnvRow { name: e.name.clone(), value: String::new(), stored: e.value_protected.clone() }).collect(),
             error: None,
             confirm_delete: false,
@@ -186,6 +194,12 @@ impl Editor {
         d.order = self.order;
         d.autostart = self.autostart;
         d.log_file = self.log_file;
+        d.ready_pattern = self.ready_pattern.trim().to_string();
+        d.ready_regex = self.ready_regex && !d.ready_pattern.is_empty();
+        d.ready_port = self.ready_port;
+        if !d.ready_pattern.is_empty() {
+            crate::readcursor::Matcher::new(&d.ready_pattern, d.ready_regex).map_err(|e| format!("{} {e}", lang.t("Bereit-Zeile:", "Ready line:")))?;
+        }
         Ok(d)
     }
 }
@@ -208,7 +222,11 @@ pub(super) struct ProcsState {
     /// Hinweis beim Laden (beschädigte Datei), einmal als Toast.
     load_notice: Option<String>,
     /// Unbekannte Felder der Datei und ob Speichern gesperrt ist (`procs::load`).
-    meta: procs::FileMeta,
+    pub(super) meta: procs::FileMeta,
+    /// Fenster „Prozess-Vorlagen“ (#461).
+    pub(super) templates: Option<super::proc_tpl_ui::TplWindow>,
+    /// Einträge, die verschwinden, sobald sie beendet sind (`stop_process` mit `remove`, #461).
+    pub(super) removing: HashSet<u64>,
 }
 
 impl ProcsState {
@@ -234,6 +252,19 @@ impl ProcsState {
     /// Läuft bei einem Eintrag noch etwas (Shell oder übrig gebliebene Nachfahren)?
     pub fn running(&self, id: u64) -> bool {
         self.runs.get(&id).is_some_and(|r| r.running())
+    }
+
+    /// Für Agenten (#461): Status, Startzeit des laufenden Laufs, Exit-Code.
+    pub(super) fn run_state(&self, id: u64) -> (&'static str, Option<u64>, Option<i64>) {
+        match self.runs.get(&id) {
+            Some(r) => (r.life.status.as_str(), r.started.filter(|_| r.life.status.active()), r.life.exit_code),
+            None => (Status::default().as_str(), None, None),
+        }
+    }
+
+    /// Bereit seit (ms seit 1970, #461).
+    pub(super) fn ready_at(&self, id: u64) -> Option<u64> {
+        self.runs.get(&id).and_then(|r| r.ready.at())
     }
 
     pub fn any_active(&self) -> bool {
@@ -338,11 +369,14 @@ impl App {
                 }
             }
             let fx = run.life.tick(now);
-            if run.life.status == Status::Stopping {
+            run.ready.update(run.life.status == Status::Running);
+            // Die Bereit-Zeile wird erst nach der Ruhepause ausgewertet: dafür noch ein Bild.
+            if run.life.status == Status::Stopping || (run.ready.wants_lines() && !run.settled) {
                 waiting = true;
             }
             self.proc_effects(ctx, id, fx);
         }
+        self.procs_remove_ended();
         if waiting {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -350,6 +384,23 @@ impl App {
             self.procs.quit = QuitState::None;
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
+    }
+
+    /// Einträge entfernen, die ihr Agent entfernen ließ und die jetzt beendet sind (#461).
+    fn procs_remove_ended(&mut self) {
+        let done: Vec<u64> = self.procs.removing.iter().copied().filter(|id| !self.procs.running(*id)).collect();
+        if done.is_empty() {
+            return;
+        }
+        for id in done {
+            self.procs.removing.remove(&id);
+            self.procs.defs.retain(|d| d.id != id);
+            self.procs.runs.remove(&id);
+            if self.procs.view == Some(id) {
+                self.procs.view = None;
+            }
+        }
+        self.procs_save();
     }
 
     fn proc_cmd(&mut self, ctx: &egui::Context, c: Cmd) {
@@ -541,6 +592,8 @@ impl App {
                 run.exit_seen = None;
                 run.leftover = false;
                 run.leftover_check = None;
+                let ctx2 = ctx.clone();
+                run.ready.begin(&def, move || ctx2.request_repaint());
             }
             Err(m) => {
                 if let Some(old) = run.session.take() {
@@ -591,6 +644,7 @@ impl App {
             if procs::is_error_line(l) {
                 run.errors += 1;
             }
+            run.ready.line(l);
         }
         if let Some(log) = run.log.as_mut() {
             log.write_lines(&lines);
@@ -770,7 +824,11 @@ impl App {
             ui.painter().circle_filled(dr.center(), 4.0, status_color(if leftover { Status::Stopping } else { status }));
             ui.add(egui::Label::new(RichText::new(&d.name)).truncate().selectable(false));
         });
-        let mut tip = format!("{} · {}\n{}", d.name, status.label(lang, code), d.command);
+        let ready = if self.procs.ready_at(id).is_some() { lang.t(" · bereit", " · ready") } else { "" };
+        let mut tip = format!("{} · {}{ready}\n{}", d.name, status.label(lang, code), d.command);
+        if d.created_by.is_some() {
+            tip.push_str(&format!("\n{}", lang.t("Von einem Agenten aus einer Vorlage angelegt.", "Created by an agent from a template.")));
+        }
         if leftover {
             tip.push_str(&format!("\n{}", lang.t("Von der Shell gestartete Programme laufen noch.", "Programs started by the shell are still running.")));
         }
@@ -815,8 +873,17 @@ impl App {
                 c.id = procs::take_id(&self.procs.defs, &mut self.procs.meta);
                 c.name = procs::unique_name(&d.name, &self.procs.defs);
                 c.autostart = Autostart::Never;
+                c.created_by = None;
                 self.procs.defs.push(c);
                 self.procs_save();
+                ui.close();
+            }
+            if ui.button(lang.t("Als Vorlage speichern", "Save as template")).clicked() {
+                self.proc_template_save(&d);
+                ui.close();
+            }
+            if ui.button(lang.t("Prozess-Vorlagen …", "Process templates …")).clicked() {
+                self.procs.templates = Some(Default::default());
                 ui.close();
             }
             if d.log_file && ui.button(lang.t("Ordner der Protokolle öffnen", "Open the log folder")).clicked() {
@@ -974,6 +1041,7 @@ impl App {
     /// Bearbeiten-Dialog und Rückfrage beim Beenden (nur im Hauptfenster).
     pub(super) fn procs_dialogs_ui(&mut self, ctx: &egui::Context) {
         self.proc_editor_ui(ctx);
+        self.proc_templates_ui(ctx);
         self.procs_quit_ui(ctx);
     }
 
@@ -1048,6 +1116,15 @@ impl App {
                 ui.end_row();
                 ui.label(lang.t("Protokolldatei", "Log file"));
                 ui.checkbox(&mut ed.log_file, lang.t("Ausgabe zusätzlich in eine Datei schreiben (process-logs, je 5 MB, rotiert)", "Also write the output to a file (process-logs, 5 MB each, rotated)"));
+                ui.end_row();
+                ui.label(lang.t("Bereit, wenn", "Ready when"));
+                ui.horizontal(|ui| {
+                    let tip = lang.t("Text einer Ausgabezeile, ab der der Prozess als bereit gilt (leer = keine). Agenten können darauf warten.", "Text of an output line that means the process is ready (empty = none). Agents can wait for it.");
+                    ui.add(egui::TextEdit::singleline(&mut ed.ready_pattern).hint_text(lang.t("Zeile enthält …", "line contains …")).font(egui::TextStyle::Monospace).desired_width(190.0)).on_hover_text(tip);
+                    ui.checkbox(&mut ed.ready_regex, "Regex");
+                    ui.label(lang.t("Port", "Port"));
+                    ui.add(egui::DragValue::new(&mut ed.ready_port).range(0..=65535)).on_hover_text(lang.t("Port auf diesem Rechner, der Verbindungen annehmen muss (0 = keiner). Mit Zeile und Port müssen beide zutreffen.", "Port on this computer that must accept connections (0 = none). With a line and a port, both must hold."));
+                });
                 ui.end_row();
             });
             ui.add_space(S2);
@@ -1214,7 +1291,7 @@ impl App {
     // MCP
 
     /// Ein Eintrag für `list_processes` (ohne Werte der Umgebungsvariablen).
-    fn proc_json(&self, d: &ProcDef) -> Value {
+    pub(super) fn proc_json(&self, d: &ProcDef) -> Value {
         let r = self.procs.runs.get(&d.id);
         let status = r.map(|r| r.life.status).unwrap_or_default();
         let shell = procs::resolve_shell(&d.shell, &self.shells).map(|s| s.id.clone()).unwrap_or_else(|| d.shell.clone());
@@ -1240,6 +1317,8 @@ impl App {
         if let Some(m) = r.and_then(|r| r.life.message.clone()) {
             v["message"] = json!(m);
         }
+        (v["ready"], v["ready_at"]) = super::proc_ready::ready_json(d, self.procs.ready_at(d.id));
+        v["created_by"] = json!(if d.created_by.is_some() { "agent" } else { "user" });
         v
     }
 
@@ -1374,6 +1453,9 @@ impl App {
             order: 2,
             autostart: Autostart::Project,
             log_file: true,
+            ready_pattern: String::new(),
+            ready_regex: false,
+            ready_port: 5173,
             env: vec![EnvRow { name: "NODE_ENV".into(), value: "development".into(), stored: None }],
             error: None,
             confirm_delete: false,

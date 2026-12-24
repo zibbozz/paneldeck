@@ -365,6 +365,13 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects, and the agent level of ticket projects accept the new value `manage` (level [Manage](agent-interface.md#access-per-project)). Older versions read it as *Off*.
 - `state.json` → `sessions[].chat_rooted` (default `false`, only written when on): the session was created or written into by a chat with a local model, so it gets at most *Control*. Older versions ignore the field.
 
+## New fields in 3.14.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `state.json` → `sessions[].hands_off` (default `false`): [locked for agents](agent-interface.md#hands-off-lock). `sessions[].agent_notes` (text, only written when not empty): notes an agent wrote with `set_session_meta`, apart from your `notes`. `last_boot` (`id`, `time`): the previous start, for `restore_report`.
+- `settings.json` → `agent_focus_guard` and `agent_focus_guard_secs`, `agent_transcripts_any`, `agent_desktop_notify`, `agent_desktop_notify_text`, `agent_activity_bar`, `claude_shell_function` (each default `false` except the focus protection) and `mcp_log_kib` (default `512`, 64–65536).
+- `processes.json` → per entry `ready_pattern`, `ready_regex`, `ready_port` (when it counts as [ready](processes.md#templates-and-ready)) and `created_by` (the agent that created it); `templates`: the process templates with `name`, `for_agents` (default `false`) and `process`.
+- `mcp-log.jsonl` → per entry `agent`, `boot_id`, `target` (`kind`, `id`) and `changed`, see [Activity and call log](agent-interface.md#activity-and-call-log).
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 

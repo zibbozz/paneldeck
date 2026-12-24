@@ -791,6 +791,11 @@ impl App {
         srow(ui, cx, "shell_integration", |ui| {
             style::toggle(ui, &mut self.settings.shell_integration);
         });
+        let hand_top = ui.cursor().min.y;
+        srow(ui, cx, "claude_shell_function", |ui| {
+            style::toggle(ui, &mut self.settings.claude_shell_function);
+        });
+        super::tutorial::spot_since(ui, super::tutorial::Spot::HandHooks, hand_top);
         // #175: kurzer Hinweis in der Zeile, die Abwägung ausführlich im Tooltip des Schalters.
         srow(ui, cx, "inherit_env", |ui| {
             style::toggle(ui, &mut self.settings.inherit_env).on_hover_text(lang.t(

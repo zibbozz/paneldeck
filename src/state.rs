@@ -210,6 +210,25 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient_true")]
     pub agent_focus_guard: bool,
     pub agent_focus_guard_secs: u32,
+    /// Agenten dürfen Claude-Transkripte von Sitzungen lesen, die ihnen nicht gehören (#461, seit 3.14.0, Standard aus;
+    /// `read_claude_transcript`).
+    #[serde(deserialize_with = "lenient_false")]
+    pub agent_transcripts_any: bool,
+    /// Desktop-Benachrichtigung, wenn ein Agent etwas fragt und Paneldeck nicht im Vordergrund ist (#461, Standard aus);
+    /// `agent_desktop_notify_text`: mit dem Text des Agenten (Standard aus).
+    #[serde(deserialize_with = "lenient_false")]
+    pub agent_desktop_notify: bool,
+    #[serde(deserialize_with = "lenient_false")]
+    pub agent_desktop_notify_text: bool,
+    /// Leiste unten im Fenster, die zeigt, was Agenten gerade tun (#461, Standard aus).
+    #[serde(deserialize_with = "lenient_false")]
+    pub agent_activity_bar: bool,
+    /// Höchstgröße von `mcp-log.jsonl` in KiB, danach beginnt eine neue Datei (#461; 64–65536).
+    pub mcp_log_kib: u32,
+    /// Von Hand gestartetes Claude in Paneldeck-Terminals mit den Hooks von Paneldeck starten (#461, Standard aus;
+    /// `shell_claude`).
+    #[serde(deserialize_with = "lenient_false")]
+    pub claude_shell_function: bool,
     /// Zugriff der Agenten auf den Bereich „Allgemein“ (alles ohne Projekt, #386). Fehlt = wie global, für alle.
     pub agent_general: crate::access::AgentAccess,
     /// Agenten dürfen Ticket-Projekte anlegen (#386, Standard aus; nur mit Steuern im Heimatprojekt).
@@ -509,6 +528,12 @@ impl Default for Settings {
             mcp_env_allow: Vec::new(),
             agent_focus_guard: true,
             agent_focus_guard_secs: 3,
+            agent_transcripts_any: false,
+            agent_desktop_notify: false,
+            agent_desktop_notify_text: false,
+            agent_activity_bar: false,
+            mcp_log_kib: 512,
+            claude_shell_function: false,
             agent_general: crate::access::AgentAccess::AS_BEFORE,
             agent_create_projects: false,
             agent_delete: false,
@@ -699,6 +724,17 @@ pub struct SessionMeta {
     /// nicht gesperrt; ein falscher Typ lädt als gesperrt (das Engere).
     #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_lock")]
     pub hands_off: bool,
+    /// Notizen eines Agenten zu dieser Sitzung (seit 3.14.0, #461, `set_session_meta`): getrennt von `notes` des Nutzers und
+    /// in der Oberfläche als „vom Agenten“ gekennzeichnet; reiner Text, höchstens 4 KB. Der Nutzer kann sie löschen. Fehlt in
+    /// der Datei, wenn leer; ein falscher Typ lädt als leer.
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "lenient_agent_notes")]
+    pub agent_notes: String,
+}
+
+/// Notizen eines Agenten lesen: nur Text, entschärft und begrenzt.
+fn lenient_agent_notes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str().map(|s| crate::hooks::untrusted_text(s, 4096)).unwrap_or_default())
 }
 
 impl SessionMeta {
@@ -781,7 +817,7 @@ fn lenient_handle<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Strin
 impl AgentOwner {
     /// Nachsichtig lesen: `"user"`, `"none"`, `"external"`, eine Sitzungskennung > 0 oder `{"bridge", "pid"}` mit
     /// gültigem Schlüssel und PID > 0; alles andere zählt als fehlend.
-    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+    pub(crate) fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
         let v = serde_json::Value::deserialize(d)?;
         Ok(match &v {
             serde_json::Value::String(s) if s == "user" => Some(AgentOwner::User),
@@ -1048,6 +1084,7 @@ impl Default for SessionMeta {
             extra_dirs: Vec::new(),
             admin: false,
             hands_off: false,
+            agent_notes: String::new(),
         }
     }
 }
@@ -1272,6 +1309,27 @@ pub struct SavedState {
     /// Projekte Karten und Verknüpfungen gelöschter. Fehlt (ältere Dateien) = größte Kennung + 1.
     #[serde(skip_serializing_if = "is_zero")]
     pub next_project_id: u64,
+    /// Start von Paneldeck, der diesen Stand schrieb (#461, für `restore_report`). Fehlt in älteren Dateien.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "BootRef::lenient")]
+    pub last_boot: Option<BootRef>,
+}
+
+/// Ein Start von Paneldeck: Kennung (8 Hex-Zeichen) und Zeitpunkt (ISO 8601).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BootRef {
+    pub id: String,
+    pub time: String,
+}
+
+impl BootRef {
+    pub fn valid(&self) -> bool {
+        self.id.len() == 8 && self.id.bytes().all(|b| b.is_ascii_hexdigit()) && self.time.len() <= 40 && !self.time.chars().any(char::is_control)
+    }
+
+    /// Unlesbares oder Ungültiges zählt als fehlend.
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(serde_json::from_value::<BootRef>(serde_json::Value::deserialize(d)?).ok().filter(BootRef::valid))
+    }
 }
 
 impl SavedState {

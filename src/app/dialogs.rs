@@ -670,6 +670,19 @@ impl App {
                         .desired_rows(8)
                         .hint_text(lang.t("z.B. „Warte auf Review von …“", "e.g. “Waiting for review from …”")),
                 );
+                // Notizen eines Agenten (#461): getrennt, nur lesbar, löschbar.
+                if !e.meta.agent_notes.is_empty() {
+                    ui.add_space(S2);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(lang.t("Vom Agenten", "From the agent")).strong());
+                        if ui.small_button(lang.t("Löschen", "Delete")).clicked() {
+                            e.meta.agent_notes.clear();
+                        }
+                    });
+                    egui::ScrollArea::vertical().id_salt("agent_notes").max_height(200.0).show(ui, |ui| {
+                        ui.add(egui::Label::new(&e.meta.agent_notes).wrap());
+                    });
+                }
             });
         if !open {
             self.notes_open = None;

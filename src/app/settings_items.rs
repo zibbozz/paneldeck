@@ -328,6 +328,14 @@ fn build() -> Vec<Item> {
         ),
         it(
             TerminalShell,
+            "claude_shell_function",
+            ("Status für von Hand gestartetes Claude", "Status for Claude started by hand"),
+            ("Tippst du selbst „claude“, startet Paneldeck es mit seinen Hooks (Status, Freigabe-Hinweise). Wirkt für neue Terminals mit Shell-Integration, nicht in cmd; ein eigener Alias bleibt, keine Datei ändert sich", "When you type “claude” yourself, Paneldeck starts it with its hooks (status, approval notices). Applies to new terminals with shell integration, not in cmd; your own alias stays, no file changes"),
+            &["claude", "hooks", "status", "funktion", "function", "alias", "freigabe", "approval"],
+            f!(claude_shell_function),
+        ),
+        it(
+            TerminalShell,
             "inherit_env",
             ("Umgebung von Paneldeck erben", "Inherit Paneldeck's environment"),
             ("Aus: frisch aus Windows (setx wirkt sofort). An: die Umgebung beim Start von Paneldeck.", "Off: fresh from Windows (setx applies at once). On: the environment Paneldeck was started with."),
@@ -820,6 +828,17 @@ fn build() -> Vec<Item> {
             f!(agent_focus_guard),
         ),
         it(AgentsAccess, "agent_focus_guard_secs", ("Schutz nach dem letzten Tastendruck", "Guard after the last key press"), ("Sekunden (1–30)", "Seconds (1–30)"), &["fokus", "focus", "sekunden", "seconds"], f!(agent_focus_guard_secs)),
+        it(
+            AgentsAccess,
+            "agent_transcripts_any",
+            ("Transkripte fremder Sitzungen", "Transcripts of other sessions"),
+            ("Agenten dürfen Claude-Gespräche auch von Sitzungen lesen, die ihnen nicht gehören", "Agents may read Claude conversations of sessions they do not own, too"),
+            &["transkript", "transcript", "gespräch", "conversation", "read_claude_transcript"],
+            f!(agent_transcripts_any),
+        )
+        .risky(),
+        it(AgentsAccess, "agent_desktop_notify", ("Desktop-Benachrichtigung bei Fragen", "Desktop notification for questions"), ("Wenn ein Agent dich etwas fragt und Paneldeck nicht im Vordergrund ist", "When an agent asks you something and Paneldeck is not in the foreground"), &["toast", "benachrichtigung", "notification", "frage", "question", "ask_user"], f!(agent_desktop_notify)),
+        it(AgentsAccess, "agent_desktop_notify_text", ("Mit dem Text des Agenten", "With the agent's text"), ("Sonst steht dort nur, wer fragt", "Otherwise it only says who asks"), &["toast", "benachrichtigung", "notification", "text"], f!(agent_desktop_notify_text)),
         it(AgentsAccess, "agent_create_projects", ("Projekte anlegen", "Create projects"), ("Agenten dürfen Projekte anlegen (nur Ticket-Projekte, verknüpft mit ihrem Projekt)", "Agents may create projects (ticket projects only, linked to their project)"), &["projekt", "project", "tickets"], f!(agent_create_projects)).risky(),
         it(AgentsAccess, "agent_delete", ("Löschen", "Delete"), ("Agenten dürfen Tickets/Kommentare löschen (in den Papierkorb; nur Kommentare von Agenten)", "Agents may delete tickets/comments (to the trash; only comments written by agents)"), &["löschen", "delete", "papierkorb", "trash", "tickets", "kommentare", "comments"], f!(agent_delete)).risky(),
         it(AgentsAccess, "todo_new_private", ("Neue Karten privat", "New cards private"), ("Neue Karten der Todo-Liste nie für Agenten sichtbar", "New to-do cards never visible to agents"), &["privat", "private", "todo", "karten", "cards"], f!(todo_new_private)).risky(),
@@ -850,6 +869,8 @@ fn build() -> Vec<Item> {
         ),
         it(AgentsSetup, "mcp_sysprompt", ("Systemprompt", "System prompt"), ("Anleitung für Agenten (eigene Vorlage system-prompt.md), Sprache des Prompts", "Instructions for agents (own template system-prompt.md), prompt language"), &["system prompt", "system-prompt.md", "anleitung", "instructions", "sprache", "language"], f!(mcp_prompt_lang)),
         // ---- Agenten › Aufrufprotokoll
+        it(AgentsLog, "agent_activity_bar", ("Aktivitätsleiste", "Activity bar"), ("Zeigt unten im Fenster, was Agenten gerade tun; die Liste am MCP-Zeichen in der Fensterleiste gibt es immer", "Shows at the bottom of the window what agents are doing; the list at the MCP sign in the title bar is always there"), &["aktivität", "activity", "agent", "leiste", "bar"], f!(agent_activity_bar)),
+        it(AgentsLog, "mcp_log_kib", ("Größe der Protokolldatei", "Size of the log file"), ("Danach beginnt eine neue Datei; die vorige bleibt als mcp-log.old.jsonl", "Then a new file begins; the previous one stays as mcp-log.old.jsonl"), &["log", "protokoll", "mcp-log.jsonl", "größe", "size", "kib"], f!(mcp_log_kib)),
         it(AgentsLog, "mcp_log", ("Aufrufprotokoll", "Call log"), ("Letzte Aufrufe der Agenten; Datei mcp-log.jsonl", "Recent agent calls; file mcp-log.jsonl"), &["log", "protokoll", "mcp-log.jsonl", "aufrufe", "calls"], Def::None),
         // ---- Daten & Sicherung
         it(DataBackup, "backup_interval", ("Intervall", "Interval"), ("Stunden zwischen automatischen Sicherungen (0 = keine automatische Sicherung)", "Hours between automatic backups (0 = no automatic backup)"), &["sicherung", "backup", "automatisch", "automatic", "stunden", "hours"], f!(backup_interval_hours)),

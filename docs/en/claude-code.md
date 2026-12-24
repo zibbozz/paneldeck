@@ -63,6 +63,13 @@ Optional, **off by default** (*Settings → Claude → Hooks → Usage in the si
 - **Ctrl+Shift+K** opens an editor for `CLAUDE.md` and the Claude settings files of the session's folder (and the global ones).
 - The **prompt library**, the **prompt composer** (**Ctrl+Shift+M**) and the **queue** (**Ctrl+Shift+Q**: prompts that are sent one after another when Claude has finished answering a prompt – not after an interruption, an error or `/clear`, and not for a Claude started by hand in the terminal; when Claude ends while prompts are waiting, the queue pauses with a notice and continues with *Resume* or *Reload*) help with longer work.
 
+## Claude started by hand
+Since 3.14.0 *Settings → Terminal → Shell & environment → Status for Claude started by hand* (off by default) lets Paneldeck know the status of a Claude you start yourself by typing `claude` in a Paneldeck terminal. The [shell integration](terminals.md#shell-integration) then defines a function `claude` in new terminals that starts the real `claude` with Paneldeck's hooks (`--settings`).
+
+- None of your files change, and the function exists only in terminals of Paneldeck. Your own alias or function named `claude` stays; then nothing happens.
+- Subcommands (`claude mcp …`) and calls with your own `--settings` run unchanged. If Paneldeck's hooks are already in your global settings, the function is not needed and not defined.
+- cmd has no functions: there it has no effect. In WSL it works for bash, zsh and fish.
+
 ## Claude and the agent interface
 Claude Code can also *control* Paneldeck through the [agent interface (MCP)](agent-interface.md): list sessions, read terminals, start child sessions and coordinate several Claude sessions, or work with your to-do list and tickets.
 

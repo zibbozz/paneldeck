@@ -60,6 +60,13 @@ Der Abschnitt *Prozesse* liegt in der Seitenleiste des Terminal Hubs über den V
 
 Änderungen an einem laufenden Eintrag gelten ab seinem nächsten Start. Löschen lässt sich ein Eintrag nur, wenn er nicht läuft.
 
+## Vorlagen und Bereitschaft
+Seit 3.14.0:
+
+- **Bereit, wenn:** Im Bearbeiten-Dialog kannst du einen Text (oder einen regulären Ausdruck) einer Ausgabezeile, einen Port auf diesem Rechner oder beides angeben. Sobald alles Angegebene zutrifft, gilt der Eintrag als bereit; Agenten können darauf warten. Leer heißt, Paneldeck beurteilt es nicht.
+- **Vorlagen:** Rechtsklick auf einen Eintrag → *Als Vorlage speichern* merkt sich Befehl, Ordner, Shell, Variablen, Gruppe und die Bereit-Bedingungen. *Prozess-Vorlagen …* im selben Menü benennt Vorlagen um, löscht sie und legt daraus einen Eintrag an.
+- Mit dem Häkchen **Für Agenten** (Standard aus) dürfen Agenten ab der Stufe *Steuern* aus der Vorlage Einträge anlegen. Sie bestimmen nur Name und Projekt. Solche Einträge starten nie automatisch, und du kannst sie ändern oder löschen wie jeden anderen.
+
 ## Ausführen, Stoppen, Zustände
 Ein Prozess läuft in einer Konsole ohne Eingabe (Farben und Fortschrittsbalken funktionieren, Tippen ist abgeschaltet). Die Ausgabe behält die letzten **10.000 Zeilen**. Im Kopf des Bereichs stehen *Starten* / *Stoppen*, *Neu starten*, *In der Ausgabe suchen* (Strg+F), *Ganze Ausgabe kopieren*, *Ausgabe leeren*, *Bearbeiten …* (Zahnrad) und **×** (zurück zu den Sitzungen), solange der Prozess läuft außerdem bis zu zwei Knöpfe mit erkannten lokalen Adressen. Markierter Text wird mit Strg+C oder Rechtsklick kopiert.
 
@@ -86,7 +93,7 @@ Paneldeck sucht in der Ausgabe nach Adressen (z. B. `http://localhost:4200/`). A
 ## Agenten (MCP)
 Ab 3.4.0 stehen in der Liste auch die llama.cpp-Server, die Paneldeck für Chats selbst startet (`llama.cpp: <Modell>`, siehe [Chats mit lokalen Modellen](chat.md#llamacpp-von-paneldeck-gestartet-ab-340)): Status, Ausgabe, Stoppen, Neu starten und *Mit CPU starten*; sie stehen nicht in `processes.json` und enden mit Paneldeck. Ein normal beendeter Server (gestoppt, im Leerlauf entladen, für ein anderes Modell verdrängt) verschwindet ab 3.5.1 von selbst aus der Liste; ein abgestürzter oder nicht gestarteter bleibt mit seiner Meldung, bis du ihn im Kontextmenü mit *Entfernen* entfernst oder das Modell neu lädst. Ein laufender Server lässt sich nicht entfernen.
 
-Agenten lesen die Prozessliste ab der Stufe *Lesen* (`list_processes`, `read_process_output`; Ausgabe und Befehle sind als nicht vertrauenswürdig gekennzeichnet) und starten, stoppen und starten Einträge oder Gruppen neu ab der Stufe *Steuern* (`start_process`, `stop_process`, `restart_process`). Einträge anlegen, ändern oder löschen kannst nur du. Siehe [Agenten-Schnittstelle](agent-interface.md#prozessliste).
+Agenten lesen die Prozessliste ab der Stufe *Lesen* (`list_processes`, `read_process_output`; Ausgabe und Befehle sind als nicht vertrauenswürdig gekennzeichnet) und starten, stoppen und starten Einträge oder Gruppen neu ab der Stufe *Steuern* (`start_process`, `stop_process`, `restart_process`). Einträge anlegen, ändern oder löschen kannst nur du – außer Einträgen, die ein Agent aus einer von dir freigegebenen [Vorlage](#vorlagen-und-bereitschaft) angelegt hat. Siehe [Agenten-Schnittstelle](agent-interface.md#prozessliste).
 
 Ein Programm der Prozessliste, das selbst die Agenten-Schnittstelle von Paneldeck aufruft, zählt als keine Sitzung.
 

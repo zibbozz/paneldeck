@@ -74,6 +74,15 @@ const SESSIONS: &[&str] = &[
     "start_process",
     "stop_process",
     "restart_process",
+    "get_events",
+    "ack_restart",
+    "restore_report",
+    "create_process",
+    "restart_session",
+    "claude_action",
+    "set_session_meta",
+    "read_claude_transcript",
+    "ask_user",
 ];
 
 /// Namen aller Werkzeuge, die `mcp::tools()` kennt (beide To-do-Modi).

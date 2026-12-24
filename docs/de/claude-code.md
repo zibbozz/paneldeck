@@ -63,6 +63,13 @@ Optional, **standardmäßig aus** (*Einstellungen → Claude → Hooks → Nutzu
 - **Strg+Umschalt+K** öffnet einen Editor für `CLAUDE.md` und die Claude-Einstellungsdateien des Sitzungsordners (und die globalen).
 - **Prompt-Bibliothek**, **Prompt-Composer** (**Strg+Umschalt+M**) und **Warteschlange** (**Strg+Umschalt+Q**: Prompts, die nacheinander gesendet werden, sobald Claude die Antwort auf einen Prompt beendet hat – nicht nach einer Unterbrechung, einem Fehler oder `/clear` und nicht für einen von Hand im Terminal gestarteten Claude; endet Claude, während Prompts warten, pausiert die Warteschlange mit einem Hinweis und läuft mit *Fortsetzen* oder *Neu laden* weiter) helfen bei längeren Arbeiten.
 
+## Von Hand gestartetes Claude
+Seit 3.14.0 lässt *Einstellungen → Terminal → Shell & Umgebung → Status für von Hand gestartetes Claude* (Standard aus) Paneldeck auch den Status eines Claude erkennen, das du selbst mit `claude` in einem Paneldeck-Terminal startest. Die [Shell-Integration](terminals.md#shell-integration) definiert dafür in neuen Terminals eine Funktion `claude`, die das echte `claude` mit den Hooks von Paneldeck startet (`--settings`).
+
+- Keine deiner Dateien ändert sich, und die Funktion gibt es nur in Terminals von Paneldeck. Ein eigener Alias oder eine eigene Funktion `claude` bleibt; dann geschieht nichts.
+- Unterbefehle (`claude mcp …`) und Aufrufe mit eigenem `--settings` laufen unverändert. Stehen die Hooks von Paneldeck schon in deinen globalen Einstellungen, ist die Funktion nicht nötig und wird nicht definiert.
+- cmd kennt keine Funktionen: Dort wirkt es nicht. In WSL gilt es für bash, zsh und fish.
+
 ## Claude und die Agenten-Schnittstelle
 Claude Code kann Paneldeck über die [Agenten-Schnittstelle (MCP)](agent-interface.md) auch *steuern*: Sitzungen auflisten, Terminals lesen, Kinder-Sitzungen starten und mehrere Claude-Sitzungen koordinieren oder mit deiner Todo-Liste und deinen Tickets arbeiten.
 

@@ -581,7 +581,7 @@ impl App {
                 segs.push((lang.t("ohne Shell-Integration", "without shell integration").to_string(), weak_c));
             }
         }
-        let has_notes = !e.meta.notes.trim().is_empty();
+        let has_notes = !e.meta.notes.trim().is_empty() || !e.meta.agent_notes.trim().is_empty();
         let mut status_tip = String::new();
         if let Some(st) = &live {
             status_tip += &live_tip(&st.info, st.updated, lang);
@@ -610,7 +610,11 @@ impl App {
             );
             status_tip.push('\n');
         }
-        for part in [e.meta.notes.trim().to_string(), e.status_msg.clone()] {
+        let agent_notes = match e.meta.agent_notes.trim() {
+            "" => String::new(),
+            n => format!("{} {n}", lang.t("Vom Agenten:", "From the agent:")),
+        };
+        for part in [e.meta.notes.trim().to_string(), agent_notes, e.status_msg.clone()] {
             if !part.is_empty() {
                 status_tip += &part;
                 status_tip.push('\n');

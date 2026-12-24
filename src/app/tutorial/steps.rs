@@ -1250,6 +1250,20 @@ const CLAUDE: &[Step] = &[
         done: None,
         need: None,
     },
+    // Status für von Hand gestartetes Claude (#461, 3.14.0).
+    Step {
+        id: "claude.by_hand",
+        since: "3.14.0",
+        spot: Some(Spot::HandHooks),
+        title: tx("Claude von Hand gestartet", "Claude started by hand"),
+        body: tx(
+            "Neu: Tippst du in einem Paneldeck-Terminal selbst „claude“, kennt Paneldeck mit diesem Schalter auch dort den Status („arbeitet“, „bereit“, „Freigabe?“). Dafür startet die Shell-Integration Claude mit den Hooks von Paneldeck. Es ändert sich keine Datei von dir, ein eigener Alias bleibt, und es gilt nur für neue Terminals – nicht in cmd.",
+            "New: when you type “claude” yourself in a Paneldeck terminal, this switch lets Paneldeck know the status there too (“working”, “ready”, “approval?”). For that the shell integration starts Claude with Paneldeck's hooks. None of your files change, your own alias stays, and it only applies to new terminals – not in cmd.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::TerminalShell)],
+        done: None,
+        need: Some(Need::Claude),
+    },
     Step {
         id: "claude.history",
         since: "1.0.0",
@@ -1832,6 +1846,33 @@ const MCP: &[Step] = &[
         done: None,
         need: None,
     },
+    // Agenten-Schnittstelle, Welle 2 (#461, 3.14.0).
+    Step {
+        id: "mcp.hands_off",
+        since: "3.14.0",
+        spot: Some(Spot::McpFocusGuard),
+        title: tx("Hände weg: Sitzung für Agenten sperren", "Hands off: lock a session for agents"),
+        body: tx(
+            "Neu: Rechtsklick auf eine Sitzung → „Für Agenten sperren“. Agenten dürfen sie dann nur noch lesen – auch der Agent, dem sie gehört. Und solange du tippst, holt kein Agent mehr eine andere Sitzung nach vorn; wie lange das nach dem letzten Tastendruck gilt, stellst du hier ein.",
+            "New: right-click a session → “Lock for agents”. Agents may then only read it – even the agent that owns it. And while you are typing, no agent brings another session to the front; here you set how long that holds after your last key press.",
+        ),
+        prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "mcp.ask_user",
+        since: "3.14.0",
+        spot: Some(Spot::McpAskUser),
+        title: tx("Wenn ein Agent dich etwas fragt", "When an agent asks you something"),
+        body: tx(
+            "Neu: Ein Agent mit „Steuern“ kann dir bis zu vier Fragen mit festen Antworten stellen. Die Karte erscheint rechts oben, nimmt dir nie den Fokus und reagiert nur auf die Maus; „Andere …“ geht immer. Mit diesem Schalter meldet sich auch der Desktop, wenn Paneldeck nicht im Vordergrund ist.",
+            "New: an agent with “Control” can ask you up to four questions with fixed answers. The card appears at the top right, never takes the focus and only reacts to the mouse; “Other …” always works. With this switch the desktop notifies you too when Paneldeck is not in the foreground.",
+        ),
+        prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
+        done: None,
+        need: None,
+    },
     Step {
         id: "mcp.ownership",
         since: "3.7.0",
@@ -1894,6 +1935,19 @@ const MCP: &[Step] = &[
             "Agents get instructions on how to use Paneldeck. Here you adapt them with your own system-prompt.md.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "mcp.activity",
+        since: "3.14.0",
+        spot: Some(Spot::McpActivity),
+        title: tx("Was tun die Agenten gerade?", "What are the agents doing?"),
+        body: tx(
+            "Neu: Das MCP-Zeichen in der Fensterleiste zeigt, wie viele Agenten gerade aktiv sind. Ein Klick öffnet die Liste: wer, letztes Werkzeug, Ziel und worauf er wartet. Mit diesem Schalter steht dasselbe dauerhaft unten im Fenster. Das Protokoll darunter lässt sich nach Agent, Sitzung und Änderungen filtern.",
+            "New: the MCP sign in the title bar shows how many agents are active right now. A click opens the list: who, last tool, target and what it waits for. With this switch the same is always shown at the bottom of the window. The log below can be filtered by agent, session and changes.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsLog)],
         done: None,
         need: None,
     },
@@ -2144,6 +2198,20 @@ const TOOLS: &[Step] = &[
         done: None,
         need: None,
     },
+    // Vorlagen und Bereitschaft (#461, 3.14.0).
+    Step {
+        id: "tools.process_templates",
+        since: "3.14.0",
+        spot: Some(Spot::ProcsSection),
+        title: tx("Prozesse: bereit und als Vorlage", "Processes: ready and as a template"),
+        body: tx(
+            "Neu: Im Bearbeiten-Dialog eines Eintrags legst du fest, woran Paneldeck erkennt, dass er bereit ist – ein Text in der Ausgabe, ein Port oder beides. Und Rechtsklick → „Als Vorlage speichern“ merkt sich den Eintrag; gibst du die Vorlage unter „Prozess-Vorlagen …“ frei, dürfen Agenten daraus eigene Einträge anlegen, ohne Befehl oder Ordner selbst zu bestimmen.",
+            "New: in the edit dialog of an entry you set how Paneldeck recognises that it is ready – a text in the output, a port or both. And right-click → “Save as template” remembers the entry; once you release the template under “Process templates …”, agents may create their own entries from it without choosing the command or folder.",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
     Step {
         id: "tools.themes",
         since: "2.6.0",
@@ -2187,7 +2255,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
+pub(super) const TUTORIAL_VERSION: &str = "3.14.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

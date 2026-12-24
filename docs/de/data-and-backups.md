@@ -365,6 +365,13 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder
 - `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und die Agenten-Stufe der Ticket-Projekte kennen den neuen Wert `manage` (Stufe [Verwalten](agent-interface.md#zugriff-je-projekt)). Ältere Versionen lesen ihn als *Aus*.
 - `state.json` → `sessions[].chat_rooted` (Standard `false`, nur geschrieben, wenn an): Die Sitzung wurde von einem Chat mit einem lokalen Modell angelegt oder beschrieben und bekommt deshalb höchstens *Steuern*. Ältere Versionen ignorieren das Feld.
 
+## Neue Felder in 3.14.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder bedeuten die Standardwerte.
+- `state.json` → `sessions[].hands_off` (Standard `false`): [für Agenten gesperrt](agent-interface.md#hands-off-sperre). `sessions[].agent_notes` (Text, nur geschrieben, wenn nicht leer): Notizen, die ein Agent mit `set_session_meta` geschrieben hat, getrennt von deinen `notes`. `last_boot` (`id`, `time`): der vorige Start, für `restore_report`.
+- `settings.json` → `agent_focus_guard` und `agent_focus_guard_secs`, `agent_transcripts_any`, `agent_desktop_notify`, `agent_desktop_notify_text`, `agent_activity_bar`, `claude_shell_function` (jeweils Standard `false`, außer dem Fokusschutz) und `mcp_log_kib` (Standard `512`, 64–65536).
+- `processes.json` → je Eintrag `ready_pattern`, `ready_regex`, `ready_port` (wann er als [bereit](processes.md#vorlagen-und-bereitschaft) gilt) und `created_by` (der Agent, der ihn angelegt hat); `templates`: die Prozess-Vorlagen mit `name`, `for_agents` (Standard `false`) und `process`.
+- `mcp-log.jsonl` → je Eintrag `agent`, `boot_id`, `target` (`kind`, `id`) und `changed`, siehe [Aktivität und Aufrufprotokoll](agent-interface.md#aktivität-und-aufrufprotokoll).
+
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.
 

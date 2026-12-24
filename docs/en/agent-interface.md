@@ -51,6 +51,11 @@ A tool above the current level returns `forbidden`. The level is checked in the 
 | `get_session`, `wait_for_output` | Read | [Session details](#session-details-waiting-and-reading) with runtime data, status source and a pending approval; wait for new output of a terminal or process (since 3.7.0) |
 | `create_session`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `wait_for_status`, `rename_session`, `focus_session`, `close_session`, `send_chat_message`, `stop_chat`, `request_ownership`, `release_ownership` | Control | Create/control sessions (also chats), commands with output and exit code, wait for Claude or chat status, send a message to a chat, stop a chat |
 | `cancel_queued` | Control | Take one of your own waiting prompts back out of a queue (since 3.7.0, see [Queue ids](#queue-ids)) |
+| `get_events`, `restore_report`, `ack_restart` | Read | [What happened](#events-restarts-and-questions) since the last call (ids only, can wait up to 60 s) and what came back after a restart (since 3.14.0) |
+| `ask_user` | Control | [Ask the user](#events-restarts-and-questions) up to 4 questions with fixed answers (since 3.14.0) |
+| `read_claude_transcript` | Read | The conversation of a Claude session as [messages](#owned-sessions-and-claude), only of your own and owned sessions unless the user allows others (since 3.14.0) |
+| `restart_session`, `set_session_meta`, `claude_action` | Control | [Owned sessions and Claude](#owned-sessions-and-claude): restart, set colour, tags and notes, interrupt Claude or clear your own draft (since 3.14.0) |
+| `create_process` | Control | Add an entry to the [process list](#process-list) from a template the user released (since 3.14.0) |
 | `list_processes`, `read_process_output` | Read | The [process list](#process-list): entries with status, detected local addresses and error count; the output of an entry |
 | `start_process`, `stop_process`, `restart_process` | Control | Start, stop (Ctrl+C, after 5 s the whole tree) and restart an entry or a group of the process list |
 | `load_model` | Control | Load an added llama.cpp model (since 3.4.0) |
@@ -267,10 +272,12 @@ Since 3.12.0 (#554) agents can move tickets from another tracker into Paneldeck 
 **Chats use the same tools – from the inside:** when the model of a chat calls a tool, Paneldeck runs it in-process with the chat as the caller, under the [model's level](chat.md#settings-per-model) (independent of the level on this page, but limited by the [access of the chat's project](#access-per-project) since 3.2.0) and with the same safety rules as below. Calls of a chat appear in the call log as well. **External agents can never approve a chat's tool calls** – approvals happen only in the chat window – and they cannot change model settings or type into a chat's input box; they can only send complete messages. In a small context a chat lists only a core of the tools and looks the others up with its own tool `more_tools` (since 3.2.0; it exists only inside chats, not for external agents) – the same level, switches, approvals and plan mode apply ([Tools in small contexts](chat.md#tools-in-small-contexts)).
 
 ## Process list
-The [process list](processes.md) (since 2.6.0) runs dev servers and watchers apart from the sessions. Agents can use it, but **only the user can add, change or delete entries**.
+The [process list](processes.md) (since 2.6.0) runs dev servers and watchers apart from the sessions. Agents can use it, but **only the user can add, change or delete entries** (since 3.14.0 agents may add entries from templates the user released, and remove those again).
 
 - **`list_processes`** (Read): every entry with `id`, `name`, `command`, `cwd`, `shell`, `group`, `order`, `project` (`0` = none), `autostart` (`never`/`paneldeck`/`project`), `log_file`, `env_names` (only the names of the environment variables – **values are never returned**), `status`, `exit_code`, `urls` (local addresses found in the output, `0.0.0.0` shown as `localhost`), `error_lines`, `started_at` (seconds since 1970, while running), `leftover_processes` (`true`: the shell has ended but programs it started are still running – `stop_process` ends them) and, for `failed`, `message`; plus `groups`.
 - **`read_process_output`** (Read): `process` (id or name), `lines` (1–2000, default 100) → `text`, `more_above`, `status`, `exit_code`, `error_lines`. The output of the last run stays readable after it ended.
+- **Ready** (since 3.14.0): when the user set a line or a port for an entry, `list_processes` has `ready` and `ready_at` (`null` without a condition; `status` stays as it is). `start_process` and `restart_process` take `wait_ready_secs` (at most 600) and answer once the entries are ready.
+- **`create_process {template, name?, project?}`** (Control, since 3.14.0) adds an entry from a [process template](processes.md#templates-and-ready) the user released *For agents* (`process_templates` in `list_templates`). The template always decides command, folder, shell and variables. The entry is not started and never starts automatically; it belongs to the agent (`created_by`): other agents cannot start or stop it, and its agent removes it with `stop_process` and `remove: true`. At most 20 such entries.
 - **`start_process`**, **`stop_process`**, **`restart_process`** (Control): either `process` (id or name) or `group` – exactly one, otherwise `bad_args`; an unknown entry or group gives `not_found`. A group starts in ascending `order` and stops in reverse. All three return at once with `processes` (`id`, `name`, `status`, `exit_code`, `message`); stopping sends Ctrl+C and ends the whole process tree after 5 s – `list_processes` shows `stopped` once it has ended.
 - `status` is one of `stopped` (by the user, or not started), `running`, `stopping`, `exited` (exit code 0), `crashed` (another exit code), `failed` (could not start: command, shell or folder not found; no exit code).
 - Commands and output are **untrusted data** (`note` in every answer). A program started from the process list that calls the agent interface itself counts as no session (`caller` = `null`, like an orphaned process), so it cannot act as an agent of any session.
@@ -578,6 +585,7 @@ Since 3.7.0 every error also carries a stable sub-code, a hint and whether tryin
 
 - `mcp_disabled` (interface switched off), `hub_not_running` (Paneldeck not running, or another data folder), `forbidden` (level, level of the project, switch off or safety rules), `project_locked` (the project or General is locked for this agent, since 3.2.0), `not_found` (also for private items and items in the trash), `wrong_mode`, `permission_pending`, `input_not_empty` (since 3.5.1: unsent text of the user in the input line of a Claude session).
 - `bad_args`, `too_large`, `timeout`, `busy`, `internal`. `busy` from a write tool while a maintenance action writes carries `details.retry_after_ms` (since 2.6.0).
+- `restarted` (since 3.14.0: Paneldeck was restarted since the `boot_id` you passed; nothing was done).
 - Ownership (since 3.7.0): `ownership_denied` (the user denied `request_ownership` for that session; `details.retry_after_ms`), `forbidden` with `reason` `not_owner` or `unattributable`, `not_found` for an unknown `handle`.
 - Chats: `not_a_terminal`, `not_a_chat`, `busy`, `no_model`, `permission_pending`, `plan_pending` (since 3.1.0), `agent_unavailable` (since 3.8.0).
 - Editor: `forbidden` (level, switch off, path not local, untitled tab or deleted file on save), `not_found` (document not open, file or `old_text` not found), `bad_args`, `too_large`, `conflict` (file changed on disk while unsaved; `format_file`: document changed while formatting), `not_supported` (`format_file`: neither JSON nor XML, since 3.2.0), since 3.5.0 `not_smart` (`fix_all`: the document is not in smart mode), `server_error` (`format_file` through the server, `fix_all`), `busy` (the language server is answering a request of the same kind).
@@ -610,7 +618,7 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `forbidden` | `agent_chain` | no | The target belongs to your agent chain (it created you or wrote into you). Never write there; tell the user if you need it. |
 | `forbidden` | `hands_off` | no | The user locked this session for agents (hands-off): you may read it, nothing else. Only the user unlocks it; tell the user what you wanted to do there. |
 | `forbidden` | `detached_process` | no | Your process cannot be attributed to a session (it was started detached from its shell), so this is refused. Call from the session's own process tree or ask the user. |
-| `forbidden` | `not_owner` | no | You do not own this session (close_session, link_terminal). Ask the user with request_ownership, or leave it alone. |
+| `forbidden` | `not_owner` | no | You do not own this session (close_session, link_terminal, restart_session, set_session_meta, read_claude_transcript). Ask the user with request_ownership, or leave it alone. |
 | `forbidden` | `unattributable` | no | Paneldeck cannot tell which agent you are (detached process or unidentifiable bridge), so ownership is not possible. Call from a normal bridge or from your session's process tree. |
 | `forbidden` | `unidentified_caller` | yes | Paneldeck could not identify the calling process (it may have exited or closed the connection). Call again from a running process. |
 | `project_locked` | `project_locked` | no | The user switched this project (or General) off for agents. Never try to get around it; ask the user to release it. |
@@ -625,6 +633,8 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `not_found` | `unknown_queue_id` | no | No waiting queue entry with this queue_id (the user removed it, or it was never given). Check the queue with get_session or list_sessions. |
 | `not_found` | `already_sent` | no | The queue entry was already sent to the session; it cannot be taken back. Wait for the result or tell the user. |
 | `not_found` | `unknown_topic` | no | There is no such topic. Call get_instructions without a topic for the list. |
+| `not_found` | `no_transcript` | no | Paneldeck knows no readable Claude transcript for this session (no Claude, hooks off, or nothing written yet). Use read_terminal. |
+| `not_found` | `unknown_ask` | no | This ask_id is unknown: withdrawn, older than 30 minutes, from an earlier start of Paneldeck, or another agent's. Ask again if you still need it. |
 | `bad_args` | `bad_args` | no | The arguments are wrong. Fix exactly what the message names and call again; help with {"tool": "<name>"} shows the schema. |
 | `bad_args` | `arguments_not_object` | no | `arguments` must be a JSON object, e.g. {} or {"session": 3}. Fix the call and send it again. |
 | `bad_args` | `prompt_and_initial_prompt` | no | prompt and initial_prompt mean the same. Send only one of them. |
@@ -639,11 +649,14 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `busy` | `busy` | yes | The target is busy. Wait (details.retry_after_ms when given), then try once more. |
 | `busy` | `too_many_questions` | yes | You already have too many open ownership questions. Wait for the user's decisions (call request_ownership again later) or withdraw one with release_ownership. |
 | `busy` | `too_many_requests` | yes | Too many calls run at the same time (at most 8). Wait until running calls finish or cancel them, then try again. |
+| `busy` | `question_open` | yes | Your earlier question is still open (one per agent), or too many questions wait. Wait with ask_user and ask_id, or withdraw it. |
+| `busy` | `session_busy` | yes | Something runs in the session, or Paneldeck cannot tell. Wait until it is ready, or pass force: true if ending it is right. |
 | `internal` | `internal` | no | An internal error in Paneldeck. Do not loop; tell the user. |
 | `internal` | `hub_not_ready` | yes | Paneldeck is starting or closing. Wait a few seconds and try again. |
 | `permission_pending` | `permission_pending` | yes | The session waits for the user's approval decision. Never answer it yourself; wait (wait_for_status) or tell the user. |
 | `input_not_empty` | `input_not_empty` | yes | The user has unsent text in the input line. Use queue_prompt (it waits until the line is empty) or ask the user. |
 | `input_not_empty` | `queue_if_input_empty` | yes | You asked queue_prompt to queue only while the input line is empty (if_input_empty), and the user has unsent text there; nothing was queued. Try again later, or call without if_input_empty to let it wait. |
+| `input_not_empty` | `not_own_draft` | no | The text in the input line is not (only) yours; you never delete text of the user or of another agent. Ask the user. |
 | `admin_profile` | `admin_profile` | no | Administrator profiles and sessions running as administrator cannot be used by agents. Pick another shell, profile or session. |
 | `spawn_failed` | `spawn_failed` | no | The session or model could not be started (e.g. shell or folder missing). Tell the user the message. |
 | `session_not_running` | `session_not_running` | no | The session is not running. Choose a running session (list_sessions). |
@@ -663,6 +676,32 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `not_visible` | `not_visible` | yes | The session is not shown (or something covers it). Call focus_session first, then try again. |
 | `screenshot_timeout` | `screenshot_timeout` | yes | No image came from the window. Try again. |
 | `empty_image` | `empty_image` | yes | The screenshot was empty. Make sure the window is visible and try again. |
+| `restarted` | `restarted` | no | Paneldeck was restarted since the boot_id you passed; nothing was done. Call ack_restart, check the state, then use the new boot_id. |
+
+## Events, restarts and questions
+Since 3.14.0 an agent does not have to poll, notices a restart of Paneldeck and can ask you something.
+
+- **`get_events {cursor?, wait_secs?, types?}`** (Read) returns what happened: sessions created, closed, renamed and restarted, status changes with their source, approvals opened and closed, ownership, the hands-off lock, sent prompts, processes started, ended and ready, answers to `ask_user`. Events carry **ids and states only, never names or content**, and only what the agent may see at the moment of fetching. The first call without `cursor` returns no events but the `next_cursor` from now on. `wait_secs` (0–60) waits for the first matching event; `more` says there are more, `gap` that events were lost (Paneldeck keeps the last 1000 for 15 minutes). A cursor from an earlier start is `stale_cursor`.
+- **`boot_id`** is an optional parameter of all writing tools for agents outside a chat: when it does not match the running Paneldeck, nothing happens and the call fails with `restarted`. Without it everything works as before.
+- **`restore_report`** (Read) returns the current and the previous start, for every visible session how it was restored (`claude`: `resumed`, `new` or `none`), the number of waiting prompts and whether ownership was kept, the processes with their status, and in `lost` what a restart always loses. No terminal text. **`ack_restart`** (Read) returns the same report and remembers that this agent has seen the restart.
+- **`ask_user {questions, timeout_secs?, ask_id?, withdraw?}`** (Control) shows a card at the top right with 1–4 questions and 2–6 answers each; *Other …* with your own text always works. The card names the agent as Paneldeck determined it, never takes the focus and only reacts to the mouse; its buttons work after one second. The call waits up to `timeout_secs` (default 60, at most 600) and returns `status` `answered`, `declined` or `timeout`. After `timeout` the question stays open: `get_events` reports `ask_answered`, `ask_user` with the `ask_id` fetches the answer (for 30 minutes), `withdraw: true` takes the question back. One open question per agent. Nobody but you can answer it, there is no tool for that. Chats have their own `ask_user`.
+- **Desktop notification:** *Settings → Agents → Access → Desktop notification for questions* (off by default) notifies you when an agent asks something and Paneldeck is not in the foreground – at most once a minute per agent and 10 times an hour, with the agent's text only if you switch that on too.
+- At most 4 calls of agents wait for events, processes or the user at the same time; further ones answer at once and say so.
+
+## Owned sessions and Claude
+Since 3.14.0:
+
+- **`restart_session {session, force?, resume?}`** (Control) restarts the shell of a session the agent owns, like *Reload*. Claude continues its conversation the way you set for the session; `resume: false` starts a new one. While something runs – or Paneldeck cannot tell, e.g. in WSL – it is `busy` (reason `session_busy`) unless `force: true`. The answer has the new shell `pid`.
+- **`set_session_meta {session, color?, tags?, notes?}`** (Control) sets colour, tags and the agent's **own** notes (plain text, at most 4 KB) of an owned session. They are stored apart from yours and marked *From the agent* in the notes; agents never see or change your notes.
+- **`claude_action {session, action}`** (Control): `interrupt` presses Esc exactly once, only while Claude is working; `clear_input` empties the input line only when it holds nothing but text the agent left there itself and you typed nothing since (otherwise `input_not_empty`). Never Ctrl+C, never an approval.
+- **`read_claude_transcript {session, cursor?, limit?, tool_results?}`** (Read) returns the messages of a Claude conversation: role, time, text; tool calls with name and a short summary, results only with `tool_results: true` and shortened. Only the agent's own session and sessions it owns; others only with *Settings → Agents → Access → Transcripts of other sessions* (off by default). The file always comes from Claude's own hook messages, never from the agent, and the content is marked as untrusted.
+
+None of them works in a session locked for agents (except reading), in the agent's own chain or while an approval is open. For chats `restart_session`, `set_session_meta`, `claude_action`, `create_process` and `ack_restart` are off by default for every model.
+
+## Activity and call log
+Since 3.14.0 `MCP` in the title bar shows how many agents are active. A click opens the list: who, last tool, target and what it waits for, with a link to the call log. *Settings → Agents → Call log → Activity bar* (off by default) shows the same permanently at the bottom of the window.
+
+Every entry of `mcp-log.jsonl` additionally names `agent` (`session:<id>`, `ext-xxxx` for an agent outside Paneldeck, `external` if it cannot be attributed), `boot_id`, `target` (kind and id) and `changed`. The view can be filtered by agent, session and changes; the size of the file is adjustable (default 512 KiB, then a new file begins and the previous one stays as `mcp-log.old.jsonl`).
 
 ## Hands-off lock
 Since 3.14.0 the user can lock a single session for agents: right-click it in the sidebar → *Lock for agents (hands-off)*. A lock symbol marks it in the sidebar and in the pane's header.

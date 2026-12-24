@@ -28,11 +28,21 @@ pub(super) fn other_id(session: u64, call_id: &str, q: usize) -> Id {
 
 /// Zeichnet das Formular; `Some(…)`, wenn der Nutzer absendet (nur, wenn alles beantwortet ist) oder abbricht.
 pub(super) fn ask_form(ui: &mut Ui, session: u64, form: &mut AskForm, lang: Lang) -> Option<AskReply> {
+    let title = if form.questions.len() == 1 { lang.t("Das Modell hat eine Frage an dich", "The model has a question for you") } else { lang.t("Das Modell hat Fragen an dich", "The model has questions for you") };
+    form_ui(ui, session, form, lang, title, lang.t("Dem Modell sagen, dass du nicht antworten möchtest", "Tell the model that you do not want to answer"))
+}
+
+/// Dasselbe Formular für die Frage eines externen Agenten (#461, MCP-Werkzeug `ask_user`); die Karte darum sagt, wer fragt.
+pub(super) fn agent_form(ui: &mut Ui, form: &mut AskForm, lang: Lang) -> Option<AskReply> {
+    let title = if form.questions.len() == 1 { lang.t("Frage", "Question") } else { lang.t("Fragen", "Questions") };
+    form_ui(ui, 0, form, lang, title, lang.t("Dem Agenten sagen, dass du nicht antworten möchtest", "Tell the agent that you do not want to answer"))
+}
+
+fn form_ui(ui: &mut Ui, session: u64, form: &mut AskForm, lang: Lang, title: &str, cancel_tip: &str) -> Option<AskReply> {
     let accent = style::ui().accent;
     let mut reply = None;
     egui::Frame::new().fill(accent.gamma_multiply(0.10)).stroke(Stroke::new(1.0_f32, accent.gamma_multiply(0.6))).corner_radius(CornerRadius::same(style::RADIUS)).inner_margin(Margin::same(10)).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        let title = if form.questions.len() == 1 { lang.t("Das Modell hat eine Frage an dich", "The model has a question for you") } else { lang.t("Das Modell hat Fragen an dich", "The model has questions for you") };
         ui.label(RichText::new(title).strong());
         for q in 0..form.questions.len() {
             ui.add_space(S2);
@@ -108,7 +118,7 @@ pub(super) fn ask_form(ui: &mut Ui, session: u64, form: &mut AskForm, lang: Lang
             if submit.clicked() {
                 reply = Some(AskReply::Submit);
             }
-            if ui.button(lang.t("Abbrechen", "Cancel")).on_hover_text(lang.t("Dem Modell sagen, dass du nicht antworten möchtest", "Tell the model that you do not want to answer")).clicked() {
+            if ui.button(lang.t("Abbrechen", "Cancel")).on_hover_text(cancel_tip).clicked() {
                 reply = Some(AskReply::Cancel);
             }
             if !complete {
