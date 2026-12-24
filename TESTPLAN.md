@@ -2843,3 +2843,76 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPRO
 
 - [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
 - [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.
+
+## 206 · Ausführen: aktuelle Datei (#369, 3.16.0)
+
+Vorbereitung (gilt für 206–214): Kopie der .exe mit eigenem Datenordner und Schein-Profil; Testordner `T` als Projekt mit `package.json` (Skripte `dev` = endloser Zähler, `test`), einem Cargo-Paket, einer Python-Datei mit Pytest-Tests und einem Ordner mit Leerzeichen und Umlaut (`Prüf Ordner`). Werkzeuge: Node, Python, Rust; C/C++, Go, .NET, LaTeX, Inno Setup, NSIS nur, wo vorhanden (sonst „Werkzeug fehlt“ prüfen).
+
+- [ ] **Vertrauen:** `T\a.py` öffnen, F5: Dialog *Diesem Ordner vertrauen?* nennt die Datei. *Abbrechen*: nichts läuft. *Vertrauen und ausführen*: Sitzung *▶ a.py* in der Gruppe *Läufe*, danach ✓; der Editor bleibt vorn. Zweites F5 fragt nicht mehr.
+- [ ] **Exit-Code:** `sys.exit(3)` → Statusleiste *✗ … 3*, Name der Sitzung mit ✗. Dasselbe mit Shell PowerShell 5.1, PowerShell 7, cmd und Git Bash (Menü neben ▶ → *Shell für .py*), auch im Ordner `Prüf Ordner`.
+- [ ] **Danach nutzbar:** im Terminal eines beendeten Laufs Befehle eingeben: normale Shell mit Verlauf und Profil des Nutzers.
+- [ ] **Speichern:** ungespeicherte Änderung, F5: gespeichert und ausgeführt. Von einem Agenten geänderte Datei: nicht gespeichert, Hinweis erscheint.
+- [ ] **Sprachen:** JS, TS, PowerShell-Skript mit `exit 4`, `.bat` mit `exit /b 5`, Rust-Datei ohne Paket, C- und C++-Datei (MSVC ohne Entwickler-Prompt, Clang, GCC): Ergebnis stimmt, neben der Datei liegt nichts Neues, Übersetztes steht unter `%TEMP%\paneldeck-run`.
+- [ ] **Datei des Projekts:** `src/bin/x.rs` im Cargo-Paket startet `cargo run --bin x`.
+- [ ] **Nicht ausführbar:** `.txt`: kein ▶ (nur Menü), F5 gibt einen Hinweis; Bibliotheksdatei ohne `main`: Hinweis mit *Letztes Ziel ausführen*.
+- [ ] **Fehlendes Werkzeug:** Sprache ohne installiertes Werkzeug: Meldung nennt es und den Befehl zum Installieren; es entsteht keine Sitzung.
+
+## 207 · Ausführen: Stopp, Neustart, Parallel (#369, 3.16.0)
+
+- [ ] **Stopp:** Ziel `dev` starten, Umschalt+F5: *stoppt …*, spätestens nach 5 s *gestoppt*; keine Prozesse von Node übrig (Task-Manager), Terminal bleibt offen. Programm, das Strg+C ignoriert: nach 5 s beendet; zweites Umschalt+F5 sofort.
+- [ ] **Neustart:** Strg+Umschalt+F5 im laufenden und im beendeten Zustand. ↻ und ■ in der Statusleiste ebenso.
+- [ ] **Läuft schon:** Ziel nochmal starten: Dialog mit *Stoppen & neu starten*, *Parallel ausführen*, *Abbrechen*; alle drei prüfen.
+- [ ] **Sitzung schließen/Programm beenden** während eines Laufs: keine übrigen Prozesse, kein Absturz; nach dem Neustart steht der Lauf nicht als laufend da.
+- [ ] **Fertige Läufe schließen** schließt nur beendete; ein Terminal, in dem der Nutzer inzwischen etwas gestartet hat, bleibt.
+- [ ] **Tastenkürzel nur im Editor:** im Reiter Terminals kommen F5 und Strg+F5 im Programm an (z. B. `mc`, `vim`).
+
+## 208 · Ausführen: Ziele des Projekts (#369, 3.16.0)
+
+- [ ] **Liste:** Menü neben ▶ zeigt die Ziele nach Paket, das Paket der offenen Datei zuerst; Filter; Tooltip mit Befehl, Programm mit Pfad und letztem Lauf.
+- [ ] **Statisch:** `Makefile` mit `$(shell …)`, `build.gradle`, `conftest.py`, `build.rs`, die beim Ausführen eine Datei schreiben: Öffnen des Menüs erzeugt sie nicht.
+- [ ] **Mit Werkzeug ermitteln** (Rechtsklick, Gradle/Rake; im Bereich Tests Cargo/Pytest/Go/.NET) nur in vertrautem Ordner; ohne Vertrauen Hinweis.
+- [ ] **Shell für dieses Ziel** wird nach einem Neustart behalten.
+- [ ] **Als Prozess behalten …** öffnet den Eintrag der Prozessliste ausgefüllt; er startet dort.
+- [ ] **Eigene Konfigurationen:** anlegen (Argument mit Leerzeichen, `"`, `%PATH%`, `$x`, `&`), starten: Argumente kommen wörtlich an; `run.json` steht nur im Datenordner. Entfernen und Speichern.
+
+## 209 · Ausführen: VS-Code-Aufgaben (#369, 3.16.0)
+
+- [ ] `tasks.json` mit Kommentaren, `dependsOn`, `windows`-Abschnitt, `${input:x}` (Text und Auswahl): Reihenfolge stimmt, Eingaben werden abgefragt, *Abbrechen* startet nichts.
+- [ ] `launch.json` (Node, Python; `request: launch`) startet ohne Debugger; `attach` ist mit Grund ausgegraut, ebenso ein unbekannter Platzhalter.
+- [ ] Shell-Aufgabe mit `${file}`, Dateiname enthält `&` oder `$(…)`: Start wird abgelehnt, nichts ausgeführt.
+
+## 210 · Tests (#369, 3.16.0)
+
+- [ ] **Bereich „Tests“** (Menü oder Palette): Tests stehen vor dem ersten Lauf als *ungeprüft* da. *▶ Alle*: Ergebnisse, Dauer, Zähler; ein Klick auf einen fehlgeschlagenen Test zeigt die Meldung und springt zur Stelle.
+- [ ] **Einzeltest**, *Test am Cursor*, *Fehlgeschlagene wiederholen* für Cargo, Pytest und Vitest/Jest: nur die gewählten Tests laufen, die übrigen behalten ihren Stand.
+- [ ] Weitere Werkzeuge, wo vorhanden: Go, .NET, Maven, Gradle, PHPUnit, CTest.
+- [ ] **Gestoppter Testlauf:** kein falsches ✓; alter Bericht wird nicht als neuer gelesen.
+- [ ] **Neustart von Paneldeck:** letzter Stand der Tests ist noch da.
+
+## 211 · HTML, LaTeX, Installer (#369, 3.16.0)
+
+- [ ] HTML: Schalter aus → Datei im Browser; an → `http://127.0.0.1:<Port>/…`, CSS und Bilder laden; `/.env`, `/.git/config`, `/../x` und ein anderer Host-Kopf werden abgelehnt; von einem anderen Rechner nicht erreichbar.
+- [ ] `.tex` baut das PDF und öffnet es; Fehler im Text: ✗. `.iss` und `.nsi` öffnen den Ausgabeordner. Unter Linux/macOS: `.iss`, `.nsi`, `.bat` mit Hinweis *nur Windows*.
+
+## 212 · REPL und Problemliste (#369, 3.16.0)
+
+- [ ] Strg+F5 mit Auswahl (mehrzeilige Funktion) und ohne (Zeile) in Python, Node, PowerShell: REPL startet einmal je Projekt und Sprache, der Code läuft; zweites Strg+F5 nutzt dieselbe Sitzung.
+- [ ] Schalter *Fehler der Läufe in die Problemliste* an, Übersetzungsfehler in Rust und C: Einträge mit Datei/Zeile, Klick springt hin; Filter *Alle/Smart/Läufe*. Der nächste fehlerfreie Lauf räumt sie weg.
+
+## 213 · Ausführen: Einstellungen, .env, Sprachen (#369, 3.16.0)
+
+- [ ] *Einstellungen → Editor → Ausführen & Tests*: alle Schalter stehen auf aus, ↺ und die Suche („f5“, „dotenv“) funktionieren; jeder Schalter wirkt.
+- [ ] `.env`-Datei: Wert kommt nur bei eingeschaltetem Schalter im Programm an; er steht weder in `run.json`, `state.json`, `mcp-log.jsonl` noch im Tooltip.
+- [ ] Tutorial *Was ist neu* zeigt *Ausführen per Klick* und *Projektziele und Tests*, markiert ▶ und das Menü. Alle Texte in Deutsch und Englisch.
+- [ ] **WSL** (eigene Testdistribution): Shell der Datei auf WSL stellen: Python- und Shell-Datei laufen in der Distribution, Argumente mit Leerzeichen, `$` und `'` kommen wörtlich an, Exit-Code stimmt, Stopp beendet den Linux-Prozess.
+- [ ] **Linux und macOS:** F5, Stopp und Exit-Code mit bash, zsh und fish.
+
+## 214 · Läufe über MCP (#369, 3.16.0)
+
+- [ ] `tools/smoke-mcp.ps1`, Abschnitt *Laeufe und Tests*: untrusted_folder, target_changed_by_agent, bad_args, not_found, kein Projektcode beim Auflisten.
+- [ ] **Erlaubtes Ziel:** Nutzer startet `test` einmal; Agent (Steuern): `run_target` → Sitzung in *Läufe*, `run_status` liefert Status, Exit-Code und fehlgeschlagene Tests; `close_session` auf die Sitzung geht (sie gehört ihm).
+- [ ] **Geändert:** `package.json` ändern: `run_target` → `target_changed_by_agent`; nach einem Lauf durch den Nutzer wieder erlaubt.
+- [ ] `run_target` auf ein laufendes Ziel → `busy`/`already_running`; `stop_run` stoppt; ein zweiter Aufruf beendet nicht sofort.
+- [ ] `.env` an, Schalter *Agenten dürfen Ziele mit .env starten* aus → `switch_off`; an → startet.
+- [ ] Projekt gesperrt bzw. *Nur lesen*, Administrator-Profil, Ziel mit Eingaben: abgelehnt mit passendem Grund.
+- [ ] **Chat:** die vier Werkzeuge sind ohne Häkchen; angehakt fragt `run_target` nach Freigabe.

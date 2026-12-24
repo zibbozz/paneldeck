@@ -27,6 +27,7 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `chats/` | histories of the [chats](chat.md), one `<id>.json` per chat (see [Chat histories](#chat-histories)); since 3.1.0 `chats/<id>/images/` with the chat's [images](chat.md#images-and-screenshots) |
 | `plans/` | approved plans of the chats' [plan mode](chat.md#plan-mode) as Markdown files (since 3.1.0) |
 | `processes.json` | entries of the [process list](processes.md) (see [below](#process-list-processesjson)) |
+| `run.json` | per project the last [target and results](editor.md#run-and-tests), the state of the tests and your own run configurations (internal, may change; the environment of a configuration is plain text; since 3.16.0) |
 | `process-logs/` | log files of process-list entries with *Log file* switched on |
 | `save-actions.json` | rules of the editor's [actions on save](editor.md#actions-on-save) (see [below](#actions-on-save-save-actionsjson), since 3.2.0) |
 | `save-action-logs/` | log files of actions on save with *Output to a log file* switched on (since 3.2.0) |
@@ -364,6 +365,13 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Project export (backup file of one project) → optional `imported_at`/`resolved_at` per ticket and `original_author`/`original_date` per comment; older versions ignore them.
 - `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects, and the agent level of ticket projects accept the new value `manage` (level [Manage](agent-interface.md#access-per-project)). Older versions read it as *Off*.
 - `state.json` → `sessions[].chat_rooted` (default `false`, only written when on): the session was created or written into by a chat with a local model, so it gets at most *Control*. Older versions ignore the field.
+
+## New fields in 3.16.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `editor.run` ([Run and tests](editor.md#run-and-tests)): `shell` (id of a shell, empty = automatic), `language_shells` (file extension → shell id), `show_terminal`, `keep_last`, `toast`, `matchers`, `env_file`, `html_server`, `agent_env_file` (all `false`), `c_compiler` (`auto`, `msvc`, `clang`, `gcc`). A wrong value only resets its own field.
+- `settings.json` → `keys`: new ids `ed_run_file`, `ed_run_selection`, `ed_run_stop`, `ed_run_restart`, `ed_run_target`, `ed_run_test`, `ed_tests`.
+- New file `run.json` (internal format). It never contains the content of `.env` files or output of runs.
+- Compiled single files and test reports are in the temporary folder `paneldeck-run`; what has not been used for 7 days is removed when Paneldeck starts.
 
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.

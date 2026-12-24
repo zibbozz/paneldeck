@@ -66,7 +66,7 @@ The guides live in [`docs/en/`](docs/en/) (German: [`docs/de/`](docs/de/)) and a
 - [Todo list and tickets](docs/en/todo-and-tickets.md) – simple and expert mode, boards, sprints, dashboards, quick actions, maintenance and archive
 - [Query language](docs/en/query-language.md) – searching tickets, examples, reference
 - [Process list](docs/en/processes.md) – dev servers and watchers with their output in a pane of their own
-- [Editor](docs/en/editor.md) – the Editor tab: files and folders, splits, find/replace, search in files, encodings, hot exit, large files, agents
+- [Editor](docs/en/editor.md) – the Editor tab: files and folders, splits, find/replace, search in files, encodings, hot exit, running files, projects and tests, large files, agents
 - [PDF tools](docs/en/pdf-tools.md) – convert, compress, protect, compare and OCR PDFs, also in batches
 - [PDF: redact and sign](docs/en/pdf-redact-sign.md) – redaction that really removes content, digital signatures (PAdES, offline) and verifying them
 - [Time](docs/en/time.md) – the Time tab: alarms, timers, calendar (recurrence, iCal), stopwatches, world clocks, birthdays, notifications and sounds, time tracking

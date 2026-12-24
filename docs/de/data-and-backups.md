@@ -27,6 +27,7 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `chats/` | Verläufe der [Chats](chat.md), je Chat eine `<id>.json` (siehe [Chatverläufe](#chatverläufe)); seit 3.1.0 `chats/<id>/images/` mit den [Bildern](chat.md#bilder-und-bildschirmfotos) des Chats |
 | `plans/` | freigegebene Pläne aus dem [Plan-Modus](chat.md#plan-modus) der Chats als Markdown-Dateien (seit 3.1.0) |
 | `processes.json` | Einträge der [Prozessliste](processes.md) (siehe [unten](#prozessliste-processesjson)) |
+| `run.json` | je Projekt letztes [Ziel und Ergebnisse](editor.md#ausführen-und-tests), Stand der Tests und eigene Lauf-Konfigurationen (intern, kann sich ändern; die Umgebung einer Konfiguration steht im Klartext; ab 3.16.0) |
 | `process-logs/` | Protokolldateien von Einträgen der Prozessliste mit eingeschalteter *Protokolldatei* |
 | `save-actions.json` | Regeln der [Aktionen beim Speichern](editor.md#aktionen-beim-speichern) des Editors (siehe [unten](#aktionen-beim-speichern-save-actionsjson), seit 3.2.0) |
 | `save-action-logs/` | Protokolldateien von Aktionen beim Speichern mit eingeschalteter *Ausgabe in eine Protokolldatei* (seit 3.2.0) |
@@ -364,6 +365,13 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, und fehlende Felder
 - Projekt-Export (Sicherungsdatei eines Projekts) → optional `imported_at`/`resolved_at` je Ticket und `original_author`/`original_date` je Kommentar; ältere Versionen überlesen sie.
 - `settings.json` → `mcp_level` und `agent_general`, `state.json` → `agent_access` der Seitenleisten-Projekte und die Agenten-Stufe der Ticket-Projekte kennen den neuen Wert `manage` (Stufe [Verwalten](agent-interface.md#zugriff-je-projekt)). Ältere Versionen lesen ihn als *Aus*.
 - `state.json` → `sessions[].chat_rooted` (Standard `false`, nur geschrieben, wenn an): Die Sitzung wurde von einem Chat mit einem lokalen Modell angelegt oder beschrieben und bekommt deshalb höchstens *Steuern*. Ältere Versionen ignorieren das Feld.
+
+## Neue Felder in 3.16.0
+Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bedeuten die Standardwerte.
+- `settings.json` → `editor.run` ([Ausführen und Tests](editor.md#ausführen-und-tests)): `shell` (Kennung einer Shell, leer = automatisch), `language_shells` (Dateiendung → Kennung der Shell), `show_terminal`, `keep_last`, `toast`, `matchers`, `env_file`, `html_server`, `agent_env_file` (alle `false`), `c_compiler` (`auto`, `msvc`, `clang`, `gcc`). Ein falscher Wert setzt nur sein eigenes Feld zurück.
+- `settings.json` → `keys`: neue Kennungen `ed_run_file`, `ed_run_selection`, `ed_run_stop`, `ed_run_restart`, `ed_run_target`, `ed_run_test`, `ed_tests`.
+- Neue Datei `run.json` (internes Format). Sie enthält nie den Inhalt von `.env`-Dateien oder die Ausgabe von Läufen.
+- Übersetzte Einzeldateien und Testberichte liegen im temporären Ordner `paneldeck-run`; was 7 Tage nicht benutzt wurde, wird beim Start von Paneldeck entfernt.
 
 ## Sicherungen
 *Einstellungen → Daten & Sicherung* (Seiten *Sicherung* und *Wiederherstellen*) steuert die automatischen Sicherungen von `paneldeck.db`: Standard ist eine Kopie alle 24 Stunden, behalten werden zwei (zusätzlich zur Datenbank selbst). War der Rechner zur fälligen Zeit aus, wird die Sicherung beim nächsten Start nachgeholt; mehrere verpasste ergeben nur eine. Du kannst einen anderen Sicherungsordner wählen, ihn öffnen, mit **Jetzt sichern** eine Kopie anlegen (manuelle Kopien werden nie automatisch gelöscht) und jede Kopie aus der Liste **wiederherstellen** – dabei wird zuerst der aktuelle Stand gesichert, danach beendet sich Paneldeck und spielt die Wiederherstellung beim nächsten Start ein. Vor jedem Datenbank-Update (Migration) legt Paneldeck ebenfalls eine Kopie an und fasst eine Datenbank einer neueren Version nie an.

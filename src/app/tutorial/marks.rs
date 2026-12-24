@@ -111,6 +111,9 @@ spots! {
     EditorOutline = "editor.outline",
     EditorTabBar = "editor.tabs",
     EditorSplit = "editor.split_right",
+    // Ausführen und Tests (#369, 3.16.0)
+    EditorRun = "editor.run",
+    EditorRunMenu = "editor.run_menu",
     EditorText = "editor.text",
     EditorFind = "editor.find",
     EditorStatus = "editor.status",

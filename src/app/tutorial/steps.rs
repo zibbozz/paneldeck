@@ -995,6 +995,33 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        // Ausführen per Klick und Tests (#369, 3.16.0).
+        id: "editor.run",
+        since: "3.16.0",
+        spot: Some(Spot::EditorRun),
+        title: tx("Ausführen per Klick", "Run with one click"),
+        body: tx(
+            "▶ ({key:ed_run_file}) führt die aktuelle Datei in einer eigenen Terminal-Sitzung der Gruppe „Läufe“ aus. Der Editor bleibt vorn; die Statusleiste zeigt Ergebnis und Dauer, ein Klick darauf das Terminal. {key:ed_run_stop} stoppt, {key:ed_run_restart} startet neu, {key:ed_run_selection} schickt die Auswahl oder Zeile an eine REPL (z. B. Python oder Node). Beim ersten Lauf in einem Ordner fragt Paneldeck, ob du ihm vertraust – ein Lauf führt Code des Projekts aus.",
+            "▶ ({key:ed_run_file}) runs the current file in a terminal session of its own in the group “Runs”. The editor stays in front; the status bar shows result and duration, a click on it the terminal. {key:ed_run_stop} stops, {key:ed_run_restart} restarts, {key:ed_run_selection} sends the selection or line to a REPL (e.g. Python or Node). At the first run in a folder Paneldeck asks whether you trust it – a run executes code of the project.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.run_targets",
+        since: "3.16.0",
+        spot: Some(Spot::EditorRunMenu),
+        title: tx("Projektziele und Tests", "Project targets and tests"),
+        body: tx(
+            "Das Menü neben ▶ listet, was sich im Projekt starten lässt: Cargo, npm, .NET, Go, Maven, Gradle, CMake, Make, VS-Code-Aufgaben und mehr – gelesen aus den Dateien, ohne etwas auszuführen. „Bereich Tests“ öffnet den Testbaum: alle, einzelne oder nur die fehlgeschlagenen Tests starten und zur Stelle springen. Eigene Konfigurationen speichert Paneldeck nie im Projekt. Shell, .env und Problemliste stellst du unter Einstellungen → Editor → Ausführen & Tests ein.",
+            "The menu next to ▶ lists what can be started in the project: Cargo, npm, .NET, Go, Maven, Gradle, CMake, Make, VS Code tasks and more – read from the files, without executing anything. “Tests panel” opens the test tree: run all, single or only the failed tests and jump to the place. Paneldeck never stores own configurations in the project. Set shell, .env and problem list in Settings → Editor → Run & tests.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.save_actions",
         since: "3.2.0",
         spot: Some(Spot::EditorSaveActions),
@@ -2187,7 +2214,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
+pub(super) const TUTORIAL_VERSION: &str = "3.16.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

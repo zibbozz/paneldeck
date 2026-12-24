@@ -251,6 +251,59 @@ Paneldeck bemerkt, wenn ein anderes Programm eine offene Datei ändert (z. B. Cl
 
 ![Suche in Dateien mit den Treffern nach Dateien gruppiert](../images/de/editor-search.png)
 
+## Ausführen und Tests
+*(ab 3.16.0)* Die aktuelle Datei, Ziele des Projekts und seine Tests aus dem Editor heraus ausführen. Jeder Lauf bekommt eine eigene echte Terminal-Sitzung; Farben, Eingaben und Strg+C funktionieren wie gewohnt. Einen Debugger gibt es nicht.
+
+**Der erste Lauf in einem Ordner fragt nach Vertrauen.** Ein Lauf führt Code des Projekts mit deinen Rechten aus. Die Frage zeigt, was ausgeführt würde, und bietet *Vertrauen und ausführen*, *Übergeordneten Ordner vertrauen …* und *Abbrechen*. Es ist dasselbe Vertrauen wie beim [Smart-Modus](#smart-modus) (`trust.json`); entziehen lässt es sich in den Einstellungen des Editors.
+
+### Aktuelle Datei
+**▶** rechts über dem Text oder **F5** führt die vordere Datei aus. Paneldeck speichert vorher deine geänderten Dateien des Projekts – nicht aber die, die ein Agent geändert hat (*Von einem Agenten geöffnet oder geändert*): Ein Hinweis sagt dann, dass der Lauf den Stand auf der Platte nutzt.
+
+- Python, JavaScript, TypeScript, PowerShell, Batch, Shell-Skripte, Ruby, Perl, PHP, Lua, R, Julia, Go, C#, Java, Dart, Swift, Zig, Nim, Haskell, Elixir, Groovy, Tcl und weitere laufen mit dem Werkzeug aus deinem PATH. Gehört die Datei zu einem Programm des Projekts (z. B. `src/bin/x.rs` eines Cargo-Pakets), startet dieses Ziel.
+- **C-, C++-, Rust- und Pascal-Dateien** werden in einen Ordner von Paneldeck in den temporären Dateien übersetzt und dann gestartet; neben deiner Datei entsteht nichts. Für C/C++ sucht Paneldeck Visual Studio (auch ohne Entwickler-Eingabeaufforderung), Clang und GCC oder nimmt den Compiler, den du wählst.
+- **HTML** öffnet sich in deinem Browser, als Datei oder – schaltbar – über einen kleinen Server, der nur auf diesem Rechner lauscht (`127.0.0.1`), nur Dateien des Projekts ausliefert (nie versteckte wie `.env` oder `.git`) und nach 30 Minuten ohne Zugriff endet.
+- **LaTeX** wird mit `latexmk` (oder `pdflatex`) gebaut und das PDF geöffnet. **Inno Setup** (`.iss`) und **NSIS** (`.nsi`) werden übersetzt und der Ausgabeordner geöffnet (Windows).
+- Fehlt ein Werkzeug, nennt Paneldeck es und, wo bekannt, einen Befehl zum Installieren. Es installiert selbst nichts.
+- Die `.venv` des Projekts und `node_modules/.bin` werden nur benutzt, wenn du die Programme des Projekts erlaubt hast (die Frage des [Smart-Modus](#smart-modus)).
+
+### Ziele des Projekts
+Das Menü neben ▶ listet, was sich starten lässt, nach Paket gruppiert, das Paket der offenen Datei zuerst: Cargo (Programme, Beispiele, Bauen, Tests), Skripte der `package.json` (npm, pnpm, yarn oder bun nach der Sperrdatei), .NET, Go, Maven, Gradle, CMake-Presets, Make, Composer, Rake, just, Taskfile, Deno, pytest, Docker Compose sowie Aufgaben und Start-Konfigurationen von VS Code. **Dafür liest Paneldeck nur die Dateien; ausgeführt wird nichts.** Grenzen: 4 Ordnerebenen, keine Ordner wie `node_modules` oder `target`, keine Verknüpfungen.
+
+- Der Tooltip zeigt den Befehl, das gefundene Programm und das letzte Ergebnis. Nicht startbare Ziele sind mit Grund ausgegraut.
+- Rechtsklick: **Shell für dieses Ziel**, **Mit Werkzeug ermitteln** (startet das Werkzeug zum Auflisten der Aufgaben – das führt Code des Projekts aus, darum nur auf Klick), **Als Prozess behalten …** (übernimmt das Ziel in die [Prozessliste](processes.md)).
+- **Eigene Konfigurationen …**: Name, Programm, Argumente (je Zeile eins), Umgebung, Ordner und Shell. Sie stehen nur im Datenordner von Paneldeck (`run.json`), nie im Projekt. Platzhalter: `${file}`, `${workspaceFolder}`, `${env:NAME}`. Werte der Umgebung werden im Klartext gespeichert – trage dort keine Geheimnisse ein.
+- **VS Code:** `tasks.json` (Prozess- und Shell-Aufgaben, `dependsOn`, Eingaben, Plattform-Abschnitte) und `launch.json` mit `"request": "launch"`, gestartet ohne Debugger. Was Paneldeck nicht unterstützt, ist ausgegraut. In Shell-Aufgaben werden Platzhalter-Werte mit Zeichen, die für die Shell besonders sind, abgelehnt statt eingesetzt.
+
+### Ein Lauf
+Läufe stehen in der Seitenleiste in der Gruppe **Läufe** als *▶ Ziel*, am Ende mit ✓ oder ✗. Der Editor bleibt vorn (schaltbar). Die Statusleiste zeigt den laufenden bzw. letzten Lauf mit Dauer; ein Klick führt zum Terminal, ■ und ↻ stoppen und starten neu.
+
+- **Umschalt+F5** stoppt: zuerst Strg+C, nach 5 Sekunden werden die Prozesse unter der Shell beendet. Nochmal drücken beendet sie sofort.
+- **Strg+Umschalt+F5** startet neu. Läuft ein Ziel beim Start schon: *Stoppen & neu starten*, *Parallel ausführen* oder *Abbrechen*.
+- Nach dem Ende bleibt die Shell des Laufs offen. *Fertige Läufe schließen* im Menü räumt die Gruppe auf.
+- **Strg+F5** schickt die Auswahl bzw. die Zeile am Cursor an eine REPL – je Projekt und Sprache eine: Python, Node.js, PowerShell, Lua, Ruby, Perl.
+- *Einstellungen → Editor → Ausführen & Tests → Fehler der Läufe in die Problemliste* (aus) liest Meldungen von Compilern und Werkzeugen mit Datei und Zeile; die Problemliste hat dann die Filter *Alle*, *Smart* und *Läufe*.
+
+### Tests
+**Bereich „Tests“** (Menü neben ▶ oder Befehlspalette) zeigt die Tests je Test-Ziel: zuerst im Quelltext gefunden, ohne etwas auszuführen (*ungeprüft*), nach einem Lauf mit Ergebnis und Dauer. Ein Klick auf einen Test zeigt seine Meldung und springt zur Stelle.
+
+- **▶ Alle**, ▶ an einem einzelnen Test, **Fehlgeschlagene wiederholen** und *Test am Cursor* im Menü neben ▶.
+- Ergebnisse kommen aus dem Bericht des Werkzeugs (JUnit-XML, TRX, JSON), sonst aus seiner Ausgabe: cargo test, go test, pytest, Vitest, Jest, dotnet test, PHPUnit, Maven, Gradle, CTest.
+- Der letzte Stand der Tests bleibt gemerkt (für die 50 zuletzt benutzten Projekte).
+
+### Tastenkürzel
+Nur im Reiter Editor, einstellbar unter *Einstellungen → Tastenkürzel*:
+
+| Kürzel | Aktion |
+|---|---|
+| **F5** | aktuelle Datei ausführen |
+| **Strg+F5** | Auswahl oder Zeile an die REPL |
+| **Umschalt+F5** | Lauf stoppen |
+| **Strg+Umschalt+F5** | Lauf neu starten |
+| nicht belegt | letztes Ziel ausführen · Test am Cursor ausführen |
+
+### Agenten und Läufe
+Agenten können Ziele und Ergebnisse ab Stufe *Nur lesen* auflisten und mit *Steuern* Ziele starten und stoppen – immer über die Kennung des Ziels, nie mit einem eigenen Befehl ([Agenten-Schnittstelle](agent-interface.md#läufe-und-tests)). Starten dürfen sie nur in Ordnern, denen du vertraust, und nur Ziele, die unverändert sind, seit du das Projekt zum ersten Mal im Editor geöffnet oder das Ziel selbst ausgeführt hast: Ändert ein Agent die `package.json`, musst du das Ziel einmal starten, bevor Agenten es wieder benutzen dürfen. Das schützt die Build-Dateien und Skripte eines Ziels, **nicht** den Quelltext, den es ausführt – ein Agent, der Quelltext ändern darf, kann ihn über ein erlaubtes Test-Ziel ausführen lassen.
+
 ## PDF-Dateien
 *Seit 3.11.0.* Eine Datei, deren Inhalt wie ein PDF beginnt (`%PDF-` in den ersten 1 024 Bytes, egal welche Endung), öffnet in einem eigenen PDF-Reiter statt als Text:
 - **Ansehen:** Seiten untereinander, Zoom (*Strg++*, *Strg+−*, *Seitenbreite*, *Ganze Seite*), eine Seitenleiste mit **Seiten** (Miniaturen), **Inhaltsverzeichnis**, **Formularfeldern** und **Anmerkungen**, Suche mit **Strg+F** (*Groß-/Kleinschreibung*), Text markieren und kopieren. Scrollstand und Zoom merkt sich Paneldeck je Datei.
@@ -326,6 +379,15 @@ Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien
 | KI-Vervollständigung | aus | siehe [KI-Inline-Vervollständigung](#ki-inline-vervollständigung) (Seite *Editor → KI-Vervollständigung*) |
 | PDF: Autor von Anmerkungen | leer (seit 3.11.0) | Name in neuen [PDF-Anmerkungen](#pdf-dateien) |
 | Emmet mit Tab | aus (seit 3.5.1) | Tab expandiert im Smart-Modus eine [Emmet-Abkürzung](#smart-modus) (braucht das Sprachpaket) |
+| Shell der Läufe | automatisch (ab 3.16.0) | Shell der [Läufe](#ausführen-und-tests): PowerShell unter Windows, sonst die Standard-Shell |
+| Shell je Sprache | – | Shell für *Aktuelle Datei ausführen* je Dateiendung, im Menü neben ▶ gewählt |
+| Beim Start zum Terminal wechseln | aus | sonst bleibt der Editor vorn |
+| Nur letzten Lauf je Ziel behalten | aus | schließt beendete Läufe desselben Ziels beim nächsten Start |
+| Meldung am Ende eines Laufs | aus | Ziel, Ergebnis und Dauer |
+| Fehler der Läufe in die Problemliste | aus | siehe [Ein Lauf](#ein-lauf) |
+| .env-Datei laden | aus | Variablen aus der `.env` im Ordner des Ziels oder des Projekts für Läufe; Werte erscheinen nie in Protokollen |
+| HTML über einen lokalen Server öffnen | aus | siehe [Aktuelle Datei](#aktuelle-datei) |
+| C/C++-Compiler | automatisch | Visual Studio, Clang oder GCC |
 | **Agenten** | alle aus | siehe [Agenten](#agenten) |
 
 Gespeichert in `settings.json` als `editor` ([Datenformat](data-and-backups.md#neue-felder-in-300), [neu in 3.1.0](data-and-backups.md#neue-felder-in-310), [neu in 3.2.0](data-and-backups.md#neue-felder-in-320); für Vergleich und Änderungsmarken: `change_markers`, `marker_base`, `diff_context`, `diff_ignore_whitespace`, `diff_layout`; seit 3.3.0 `multi_cursor`, `multi_cursor_alt_click`, `multi_cursor_middle`, `agent_selections`).
@@ -346,4 +408,4 @@ Agenten (Claude Code und andere über die [Agenten-Schnittstelle](agent-interfac
 - **Bilder** *(ab 3.11.0)*: Mit *Agenten dürfen Dateien öffnen* kann ein Agent dir eine Bilddatei zum Ansehen öffnen (`editor_open`; Screenshots, erzeugte Bilder). Sie öffnet in der [Bildansicht](#bildansicht) – der Agent bekommt Format und Größe, nie EXIF- oder GPS-Angaben, und kann sie nicht bearbeiten. `as_text: true` öffnet z. B. ein SVG als Text.
 
 ## Noch nicht
-Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) gibt es seit 3.3.0; die KI-Vervollständigung und das Sprachpaket kommen mit 3.5.0, Ausführen von Dateien und Projekten mit 3.7.0, ein Hex-Modus mit 3.8.0.
+Sprachserver (Modus *Smart*: *Gehe zu Symbol*, Formatierung, Diagnosen) gibt es seit 3.3.0; die KI-Vervollständigung und das Sprachpaket kamen mit 3.5.0, das [Ausführen von Dateien und Projekten](#ausführen-und-tests) mit 3.16.0; ein Hex-Modus mit 3.8.0.

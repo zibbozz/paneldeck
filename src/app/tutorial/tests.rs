@@ -183,7 +183,7 @@ fn home(s: Spot) -> Home {
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
-        EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
+        EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar | EditorRun | EditorRunMenu => Home::Editor(true),
         TitlebarEditor | TitlebarTime | TitlebarLocalAi => Home::Hub,
         LocalAiViews | LocalAiMeter | LocalAiNewChat | LocalAiLoaded => Home::LocalAi(super::super::local_ai::View::Chats),
         LocalAiModels => Home::LocalAi(super::super::local_ai::View::Models),
@@ -433,7 +433,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0", "3.16.0"].contains(&s.since))));
     // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
     let ai = ids("3.3.0", "3.5.0");
     assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
@@ -708,6 +708,22 @@ fn undo_step_follows_the_call_log() {
             assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
         }
     }
+}
+
+/// #369 (3.16.0): „Ausführen per Klick“ und „Projektziele und Tests“ stehen im Kapitel „Editor“ hintereinander, sind neu in
+/// 3.16.0, zeigen auf ▶ und das Menü daneben und nennen das Vertrauen bzw. dass beim Auflisten nichts ausgeführt wird.
+#[test]
+fn run_steps_are_new_in_3_16_0() {
+    let t = steps::tour("editor").unwrap();
+    let i = t.steps.iter().position(|s| s.id == "editor.run").unwrap();
+    let (a, b) = (&t.steps[i], &t.steps[i + 1]);
+    assert_eq!((a.since, a.spot), ("3.16.0", Some(Spot::EditorRun)));
+    assert_eq!((b.id, b.since, b.spot), ("editor.run_targets", "3.16.0", Some(Spot::EditorRunMenu)));
+    assert!(a.body.de.contains("vertraust") && a.body.en.contains("trust"));
+    assert!(b.body.de.contains("ohne etwas auszuführen") && b.body.en.contains("without executing"));
+    let new = steps::whats_new_steps("3.12.1", "3.16.0");
+    assert!(["editor.run", "editor.run_targets"].iter().all(|id| new.iter().any(|s| s.id == *id)));
+    assert!(!steps::whats_new_steps("3.16.0", "3.16.0").iter().any(|s| s.id == "editor.run"));
 }
 
 /// #574 (3.12.1): Der Schritt zu den Fensternummern folgt in der kurzen Tour auf „Weitere Fenster“, zeigt auf die Reiter der

@@ -71,6 +71,8 @@ A tool above the current level returns `forbidden`. The level is checked in the 
 | `pdf_read` | Read | Text, form fields, annotations, outline and page sizes of a PDF open in the Editor tab (since 3.11.0) |
 | `pdf_fill`, `pdf_annotate` | Control + switch | Fill form fields of an open PDF, add one annotation – unsaved, undoable (since 3.11.0; switch *Agents may edit open files*) |
 | `list_save_actions` | Read | The user's [actions on save](editor.md#actions-on-save) of the Editor tab – without command lines, targets or environment values (since 3.2.0) |
+| `list_run_targets`, `run_status` | Read | What can be run in a project folder the user trusts, and the results of runs: status, exit code, test counts, failed tests (since 3.16.0, see [Runs and tests](#runs-and-tests)) |
+| `run_target`, `stop_run` | Control | Start a target by its id in a terminal session of its own, stop a run (since 3.16.0) |
 | `list_todos` | Read | The cards of the simple to-do list (every mode; read-only when expert mode is on) |
 | `add_todo`, `set_todo_done` | Control | **Expert mode off:** add a card, tick it off or reopen it |
 | `list_projects`, `get_project`, `search_tickets`, `get_ticket`, `get_time_entries`, `list_sprints`, `get_sprint`, `list_versions`, `maintenance_report` | Read | **Expert mode on:** projects with their types, fields and workflows, tickets (also by query language), comments, history, time entries, sprints with their report, versions and milestones, the maintenance report |
@@ -311,6 +313,21 @@ Since 3.0.0 agents can work with the [Editor tab](editor.md). Reading (and since
 - **Since 3.2.0** files in Paneldeck's data folder (`save-actions.json`, `processes.json`, `settings.json`, `state.json` …) cannot be opened, edited or saved by agents (`forbidden`) – rules and settings stay the user's.
 - The call log records the document id or path of `editor_*` calls, never file content.
 
+## Runs and tests
+Since 3.16.0 agents can start the targets of a project – programs, builds, tests, scripts – and read the results ([Run and tests](editor.md#run-and-tests)). All four tools are additive public API. For chats with local models they are off by default (*Settings → Models*, list of tools).
+
+- **`list_run_targets`** (Read): `project` (sidebar project id; default: the project of your session, outside Paneldeck the active one) → `targets`, `total`, `truncated`. Per target `id`, `name`, `kind` (`cargo`, `npm`, `dotnet`, `go`, `maven`, `gradle`, `cmake`, `make`, `composer`, `rake`, `just`, `task`, `deno`, `python`, `docker`, `vscode-task`, `vscode-launch`, `config`), `role` (`run`, `build`, `test`, `script`), `package`, `source` (file, relative), `command` and `program` (path of the tool found; `null` = not found), `tests` (`true`: `run_status` returns test results), `allowed`, `reason` (`target_changed_by_agent`) or `disabled` (reason as text), `last` (`status`, `exit_code`, `duration_ms`, `at`) and `running` (id of the run). Paneldeck only reads files for this. The user's own configurations (`config`) come without command and program.
+- **`run_target`** (Control): `target` (id), `project` → `run`, `session` and the fields of `run_status`. Never a command, arguments or environment. The run gets a new session in the group *Runs*; you own it like a session from `create_session`. The call returns at once.
+- **`run_status`** (Read): `run` → `target`, `name`, `project`, `session`, `status` (`running`, `stopping`, `succeeded`, `failed`, `stopped`, `lost`), `exit_code` (`null` = unknown), `duration_ms`, `started_by` (`user`, `agent`), `evaluating` (`true`: the report is still being read), `tests` (`null` or `passed`, `failed`, `skipped`, `truncated`, `failed_omitted` and up to 50 `failed_tests` with `suite`, `name`, `message`, `file`, `line`) and `problems` (up to 100; only when the user switched on *Errors of runs in the problem list*). Without `run`: `runs`, the latest first (`limit` 1–100, default 20), without details. Paneldeck keeps the latest 100 runs until it quits.
+- **`stop_run`** (Control): `run` → the run with `status` `stopping`: Ctrl+C, after 5 seconds the processes below the shell. A run that has ended is returned unchanged. Never your own session or your agent chain.
+- **Limits, checked for every call:**
+  - Only the folder of a sidebar project, only with the level of that project, and only if **the user trusts the folder** (`forbidden`, reason `untrusted_folder`). Targets in subfolders that belong to a locked project are not listed and not started (`project_locked`).
+  - **`target_changed_by_agent`** (`forbidden`): the target is new, or its command, environment, manifest or script changed since the user first opened the project in the editor or last ran the target. The user has to start it once. This covers the files that define a target, not the source code it runs.
+  - Targets that load a `.env` file need the switch *Agents may start targets with .env* (*Settings → Agents → Editor*, off; reason `switch_off`). Projects whose default profile starts as administrator: `admin_profile`.
+  - Targets that ask for input or whose tool is missing: `bad_args`, reason `target_unavailable`. Already running: `busy`, reason `already_running`.
+  - A run you start sees neither the user's open file nor their selection.
+- Names, messages and output come from the project and are untrusted data (`note`). Values of environment variables are never returned or logged.
+
 ## Time tab
 Since 3.2.0 agents can work with the [Time tab](time.md). All eleven tools are additive public API. Times are the user's **local time**: `HH:MM` for alarm times, `YYYY-MM-DDTHH:MM:SS` for points in time. **No tool deletes anything**; birthdays are read-only, world clocks and timer presets change only through the [app commands](#app-commands) of the area `calendar` (since 3.12.0). Agents can only choose the built-in sounds `chime`, `beep`, `digital`, `bell`, `soft` (an own sound file of the user appears as `custom`, without a path). Chats with local models get these tools too, under the model's level and with approval for changes. Every change is shown to the user as a short notice.
 
@@ -526,7 +543,7 @@ Since 3.7.0 (level Read for all of this except `wait_for_status`, which stays Co
 Since 3.7.0 five read tools let an agent find out what it may do without trying calls (level Read, every to-do mode; at level Off they return `mcp_disabled` like every tool; never paths, ports, tokens or values of settings – only on/off and numbers). They are not tied to a project, so a locked *General* does not block them; local chats get them automatically.
 - `get_server_info`: name, version, the MCP protocol versions, `boot_id` and `boot_time`, the prompt language (`en`/`de`), the platform, the global level and the number of tools.
 - `get_capabilities`: `level` (global), `access` (the agent's level per reachable area, as in `whoami.access`), `mode` (`simple`/`expert`), `switches` (`close_any_session`, `session_env`, `create_projects`, `delete`, `editor_open`, `editor_edit`, `editor_save`, `editor_format` as true/false), `limits` (`max_concurrent_calls` 8, `max_wait_secs` 600, `max_text_bytes`, `max_terminal_lines` 2000, `progress_interval_secs` 10) and `features` (`claude_mode`, `shell_integration`, `wsl`, `llama_cpp`, `chats`).
-- `get_instructions {topic}`: the guide for agents, built into the program, in the prompt language (*Settings → Agents → System prompt*, English by default). Without `topic`: the hard rules and the list of topics `rules`, `access`, `sessions`, `claude_options`, `chats`, `tickets`, `time`, `editor`, `processes`, `knowledge`, `errors` (the table of error reasons below). Every tool is named in at least one topic. An unknown topic returns `not_found` with reason `unknown_topic`.
+- `get_instructions {topic}`: the guide for agents, built into the program, in the prompt language (*Settings → Agents → System prompt*, English by default). Without `topic`: the hard rules and the list of topics `rules`, `access`, `sessions`, `claude_options`, `chats`, `tickets`, `time`, `editor`, `processes`, `runs` (since 3.16.0), `knowledge`, `errors` (the table of error reasons below). Every tool is named in at least one topic. An unknown topic returns `not_found` with reason `unknown_topic`.
 - `help {tool | topic}`: for a tool its full description, input schema, level, mode, short description, the topics that name it and `available_now` with `reason`; for a topic the same as `get_instructions`. Both at once is `bad_args`.
 - `find_tool {query, include_schema, limit}`: offline search in tool names and descriptions (more matching words first, a name ranks above the description; `limit` 1–50, default 10). Per hit `name`, `level`, `mode`, `available_now`, `reason` (`null`, `interface_off`, `level`, `mode`, `switch_off`, `not_available`, since 3.7.0 also `profile` with a `hint`: the [tool profile](#tool-profiles) of the bridge hides the tool), `short` and with `include_schema` the `input_schema`. Tools of the other to-do mode are found too, marked `mode`.
 
@@ -551,9 +568,9 @@ Since 3.7.0 the bridge can show only part of the tools: `paneldeck.exe mcp --too
 | `full` | All tools of the level (default, as before 3.7.0) |
 | `core` | `overview`, `whoami`, `list_sessions`, `get_session`, `read_terminal`, `wait_for_status`, `wait_for_output`, `send_text`, `send_keys`, `run_command`, `queue_prompt`, `create_session`, `find_tool`, `help` |
 | `read` | All tools at level Read |
-| `sessions` | Self-description, sessions, terminals, chats, `list_windows` (since 3.12.1), queue, templates, models, the process list and (since 3.12.0) the app commands `list_app_commands`, `run_app_command` |
+| `sessions` | Self-description, sessions, terminals, chats, `list_windows` (since 3.12.1), queue, templates, models, the process list, the runs `list_run_targets`, `run_target`, `run_status`, `stop_run` (since 3.16.0) and (since 3.12.0) the app commands `list_app_commands`, `run_app_command` |
 | `planning` | Self-description, to-do list, tickets, Time tab, calendar and the app commands |
-| `editor` | Self-description, the editor tools, `list_save_actions`, `list_windows` (since 3.12.1) and (since 3.12.0) the app commands `list_app_commands`, `run_app_command` |
+| `editor` | Self-description, the editor tools, `list_save_actions`, `list_windows` (since 3.12.1), the runs `list_run_targets`, `run_target`, `run_status`, `stop_run` (since 3.16.0) and (since 3.12.0) the app commands `list_app_commands`, `run_app_command` |
 
 Names of tools that this version does not have are left out. *Settings → Agents → Setup & system prompt* offers the profile for *Register*, *Copy command* and the JSON; the server name stays `paneldeck`. To change the profile, *Remove* and *Register* again.
 
@@ -611,6 +628,8 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `forbidden` | `not_owner` | no | You do not own this session (close_session, link_terminal). Ask the user with request_ownership, or leave it alone. |
 | `forbidden` | `unattributable` | no | Paneldeck cannot tell which agent you are (detached process or unidentifiable bridge), so ownership is not possible. Call from a normal bridge or from your session's process tree. |
 | `forbidden` | `unidentified_caller` | yes | Paneldeck could not identify the calling process (it may have exited or closed the connection). Call again from a running process. |
+| `forbidden` | `untrusted_folder` | no | The user has not trusted this project folder, so nothing in it is listed or run for agents. Ask the user to press ▶ in the editor once and to trust the folder. |
+| `forbidden` | `target_changed_by_agent` | no | The target is new or its files changed since the user last ran it. Ask the user to start it once themselves; never run its command another way. |
 | `project_locked` | `project_locked` | no | The user switched this project (or General) off for agents. Never try to get around it; ask the user to release it. |
 | `wrong_mode` | `wrong_mode` | no | The tool belongs to the other to-do mode. Use the tools of the current mode; reload tools/list after the user switches. |
 | `wrong_mode` | `expert_mode_off` | no | Expert mode is off: use list_todos, add_todo and set_todo_done. Only the user can switch expert mode on. |
@@ -631,12 +650,14 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `bad_args` | `bad_cursor` | no | This is not a cursor Paneldeck gave out. Pass next_cursor of an earlier answer unchanged, or read without cursor. |
 | `bad_args` | `cursor_mismatch` | no | The cursor belongs to another session, process or chat. Use the cursor that the same target returned. |
 | `bad_args` | `bad_pattern` | no | The pattern of wait_for_output is empty, too long (over 1000 characters), not a valid regex or too large to compile. Fix or simplify it. |
+| `bad_args` | `target_unavailable` | no | The target cannot be started by you: unknown id, tool missing, or it asks for input. The message names the reason; look the targets up with list_run_targets. |
 | `too_large` | `too_large` | no | The request or text is too large. Shorten it or ask for less (fewer lines, a smaller limit). |
 | `timeout` | `timeout` | yes | It took too long. Try again later, or narrow the request (shorter wait, fewer items). |
 | `timeout` | `hub_timeout` | yes | Paneldeck's window did not answer in time (busy or hanging). Wait a moment and try once more; if it repeats, tell the user. |
 | `busy` | `busy` | yes | The target is busy. Wait (details.retry_after_ms when given), then try once more. |
 | `busy` | `too_many_questions` | yes | You already have too many open ownership questions. Wait for the user's decisions (call request_ownership again later) or withdraw one with release_ownership. |
 | `busy` | `too_many_requests` | yes | Too many calls run at the same time (at most 8). Wait until running calls finish or cancel them, then try again. |
+| `busy` | `already_running` | yes | This target is already running. Follow it with run_status or stop it with stop_run first. |
 | `internal` | `internal` | no | An internal error in Paneldeck. Do not loop; tell the user. |
 | `internal` | `hub_not_ready` | yes | Paneldeck is starting or closing. Wait a few seconds and try again. |
 | `permission_pending` | `permission_pending` | yes | The session waits for the user's approval decision. Never answer it yourself; wait (wait_for_status) or tell the user. |

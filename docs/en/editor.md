@@ -251,6 +251,59 @@ Paneldeck notices when an open file is changed by another program (for example b
 
 ![Find in files with the matches grouped by file](../images/editor-search.png)
 
+## Run and tests
+*(since 3.16.0)* Run the current file, targets of the project and its tests from the editor. Every run gets a real terminal session of its own, so colours, input and Ctrl+C work as usual. There is no debugger.
+
+**The first run in a folder asks for trust.** A run executes code of the project with your rights. The question shows what would be executed and offers *Trust and run*, *Trust parent folder …* and *Cancel*. It is the same trust as for [Smart mode](#smart-mode) (`trust.json`); revoke it in the settings of the editor.
+
+### Current file
+**▶** on the right above the text or **F5** runs the file in front. Paneldeck saves your changed files of the project first – not those an agent changed (*Opened or changed by an agent*): a hint tells you that the run uses the state on disk.
+
+- Python, JavaScript, TypeScript, PowerShell, Batch, shell scripts, Ruby, Perl, PHP, Lua, R, Julia, Go, C#, Java, Dart, Swift, Zig, Nim, Haskell, Elixir, Groovy, Tcl and others run with the tool found in your PATH. If the file belongs to a program of the project (e.g. `src/bin/x.rs` of a Cargo package), that target is started.
+- **C, C++, Rust and Pascal** files are compiled into a folder of Paneldeck in the temporary files and then started; nothing is written next to your file. For C/C++ Paneldeck looks for Visual Studio (also without a developer prompt), Clang and GCC, or uses the compiler you choose.
+- **HTML** opens in your browser, as a file or – switchable – through a small server that only listens on this computer (`127.0.0.1`), only serves files of the project (never hidden ones such as `.env` or `.git`) and ends after 30 minutes without access.
+- **LaTeX** is built with `latexmk` (or `pdflatex`) and the PDF is opened. **Inno Setup** (`.iss`) and **NSIS** (`.nsi`) are compiled and the output folder is opened (Windows).
+- If a tool is missing, Paneldeck names it and, where known, a command to install it. It installs nothing itself.
+- The `.venv` of the project and `node_modules/.bin` are only used if you allowed the project's own programs (the question of [Smart mode](#smart-mode)).
+
+### Targets of the project
+The menu next to ▶ lists what can be started, grouped by package, the package of the open file first: Cargo (programs, examples, build, tests), scripts of `package.json` (npm, pnpm, yarn or bun after the lock file), .NET, Go, Maven, Gradle, CMake presets, Make, Composer, Rake, just, Taskfile, Deno, pytest, Docker Compose, and tasks and launch configurations of VS Code. **Paneldeck only reads the files for this; it executes nothing.** Limits: 4 folder levels, no folders such as `node_modules` or `target`, no links.
+
+- The tooltip shows the command, the program found and the last result. Targets that cannot be started are greyed out with the reason.
+- Right-click: **Shell for this target**, **Detect with tool** (starts the tool to list tasks – this executes code of the project, hence only on a click), **Keep as process …** (takes the target over into the [process list](processes.md)).
+- **Own configurations …**: name, program, arguments (one per line), environment, folder and shell. They are stored only in Paneldeck's data folder (`run.json`), never in the project. Placeholders: `${file}`, `${workspaceFolder}`, `${env:NAME}`. Values of the environment are stored in plain text – do not enter secrets there.
+- **VS Code:** `tasks.json` (process and shell tasks, `dependsOn`, inputs, platform sections) and `launch.json` with `"request": "launch"`, started without a debugger. What Paneldeck does not support is greyed out. In shell tasks, placeholder values with characters that are special for the shell are refused instead of inserted.
+
+### A run
+Runs are in the sidebar in the group **Runs** as *▶ Target*, with ✓ or ✗ at the end. The editor stays in front (switchable). The status bar shows the running or last run with its duration; a click leads to the terminal, ■ and ↻ stop and restart.
+
+- **Shift+F5** stops: Ctrl+C first, after 5 seconds the processes below the shell are ended. Pressing it again ends them at once.
+- **Ctrl+Shift+F5** restarts. If a target is already running when you start it: *Stop & restart*, *Run in parallel* or *Cancel*.
+- After the end the shell of the run stays open. *Close finished runs* in the menu clears the group.
+- **Ctrl+F5** sends the selection, or the line at the cursor, to a REPL – one per project and language: Python, Node.js, PowerShell, Lua, Ruby, Perl.
+- *Settings → Editor → Run & tests → Errors of runs in the problem list* (off) reads messages of compilers and tools with file and line; the problem list then has the filters *All*, *Smart* and *Runs*.
+
+### Tests
+**Tests panel** (menu next to ▶ or command palette) shows the tests per test target: first found in the source text without executing anything (*unverified*), after a run with result and duration. A click on a test shows its message and jumps to it.
+
+- **▶ All**, ▶ on a single test, **Rerun failed**, and *Test at cursor* in the menu next to ▶.
+- Results come from the report of the tool (JUnit XML, TRX, JSON), otherwise from its output: cargo test, go test, pytest, Vitest, Jest, dotnet test, PHPUnit, Maven, Gradle, CTest.
+- The last state of the tests is remembered (for the 50 projects used last).
+
+### Shortcuts
+Only in the Editor tab, configurable in *Settings → Shortcuts*:
+
+| Shortcut | Action |
+|---|---|
+| **F5** | run the current file |
+| **Ctrl+F5** | selection or line to the REPL |
+| **Shift+F5** | stop the run |
+| **Ctrl+Shift+F5** | restart the run |
+| not assigned | run last target · run test at cursor |
+
+### Agents and runs
+Agents can list targets and results at level *Read only* and start and stop targets with *Control* – always by the target's id, never with a command of their own ([agent interface](agent-interface.md#runs-and-tests)). They may only start targets in folders you trust, and only targets that are unchanged since you opened the project in the editor for the first time or ran them yourself: if an agent changes `package.json`, you have to start the target once before agents may use it again. This protects the build files and scripts of a target, **not** the source code it runs – an agent that may change source code can have it executed through an allowed test target.
+
 ## PDF files
 *Since 3.11.0.* A file whose content starts like a PDF (`%PDF-` in the first 1 024 bytes, whatever its extension) opens in its own PDF tab instead of as text:
 - **Viewing:** pages one below the other, zoom (*Ctrl++*, *Ctrl+−*, *Fit width*, *Fit page*), a sidebar with **pages** (thumbnails), **outline**, **form fields** and **annotations**, search with **Ctrl+F** (*Match case*), text selection and copying. Scroll position and zoom are remembered per file.
@@ -326,6 +379,15 @@ Files from **20 MB** (*Settings → Editor → General → Large files from*) op
 | AI completion | off | see [AI inline completion](#ai-inline-completion) (page *Editor → AI completion*) |
 | PDF: annotation author | empty (since 3.11.0) | name in new [PDF annotations](#pdf-files) |
 | Emmet with Tab | off (since 3.5.1) | Tab expands an [Emmet abbreviation](#smart-mode) in Smart mode (needs the language pack) |
+| Shell for runs | automatic (since 3.16.0) | shell of [runs](#run-and-tests): PowerShell on Windows, otherwise the default shell |
+| Shell per language | – | shell for *Run current file* per file extension, chosen in the menu next to ▶ |
+| Switch to the terminal on start | off | otherwise the editor stays in front |
+| Keep only the last run per target | off | closes finished runs of the same target on the next start |
+| Notice when a run ends | off | target, result and duration |
+| Errors of runs in the problem list | off | see [A run](#a-run) |
+| Load .env file | off | variables from the `.env` in the target's or project folder for runs; values never appear in logs |
+| Open HTML through a local server | off | see [Current file](#current-file) |
+| C/C++ compiler | automatic | Visual Studio, Clang or GCC |
 | **Agents** | all off | see [Agents](#agents) |
 
 Stored in `settings.json` as `editor` ([data format](data-and-backups.md#new-fields-in-300), [new in 3.1.0](data-and-backups.md#new-fields-in-310), [new in 3.2.0](data-and-backups.md#new-fields-in-320); for comparison and change markers: `change_markers`, `marker_base`, `diff_context`, `diff_ignore_whitespace`, `diff_layout`; since 3.3.0 `multi_cursor`, `multi_cursor_alt_click`, `multi_cursor_middle`, `agent_selections`).
@@ -346,4 +408,4 @@ Agents (Claude Code and others via the [agent interface](agent-interface.md#edit
 - **Images** *(since 3.11.0)*: with *Agents may open files* an agent can open an image file for you to look at (`editor_open`; screenshots, generated images). It opens in the [image view](#image-view) – the agent gets format and size, never EXIF or GPS data, and cannot edit it. `as_text: true` opens e.g. an SVG as text.
 
 ## Not yet
-Language servers (*Smart* mode: *Go to symbol*, formatting, diagnostics) are available since 3.3.0; AI inline completion and the language pack come with 3.5.0, running files and projects with 3.7.0, a hex mode with 3.8.0.
+Language servers (*Smart* mode: *Go to symbol*, formatting, diagnostics) are available since 3.3.0; AI inline completion and the language pack came with 3.5.0, [running files and projects](#run-and-tests) with 3.16.0; a hex mode with 3.8.0.
