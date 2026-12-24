@@ -68,6 +68,9 @@ Es gibt **nur ein Kontextmenü**: Die Instanz, die zuletzt einen Eintrag einscha
 
 <!-- screenshot-manual: Explorer-Kontextmenü eines Ordners mit der Gruppe „Paneldeck ▸“ -->
 
+## Als Standardprogramm
+*(Seit 3.15.0, standardmäßig aus.)* Paneldeck kann sich für Text- und Codedateien unter *Öffnen mit* und in den Standard-Apps eintragen: siehe [Editor → Als Standardprogramm](editor.md#als-standardprogramm). Das Kontextmenü oben ist davon unabhängig.
+
 ## Status in den Einstellungen
 Für den Autostart zeigt *Einstellungen → Allgemein → Windows-Integration*, ob der Eintrag **aus** ist, **an** (genau mit dem Befehl dieser Instanz) oder auf ein **anderes Paneldeck** zeigt (eine andere `.exe` oder eine andere Instanz).
 
@@ -75,7 +78,7 @@ Enthält der Pfad von `paneldeck.exe` ein `%`, kann Paneldeck diese Befehle nich
 
 ## Installer und Deinstallation
 - Der Installer bietet Desktop-Verknüpfung, Autostart und Kontextmenü (Gruppe *Paneldeck ▸* mit *Terminal hier öffnen* und *Claude hier starten*) nur für die **Standardinstanz** an. Ein stilles Update (auch das [Selbst-Update](updates.md)) behält deine Wahl: Eine gelöschte Desktop-Verknüpfung oder ein abgeschaltetes Kontextmenü kommen nicht zurück. Verwaltet Paneldeck das Menü schon (3.11.0 oder neuer), lässt der Installer es so, wie es in Paneldeck eingestellt ist.
-- Die Deinstallation entfernt die Standard-Einträge, die ganze Gruppe des Kontextmenüs (auch die Einträge bis 3.10), die Autostart-Werte `Paneldeck (…)` von Profil-Instanzen, die auf das installierte Programm zeigen, die Claude-Code-Hooks und die MCP-Registrierungen dieses Paneldeck (siehe [Agenten-Schnittstelle](agent-interface.md#deinstallieren)). Fremde Einträge bleiben unberührt. Sie entfernt auch den mitgelieferten Konsolen-Host (`conpty.dll`, `OpenConsole.exe`) und fragt, ob der Datenordner gelöscht werden soll.
+- Die Deinstallation entfernt die Standard-Einträge, die ganze Gruppe des Kontextmenüs (auch die Einträge bis 3.10), die Autostart-Werte `Paneldeck (…)` von Profil-Instanzen, die auf das installierte Programm zeigen, die Dateitypen aus [Als Standardprogramm](editor.md#als-standardprogramm), die Claude-Code-Hooks und die MCP-Registrierungen dieses Paneldeck (siehe [Agenten-Schnittstelle](agent-interface.md#deinstallieren)). Fremde Einträge bleiben unberührt. Sie entfernt auch den mitgelieferten Konsolen-Host (`conpty.dll`, `OpenConsole.exe`) und fragt, ob der Datenordner gelöscht werden soll.
 
 ## Sprache
 Die Beschriftungen des Kontextmenüs stehen in der gespeicherten Sprache der Instanz, die es geschrieben hat (Englisch oder Deutsch; `--lang` ändert sie nicht).

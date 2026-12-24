@@ -297,6 +297,18 @@ Above every Markdown file (`.md`, `.markdown` …) there is a switch **Text | Vi
 ## Large files
 Files from **20 MB** (*Settings → Editor → General → Large files from*) open in large-file mode: the editor stays smooth with files of several hundred megabytes, but **minimap, word wrap and syntax colours are off** (the [horizontal scrollbar](#editing) stays), and an info bar says so. Search in files skips them; agents can read but not edit them.
 
+## As default program
+*(Since 3.15.0, off by default.)* *Settings → Editor → General → As default program* registers Paneldeck for text and code files: switch it on and tick the extensions with *Choose extensions …* (grouped by language; own extensions such as `log` are possible, at most 500). Nothing is written to the system before and without your click; agents (MCP) cannot change it either.
+
+- **Blocked** are programs, shortcuts, installers, archives and libraries (`exe`, `msi`, `lnk`, `url`, `zip`, `dll`, `so` …). Script extensions (`ps1`, `bat`, `cmd`, `vbs`, `js`, `py`, `sh` …) carry a note: with Paneldeck as default a double click no longer runs them.
+- **Windows:** one file type per extension under `HKEY_CURRENT_USER` (name such as “Markdown (Paneldeck)”, own document icon), an entry under *Open with* and in the Windows default apps. Windows sets the default only by your choice: button **Default apps** (Windows 10 shows the overview) or *Open with → Choose another app → Always*. Paneldeck never changes that choice (`UserChoice`).
+- **Linux:** one file `~/.local/share/applications/paneldeck-editor.desktop` (not in the start menu) and, where the system lacks a file type, `~/.local/share/mime/packages/paneldeck-editor.xml`. You set the default in the file manager (button *Instructions*). Without `update-desktop-database`/`update-mime-database` the change takes effect later (at the latest after logging in again).
+- **macOS:** the file types are fixed in the app (offered only, never default by itself); there is no switch. *Get Info → Open with → Paneldeck → Change All …*.
+- **State:** for every ticked extension the dialog shows whether it is registered for this Paneldeck, missing, or points to another Paneldeck (*Take back*). Nothing is changed silently at start; after moving the program or an AppImage update use *Register for this Paneldeck*.
+- **Removing:** untick or switch off (the list is remembered), [Cleanup](data-and-backups.md) → *File types* (with a backup) or uninstalling. Only entries pointing to this program are removed.
+
+**When a file is opened** it appears as a tab in the [right window](windows.md#where-files-and-tickets-open); the folder in the tree stays. If it lies outside, the tab menu offers *Open folder in tree*. Paneldeck never asks for trust by itself; for folders under Temp and Downloads the bar says “Not recommended”. From 512 MB it asks before loading. Several selected files all end up in the running Paneldeck; if it does not answer for 30 seconds, an error names the file.
+
 ## Settings
 *Settings → Editor* (pages *General*, *Search & formatting* and *Languages & syntax*):
 

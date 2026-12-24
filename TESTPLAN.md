@@ -2843,3 +2843,48 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPRO
 
 - [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
 - [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.
+
+## 200. Als Standardprogramm: Einstellungen (#464, 3.15.0)
+
+Nur mit Kopie der .exe und, für Registry-Prüfungen, in einer Windows-Sandbox.
+
+- [ ] **Standard aus:** neues Profil: Schalter aus, 0 Endungen; nach Start und Beenden kein Schlüssel `HKCU\Software\Classes\Paneldeck.*`, kein Wert `Paneldeck` unter `RegisteredApplications`.
+- [ ] **Dialog:** Suche, Sprachgruppen (Haken für alle), eigene Endung `log`; `exe`, `lnk`, `zip`, `dll` sind gesperrt (auch als eigene Endung, mit Meldung); bei `ps1`/`bat`/`vbs` erscheint der Hinweis.
+- [ ] **Haken bei Schalter aus:** nichts in der Registry; Schalter an trägt die Liste ein.
+- [ ] **Suche in den Einstellungen:** „standardprogramm“ und „default app“ finden die Zeile; Verweis Kontextmenü ↔ Editor führt hin und zurück.
+- [ ] **Sprachen:** alle Texte Deutsch und Englisch; Sprachwechsel ändert die Typnamen der eigenen Einträge.
+
+## 201. Als Standardprogramm: Windows
+
+- [ ] **Einträge:** `.md` angehakt: *Öffnen mit* nennt Paneldeck; `Paneldeck.md` hat Befehl mit Anführungszeichen (Programm in einem Ordner mit Leerzeichen), Dokumentsymbol und Name „Markdown (Paneldeck)“.
+- [ ] **Standard setzen:** Knopf *Standard-Apps* öffnet die Windows-Seite von Paneldeck (Windows 11; Windows 10 die Übersicht); als Standard gewählt, zeigt der Explorer das Dokumentsymbol; `UserChoice` hat Paneldeck nie geschrieben.
+- [ ] **Entfernen:** Haken weg bzw. Schalter aus entfernt nur die eigenen Werte; `.md`-Schlüssel und Einträge anderer Programme bleiben; Liste bleibt gemerkt.
+- [ ] **Zweite Instanz** (`--profile b`): zeigt „anderes Paneldeck“, *Zurückholen* übernimmt nur diese Endung; Abschalten in Instanz A entfernt die Einträge von B nicht.
+- [ ] **Programm verschoben:** Zustand „alter Pfad“ bzw. Hinweis mit *Für dieses Paneldeck eintragen*.
+
+## 202. Als Standardprogramm: Öffnen
+
+- [ ] **20 Dateien** markieren, Enter, Paneldeck läuft nicht: alle 20 als Reiter, kein zweites Fenster; ebenso bei laufendem Paneldeck und aus dem Tray (Fenster kommt nach vorn).
+- [ ] **Keine Antwort:** hängende Instanz: nach 30 s Meldung mit Dateiname.
+- [ ] **Baum:** Datei außerhalb des Ordners: Baum bleibt, Menü des Reiters *Ordner im Baum öffnen*; keine Vertrauensfrage von selbst.
+- [ ] **Temp/Downloads:** Leiste nennt „Nicht empfohlen“.
+- [ ] **Groß:** Datei über 512 MB per Doppelklick: Rückfrage; *Abbrechen* lädt nichts, *Trotzdem öffnen* öffnet schreibgeschützt. Binärdatei mit Text-Endung: Warnung wie bisher.
+
+## 203. Als Standardprogramm: Aufräumen, Deinstallation, Update
+
+- [ ] **Aufräumen** → *Dateitypen* listet die Endungen, legt eine `.reg`-Sicherung an (Doppelklick stellt sie her) und entfernt nur eigene Einträge.
+- [ ] **`--uninstall-hooks`** einer portablen Kopie entfernt nur deren Einträge.
+- [ ] **Deinstallation** (Sandbox): keine `Paneldeck.*`-Schlüssel und kein Wert unter `RegisteredApplications` mehr; `OpenWithProgids` anderer bleiben.
+- [ ] **Update** über den Installer behält Einträge und Einstellung.
+
+## 204. Als Standardprogramm: Linux
+
+- [ ] Eintragen legt `paneldeck-editor.desktop` (NoDisplay, Marker) an; Endung ohne MIME-Typ (z. B. `au3`) bekommt `paneldeck-editor.xml`; der Dateimanager bietet Paneldeck an, Standard setzbar, Doppelklick öffnet; Pfad mit Leerzeichen.
+- [ ] Abschalten bzw. Aufräumen entfernt beide Dateien; eine gleichnamige Datei ohne Marker bleibt unverändert.
+- [ ] AppImage an neuen Ort: Hinweis, *Für dieses Paneldeck eintragen* korrigiert `Exec`.
+
+## 205. Als Standardprogramm: macOS (nur auf einem echten Mac)
+
+- [ ] *Öffnen mit* nennt Paneldeck für `.txt`, `.md`, `.json`, `.sh`; Paneldeck wird nicht von selbst Standard; *Anleitung* stimmt.
+- [ ] Doppelklick bei **nicht laufender** App öffnet die Datei; bei laufender App und bei mehreren Dateien auf einmal alle; Fenster kommt nach vorn.
+- [ ] Kein Absturz beim Start (Objective-C-Haken), auch ohne Dateien.

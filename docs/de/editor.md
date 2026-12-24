@@ -297,6 +297,18 @@ Ein Eintrag öffnet nur das Fenster *PDF-Werkzeuge* mit Werkzeug und Datei; Opti
 ## Große Dateien
 Dateien ab **20 MB** (*Einstellungen → Editor → Allgemein → Große Dateien ab*) öffnen im Modus für große Dateien: Der Editor bleibt auch bei mehreren hundert Megabyte flüssig, aber **Minimap, Zeilenumbruch und Syntaxfarben sind aus** (die [waagerechte Bildlaufleiste](#bearbeiten) bleibt), und eine Infoleiste sagt das. Die Suche in Dateien überspringt sie; Agenten können sie lesen, aber nicht bearbeiten.
 
+## Als Standardprogramm
+*(Seit 3.15.0, standardmäßig aus.)* *Einstellungen → Editor → Allgemein → Als Standardprogramm* trägt Paneldeck für Text- und Codedateien ein: Schalter an, mit *Endungen wählen …* die Endungen anhaken (nach Sprachen gruppiert, eigene Endungen wie `log` sind möglich, höchstens 500). Vorher und ohne Klick wird nichts in das System geschrieben; auch Agenten (MCP) können das nicht ändern.
+
+- **Gesperrt** sind Programme, Verknüpfungen, Installer, Archive und Bibliotheken (`exe`, `msi`, `lnk`, `url`, `zip`, `dll`, `so` …). Bei Skript-Endungen (`ps1`, `bat`, `cmd`, `vbs`, `js`, `py`, `sh` …) steht ein Hinweis: Mit Paneldeck als Standard führt ein Doppelklick sie nicht mehr aus.
+- **Windows:** je Endung ein eigener Dateityp unter `HKEY_CURRENT_USER` (Name wie „Markdown (Paneldeck)“, eigenes Dokumentsymbol), Eintrag unter *Öffnen mit* und in den Windows-Standard-Apps. Den Standard setzt Windows nur durch deine Wahl: Knopf **Standard-Apps** (Windows 10 zeigt die Übersicht) oder *Öffnen mit → Andere App auswählen → Immer*. Paneldeck ändert diese Wahl (`UserChoice`) nie.
+- **Linux:** eine Datei `~/.local/share/applications/paneldeck-editor.desktop` (nicht im Startmenü) und, wo dem System ein Dateityp fehlt, `~/.local/share/mime/packages/paneldeck-editor.xml`. Den Standard setzt du im Dateimanager (Knopf *Anleitung*). Fehlen `update-desktop-database`/`update-mime-database`, wirkt die Änderung erst später (spätestens nach neuer Anmeldung).
+- **macOS:** Die Dateitypen stehen fest in der App (nur zur Auswahl, nie von selbst Standard), es gibt keinen Schalter. *Informationen → Öffnen mit → Paneldeck → Alle ändern …*.
+- **Zustand:** Je angehakter Endung zeigt der Dialog, ob sie für dieses Paneldeck eingetragen ist, fehlt oder auf ein anderes Paneldeck zeigt (*Zurückholen*). Beim Start wird nichts stillschweigend geändert; nach einem Umzug oder AppImage-Update *Für dieses Paneldeck eintragen*.
+- **Entfernen:** Haken weg oder Schalter aus (die Liste bleibt gemerkt), [Aufräumen](data-and-backups.md) → *Dateitypen* (mit Sicherung) oder die Deinstallation. Entfernt wird nur, was auf dieses Programm zeigt.
+
+**Beim Öffnen** erscheint die Datei als Reiter im [passenden Fenster](windows.md#wo-dateien-und-tickets-aufgehen); der Ordner im Baum bleibt. Liegt sie außerhalb, bietet das Menü des Reiters *Ordner im Baum öffnen*. Nach Vertrauen wird nie von selbst gefragt; für Ordner unter Temp und Downloads steht in der Leiste „Nicht empfohlen“. Ab 512 MB fragt Paneldeck vor dem Laden. Mehrere markierte Dateien landen alle im laufenden Paneldeck; antwortet es 30 Sekunden lang nicht, nennt eine Fehlermeldung die Datei.
+
 ## Einstellungen
 *Einstellungen → Editor* (Seiten *Allgemein*, *Suche & Formatieren* und *Sprachen & Syntax*):
 

@@ -68,6 +68,9 @@ There is **only one context menu**: the instance that last switches an entry on 
 
 <!-- screenshot-manual: Explorer context menu of a folder with the group "Paneldeck ▸" -->
 
+## As default program
+*(Since 3.15.0, off by default.)* Paneldeck can register for text and code files under *Open with* and in the default apps: see [Editor → As default program](editor.md#as-default-program). This is independent of the context menu above.
+
 ## Status in the settings
 For autostart, *Settings → General → Windows integration* shows whether the entry is **off**, **on** (exactly this instance's command) or points to **another Paneldeck** (another `.exe` or another instance).
 
