@@ -2843,3 +2843,105 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPRO
 
 - [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
 - [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.
+
+## 180 · Hands-off-Sperre, Fokusschutz und Abzeichen (#461, 3.14.0)
+
+Vorbereitung für 180–187: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`, Fake-`claude` im PATH, kein echtes Claude), Stufe *Steuern*, ein externer Agent bzw. `paneldeck.exe mcp` per JSON-RPC.
+
+**Maus/Tastatur:**
+
+- [ ] **Sperren:** Rechtsklick auf eine Sitzung → *Für Agenten sperren (Hands-off)*: Schloss in Seitenleiste und Kopfzeile, Tooltip erklärt es; *Für Agenten entsperren* nimmt es weg. Du selbst arbeitest dort unverändert weiter. Neustart: die Sperre bleibt.
+- [ ] **Warteschlange:** Ein Agent stellt mit `queue_prompt` einen Prompt ein, dann sperren: Die Warteschlange hält an, nichts wird gesendet; nach dem Entsperren startest du sie von Hand.
+- [ ] **Fokusschutz:** Während du in Sitzung A tippst, ruft der Agent `focus_session` für B auf: A behält den Fokus, B leuchtet nur in der Seitenleiste. Nach der eingestellten Zeit ohne Tippen wirkt `focus_session` wieder. Schalter aus: wie in 3.12.
+- [ ] **Abzeichen:** Von einem Agenten angelegte Sitzungen tragen das Roboter-Symbol, Tooltip mit Agent und seit wann; es leuchtet bei `send_text`, `run_command` und `set_session_meta` kurz auf.
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP / Datenformat:**
+
+- [ ] Gesperrte Sitzung: `read_terminal`, `get_session` gehen; jedes schreibende Werkzeug liefert `forbidden` mit Grund `hands_off` – auch für den Besitzer und für lokale Chats.
+- [ ] `state.json` einer 3.12-Version lädt unverändert; `hands_off` steht nur dort, wo gesperrt ist.
+
+## 181 · Ereignisse und Neustart: get_events, restore_report, ack_restart, boot_id (#461, 3.14.0)
+
+**MCP:**
+
+- [ ] `get_events` ohne `cursor`: keine Ereignisse, nur `next_cursor`. Danach Sitzung anlegen, umbenennen, schließen, Freigabe öffnen und beantworten, sperren: jedes erscheint genau einmal, ohne Namen und Inhalt.
+- [ ] `wait_secs: 30` kehrt beim ersten passenden Ereignis zurück; `types` filtert. Fünf wartende Aufrufe gleichzeitig: der fünfte antwortet sofort mit Hinweis.
+- [ ] Sitzungen eines gesperrten Projekts und private Einträge erzeugen für den Agenten keine Ereignisse.
+- [ ] Paneldeck neu starten: alter `cursor` → `bad_args` mit Grund `stale_cursor`; `send_text` mit alter `boot_id` → `restarted`, nichts gesendet; ohne `boot_id` wie bisher.
+- [ ] `restore_report`: jede sichtbare Sitzung mit `restored`, `claude` (`resumed`/`new`/`none`), `queue_len`, `ownership_kept`; Prozesse mit Status; kein Terminaltext. `ack_restart` liefert `acknowledged: true`.
+
+## 182 · Prozesse: bereit, Vorlagen, create_process (#461, 3.14.0)
+
+**Maus/Tastatur:**
+
+- [ ] **Bereit, wenn:** Eintrag bearbeiten, Text einer Ausgabezeile angeben, starten: Die Liste zeigt „bereit“, sobald die Zeile kommt. Ebenso mit Regex, mit Port und mit beidem (erst bereit, wenn beides gilt). Ungültige Regex: Meldung im Dialog, nichts gespeichert.
+- [ ] **Vorlage:** Rechtsklick → *Als Vorlage speichern*; *Prozess-Vorlagen …*: umbenennen, löschen, Eintrag daraus anlegen, Häkchen *Für Agenten* (Standard aus).
+- [ ] Ein vom Agenten angelegter Eintrag ist gekennzeichnet; du kannst ihn starten, ändern und löschen.
+- [ ] **Sprachen:** Dialog und Fenster in Deutsch und Englisch.
+
+**MCP / Datenformat:**
+
+- [ ] `create_process` mit freigegebener Vorlage legt an, startet nicht; nicht freigegebene → `not_found`; `command`, `cwd`, `env` als Argument wirken nie.
+- [ ] `start_process {wait_ready_secs: 30}` antwortet bei Bereitschaft; `list_processes` nennt `ready` und `ready_at`, `status` bleibt.
+- [ ] Zweiter Agent: `start_process`/`stop_process` auf den Eintrag des ersten → `forbidden`; `stop_process {remove: true}` nur durch den Anleger.
+- [ ] `processes.json` mit Vorlagen in 3.12 öffnen und speichern: Vorlagen bleiben erhalten, nichts startet daraus.
+
+## 183 · Eigene Sitzungen und Claude: restart_session, set_session_meta, claude_action, read_claude_transcript (#461, 3.14.0)
+
+**Maus/Tastatur:**
+
+- [ ] `set_session_meta` mit `notes`: Notizen der Sitzung zeigen darunter *Vom Agenten* mit dem Text, nur lesbar, *Löschen* entfernt ihn. Deine eigenen Notizen bleiben unverändert. Tooltip in der Seitenleiste nennt beide.
+- [ ] `claude_action {interrupt}` bei arbeitendem Fake-Claude: genau ein Esc. Bei offener Freigabe: `permission_pending`, nichts gesendet.
+- [ ] Der Agent hinterlässt einen Entwurf (`send_text`, `submit: false`), dann `clear_input`: Zeile leer. Dasselbe, nachdem du selbst etwas getippt hast: `input_not_empty`, dein Text bleibt.
+
+**MCP:**
+
+- [ ] `restart_session` in einer eigenen Sitzung: neue `pid`, Claude setzt fort; `resume: false` beginnt neu; laufender Befehl → `busy` (`session_busy`), mit `force: true` nicht. Sitzung des Nutzers → `not_owner`; eigene Sitzung und eigene Kette → `forbidden`.
+- [ ] `read_claude_transcript`: Nachrichten mit Rolle, Zeit und Text, Werkzeugaufrufe mit Kurzfassung; `next_cursor` liefert später nur Neues, `older_cursor` Älteres; `tool_results: true` gekürzt; `untrusted: true`. Große Datei (über 50 MB): die Oberfläche hängt nicht.
+- [ ] Fremde Sitzung → `not_owner`; mit *Transkripte fremder Sitzungen* an: lesbar, aber nie in gesperrten Projekten.
+
+## 184 · Von Hand gestartetes Claude (#461, 3.14.0)
+
+**Maus/Tastatur** (nur mit Fake-`claude`, das seine Argumente ausgibt):
+
+- [ ] Schalter aus (Standard): `claude` in einem Terminal startet ohne zusätzliche Argumente.
+- [ ] Schalter an, neues Terminal in PowerShell 7, Windows PowerShell und Git Bash: `claude x` startet mit `--settings <Hook-Datei>`; Status erscheint in der Seitenleiste. `claude mcp list` und `claude --settings y` bleiben unverändert. `"a" | claude -p x` reicht die Eingabe durch (PowerShell).
+- [ ] Eigener Alias bzw. eigene Funktion `claude` im Profil: bleibt, Paneldeck definiert nichts.
+- [ ] Paneldeck-Hooks global installiert: keine Funktion, jede Meldung kommt genau einmal.
+- [ ] WSL mit bash, zsh, fish: wie oben. cmd: keine Wirkung, der Hinweis der Einstellung sagt es.
+- [ ] Keine Datei im Schein-Profil geändert (`.bashrc`, `$PROFILE`, `.claude`).
+
+## 185 · ask_user und Desktop-Benachrichtigung (#461, 3.14.0)
+
+**Maus/Tastatur:**
+
+- [ ] `ask_user` mit zwei Fragen (eine mit `multi`, eine Antwort empfohlen), während du in einem Terminal tippst: Die Karte erscheint rechts oben, der Fokus bleibt, Enter und Leertaste senden nichts ab. Die Knöpfe wirken erst nach einer Sekunde.
+- [ ] Antwort wählen, *Absenden*: Der Agent bekommt `answered` mit den Antworten; *Andere …* mit eigenem Text; *Abbrechen* → `declined`.
+- [ ] Freitextfeld: Klick ins Feld, tippen, Enter: sendet nicht ab.
+- [ ] Zwei Agenten fragen: eine Karte mit „+1 weitere“; Besitz-Frage gleichzeitig: beide Karten überlappen nicht. Kleines Fenster (640×480), lange Texte: Inhalt scrollt, Knöpfe erreichbar.
+- [ ] Mehrere Fenster: Die Karte erscheint in dem Fenster, in dem du arbeitest.
+- [ ] Desktop-Benachrichtigung: aus (Standard) keine; an und Paneldeck im Hintergrund: „Frage wartet“ ohne Text; mit Unterschalter mit Text; zweite Frage binnen einer Minute: keine weitere.
+
+**MCP:**
+
+- [ ] `timeout_secs: 1` → `timeout` mit `ask_id`; Karte bleibt; nach der Antwort meldet `get_events` `ask_answered`, `ask_user {ask_id}` liefert sie. Ein anderer Agent mit dieser `ask_id` → `not_found`. Zweite Frage → `busy` (`question_open`). `withdraw: true` entfernt die Karte.
+- [ ] Lokale Chats sehen das Werkzeug nicht zusätzlich; ihr eigenes `ask_user` arbeitet wie bisher.
+
+## 186 · Aktivität und Aufrufprotokoll (#461, 3.14.0)
+
+**Maus/Tastatur:**
+
+- [ ] Zeichen *MCP* in der Fensterleiste zeigt die Zahl aktiver Agenten; Klick öffnet die Liste (wer, letztes Werkzeug, Ziel, wartende Aufrufe), Klick daneben schließt sie. *Protokoll* öffnet das Aufrufprotokoll mit Filter auf diesen Agenten, *Einstellungen der Agenten* die Seite *Zugriff*.
+- [ ] *Aktivitätsleiste* an: Leiste unten im Fenster; Terminals ändern ihre Größe nur beim Ein- und Ausschalten, nicht bei Aufrufen.
+- [ ] Protokoll: Filter nach Agent, Sitzung, *nur Änderungen*; *Rückgängig* trifft auch mit Filter den richtigen Eintrag.
+- [ ] Ticket durch einen externen Agenten ändern: Verlauf nennt als Quelle dasselbe Etikett `ext-xxxx`.
+
+**Datenformat:**
+
+- [ ] `mcp-log.jsonl`: `agent`, `boot_id`, `target`, `changed`; nie Inhalte in `target`. Größe auf 64 KiB: die Datei wechselt nach `mcp-log.old.jsonl`.
+
+## 187 · Tutorial und Leitfaden (#461, 3.14.0)
+
+- [ ] *Was ist neu* ab 3.13: *Hände weg*, *Wenn ein Agent dich etwas fragt*, *Was tun die Agenten gerade?*, *Claude von Hand gestartet*, *Prozesse: bereit und als Vorlage*; jeder Schritt öffnet seinen Bereich und markiert das Ziel, Deutsch und Englisch.
+- [ ] `get_instructions {topic: "events"}` in beiden Sprachen; `find_tool {query: "restart"}` findet `ack_restart` und `restart_session`; `mcp --tools sessions` enthält die neuen Werkzeuge.

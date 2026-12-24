@@ -2023,6 +2023,97 @@ c.close()
   $after = if (Test-Path "$rs\settings.json") { [IO.File]::ReadAllText("$rs\settings.json") } else { '' }
   Check '--reset-settings: keine alte Stufe in settings.json' ($after -notmatch '"mcp_level":\s*"Read"') $after
 
+  Write-Host "== Agenten-Schnittstelle, Welle 2 (#461): Ereignisse, Neustart, Fragen, eigene Sitzungen, Prozess-Vorlagen, Hands-off" -ForegroundColor Cyan
+  Stop-Hub
+  $prev461 = [IO.File]::ReadAllText("$data\state.json")
+  $prevSet461 = [IO.File]::ReadAllText("$data\settings.json")
+  $prevProc461 = if (Test-Path "$data\processes.json") { [IO.File]::ReadAllText("$data\processes.json") } else { $null }
+  $u8n = New-Object Text.UTF8Encoding $false
+  $st = [ordered]@{
+    sessions = @(
+      [ordered]@{ id = 910; name = 'W2-Gesperrt'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; hands_off = $true },
+      [ordered]@{ id = 911; name = 'W2-Nutzer'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1 })
+    next_id = 912; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+  }
+  [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), $u8n)
+  $pt = '{"processes":[],"templates":[{"name":"w2-frei","for_agents":true,"process":{"id":0,"name":"w2-frei","command":"echo w2-bereit; Start-Sleep 60","shell":"powershell","ready_pattern":"w2-bereit"}},{"name":"w2-gesperrt","process":{"id":0,"name":"w2-gesperrt","command":"echo nie"}}]}'
+  [IO.File]::WriteAllText("$data\processes.json", $pt, $u8n)
+  Set-Level 'Control' -Tray
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 4
+  $n461 = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+  $w461 = @('get_events', 'ack_restart', 'restore_report', 'ask_user', 'restart_session', 'claude_action', 'set_session_meta', 'read_claude_transcript', 'create_process')
+  Check 'tools/list: die neun Werkzeuge der Welle 2 (#461)' (@($w461 | Where-Object { $n461 -notcontains $_ }).Count -eq 0) ($n461 -join ',')
+  # Neustart-Bericht und boot_id
+  $rr = Tool 'restore_report'
+  Check 'restore_report: boot_id, voriger Start, Sitzungen wiederhergestellt, kein Terminaltext (#461)' (-not $rr.err -and $rr.data.boot_id -match '^[0-9a-f]{8}$' -and @($rr.data.sessions | Where-Object { $_.session -eq 911 -and $_.restored }).Count -eq 1) $rr.text
+  $bw = Tool 'rename_session' @{ session = 911; name = 'nie'; boot_id = '00000000' }
+  Check 'boot_id eines anderen Starts: restarted, nichts geaendert (#461)' ((Code $bw) -eq 'restarted' -and @((Tool 'list_sessions').data.sessions | Where-Object { $_.name -eq 'nie' }).Count -eq 0) $bw.text
+  $ak = Tool 'ack_restart'
+  Check 'ack_restart: acknowledged, derselbe Bericht (#461)' (-not $ak.err -and $ak.data.acknowledged -eq $true -and $ak.data.boot_id -eq $rr.data.boot_id) $ak.text
+  # Ereignisse
+  $e0 = Tool 'get_events'
+  Check 'get_events ohne cursor: keine Ereignisse, next_cursor (#461)' (-not $e0.err -and @($e0.data.events).Count -eq 0 -and "$($e0.data.next_cursor)" -ne '') $e0.text
+  $cs461 = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'w2-geheimname' }; $ow461 = $cs461.data.id
+  $e1 = Tool 'get_events' @{ cursor = $e0.data.next_cursor; wait_secs = 5 }
+  Check 'get_events: neue Sitzung mit Kennung, ohne Namen (#461)' (-not $e1.err -and @($e1.data.events | Where-Object { $_.session -eq $ow461 }).Count -ge 1 -and $e1.text -notmatch 'w2-geheimname') $e1.text
+  Check 'get_events: Cursor aus anderem Start bzw. Unsinn -> bad_args (#461)' ((Code (Tool 'get_events' @{ cursor = 'xyz' })) -eq 'bad_args')
+  # Hands-off: lesen ja, schreiben nie
+  Start-Sleep 3
+  Check 'Hands-off: read_terminal bleibt, hands_off gemeldet (#461)' (-not (Tool 'read_terminal' @{ session = 910; lines = 3 }).err -and (Tool 'get_session' @{ session = 910 }).text -match 'hands_off')
+  foreach ($c in @(@('send_text', @{ session = 910; text = 'x' }), @('send_keys', @{ session = 910; keys = @('esc') }), @('run_command', @{ session = 910; command = 'echo x' }), @('rename_session', @{ session = 910; name = 'x' }), @('close_session', @{ session = 910 }), @('restart_session', @{ session = 910 }), @('set_session_meta', @{ session = 910; notes = 'x' }), @('claude_action', @{ session = 910; action = 'interrupt' }), @('request_ownership', @{ session = 910; timeout_secs = 1 }))) {
+    $r = Tool $c[0] $c[1]
+    Check "Hands-off: $($c[0]) -> forbidden hands_off (#461)" ((Code $r) -eq 'forbidden' -and $r.text -match 'hands_off') $r.text
+  }
+  # Fremde Sitzung
+  foreach ($c in @(@('restart_session', @{ session = 911 }), @('set_session_meta', @{ session = 911; notes = 'x' }), @('read_claude_transcript', @{ session = 911 }))) {
+    $r = Tool $c[0] $c[1]
+    Check "Sitzung des Nutzers: $($c[0]) -> forbidden not_owner (#461)" ((Code $r) -eq 'forbidden' -and $r.text -match 'not_owner') $r.text
+  }
+  # Eigene Sitzung
+  $sm = Tool 'set_session_meta' @{ session = $ow461; color = '#3366cc'; tags = @('w2'); notes = 'vom Test' }
+  Check 'set_session_meta: Farbe, Tags, Notizen des Agenten (#461)' (-not $sm.err -and @($sm.data.tags) -contains 'w2' -and $sm.data.notes -eq 'vom Test' -and (Tool 'get_session' @{ session = $ow461 }).data.agent_notes -eq 'vom Test') $sm.text
+  Check 'set_session_meta: Notizen ueber 4 KB -> too_large (#461)' ((Code (Tool 'set_session_meta' @{ session = $ow461; notes = ('x' * 5000) })) -eq 'too_large')
+  Check 'claude_action ohne Claude -> not_claude (#461)' ((Code (Tool 'claude_action' @{ session = $ow461; action = 'interrupt' })) -eq 'not_claude')
+  $nt = Tool 'read_claude_transcript' @{ session = $ow461 }
+  Check 'read_claude_transcript ohne Claude: Fehler, keine Datei (#461)' ($nt.err) $nt.text
+  $p0 = (Tool 'get_session' @{ session = $ow461 }).data.shell.pid
+  $re461 = Tool 'restart_session' @{ session = $ow461; force = $true }
+  Check 'restart_session: neue Shell-PID (#461)' (-not $re461.err -and $re461.data.pid -gt 0 -and $re461.data.pid -ne $p0) "$p0 -> $($re461.text)"
+  # Fragen an den Nutzer
+  $aq = @(@{ question = 'Welcher Weg?'; options = @('a', 'b') })
+  $a1 = Tool 'ask_user' @{ questions = $aq; timeout_secs = 1 }
+  Check 'ask_user: ohne Antwort timeout mit ask_id, Frage bleibt offen (#461)' (-not $a1.err -and $a1.data.status -eq 'timeout' -and $a1.data.ask_id -match '^ask-\d+$' -and $a1.data.question_open -eq $true) $a1.text
+  $a2 = Tool 'ask_user' @{ questions = $aq; timeout_secs = 0 }
+  Check 'ask_user: zweite offene Frage -> busy question_open (#461)' ((Code $a2) -eq 'busy' -and $a2.text -match 'question_open') $a2.text
+  $a3 = Tool 'ask_user' @{ ask_id = $a1.data.ask_id; withdraw = $true }
+  Check 'ask_user: withdraw zieht zurueck, danach not_found (#461)' ($a3.data.status -eq 'withdrawn' -and (Code (Tool 'ask_user' @{ ask_id = $a1.data.ask_id; timeout_secs = 0 })) -eq 'not_found') $a3.text
+  Check 'ask_user: eine Antwort je Frage reicht nicht -> bad_args (#461)' ((Code (Tool 'ask_user' @{ questions = @(@{ question = 'x'; options = @('a') }) })) -eq 'bad_args')
+  # Prozess-Vorlagen und Bereitschaft
+  $tp = (Tool 'list_templates').data.process_templates
+  Check 'list_templates: process_templates nur freigegebene, ohne Befehl (#461)' (@($tp | Where-Object { $_.name -eq 'w2-frei' }).Count -eq 1 -and ($tp | ConvertTo-Json -Depth 5) -notmatch 'w2-gesperrt|Start-Sleep') ($tp | ConvertTo-Json -Compress -Depth 5)
+  Check 'create_process: nicht freigegebene Vorlage -> not_found (#461)' ((Code (Tool 'create_process' @{ template = 'w2-gesperrt'; project = 'Standard' })) -eq 'not_found')
+  $cp = Tool 'create_process' @{ template = 'w2-frei'; project = 'Standard' }
+  Check 'create_process: angelegt, nicht gestartet (#461)' (-not $cp.err -and $cp.data.process.name -eq 'w2-frei' -and $cp.data.process.status -eq 'stopped') $cp.text
+  if (-not $cp.err) {
+    $sp = Tool 'start_process' @{ process = $cp.data.process.id; wait_ready_secs = 30 } 45000
+    $lp = @((Tool 'list_processes').data.processes) | Where-Object { $_.id -eq $cp.data.process.id }
+    Check 'start_process wait_ready_secs: bereit nach der Zeile, ready und ready_at (#461)' (-not $sp.err -and $lp.ready -eq $true -and $lp.ready_at) "$($sp.text) $($lp | ConvertTo-Json -Compress -Depth 5)"
+    $rp = Tool 'stop_process' @{ process = $cp.data.process.id; remove = $true }
+    $gone = $false; for ($i = 0; $i -lt 20 -and -not $gone; $i++) { Start-Sleep -Milliseconds 500; $gone = @(@((Tool 'list_processes').data.processes) | Where-Object { $_.id -eq $cp.data.process.id }).Count -eq 0 }
+    Check 'stop_process remove: eigener Eintrag verschwindet (#461)' (-not $rp.err -and $gone) $rp.text
+  }
+  # Aufrufprotokoll
+  $lg = @(Get-Content -LiteralPath "$data\mcp-log.jsonl" -Encoding UTF8 | Select-Object -Last 80 | ForEach-Object { $_ | ConvertFrom-Json })
+  $lm = $lg | Where-Object { $_.tool -eq 'set_session_meta' -and $_.ok } | Select-Object -Last 1
+  $lr = $lg | Where-Object { $_.tool -eq 'list_processes' } | Select-Object -Last 1
+  Check 'mcp-log.jsonl: agent, boot_id, target, changed (#461)' ($lm.agent -match '^ext-[0-9a-f]{4}$' -and $lm.boot_id -eq $rr.data.boot_id -and $lm.target.kind -eq 'session' -and $lm.target.id -eq $ow461 -and $lm.changed -eq $true -and $lr.changed -eq $false) ($lm | ConvertTo-Json -Compress)
+  [void](Tool 'close_session' @{ session = $ow461 })
+  Stop-Hub
+  [IO.File]::WriteAllText("$data\state.json", $prev461, $u8n)
+  [IO.File]::WriteAllText("$data\settings.json", $prevSet461, $u8n)
+  if ($null -eq $prevProc461) { Remove-Item -LiteralPath "$data\processes.json" -ErrorAction SilentlyContinue } else { [IO.File]::WriteAllText("$data\processes.json", $prevProc461, $u8n) }
+
   Write-Host "== Weitere Fenster (#110): Sitzung in Fenster 2, Kind eines Agenten dort" -ForegroundColor Cyan
   Stop-Hub
   $st = [ordered]@{
