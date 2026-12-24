@@ -15,6 +15,7 @@
 
 pub mod agent;
 pub mod builder;
+pub mod cmds;
 pub mod cron;
 pub mod ics;
 // Erinnerungen: abgefragt vom Takt des Zeit-Reiters (`app::time_ui`), gemeldet über `time::notify`.

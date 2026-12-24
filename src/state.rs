@@ -577,7 +577,8 @@ pub struct SessionMeta {
     pub claude: bool,
     /// Zusätzliche claude-Optionen (Modell, Permission-Mode).
     pub claude_args: String,
-    /// Konversations-ID der Claude-Sitzung (aus den Hooks).
+    /// Konversations-ID der Claude-Sitzung (aus den Hooks); leer = keine bekannt, [`CONV_PENDING`] = neu begonnen, aber noch
+    /// nicht gemeldet.
     pub claude_session: String,
     /// Es wurde bereits ein Prompt gesendet, also gibt es etwas zum Fortsetzen.
     pub claude_started: bool,
@@ -624,6 +625,12 @@ pub struct SessionMeta {
     /// leer (vom Nutzer gestartet und nie von einem Agenten beschrieben). Ungültige Werte laden als leer.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_chain")]
     pub agent_chain: Vec<u64>,
+    /// Von einem Chat abgeleitet (seit 3.12.0, #527): ein Chat (oder eine so markierte Sitzung) hat diese Sitzung über
+    /// MCP angelegt oder in sie geschrieben. Agenten darin bekommen höchstens die Stufe Steuern – wie Chats selbst –,
+    /// damit ein Chat nicht über eine Claude-Sitzung zu „Verwalten“ kommt. Fehlt in der Datei, solange `false`; ältere
+    /// Versionen übergehen das Feld.
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool_false")]
+    pub chat_rooted: bool,
     /// Claude-Sitzung (seit 2.3.0): „Neu laden“/„Neu starten“ setzt die Konversation fort (`--resume`) statt eine neue
     /// zu beginnen. Standard an (so verhielt sich der Neustart bisher); fehlt in der Datei, solange es an ist.
     /// Ab 2.4.1 (#302) nur noch Spiegel von `claude_resume_mode` für ältere Versionen: `false` = „Aus“, sonst an.
@@ -857,7 +864,16 @@ pub enum ResumeMode {
     Continue,
     /// Bei jedem Neu laden/Neustart die Konversation aus der Liste des Arbeitsordners auswählen.
     Pick,
+    /// Erster Start neu, ab dem ersten Neu laden/Neustart `claude --resume <eigene Konversation der Sitzung>` (#535).
+    /// Ältere Versionen kennen den Wert nicht und lesen ihn als `Continue` (`claude_continue` bleibt an).
+    Own,
 }
+
+/// Platzhalter in [`SessionMeta::claude_session`], nur im Modus [`ResumeMode::Own`] (#535): Die Sitzung soll eine neue
+/// Konversation beginnen bzw. hat es getan, aber der erste SessionStart fehlt noch. Ein weiterer Start (auch nach einem
+/// Programmstart) beginnt dann wieder neu – anders als bei leerer ID (Hooks aus), die `--continue` bedeutet und hier eine
+/// fremde Konversation des Ordners übernähme. Nie die ID einer echten Konversation (Nil-UUID).
+pub const CONV_PENDING: &str = "00000000-0000-0000-0000-000000000000";
 
 impl ResumeMode {
     /// Aus `claude_continue` (Dateien vor 2.4.1).
@@ -1005,6 +1021,7 @@ impl Default for SessionMeta {
             claude_resume_mode: None,
             claude_opts: Default::default(),
             agent_chain: Vec::new(),
+            chat_rooted: false,
             env: Vec::new(),
             startup: String::new(),
             agent_creator: None,
@@ -2264,6 +2281,7 @@ mod kind_tests {
             (ResumeMode::Off, false, Some(r#""claude_resume_mode":"off""#)),
             (ResumeMode::Continue, true, None),
             (ResumeMode::Pick, true, Some(r#""claude_resume_mode":"pick""#)),
+            (ResumeMode::Own, true, Some(r#""claude_resume_mode":"own""#)),
         ] {
             let mut meta = SessionMeta { id: 2, claude: true, ..SessionMeta::default() };
             meta.set_resume_mode(m);
@@ -2284,6 +2302,12 @@ mod kind_tests {
         assert_eq!((m.id, m.resume_mode()), (3, ResumeMode::Off));
         let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_resume_mode":7}"#).unwrap();
         assert_eq!(m.resume_mode(), ResumeMode::Continue);
+        // #535: „own“ lesen wie „pick“; eine ältere Version kennt den Wert nicht und fällt mit `claude_continue: true`
+        // auf „Fortsetzen“ zurück (hier nachgestellt: unbekannter Wert + `claude_continue`)
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_continue":true,"claude_resume_mode":"own"}"#).unwrap();
+        assert_eq!(m.resume_mode(), ResumeMode::Own);
+        let old_reader: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_continue":true,"claude_resume_mode":"unbekannt"}"#).unwrap();
+        assert_eq!(old_reader.resume_mode(), ResumeMode::Continue);
     }
 
     /// #508: Zusatzordner eines Chats – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen laden als

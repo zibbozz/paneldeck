@@ -325,7 +325,7 @@ Neu in 2.0.0: Fensterleiste mit Reitern, lokale Datenbank mit Sicherungen, Reite
 
 ## 34 · Fensterleiste und Reiter (2.0.0)
 - [ ] **Aussehen:** Oben eine eigene Leiste (Höhe ca. 34 px) mit den Reitern „Terminal Hub“ und „Todo-Liste“ (Symbole, aktiver Reiter hervorgehoben), in der Mitte der Fenstertitel, rechts Minimieren/Maximieren/Schließen; keine zweite Windows-Titelleiste. Die bisherige Oberfläche liegt unverändert darunter.
-- [ ] **Umschalten:** Klick auf den Reiter; `Strg+1` / `Strg+2`; `Alt+Umschalt+1` / `Alt+Umschalt+2` – auch aus einem Terminal heraus (die Taste kommt nicht im Terminal an). Tooltips der Reiter nennen das Kürzel. *Einstellungen → Tastenkürzel* zeigt die vier Einträge und lässt sie ändern.
+- [ ] **Umschalten:** Klick auf den Reiter; `Strg+1` / `Strg+2` (Terminal Hub / Local AI); `Alt+Umschalt+1` … `Alt+Umschalt+5` in der Reihenfolge der Reiter (Terminals, Local AI, Todo, Editor, Zeit; #555) – auch aus einem Terminal heraus (die Taste kommt nicht im Terminal an). Tooltips der Reiter nennen das Kürzel. *Einstellungen → Tastenkürzel* zeigt die vier Einträge und lässt sie ändern.
 - [ ] **Fenster:** Ziehen an der Leiste verschiebt das Fenster; Doppelklick maximiert/stellt wieder her; Ränder und Ecken skalieren (Mauszeiger wechselt); im maximierten Zustand wird nichts am Bildschirmrand abgeschnitten (Inhalt eingerückt); Minimieren/Schließen funktionieren (mit „Beim Schließen in den Tray“ und ohne); der Tray-Wiederherstellen-Weg funktioniert.
 - [ ] **Windows 11:** abgerundete Fensterecken (nicht maximiert); Mauszeiger über dem Maximieren-Knopf zeigt nach kurzer Zeit das **Snap-Layouts-Menü**, ein Klick darin ordnet das Fenster an; Win+Pfeil-Tasten und Aero-Snap an den Bildschirmrändern funktionieren. Unter Windows 10 keine Rundung und kein Flyout, sonst alles gleich.
 - [ ] **Mehrere Monitore / Skalierung:** Fenster auf einen Monitor mit anderer Skalierung ziehen → Leiste und Knöpfe bleiben scharf und klickbar; die Skalierung der Oberfläche (Einstellungen) ändert auch die Leiste mit.
@@ -562,7 +562,7 @@ Vorbereitung: eigener Datenordner. Automatisch: `tools\smoke-mcp.ps1` (Start ohn
 - [ ] **Neues Terminal** → öffnet sich; schließen → wieder der leere Hub.
 - [ ] **Wiederherstellen:** eine Sitzung offen, beenden, neu starten → Sitzung wiederhergestellt, kein zusätzliches Terminal.
 - [ ] **Tooltips der Reiter:** „Strg+Klick: in neuem Fenster öffnen“ (EN: „Ctrl+click: open in a new window“).
-- [ ] **Neues Fenster:** Strg+Klick auf *Terminal Hub* → zweites Fenster (versetzt, gleiche Größe, eigene Fensterleiste, runde Ecken, Titel „Paneldeck (2)“ bzw. „<Sitzung> – Paneldeck (2)“), leerer Hub mit „Noch keine Sitzung in diesem Fenster“; das Hauptfenster bleibt unverändert.
+- [ ] **Neues Fenster:** Strg+Klick auf *Terminal Hub* → zweites Fenster (versetzt, gleiche Größe, eigene Fensterleiste, runde Ecken, Titel „#2 · Paneldeck“ bzw. „#2 · <Sitzung> – Paneldeck“, siehe Abschnitt 163), leerer Hub mit „Noch keine Sitzung in diesem Fenster“; das Hauptfenster bleibt unverändert.
 - [ ] **Eigene Sitzungen:** In Fenster 2 neues Terminal + Teilen → nur in der Seitenleiste von Fenster 2; Tippen landet im richtigen Terminal. Reiterwechsel in Fenster 2 betrifft nur Fenster 2. Ziehen, Doppelklick, Größe ändern, Minimieren funktionieren (kein Snap-Menü an weiteren Fenstern).
 - [ ] **Todo-Fenster:** Strg+Klick auf *Todo-Liste* in Fenster 2 → Fenster 3 mit der Todo-Liste; dort anlegen/ändern → erscheint im Hauptfenster und umgekehrt.
 - [ ] **Sprung über Fenster:** Palette im Hauptfenster, eine Sitzung von Fenster 2 wählen → Fenster 2 kommt mit dieser Sitzung nach vorn; ebenso der Terminal-Chip eines Tickets.
@@ -992,7 +992,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner, ein Chat mit einem
 
 ## 78 · Reiter „Zeit“ (#164, 3.2.0) – Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner (Lautsprecher an). Automatisch: Unit-Tests `time::*` (feste Uhr mit `Europe/Berlin`: Sommer-/Winterzeit, 29. Februar, Countdown-Format, verpasste Wecker, Timer/Stoppuhren über einen „Neustart“, 1000 Einträge je Art), `db` (Migration 10 → 11), `app::time_ui::tests` (jeder Unterreiter ohne Fenster, Klicks, Takt, Zeiterfassung), `chat::tools` (Chats bekommen die Werkzeuge nicht); Smoke-Test Abschnitt „Reiter Zeit“.
-- [ ] **Reiter:** Uhr-Symbol am Ende der Fensterleiste und **Alt+Shift+4** öffnen „Zeit“; Strg+Klick öffnet ihn in einem neuen Fenster (gleiche Daten in beiden). Unterreiter Wecker, Timer, Kalender (siehe Abschnitt 79), Stoppuhren, Weltuhren, Geburtstage; Liste links, Details rechts, Detailbereich in der Breite ziehbar.
+- [ ] **Reiter:** Uhr-Symbol am Ende der Fensterleiste und **Alt+Shift+5** öffnen „Zeit“; Strg+Klick öffnet ihn in einem neuen Fenster (gleiche Daten in beiden). Unterreiter Wecker, Timer, Kalender (siehe Abschnitt 79), Stoppuhren, Weltuhren, Geburtstage; Liste links, Details rechts, Detailbereich in der Breite ziehbar.
 - [ ] **Wecker:** *+ Neuer Wecker* → 07:00 einmalig; Uhrzeit auf in zwei Minuten stellen, Name „Test“ → klingelt pünktlich: Fenster oben (*Schlummern 5 min*, *Aus*, *Zum Reiter „Zeit“*), Klang wiederholt sich, Toast; danach ist der Wecker aus (einmalig). *Schlummern* → nach 5 min erneut; Schlummern-Höchstzahl auf 1 → zweites Schlummern gesperrt. Wochentage (Mo–Fr, Täglich), Schalter in der Liste, Klangwahl mit ▶-Vorschau (eingebaute Klänge und eine eigene MP3 und WAV), fehlende eigene Datei → Hinweis, Standardklang spielt.
 - [ ] **Minimiert / Tray:** Wecker in zwei Minuten, Paneldeck minimieren bzw. in den Tray → klingelt trotzdem, Desktop-Benachrichtigung erscheint; Klingeln endet nach der eingestellten Höchstdauer (Optionen, 1 min testen).
 - [ ] **Verpasst:** täglichen Wecker auf in zwei Minuten stellen, Paneldeck beenden, drei Minuten warten, starten → Hinweis oben im Reiter und Toast „Verpasst: Wecker „…“ HH:MM (Tag)“; *Ausblenden* entfernt ihn; beim nächsten Start nicht noch einmal.
@@ -1007,6 +1007,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner (Lautsprecher an). 
 - [ ] **Agenten:** Stufe Lesen: `list_alarms` … `list_birthdays` gehen, `create_alarm` → `forbidden`; Stufe Steuern: `create_timer {"duration":"1m"}` → Toast „Agent: Timer angelegt …“, klingelt nach einer Minute; `update_timer` mit `reset` beendet das Klingeln; es gibt kein Werkzeug zum Löschen, keins für Weltuhren/Geburtstage außer Lesen.
 - [ ] **Beide Sprachen:** alle Unterreiter, Optionen, Fenster „klingelt“, Rückfrage „buchen?“, Hinweise und Toasts auf Deutsch und Englisch.
 - [ ] **Detailbereich ziehen (#411):** *Zeit* → je Unterreiter (Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage), ohne gewählten Eintrag („Wähle links …“): die linke Kante des rechten Bereichs ganz nach links (700 px Breite), ganz nach rechts (300 px) und dazwischen ziehen, danach das Fenster vergrößern/verkleinern bzw. maximieren → der Bereich ist immer bis zum rechten Fensterrand gefüllt, nie scheint der Desktop dahinter durch.
+
 ## 79 · Kalender im Zeit-Reiter (#164, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner, ein Expertenprojekt mit Sprints/Versionen an, ein paar Tickets mit Fälligkeit (eins mit Uhrzeit), eine Todo-Karte mit Fälligkeit, ein Sprint mit Datum, eine Version mit Fälligkeit, ein Zeiteintrag. Automatisch: `calendar::*` (Cron-Parser/-Auswerter mit Sommerzeit, Schaltjahr, `#`, ODER-Fall; Baukasten; RRULE ↔ Cron; iCal-Rundreise, Bericht, 10-MB-Grenze; Quellen; Erinnerungen; MCP; Migration; Sicherung; 1000 Termine), `app::calendar_ui::tests` (Monat, Woche, Tag, Liste, Dialog ohne Fenster); Smoke-Abschnitt „Kalender (#164)“.
 - [ ] **Öffnen:** Reiter *Zeit → Kalender* → Monatsansicht des aktuellen Monats, heutiger Tag hervorgehoben; nur die Ticket-/Todo-Fälligkeiten sind zu sehen (Sprints, Versionen, gebuchte Zeit aus).
@@ -1027,6 +1028,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner, ein Expertenprojek
 - [ ] **Leistung:** per Python 1000 Termine (davon 200 wiederkehrend) in `cal_events` → Monat/Woche/Liste blättern ruckelfrei.
 - [ ] **Sicherung:** manuelle Sicherung, Termin anlegen, Sicherung wiederherstellen → der neue Termin ist weg, die alten und die Optionen sind da.
 - [ ] **Beide Sprachen:** Ansichten, Dialog, Baukasten-Texte, Warnungen, Optionen, Bericht, Meldungen auf Deutsch und Englisch (Wochentage, Monatsnamen, Datumsformat).
+
 ## 80 · Editor: Menüleiste je Teilung und JSON/XML formatieren (#381, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner; im Arbeitsordner `a.json` (`{"b":1,"a":[1,2]}`), `tsconfig.json` (mit `// Kommentar`), `bad.json` (`{"a": 1,,}`), `doc.xml` (mit Kommentar, CDATA, `xml:space="preserve"`), `notes.txt`, eine JSON-Datei über 25 MB (zur Laufzeit erzeugt) und eine `.editorconfig` mit `indent_style = tab`. Automatisch: `editor_svc::format_job::*` (Auswahl, Fehler-Position, JSONC-Rückfrage, Hintergrund-Lauf, Abbruch), `editor_svc::tools::tests::format_file_checks_op_switch_and_documents`, `editor_svc::settings::tests::format_settings_of_3_2_0_round_trip_and_old_files_load`, `mcp::tests::call_level_of_format_file_depends_on_op`, `chat::tools::tests::format_file_level_follows_the_op`, `chat::plan::tests::gate_allows_only_validating_with_format_file`, `keys::tests::editor_format_keys_avoid_altgr_and_fixed_editor_keys` und die Editor-Tests `menu_bar_opens_menus_greys_entries_and_folds_in_narrow_splits`, `formatting_runs_in_the_background_cancels_and_applies_one_undo_step`, `invalid_content_shows_line_and_column_with_go_to_and_selections_format_alone`, `jsonc_minify_asks_first_and_saving_never_formats_by_itself`, `saving_never_formats_by_itself_and_a_rule_format_is_undone_when_the_save_fails`, `save_doc_runs_builtins_as_one_undo_step_and_formats_only_through_a_rule`, `agent_formatting_is_marked_undoable_and_never_takes_the_keyboard`; Smoke-Abschnitt „Format“ in `tools/smoke-mcp.ps1`.
 - [ ] **Menüleiste:** Jede Teilung zeigt über der Tableiste *Datei · Bearbeiten · Ansicht · Format* (gleicher Stil wie die Tableiste, im hellen und dunklen Theme lesbar). Jedes Menü öffnet per Klick; Kürzel stehen rechtsbündig (*Speichern* Strg+S, *Rechts teilen* = Belegung von `split_r`, *JSON formatieren* Alt+Umschalt+F). Befehle wirken in der Teilung, deren Menü benutzt wurde (zwei Teilungen, Menü der rechten → Aktion dort), danach hat deren Textfeld die Tastatur.
@@ -1049,6 +1051,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner; im Arbeitsordner `
 - [ ] **Chats (wie externe Agenten, standardmäßig aus):** in *Einstellungen → Modelle → Server & Modelle* steht `format_file` ohne Häkchen mit „(standardmäßig aus)“ und fehlt in der Werkzeugliste des Chats. Angehakt, mit offenem Dokument und **ohne** Schalter *Agenten dürfen formatieren*: ein Modell mit Stufe *Nur lesen* bekommt es und kann prüfen (`validate` ohne Freigabe); mit Stufe *Steuern* wird `format` ohne Schalter sofort mit `forbidden` (Name des Schalters) abgelehnt, ohne Freigabe-Frage; mit Schalter fragt `format` erst nach (Freigabe); ohne offenes Dokument fehlt es; im Plan-Modus wird `format` mit `plan_mode` abgelehnt, `validate` läuft.
 - [ ] **Tutorial:** Kapitel „Der Editor“ → Schritt „Menüleiste und Formatieren“ hebt die Menüleiste der Beispieldatei hervor; „Was ist neu“ ab 3.1.0 zeigt ihn.
 - [ ] **Beide Sprachen:** Menütitel und Einträge, Tooltips der ausgegrauten Einträge, Fortschritts- und Meldungsleisten, Rückfrage, Einstellungen, Tastenkürzel-Namen, Palette, Hinweise der Statusleiste auf Deutsch und Englisch.
+
 ## 81 · Umgebungsvariablen je Sitzung (#384, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; Shell-Integration an. Automatisch: Unit-Tests `session_env::tests::*` (Ebenen, Modi, Entfernen, geschützte Namen, Verschlüsselung, Sperren, WSLENV-Kennzeichen, Befehle je Shell samt Quoting, .env, Agenten-Regeln), `app::env_ui::tests::*` (Reiter, Einfügen, Import, Rückfrage), `procs_ui::tests::process_variables_reach_wsl_via_wslenv`.
 - [ ] **Neue Sitzung:** *Neue Sitzung* → Reiter *Umgebung* (auch ohne Claude) → *+ Variable*, `API_URL` = `http://localhost:3000` → *Erstellen* → in PowerShell `$env:API_URL` zeigt den Wert; Kopfzeile `$ 1`, Tooltip „API_URL=http://localhost:3000“.
@@ -1069,6 +1072,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **Chats:** Chats haben keinen Reiter *Umgebung*, kein `$`-Kennzeichen und kein Untermenü *Umgebungsvariablen*.
 - [ ] **Tutorial:** Kapitel „Agenten-Schnittstelle“ → Schritt „Umgebungsvariablen für Agenten“ hebt den Schalter hervor; „Was ist neu“ ab 3.1.0 zeigt ihn.
 - [ ] **Beide Sprachen:** Reiter, Spaltenköpfe, Tooltips, Rückfrage, Kopfzeilen-Tooltip, Kontextmenü, gesperrter Bereich, Einstellungen auf Deutsch und Englisch.
+
 ## 82 · Eigener Hintergrund im Theme (#387, 3.2.0)
 (Nummer vorläufig – beim Merge anpassen.) Testinstanz aus einer Kopie der .exe mit eigenem Datenordner, ein paar Testbilder (großes JPEG > 3840 px, PNG mit Transparenz, WebP, animiertes WebP/APNG, BMP, eine GIF- und eine SVG-Datei). Automatisch: Unit-Tests `theme::background::*` (Dateinamen/Pfade, ungültige Werte, Rundreise), `theme::bake::*` (Modi, Anker, Abstände, Verlauf, Überlagerung, Helligkeit, Unschärfe, Muster, Kennzahlen, Aufbereiten), `theme::bg_files::*` (ZIP, Zip-Slip, Ordner), `theme::checks::*` (Regel „Hintergrund“), `app::backdrop::*` (Entprellen, je Fenster), `app::theme_editor::bg_ui::*`, MCP `theme_get` (`tools/smoke-mcp.ps1`).
 - [ ] **Bild wählen:** Theme-Editor → *Hintergrund* → *Eigener Hintergrund* → Art *Bild* → *Bild wählen …* mit dem großen JPEG → „Bild wird aufbereitet …“, danach Name mit „(neu, wird beim Speichern kopiert)“, Vorschau zeigt das Bild. *Speichern* → `themes/<datei>/<name>.jpg` existiert (längere Seite 3840 px), das Original unverändert; das Fenster zeigt das Bild hinter allem.
@@ -1090,6 +1094,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **Screenshot/MCP:** `screenshot` zeigt den Hintergrund wie im Fenster; `theme_get` liefert `background` (ohne Bilddaten, `mean_brightness`). Doku-Bilder (`tools/docs-shots.ps1`) ohne Hintergrundbild.
 - [ ] **Tutorial:** „Was ist neu“ (3.2.0) zeigt den Schritt „Eigener Hintergrund“ mit dem Schalter *Transparenz reduzieren*.
 - [ ] **Beide Sprachen:** Reiter, Beschriftungen, Tooltips, Hinweise, Meldungen auf Deutsch und Englisch.
+
 ## 83 · Editor: Aktionen beim Speichern (#383, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner, ein Testordner mit ein paar Dateien (`a.json`, `src/b.ts`, eine Datei `100% & it's $x.txt`), Editor mit diesem Ordner als Wurzel. Automatisch: Unit-Tests `save_actions::*` (Datenformat, Abgleich/Reihenfolge/Stopp-Schalter, Auslöser je Herkunft, Quoting je Shell mit unangenehmen Namen, Warteschlange, Zeitlimit/Abbrechen, Kopieren, Export/Import), `app::save_actions_ui::*` (MCP ohne Befehle/Werte, Bericht für `editor_save`) und `app::save_actions_dialog::*` (Regel-Dialog ohne Fenster, Ziehen, Eingabeprüfung).
 - [ ] **Einstellungen:** *Einstellungen → Editor → Aktionen beim Speichern*: Hauptschalter aus (ab 3.4.0; einschalten, siehe 95), „Parallel“ 2, Text „Noch keine Regeln …“. *+ Regel* öffnet den Dialog; Muster-Regel `*.json` im Testordner mit *Leerraum am Zeilenende entfernen* + *Zeilenumbruch am Ende* speichern → Zeile in der Liste; `save-actions.json` im Datenordner.
@@ -1110,6 +1115,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner, ein Testordner mit
 - [ ] **Beenden:** während ein `Start-Sleep 30` läuft Paneldeck beenden → Rückfrage mit der Regel, *Alle stoppen* beendet und schließt.
 - [ ] **MCP:** `list_save_actions` (Stufe Lesen) zeigt Regeln mit Arten und letztem Ergebnis, ohne Befehlszeilen, Ziele, Texte oder Werte.
 - [ ] **Beide Sprachen:** Einstellungen, Dialog, Test-Ansicht, Ausgabe, Statusleiste, Toasts und Kontextmenü auf Deutsch und Englisch.
+
 ## 84 · Editor: Vergleich und Änderungsmarken (#385, 3.2.0)
 
 Vorbereitung: Ordner mit einem git-Repository öffnen (eine Datei committet, eine Änderung gestagt, eine weitere ungestagt) und einen Ordner ohne git.
@@ -1140,6 +1146,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner; im Arbeitsordner `
 - [ ] **Umgebung:** Minimap an → Leiste endet links der Minimap, Minimap und senkrechte Leiste (auch ihre untere Ecke) unverändert bedienbar; Zeilennummern, Suchleiste (Strg+F) und Statusleiste unverändert; zwei und drei Teilungen (rechts/unten) → jede Teilung hat ihre eigene Leiste und rollt für sich, auch bei derselben Datei in zwei Teilungen.
 - [ ] **Große Datei:** die 25-MB-Datei öffnen (Modus für große Dateien) → Leiste erscheint nach kurzer Zeit; Rollen, Tippen und Ziehen bleiben flüssig (kein Stocken je Tastendruck); ganz rechts = Ende der 5 000-Zeichen-Zeile. Eine Datei mit einer einzigen 2-Mio.-Zeichen-Zeile → Ende-Taste springt flüssig ans Ende, Griff ganz rechts.
 - [ ] **Tutorial:** Kapitel „Der Editor“ → Schritt „Waagerechte Bildlaufleiste“ hebt das Textfeld der Beispieldatei hervor; „Was ist neu“ ab 3.1.0 zeigt ihn. Texte von Schritt, Anleitung (`docs/*/editor.md`) auf Deutsch und Englisch.
+
 ## 86 · Freigabe-Fragen: „Öffnen“ zuerst, Ja/Nein ohne Farbe, Anfrage sichtbar (#390, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; Claude Code mit Standard-Rechtemodus (fragt vor Bash/Edit), Hooks eingerichtet; ein Chat mit lokalem Modell (Stufe *Steuern*, *Vor Schreib-Aktionen nachfragen* an). Grundsatz: Die Karte zeigt nie eine Anfrage, die vielleicht nicht die gefragte ist – im Zweifel die Unsicherheit und nur *Öffnen*. Automatisch: `app::inbox_ui::tests::*` (Reihenfolge und Farben, kein Fokus/Enter auf Ja, Tab zuerst auf Öffnen, mehrere Kandidaten gleichrangig, „vermutlich“, ohne Anfrage/leere Anfrage, Anfang+Ende mit verborgenen Zeichen, Polster und ⏎, Markup bleibt Text, Sperre, Chat-Freigabe), `hooks::tests::pre_tool_use_forwards_a_short_summary_of_the_request`, `…::tool_details_are_sanitized_and_capped`, `…::compact_text_collapses_padding_and_shows_newlines`, `…::the_tool_log_offers_only_plausible_calls_as_equals`, `…::the_screen_confirms_the_request_only_in_the_dialog`, `app::claude_status::tests::a_permission_question_knows_the_requested_command`, Chat-/Plan-/Theme-Vorschau-Tests.
 - [ ] **Karte (Claude, sicher):** Claude in einer Sitzung `cargo test` ausführen lassen, Fenster auf eine andere Sitzung → Karte „Wartet auf dich“: Name, **Bash** (Festbreitenschrift), „aus der Sitzung“ (Tooltip: nicht vertrauenswürdig) und nach spätestens 1 s „stimmt mit dem Terminal überein“, darunter gedämpft der Befehl. Knöpfe: **Öffnen** (Akzentfarbe), **Ja**, **Nein** (ohne Farbe); Hover: „Sitzung anzeigen …“, „Sendet Enter (Standardauswahl „Ja“)“, „Sendet Esc“. Hell-/Dunkel-Theme und eine andere Akzentfarbe: Öffnen gut lesbar.
@@ -1158,6 +1165,7 @@ Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Schein-`USERPRO
 - [ ] **Benachrichtigung/Tray/Titel:** Toast nennt wie bisher nur „Claude needs your permission to use Bash“; Fenstertitel „(1) …“ und Tray-Tooltip unverändert.
 - [ ] **Nicht gespeichert:** Während eine Frage offen ist, Paneldeck beenden → `state.json` enthält weder Befehl noch Pfad der Anfrage.
 - [ ] **Beide Sprachen:** Karte („Öffnen/Ja/Nein“, „aus der Sitzung“/„vom Modell“, „stimmt mit dem Terminal überein“, „vermutlich …“, „Einer von N Aufrufen …“, „N Zeichen verborgen …“, Tooltips, Chat-Hinweise) auf Deutsch und Englisch.
+
 ## 87 · Zugriff je Projekt, private Einträge, Papierkorb (#386, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner (nie der echte), Agenten-Stufe *Steuern*, Expertenmodus an, zwei Seitenleisten-Projekte („Alt“ von vor dem Update bzw. das erste Projekt, „Neu“ frisch angelegt), ein Ticket-Projekt `PAN` mit ein paar Tickets und Kommentaren, ein paar Todo-Karten mit Tags. Für Agenten-Schritte: eine Claude-Sitzung (oder `paneldeck.exe mcp` aus einem Terminal) in „Alt“ und ein externer Agent (MCP aus einem Programm außerhalb von Paneldeck). Automatisch: `access::*` (Regeln), `planning::access` (Migration 12 → 13, privat, Herkunft, Papierkorb), `planning::agent::scope`, `chat::tools` (niedrigere Stufe von Modell und Projekt), `sysprompt`, `chat::master_prompt`; Smoke-Abschnitt „Zugriff je Projekt (#386)“.
 - [ ] **Update ohne Änderung:** Datenordner einer 3.1.x-Version übernehmen, starten → *Einstellungen → Agenten → Zugriff → Zugriff je Projekt*: alle Projekte, *Allgemein (ohne Projekt)* und alle Ticket-Projekte stehen auf *Wie global* + *Für alle*; ein Agent sieht dieselben Sitzungen und Tickets wie vorher; Sicherung der Datenbank vor der Migration liegt im Sicherungsordner.
@@ -1215,6 +1223,7 @@ Voraussetzung: zwei WSL-Distributionen (z. B. *Ubuntu* = Standard, *Debian*), Gi
 - [ ] **Vergleich mit WSL-Dateien:** WSL-Datei → *Datei → Vergleichen mit → Gespeicherter Stand / HEAD / Datei …* (auch eine zweite WSL-Datei) und im Baum zwei WSL-Dateien vergleichen → kein Einfrieren beim Klick (auch bei gestoppter WSL-VM), der Vergleich füllt sich im Hintergrund; *Revision …* mit freier Eingabe `nichtda` in einem WSL-Repository → der Vergleich zeigt die Meldung von git statt vorher zu prüfen.
 - [ ] **Umgebung „Pfad umrechnen“ live:** WSL-Sitzung, Variable `PROJ = C:\work` mit *WSL: als Pfad umrechnen* → *Jetzt setzen* tippt `export PROJ='/mnt/c/work'`; Wert `\\wsl.localhost\Debian\x` in einer Ubuntu-Sitzung → Warnung „PROJ: Pfad nicht umgerechnet, Wert unverändert – …“ in der Rückfrage, der Wert wird unverändert gesetzt.
 - [ ] **Chat aus WSL, Sicherungen:** *Einstellungen → Daten & Sicherung → Sicherung → Ordner* einen eigenen Sicherungsordner außerhalb des Datenordners wählen; Chat mit Ordner in WSL (`\\wsl.localhost\Ubuntu\home\<u>\proj`) → `read_file` auf `/mnt/c/.../paneldeck-*.db` im Sicherungsordner, auf den Datenordner und auf `/mnt/c/Users/<u>/.ssh` liefert `blocked`; ein Chat mit dem Sicherungsordner als Ordner hat keine Datei-Werkzeuge (`blocked`).
+
 ## 89 · Werkzeuge nachladen in kleinen Kontexten (#393, 3.2.0)
 Testinstanz aus einer Kopie der .exe mit eigenem Datenordner und Projektordner, zwei Terminal-Sitzungen; ein lokales kleines Modell mit Werkzeugen (z. B. Ollama `qwen3:8b` oder `llama3.1:8b`) mit *eigener* Kontextlänge **8192** (Einstellungen → Modelle → Server & Modelle), alternativ ein OpenAI-kompatibler Server ohne gemeldete Länge (LM Studio, llama.cpp `--jinja`). Automatisch: Unit-Tests `chat::more_tools::tests::*`, `chat::master_prompt::tests::the_compact_prompt_fits_into_8192_with_room_left`, `more_allowed_tools_do_not_grow_the_compact_request`, `chat::llm_backend::tests::a_tool_loaded_with_more_tools_is_listed_in_the_next_compact_request`, `small_contexts_get_the_compact_prompt_and_large_ones_the_full_prompt`, `chat::session::tests::more_tools_*`, `chat::tools::tests::new_tools_are_off_by_default_and_can_be_checked_per_model`, `checked_time_and_calendar_tools_are_offered_to_chats_by_level`, `checked_diff_and_save_action_list_are_read_tools`, `project_access_extension_is_off_by_default_and_follows_its_switches`, `chat::master_prompt::tests::all_default_off_tools_checked_still_give_a_working_prompt`, `llm::config::tests::enabled_tools_are_optional_and_additive`, `app::models_ui::tests::model_row_controls_change_the_model_config`, `app::tutorial::tests::the_model_level_step_names_the_off_by_default_mark`, `chat::plan::tests::plan_instructions_fit_into_small_contexts`.
 - [ ] **Vorschau:** Einstellungen → Modelle → Server & Modelle → Prompt-Vorschau für das Modell (8K) → „Kurzfassung“; im Abschnitt *Tools* steht „… more tools are not listed: call `more_tools` for their names …“; Token-Zahl bei *Steuern* + Expertenmodus mit allen Werkzeugen höchstens etwa die Hälfte von 6144 (3.1.0: fast voll). Mit eigener Kontextlänge 65536 → volle Fassung wie in 3.1.0, **kein** `more_tools`, jedes Werkzeug mit eigenem Abschnitt.
@@ -1661,6 +1670,7 @@ Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigen
 - [ ] **Keine Ruckler:** in einer großen CSS-Datei (einige tausend Zeilen) und in `app.ts` flüssig tippen und den Cursor bewegen → kein Stocken; im Fenster *Language Server* (Mitschnitt an) kommen Anfragen für Vorkommen/Tags erst nach der Ruhe des Cursors, Farben erst nach der Tipp-Pause, nie je Taste.
 - [ ] **Server ohne die Fähigkeiten:** Dateien, deren Server sie nicht meldet (z. B. `.bat` mit paneldeck-ls, JSON) → nichts davon, keine Fehler im Protokoll; ein hängender Server (Zeitgrenze) lässt den Editor bedienbar.
 - [ ] **Einstellungen und Daten:** *Einstellungen → Editor → Smart-Modus* hat die vier Schalter (Vorkommen hervorheben an, HTML-Tags gemeinsam umbenennen an, Formatieren beim Tippen **aus**, Farbvorschau an) mit deutschem und englischem Text, Suche (Strg+F in den Einstellungen) findet sie; *Zurücksetzen* stellt sie her; `settings.json` → `editor.smart` enthält `document_highlight`, `linked_editing`, `on_type_formatting`, `color_preview`; eine ältere `settings.json` ohne diese Felder läuft mit den Standards.
+
 ## 117 · Emmet mit Tab (#444, 3.5.1)
 
 Vorbereitung: Test-Build aus einer **Kopie** (`E:\paneldeck-test\…`) mit eigenem Datenordner, daneben ein **Sprachpaket** mit `emmet-language-server` (Paket aus dem 3.5.1-Bau; ohne Paket nur die Punkte „Ohne Sprachpaket“). Testordner mit `t.html`, `t.css`, `t.scss`, `t.less`, `t.php`, `t.xml`, `t.md`, `t.tsx` und `.git`-Ordner als Projektwurzel; Ordner als vertrauenswürdig markieren, die Dateien in den Modus **Smart** schalten (Statusleiste). Merke: *Rückgängig* = Strg+Z.
@@ -2096,7 +2106,7 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner (`E:\paneldeck-test\...`), 
 
 Vorbereitung: Kopie der .exe mit eigenem Datenordner, ein llama.cpp-Server mit einem kleinen GGUF-Modell und (wenn vorhanden) ein Ollama-Server; zwei Projekte, in einem davon zwei Chats (einer im Agentenmodus) und ein Terminal. Alte Datenordner aus 3.8.0 (Chats im Layout, abgedockte Chats, Fenster mit Chats) einmal mitprüfen.
 
-- [ ] **Reiter:** Fensterleiste zeigt den Reiter **Local AI** mit Chip-Symbol an zweiter Stelle (nach Terminal Hub); Klick, **Alt+Umschalt+5** und das Kürzel aus *Einstellungen → Tastenkürzel* öffnen ihn; Alt+Umschalt+1–4 wechseln weiter wie bisher. Tooltip in beiden Sprachen.
+- [ ] **Reiter:** Fensterleiste zeigt den Reiter **Local AI** mit Chip-Symbol an zweiter Stelle (nach Terminal Hub); Klick, **Alt+Umschalt+2**, **Strg+2** und das Kürzel aus *Einstellungen → Tastenkürzel* öffnen ihn; Alt+Umschalt+3/4/5 = Todo/Editor/Zeit (#555). Tooltip in beiden Sprachen.
 - [ ] **Pillen:** *Chats · Modelle · Prompts · Wissen* in dieser Reihenfolge, **keine** Pillen *Bilder*/*Galerie* (kommen mit 3.10.0). **Alt+1 … Alt+4** (macOS Cmd) und **Strg+Bild↓/↑** wechseln (ringsum); Alt+5/Alt+6 tun nichts; im Terminal Hub wirken Alt+1 … 4 nicht als Ansichtswechsel. Fenster schmal ziehen → Pillen werden zu Symbolen, Zähler als Punkt.
 - [ ] **Zähler:** Ein Chat wartet auf eine Freigabe → Pille *Chats* mit gelber Zahl, Punkt am Reiter-Symbol in der Fensterleiste (auch aus dem Terminal Hub sichtbar); nach der Entscheidung weg. Wissen indexiert → Pille *Wissen* mit Prozent.
 - [ ] **Terminal Hub nur Terminals:** Seitenleiste und Layout des Hubs zeigen keine Chats mehr, der Bücher-Knopf ist weg; der Knopf **Neuer Chat** im Hub bleibt, nach „Anlegen“ springt Paneldeck in Local AI → Chats mit dem neuen Chat. Alter Datenordner: Chats aus dem Layout bzw. abgedockte Chats erscheinen in Local AI, das Layout behält nur die Terminals, nichts geht verloren (`chats/*.json` unverändert).
@@ -2451,7 +2461,390 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner (Datenordner von 3.10.0 mit
 - [ ] **MCP `create_session {template: "Web"}`:** → `bad_args` „This template has its own start commands – not allowed via MCP …“ (deutsche Oberfläche: deutscher Text), keine Sitzung angelegt; auch mit `claude: true` abgelehnt. Startbefehl `claude --dangerously-skip-permissions` → Meldung nennt „dangerously“/„bypassPermissions“. Vorlage ohne Startbefehle startet wie bisher (Sitzung ohne Startbefehl).
 - [ ] **Tutorial:** *Was ist neu* ab 3.10.0 enthält *Startbefehle in Vorlagen*; der Schritt öffnet den Editor einer neuen Terminal-Vorlage (ohne Claude) und hebt das Feld hervor; *Weiter*/*Beenden* schließt den von der Tour geöffneten Editor, ohne etwas zu speichern; ein vorher selbst geöffneter Editor bleibt offen.
 
-## 152 · Editor: Faltung (#443, 3.13.0)
+## 152 · Lokaler KI-Chat: Text markieren und kopieren (#539, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner, ein Chat mit einer Antwort aus mehreren Absätzen, Liste, Codeblock und Tabelle (z. B. Echo-Modell oder gespeicherter Chat), dazu eine eigene Nachricht und ein Werkzeugaufruf. Per **Maus/Tastatur**.
+
+- [ ] **Markieren:** Mit gedrückter Maustaste über einen Absatz der Antwort ziehen → Text hell markiert (I-Balken beim Überfahren). Von der Mitte eines Absatzes bis in den übernächsten Absatz ziehen, durch Liste und Überschrift → alles dazwischen markiert. Doppelklick = Wort, Dreifachklick = Zeile. Auch in Zitat, Tabellenzelle, Codeblock, eigener Nachricht und aufgeklappten Werkzeug-Parametern/-Ergebnissen.
+- [ ] **Strg+C:** Markierung → Strg+C → in einem Texteditor einfügen: genau der markierte Text (Absätze durch Zeilenumbruch getrennt). Das Eingabefeld des Chats bleibt unverändert.
+- [ ] **Rechtsklick:** Rechtsklick in die Markierung → Menü *Kopieren* (aktiv) und *Nachricht kopieren*; die Markierung bleibt sichtbar. *Kopieren* → Einfügen liefert die Markierung. Ohne Markierung ist *Kopieren* grau. *Nachricht kopieren* liefert den Markdown-Quelltext der ganzen Nachricht (Assistent und eigene Nachricht). Deutsch: *Kopieren* / *Nachricht kopieren*.
+- [ ] **Klick in leeren Raum:** Klick neben/unter eine Nachricht im Verlauf → Eingabefeld hat den Fokus (#187). Ein Ziehen, das Text markiert, ändert den Fokus nicht ungewollt und löst keinen Fokus-Klick aus.
+- [ ] **Nichts kaputt:** Codeblock-Knopf *Kopieren*, Links (Klick öffnet), Bild-Platzhalter `[Image#1]` in der eigenen Nachricht (Klick öffnet das Popup), ↻ und ✎ funktionieren wie vorher. Beim Scrollen mit Markierung keine Fehldarstellung (die Markierung verschwindet höchstens, wenn ein Ende aus dem Bild scrollt).
+- [ ] **Editor-Markdown-Ansicht:** Text lässt sich markieren und kopieren; lokale Links, *Kopieren* an Codeblöcken, Bilder, Tabellen und Anker-Sprünge wie bisher.
+
+## 153 · App-Befehle und Stufe „Verwalten“ (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, Expertenmodus an, ein Ticket-Projekt *PAN* (mit Status, Typ *Task* mit Workflow und Feldern) und ein zweites Ticket-Projekt *OTHER*, MCP-Brücke aus einem Terminal der Testinstanz (Agent mit Heimatprojekt) und eine von außen. Die MCP-Punkte deckt zum Teil der Smoke-Test ab (`tools/smoke-mcp.ps1`, Abschnitt „App-Befehle (#527)“); die übrigen von Hand per JSON-RPC.
+
+**MCP:**
+
+- [ ] **Liste:** Stufe *Steuern* → `tools/list` enthält `list_app_commands` und `run_app_command`. `list_app_commands` liefert alle Befehle mit `id`, `area`, `level`, `expert_only`, `summary`, `params`, `available`; `your_level` = `control`, `mode` = `expert`; `tickets.type.create` hat `level: manage` und `available: false`; `never_for_agents` ist eine Liste. Filter: `{query: "quick_action"}` nur die vier `tickets.quick_action.*`, `{query: "quick action"}` zusätzlich `tickets.schema.get` (Suche auch in der Beschreibung); `{area: "tickets", level: "read"}` nur `tickets.schema.get`; `{include_params: false}` ohne `params`; `{level: "root"}` und `{x: 1}` → `bad_args`. Einfacher Modus (Expertenmodus aus) → alle `available: false`, `run_app_command` mit `tickets.schema.get` → `wrong_mode`.
+- [ ] **Lesen:** Stufe *Nur lesen* → `run_app_command {command: "tickets.schema.get", args: {project: "PAN"}}` liefert Status, Typen (Felder, Workflow, Übergänge, Quick Actions), Verknüpfungstypen, Feldarten und Icons, `project.agent_level`; Projekt *Aus* → `project_locked` (das Projekt wird nicht genannt).
+- [ ] **Steuern reicht nicht:** Stufe *Steuern* → `tickets.type.create` → `forbidden`, Grund `manage_level` (Text nennt Einstellungen → Agenten → Zugriff); nichts angelegt.
+- [ ] **Verwalten nur ausdrücklich:** globale Stufe *Verwalten*, *PAN* auf *Wie global* → `tickets.type.create` in PAN weiterhin `forbidden`/`manage_level`; `get_capabilities.level` = `manage`, `list_projects` zeigt für PAN `agent_level: control`. *PAN* auf *Verwalten* (Zugriff je Projekt) → `tickets.type.create {project: "PAN", name: "Bug"}` legt den Typ an (`undo: null`, `undo_note`), ein Hinweis mit dem Agenten als Quelle erscheint, `mcp-log.jsonl` hat den Aufruf. *OTHER* bleibt *Wie global* → dort `manage_level`. Globale Stufe zurück auf *Steuern* → auch in PAN `manage_level` (die globale Stufe bleibt Obergrenze).
+- [ ] **Agent im Terminal:** Agent in einer Sitzung des Seitenleisten-Projekts *S*, PAN mit *S* verknüpft, *S* auf *Verwalten* → Änderungen in PAN gehen; Agent von außen ohne *Für alle* → `project_locked`.
+- [ ] **Allgemein:** `tickets.link_type.create {name_out: "blocks2", name_in: "is blocked by 2"}` → `manage_level`, solange *Allgemein* nicht ausdrücklich auf *Verwalten* steht; danach angelegt.
+- [ ] **Projekt anlegen:** `tickets.project.create` braucht *Verwalten* im Heimatprojekt **und** den Schalter *Agenten dürfen Projekte anlegen* (aus → `forbidden` mit `switch_off`); von außen (ohne Sitzung) → `forbidden`. Das neue Projekt ist gesperrt (*Aus*) und mit dem Heimatprojekt verknüpft.
+- [ ] **Undo:** `tickets.type.update {type: <Task>, name: "Aufgabe", color: "#aa0000"}` → Antwort hat `undo` = `[{command: "tickets.type.update", args: {type, name: "Task", color: <alt>}}]`; dieses `undo` per `run_app_command` ausführen → Name und Farbe wie vorher (Fenster *Projekt-Einstellungen* zeigt es nach dem Neuladen). Ebenso `tickets.status.reorder` und `tickets.workflow.set_transition` (undo stellt Reihenfolge bzw. Übergänge her).
+- [ ] **Nie für Agenten:** `tickets.status.delete`, `tickets.type.delete`, `settings.set`, `access.set_level`, `tickets.project.lock`, `tickets.ticket.set_private`, `hooks.disable`, `mcp.token`, `app.update` → jeweils `forbidden`, Grund `never_for_agents`, auch mit *Verwalten*; nichts geändert.
+- [ ] **Keine Verluste:** Workflow eines Typs mit Tickets in einem Status außerhalb der neuen Auswahl ausschalten bzw. Status abwählen → abgelehnt, Werte bleiben; Auswahlwert eines Felds entfernen, den ein Ticket nutzt → abgelehnt. Quick Action der Art „Sitzung starten“ anlegen/ändern/duplizieren → `forbidden`.
+- [ ] **Unbekannt/Parameter:** `tickets.nope` → `not_found`/`unknown_command` mit ähnlichen Kennungen; unbekannter Parameter, fehlender Pflichtparameter, falscher Typ → `bad_args` mit Befehl und Feld.
+- [ ] **Chats:** Modell-Einstellungen bieten weiter nur *Aus/Lesen/Steuern*; `settings.json` von Hand `"level":"Manage"` beim Modell → wird als *Steuern* gelesen. `list_app_commands`/`run_app_command` stehen für Chats standardmäßig aus (anhakbar); angehakt und *PAN* auf *Verwalten* → ein Struktur-Befehl des Chats → `forbidden`/`manage_level`. Plan-Modus: `run_app_command` gilt als schreibend (`plan_mode`).
+- [ ] **Kein Orakel (Review #544):** globale Stufe *Verwalten*, PAN auf *Verwalten*, *SEC* gesperrt → `tickets.type.update {type: <Typ in SEC>, name: "X"}` und `{type: 987654, …}` → beide `not_found` mit demselben Text (nur die Zahl anders); ebenso für `field`, `status`, `quick_action`. `tickets.schema.get {project: "SEC"}` → `project_locked`, und der Hinweis *Freigeben …* erscheint unten rechts.
+- [ ] **Nie-Liste, Umwege (Review #544):** `sessions.prompt.approve`, `projects.unlock`, `tickets.ticket.set_public`, `tickets.trash.empty`, `app.autoupdate.set`, `app.self.update` → `forbidden`/`never_for_agents`; alle Befehle aus `list_app_commands` laufen weiter (höchstens `bad_args` ohne Parameter).
+- [ ] **Chat-Deckel (Review #544):** globale Stufe *Verwalten*, PAN auf *Verwalten*; ein Chat (Modell auf *Steuern*, `create_session` angehakt) legt per `create_session` ein Terminal an → ein Agent darin (z. B. `paneldeck mcp` in dieser Sitzung) bekommt `get_capabilities.access` höchstens `control`, `tickets.type.create` → `manage_level`; ebenso eine bestehende Sitzung, in die der Chat mit `send_text` geschrieben hat. Nach einem Neustart unverändert; Kontextmenü *Agenten-Kette zurücksetzen* (auch ohne Kette sichtbar) hebt es auf. Eine Sitzung, die ein Agent in einer Nutzer-Sitzung anlegt, bleibt bei *Verwalten*.
+- [ ] **Wartung schreibt:** mit `PANELDECK_TEST_MAINT_BUSY=1` → `run_app_command` mit einem Verwalten-Befehl → `busy` mit `retry_after_ms`; `tickets.schema.get` liest weiter.
+
+**Maus/Tastatur:**
+
+- [ ] **Einstellungen → Agenten → Zugriff:** vier gleich breite Knöpfe *Aus*, *Nur lesen*, *Steuern*, *Verwalten* mit Hinweistext; *Verwalten* zeigt die Warnung zu *Steuern* und zusätzlich den Hinweis „„Verwalten“ wirkt nur in Projekten, die du ausdrücklich …“ (Englisch: “Manage” only applies …). Die Stufe steht sofort in `settings.json` (`"mcp_level":"Manage"`). Der Abschnitt zur Werkzeug-Gruppe (Expertenmodus) nennt, dass Typen, Felder, Workflows, Quick Actions und Projekte nur mit „Verwalten“ geändert werden.
+- [ ] **Titelleiste:** bei *Verwalten* zeigt der MCP-Chip `MCP · ◆` (Tooltip „verwalten“/“manage”), bei *Steuern* weiter `MCP · ●`, bei *Nur lesen* `MCP · ◔`.
+- [ ] **Zugriff je Projekt:** die Auswahl bietet *Wie global*, *Aus*, *Nur lesen*, *Steuern*, *Verwalten* (Seitenleisten-Projekte, Ticket-Projekte, *Allgemein* und der Dialog *Agenten-Zugriff …* im Kontextmenü eines Projekts); die Wahl bleibt nach Neustart erhalten.
+- [ ] **Ältere Version:** Datenordner mit `"mcp_level":"Manage"` in einer 3.11.0 öffnen → Stufe *Aus* (kein Absturz, Datei sonst unverändert gelesen).
+- [ ] **Englisch/Deutsch:** alle neuen Texte (Knopf, Hinweise, Titelleisten-Tooltip, Fehlermeldungen `manage_level`/`never_for_agents`/`unknown_command`) in beiden Sprachen.
+- [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Stufe „Verwalten“* direkt nach *Die Stufen* hebt den Knopf *Verwalten* hervor; *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+
+## 154 · App-Befehle: Sitzungsbaum und Prozessliste (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`; Seitenleisten-Projekte *S* (Baumansicht an, Ordner `a/b`, `c`, darin je eine Sitzung) und *X* (gesperrt), eine Sitzung mit offener Freigabe-Frage (Claude, Status `approval`), zwei Einträge der Prozessliste (*api* in *S*, *web* ohne Projekt), eine Terminal-Vorlage *T*; MCP-Brücke aus einem Terminal von *S*. Gilt in beiden Todo-Modi.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "sessions"}` → zehn Befehle, `{area: "processes"}` → zwei, alle mit `expert_only: false` und im einfachen Modus `available` nach Stufe.
+- [ ] **Ordner lesen:** Stufe *Nur lesen* → `run_app_command {command: "sessions.folder.list"}` liefert Projekt *S*, `tree_view: true`, Ordner `a`, `a/b`, `c` mit Farbe, `collapsed` und Sitzungen, `top_level`; `{project: "X"}` und `{project: "Gibtsnicht"}` → beide `not_found` mit demselben Text (nur der Name anders); `{project: "<Kennung von X>"}` ebenso.
+- [ ] **Steuern:** Stufe *Steuern* → `sessions.session.set_color {session, color: "#aa0000"}` und `sessions.session.set_tags {session, tags: "api, #dev"}` ändern Farbe/Tags (Seitenleiste), Antwort mit `undo`; `undo` ausführen → wie vorher. Sitzung mit Freigabe-Frage → `permission_pending`; Sitzung der eigenen Agenten-Kette → `forbidden`/`agent_chain`; Administrator-Sitzung → `admin_profile`; Sitzung in *X* und Sitzung 987654 → beide `not_found` mit demselben Text.
+- [ ] **Verwalten nur ausdrücklich:** globale Stufe *Verwalten*, *S* auf *Wie global* → `sessions.folder.create {path: "neu/sub"}` → `forbidden`/`manage_level`; *S* auf *Verwalten* → angelegt (`undo: null`, `undo_note`), Hinweis „Agent …: Ordner angelegt: neu/sub“, nach Neustart noch da.
+- [ ] **Ordner ändern:** `sessions.folder.rename {folder: "a", name: "z"}` → `z`, `z/b`, Sitzungen wandern mit; `sessions.folder.move {folder: "z", parent: "c"}` → `c/z/b`; in sich selbst bzw. auf einen vorhandenen Namen → `bad_args`; `sessions.folder.set_color {folder: "c", color: null}` entfernt die Farbe; jedes `undo` stellt den alten Stand her. Ordner-Vorgaben (Arbeitsordner, Profil) bleiben unverändert.
+- [ ] **Sitzung einsortieren:** `sessions.session.move {session, folder: "c"}` → Sitzung im Ordner *c*; `folder: ""` → oberste Ebene; unbekannter Ordner → `not_found`; Stufe *Steuern* → `manage_level`.
+- [ ] **Projekt/Vorlage:** `sessions.project.rename {name: "S2"}` → Seitenleiste zeigt *S2*; Name eines anderen sichtbaren Projekts → `bad_args`; Name des gesperrten *X* → geht (kein Hinweis auf *X*). `sessions.template.rename {template: "T", name: "T2"}` → `manage_level`, solange *Allgemein* nicht auf *Verwalten* steht; danach umbenannt (Vorlagen-Liste), vorhandener Name → `bad_args`. Vorlagen-Editor oder Start-Rückfrage einer Vorlage offen (auch in einem zweiten Fenster) → `busy`, nichts umbenannt; nach dem Schließen geht es.
+- [ ] **Geschützte Sitzungen im Ordner:** Ordner mit der Sitzung mit Freigabe-Frage (bzw. einer Sitzung der eigenen Agenten-Kette, einer Administrator-Sitzung – auch in einem Unterordner) → `sessions.folder.rename`/`.move` → `permission_pending` bzw. `agent_chain`/`admin_profile` mit der Sitzungsnummer, Ordner unverändert.
+- [ ] **Zeichen und Grenzen:** `sessions.folder.create {path: "a‮b"}`, `sessions.session.set_tags {tags: "x​y"}`, `sessions.project.rename {name: "S⁦"}`, `processes.process.set_group {group: "g‮"}` → je `bad_args` („keine Steuer- oder Formatzeichen“), nichts geändert; Ordnername mit 61 Zeichen → `bad_args`; über 200 Ordner im Projekt → `bad_args`.
+- [ ] **Prozesse:** *S* auf *Verwalten* → `processes.process.rename {process: "api", name: "backend"}` und `processes.process.set_group {process: "backend", group: "stack", order: 2}` → Prozessliste zeigt Namen und Gruppe, `processes.json` geändert (Befehl, Ordner, Shell, Variablen, automatischer Start unverändert); *web* (ohne Projekt) → `manage_level`, solange *Allgemein* nicht auf *Verwalten* steht; Prozess eines gesperrten Projekts und `process: 987654` → derselbe `not_found`-Text (nennt nur sichtbare Prozesse); Umbenennen in den Namen eines unsichtbaren Prozesses → geht (kein Hinweis). `start_process {group: "stack"}` bzw. `stop_process` antworten in derselben Form (`processes`, `note`; Stoppen in umgekehrter Reihenfolge), gleich ob der Gruppe auch ein Prozess eines gesperrten Projekts angehört; dieser wird nicht gestartet.
+- [ ] **Nie:** `sessions.folder.delete`, `processes.process.set_autostart`, `processes.process.set_env`, `sessions.trash.empty` → `forbidden`/`never_for_agents`; `processes.process.set_command`, `sessions.template.save` → `not_found`/`unknown_command`.
+- [ ] **Chats:** Chat (Modell *Steuern*, `run_app_command` angehakt) → `sessions.session.set_color` geht, `sessions.folder.create` → `manage_level`; mit `session` = auslösende Sitzung → abgelehnt (Umweg-Schutz).
+- [ ] **Protokoll:** Einstellungen → Agenten → Aufrufprotokoll bzw. `mcp-log.jsonl` nennt bei `run_app_command` die Kennung des Befehls (z. B. `sessions.folder.create`).
+- [ ] **Profil `sessions` (Abschluss-Durchgang):** Brücke mit `--tools sessions` → `tools/list` enthält `list_app_commands` und `run_app_command`; `sessions.folder.list` läuft. Mit `--tools core` fehlen beide.
+- [ ] **Zeichen (eine Prüfung für alle Bereiche):** `sessions.folder.create {path: "⚠️ Build"}` (Emoji mit U+FE0F) geht; `{path: "a\u{FE0F}b"}` und ein Name mit Familien-Emoji (ZWJ) → `bad_args`. Gleiches Verhalten bei `todo.tag.update`, `knowledge.base.rename`, `themes.theme.rename`.
+
+**Maus/Tastatur:**
+
+- [ ] **Seitenleiste:** nach den MCP-Änderungen zeigt die Baumansicht Ordner, Farben, Tags und Sitzungen sofort richtig; Rechtsklick auf Ordner/Sitzung bietet dieselben Aktionen wie vorher (umbenennen, verschieben per Ziehen, Farbe) und sie wirken wie gewohnt.
+- [ ] **Hinweise:** jede Agenten-Änderung zeigt einen Hinweis „Agent <Sitzung>: …“; ein Agent-Name mit Steuerzeichen erscheint entschärft.
+- [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der neuen Befehle in beiden Sprachen.
+- [ ] **Vorlagen-Rückfrage und Editor:** Vorlage *A* mit erweiterten Claude-Optionen → Start-Rückfrage erscheint; *Starten* startet genau *A*. Vorlage *A* im Editor öffnen, speichern → *A* ersetzt (keine Kopie). Vorlage duplizieren, während der Editor von *A* offen ist → Speichern ersetzt weiterhin *A*.
+
+## 155 · App-Befehle: Todo-Liste, Kalender und Reiter „Zeit“ (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, **einfacher Modus** der Todo-Liste, Seitenleisten-Projekt *S* (Agent mit Heimatprojekt *S*) und ein zweites Projekt *X* auf *Aus*, einige Karten in *S*, eine Karte in *X*, eine private Karte und ein privater Tag; Ticket-Projekt *PAN* (mit *S* verknüpft) und *SEC* (gesperrt); im Reiter „Zeit“ ein Timer und eine Stoppuhr; MCP-Brücke aus einem Terminal der Testinstanz. Die MCP-Punkte deckt zum Teil der Smoke-Test ab (`tools/smoke-mcp.ps1`, Abschnitt „App-Befehle Todo/Kalender (#527)“).
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "todo"}` und `{area: "calendar"}` liefern die neuen Befehle; im einfachen Modus haben `todo.card.update`/`todo.card.move` `available: true`, im Expertenmodus `false` (`todo.tag.list` bleibt `true`).
+- [ ] **Karte bearbeiten:** Stufe *Steuern* → `todo.card.update {card: <n>, title: "Neu", due: "2026-12-24", tags: ["a"]}` ändert die Karte (Hinweis „Agent …: changed to-do TODO-n“), die Todo-Liste zeigt es sofort; das `undo` der Antwort stellt Titel, Fälligkeit und Tags wieder her. Ohne `tags` bleiben die Tags. Ein privater Tag in `tags` fehlt danach und steht in `ignored_tags`.
+- [ ] **Verschieben:** `todo.card.move {card: <n>, before: <m>}` ändert die Reihenfolge in der Liste; `undo` stellt sie wieder her.
+- [ ] **Unsichtbar wie unbekannt:** private Karte, Karte in *X* und `card: 99999` liefern dasselbe `not_found` (nur die Nummer unterscheidet sich); nichts ändert sich.
+- [ ] **Expertenmodus:** Expertenmodus an → `todo.card.update` → `wrong_mode`, Grund `expert_mode_on`; `todo.tag.list` geht weiter.
+- [ ] **Tags:** `todo.tag.list` zeigt keine privaten Tags und keine, die nur an Karten in *X* hängen; `cards` zählt nur sichtbare Karten. `todo.tag.update` mit *Steuern* → `forbidden`/`manage_level`; global *Verwalten* und *Allgemein* auf *Verwalten* → Umbenennen/Umfärben geht (Liste und Filter zeigen den neuen Namen), `undo` stellt ihn wieder her; ein Tag, der auch an einer Karte in *X* hängt → `not_found`; ein schon vergebener Name → `bad_args` (kein Zusammenführen).
+- [ ] **Kalender:** `calendar.options.get` nennt Ansicht, Tag, `reminders` und die Quellen (kein *SEC*). `calendar.view.show {view: "week", date: "<Tag>"}` stellt den Kalender im Reiter „Zeit“ sichtbar auf diese Woche (bleibt nach Neustart *Woche*). `calendar.sources.set {sprints: true}` mit *Steuern* → `manage_level`; mit *Verwalten* in *Allgemein* zeigt der Kalender danach Sprints, Kalender → Optionen zeigt den Haken; `{project: "PAN", use_default: true}` nimmt PAN die eigenen Schalter; `{project: "SEC", due: false}` und `{project: "NOPE", due: false}` liefern dasselbe `not_found`.
+- [ ] **Weltuhren und Vorlagen:** mit *Verwalten* in *Allgemein* → `calendar.clock.create {zone: "Asia/Tokyo", label: "Büro"}` erscheint sofort im Unterreiter *Weltuhren*; `calendar.clock.update` ändert Beschriftung/analog, `undo` stellt es wieder her; `calendar.timer_preset.create {duration: "25m", name: "Pomodoro"}` erscheint als Vorlagen-Knopf bei den Timern. Mit *Steuern* → `manage_level`, mit *Allgemein* auf *Aus* → `project_locked`.
+- [ ] **Zeiterfassung:** Optionen des Reiters „Zeit“ → *Zeit … an Tickets buchen* aus → `calendar.timer.link_ticket {timer: <id>, ticket: "PAN-1"}` → `forbidden`. An → verknüpft (Ticket-Feld in den Details des Timers zeigt PAN-1), beim Ablauf fragt Paneldeck „buchen?“ (der Agent bucht nie selbst); `ticket: null` entfernt die Verknüpfung; ein Ticket in *SEC* → `not_found` wie ein unbekanntes; eine vom Nutzer gesetzte Verknüpfung auf ein *SEC*-Ticket kann der Agent nicht ändern (`forbidden`). Dasselbe mit `calendar.stopwatch.link_ticket`.
+- [ ] **Nie:** `run_app_command {command: "todo.tag.delete"}`, `"todo.card.set_private"`, `"calendar.birthday.delete"` → `forbidden`/`never_for_agents`; `"calendar.birthday.create"` → `not_found`/`unknown_command`.
+- [ ] **Ohne Orakel, ohne Täuschung:** `todo.card.update {card: 0}` → `bad_args` (nicht Karte 1); `todo.tag.update` auf den Namen eines privaten Tags antwortet genauso „nicht verfügbar“ wie auf einen sichtbaren; `tags: ["<Tag nur an Karte in X>"]` landet in `ignored_tags`; Titel/Beschriftung mit U+202E → `bad_args`.
+- [ ] **Aufrufprotokoll:** nach `todo.card.update` und `calendar.clock.update` hat die Zeile im Aufrufprotokoll **keinen** Knopf „Rückgängig“; die Hinweiszeile nennt „Todo-Liste und Kalender nicht“.
+
+**Maus/Tastatur:**
+
+- [ ] Nach jeder Agenten-Änderung erscheint ein Hinweis (Toast) mit „Agent (<Sitzungsname>)“; Todo-Liste, Kalender, Weltuhren und Timer-Vorlagen zeigen den neuen Stand ohne Neustart, auch in einem weiteren Paneldeck-Fenster.
+- [ ] Rückgängig des Nutzers (Strg+Z in der Todo-Liste) betrifft nur eigene Änderungen; die vom Agenten geänderte Karte lässt sich von Hand zurückändern und per Maus verschieben.
+- [ ] Englisch/Deutsch: Hinweise und Fehlermeldungen der neuen Befehle (z. B. `wrong_mode`, Zeiterfassung aus, Verknüpfung nur durch den Nutzer) in beiden Sprachen.
+
+## 156 · Schema-Änderungen von Agenten rückgängig machen (#545, 3.12.0)
+
+Vorbereitung: wie Abschnitt 153 (Kopie der .exe mit eigenem Datenordner, Schein-`USERPROFILE`, Expertenmodus an, Ticket-Projekt *PAN* mit Typ *Task*, Agent mit Stufe *Verwalten* in *PAN*, `run_app_command` über MCP). Der Eintrag gilt nur bis zum Neustart (Aufrufprotokoll im Speicher).
+
+**MCP:**
+
+- [ ] **Ändern:** `tickets.type.update {type: <Task>, name: "Aufgabe", color: "#aa0000"}` → Antwort mit `undo`; Toast mit dem Agenten als Quelle; im Aufrufprotokoll steht die Zeile `run_app_command  tickets.type.update · …` (Info nennt Befehl und Kurztext).
+- [ ] **Lesen/keine Änderung:** `tickets.schema.get` und `tickets.workflow.enable` bei schon aktivem Workflow → Zeile im Protokoll **ohne** Knopf.
+- [ ] **Datenformat:** `mcp-log.jsonl` zeigt für diese Aufrufe dieselben Felder wie bisher (kein `undo`-Feld); `settings.json`/`state.json` unverändert.
+
+**Maus/Tastatur:**
+
+- [ ] **Knopf:** Einstellungen → Agenten → *Aufrufprotokoll*: unter der Symbolleiste steht der Hinweis auf „Rückgängig“; die Zeile der Typ-Änderung hat rechts daneben einen Knopf *Rückgängig* (aktiv), Tooltip „Stellt den Stand vor der Änderung des Agenten wieder her. Läuft als du, nicht als Agent.“
+- [ ] **Rückgängig:** Klick → Typ heißt wieder *Task* mit alter Farbe (Ticket-Einstellungen/Board prüfen, ohne Neustart sichtbar); Toast „Rückgängig gemacht: …“; die Zeile ist durchgestrichen, Knopf grau *Rückgängig gemacht*; ein zweiter Klick ist nicht möglich.
+- [ ] **Mehrere Schritte:** `tickets.workflow.allow_all` → Rückgängig stellt die vorherigen Übergänge wieder her (Workflow-Editor).
+- [ ] **Veraltet:** Agent ändert denselben Typ zweimal hintereinander → der Knopf der **älteren** Zeile ist grau, Tooltip „Nicht mehr möglich: … erneut geändert …“ (Sprache umstellen: Deutsch/Englisch); der Knopf der neueren Zeile geht, danach auch der der älteren (neueste zuerst).
+- [ ] **Von Hand geändert:** Agent ändert den Typ, du benennst ihn danach in den Ticket-Einstellungen um → Knopf grau mit demselben Hinweis; nichts wird überschrieben.
+- [ ] **Anderes Element:** Änderungen an zwei verschiedenen Typen → beide Knöpfe aktiv, in beliebiger Reihenfolge.
+- [ ] **Anlegen:** `tickets.type.create`/`tickets.status.create` → Zeile mit grauem Knopf *Rückgängig*; Tooltip „Neu Angelegtes hat kein Rückgängig: Agenten löschen nichts. Wenn du es nicht brauchst, lösche es von Hand.“; von Hand löschen funktioniert wie bisher.
+- [ ] **Reihenfolge/Status/Verknüpfungstyp/Quick Action:** je ein `*.reorder`, `tickets.status.update`, `tickets.link_type.update`, `tickets.quick_action.update` → Rückgängig stellt Reihenfolge bzw. Werte wieder her; Hinweis bei Auswahlfeldern mit geänderten Werten: Tooltip nennt, dass neu vergebene Kennungen nicht zurückkommen.
+- [ ] **Leeren:** *Leeren* im Aufrufprotokoll entfernt die Einträge samt Knöpfen; kein Absturz.
+- [ ] **Knopf ganz sichtbar (Abschluss-Durchgang):** Einstellungsfenster in Standardbreite (ca. 916 px) und schmaler gezogen; lange Zeile (z. B. `tickets.type.update` mit langem Namen) → „Rückgängig“ bzw. „Rückgängig gemacht“ steht ganz am rechten Rand, der Text davor endet mit „…“, Überfahren zeigt die ganze Zeile. Hinweis unter der Symbolleiste: nur Ticket-Schema hat den Knopf, andere Bereiche geben `undo` nur dem Agenten zurück. Änderungen anderer Bereiche (z. B. `sessions.folder.rename`, `themes.theme.activate`) → Zeile **ohne** Knopf.
+- [ ] **Tutorial:** Kapitel *Agenten-Schnittstelle (MCP)* → Schritt *Agenten-Änderungen rückgängig machen* direkt nach *Aufrufprotokoll* hebt den Hinweis unter der Symbolleiste hervor (Seite *Aufrufprotokoll* öffnet sich); *Was ist neu* ab 3.11.0 enthält ihn. Zweisprachig.
+- [ ] **Englisch/Deutsch:** alle Texte (Hinweis, Knopf, drei Tooltips, Toasts) in beiden Sprachen.
+
+## 157 · Kontext-Füllstand und Kompaktieren (#540, #541, 3.12.0)
+
+Mit einem **echten llama.cpp-Modell** (kein Fake), Chat mit Werkzeugen (Agentenmodus oder Steuern), Füllstand in der Kopfzeile.
+
+- [ ] **Füllstand ruhig (#540):** Einen längeren Chat führen (mehrere Antworten, damit der Zwischenspeicher des Servers greift). Nach jeder Antwort steht der Füllstand ohne `~`; Tooltip „Quelle: Zählung des Servers …“. In `chats/<id>.json` → `stats.prompt_tokens` der letzten Antwort ist mindestens `stats.cached_tokens` (Eingabe **einschließlich** Zwischenspeicher, nicht nur der neu verarbeitete Teil) und stimmt mit der Zahl im Füllstand überein (Füllstand = Eingabe + Antwort).
+- [ ] **Kein Sprung beim Kompaktieren (#540):** Füllstand vor dem Kompaktieren notieren (z. B. 35 %), *Kompaktieren* drücken. Direkt danach zeigt der Füllstand die Schätzung mit `~` (Tooltip: „abgeglichen mit der letzten Zählung des Servers“) und liegt **sichtbar niedriger** als vorher; er springt nicht erst hoch (44 %) und dann wieder herunter. Nach der nächsten Antwort steht wieder die Zählung des Servers, und sie weicht nur wenig (wenige Prozent) von der Schätzung davor ab. Vergleich: `stats.prompt_tokens` der letzten Antwort vor dem Kompaktieren mit dem der ersten danach.
+- [ ] **Abgleich unter 1 (#540):** Erste Anfrage eines neuen Chats mit viel Fließtext: Die Schätzung liegt über der Zählung des Servers; nach der Antwort sinkt `~`-Schätzung (z. B. nach *Leeren*/Kompaktieren) entsprechend, nicht unter 60 % der ungeglichenen Schätzung. Mit einem Ollama-Modell: Der Abgleich fällt nie unter 1 (Ollama zählt nur neu verarbeitete Tokens), die Schätzung bleibt vorsichtig.
+- [ ] **Kein Überlauf (#540):** Einen Chat bis nahe an die Kontextlänge füllen (kleines `context_length`, z. B. 8192): Die Antworten kommen weiter, es erscheint kein Server-Fehler „Kontext überschritten“; ältere Nachrichten fallen erst heraus, wenn der Füllstand wirklich voll ist (Marker „Ältere Nachrichten sieht das Modell nicht mehr“).
+- [ ] **Lohnt sich (#541):** Kurzen Chat mit drei kleinen Runden mit *Kompaktieren* behandeln → Meldung „Nicht kompaktiert. Lohnt sich nicht: …“, der Chat ist unverändert (keine Zusammenfassungs-Karte). Langen Chat → Karte „Kompaktiert – N ältere Nachrichten zusammengefasst“ mit „~X → ~Y Tokens (−Z %), geschätzt“, Y höchstens halb so groß wie X.
+- [ ] **Länge der Zusammenfassung (#541):** Bei einem Chat mit sehr viel Stoff (> 20.000 Tokens) ist die Zusammenfassung höchstens rund 1.500 Tokens (ca. 900 Wörter) lang; bei wenig Stoff etwa ein Viertel. Mit einem Denk-Modell (Qwen3, DeepSeek-R1): *Kompaktieren* klappt, ohne „Das Modell hat seinen Platz für die Antwort mit Nachdenken verbraucht“.
+- [ ] **Lange Agent-Runde (#541):** Eine Aufgabe mit vielen Werkzeug-Schritten (z. B. 20 × `read_file` großer Dateien), nach dem Ende *Kompaktieren* → es geht (Knopf aktiv). Die Aufgabe (erste Nutzer-Nachricht) bleibt sichtbar vor der Karte, die Schritte davor sind kompaktiert („Original anzeigen“), die letzten Schritte bleiben. Eine Folgefrage („Was hast du geändert?“) beantwortet das Modell sinnvoll. *Antwort neu erzeugen* wiederholt die ganze Runde.
+- [ ] **Tooltip von *Kompaktieren* (#541):** zeigt „Verlauf ~X Tokens, davon jetzt kompaktierbar ~Y … Systemprompt und Werkzeuge (~Z) lassen sich nicht kompaktieren“ (englisch/deutsch je Sprache). Bei kleinem Chat bleibt der Knopf gesperrt („Noch nichts zu kompaktieren …“).
+- [ ] **Ältere Chats (#541):** Chat-Datei aus 3.11.0 mit Zusammenfassung lädt unverändert (Karte ohne Zeile „Tokens vorher → nachher“); mit 3.11.0 geöffnete Datei mit `tokens_before`/`tokens_after` lädt (Felder ignoriert).
+- [ ] **Automatisch (#541):** *Automatisch kompaktieren* an, langer Chat über der Schwelle → es wird kompaktiert und die Anfrage läuft; bei zu wenig Stoff erscheint (statt Endlosschleife) einmal „Nicht kompaktiert …“ und die Anfrage läuft wie bisher.
+
+## 158 · App-Befehle Editor und Wissensdatenbanken (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, globale Stufe *Steuern*, Seitenleisten-Projekte *A* (Ordner `…\a`) und *SEC* (Ordner `…\sec`, für Agenten gesperrt), MCP-Brücke aus einem Terminal von *A*. Editor-Schalter *Agenten dürfen Dateien öffnen* an. Wissensdatenbank eingeschaltet, eine Datenbank *Books* in *Allgemein* (mit einem kleinen Dokument), eine private *Diary*, eine *Work* in *SEC*; ein Chat-Modell eingerichtet.
+
+**MCP – Editor:**
+
+- [ ] **Liste:** `editor_open` öffnet `a\x.rs`, der Nutzer öffnet `a\y.rs` und `sec\z.rs` → `run_app_command {command: "editor.tab.list"}` liefert die Teilungen mit Reitern (`kind`, `doc`, `title`, `path`, `active`, `focused`, `dirty`, `opened_by_agent`: x = true, y = false); `z.rs` fehlt ganz (auch in einem Vergleich mit `z.rs`).
+- [ ] **Optionen:** `editor.options.get` → Agenten-Schalter, `default_mode`, `language_modes`, `language_map`, `languages` (Kennungen + Namen); nur lesen.
+- [ ] **Teilen:** `editor.tab.split {doc: <x>, direction: "down"}` → neue Teilung darunter zeigt x; die alte zeigt weiter ihren Reiter; der Cursor/die Tastatur bleibt, wo der Nutzer tippte (Text tippen landet nicht in x). Hinweis „Agent (…): … geteilt“.
+- [ ] **Schließen:** `editor.tab.close {doc: <x>}` → alle Reiter von x zu, Antwort `tabs_closed`; `{doc: <y>}` → `forbidden` (vom Nutzer geöffnet); x per `editor_edit` ändern (Schalter an) und schließen → `forbidden` (ungespeichert), nichts geht verloren.
+- [ ] **Sprache/Modus:** `editor.doc.set_language {doc, language: "python"}` → Statusleiste zeigt Python, Antwort mit `undo`; `undo` ausführen → wieder erkannt. `editor.doc.set_mode {doc, mode: "syntax"}` → Farben an; `mode: "smart"` → `forbidden`; Einstellung *python = smart* und `language: "python"` bei einem Text-Dokument → `forbidden`, Sprache unverändert; Dokument, für das der Nutzer Smart gewählt hat → `set_mode` `forbidden`. `language` fehlt → `bad_args`.
+- [ ] **Kein Orakel:** `editor.tab.split {doc: <z in SEC>}` und `{doc: 987654}` → beide `not_found` mit demselben Text (nur die Zahl anders).
+- [ ] **Nur eigene schließen (Review):** der Nutzer hat `a\y.rs` offen, der Agent ruft `editor_open` dafür → `opened_by_you: false`, `editor.tab.close` → `forbidden`. Agent 1 öffnet `a\w.rs` (`opened_by_you: true`), ein zweiter Agent (andere Sitzung) → `editor.tab.close` → `forbidden`; der Nutzer öffnet `a\w.rs` selbst (Dateibaum) → auch Agent 1 bekommt `forbidden`. `doc: 0`/`-1` → `bad_args`.
+- [ ] **Smart (Review):** Dokument im Smart-Modus (vom Nutzer gewählt oder über *Einstellungen → Editor → Sprachen*) → `editor.doc.set_language` auf eine andere Sprache → `forbidden`, kein neuer Sprachserver (Sprachserver-Liste/Taskmanager). Smart über die Einstellung, `editor.doc.set_mode {mode: "text"}` → Antwort `undo: null` mit `undo_note`.
+- [ ] **Grenzen (Review):** `editor.tab.split` 16 Teilungen → danach `too_large` mit Hinweis; der Fokus (blinkender Cursor) bleibt nach jedem Teilen in der Teilung des Nutzers.
+- [ ] **Stufen:** Stufe *Nur lesen* → `editor.tab.list` geht, `editor.tab.split` → `forbidden`/`level`; *Allgemein* auf *Aus* → `project_locked` und Hinweis „Freigeben …“.
+- [ ] **Nie:** `editor.settings.set`, `editor.save_rule.delete` → `forbidden`/`never_for_agents`; `editor.doc.save`, `editor.save_rule.enable` → `not_found`/`unknown_command`.
+
+**MCP – Wissensdatenbanken:**
+
+- [ ] **Lesen:** `knowledge.base.get {base: "Books"}` → Optionen und `state` (Dokumente ohne private); `{base: "Diary"}`, `{base: "Work"}`, `{base: "Nope"}` → dreimal dieselbe `not_found`-Meldung.
+- [ ] **Steuern:** `knowledge.base.retry_failed`/`knowledge.base.queue_extras {base: "Books"}` → `queued: true`, Hinweis; die Warteschlange zeigt die Schritte; nichts wird entfernt.
+- [ ] **Verwalten nötig:** `knowledge.base.create {name: "Notes"}` bei Stufe *Steuern* → `forbidden`/`manage_level`; globale Stufe *Verwalten*, *Allgemein* auf *Verwalten* → angelegt, Kennung `notes-xxxxxx`, `undo: null` mit `undo_note`; in *Local AI → Wissen* sichtbar. `{name: "X", project: "SEC"}` → `not_found` wie `{project: "Nope"}`.
+- [ ] **Umbenennen/Optionen:** `knowledge.base.rename {base: "Notes", name: "Notizen"}` → Antwort mit `undo`; `knowledge.base.set_options {base: "Notizen", chunk_tokens: 400, keywords: false}` → `changed`, `undo` mit den alten Werten; `undo` ausführen → alte Werte; `chunk_tokens: 10` → `bad_args`; `text_model: {server: "x", model: "y"}` (nicht eingerichtet) → `bad_args`. Name einer sichtbaren Datenbank → `bad_args`.
+- [ ] **Nur lokale Modelle (Review):** `knowledge.base.set_options {text_model: {server: <OpenAI-Server mit https://…>, model: …}}` → `forbidden`; Server auf `127.0.0.1` oder llama.cpp → geht. `vision_model` mit einem Modell ohne Bilder → `bad_args`. Hat der Nutzer vorher ein entferntes Modell gewählt, liefert ein Wechsel `undo: null` mit Hinweis.
+- [ ] **Zahlen ohne Private (Review):** Datenbank mit einem privaten Dokument → `knowledge.base.get` und `list_knowledge_bases` zählen dessen Abschnitte/Vektoren nicht mit. 64 sichtbare Datenbanken → `knowledge.base.create` → `too_large`.
+- [ ] **Schritte ohne Private (Abschluss-Durchgang):** Datenbank mit einem privaten Dokument, dessen Schritte noch offen sind bzw. gescheitert sind (Modell aus) → `knowledge.base.get` zeigt bei `pending`/`failed` nur die Schritte sichtbarer Dokumente, `list_knowledge_bases` bei `pending` ebenso; die Oberfläche (Local AI → Wissen) zählt weiter alle.
+- [ ] **Aus:** Wissensdatenbank ausschalten → jeder `knowledge.*`-Befehl `knowledge_off`.
+- [ ] **Nie:** `knowledge.base.delete`, `knowledge.base.set_private` → `never_for_agents`; `knowledge.doc.import`, `knowledge.base.rebuild` → `unknown_command`.
+- [ ] **Chats:** ein Chat (Modell *Steuern*, `run_app_command` angehakt) → `knowledge.base.create` → `manage_level`; die im Chat gewählte private Datenbank erreicht `knowledge.base.get` nicht (`not_found`).
+
+**Maus/Tastatur:**
+
+- [ ] **Editor:** nach `editor.tab.split` die neue Teilung mit der Maus schließen (×), Reiter ziehen – alles wie gewohnt; während ein Agent teilt bzw. schließt, weitertippen → Tasten landen im eigenen Dokument.
+- [ ] **Statusleiste:** nach `editor.doc.set_language`/`set_mode` zeigt die Statusleiste Sprache und Modus; der Nutzer kann beides dort wieder ändern (auch auf Smart).
+- [ ] **Wissen:** angelegte/umbenannte Datenbank erscheint sofort in der Liste; Einstellungen der Datenbank zeigen die neuen Werte; Hinweise (Toasts) nennen den Agenten.
+- [ ] **Englisch/Deutsch:** Hinweise und Fehlermeldungen der Befehle in beiden Sprachen.
+
+## 159 · App-Befehle: lokale KI, Bild-KI und Themes (#527, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, MCP-Brücke aus einem Terminal der Testinstanz (Agent mit Heimatprojekt), globale Stufe *Verwalten*, *Allgemein* über *Zugriff je Projekt* ausdrücklich auf *Verwalten*. Zwei Systemprompts in *Local AI → Prompts* (einer als Standard eines Modells), Bildgenerierung eingerichtet mit einem kleinen Modell, zwei Kettenvorlagen (*Scharf*, *Weich*), in der Galerie ein Bild des Nutzers mit Schlagwort *privat* und ein Bild, das ein Agent mit `generate_image` erzeugt hat. Ein eigenes Theme *Mein Theme*.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {area: "ai"}` zeigt `ai.prompt.list` (read), `ai.image.list`, `ai.image.set_tags`, `ai.image.set_favourite`, `ai.chain_template.list` (control), `ai.chain_template.rename` (manage); `{area: "themes"}` vier Befehle, alle `manage`; alle auch im einfachen Modus `available`.
+- [ ] **Prompts:** `ai.prompt.list` liefert beide Einträge mit `text`, `default_for` nennt das Modell; `{texts: false}` ohne `text`; Stufe *Nur lesen* reicht; *Allgemein* gesperrt → `project_locked` und einmal der Hinweis „Freigeben …“.
+- [ ] **Schalter Bild-KI:** Schalter *Agenten dürfen Bilder erzeugen* aus → alle `ai.image.*`/`ai.chain_template.*` → `forbidden`, Grund `switch_off`; an, Stufe *Nur lesen* → `forbidden` (`level`).
+- [ ] **Galerie:** `ai.image.list` zeigt nur das Agenten-Bild (`model` nur Dateiname, kein Pfad), `tags` ohne *privat*; `ai.image.set_tags {image: <Agenten-Bild>, tags: "katze, nacht"}` → Galerie zeigt beide Schlagwörter sofort, Toast „Agent …: Schlagwörter eines Bildes gesetzt“; `undo` ausführen → wie vorher. `ai.image.set_favourite` ebenso mit Stern.
+- [ ] **Kein Orakel:** `ai.image.set_tags` mit der Kennung des Nutzer-Bildes und mit `0000000000000000` → beide `not_found` mit demselben Text; Agenten-Bild in den Papierkorb legen (von Hand) → ebenfalls `not_found`.
+- [ ] **Zeichen:** `tags: "a\u202eb"` → `bad_args`; 33 Schlagwörter oder eines mit 41 Zeichen → `bad_args`; nichts geändert.
+- [ ] **Kettenvorlagen:** `ai.chain_template.list` zeigt beide Vorlagen mit Stufen (`kind`, `enabled`, Werte, `own_model`) – in der Antwort kein Pfad und kein Modellname. `ai.chain_template.rename {template: "Weich", name: "Sanft"}` → Liste in *Local AI → Bilder* zeigt *Sanft*; `name: "scharf"` → `bad_args` (keine Vorlage ersetzt); mit Stufe *Steuern* in *Allgemein* → `manage_level`. `chain-templates.json` mit `"version": 99` → `internal`, Datei unverändert.
+- [ ] **Chats:** Chat mit angehaktem `run_app_command` → `ai.image.list` → `forbidden` (Chats nur über ihre eigenen Bild-Werkzeuge); `themes.theme.activate` → `manage_level` (Chats höchstens *Steuern*); `ai.prompt.list` geht.
+- [ ] **Theme wechseln:** `themes.theme.activate {theme: "Dracula"}` → die App wechselt sofort, `settings.json` → `theme` = Dracula, Toast mit Agent als Quelle; `undo` ausführen → vorheriges Theme. Unbekannter Name → `not_found`.
+- [ ] **Kopie und Farben:** `themes.theme.copy {theme: "One Dark"}` → neue Datei `themes/one-dark-2.json` (Name „One Dark (2)“), `undo: null` mit `undo_note`; `themes.color.set {theme: "One Dark (2)", colors: {"accent": "#ff8800", "ansi1": "#ff0000", "link": null}}` → Datei geändert, `undo` stellt genau die alten Werte her (auch Verweise). `colors: {"text": <Farbe von window_bg>}` → `bad_args` mit Hinweis der Design-Prüfung, Datei unverändert – auch wenn die Prüfung *Kontrast* in den Einstellungen aus ist.
+- [ ] **Nur eigene Kopien:** `themes.color.set` an *Mein Theme* und an *One Dark* → `forbidden`; nach einem Neustart von Paneldeck auch an „One Dark (2)“ → `forbidden` (Merkliste nur im Speicher). Kopie im Editor öffnen und speichern → danach `forbidden`; Kopie löschen und ein Theme gleichen Namens selbst anlegen → `forbidden`. Unbekannte Farbe, `fg: "#fff"`, `@nope`, Verweise im Kreis → `bad_args`.
+- [ ] **Nie schlechter als die Vorlage:** Kopie von *Hell / Light* (hat Kontrast-Hinweise bei Statusfarben) → `colors: {"success": <Farbe von window_bg>}` und eine nur etwas blassere Statusfarbe → `bad_args`; eine angenommene Änderung und ihr `undo` gehen beide durch.
+- [ ] **Kopien:** übrig gebliebener Ordner `themes/one-dark-2/` mit einem Bild (ohne Datei `one-dark-2.json`) → `themes.theme.copy {theme: "One Dark"}` legt `one-dark-2-2.json` an, der Ordner und sein Bild bleiben unberührt; die 21. Kopie in einem Lauf → `too_large`.
+- [ ] **Umbenennen:** `themes.theme.rename {theme: "Mein Theme", name: "Projekt-Theme"}` → Datei bleibt, Name neu, aktives Theme/Profile ziehen mit; eingebautes Theme → `bad_args`; Name vergeben → `bad_args`; Name mit U+202E → `bad_args`. Theme vorher von Hand „ Mein Theme‍“ nennen (Leerzeichen vorn, U+200D) → umbenennen und `undo` stellt genau diesen Namen wieder her; dasselbe bei `ai.chain_template.rename`.
+- [ ] **Beschäftigt:** Theme-Editor offen (Einstellungen → Darstellung → Theme → Bearbeiten) → alle `themes.*` → `busy`; nach dem Schließen gehen sie wieder.
+- [ ] **Stufen:** globale Stufe *Steuern* → `themes.*` und `ai.chain_template.rename` → `forbidden`/`manage_level` (Hub); *Allgemein* auf *Wie global* → `manage_level`.
+- [ ] **Nie für Agenten:** `themes.theme.delete`, `ai.image.trash`, `ai.model.set_level` → `forbidden`/`never_for_agents`; `ai.chat.move` → `not_found`/`unknown_command`.
+
+**Maus/Tastatur:**
+
+- [ ] **Galerie:** nach `ai.image.set_tags` zeigen *Local AI → Galerie* und der Schlagwort-Filter die neuen Schlagwörter ohne Neustart; Stern nach `ai.image.set_favourite`.
+- [ ] **Kettenvorlagen:** nach dem Umbenennen zeigt *Local AI → Bilder → Stufen nach dem Erzeugen → Vorlagen* den neuen Namen; *Anwenden* der umbenannten Vorlage und *Als Vorlage speichern* mit dem alten Namen funktionieren.
+- [ ] **Themes:** nach `themes.theme.copy` steht die Kopie in Einstellungen → Darstellung → Theme; *Bearbeiten* öffnet sie mit den von `themes.color.set` gesetzten Farben; der Nutzer kann sie löschen.
+- [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle und erscheinen in Deutsch und Englisch.
+- [ ] **Toast eindeutig (Abschluss-Durchgang):** `themes.color.set` an „One Dark (2)“ mit zwei Farben → „Agent …: Theme-Farben geändert (2 Farben): One Dark (2)“ bzw. „Theme colours changed (2 colours): One Dark (2)“; `ai.image.set_tags` → „Schlagwörter eines Bildes gesetzt (2 Schlagwörter): <Bild>“.
+
+## 160 · Projektstruktur für Agenten (#554 Teil A, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, Expertenmodus an, Projekt PAN mit Sprints und Versionen (Projekteinstellungen), zweites Projekt SEC für den Agenten gesperrt, MCP-Brücke aus einem Terminal der Testinstanz (Heimatprojekt mit PAN verknüpft), globale Stufe *Verwalten*, PAN unter *Zugriff je Projekt* auf *Verwalten*, *Allgemein* auf *Nur lesen*.
+
+**MCP:**
+
+- [ ] **Liste:** `list_app_commands {query: "tickets sprint"}` zeigt `tickets.sprint.create/update/start/complete` (manage) und `add_tickets/remove_tickets` (control); `tickets.board.list/get`, `tickets.dashboard.list/get`, `tickets.filter.list/get` sind read; `tickets.version.delete` und `tickets.board.delete` → `forbidden`/`never_for_agents`.
+- [ ] **Versionen:** `tickets.version.create {project: "PAN", name: "1.0", due: "2027-01-31"}` → Fenster *Releases* zeigt sie ohne Neustart; `update` mit `due: null` und danach die Befehle aus `undo` → alter Stand; PAN ohne Versionen → `feature_disabled`.
+- [ ] **Importiertes Datum:** `tickets.milestone.reach {milestone: <id>, reached_at: "2026-11-30T09:15"}` → `done_at_imported: true`, Fenster zeigt das Datum mit *(importiert)*; Zeitpunkt in der Zukunft → `bad_args`; `undo` → wieder offen, Kennzeichnung weg; ohne `reached_at` → jetzt, ohne *(importiert)*.
+- [ ] **Sprints:** zwei Sprints anlegen, `add_tickets` mit zwei Schlüsseln (bei Stufe *Steuern* erlaubt), `start` (bei *Steuern* `forbidden`), `complete` ohne `move_open_to` → `bad_args`, mit `"next"` → offene Tickets landen im zweiten Sprint; `start`/`complete` liefern `undo: null` mit `no_undo`.
+- [ ] **Boards:** `tickets.board.create {project: "PAN", name: "Team"}` → Standardspalten; `get_board {project: "PAN", board: "Team", sprint: <id>}` zeigt nur die Tickets des Sprints je Spalte; Projekt ohne Board → Standard-Board mit `saved: false`, nichts angelegt.
+- [ ] **Dashboards:** Dashboard mit Sprint-Kachel von SEC (von Hand) → `tickets.dashboard.get` zeigt `project_id: null` und `layout_editable: false`; `update` mit `layout` → `forbidden`, Umbenennen geht; globales Dashboard mit *Allgemein* auf *Nur lesen* anlegen → `forbidden`.
+- [ ] **Filter und Suche:** `tickets.filter.create {project: "PAN", name: "Offen", jql: "statusCategory != done"}`; `search_tickets {project: "PAN", filter: "offen", query: "type = Defect"}` → nur offene Defects; `filter` zusammen mit `status` → `bad_args`; unbekannter Filter → `not_found`; `milestone = "M17" AND statusCategory != done` funktioniert.
+- [ ] **Export:** `export_project {project: "PAN"}` → Seite 1 mit `schema`, `tickets_total`, `pages`, `next_page`; privates Ticket fehlt; `include: ["links"]` ohne Kommentare.
+- [ ] **Kein Orakel:** `tickets.version.update` / `tickets.board.get` mit der Kennung eines SEC-Eintrags und mit `99999` → beide `not_found` mit demselben Text (bis auf die Zahl).
+- [ ] **Zeichen:** Name mit `\u202e` → `bad_args`; Beschreibung mit Zeilenumbruch geht.
+- [ ] **Verborgene Abfragen (A20):** von Hand einen globalen Filter `project = SEC` und einen `key = SEC-1` anlegen (*Allgemein* für diesen Schritt auf *Steuern*) → `tickets.filter.get`/`list` zeigen `jql: null` mit `jql_hidden: true`, nirgends „SEC“; `search_tickets {filter: <id>}` → `not_found` wie `filter: 99999`; `tickets.filter.update` mit `jql` → `forbidden`; `tickets.filter.create` mit `key = SEC-1` und mit `key = ZZZ-1` → dieselbe `bad_args`-Meldung. Dashboard (von Hand) mit Suchkachel `project = SEC`, Titel „SEC-7“ → `tickets.dashboard.get` zeigt `jql: null`/`jql_hidden`, `title: null`/`title_hidden`, `layout_editable: false`.
+- [ ] **Fremdes Board:** den globalen Filter von Hand als Quelle eines Boards in SEC eintragen → `tickets.filter.update` (auch nur `name`) → `forbidden` ohne Projektnamen; `get_board` eines PAN-Boards mit verborgenem Filter als Quelle → `forbidden` ohne Namen.
+- [ ] **Sprint abschließen mit privatem Ticket:** ein privates Ticket im aktiven Sprint → `complete` nennt es nicht und hat kein Feld `other_tickets`.
+- [ ] **Längen:** Name mit 81 Zeichen, Sprint-Ziel oder Board-Beschreibung mit 501 → `too_large` mit dem Parameternamen; `list_versions` und `export_project` (Schema) nennen `done_at_imported`, der Export dazu `progress`.
+
+**Maus/Tastatur:**
+
+- [ ] **Aktualisierung:** Reiter *Boards*, *Backlog*, *Releases*, *Dashboards* und die Filterliste der Suche zeigen Änderungen des Agenten ohne Neustart und ohne Reiterwechsel.
+- [ ] **Rückgängig im Aufrufprotokoll:** Einstellungen → Agenten → *Aufrufprotokoll*: Umbenennen eines Boards durch den Agenten → *Rückgängig* stellt den Namen her; nach einer Änderung von Hand am selben Board meldet *Rückgängig* „veraltet“; Anlegen zeigt „neu angelegt“, Starten/Abschließen eines Sprints hat keinen Rückgängig-Knopf.
+- [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“ als Quelle, Deutsch und Englisch.
+
+## 161 · Ticket-Inhalt: Import, externe Kennung, Klonen, Lese-Kommandozeile (#554 Teil B, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-`USERPROFILE`, globale Stufe *Steuern*, Expertenmodus an. Ticket-Projekt *PAN* (Standardinhalte, Versionen und Sprints an, Version *1.0*, Meilenstein *Beta*, Sprint *Sprint 1*), verknüpft mit Seitenleisten-Projekt *A*; Projekt *SEC* für Agenten gesperrt. MCP-Brücke aus einem Terminal von *A*.
+
+**MCP:**
+
+- [ ] **Feld anlegen:** `run_app_command {command: "tickets.field.create", args: {type: <User Story>, name: "Jira", kind: "external_id", url_template: "https://jira.example/browse/{id}"}}` → Feld mit `kind: "external_id"`; zweites solches Feld am selben Typ → Fehler; `url_template: "javascript:{id}"` → `invalid_value`/`bad_args`.
+- [ ] **Import einzeln:** `create_ticket {project: "PAN", type: "User Story", title: "Alt", status: "Done", created_at: "2024-03-01", resolved_at: "2024-03-05", version: "1.0", milestone: "Beta", sprint: "Sprint 1", external_id: "PAN-OLD-1"}` → Antwort mit `imported: true`, `resolved_at`, `external_url`; Ticket steht im Sprint; Verlauf (`get_ticket {history: true}`) zeigt Agent als Quelle, Statuswechsel und Eintrag mit `source: "import"`.
+- [ ] **Prüfungen:** `created_at` in der Zukunft, `resolved_at` ohne `created_at`, `resolved_at` vor `created_at`, `resolved_at` bei offenem Status → je `bad_args`; unbekannter `status`/`sprint` → `not_found`, kein Ticket angelegt.
+- [ ] **Externe Kennung:** gleiche Kennung in anderer Schreibweise → `conflict` mit `details.existing`; nach *Privat* am vorhandenen Ticket → `conflict` ohne Schlüssel; Typ ohne Feld → `bad_args` mit „the ticket type has no External ID field; add one first …“; `search_tickets {query: "external_id = \"PAN-OLD-1\""}` und `{query: "Jira = PAN-OLD-1"}` finden genau das Ticket.
+- [ ] **Stapel:** `create_tickets` mit Epic (`ref: "e"`), zwei Stories (`parent: "e"`, eine mit `comments` samt `original_author`/`original_date`, `links` auf `ref` der anderen) → drei Schlüssel in Reihenfolge, **ein** Hinweis; drittes Element mit unbekanntem Status → `not_found`, `details.index: 2`, **kein** Ticket und kein Kommentar angelegt; 101 Elemente → `too_large`; `ref: "PAN-9"` → `bad_args`.
+- [ ] **Ändern:** `update_ticket` mit `parent`, dann `parent: null`; `rank_before`/`rank_after` → Reihenfolge im Backlog stimmt; `sprint: "backlog"`; `type: "Task"` mit `status_map` → Typ und Status gewechselt; Ticket mit externer Kennung nach *Task* (ohne Feld) → `bad_args` mit `details.lost_fields`, nichts geändert.
+- [ ] **Kommentar:** `add_comment {original_author: "Jane", original_date: "2023-05-06"}` → `get_ticket` liefert beides; Autor mit Steuerzeichen oder RTL-Override → `bad_args`; Datum in der Zukunft → `bad_args`.
+- [ ] **Klonen:** `clone_ticket` ohne Optionen → ohne Kinder, Verknüpfungen, Kommentare und ohne externe Kennung; mit `with_subtasks`, `with_links`, `with_comments` → alles kopiert, Kommentare behalten Originalautor.
+- [ ] **Verknüpfung lösen:** `unlink_ticket {ticket, link: <id>}` → weg, Antwort mit `undo`; `undo` ausführen → wieder da; `{type: "relates", to_ticket}` von der anderen Seite → weg. Steuern in *PAN*, Lesen in einem zweiten Projekt *OTH*, im Fenster *OTH-1 → PAN-1* anlegen: `unlink_ticket {ticket: PAN-1, link}` und über `type`/`to_ticket` → `forbidden`, Verknüpfung bleibt.
+- [ ] **Zeiten:** `log_time` als Agent, dann `update_time_entry` → geändert (`origin: agent`); Eintrag des Nutzers → `not_found` mit demselben Text wie eine unbekannte Nummer; `delete_time_entry` mit Schalter *Löschen* aus → `forbidden`, an → gelöscht, Antwort mit `undo`.
+- [ ] **Papierkorb:** `delete_ticket` (Schalter an), dann `restore_ticket` → wieder sichtbar; noch einmal → `bad_args`; Ticket in *SEC* → `not_found`. Projekt auf *Lesen* gestellt: ein Ticket im Papierkorb → `not_found` mit demselben Text wie `PAN-999`.
+- [ ] **Verlauf seitenweise:** `get_ticket {history: true, history_limit: 3, history_page: 2}` → `history_paged` mit `page`, `pages`, `total`, neueste zuerst; `history_page` ohne `history` → `bad_args`.
+- [ ] **Lese-Kommandozeile:** aus einem Terminal `paneldeck.exe tickets get PAN-1 --history` → JSON auf stdout, Exit-Code 0; `tickets search --project PAN --query "status = Done"` → Liste; `tickets search --project SEC` → `project_locked` auf stderr, stdout leer, Exit-Code 1; Agenten-Schnittstelle aus → `mcp_disabled`; Paneldeck beendet → `hub_not_running`; `tickets export --project PAN --out x.json` zweimal → beim zweiten Mal `exists`, mit `--force` überschrieben, die Datei enthält alle Tickets samt `imported`/`resolved_at`/`external_id` und Kommentare mit `original_author`; `tickets search --project PAN --filter "<gespeicherter Filter>" --query "…"` → nur Treffer beider; `tickets delete` → Exit-Code 2; `tickets --help --lang de` → deutsche Hilfe.
+
+**Maus/Tastatur:**
+
+- [ ] **Feldart:** Projekteinstellungen → Felder → *Neues Feld* → Art *Externe Kennung* wählbar, Eingabe *Link-Vorlage* mit Hinweis; ungültige Vorlage → Fehlermeldung, Speichern gesperrt; kein Standardwert.
+- [ ] **Ticketfenster:** importiertes Ticket zeigt *(Import)* im Kopf mit Tooltip (Importzeit, Erledigt-Datum); externe Kennung als Link, Klick öffnet die URL; Kommentar mit Originalautor zeigt „Ursprünglich von Jane am … (Import)“ bzw. „Originally by Jane on … (import)“.
+- [ ] **Klonen-Dialog:** Häkchen *Verknüpfungen kopieren (Tickets, URLs, Branches)* und *Kommentare kopieren* standardmäßig aus; mit Häkchen kopiert, ohne nicht; externe Kennung nie kopiert.
+- [ ] **Suche im Fenster:** Suchfeld/Abfrage `external_id = "PAN-OLD-1"` und über den Feldnamen findet das Ticket; Feld *Jira* erscheint nicht doppelt in der Feldliste der Abfrage-Hilfe.
+- [ ] **Toasts:** alle Hinweise nennen „Agent (<Sitzung>)“, `create_tickets` zeigt einen Hinweis „… 3 Tickets angelegt“; Deutsch und Englisch.
+- [ ] **Chat (lokales Modell, Expertenmodus):** ohne Haken bei `create_tickets` (Einstellungen → Modelle → Server & Modelle) nennt die Werkzeugliste bei `create_ticket` kein `external_id`/`status`/`created_at`; mit Haken stehen sie da, und `create_tickets` ist aufrufbar (mit Freigabe).
+
+## 162 · Editor: Schnellaktionen „Umwandeln“, Symbol-Umschalter, Profil `editor` (#558, 3.12.0)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; Testordner mit `foto.PNG`, `notiz.md`, `liste.txt`, `code.rs`, `doku.pdf`.
+
+**Maus/Tastatur:**
+
+- [ ] **Bild:** Editor-Reiter, `foto.PNG` öffnen → in der Reiterleiste rechts (links der Teilen-Knöpfe) steht der Knopf *Umwandeln* (zwei Pfeile, Tooltip „Umwandeln …“). Klick → Menü mit genau *Bilder → PDF …*. Eintrag → Fenster *PDF-Werkzeuge* mit Werkzeug *Bilder → PDF* und `foto.PNG` in der Dateiliste; es läuft nichts, bis *Start* gedrückt wird.
+- [ ] **Markdown/Text:** `notiz.md` → Eintrag *Markdown → PDF …*; `liste.txt` → *Text → PDF …*. Ohne Änderungen öffnet der Eintrag sofort das Fenster (Werkzeug *Text/Markdown → PDF*, Datei eingetragen).
+- [ ] **Ungespeichert:** in `notiz.md` etwas tippen (Punkt am Reiter) → *Markdown → PDF …* → Rückfrage „Erst speichern?“ mit *Speichern und umwandeln* / *Abbrechen*. *Abbrechen* (und Esc): nichts passiert, Datei bleibt ungespeichert. Erneut, *Speichern und umwandeln*: Datei gespeichert (Punkt weg), Fenster öffnet sich mit der Datei. Während der Rückfrage reagieren Editor-Kürzel nicht.
+- [ ] **PDF:** `doku.pdf` → Knopf zeigt acht Einträge: *PDF → Text (.txt)*, *PDF → Markdown (.md)*, *PDF → Bilder*, *Bilder herausziehen*, *Komprimieren*, *Texterkennung (OCR)*, *Schützen (Passwort)*, *Digital signieren (Zertifikat)*; jeder öffnet das Fenster mit dem Werkzeug und der Datei (ohne Rückfrage, auch bei Änderungen im PDF-Reiter).
+- [ ] **Sonstiges:** `code.rs`, ein neuer unbenannter Reiter und ein Vergleichs-Reiter: kein Knopf, kein Eintrag *Umwandeln* im Reiter-Kontextmenü, keine Palette-Einträge. Endung in Großbuchstaben (`foto.PNG`, `NOTIZ.MD`) zählt wie klein.
+- [ ] **Kontextmenü:** Rechtsklick auf einen Reiter (auch einen nicht aktiven) → Untermenü *Umwandeln* mit den Einträgen dieser Datei; Eintrag öffnet das Fenster mit genau dieser Datei.
+- [ ] **Palette:** Strg+Umschalt+P im Editor, „Umwandeln“ tippen → Einträge „Umwandeln: … …“ für den aktiven Reiter; Auswahl öffnet das Fenster. Wechsel auf `code.rs`: Einträge verschwinden.
+- [ ] **Ruhendes Fenster:** *PDF-Werkzeuge* schon offen mit anderen Dateien (kein Lauf) → Eintrag ersetzt die Dateiliste durch die aktuelle Datei und wählt das Werkzeug; läuft gerade ein Auftrag, wird die Datei nur angehängt.
+- [ ] **Umschalter:** `notiz.md` → über dem Text drei Symbol-Knöpfe (Zeilen, Auge, geteiltes Rechteck) statt Textknöpfen; Tooltips *Text* / *Ansicht* / *Geteilt* (Englisch: *Text* / *View* / *Split*); der aktive Knopf hat die Akzentfläche. Klick wechselt den Modus wie bisher; *Als HTML exportieren …* rechts unverändert.
+- [ ] **Kein Überlauf:** Fensterhöhe klein ziehen und die Skalierung (Einstellungen → Darstellung) auf den größten Wert stellen: die Knöpfe bleiben vollständig in der Leiste (kein Abschneiden unten, vertikal mittig).
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP:**
+
+- [ ] **Profil:** `paneldeck.exe mcp --tools editor` → `tools/list` enthält zusätzlich `list_app_commands` und `run_app_command`; `list_app_commands {area: "editor"}` antwortet; Stufen/Sperren wie bei `full` (Stufe *Nur lesen* → `run_app_command` für Steuer-Befehle `forbidden`).
+
+## 163 · Fenster-IDs: Nummer im Titel, Klicks und Agenten im richtigen Fenster (#574, #573, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner; ein Ordner mit `a.txt` und `b.txt`; Expertenmodus an, ein Projekt mit einem Ticket (z. B. `DEMO-1`). In #1 eine **Git-Bash-Sitzung** in diesem Ordner (nur Pfade in Linux-Schreibweise öffnen im Editor; `ls` zeigt die Namen zum Anklicken), das Ticket mit ihr verknüpft (Chip in Seitenleiste und Kopfzeile). Automatisch: Unit-Tests (`multiwin`, `mcp/windows`, `editor_ui`), `tools\smoke-mcp.ps1` (`list_windows`, `window_id`, `window_not_found`).
+
+**Nummern (Maus/Tastatur):**
+
+- [ ] **Ein Fenster:** Titel ohne Nummer, in der Fensterleiste und in der Taskleiste.
+- [ ] **Zwei Fenster:** Strg+Klick auf *Editor* → neues Fenster „#2 · …“, das Hauptfenster heißt jetzt „#1 · …“ (Fensterleiste, Taskleiste, Alt+Tab).
+- [ ] **Kleinste freie Nummer:** drittes Fenster öffnen (#3), #2 schließen → #3 bleibt #3; neues Fenster → wieder #2. Das neue Fenster hat Größe, Animationen und Inhalt eines frischen Fensters, nichts vom alten #2.
+- [ ] **Letztes weiteres Fenster schließen:** die Nummer verschwindet auch im Hauptfenster.
+- [ ] **Neustart** mit #1 und #3 offen → beide kommen mit ihrer Nummer zurück; nächstes neues Fenster = #2.
+- [ ] **Ohne Nummer:** abgedocktes Terminal und Einstellungsfenster (auch aus Fenster #2 geöffnet).
+- [ ] **Rückgängig-Hinweis:** in #2 eine Aktion mit *Rückgängig* auslösen, #2 schließen, neues Fenster #2 öffnen, im Hinweis klicken → im neuen #2 ändert sich nichts.
+
+**Klicks (Fenster #1 = Terminal Hub, #2 = Editor):**
+
+- [ ] **Datei:** in der Git-Bash-Sitzung von #1 Strg+Klick auf `a.txt` → #2 kommt nach vorn, zeigt die Datei und hat die Tastatur (tippen landet in der Datei); #1 zeigt weiter das Terminal, auch der Bereich dort ist unverändert fokussiert.
+- [ ] **Minimiert:** #2 minimieren, dasselbe mit `b.txt` → #2 kommt zurück nach vorn.
+- [ ] **Zuletzt benutzt:** auch #3 auf *Editor* stellen, einmal in #2 klicken, dann in #1 eine Datei anklicken → #2, nicht #3. Danach einmal in #3 klicken und wiederholen → #3.
+- [ ] **Windows-Pfad unverändert:** in einer PowerShell-Sitzung von #1 Strg+Klick auf `a.txt` → Standardprogramm, kein Fenster von Paneldeck wechselt den Reiter.
+- [ ] **Selbes Fenster:** aus dem Editor von #2 heraus eine Datei öffnen (Ordnerbaum, Gehe zu Definition) → bleibt in #2, auch wenn #3 ebenfalls den Editor zeigt.
+- [ ] **Keins zeigt den Editor:** alle Fenster auf *Terminal Hub*, Datei in #1 anklicken → #1 wechselt den Reiter wie bisher; in #2 anklicken → #2 wechselt.
+- [ ] **Ticket:** #2 auf *Todo-Liste*, in #1 Klick auf den Ticket-Chip `DEMO-1` der Sitzung (Seitenleiste, dann Kopfzeile) → Ticket in #2, #1 unverändert; „Zurück“ im Ticket bleibt in der Todo-Liste von #2. Ohne Todo-Fenster: #1 wechselt, „Zurück“ führt wieder in den Terminal Hub.
+- [ ] **Ticket aus der Palette:** in #1 Strg+Umschalt+P, `DEMO-1` eingeben, Eingabe → gleiche Regel.
+- [ ] **Abgedocktes Terminal** (Git Bash) einer Sitzung aus #2: Datei anklicken → geht vom Fenster #2 aus (zeigt es den Editor, dann dort; sonst das zuletzt benutzte Editor-Fenster, sonst wechselt #2); das Fenster kommt nach vorn.
+- [ ] **Von außen:** `paneldeck.exe --edit a.txt` und Explorer → *In Paneldeck öffnen*: #2 (Editor) kommt nach vorn, #1 bleibt. Hauptfenster im Tray, #2 zeigt den Editor: das Hauptfenster bleibt im Tray. Kein Fenster mit Editor, Hauptfenster im Tray: es kommt heraus und zeigt die Datei.
+
+**Agenten (Claude in einer Sitzung von #1, Stufe Steuern, *Agenten dürfen Dateien öffnen* an):**
+
+- [ ] `list_windows` → beide Fenster, richtige Reiter, `yours` nur bei #1; `foreground` beim Fenster, in dem du gerade arbeitest.
+- [ ] `editor_open {path, show: true}` → #1 wechselt in den Editor, obwohl #2 ihn schon zeigt; kein Fenster kommt nach vorn, die Tastatur bleibt, wo sie war (während des Aufrufs im Terminal von #2 weitertippen: kein Buchstabe landet woanders).
+- [ ] **Tippen im Editor von #2**, während der Agent aus #1 `editor_open {path: b.txt, show: true}` aufruft → beide Fenster zeigen `b.txt`, das Textfeld in #2 hat keine Tastatur mehr, kein Zeichen landet in `b.txt`; nach einem Klick in den Text tippst du normal weiter.
+- [ ] `editor_open {…, window_id: 2}` → #2 zeigt die Datei, #1 bleibt; liegt #2 hinter einem anderen Programm oder ist minimiert, bleibt es dort.
+- [ ] `create_session {window_id: 2, placement: "split_right"}` → Terminal in #2, im Projekt des Agenten; kein Fokuswechsel. Ohne `window_id` → in #1.
+- [ ] `create_session {window_id: 9}` → `window_not_found`, es entsteht nichts.
+- [ ] `create_session {kind: "chat", window_id: 2}`, dann #2 schließen → der Chat mit Verlauf ist im Reiter *Local AI* von #1 noch da.
+- [ ] **WSL:** `create_session` mit Linux-`cwd` und `window_id: 2`, #2 sofort nach dem Aufruf schließen → `window_not_found` oder die Sitzung ist mit #2 geschlossen, nie eine Sitzung ohne Fenster.
+- [ ] **Lokaler Chat** im Agentenmodus, nur in #2 offen: `editor_open {show: true}` → #2 wechselt, #1 nicht. Haken bei `list_windows` (Einstellungen → Modelle → Server & Modelle) aus: das Werkzeug und der Parameter `window_id` fehlen in der Liste; an: beide da.
+- [ ] **Sprachen:** Meldung von `window_not_found` und Tutorial-Schritt „Fenster haben Nummern“ in Deutsch und Englisch.
+
+## 164 · Claude-Nutzung (Limits, Kontext, Modell) in WSL-Sitzungen (#572, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`), Einstellungen → Claude → Hooks: *Nutzung in der Seitenleiste* zunächst **aus**. WSL mit einer Distribution, in der Claude Code läuft (wenn möglich ein Test-Konto/`CLAUDE_CONFIG_DIR` in der Distribution, nicht die echte Konfiguration verändern). Der Ordner `~/.claude` der Distribution wird von Paneldeck nie geändert: vorher/nachher `ls -l` und `sha256sum ~/.claude/settings.json`.
+
+**Maus/Tastatur:**
+
+- [ ] **Aus (Standard):** neue Claude-Sitzung in WSL starten → Datenordner enthält `claude-hooks-wsl-<Distribution>.json` **ohne** `statusLine`; Seitenleiste zeigt keine Balken/Kontext/Modell für diese Sitzung.
+- [ ] **Einschalten:** Schalter an → Windows-`settings.json` bekommt die `statusLine` wie bisher. Eine **bereits laufende** WSL-Sitzung zeigt noch nichts (wirkt erst beim nächsten Start; Tooltip/Hilfetext des Schalters nennt WSL).
+- [ ] **Neue WSL-Sitzung:** `claude-hooks-wsl-<Distribution>.json` enthält jetzt `statusLine` mit einem `sh -c '…' sh '/mnt/…/paneldeck.exe'`-Befehl; Pfad mit Leerzeichen (z. B. `Program Files`) ist korrekt gequotet. Nach der ersten Antwort von Claude: **5h/7d-Balken** oben in der Seitenleiste, **ctx** und **Modell** an der Sitzungszeile; Tooltip der Zeile nennt Ordner. Claude in der Sitzung zeigt unter dem Eingabefeld Paneldecks kurze Zeile (`Modell | ctx … | 5h … | 7d …`), wenn der Nutzer keine eigene Statuszeile hat.
+- [ ] **Eigene Statuszeile in der Distribution:** in `~/.claude/settings.json` der Distribution `statusLine` = ein eigenes Skript setzen (z. B. gibt `echo "mein-status $(date +%T)"` aus). Neue Sitzung: Claude zeigt **deine** Zeile (nicht Paneldecks), die Balken in der Seitenleiste laufen trotzdem. Skript ändern (andere Ausgabe) → schon die nächste Aktualisierung zeigt die neue Ausgabe (ohne Neustart der Sitzung). Skript mit Anführungszeichen, `$`, `%`, Backslash und mehrzeiliger Ausgabe prüfen.
+- [ ] **Leere Ausgabe:** Skript, das nichts ausgibt → Paneldecks eigene Zeile erscheint.
+- [ ] **Paneldeck selbst als Eintrag:** `statusLine` der Distribution = `/mnt/c/…/paneldeck.exe --statusline` → keine Schleife, Claude zeigt Paneldecks Zeile, die Zahlen kommen genau einmal an.
+- [ ] **Hüllskript:** Skript der Distribution ruft intern `/mnt/c/…/paneldeck.exe --statusline` auf und gibt dessen Ausgabe aus → Zahlen werden nicht doppelt gemeldet, kein Hängen, keine Endlosschleife (Prozessliste in WSL prüfen).
+- [ ] **Projekt-Statuszeile:** Projektordner mit eigener `.claude/settings.json` + `statusLine` (Skript schreibt eine Marke in eine Datei) → Paneldeck führt die Projektzeile **nie** aus (Marke erscheint nicht, Prozessliste prüfen). Beobachten und im Bericht festhalten, welche Zeile Claude zeigt (die per `--settings` übergebene hat voraussichtlich Vorrang vor der des Projekts; dann zeigt Claude Paneldecks Zeile bzw. die Nutzerzeile aus der Distribution).
+- [ ] **`disableAllHooks`:** in der `settings.json` der Distribution `"disableAllHooks": true` setzen und beobachten, ob Claude die Statuszeile der `--settings`-Datei trotzdem ausführt (im Bericht festhalten; dann zeigt Claude ggf. keine Zeile).
+- [ ] **Eigenes `[automount] root`:** in `/etc/wsl.conf` z. B. `root = /w/`; Paneldeck neu starten und gleich eine WSL-Claude-Sitzung öffnen (Zwischenspeicher noch leer): Balken kommen trotzdem (Rückfall auf `wslpath -u` mit dem zweiten Argument). Dasselbe mit Paneldeck in einem Ordner mit Leerzeichen und `'` im Namen.
+- [ ] **Paneldeck auf UNC-Pfad / verschoben:** Paneldeck von `\\server\share` starten: `claude-hooks-wsl-*.json` hat Hooks, aber **keine** `statusLine`; die eigene Zeile des Nutzers läuft normal. .exe bei laufender Sitzung verschieben: Statuszeile bleibt leer, nach Neustart der Sitzung wieder da.
+- [ ] **Läuft die Datei zur Laufzeit neu?** Schalter bei laufender WSL-Sitzung an und aus: beobachten und im Bericht festhalten, ob Claude die `--settings`-Datei ohne Neustart neu liest (sicher gilt nur: ab dem nächsten Start).
+- [ ] **Nach dem Ausschalten:** laufende WSL-Sitzung meldet weiter (Claude liest die Datei evtl. nicht neu) – die Seitenleiste bleibt leer und füllt sich nicht wieder. Wird der Eintrag in der Windows-`settings.json` von Hand entfernt, räumt Paneldeck innerhalb weniger Sekunden nach der nächsten Meldung auf.
+- [ ] **Tooltip:** WSL-Sitzung ohne Daten nach dem Einschalten: Tooltip nennt „Sitzung neu starten“; der Hinweis zur Sicherung (`paneldeck-statusline-backup.json`) erscheint bei WSL-Sitzungen nie.
+- [ ] **Kaputte settings.json:** in der Distribution absichtlich kaputtes JSON → Paneldecks Zeile erscheint, kein Fehlertext in Claude. (Danach wiederherstellen.)
+- [ ] **Interop aus:** in `/etc/wsl.conf` `[interop] enabled=false` → Statusbereich von Claude bleibt leer, keine Fehlermeldung, Claude arbeitet normal. (Danach zurücksetzen.)
+- [ ] **Ausschalten:** Schalter aus → `claude-hooks-wsl-*.json` verlieren sofort die `statusLine`; für eine laufende WSL-Sitzung ist das Verschwinden der Zeile sicher erst ab dem nächsten Start (siehe „Läuft die Datei zur Laufzeit neu?“); die Windows-`settings.json` ist wie zuvor. ↺ neben dem Schalter in der Einstellungsliste verhält sich wie Ausschalten.
+- [ ] **Nur WSL:** Schein-Profil ohne `~/.claude` unter Windows: Schalter an → legt `~/.claude/settings.json` mit der `statusLine` an (Windows hat kein Claude); Balken kommen aus WSL-Sitzungen. Ausschalten räumt wieder auf.
+- [ ] **Windows unverändert:** Claude-Sitzung in PowerShell/Git Bash zeigt wie bisher Balken/ctx/Modell; `paneldeck.exe --statusline` ohne `--wsl` verhält sich wie in 3.12.0 (Testplan 125).
+- [ ] **Sprachen:** Text und Tooltip des Schalters in Deutsch und Englisch nennen WSL.
+
+**MCP:**
+
+- [ ] `get_usage` (ohne Parameter) enthält nach der ersten Meldung einer WSL-Sitzung `claude_limits`; mit `session` der WSL-Sitzung `statusline` (Modell, Kontext).
+- [ ] Meldungen anderer Sitzungen/ohne Schlüssel ändern nichts (wie Testplan 125).
+
+## 165 · Eigene Konversation fortsetzen (#535, 3.12.1)
+
+Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPROFILE`, kein echtes `claude`: Fake-`claude` im PATH, das seine Argumente und `session_id` per Hook meldet), Testordner `T`.
+
+**Maus/Tastatur:**
+
+- [ ] **Auswahl:** Dialog *Neue Sitzung* (Claude), Reiter *Claude* → *Fortsetzen nach Neustart* bietet *Eigene Konversation fortsetzen* (Tooltip nennt `claude --resume` und den Unterschied zu *Fortsetzen*); Standard bleibt *Fortsetzen*. Dasselbe in den Einstellungen der Sitzung und im Vorlagen-Editor; Tooltip von *Fortsetzen* verweist auf den neuen Eintrag.
+- [ ] **Zwei Sitzungen, ein Ordner:** zwei Claude-Sitzungen A und B mit *Eigene Konversation fortsetzen* in `T`; in beiden einen Prompt senden (verschiedene Konversationen). Paneldeck beenden und neu starten (Einstellungen → Claude → Allgemein *Beim Programmstart fortsetzen* an): A setzt A fort, B setzt B fort (kein `--continue`). Mit *Fortsetzen* dagegen setzen beide dieselbe fort.
+- [ ] **Neu laden:** *Neu laden* in A: Claude startet mit `--resume <Id von A>`; erster Start einer neuen Sitzung beginnt neu.
+- [ ] **Ohne Inhalt:** neue Sitzung, nie ein Prompt, *Neu laden*: neue Konversation, kein Hinweis, kein `--continue`. Ebenso nach `/clear` und nach Änderung von Ordner oder Shell in den Einstellungen der Sitzung.
+- [ ] **Vor der ersten Meldung:** in `T` gibt es schon eine Konversation einer anderen Sitzung; neue Sitzung mit *Eigene Konversation fortsetzen*, Fake-`claude` meldet (noch) keinen SessionStart; *Neu laden* und Neustart von Paneldeck: jedes Mal neu, nie `--continue`.
+- [ ] **Abgebrochener Start:** Sitzung mit gemerkter Konversation; `state.json` so ändern, dass eine geheime Umgebungsvariable sich nicht entschlüsseln lässt; *Neu laden*: Start bricht ab. Wert neu eingeben: Claude startet mit `--resume <Id>`. Dasselbe mit einer gelöschten Konversation: Der Hinweis erscheint erst beim geglückten Start.
+- [ ] **Ordner geändert, Neuladen abgelehnt:** Ordner in den Einstellungen der Sitzung ändern, *Jetzt neu laden?* ablehnen, im laufenden Claude noch einen Prompt senden, dann *Neu laden* (und ebenso Paneldeck neu starten): neue Konversation im neuen Ordner, kein `--resume`. Ordner vor dem Neuladen zurückstellen: `--resume <Id>`. Dasselbe mit Wechsel zwischen Windows- und WSL-Shell.
+- [ ] **Konversation fehlt:** die `.jsonl` der Konversation in `~/.claude/projects/...` (Schein-Profil) löschen, *Neu laden*: neue Konversation und Hinweis mit dem Namen der Sitzung (Deutsch und Englisch); kein Fehler von `claude --resume`. Ebenso mit eigenem `CLAUDE_CONFIG_DIR` (im Profil, normal und geheim). Ordner `projects` nur umbenennen: `--resume` wird versucht.
+- [ ] **Doppelt:** Sitzung duplizieren (Duplikat beginnt neu); A und Duplikat mit derselben Id von Hand erzwingen (state.json) und Programmstart: die erste setzt fort, die zweite beginnt neu mit Hinweis *läuft schon in der Sitzung …*. Danach in der ersten `/exit` (Shell bleibt offen) und in der zweiten dieselbe Id erzwingen: sie setzt fort.
+- [ ] **Keine Id:** Hooks aus (`"disableAllHooks": true` in der settings.json des Schein-Profils) bzw. `--safe-mode`: *Neu laden* verhält sich wie *Fortsetzen* (`--continue`, wenn es im Ordner eine Konversation gibt, sonst neu).
+- [ ] **Von Hand gestartet:** in einer Sitzung `/exit`, dann `claude` von Hand: die Sitzung übernimmt diese Konversation nicht; *Neu laden* nimmt die gemerkte.
+- [ ] **WSL:** dieselben Fälle in einer WSL-Sitzung: beim Neu laden zeigt der Bereich kurz *Prüft, ob die eigene Konversation noch da ist (WSL) …* mit *Ohne Prüfung fortsetzen* (startet sofort mit `--resume <Id>`); fehlende Konversation in der Distribution: neu + Hinweis; Distribution nicht erreichbar/Zeitüberschreitung, Profil mit `-u <Benutzer>` oder `CLAUDE_CONFIG_DIR`: `--resume` wird versucht. Im Modus *Konversation auswählen* heißt der Knopf weiter *Ohne Auswahl neu starten* und beginnt neu.
+- [ ] **Tutorial:** *Was ist neu* ab 3.12.0 zeigt den Schritt *Eigene Konversation fortsetzen*, öffnet den Dialog mit Reiter *Claude* und markiert die Auswahl; „Weiter“ schließt den Dialog.
+- [ ] **Sprachen:** alle Texte in Deutsch und Englisch.
+
+**MCP / Datenformat:**
+
+- [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
+- [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.
+
+## 170 · Editor: Faltung (#443, 3.13.0)
 
 Vorbereitung: Test-Build aus einer **Kopie** mit eigenem Datenordner; eine Rust-Datei (mit `use`-Block, Doc-Kommentaren, `// #region` … `// #endregion`), eine Python-Datei (nur Einrückung) und eine JSON-Datei. Für den Smart-Teil rust-analyzer im PATH und den Ordner vertrauen. Jeden Punkt per **Maus/Tastatur**; MCP: `editor_edit` in eine eingeklappte Stelle.
 
@@ -2468,9 +2861,9 @@ Vorbereitung: Test-Build aus einer **Kopie** mit eigenem Datenordner; eine Rust-
 - [ ] **Agent:** `editor_edit` mit einer Änderung in einer eingeklappten Stelle → Stelle aufgeklappt, Änderung sichtbar und rückgängig machbar.
 - [ ] **Aus:** *Faltung* aus (Einstellungen oder Menü *Ansicht*) → keine Pfeile, keine Kästen, alles sichtbar, Kürzel zeigen einen Hinweis; große Datei (Großdatei-Grenze) → keine Faltung. Vergleichs-Reiter unverändert.
 
-## 153 · Editor: Brotkrümel und haftende Zeilen (#440, 3.13.0)
+## 171 · Editor: Brotkrümel und haftende Zeilen (#440, 3.13.0)
 
-Vorbereitung wie in Abschnitt 152 (Kopie, eigener Datenordner, Rust-Projekt mit rust-analyzer, vertrauter Ordner). Jeden Punkt per **Maus/Tastatur**.
+Vorbereitung wie in Abschnitt 170 (Kopie, eigener Datenordner, Rust-Projekt mit rust-analyzer, vertrauter Ordner). Jeden Punkt per **Maus/Tastatur**.
 
 - [ ] **Pfad:** Datei im geöffneten Ordner → `ordner › unterordner › datei.rs`; Datei außerhalb → letzte drei Ordner; unbenannte Datei → nur ihr Name. Schmale Teilung → vorne `…`, die Symbole bleiben.
 - [ ] **Symbole:** im Smart-Modus nach der Tipp-Pause `impl X › fn y` am Cursor, mit Art-Kürzel in Syntaxfarbe; ohne Smart-Modus nur der Pfad. Gliederung im linken Bereich und Brotkrümel stellen nur **eine** `documentSymbol`-Anfrage je Stand (Fenster „Language Server“ → Protokoll).
@@ -2480,9 +2873,9 @@ Vorbereitung wie in Abschnitt 152 (Kopie, eigener Datenordner, Rust-Projekt mit 
 - [ ] **Haftende Zeilen:** Menü *Ansicht* → *Haftende Zeilen*; in einer langen Funktion in einem `impl` rollen → `impl …` und `fn …` oben, deckend mit Zeilennummer; Klick springt zur Kopfzeile. *Höchstens haftende Zeilen* 1 → nur die äußerste. Ohne Sprachserver (Python) ebenso aus der Einrückung. Kommentar- und Import-Blöcke erscheinen nicht.
 - [ ] **Aus und Grenzen:** beide Schalter aus → keine Leiste, keine haftenden Zeilen; große Datei → keins von beiden; Vergleichs-Reiter → keins von beiden; jede Teilung zeigt ihre eigenen Krümel.
 
-## 154 · Editor: Code-Lens (#438, 3.13.0)
+## 172 · Editor: Code-Lens (#438, 3.13.0)
 
-Vorbereitung wie in Abschnitt 152 (Kopie, eigener Datenordner, Rust-Projekt mit rust-analyzer, TypeScript-Projekt mit typescript-language-server). Jeden Punkt per **Maus/Tastatur**.
+Vorbereitung wie in Abschnitt 170 (Kopie, eigener Datenordner, Rust-Projekt mit rust-analyzer, TypeScript-Projekt mit typescript-language-server). Jeden Punkt per **Maus/Tastatur**.
 
 - [ ] **Standard aus:** frische Einstellungen → keine Lens-Zeilen. *Einstellungen → Editor → Smart-Modus → Code-Lens* an → nach der Tipp-Pause über Funktionen/Typen eine gedämpfte Zeile („3 references | 1 implementation“), eingerückt wie das Symbol; Zeilennummern bleiben bei der Codezeile.
 - [ ] **Klick:** „N references“ → Verweisliste wie *Verweise suchen* am Symbol; „N implementations“ → *Gehe zu Implementierung*. rust-analyzers „▶ Run“/„Debug“ erscheinen **nicht**, im Protokoll kein `workspace/executeCommand`.
@@ -2490,9 +2883,9 @@ Vorbereitung wie in Abschnitt 152 (Kopie, eigener Datenordner, Rust-Projekt mit 
 - [ ] **Tippen:** Zeilen einfügen über einer Lens → sie wandert mit; nach der Tipp-Pause neue Anfrage. Cursor auf/ab, Bild auf/ab und Rollen mit Lens-Zeilen ohne Sprünge.
 - [ ] **Aus und Grenzen:** Schalter aus → Lenses weg; Server ohne `codeLensProvider` → nichts; Vergleichs-Reiter und große Datei → nichts.
 
-## 155 · Editor: Aufruf- und Typhierarchie (#439, 3.13.0)
+## 173 · Editor: Aufruf- und Typhierarchie (#439, 3.13.0)
 
-Vorbereitung wie in Abschnitt 154. Jeden Punkt per **Maus/Tastatur**.
+Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
 
 - [ ] **Aufrufe:** Cursor auf eine Funktion → **Strg+Alt+H** → linker Bereich, Reiter *Hierarchie*: Wurzel und sofort die Aufrufer; *Aufgerufene* umschalten → ausgehende Aufrufe. Pfeil eines Eintrags → nächste Ebene lädt („…“), Aufrufstellen als Unterzeilen mit Zeilennummer und Text.
 - [ ] **Typen:** Cursor auf eine Klasse (TypeScript) → **Strg+Alt+Umschalt+H** → Obertypen/Untertypen. Server ohne Typhierarchie → Menü *Bearbeiten* → *Typhierarchie* ausgegraut mit „… unterstützt keine Typhierarchie.“, das Kürzel zeigt denselben Hinweis.
@@ -2501,9 +2894,9 @@ Vorbereitung wie in Abschnitt 154. Jeden Punkt per **Maus/Tastatur**.
 - [ ] **Neu laden und Verlauf:** ⟳ lädt den Baum neu; drei verschiedene Wurzeln öffnen → *Verlauf* listet sie (höchstens 10), Auswahl wechselt den Baum.
 - [ ] **Ohne Smart-Modus:** Kürzel → Hinweis statt Reiter; Befehlspalette zeigt die Einträge nur im Smart-Modus.
 
-## 156 · Editor: Inlay-Hinweise (#441, 3.13.0)
+## 174 · Editor: Inlay-Hinweise (#441, 3.13.0)
 
-Vorbereitung wie in Abschnitt 154, zusätzlich ein Go-Projekt mit gopls. Jeden Punkt per **Maus/Tastatur**.
+Vorbereitung wie in Abschnitt 172, zusätzlich ein Go-Projekt mit gopls. Jeden Punkt per **Maus/Tastatur**.
 
 - [ ] **Standard aus:** keine Hinweise. *Inlay-Hinweise* an → in Rust `let x = 5;` zeigt `: i32` gedämpft auf leichter Fläche, Aufrufe zeigen Parameternamen. Unterschalter *Typen*/*Parameternamen* blenden je Art aus.
 - [ ] **Kein Text:** Cursor mit ←/→ springt über den Hinweis (keine Stelle darin); Klick in den Hinweis setzt den Cursor an seine Stelle; Zeile markieren und kopieren → Zwischenablage ohne Hinweis; Suche findet ihn nicht; Speichern → Datei ohne Hinweis.
@@ -2511,9 +2904,9 @@ Vorbereitung wie in Abschnitt 154, zusätzlich ein Go-Projekt mit gopls. Jeden P
 - [ ] **Voreinstellungen:** gopls und typescript-language-server zeigen Hinweise nur mit eingeschaltetem Schalter (nach Server-Neustart); eigene `init_options` (z. B. `hints.parameterNames: false`) gewinnen.
 - [ ] **Grenzen:** Hinweis länger als 30 Zeichen → mit `…` gekürzt; sehr lange Zeile, große Datei, Minimap → keine Hinweise; Rollen in langer Datei → neue Anfrage nur für den sichtbaren Bereich (Protokoll).
 
-## 157 · Editor: Farben des Sprachservers (#442, 3.13.0)
+## 175 · Editor: Farben des Sprachservers (#442, 3.13.0)
 
-Vorbereitung wie in Abschnitt 154. Jeden Punkt per **Maus/Tastatur**.
+Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
 
 - [ ] **Standard an:** Rust-Datei im Smart-Modus → Parameter, Felder, Makros, `mut`-Variablen in eigenen Farben über der Syntaxfärbung; `#[deprecated]`-Funktion beim Aufruf durchgestrichen. Schalter aus → reine Syntaxfarben.
 - [ ] **Vorrang:** `static mut X` → Farbe *veränderlich*; `static Y` → *statisch*.

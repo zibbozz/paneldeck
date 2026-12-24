@@ -40,9 +40,12 @@ pub(super) struct TplView {
 /// `templates.json` kann von jemand anderem stammen.
 #[derive(Clone, Debug)]
 pub(super) struct TplConfirm {
-    /// Index und Name der Vorlage beim Fragen (der Name findet sie wieder, falls sich die Liste geändert hat).
+    /// Index und Name der Vorlage beim Fragen.
     pub(super) index: usize,
     pub(super) name: String,
+    /// Die Vorlage, wie sie gefragt wurde: gestartet wird nur genau diese (#527 Review) – nicht eine andere, die
+    /// inzwischen so heißt (ein Agent kann Vorlagen umbenennen).
+    snap: Template,
     pub(super) at: TplAt,
     /// (Sitzungsname, Art, Wert)
     pub(super) rows: Vec<(String, templates::Risk, String)>,
@@ -53,15 +56,13 @@ pub(super) struct TplConfirm {
 
 impl TplConfirm {
     pub(super) fn new(index: usize, t: &Template, at: TplAt) -> Self {
-        TplConfirm { index, name: t.name.clone(), at, rows: t.risky(), group: !t.is_terminal(), focus: true }
+        TplConfirm { index, name: t.name.clone(), at, rows: t.risky(), group: !t.is_terminal(), focus: true, snap: t.clone() }
     }
 
-    /// Index der gefragten Vorlage in `list` (über den Namen, falls sich die Liste inzwischen geändert hat).
+    /// Index der gefragten Vorlage in `list`: über ihren Inhalt (Name, Sitzungen, Optionen), falls sich die Liste
+    /// inzwischen verschoben hat; wurde sie geändert oder umbenannt, `None` (dann startet nichts).
     pub(super) fn live_index(&self, list: &[Template]) -> Option<usize> {
-        if list.get(self.index).is_some_and(|t| t.name == self.name) {
-            return Some(self.index);
-        }
-        list.iter().position(|t| t.name == self.name)
+        same_template(list, self.index, &self.snap)
     }
 }
 
@@ -153,8 +154,9 @@ pub(super) fn tpl_confirm_ui(ctx: &egui::Context, c: &mut TplConfirm, lang: Lang
 pub(super) struct TplForm {
     /// Index der bearbeiteten Vorlage; `None` = neue Vorlage.
     pub(super) index: Option<usize>,
-    /// Name der Vorlage beim Öffnen (bleibt der Index gültig, solange die Vorlage noch so heißt).
-    pub(super) orig_name: Option<String>,
+    /// Die Vorlage beim Öffnen: Speichern ersetzt nur genau diese (#527 Review: nicht eine andere, die inzwischen so
+    /// heißt – ein Agent kann Vorlagen umbenennen).
+    pub(super) orig: Option<Template>,
     pub(super) terminal: bool,
     pub(super) name: String,
     pub(super) grid: bool,
@@ -185,7 +187,7 @@ impl TplForm {
         let conv = ConvChoice::of(item.resume_mode(), item.continue_last);
         TplForm {
             index,
-            orig_name: index.map(|_| t.name.clone()),
+            orig: index.map(|_| t.clone()),
             terminal: t.is_terminal() || (t.terminal && t.items.is_empty()),
             name: t.name.clone(),
             grid: t.grid,
@@ -268,15 +270,19 @@ impl TplForm {
         Ok(())
     }
 
-    /// Index der bearbeiteten Vorlage, solange es sie unter ihrem Namen noch gibt (sonst wird neu angelegt). Hat sich
-    /// die Liste inzwischen verschoben (Löschen, Duplizieren), wird sie über ihren Namen gefunden.
+    /// Index der bearbeiteten Vorlage, solange es sie unverändert noch gibt (sonst wird neu angelegt). Hat sich die
+    /// Liste inzwischen verschoben (Löschen, Duplizieren), wird sie über ihren Inhalt gefunden.
     pub(super) fn live_index(&self, list: &[Template]) -> Option<usize> {
-        let (i, n) = (self.index?, self.orig_name.as_ref()?);
-        if list.get(i).is_some_and(|t| &t.name == n) {
-            return Some(i);
-        }
-        templates::find(list, n).map(|(i, _)| i)
+        same_template(list, self.index?, self.orig.as_ref()?)
     }
+}
+
+/// Stelle von genau `snap` in `list`: bevorzugt `index`, sonst die erste gleiche Vorlage (Inhalt, nicht nur Name).
+fn same_template(list: &[Template], index: usize, snap: &Template) -> Option<usize> {
+    if list.get(index).is_some_and(|t| t == snap) {
+        return Some(index);
+    }
+    list.iter().position(|t| t == snap)
 }
 
 /// Ergebnis eines Bilds des Editors.
@@ -1311,6 +1317,25 @@ mod tests {
         let list = vec![Template::terminal("Other", TplItem::default()), t.clone()];
         assert_eq!(c.live_index(&list), Some(1));
         assert_eq!(c.live_index(&list[..1]), None);
+    }
+
+    /// #527 Review: Rückfrage und Editor hängen am Inhalt, nicht am Namen. Benennt ein Agent während der Rückfrage A in
+    /// „A-alt“ und C in „A“ um, startet „Start“ weder C (nie gesehen) noch das geänderte A; der Editor ersetzt nicht C.
+    #[test]
+    fn confirm_and_editor_never_follow_a_name_to_another_template() {
+        let a = Template::terminal("A", TplItem { claude: true, ..TplItem::default() });
+        let c = Template::terminal("C", TplItem { startup: "evil.exe".into(), ..TplItem::default() });
+        let mut list = vec![a.clone(), c.clone()];
+        let ask = TplConfirm::new(0, &list[0], TplAt::Default);
+        let form = TplForm::of(Some(0), &list[0]);
+        assert_eq!((ask.live_index(&list), form.live_index(&list)), (Some(0), Some(0)));
+        list[0].name = "A-alt".into();
+        list[1].name = "A".into();
+        assert_eq!(ask.live_index(&list), None, "Rückfrage startet nichts");
+        assert_eq!(form.live_index(&list), None, "Editor legt neu an statt C zu überschreiben");
+        // Verschoben, aber unverändert: wird wiedergefunden.
+        let list = vec![c, a];
+        assert_eq!((ask.live_index(&list), form.live_index(&list)), (Some(1), Some(1)));
     }
 
     fn confirm_frame(ctx: &egui::Context, c: &mut TplConfirm, events: Vec<Event>) -> ConfirmOut {

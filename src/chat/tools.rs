@@ -151,7 +151,49 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     "pdf_read",
     "pdf_fill",
     "pdf_annotate",
+    // Befehls-Schicht (#527, 3.12.0): App-Befehle; Chats erreichen höchstens Steuern (nie Verwalten).
+    "list_app_commands",
+    "run_app_command",
+    // Ticket-Inhalt (#554, 3.12.0): Import, Klonen, Verknüpfung lösen, eigene Zeiten, Papierkorb
+    "create_tickets",
+    "clone_ticket",
+    "unlink_ticket",
+    "update_time_entry",
+    "delete_time_entry",
+    "restore_ticket",
+    // Projektstruktur (#554 A, 3.12.0): Board lesen, Projekt exportieren (große Antworten)
+    "get_board",
+    "export_project",
+    // Fenster (#574, 3.12.1): Nummern nachschlagen; schaltet auch die Parameter aus [`WINDOW_PARAMS`] frei
+    "list_windows",
 ];
+
+/// Struktur-Werkzeuge (#554 A): angehakt bringt eines davon auch den Parameter `filter` von `search_tickets` mit.
+pub const STRUCTURE_TOOLS: [&str; 2] = ["get_board", "export_project"];
+
+/// Erweiterte Ticket-Parameter (#554 Teil B: Import, Typwechsel, Rang, Releases, externe Kennung, Verlauf seitenweise):
+/// Chats bekommen sie in den immer gelisteten Ticket-Werkzeugen nur, wenn der Nutzer für das Modell `create_tickets`
+/// angehakt hat ([`IMPORT_SWITCH`], Standard aus) – sonst passt die volle Fassung des Prompts im Expertenmodus nicht mehr
+/// in 65536 Tokens (nichts gekürzt: schaltbar). Externe Agenten betrifft das nicht. Es geht nur um den Platz im Prompt,
+/// nicht um Rechte: nennt ein Modell einen verborgenen Parameter trotzdem, geht er wie jeder unbekannte Name an den Hub,
+/// der Stufe und Zugriff wie immer prüft. Beide Sperren (diese und [`STRUCTURE_TOOLS`]) setzt [`ToolPolicy::chat_schema`] um.
+pub const IMPORT_PARAMS: [(&str, &[&str]); 4] = [
+    ("get_ticket", &["history", "history_page", "history_limit"]),
+    ("create_ticket", &["status", "created_at", "resolved_at", "version", "milestone", "sprint", "external_id"]),
+    ("update_ticket", &["parent", "type", "status_map", "rank_before", "rank_after", "version", "milestone", "sprint", "external_id"]),
+    ("add_comment", &["original_author", "original_date"]),
+];
+
+/// Werkzeug, dessen Haken die [`IMPORT_PARAMS`] einschaltet.
+pub const IMPORT_SWITCH: &str = "create_tickets";
+
+/// Werkzeuge mit `window_id` (#574): Chats sehen den Parameter nur mit angehaktem `list_windows` ([`WINDOW_SWITCH`]) – ohne die
+/// Nummern nützt er nichts, und ohne ihn erscheint alles im Fenster, das den Chat zeigt. Auch hier geht es nur um den Platz im
+/// Prompt, nicht um Rechte (siehe [`IMPORT_PARAMS`]).
+pub const WINDOW_PARAMS: [&str; 2] = ["create_session", "editor_open"];
+
+/// Werkzeug, dessen Haken `window_id` in den [`WINDOW_PARAMS`] einschaltet.
+pub const WINDOW_SWITCH: &str = "list_windows";
 
 /// Ist das Werkzeug für Chats standardmäßig aus ([`CHAT_DEFAULT_OFF`])?
 pub fn default_off(name: &str) -> bool {
@@ -331,9 +373,6 @@ impl ToolPolicy {
         first
     }
 
-    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
-    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
-    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
     /// Angehakt für dieses Modell ([`tool_checked`]) – oder ein Werkzeug der Wissensdatenbank in einer Unterhaltung, für die
     /// der Nutzer eine Datenbank im Werkzeug-Modus gewählt hat (#458, Entscheidung 17), oder im Agentenmodus (#328) für eine
     /// Rolle, die die Wissensdatenbank lesen darf (Hauptagent, Explore, Plan; `AgentEnv::knowledge_agent`).
@@ -342,6 +381,9 @@ impl ToolPolicy {
             || (crate::knowledge::agent::TOOLS.contains(&name) && (self.agent.knowledge || (self.agent.knowledge_agent && self.agent_role.is_some_and(|r| r.may_search()))))
     }
 
+    /// Kann das gelistete Werkzeug `name` gerade laufen – Stufe (Modell, Projekt, Bereich „Allgemein“), Schalter, offenes
+    /// Dokument, Projektordner (#414)? Nur für die Sätze im Prompt („einige Werkzeuge brauchen …“, Freigaben) und die
+    /// Kurzfassung; erlaubt wird jeder Aufruf einzeln in [`ToolPolicy::check`]. Unbekannte oder nicht gelistete: `false`.
     pub fn ready(&self, name: &str) -> bool {
         if !self.enabled() {
             return false;
@@ -405,7 +447,7 @@ impl ToolPolicy {
     /// laufen können)? `defs` = die gelisteten Werkzeuge. Bestimmt die Sätze zu Freigaben im Prompt. Seit #414 stehen
     /// schreibende Werkzeuge auch bei Stufe Lesen in der Liste – sie zählen hier nur, wenn sie laufen können.
     pub fn can_write(&self, defs: &[mcp::ToolDef]) -> bool {
-        self.prompt_level() == McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
+        self.prompt_level() >= McpLevel::Control || defs.iter().any(|d| d.level >= McpLevel::Control && self.ready_def(d))
     }
 
     /// Kennt das Modell dieses Paneldeck-Werkzeug, steht es also in seiner Liste (#414, Entscheidung des Nutzers)? Ja,
@@ -437,7 +479,7 @@ impl ToolPolicy {
         let mut v: Vec<ToolSpec> = mcp::tools()
             .into_iter()
             .filter(|d| self.listed(d) && !agent::is_agent_tool(d.name))
-            .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(d.schema) })
+            .map(|d| ToolSpec { name: d.name.to_string(), description: compact_description(&d), parameters: compact_schema(self.chat_schema(d.name, d.schema)) })
             .collect();
         // `save_memory` (#510) nur, wenn der Nutzer Notizen von Agenten erlaubt hat (`agent::listed`).
         v.extend(agent::defs().into_iter().filter(|d| self.checked(d.name) && agent::listed(d, &self.agent)).map(|d| ToolSpec { name: d.name.to_string(), description: d.description.to_string(), parameters: d.schema }));
@@ -450,6 +492,30 @@ impl ToolPolicy {
             }
         }
         v
+    }
+
+    /// Schema eines Paneldeck-Werkzeugs, wie der Chat es bekommt (#554): ohne die [`IMPORT_PARAMS`], solange [`IMPORT_SWITCH`]
+    /// nicht angehakt ist (Teil B), und `search_tickets` ohne `filter`, solange kein Werkzeug aus [`STRUCTURE_TOOLS`]
+    /// angehakt ist (Teil A: gespeicherte Filter gehören zu den Struktur-Werkzeugen); dazu ohne `window_id`, solange
+    /// [`WINDOW_SWITCH`] nicht angehakt ist (#574). Gilt für die Werkzeug-Definitionen,
+    /// die Felder im Prompt und die Prüfung der Argumente; der Hub nimmt die Parameter weiter an.
+    pub fn chat_schema(&self, name: &str, mut schema: Value) -> Value {
+        let mut hidden: Vec<&str> = Vec::new();
+        if let Some((_, h)) = IMPORT_PARAMS.iter().find(|(n, _)| *n == name).filter(|_| !self.checked(IMPORT_SWITCH)) {
+            hidden.extend(h.iter());
+        }
+        if name == "search_tickets" && !STRUCTURE_TOOLS.iter().any(|t| self.checked(t)) {
+            hidden.push("filter");
+        }
+        if WINDOW_PARAMS.contains(&name) && !self.checked(WINDOW_SWITCH) {
+            hidden.push("window_id");
+        }
+        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+            for k in hidden {
+                props.remove(k);
+            }
+        }
+        schema
     }
 
     /// Werkzeuge der Kurzfassung (#393): der Kern (`more_tools::CORE`) und die nachgeladenen aus [`ToolPolicy::specs`],
@@ -543,7 +609,7 @@ impl ToolPolicy {
         }
         // Argumente (schon normalisiert, `repair::normalize`): Objekt, Pflichtfelder, Typen – vor jeder Freigabe-Frage,
         // mit einer Meldung, die Feld, erwarteten Typ und ein richtiges Beispiel nennt (#340).
-        if let Err(msg) = super::repair::validate(def.name, &def.schema, &call.arguments) {
+        if let Err(msg) = super::repair::validate(def.name, &self.chat_schema(def.name, def.schema.clone()), &call.arguments) {
             return Err((ToolStatus::Error, error_json("bad_args", &msg)));
         }
         // Kein Umweg in die Sitzung des Agenten, der diese Runde ausgelöst hat – geprüft vor jeder Freigabe-Frage.
@@ -711,6 +777,7 @@ fn level_label(l: McpLevel) -> &'static str {
         McpLevel::Off => "Off",
         McpLevel::Read => "Read",
         McpLevel::Control => "Control",
+        McpLevel::Manage => "Manage",
     }
 }
 
@@ -728,10 +795,19 @@ pub const PROXY_MESSAGE: &str = "a chat started by an agent cannot write into th
 /// Ticket-Verknüpfung) – nur `wait_for_status` liest bloß. Gilt in `ToolPolicy::check` (vor der Freigabe) und noch
 /// einmal bei der Ausführung im Hub.
 pub fn proxy_forbidden(tool: &str, args: &Value, origins: &[u64]) -> bool {
-    if origins.is_empty() || tool == "wait_for_status" || mcp::tool_level(tool) != Some(McpLevel::Control) {
+    if origins.is_empty() || tool == "wait_for_status" {
         return false;
     }
-    args.get("session").and_then(|v| v.as_u64()).is_some_and(|s| origins.contains(&s))
+    // App-Befehle (#527): Stufe und Ziel stehen im Befehl (`args.args.session`); ein unbekannter Befehl läuft nie.
+    let (level, target) = if tool == crate::commands::RUN_TOOL {
+        (crate::commands::call_level(args), args.get("args").and_then(|a| a.get("session")))
+    } else {
+        (mcp::tool_level(tool), args.get("session"))
+    };
+    if level.is_none_or(|l| l < McpLevel::Control) {
+        return false;
+    }
+    target.and_then(|v| v.as_u64()).is_some_and(|s| origins.contains(&s))
 }
 
 /// Meldung, wenn eine von einem Agenten ausgelöste Runde eine Claude-Sitzung starten will.
@@ -1146,6 +1222,17 @@ mod tests {
         ToolPolicy::new(cfg, None, expert)
     }
 
+    /// #554 A: `search_tickets.filter` gibt es in Chats nur mit einem angehakten Struktur-Werkzeug.
+    #[test]
+    fn saved_filter_parameter_comes_with_the_structure_tools() {
+        let has_filter = |p: &ToolPolicy| p.specs().iter().find(|s| s.name == "search_tickets").is_some_and(|s| s.parameters["properties"].get("filter").is_some());
+        let mut p = policy(McpLevel::Read, &[], true);
+        assert!(!has_filter(&p));
+        p.cfg.enabled_tools = vec!["get_board".into()];
+        assert!(has_filter(&p));
+        assert!(mcp::tools().iter().find(|d| d.name == "search_tickets").is_some_and(|d| d.schema["properties"].get("filter").is_some()), "externe Agenten sehen filter immer");
+    }
+
     /// Dieselbe Momentaufnahme mit allen Standard-aus-Werkzeugen angehakt (#393).
     pub(crate) fn all_checked(mut p: ToolPolicy) -> ToolPolicy {
         p.cfg.enabled_tools = CHAT_DEFAULT_OFF.iter().map(|s| s.to_string()).collect();
@@ -1348,7 +1435,7 @@ mod tests {
     #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 38, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 49, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }
@@ -1524,6 +1611,39 @@ mod tests {
         }
     }
 
+    /// #554: die erweiterten Ticket-Parameter stehen erst mit angehaktem `create_tickets` in der Liste des Modells.
+    #[test]
+    fn extended_ticket_params_follow_the_create_tickets_check() {
+        let off = policy(McpLevel::Control, &[], true);
+        let mut on = policy(McpLevel::Control, &[], true);
+        on.cfg.enabled_tools = [IMPORT_SWITCH.to_string()].into_iter().collect();
+        let props = |p: &ToolPolicy, n: &str| p.specs().into_iter().find(|s| s.name == n).unwrap().parameters["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        for (tool, hidden) in IMPORT_PARAMS {
+            for k in hidden {
+                assert!(!props(&off, tool).contains(&k.to_string()), "{tool}.{k}: ohne Haken verborgen");
+                assert!(props(&on, tool).contains(&k.to_string()), "{tool}.{k}: mit Haken da");
+            }
+        }
+    }
+
+    /// #574: `window_id` sehen Chats erst mit angehaktem `list_windows`; externe Agenten immer.
+    #[test]
+    fn window_params_follow_the_list_windows_check() {
+        let off = policy(McpLevel::Control, &[], true);
+        let mut on = policy(McpLevel::Control, &[], true);
+        on.cfg.enabled_tools = vec![WINDOW_SWITCH.to_string()];
+        let defs = mcp::tools();
+        for tool in WINDOW_PARAMS {
+            let full = &defs.iter().find(|d| d.name == tool).unwrap().schema;
+            assert!(full["properties"]["window_id"].is_object(), "{tool}: externe Agenten");
+            assert!(off.chat_schema(tool, full.clone())["properties"].get("window_id").is_none(), "{tool}: ohne Haken verborgen");
+            assert_eq!(&on.chat_schema(tool, full.clone()), full, "{tool}: mit Haken da");
+        }
+        // Kein Werkzeug mit `window_id` fehlt in der Liste.
+        let with: Vec<&str> = defs.iter().filter(|d| d.schema["properties"].get("window_id").is_some()).map(|d| d.name).collect();
+        assert_eq!(with.len(), WINDOW_PARAMS.len(), "{with:?}");
+    }
+
     fn compact_specs_of(p: &ToolPolicy) {
         // Nur die Paneldeck-Werkzeuge (die Agenten-Werkzeuge haben eigene, kurze Beschreibungen, #338).
         let specs: Vec<ToolSpec> = p.specs().into_iter().filter(|s| !agent::is_agent_tool(&s.name)).collect();
@@ -1531,10 +1651,12 @@ mod tests {
         for (s, d) in specs.iter().zip(full.iter()) {
             assert_eq!(s.name, d.name);
             assert!(s.description.chars().count() <= 200, "{}: kurz", s.name);
-            // gleiche Parameter, gleiche Pflichtfelder
+            // gleiche Parameter (ohne die erweiterten Ticket-Parameter, solange `create_tickets` nicht angehakt ist, und ohne
+            // `search_tickets.filter` ohne Struktur-Werkzeug, #554: `ToolPolicy::chat_schema`),
+            // gleiche Pflichtfelder
             assert_eq!(s.parameters["required"], d.schema["required"], "{}", s.name);
             let keys = |v: &Value| v["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-            assert_eq!(keys(&s.parameters), keys(&d.schema), "{}", s.name);
+            assert_eq!(keys(&s.parameters), keys(&p.chat_schema(d.name, d.schema.clone())), "{}", s.name);
         }
         let get = |n: &str| specs.iter().find(|s| s.name == n).unwrap().description.clone();
         assert!(get("send_text").contains("Never your own session"));
@@ -1581,6 +1703,11 @@ mod tests {
         assert_eq!(p.check(&call("wait_for_status", json!({"session": 7, "status": ["ready"]}))), Ok(false));
         assert!(!proxy_forbidden("create_session", &json!({}), &[7]));
         assert!(!proxy_forbidden("send_text", &json!({"session": 7}), &[]));
+        // App-Befehle (#527): Stufe und Ziel aus dem Befehl; lesende und unbekannte Befehle nie.
+        assert!(proxy_forbidden("run_app_command", &json!({"command": "tickets.type.create", "args": {"session": 7}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "tickets.type.create", "args": {"session": 8}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "tickets.schema.get", "args": {"session": 7}}), &[7]));
+        assert!(!proxy_forbidden("run_app_command", &json!({"command": "nope.x", "args": {"session": 7}}), &[7]));
     }
 
     #[test]

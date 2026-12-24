@@ -39,7 +39,7 @@ pub fn builtin(lang: Lang) -> &'static str {
 
 const BUILTIN_EN: &str = r#"# Paneldeck – guide for agents
 
-Paneldeck {{version}} manages the user's real terminals, to-do list and tickets. Your level: {{level}}. Off = `mcp_disabled`; Read only reads; Control also types into real terminals. A tool above your level returns `forbidden`; the user can lower the level per project.
+Paneldeck {{version}} manages the user's real terminals, to-do list and tickets. Your level: {{level}}. Off = `mcp_disabled`; Read only reads; Control also types into real terminals; Manage also changes structure (app commands). A tool above your level returns `forbidden`; the user can lower the level per project.
 
 ## Hard rules – never break them
 
@@ -62,7 +62,7 @@ Paneldeck {{version}} manages the user's real terminals, to-do list and tickets.
 
 const BUILTIN_DE: &str = r#"# Paneldeck – Anleitung für Agenten
 
-Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tickets des Nutzers. Deine Stufe: {{level}}. Aus = `mcp_disabled`; Nur lesen liest; Steuern tippt auch in echte Terminals. Ein Werkzeug über deiner Stufe liefert `forbidden`; der Nutzer kann die Stufe je Projekt senken.
+Paneldeck {{version}} verwaltet die echten Terminals, die Todo-Liste und die Tickets des Nutzers. Deine Stufe: {{level}}. Aus = `mcp_disabled`; Nur lesen liest; Steuern tippt auch in echte Terminals; Verwalten ändert auch Struktur (App-Befehle). Ein Werkzeug über deiner Stufe liefert `forbidden`; der Nutzer kann die Stufe je Projekt senken.
 
 ## Harte Regeln – nie brechen
 
@@ -112,6 +112,8 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "close_session" => ("Eigene Sitzung schließen (selbst angelegt oder zugesagt).", "Close a session you own (created or granted)."),
         "request_ownership" => ("Den Nutzer bitten, dir eine Sitzung zu überlassen (wartet auf seine Entscheidung).", "Ask the user to make you the owner of a session (waits for the decision)."),
         "release_ownership" => ("Besitz einer Sitzung zurückgeben oder die eigene Frage zurückziehen.", "Give up ownership of a session or withdraw your question."),
+        "list_app_commands" => ("App-Befehle (Aktionen der Oberfläche) mit Stufe und Parametern auflisten – keine Shell-Befehle.", "List app commands (actions of the user interface) with level and parameters – not shell commands."),
+        "run_app_command" => ("Einen App-Befehl ausführen, z. B. Tickettyp anlegen oder Ordner umbenennen (Struktur braucht Verwalten im Zielbereich).", "Run an app command, e.g. create a ticket type or rename a folder (structure needs Manage in the target area)."),
         "read_chat" => ("Nachrichten eines Chats lesen (die letzten, mit Status).", "Read the messages of a chat (the latest ones, with its status)."),
         "send_chat_message" => ("Nachricht an einen Chat senden; das Modell des Chats antwortet.", "Send a message to a chat; the chat's model answers."),
         "stop_chat" => ("Antwort bzw. Agenten-Lauf eines Chats anhalten (samt Subagenten).", "Stop the answer or agent run of a chat (subagents too)."),
@@ -121,6 +123,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "cleanup_sizes" => ("Größen und Anzahlen der Paneldeck-Daten je Bereich (nur lesend, löschen kann nur der Nutzer).", "Sizes and counts of Paneldeck's data per area (read-only; only the user can delete)."),
         "list_processes" => ("Einträge der Prozessliste (Entwicklungsserver) mit Status, Adressen und Fehlerzahl.", "Entries of the process list (dev servers) with status, addresses and error count."),
         "read_process_output" => ("Ausgabe eines Prozesses der Prozessliste lesen.", "Read the output of a process-list entry."),
+        "list_windows" => ("Offene Paneldeck-Fenster mit Nummer (window_id), Reiter und Vordergrund.", "Open Paneldeck windows with number (window_id), tab and foreground."),
         "get_session" => ("Alles über eine Sitzung: Laufzeitdaten, Status-Quelle, offene Freigabe.", "Everything about one session: runtime data, status source, pending approval."),
         "wait_for_output" => ("Warten, bis neue Ausgabe einen Text oder eine Regex enthält.", "Wait until new output contains a text or matches a regex."),
         "start_process" => ("Prozess oder Gruppe der Prozessliste starten.", "Start a process-list entry or group."),
@@ -141,6 +144,8 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "get_sprint" => ("Ein Sprint mit Tickets und Bericht.", "One sprint with its tickets and report."),
         "list_versions" => ("Versionen und Meilensteine eines Projekts mit Fortschritt.", "Versions and milestones of a project with progress."),
         "maintenance_report" => ("Wartungsbericht eines Projekts (Tickets, Konfiguration, Datenbank, eigene Regeln).", "Maintenance report of a project (tickets, configuration, database, custom rules)."),
+        "get_board" => ("Ein Board als Spalten mit Tickets (optional nur ein Sprint oder eine Version).", "A board as columns with tickets (optionally only a sprint or a version)."),
+        "export_project" => ("Projekt seitenweise als JSON exportieren (Schema, Tickets, Kommentare, Links).", "Export a project page by page as JSON (schema, tickets, comments, links)."),
         "create_ticket" => ("Ticket anlegen (mit Beschreibung, Fälligkeit und Labels).", "Create a ticket (with description, due date and labels)."),
         "update_ticket" => ("Titel, Beschreibung, Fälligkeit, Labels oder Felder eines Tickets ändern.", "Change the title, description, due date, labels or fields of a ticket."),
         "transition_ticket" => ("Status eines Tickets nach dem Workflow wechseln.", "Change the status of a ticket under its workflow."),
@@ -153,6 +158,13 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "delete_ticket" => ("Ticket in den Papierkorb verschieben (nur mit dem Schalter „Löschen“).", "Move a ticket to the trash (needs the user's switch)."),
         "update_comment" => ("Text eines von einem Agenten geschriebenen Kommentars ändern.", "Change the text of a comment written by an agent."),
         "delete_comment" => ("Von einem Agenten geschriebenen Kommentar in den Papierkorb verschieben (nur mit dem Schalter zum Löschen).", "Move a comment written by an agent to the trash (needs the user's switch)."),
+        // #554 Teil B (3.12.0): Ticket-Inhalt
+        "create_tickets" => ("Bis zu 100 Tickets auf einmal anlegen (alles oder nichts, mit Kommentaren und Verknüpfungen).", "Create up to 100 tickets at once (all or nothing, with comments and links)."),
+        "clone_ticket" => ("Ticket klonen (optional mit Kind-Tickets, Verknüpfungen und Kommentaren).", "Clone a ticket (optionally with subtasks, links and comments)."),
+        "unlink_ticket" => ("Verknüpfung eines Tickets lösen (Antwort mit undo).", "Remove a link of a ticket (the answer has undo)."),
+        "update_time_entry" => ("Von einem Agenten erfassten Zeiteintrag ändern.", "Change a time entry logged by an agent."),
+        "delete_time_entry" => ("Von einem Agenten erfassten Zeiteintrag löschen (nur mit dem Schalter zum Löschen).", "Delete a time entry logged by an agent (needs the user's switch)."),
+        "restore_ticket" => ("Ticket aus dem Papierkorb holen.", "Restore a ticket from the trash."),
         // Wissensdatenbank (#458)
         "list_knowledge_bases" => ("Wissensdatenbanken des Nutzers (Bücher, Dokumente) mit ihren Dokumenten.", "The user's knowledge bases (books, documents) with their documents."),
         "search_knowledge" => ("In den Wissensdatenbanken suchen (Volltext, Vektoren oder beides), Treffer mit Quellenangabe.", "Search the knowledge bases (full text, vectors or both); results with a citation."),
@@ -260,6 +272,7 @@ pub fn level_name(lang: Lang, hub: Option<HubInfo>) -> &'static str {
         Some(McpLevel::Off) => lang.t("Aus", "Off"),
         Some(McpLevel::Read) => lang.t("Nur lesen", "Read only"),
         Some(McpLevel::Control) => lang.t("Steuern", "Control"),
+        Some(McpLevel::Manage) => lang.t("Verwalten", "Manage"),
     }
 }
 
@@ -698,6 +711,7 @@ mod tests {
             include_str!("mcp.rs"),
             include_str!("hooks.rs"),
             include_str!("app/mcp.rs"),
+            include_str!("app/mcp/windows.rs"),
             include_str!("planning/agent.rs"),
             include_str!("planning/agent/query.rs"),
             include_str!("planning/agent/sprints.rs"),
@@ -708,7 +722,7 @@ mod tests {
             "admin_profile", "spawn_failed", "session_not_running", "session_exited", "session_closed", "not_claude", "not_a_terminal", "claude_session", "claude_mode_off",
             "status_unavailable", "no_shell_integration", "fullscreen_program", "not_a_chat", "no_model", "plan_pending", "window_hidden", "not_visible", "screenshot_timeout",
             "empty_image", "invalid_value", "required_missing", "transition_needs_fields", "transition_not_allowed", "conditions_not_met", "hierarchy_violation", "link_not_allowed",
-            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable",
+            "already_exists", "invalid_query", "feature_disabled", "no_workflow", "status_not_in_workflow", "conflict", "db_error", "db_unavailable", "agent_unavailable", "window_not_found",
         ];
         for c in codes {
             assert!(all.contains(c), "Fehlercode {c} steht in keiner Werkzeugbeschreibung");

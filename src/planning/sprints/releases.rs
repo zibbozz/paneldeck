@@ -220,6 +220,40 @@ pub fn set_release_done(conn: &Connection, kind: ReleaseKind, id: i64, done: boo
     Ok(())
 }
 
+/// Schlüssel der Markierung „Zeitpunkt importiert“ in der `meta`-Tabelle (#554 A; ohne neue Spalte, also ohne Migration).
+fn imported_key(kind: ReleaseKind, id: i64) -> String {
+    format!("release_imported:{}:{id}", kind.table())
+}
+
+/// Wurde der Zeitpunkt „erschienen/erreicht“ von einem Agenten aus einem Import übernommen (#554 A)?
+pub fn release_done_imported(conn: &Connection, kind: ReleaseKind, id: i64) -> bool {
+    conn.query_row("SELECT 1 FROM meta WHERE key = ?1", [imported_key(kind, id)], |_| Ok(())).optional().ok().flatten().is_some()
+}
+
+/// Wie [`set_release_done`], aber mit Zeitpunkt (#554 A, Import): `at = Some(..)` setzt „erschienen/erreicht“ auf genau diesen
+/// Zeitpunkt (auch wenn der Eintrag schon fertig ist) und markiert ihn als importiert; `at = None` wie [`set_release_done`] und
+/// nimmt die Markierung weg. Die Prüfung, dass `at` in der Vergangenheit liegt, macht der Aufrufer.
+pub fn set_release_done_at(conn: &Connection, kind: ReleaseKind, id: i64, done: bool, at: Option<&str>) -> SRes<()> {
+    atomic(conn, || {
+        match (done, at) {
+            (true, Some(at)) => {
+                let cur = get_release(conn, kind, id)?;
+                release_project(conn, cur.project_id)?;
+                conn.execute(&format!("UPDATE {} SET {} = 1, {} = ?1 WHERE id = ?2", kind.table(), kind.done_col(), kind.done_at_col()), params![at, id])?;
+                conn.execute("INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value", [imported_key(kind, id)])?;
+            }
+            _ => {
+                let was = get_release(conn, kind, id)?.done;
+                set_release_done(conn, kind, id, done)?;
+                if was != done {
+                    conn.execute("DELETE FROM meta WHERE key = ?1", [imported_key(kind, id)])?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Wie viele Tickets mit ihrem Feld auf den Eintrag zeigen.
 pub fn release_usage(conn: &Connection, kind: ReleaseKind, id: i64) -> SRes<i64> {
     get_release(conn, kind, id)?;

@@ -228,6 +228,19 @@ impl Drop for ModelDownload {
 }
 
 impl PdfToolsUi {
+    /// Werkzeug wechseln: der Bericht des letzten Laufs (Zeilen, Fehler, „Fertig“) gehörte zum alten Werkzeug und wird
+    /// zurückgesetzt. Dasselbe Werkzeug noch einmal gewählt ändert nichts. Während eines Laufs wird nicht gewechselt
+    /// (die Liste ist dann gesperrt), der Bericht eines laufenden Auftrags bleibt also erhalten.
+    fn select_tool(&mut self, t: ToolKind) {
+        if self.tool == t || self.running.is_some() {
+            return;
+        }
+        self.tool = t;
+        self.log.clear();
+        self.error = None;
+        self.done = None;
+    }
+
     fn new(tool: ToolKind) -> Self {
         PdfToolsUi {
             tool,
@@ -402,7 +415,7 @@ impl App {
     pub(crate) fn pdf_tools_open(&mut self, tool: Option<ToolKind>, files: Vec<PathBuf>) {
         let ui = self.pdf_tools.get_or_insert_with(|| PdfToolsUi::new(tool.unwrap_or(ToolKind::Compress)));
         if let Some(t) = tool {
-            ui.tool = t;
+            ui.select_tool(t);
         }
         for f in files {
             if !ui.files.contains(&f) {
@@ -502,8 +515,7 @@ impl App {
                                 continue;
                             }
                             if ui.add_enabled(!busy, egui::Button::selectable(p.tool == t, label)).clicked() {
-                                p.tool = t;
-                                p.error = None;
+                                p.select_tool(t);
                             }
                         }
                     });
@@ -1083,5 +1095,21 @@ fn report_ui(ui: &mut egui::Ui, p: &PdfToolsUi, lang: Lang) {
                 ui.label(RichText::new(n).small().color(style::dim(ui)));
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tool_switch_tests {
+    use super::*;
+
+    #[test]
+    fn switching_tool_clears_report() {
+        let mut p = PdfToolsUi::new(ToolKind::Compress);
+        p.error = Some("x".into());
+        p.done = Some((1, 2));
+        p.select_tool(ToolKind::Compress);
+        assert!(p.error.is_some() && p.done.is_some(), "dasselbe Werkzeug: Bericht bleibt");
+        p.select_tool(ToolKind::Merge);
+        assert!(p.tool == ToolKind::Merge && p.error.is_none() && p.done.is_none() && p.log.is_empty());
     }
 }

@@ -67,6 +67,8 @@ spots! {
     ClaudeDefaults = "settings.claude.defaults",
     ClaudeBudget = "settings.claude.budget",
     McpLevel = "settings.agents.level",
+    // Knopf „Verwalten“ der Stufe (#527, 3.12.0)
+    McpManage = "settings.agents.level.manage",
     AgentAccess = "settings.agents.access",
     McpRegister = "settings.agents.register",
     // Werkzeug-Profil der Registrier-Zeile (#460, 3.7.0)
@@ -75,6 +77,8 @@ spots! {
     // Umgebungsvariablen der Sitzungen (#384, 3.2.0)
     McpSessionEnv = "settings.agents.session_env",
     McpLog = "settings.agents.log",
+    // Hinweis auf den Knopf „Rückgängig“ für Schema-Änderungen von Agenten im Aufrufprotokoll (#545, 3.12.0)
+    McpUndo = "settings.agents.log.undo",
     ModelsServers = "settings.models.servers",
     ModelsCommands = "settings.models.commands",
     // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)
@@ -138,6 +142,8 @@ spots! {
     NewSessionStartup = "dialog.new_session.startup",
     // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“
     NewSessionAdmin = "dialog.new_session.admin",
+    // Fortsetzen nach Neustart (#535, 3.12.1): Auswahl im Dialog „Neue Sitzung“, Reiter „Claude“
+    NewSessionResume = "dialog.new_session.resume",
     // Reiter „Local AI“ (#482, 3.9.0)
     TitlebarLocalAi = "titlebar.local_ai",
     LocalAiViews = "local_ai.views",

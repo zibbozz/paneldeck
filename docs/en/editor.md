@@ -2,7 +2,7 @@
 
 # Editor
 
-The **Editor** tab is a plain text editor inside Paneldeck, independent of the terminals: its own folder tree, its own tabs and splits. Open it with the **Editor** tab in the title bar or **Alt+Shift+3** (configurable in *Settings → Shortcuts*). *(Since 3.0.0.)*
+The **Editor** tab is a plain text editor inside Paneldeck, independent of the terminals: its own folder tree, its own tabs and splits. Open it with the **Editor** tab in the title bar or **Alt+Shift+4** (configurable in *Settings → Shortcuts*). *(Since 3.0.0.)*
 
 ![Editor tab with folder tree, two splits with tabs and the status bar](../images/editor.png)
 
@@ -282,6 +282,14 @@ Paneldeck notices when an open file is changed by another program (for example b
 - **Security:** PDFs are treated as hostile input – PDF JavaScript never runs, actions and embedded files are never started, size and recursion limits apply. The pages are drawn by the PDF engine [PDFium](../../THIRD_PARTY.md), which ships with Paneldeck and is only loaded if its SHA-256 matches the value built into Paneldeck; otherwise the tab says *Pages cannot be shown: PDFium is missing or does not match the pin* and the structure (fields, annotations) stays usable.
 - **Agents** read open PDFs with `pdf_read` and – with level *Control* and the switch *Agents may edit open files* – fill fields (`pdf_fill`) and add annotations (`pdf_annotate`); their changes stay unsaved, are marked *by agent* and can be undone. Only you save PDFs. See [Agent interface](agent-interface.md). Converting, compressing, protecting, OCR, comparing, redacting and digital signing come later with the PDF tools.
 
+## Convert (quick actions)
+*Since 3.12.0.* For the file of the active tab the editor offers the matching [PDF tools](pdf-tools.md) directly: the **Convert** button (two arrows) at the right of the tab bar, *Convert* in the tab's context menu, and *Convert: … …* in the command palette (**Ctrl+Shift+P**). The entries only appear for these file types (upper and lower case alike):
+- **Images** (JPG, JPEG, PNG, BMP, WebP): *Images → PDF*.
+- **`.md`** / **`.txt`**: *Markdown → PDF* / *Text → PDF*. With unsaved changes Paneldeck asks first: **Save and convert** or **Cancel** (the tool reads the file from disk). A file without a path (new, unsaved) has no entries – save it first.
+- **PDF:** *PDF → text*, *PDF → Markdown*, *PDF → images*, *Extract images*, *Compress*, *Text recognition (OCR)*, *Protect (password)*, *Digitally sign (certificate)*.
+
+An entry only opens the *PDF tools* window with the tool and the file filled in; options and target stay visible, and nothing is converted until you click *Start*.
+
 ## Image view
 *(Since 3.11.0.)* Image files open in an **image tab** that only shows the image – nothing is edited and nothing is saved.
 - **Zoom:** mouse wheel or pinch (around the mouse pointer), `+`/`-`, **Fit** (`0`), **100 %** (`1`); a double-click switches between *Fit* and 100 %. **Pan** by dragging or with the arrow keys. **Rotate the view** in 90° steps with ↺/↻ or `R`/`Shift+R` – the file stays as it is.
@@ -295,7 +303,7 @@ Paneldeck notices when an open file is changed by another program (for example b
 - The editor's **Open file …** dialog groups its filters: *All files* first, then *Images*, *Documents*, *Markdown* and *Data*.
 
 ## Markdown view
-Above every Markdown file (`.md`, `.markdown` …) there is a switch **Text | View | Split** (since 3.11.0). *View* shows the rendered page, *Split* shows text and view side by side: scrolling the text moves the view and the other way round. The mode is remembered per file; new files start with *Settings → Editor → Markdown view* (default *Text*). Files over 4 MB are only shown as text.
+Above every Markdown file (`.md`, `.markdown` …) there is a switch **Text | View | Split** (since 3.11.0; since 3.12.0 as three icon buttons with tooltips). *View* shows the rendered page, *Split* shows text and view side by side: scrolling the text moves the view and the other way round. The mode is remembered per file; new files start with *Settings → Editor → Markdown view* (default *Text*). Files over 4 MB are only shown as text.
 - **GitHub Markdown**: tables, task lists, ~~strikethrough~~, footnotes, alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), autolinks (also bare `www.` addresses), anchors at headings and emoji shortcodes such as `:tada:` (switch *Emoji shortcodes in Markdown*) and colour chips behind colours in backticks (`` `#0969da` ``, `` `rgb(9, 105, 218)` ``, `` `hsl(…)` ``). Raw HTML is shown as source in the view, never interpreted. Code blocks use the editor's syntax colours and have *Copy*; the **language picker** above a block sets the language of its fence in the source (one undo step) – handy when a block has no or the wrong language.
 - **Formulas** (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`) are drawn like KaTeX (RaTeX, fonts built in); inline formulas sit on the text line. Amounts such as `$5` stay text. A broken formula shows its source and the error.
 - **Mermaid** blocks (```` ```mermaid ````) are drawn as diagrams on a light card – flowchart, sequence, class, state, ER, Gantt, pie, mindmap, timeline, git graph and more (merman, without a browser). Drawing runs in the background with a limit of 5 s per diagram; links and `click` callbacks in diagrams do nothing. Right-click on a formula or diagram copies its source.

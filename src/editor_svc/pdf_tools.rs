@@ -65,6 +65,8 @@ pub struct PdfState {
     pub need_password: bool,
     /// Struktur nicht lesbar (lopdf) – Ansehen geht, Bearbeiten nicht.
     pub broken: bool,
+    /// Kurze Ursache zu `broken` (Meldung des PDF-Parsers, z. B. defekte xref); leer = unbekannt.
+    pub broken_reason: Option<String>,
     /// Bearbeitbar (geladen, nicht verschlüsselt, kein Passwort offen).
     pub editable: bool,
 }
@@ -241,12 +243,26 @@ pub struct ReadPlan {
 
 /// `pdf_read`, Teil 1 (im Hauptdurchlauf, schnell): Argumente, Dokument, Struktur. Liefert auch den Lauf für den Text
 /// (`None`, wenn kein Text gewünscht oder nicht möglich).
+/// Fehlerantwort von `pdf_read` bei nicht lesbarer PDF-Struktur (z. B. defekte xref): Code `not_supported` wie bei
+/// „kein PDF“, dazu die kurze Ursache des Parsers (höchstens 200 Zeichen, eine Zeile).
+fn broken_read_error(reason: Option<&str>) -> (String, String) {
+    let why = reason.map(|r| cut(&r.split_whitespace().collect::<Vec<_>>().join(" "), 200).0).filter(|r| !r.is_empty());
+    let msg = match why {
+        Some(w) => format!("{} {w}", t("Die Struktur des PDFs ist beschädigt und nicht lesbar:", "The PDF's structure is damaged and unreadable:")),
+        None => t("Die Struktur des PDFs ist beschädigt und nicht lesbar.", "The PDF's structure is damaged and unreadable.").to_string(),
+    };
+    er("not_supported", msg)
+}
+
 pub fn read_plan(host: &mut dyn EditorHost, args: &Value) -> Result<(ReadPlan, Option<TextJob>), (String, String)> {
     let (d, st) = resolve_pdf(host, args)?;
     let with_text = match args.get("text") {
         None | Some(Value::Null) => true,
         _ => bool_arg(args, "text")?,
     };
+    if st.broken && !st.need_password {
+        return Err(broken_read_error(st.broken_reason.as_deref()));
+    }
     let n = st.pages.len();
     let from = int_arg(args, "from_page")?.unwrap_or(1);
     if from < 1 {

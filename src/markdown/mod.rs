@@ -21,6 +21,7 @@ mod render;
 pub use field::{FieldMode, FieldOpts, FieldOutput, rich_text_field, rich_text_field_ex};
 pub use format::{Format, Words, apply_format, apply_format_with};
 pub use parse::{Align, AlertKind, Block, Doc, Footnote, Inline, ListItem, inline_text, is_safe_url, parse, parse_plain, slug, unique_slugs};
+pub(crate) use render::{copy_menu, paint_text};
 pub use render::{ImageSlot, PicSlot, RenderExt, RenderOpts, RenderOutput, is_local_link, render, render_ext};
 
 /// Beispieltext mit allen unterstützten Elementen (für Handtests).

@@ -34,6 +34,7 @@ mod imagegen;
 mod imageview;
 mod hooks;
 mod cli;
+mod commands;
 mod help;
 mod integration;
 mod launch;
@@ -73,6 +74,7 @@ mod sysfonts;
 mod takeover;
 mod tasks;
 mod templates;
+mod tickets_cli;
 // Lese-Cursor, nur Neues lesen, Warten auf Ausgabe (#460).
 mod readcursor;
 mod terminal;
@@ -187,6 +189,10 @@ fn main() -> eframe::Result<()> {
     }
     // Statuszeile von Claude Code (`--statusline`, #457): ebenfalls vor der Weiterleitung; blockiert nie.
     if statusline::is_invocation(&std::env::args().collect::<Vec<_>>()) {
+        // `--statusline --wsl` (#572, intern): Statuszeile einer WSL-Sitzung; ohne `--wsl` wie bisher.
+        if statusline::is_wsl_invocation(&std::env::args().collect::<Vec<_>>()) {
+            std::process::exit(statusline::run_wsl_client());
+        }
         std::process::exit(statusline::run_client());
     }
     // Interner Kindprozess der Wissensdatenbank (#458): liest eine PDF und schreibt JSON-Zeilen auf stdout. Nicht Teil der
@@ -217,6 +223,10 @@ fn main() -> eframe::Result<()> {
     }
     // Kommandozeile lesen (nach `--hook`, das eigene Argumente von Claude Code mitbringt). Fehler: Exit-Code 2.
     let args = command_line_args();
+    // Lese-Kommandozeile für Tickets (#554): eigene Zerlegung, JSON auf stdout, Fehler auf stderr; nie ein Fenster.
+    if args.get(1).map(|s| s.as_str()) == Some("tickets") {
+        std::process::exit(tickets_cli::run(&args));
+    }
     // `mcp`: stdout gehört dem Protokoll – Meldungen nur auf stderr, nie ein Meldungsfenster.
     let mcp_mode = args.get(1).map(|s| s.as_str()) == Some("mcp");
     let cli = match cli::parse(&args, &cli::abs_from_cwd, &cli::fs_kind) {

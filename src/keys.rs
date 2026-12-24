@@ -23,21 +23,20 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("next_cmd", "Ctrl+Shift+Down"),
     ("next", "Ctrl+Tab"),
     ("prev", "Ctrl+Shift+Tab"),
-    // Reiterwechsel der Fensterleiste (nicht Strg+Alt+Zahl: das ist AltGr auf deutschen Tastaturen)
+    // Reiterwechsel der Fensterleiste (nicht Strg+Alt+Zahl: das ist AltGr auf deutschen Tastaturen). Die Zahlen folgen der
+    // Reihenfolge der Reiter oben (#555): Terminals, Local AI, Todo, Editor, Zeit.
     ("mode_terminals", "Alt+Shift+1"),
-    ("mode_tasks", "Alt+Shift+2"),
-    ("mode_editor", "Alt+Shift+3"),
-    // Zweite Belegung ohne Alt+Shift (Windows schaltet damit die Eingabesprache um); Strg+1/2 verbraucht der Hub; Strg+3…0 gehen ans Terminal (win32-input-mode, #183)
+    ("mode_local_ai", "Alt+Shift+2"),
+    ("mode_tasks", "Alt+Shift+3"),
+    ("mode_editor", "Alt+Shift+4"),
+    ("mode_time", "Alt+Shift+5"),
+    // Zweite Belegung ohne Alt+Shift (Windows schaltet damit die Eingabesprache um); Strg+1/2 verbraucht der Hub; Strg+3…0 gehen ans Terminal (win32-input-mode, #183).
+    // Strg+2 öffnet seit #555 Local AI (vorher Todo); Todo, Editor und Zeit haben keine zweite Belegung.
     ("mode_terminals_alt", "Ctrl+1"),
-    ("mode_tasks_alt", "Ctrl+2"),
-    // Editor (#54): zweite Belegung standardmäßig leer – Strg+3 gehört dem Terminal (#183).
+    ("mode_local_ai_alt", "Ctrl+2"),
+    ("mode_tasks_alt", ""),
     ("mode_editor_alt", ""),
-    // Reiter „Zeit“ (#164): Alt+Shift+4; zweite Belegung leer (Strg+4 gehört dem Terminal, #183).
-    ("mode_time", "Alt+Shift+4"),
     ("mode_time_alt", ""),
-    // Reiter „Local AI“ (#482): Alt+Shift+5 (Alt+Shift+2–4 bleiben, keine Umgewöhnung); zweite Belegung leer.
-    ("mode_local_ai", "Alt+Shift+5"),
-    ("mode_local_ai_alt", ""),
     // Alle Sitzungen schließen (#156): standardmäßig ohne Kürzel (leer = keins)
     ("close_all", ""),
     // Sitzung neu laden (#169): standardmäßig ohne Kürzel
@@ -459,6 +458,47 @@ mod tests {
         let alt = DEFAULTS.iter().find(|(id, _)| *id == "ed_format_alt").map(|(_, d)| *d).unwrap();
         let (m, _) = parse(alt).unwrap();
         assert!(!(m.alt && m.shift) && is_editor("ed_format_alt"));
+    }
+
+    /// #555: Die Kürzel folgen der Reihenfolge der Reiter (Terminals, Local AI, Todo, Editor, Zeit); Strg+2 = Local AI.
+    #[test]
+    fn mode_shortcuts_follow_the_tab_order() {
+        let get = |id: &str| DEFAULTS.iter().find(|(i, _)| *i == id).map(|(_, d)| *d).unwrap();
+        let order = ["mode_terminals", "mode_local_ai", "mode_tasks", "mode_editor", "mode_time"];
+        for (n, id) in order.iter().enumerate() {
+            assert_eq!(get(id), format!("Alt+Shift+{}", n + 1), "{id}");
+        }
+        assert_eq!(get("mode_terminals_alt"), "Ctrl+1");
+        assert_eq!(get("mode_local_ai_alt"), "Ctrl+2");
+        for id in ["mode_tasks_alt", "mode_editor_alt", "mode_time_alt"] {
+            assert_eq!(get(id), "", "{id}: Strg+3… gehört dem Terminal (#183)");
+        }
+        // Keine Doppelbelegung unter den Reiterkürzeln.
+        let mut seen = std::collections::HashSet::new();
+        for id in order.iter().copied().chain(["mode_terminals_alt", "mode_local_ai_alt"]) {
+            assert!(seen.insert(get(id)), "{id} doppelt");
+        }
+    }
+
+    /// #555: Nur die Standards ändern sich. Wer ein Kürzel selbst belegt hat, behält es; alle anderen bekommen den neuen
+    /// Standard. Steht noch die alte Belegung gespeichert (z. B. Todo = Alt+Shift+2), kollidiert sie mit dem neuen
+    /// Standard von Local AI – die Einstellungen melden das als „Doppelt belegt“, beide Belegungen bleiben aber erhalten.
+    #[test]
+    fn mode_shortcut_defaults_change_but_saved_bindings_stay() {
+        // Nichts gespeichert: neue Standards.
+        assert_eq!(effective(None, "mode_local_ai"), parse("Alt+Shift+2"));
+        assert_eq!(effective(None, "mode_tasks"), parse("Alt+Shift+3"));
+        assert_eq!(effective(None, "mode_local_ai_alt"), parse("Ctrl+2"));
+        assert_eq!(effective(None, "mode_tasks_alt"), None);
+        // Gespeichert: bleibt, auch wenn es dem alten Standard entspricht.
+        assert_eq!(effective(Some("Alt+Shift+2"), "mode_tasks"), parse("Alt+Shift+2"));
+        assert_eq!(effective(Some("Ctrl+2"), "mode_tasks_alt"), parse("Ctrl+2"));
+        assert_eq!(effective(Some("Alt+Shift+5"), "mode_local_ai"), parse("Alt+Shift+5"));
+        // Teilweise gespeichert (nur Todo auf dem alten Alt+Shift+2): beide wirksamen Belegungen gleich = Kollision, die
+        // die Einstellungen anzeigen; nichts wird still umgeschrieben.
+        let todo = effective(Some("Alt+Shift+2"), "mode_tasks");
+        let ai = effective(None, "mode_local_ai");
+        assert_eq!(todo, ai);
     }
 
     #[test]

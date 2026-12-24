@@ -142,6 +142,59 @@ pub struct FieldOptions {
     /// Datum+Uhrzeit: die Uhrzeit ist optional, ein Wert darf auch nur ein Datum `JJJJ-MM-TT` sein (die eingebaute Fälligkeit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_optional: Option<bool>,
+    /// Text: externe Kennung (#554, „External ID“) – höchstens [`MAX_EXTERNAL_ID_CHARS`] Zeichen, eindeutig im Projekt.
+    /// Gespeichert als Textfeld mit dieser Marke (ältere Versionen sehen ein normales Textfeld).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<bool>,
+    /// Externe Kennung: Link-Vorlage mit `{id}` (nur http/https), dann ist die Kennung im Ticket klickbar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_template: Option<String>,
+}
+
+/// Schlüssel des External-ID-Felds (höchstens eines je Typ) und längste Kennung.
+pub const EXTERNAL_ID_KEY: &str = "external_id";
+pub const MAX_EXTERNAL_ID_CHARS: u32 = 100;
+/// Längste Link-Vorlage.
+pub const MAX_URL_TEMPLATE_CHARS: usize = 500;
+
+/// Prüft eine Link-Vorlage der externen Kennung: http/https, ein fester Host, `{id}` erst danach (Pfad, Abfrage, Anker –
+/// nie in Host, Port oder Anmeldedaten, sonst bestimmte die Kennung das Ziel), ohne Leerraum und täuschende Zeichen.
+pub fn valid_url_template(t: &str) -> bool {
+    let lower = t.to_ascii_lowercase();
+    let scheme = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return false;
+    };
+    let rest = &t[scheme..];
+    let Some(end) = rest.find(['/', '?', '#']) else { return false };
+    let authority = &rest[..end];
+    !authority.is_empty()
+        && !authority.contains('{')
+        && rest[end..].contains("{id}")
+        && t.chars().count() <= MAX_URL_TEMPLATE_CHARS
+        && !t.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !crate::commands::names::has_bad_char(t)
+}
+
+/// Link einer externen Kennung nach der Vorlage (die Kennung wird prozent-kodiert); `None` ohne gültige Vorlage.
+pub fn external_url(o: &FieldOptions, id: &str) -> Option<String> {
+    let t = o.url_template.as_deref().filter(|t| valid_url_template(t))?;
+    let id = id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let mut enc = String::new();
+    for b in id.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(t.replace("{id}", &enc))
 }
 
 impl FieldOptions {
@@ -202,6 +255,16 @@ impl Field {
     /// Die eingebauten Labels?
     pub fn is_labels(&self) -> bool {
         self.is_fixed() && self.key.as_deref() == Some(super::builtin_fields::LABELS_KEY)
+    }
+
+    /// Ein External-ID-Feld (#554)? In der Datenbank ein Textfeld mit Marke.
+    pub fn is_external_id(&self) -> bool {
+        self.kind == FieldKind::Text && self.options.external_id == Some(true)
+    }
+
+    /// Art für Agenten und Anzeige: `external_id` statt `text` bei der externen Kennung.
+    pub fn kind_name(&self) -> &'static str {
+        if self.is_external_id() { "external_id" } else { self.kind.as_str() }
     }
 }
 
@@ -366,6 +429,18 @@ pub fn validate_options(conn: &Connection, project_id: i64, kind: FieldKind, o: 
             out.decimals = src.decimals;
             out.unit = unit;
         }
+        FieldKind::Text if src.external_id == Some(true) => {
+            // externe Kennung (#554): feste Höchstlänge, optionale Link-Vorlage
+            out.external_id = Some(true);
+            out.max_length = Some(MAX_EXTERNAL_ID_CHARS);
+            let t = src.url_template.as_deref().map(str::trim).filter(|t| !t.is_empty());
+            if let Some(t) = t {
+                if !valid_url_template(t) {
+                    return bad(OptionsProblem::UrlTemplate);
+                }
+                out.url_template = Some(t.to_string());
+            }
+        }
         FieldKind::Text => {
             if src.max_length.is_some_and(|l| l == 0 || l > 100_000) {
                 return bad(OptionsProblem::TextLength);
@@ -461,7 +536,8 @@ fn check_default(kind: FieldKind, o: &FieldOptions, v: &Option<Value>) -> Res<()
     match v {
         None => Ok(()),
         Some(v) => {
-            if kind.is_reference() {
+            // eine externe Kennung ist je Ticket eindeutig: kein Standardwert (#554)
+            if kind.is_reference() || o.external_id == Some(true) {
                 return Err(PlanError::ValueInvalid);
             }
             check_value(kind, o, v, false)
@@ -478,6 +554,15 @@ fn clean_text(s: &str, max: usize) -> Res<String> {
 
 pub fn create_field(conn: &Connection, n: &NewField) -> Res<i64> {
     let t = editable_type(conn, n.type_id)?;
+    // externe Kennung (#554): immer mit dem Schlüssel `external_id` (höchstens eines je Typ), nur als Textfeld
+    let external = n.options.external_id == Some(true);
+    if external && n.kind != FieldKind::Text {
+        return Err(PlanError::Options(OptionsProblem::ExternalIdMark));
+    }
+    let n = &NewField { key: if external { Some(EXTERNAL_ID_KEY.to_string()) } else { n.key.clone() }, ..n.clone() };
+    if !external && n.key.as_deref() == Some(EXTERNAL_ID_KEY) {
+        return Err(PlanError::KeyInvalid);
+    }
     if let Some(k) = &n.key {
         validate_ident(k)?;
     }
@@ -537,6 +622,17 @@ pub fn update_field(conn: &Connection, id: i64, u: &UpdateField) -> Res<()> {
         None => cur.name.clone(),
     };
     let mut options = u.options.clone().unwrap_or_else(|| cur.options.clone());
+    // Markierung „externe Kennung“ (Review #554): unveränderlich wie die Art. Fehlt sie in den neuen Optionen, bleibt sie
+    // (z. B. nur `url_template` ändern); eine ausdrücklich abweichende Angabe wird abgelehnt.
+    match options.external_id {
+        None if cur.is_external_id() => options.external_id = Some(true),
+        None => {}
+        Some(m) if m == cur.is_external_id() => {}
+        Some(_) => return Err(PlanError::Options(OptionsProblem::ExternalIdMark)),
+    }
+    if options.external_id == Some(false) {
+        options.external_id = None;
+    }
     validate_options(conn, t.project_id, cur.kind, &mut options)?;
     let default = match &u.default_value {
         Some(d) => d.clone(),
@@ -935,5 +1031,40 @@ mod tests {
         o.values.push(OptionValue::new("c"));
         update_field(&c, id, &UpdateField { options: Some(o), ..Default::default() }).unwrap();
         assert_eq!(get_field(&c, id).unwrap().options.values.iter().map(|v| v.id).collect::<Vec<_>>(), vec![2, 3]);
+    }
+
+    #[test]
+    fn the_external_id_marker_is_fixed_and_the_link_template_keeps_the_host() {
+        // Review #554: die Markierung lässt sich weder nachträglich setzen noch still entfernen; an Nicht-Textfeldern gibt es sie nicht.
+        let c = db();
+        let (_p, t) = setup(&c);
+        let ext = |o: FieldOptions| FieldOptions { external_id: Some(true), ..o };
+        let mut n = NewField::new(t, "Jira", FieldKind::Text);
+        n.options = ext(FieldOptions { url_template: Some("https://j.example/browse/{id}".into()), ..Default::default() });
+        let id = create_field(&c, &n).unwrap();
+        // ohne Markierung in den neuen Optionen: sie bleibt (nur die Vorlage ändert sich)
+        update_field(&c, id, &UpdateField { options: Some(FieldOptions { url_template: Some("https://j.example/i?k={id}".into()), ..Default::default() }), ..Default::default() }).unwrap();
+        let f = get_field(&c, id).unwrap();
+        assert!(f.is_external_id() && f.options.url_template.as_deref() == Some("https://j.example/i?k={id}"));
+        let off = FieldOptions { external_id: Some(false), ..Default::default() };
+        assert_eq!(update_field(&c, id, &UpdateField { options: Some(off.clone()), ..Default::default() }), Err(PlanError::Options(OptionsProblem::ExternalIdMark)));
+        assert!(get_field(&c, id).unwrap().is_external_id());
+        // ein normales Textfeld wird keine externe Kennung
+        let plain = create_field(&c, &NewField::new(t, "Note", FieldKind::Text)).unwrap();
+        assert_eq!(update_field(&c, plain, &UpdateField { options: Some(ext(FieldOptions::default())), ..Default::default() }), Err(PlanError::Options(OptionsProblem::ExternalIdMark)));
+        update_field(&c, plain, &UpdateField { options: Some(off), ..Default::default() }).unwrap();
+        assert!(!get_field(&c, plain).unwrap().is_external_id());
+        // nur als Textfeld (eigene Meldung, nicht die der Link-Vorlage)
+        let mut n = NewField::new(t, "Num", FieldKind::Number);
+        n.options = ext(FieldOptions::default());
+        assert_eq!(create_field(&c, &n), Err(PlanError::Options(OptionsProblem::ExternalIdMark)));
+        // Link-Vorlage: {id} erst nach dem Host
+        for ok in ["https://j.example/{id}", "http://j.example:8080/x/{id}", "https://j.example?q={id}", "https://j.example/#/{id}", "HTTPS://J.example/{id}"] {
+            assert!(valid_url_template(ok), "{ok}");
+        }
+        for bad in ["https://{id}/", "https://{id}.example/x", "https://u:{id}@h.example/", "https://h.example:{id}/", "https:///{id}", "https://h.example", "https://h.example/", "ftp://h/{id}", "javascript:{id}"] {
+            assert!(!valid_url_template(bad), "{bad}");
+        }
+        assert_eq!(external_url(&FieldOptions { url_template: Some("https://{id}/".into()), ..Default::default() }, "evil.example"), None);
     }
 }

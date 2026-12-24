@@ -100,6 +100,9 @@ pub(super) struct CloneDlg {
     pub rows: Vec<ClonePreviewRow>,
     pub children: usize,
     pub include_children: bool,
+    /// Auch Verknüpfungen und Kommentare kopieren (#554, wie `clone_ticket` der Agenten; Standard aus).
+    pub copy_links: bool,
+    pub copy_comments: bool,
     pub suffix: String,
     pub err: Option<String>,
 }
@@ -368,7 +371,7 @@ impl PlanUi {
         let lang = cx.lang;
         match (get_ticket(cx.conn, id), crate::planning::clone_move::clone_preview(cx.conn, id), crate::planning::tickets::children_of(cx.conn, id)) {
             (Ok(t), Ok(rows), Ok(ch)) => {
-                self.tickets.clone = Some(CloneDlg { ticket: id, key: t.key(), title: t.title, rows, children: ch.len(), include_children: false, suffix: CloneOptions::new(lang).title_suffix, err: None });
+                self.tickets.clone = Some(CloneDlg { ticket: id, key: t.key(), title: t.title, rows, children: ch.len(), include_children: false, copy_links: false, copy_comments: false, suffix: CloneOptions::new(lang).title_suffix, err: None });
             }
             (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => self.t_fail(cx, &e),
         }
@@ -432,9 +435,13 @@ impl PlanUi {
                 widgets::check(ui, &mut dlg.include_children, label);
                 ui.add_space(S1);
             }
+            widgets::check(ui, &mut dlg.copy_links, lang.t("Verknüpfungen kopieren (Tickets, URLs, Branches)", "Copy links (tickets, URLs, branches)"));
+            ui.add_space(S1);
+            widgets::check(ui, &mut dlg.copy_comments, lang.t("Kommentare kopieren", "Copy comments"));
+            ui.add_space(S1);
             widgets::hint(ui, lang.t(
-                "Der Klon bekommt einen neuen Schlüssel und den Startstatus. Kommentare, Verlauf, Zeiten, Verknüpfungen, Markierung und Stern werden nicht kopiert.",
-                "The clone gets a new key and the starting status. Comments, history, time entries, links, flag and star are not copied.",
+                "Der Klon bekommt einen neuen Schlüssel und den Startstatus. Verlauf, Zeiten, Terminal-Verknüpfungen, externe Kennung, Markierung und Stern werden nicht kopiert.",
+                "The clone gets a new key and the starting status. History, time entries, terminal links, external ID, flag and star are not copied.",
             ));
             ui.add_space(S2);
             if let Some(e) = &dlg.err {
@@ -454,8 +461,15 @@ impl PlanUi {
             close = true;
         }
         if go && !close {
-            let opts = CloneOptions { fields: dlg.rows.iter().map(|r| (r.field.id, r.included)).collect(), include_children: dlg.include_children, title_suffix: dlg.suffix.clone() };
-            match clone_ticket(cx.conn, dlg.ticket, &opts, &Source::ui()) {
+            let opts = CloneOptions { fields: dlg.rows.iter().map(|r| (r.field.id, r.included)).collect(), include_children: dlg.include_children, title_suffix: dlg.suffix.clone(), skip_hidden_children: false };
+            let (links, comments) = (dlg.copy_links, dlg.copy_comments);
+            let res = crate::planning::ticket_error::atomic(cx.conn, || {
+                let (t, op) = clone_ticket(cx.conn, dlg.ticket, &opts, &Source::ui())?;
+                let mut ops = vec![op];
+                ops.extend(crate::planning::clone_move::copy_links_and_comments(cx.conn, dlg.ticket, t.id, links, comments, &|_| true, &Source::ui())?);
+                Ok((t, crate::planning::ops::TicketOp::combine(ops).expect("mindestens das Klon")))
+            });
+            match res {
                 Ok((t, op)) => {
                     self.tickets.commit(Some(op));
                     self.dirty = true;

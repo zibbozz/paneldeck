@@ -85,6 +85,8 @@ pub enum Problem {
     RemovedBeforeAdded,
     /// Punkte beim Hinzufügen sind keine Zahl ab 0.
     Points,
+    /// Originalautor eines importierten Kommentars (#554) zu lang oder mit Steuer-/täuschenden Zeichen.
+    OriginalAuthor,
 }
 
 /// Fundstelle im Dokument.
@@ -291,6 +293,10 @@ impl Problem {
             (Problem::SprintTicketTwice(n), Lang::En) => format!("Ticket {n} appears twice in the same sprint."),
             (Problem::RemovedBeforeAdded, _) => s("Das Ticket wurde vor dem Hinzufügen entfernt.", "The ticket was removed before it was added."),
             (Problem::Points, _) => s("Die Punkte beim Hinzufügen müssen eine Zahl ab 0 sein.", "The points at the time of adding must be a number from 0."),
+            (Problem::OriginalAuthor, _) => s(
+                "Der Originalautor ist zu lang (höchstens 100 Zeichen) oder enthält Steuer- oder täuschende Zeichen.",
+                "The original author is too long (at most 100 characters) or contains control or deceptive characters.",
+            ),
         }
     }
 }
@@ -500,6 +506,7 @@ mod tests {
             Problem::SprintTicketTwice(3),
             Problem::RemovedBeforeAdded,
             Problem::Points,
+            Problem::OriginalAuthor,
             Problem::UnknownRef(RefKind::Version, 1),
             Problem::UnknownRef(RefKind::Milestone, 1),
             Problem::UnknownRef(RefKind::Sprint, 1),

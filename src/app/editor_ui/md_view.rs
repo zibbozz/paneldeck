@@ -100,6 +100,17 @@ pub(super) fn is_markdown(lang: Option<&str>) -> bool {
     lang == Some("markdown")
 }
 
+/// Kantenlänge der Modus-Knöpfe.
+const MODE_BTN: f32 = 20.0;
+
+/// Rechtecke der drei Modus-Knöpfe (Text, Ansicht, Geteilt) in der Leiste `bar`: quadratisch, vertikal mittig und nie höher
+/// als die Leiste (1 px Luft oben und unten), links beginnend.
+pub(super) fn mode_button_rects(bar: Rect) -> [Rect; 3] {
+    let side = MODE_BTN.min((bar.height() - 2.0).max(1.0));
+    let x0 = bar.left() + 8.0;
+    std::array::from_fn(|i| Rect::from_center_size(egui::pos2(x0 + side / 2.0 + i as f32 * (side + 2.0), bar.center().y), Vec2::splat(side)))
+}
+
 /// Leiste mit *Text | Ansicht | Geteilt* und *HTML exportieren …*. Liefert den neuen Modus, wenn er geändert wurde.
 pub(super) fn mode_bar(ui: &mut Ui, rect: Rect, mode: MdMode, doc: u64, lang: Lang, cmds: &mut Vec<Cmd>) -> Option<MdMode> {
     let u = style::ui();
@@ -108,8 +119,24 @@ pub(super) fn mode_bar(ui: &mut Ui, rect: Rect, mode: MdMode, doc: u64, lang: La
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let ui = &mut child;
     let mut pick = None;
-    for (m, label) in [(MdMode::Text, lang.t("Text", "Text")), (MdMode::View, lang.t("Ansicht", "View")), (MdMode::Split, lang.t("Geteilt", "Split"))] {
-        if ui.selectable_label(mode == m, egui::RichText::new(label).small()).clicked() && mode != m {
+    // Symbol-Knöpfe mit Tooltip (#558): feste Rechtecke mittig in der Leiste, nie höher als die Leiste.
+    let rects = mode_button_rects(rect);
+    for ((m, icon, label), r) in [(MdMode::Text, style::Icon::Note, lang.t("Text", "Text")), (MdMode::View, style::Icon::Eye, lang.t("Ansicht", "View")), (MdMode::Split, style::Icon::SplitRight, lang.t("Geteilt", "Split"))].into_iter().zip(rects) {
+        let resp = ui.interact(r, Id::new(("md_mode_btn", doc, label)), egui::Sense::click());
+        let on = mode == m;
+        let hover = resp.hovered();
+        let v = ui.visuals();
+        let (text, strong, hover_bg) = (v.text_color(), v.strong_text_color(), v.widgets.hovered.bg_fill);
+        if hover {
+            ui.painter().rect_filled(r, 5.0, hover_bg);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if on {
+            ui.painter().rect_filled(r, 5.0, style::accent().gamma_multiply(0.28));
+        }
+        let col = if on { style::accent() } else if hover { strong } else { text.gamma_multiply(0.78) };
+        style::paint_icon(ui.painter(), icon, r.center(), col);
+        if resp.on_hover_text(label).clicked() && !on {
             pick = Some(m);
         }
     }
@@ -439,7 +466,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, st: &mut MdState, revision: u64, byt
         egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 12, bottom: 24 }).show(ui, |ui| {
             ui.set_max_width((area.width() - 36.0).clamp(80.0, 920.0));
             let start = ui.cursor().top();
-            let ropts = RenderOpts { local_links: true, copy_button: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
+            let ropts = RenderOpts { local_links: true, copy_button: Some(lang.t("Kopieren", "Copy")), selectable: Some(lang.t("Kopieren", "Copy")), ..RenderOpts::default() };
             let mut ext = Ext { images: &mut st.images, pics: &mut st.pics, tick: &mut st.tick, code_seen: Vec::new(), doc: cx.doc, lang, cmds: &mut *cmds, base: cx.base, memory: cx.memory, ctx: ui.ctx().clone() };
             let o = markdown::render_ext(ui, &doc, &ropts, &mut ext);
             st.tops = o.block_tops.iter().map(|t| t - start).collect();
@@ -618,6 +645,44 @@ pub(super) fn resolve_link(base: Option<&Path>, url: &str) -> LinkTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #558: Die Modus-Knöpfe liegen in jeder Leistenhöhe und -breite ganz innerhalb der Leiste, ragen nie über den
+    /// unteren (oder oberen) Rand, sind vertikal zentriert und überlappen sich nicht.
+    #[test]
+    fn mode_buttons_stay_inside_the_bar() {
+        for h in [10.0_f32, 14.0, 18.0, 22.0, BAR_H, 30.0, 48.0] {
+            let bar = Rect::from_min_size(egui::pos2(40.0, 7.0), Vec2::new(300.0, h));
+            let rs = mode_button_rects(bar);
+            for r in rs {
+                assert!(bar.contains_rect(r), "h={h}: {r:?} nicht in {bar:?}");
+                assert!((r.center().y - bar.center().y).abs() < 0.01, "h={h}: nicht zentriert");
+            }
+            assert!(rs[0].right() <= rs[1].left() && rs[1].right() <= rs[2].left(), "h={h}: überlappen");
+        }
+        let r = mode_button_rects(Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(300.0, BAR_H)));
+        assert_eq!(r[0].height(), MODE_BTN, "volle Größe in der normalen Leiste");
+    }
+
+    /// #558: Die Leiste zeichnet sich mit Symbol-Knöpfen ohne Text, und ein Klick auf „Ansicht“ liefert den Modus.
+    #[test]
+    fn mode_bar_icon_click_picks_the_mode() {
+        let ctx = egui::Context::default();
+        let bar = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(400.0, BAR_H));
+        let target = mode_button_rects(bar)[1].center();
+        let mut picked = Vec::new();
+        for (i, ev) in [vec![egui::Event::PointerMoved(target)], vec![egui::Event::PointerButton { pos: target, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: target, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]].into_iter().enumerate() {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(400.0, 100.0))), time: Some(0.1 * (i as f64 + 1.0)), events: ev, ..Default::default() };
+            let mut cmds = Vec::new();
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(m) = mode_bar(ui, bar, MdMode::Text, 1, Lang::En, &mut cmds) {
+                        picked.push(m);
+                    }
+                });
+            });
+        }
+        assert_eq!(picked, vec![MdMode::View]);
+    }
 
     #[test]
     fn line_and_offset_mapping_round_trips() {

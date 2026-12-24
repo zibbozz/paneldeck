@@ -2,7 +2,7 @@
 
 # Der Reiter Local AI
 
-Seit 3.9.0 steht alles rund um lokale Modelle in einem Reiter: **Local AI**, an zweiter Stelle in der Fensterleiste, direkt nach dem Terminal Hub (Chip-Symbol, **Alt+Umschalt+5**). Der Terminal Hub zeigt nur noch Terminals; deine Chats, Modelle, Systemprompts und Wissensdatenbanken sind hier. An deinen Daten ändert sich nichts: Chats bleiben in ihren Projekten und Ordnern, und die [Agenten-Schnittstelle](agent-interface.md) verhält sich wie bisher.
+Seit 3.9.0 steht alles rund um lokale Modelle in einem Reiter: **Local AI**, an zweiter Stelle in der Fensterleiste, direkt nach dem Terminal Hub (Chip-Symbol, **Alt+Umschalt+2** oder **Strg+2**). Der Terminal Hub zeigt nur noch Terminals; deine Chats, Modelle, Systemprompts und Wissensdatenbanken sind hier. An deinen Daten ändert sich nichts: Chats bleiben in ihren Projekten und Ordnern, und die [Agenten-Schnittstelle](agent-interface.md) verhält sich wie bisher.
 
 ## Ansichten
 

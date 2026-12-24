@@ -165,6 +165,7 @@ enum Home {
     Time(super::super::time_ui::Sub),
     /// Dialog „Neue Sitzung“ ohne Claude (#422).
     NewDialog,
+    NewDialogClaude,
     /// Editor einer neuen Terminal-Vorlage ohne Claude (#534).
     TplEditor,
     /// Reiter „Local AI“ mit dieser Ansicht (#482).
@@ -202,9 +203,9 @@ fn home(s: Spot) -> Home {
         ClaudeBudget => Home::Settings(Page::ClaudeCosts),
         TabShortcuts => Home::Settings(Page::Shortcuts),
         TabProfiles => Home::Settings(Page::TerminalProfiles),
-        McpLevel | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
+        McpLevel | McpManage | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
         McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
-        McpLog => Home::Settings(Page::AgentsLog),
+        McpLog | McpUndo => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
         DataCleanup => Home::Settings(Page::DataMaintenance),
         DataFullBackup => Home::Settings(Page::DataBackup),
@@ -221,6 +222,7 @@ fn home(s: Spot) -> Home {
         PlanProjects | PlanNewTicket | PlanTabBoards | PlanTabBacklog | PlanTabSearch | QueryBar => Home::Plan,
         Palette => Home::Palette,
         NewSessionStartup | NewSessionAdmin => Home::NewDialog,
+        NewSessionResume => Home::NewDialogClaude,
         TemplateStartup => Home::TplEditor,
         TitlebarTabs | TitlebarTodo | Sidebar | SidebarNew | SidebarClaude | SidebarChat | SidebarComposer | SidebarPalette | SidebarPrompts | SidebarFiles | SidebarDiff
         | SidebarHistory | SidebarFooter | ProcsSection | TemplatesSection | ProjectBar | SessionRow | PaneSplit | PaneMinimize => Home::Hub,
@@ -254,11 +256,16 @@ fn preparations_open_the_home_of_each_target() {
                 assert!(has(Prep::NewDialog) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ im Terminal Hub", s.id);
                 assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
             }
+            Home::NewDialogClaude => {
+                assert!(has(Prep::NewDialogClaude) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Dialog „Neue Sitzung“ für Claude im Terminal Hub", s.id);
+                assert!(has(Prep::TutProject), "{}: neue Sitzung landet im Tutorial-Projekt", s.id);
+            }
             Home::TplEditor => assert!(has(Prep::TplEditor) && has(Prep::Terminals) && has(Prep::NoSettings), "{}: Vorlagen-Editor im Terminal Hub", s.id),
         }
         assert_eq!(has(Prep::TplEditor), home(spot) == Home::TplEditor, "{}: Vorlagen-Editor", s.id);
         // Nur Schritte mit dem Ziel im Dialog öffnen ihn (die Tour schließt ihn beim nächsten Schritt wieder).
         assert_eq!(has(Prep::NewDialog), home(spot) == Home::NewDialog, "{}: Dialog „Neue Sitzung“", s.id);
+        assert_eq!(has(Prep::NewDialogClaude), home(spot) == Home::NewDialogClaude, "{}: Dialog „Neue Sitzung“ für Claude", s.id);
         // Ziele, die eine Sitzung brauchen
         if matches!(spot, Spot::SessionRow | Spot::PaneSplit | Spot::PaneMinimize) {
             assert!(has(Prep::Session), "{}: braucht eine Sitzung", s.id);
@@ -539,6 +546,43 @@ fn start_command_step_points_at_the_field_in_the_new_session_dialog() {
     marks::begin_frame(false, None);
 }
 
+/// #535 (3.12.1): Der Schritt „Eigene Konversation fortsetzen“ steht im Kapitel „Claude Code im Detail“, ist in „Was ist neu“
+/// ab 3.12.0 dabei und zeigt auf die Auswahl „Fortsetzen nach Neustart“ im Dialog „Neue Sitzung“ (Reiter „Claude“) – nur bei
+/// einer Claude-Sitzung.
+#[test]
+fn resume_own_step_points_at_the_choice_in_the_new_session_dialog() {
+    let s = step("claude.resume_own");
+    assert_eq!((s.since, s.spot), ("3.12.1", Some(Spot::NewSessionResume)));
+    assert!(steps::whats_new_steps("3.12.0", "3.12.1").iter().any(|s| s.id == "claude.resume_own"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        let name = lang.t("Eigene Konversation fortsetzen", "Continue own conversation");
+        assert!(text.contains(name), "{lang:?}: nennt den Eintrag: {text}");
+        assert!(text.contains("--resume"), "{lang:?}: nennt claude --resume: {text}");
+    }
+    let shells = [crate::shells::ShellSpec { id: "pwsh".into(), label: "PowerShell".into(), program: "pwsh.exe".into(), args: vec![] }];
+    for claude in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::NewDialog::new("pwsh".into(), claude, crate::claude_opts::ClaudeOpts::default());
+        for i in 1..=3 {
+            if i == 2 {
+                super::super::opts_tabs::set(&ctx, "newdlg", super::super::opts_tabs::Tab::Claude);
+            }
+            marks::begin_frame(true, Some(Spot::NewSessionResume));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                let target = super::super::folder_picker::Target::Windows;
+                let _ = super::super::dialogs::new_dialog_ui(ctx, &mut d, &shells, &[], true, &Default::default(), target, Lang::En);
+            });
+        }
+        let seen = marks::seen(Spot::NewSessionResume);
+        if claude {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Claude-Sitzung, Reiter Claude: Ziel gemeldet");
+        } else {
+            assert!(seen.is_none(), "Terminal ohne Claude: keine Auswahl, kein Ziel");
+        }
+    }
+    marks::begin_frame(false, None);
+}
+
 /// #533 (3.11.0): Der Schritt „Als Administrator starten“ steht hinter „Startbefehl je Sitzung“, ist in „Was ist neu“ ab
 /// 3.10.0 dabei und zeigt auf das Kästchen im Dialog „Neue Sitzung“ – auch unter Linux/macOS (dort ausgegraut), nie bei
 /// einer Claude-Sitzung.
@@ -611,6 +655,77 @@ fn template_start_commands_step_points_at_the_field_in_the_template_editor() {
         }
     }
     marks::begin_frame(false, None);
+}
+
+/// #527 (3.12.0): Der Schritt „Stufe Verwalten“ steht im Kapitel „Agenten-Schnittstelle (MCP)“ direkt hinter den Stufen,
+/// ist neu in 3.12.0, nennt „Zugriff je Projekt“ und „Wie global“ und zeigt auf den vierten Knopf der Stufenwahl.
+#[test]
+fn manage_step_points_at_the_fourth_level_button() {
+    let s = step("mcp.manage");
+    assert_eq!((s.since, s.spot), ("3.12.0", Some(Spot::McpManage)));
+    let mcp: Vec<&str> = steps::tour("mcp").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| mcp.iter().position(|s| *s == id);
+    assert_eq!(at("mcp.manage"), at("mcp.levels").map(|i| i + 1), "{mcp:?}");
+    assert!(steps::whats_new_steps("3.11.0", "3.12.0").iter().any(|s| s.id == "mcp.manage"));
+    assert!(!steps::whats_new_steps("3.12.0", "3.12.0").iter().any(|s| s.id == "mcp.manage"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in [lang.t("„Verwalten“", "“Manage”"), lang.t("Zugriff je Projekt", "Access per project"), lang.t("„Wie global“", "“As global”"), "MCP · ◆"] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
+    for shown in [false, true] {
+        let ctx = egui::Context::default();
+        let mut level = crate::mcp::McpLevel::Off;
+        for i in 1..=3 {
+            marks::begin_frame(shown, Some(Spot::McpManage));
+            let _ = ctx.run(input(i as f64 * 0.1, vec![]), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::super::mcp::level_selector(ui, &mut level, Lang::En));
+            });
+        }
+        let seen = marks::seen(Spot::McpManage);
+        if shown {
+            assert!(seen.is_some_and(|x| x.rect.is_positive()), "Knopf „Verwalten“ als Ziel gemeldet");
+        } else {
+            assert!(seen.is_none(), "ohne Tour wird nichts gemeldet");
+        }
+        assert_eq!(level, crate::mcp::McpLevel::Off, "nur Anzeigen setzt nichts");
+    }
+    marks::begin_frame(false, None);
+}
+
+/// #545 (3.12.0): Der Schritt „Agenten-Änderungen rückgängig machen“ folgt im Kapitel MCP direkt auf das Aufrufprotokoll,
+/// ist neu in 3.12.0 und nennt den Knopf, die Bedingung und dass Angelegtes nur von Hand gelöscht wird.
+#[test]
+fn undo_step_follows_the_call_log() {
+    let s = step("mcp.undo");
+    assert_eq!((s.since, s.spot), ("3.12.0", Some(Spot::McpUndo)));
+    let mcp: Vec<&str> = steps::tour("mcp").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| mcp.iter().position(|s| *s == id);
+    assert_eq!(at("mcp.undo"), at("mcp.log").map(|i| i + 1), "{mcp:?}");
+    assert!(steps::whats_new_steps("3.11.0", "3.12.0").iter().any(|s| s.id == "mcp.undo"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in [lang.t("„Rückgängig“", "“Undo”"), lang.t("von Hand", "by hand"), lang.t("Verwalten", "Manage")] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
+}
+
+/// #574 (3.12.1): Der Schritt zu den Fensternummern folgt in der kurzen Tour auf „Weitere Fenster“, zeigt auf die Reiter der
+/// Fensterleiste und nennt Nummer, Klick und Agenten.
+#[test]
+fn window_numbers_step_follows_more_windows() {
+    let s = step("basics.window_numbers");
+    assert_eq!((s.since, s.spot), ("3.12.1", Some(Spot::TitlebarTabs)));
+    let basics: Vec<&str> = steps::tour("basics").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| basics.iter().position(|s| *s == id);
+    assert_eq!(at("basics.window_numbers"), at("basics.windows").map(|i| i + 1), "{basics:?}");
+    assert!(steps::whats_new_steps("3.12.0", "3.12.1").iter().any(|s| s.id == "basics.window_numbers"));
+    assert!(!steps::whats_new_steps("3.12.1", "3.12.1").iter().any(|s| s.id == "basics.window_numbers"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in ["#1", lang.t("Hauptfenster", "main window"), lang.t("Ticket", "ticket"), lang.t("Agenten", "Agents")] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
 }
 
 /// Die Schritte im Editor arbeiten in einer eigenen Beispieldatei der Tour im Temp-Ordner, nie in einer des Nutzers.

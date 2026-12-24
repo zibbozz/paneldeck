@@ -13,8 +13,17 @@
 //!
 //! Aktionen, die eine Sitzung eines anderen Fensters zeigen sollen (aktivieren, anheften, Sprung aus Suche/Ticket), werden an
 //! dieses Fenster weitergereicht (`route`) und dort im nächsten Bild ausgeführt; das Fenster kommt dabei nach vorn.
+//!
+//! **Fenster-IDs (#574):** Intern zählt alles ab 0 (`SessionMeta::window`, `SavedWindow::id`). Nach außen – Fenstertitel und
+//! MCP `window_id` – zählen Fenster ab 1; umgerechnet wird nur in [`public_id`] und [`from_public`]. Ein neues Fenster bekommt
+//! die kleinste freie Nummer, eine Nummer kommt also wieder. Was an einem *bestimmten* Fenster hängt (egui-Viewport,
+//! Animationen, Hintergrund), hängt deshalb an `HubWindow::serial`, das sich nie wiederholt.
+//!
+//! **Wo erscheint etwas?** Klickt der Nutzer (Datei, Ticket), entscheidet [`click_target`]; zeigt ein Agent etwas,
+//! [`agent_target`]. Beide lesen `Wins::views`, weil `wins.list` während des Zeichnens eines weiteren Fensters leer ist.
 
 use super::*;
+use crate::links::ClickFrom;
 use crate::state::{SavedProjectView, SavedWindow};
 use std::sync::{Arc, OnceLock};
 
@@ -229,6 +238,109 @@ pub(super) fn route_target(action: &Action, session_window: impl Fn(u64) -> Opti
     session_window(id).filter(|w| *w != cur)
 }
 
+/// Nummer eines Fensters nach außen (Titel, MCP `window_id`): 1 = Hauptfenster, weitere ab 2. Gegenstück: [`from_public`].
+pub(super) fn public_id(window: u64) -> u64 {
+    window + 1
+}
+
+/// `window_id` aus einem MCP-Aufruf in die interne Nummer umrechnen; `None` = keine ganze Zahl ab 1.
+pub(super) fn from_public(v: &serde_json::Value) -> Option<u64> {
+    v.as_u64()?.checked_sub(1)
+}
+
+/// Kleinste freie interne Nummer für ein weiteres Fenster (ab 1; 0 ist das Hauptfenster).
+pub(super) fn free_window(used: impl Iterator<Item = u64>) -> u64 {
+    let used: std::collections::BTreeSet<u64> = used.collect();
+    (1..).find(|n| !used.contains(n)).unwrap_or(1)
+}
+
+/// Titel mit der Fensternummer davor – nur solange mehr als ein Fenster offen ist (`open` zählt das Hauptfenster mit).
+pub(super) fn numbered_title(base: &str, window: u64, open: usize) -> String {
+    if open > 1 { format!("#{} · {base}", public_id(window)) } else { base.to_string() }
+}
+
+/// Was über ein offenes Fenster überall bekannt sein muss, auch während ein anderes gezeichnet wird (`Wins::views`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct WinInfo {
+    pub(super) id: u64,
+    /// Siehe `HubWindow::serial` (0 = Hauptfenster).
+    serial: u64,
+    pub(super) mode: titlebar::Mode,
+    /// Chat, den das Fenster gerade im Reiter „Local AI“ zeigt.
+    chat: Option<u64>,
+    /// Je größer, desto später war das Fenster im Vordergrund (0 = noch nie).
+    used: u64,
+}
+
+impl WinInfo {
+    fn new(id: u64, serial: u64, mode: titlebar::Mode, ai: &super::local_ai::LocalAiUi) -> Self {
+        let chat = ai.chat.filter(|_| mode == titlebar::Mode::LocalAi && ai.view == super::local_ai::View::Chats);
+        WinInfo { id, serial, mode, chat, used: 0 }
+    }
+}
+
+/// Das zuletzt benutzte Fenster, auf das `pick` zutrifft (bei Gleichstand das mit der kleineren Nummer).
+fn latest(views: &[WinInfo], pick: impl Fn(&WinInfo) -> bool) -> Option<u64> {
+    views.iter().filter(|v| pick(v)).max_by_key(|v| (v.used, std::cmp::Reverse(v.id))).map(|v| v.id)
+}
+
+/// Das Fenster im Vordergrund als zuletzt benutzt vermerken.
+fn mark_used(views: &mut [WinInfo], fg: Option<u64>) {
+    let max = views.iter().map(|v| v.used).max().unwrap_or(0);
+    if let Some(v) = views.iter_mut().find(|v| Some(v.id) == fg).filter(|v| v.used == 0 || v.used < max) {
+        v.used = max + 1;
+    }
+}
+
+/// Fenster, in dem ein Klick des Nutzers den Reiter `mode` zeigt (#574): das angeklickte (`start`), wenn es den Reiter schon
+/// zeigt, sonst das zuletzt benutzte, das ihn zeigt, sonst wieder das angeklickte – dort wechselt dann der Reiter.
+pub(super) fn click_target(start: u64, mode: titlebar::Mode, views: &[WinInfo]) -> u64 {
+    let start = if views.iter().any(|v| v.id == start) { start } else { 0 };
+    if views.iter().any(|v| v.id == start && v.mode == mode) {
+        return start;
+    }
+    latest(views, |v| v.mode == mode).unwrap_or(start)
+}
+
+/// Wo ein Agent läuft (für [`agent_target`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum AgentAt {
+    /// In einer Sitzung dieses Fensters.
+    Window(u64),
+    /// Lokaler Chat (gehört seit 3.9.0 keinem Fenster, #482).
+    Chat(u64),
+    /// Außerhalb von Paneldeck.
+    Outside,
+}
+
+/// Fenster, in dem ein Agent etwas zeigt oder anlegt (#574): das ausdrücklich gewünschte (`want`, intern gezählt), sonst das,
+/// in dem er läuft; ein lokaler Chat das zuletzt benutzte, das ihn zeigt; sonst das Hauptfenster.
+/// `Err` = das gewünschte Fenster gibt es nicht.
+pub(super) fn agent_target(want: Option<u64>, at: AgentAt, views: &[WinInfo]) -> Result<u64, u64> {
+    let open = |w: u64| w == 0 || views.iter().any(|v| v.id == w);
+    match (want, at) {
+        (Some(w), _) => Some(w).filter(|w| open(*w)).ok_or(w),
+        (None, AgentAt::Window(w)) => Ok(if open(w) { w } else { 0 }),
+        (None, AgentAt::Chat(c)) => Ok(latest(views, |v| v.chat == Some(c)).unwrap_or(0)),
+        (None, AgentAt::Outside) => Ok(0),
+    }
+}
+
+/// Fenster, zu dem ein Chat gehört, den ein Agent anlegt (#574). Chats erscheinen im Reiter „Local AI“ jedes Fensters, `want`
+/// wird darum nur geprüft: Gehörte der Chat dorthin, ginge er samt Verlauf verloren, wenn der Nutzer das Fenster schließt.
+pub(super) fn agent_chat_target(want: Option<u64>, at: AgentAt, views: &[WinInfo]) -> Result<u64, u64> {
+    agent_target(want, at, views)?;
+    agent_target(None, at, views)
+}
+
+/// Darf das Fenster `cur`, das den (gemeinsamen) Editor zeichnet, dessen wartenden Tastaturwunsch annehmen? Zeigen mehrere
+/// Fenster den Editor, gehört er dem Fenster, in dem die Datei geöffnet wurde (`owner`), sonst dem im Vordergrund – nicht
+/// einfach dem, das zuerst zeichnet.
+pub(super) fn takes_editor_focus(cur: u64, owner: Option<u64>, fg: Option<u64>, views: &[WinInfo]) -> bool {
+    let shows = |w: &u64| *w == cur || views.iter().any(|v| v.id == *w && v.mode == titlebar::Mode::Editor);
+    owner.filter(shows).or(fg.filter(shows)).is_none_or(|w| w == cur)
+}
+
 /// Holt eine weitergereichte Aktion ihr Fenster nach vorn? Alle außer der Platzierung für einen Agenten (`Action::Place`).
 pub(super) fn brings_to_front(a: &Action) -> bool {
     !matches!(a, Action::Place(..))
@@ -374,6 +486,8 @@ struct OpenReq {
 /// Ein weiteres Fenster.
 pub(super) struct HubWindow {
     pub(super) id: u64,
+    /// Einmalig je Programmlauf: `id` wird nach dem Schließen wieder vergeben (#574), das hier nie.
+    serial: u64,
     view: WinView,
     /// Stand der Daten (`Wins::data_gen`), den die Todo-Ansicht dieses Fensters kennt.
     data_gen: u64,
@@ -407,15 +521,21 @@ pub(super) struct HubWindow {
 
 impl HubWindow {
     pub(super) fn new(id: u64, view: WinView, pos: Option<Pos2>, size: Vec2, maximized: bool) -> Self {
-        HubWindow { id, view, data_gen: 0, os_focused: false, hwnd: None, hwnd_tries: 0, init_pos: pos, init_size: size, init_max: maximized, restored: false, hidden: false, outer: None, inner: None, maximized, ask_close: false, close: false, close_lingering: Vec::new(), close_since: Instant::now(), needs_load: true, mem: Default::default() }
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        HubWindow { id, serial, view, data_gen: 0, os_focused: false, hwnd: None, hwnd_tries: 0, init_pos: pos, init_size: size, init_max: maximized, restored: false, hidden: false, outer: None, inner: None, maximized, ask_close: false, close: false, close_lingering: Vec::new(), close_since: Instant::now(), needs_load: true, mem: Default::default() }
     }
     fn viewport(&self) -> egui::ViewportId {
-        viewport_of(self.id)
+        viewport_id(self.serial)
+    }
+    fn info(&self) -> WinInfo {
+        WinInfo::new(self.id, self.serial, self.view.mode, &self.view.local_ai)
     }
 }
 
-pub(super) fn viewport_of(window: u64) -> egui::ViewportId {
-    if window == 0 { egui::ViewportId::ROOT } else { egui::ViewportId::from_hash_of(("hubwin", window)) }
+/// Viewport zum `serial` eines Fensters (0 = Hauptfenster).
+fn viewport_id(serial: u64) -> egui::ViewportId {
+    if serial == 0 { egui::ViewportId::ROOT } else { egui::ViewportId::from_hash_of(("hubwin", serial)) }
 }
 
 /// Alle weiteren Fenster und was zwischen ihnen vermittelt wird.
@@ -424,7 +544,8 @@ pub(super) struct Wins {
     /// Gerade gezeichnetes Fenster (0 = Hauptfenster).
     pub(super) cur: u64,
     list: Vec<HubWindow>,
-    next: u64,
+    /// Alle offenen Fenster, das Hauptfenster zuerst: zu Beginn jedes Hauptbildes neu, bei Änderungen nachgeführt.
+    views: Vec<WinInfo>,
     /// Weitergereichte Aktionen: (Zielfenster, Aktion).
     queue: Vec<(u64, Action)>,
     open_req: Option<OpenReq>,
@@ -447,6 +568,27 @@ pub(super) struct Wins {
 impl Wins {
     pub(super) fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// Einmalige Kennung eines offenen Fensters (0 = Hauptfenster), siehe `HubWindow::serial`.
+    pub(super) fn serial_of(&self, window: u64) -> u64 {
+        self.views.iter().find(|v| v.id == window).map_or(0, |v| v.serial)
+    }
+
+    /// egui-Viewport eines offenen Fensters; ein geschlossenes fällt auf das Hauptfenster zurück.
+    pub(super) fn viewport_of(&self, window: u64) -> egui::ViewportId {
+        viewport_id(self.serial_of(window))
+    }
+
+    /// Stand eines Fensters in der Übersicht nachführen (behält „zuletzt benutzt“).
+    fn set_view(&mut self, mut info: WinInfo) {
+        match self.views.iter_mut().find(|v| v.id == info.id) {
+            Some(v) => {
+                info.used = if v.serial == info.serial { v.used } else { 0 };
+                *v = info;
+            }
+            None => self.views.push(info),
+        }
     }
 
     /// Zeigen alle weiteren Fenster den Terminal Hub (Review 3.2.0: Bedingung für einen Screenshot des ganzen Fensters)?
@@ -488,6 +630,115 @@ impl App {
         let Some(w) = route_target(a, win, |id| self.detached.contains(&id), self.wins.cur) else { return false };
         self.route_to(ctx, w, a.clone());
         true
+    }
+
+    /// Übersicht aller Fenster neu aufbauen (nur mit dem Hauptfenster in den Feldern).
+    fn refresh_views(&mut self) {
+        let Wins { list, views, .. } = &mut self.wins;
+        views.retain(|v| v.id == 0 || list.iter().any(|w| w.serial == v.serial));
+        let infos: Vec<WinInfo> = list.iter().map(|w| w.info()).collect();
+        self.note_view();
+        for i in infos {
+            self.wins.set_view(i);
+        }
+    }
+
+    /// Übersicht für das gerade gezeichnete Fenster nachführen.
+    fn note_view(&mut self) {
+        let cur = self.wins.cur;
+        let info = WinInfo::new(cur, self.wins.serial_of(cur), self.mode, &self.local_ai);
+        self.wins.set_view(info);
+    }
+
+    /// Alle offenen Fenster, nach Nummer (für `list_windows`).
+    pub(super) fn open_windows(&self) -> Vec<WinInfo> {
+        let mut v = self.wins.views.clone();
+        v.sort_by_key(|w| w.id);
+        v
+    }
+
+    /// Ist Fenster `window` gerade im Vordergrund?
+    pub(super) fn is_foreground(&self, window: u64) -> bool {
+        self.wins.fg == Some(window)
+    }
+
+    /// Klick des Nutzers auf etwas, das im Reiter `mode` erscheint: Zielfenster bestimmen. `None` = gleich hier, in diesem
+    /// Fenster; sonst gehört die ganze Aktion per `route_to` in das Zielfenster, das dabei nach vorn kommt.
+    pub(super) fn click_elsewhere(&mut self, from: ClickFrom, mode: titlebar::Mode) -> Option<u64> {
+        self.note_view();
+        let w = click_target(from.window, mode, &self.wins.views);
+        (w != self.wins.cur || from.front).then_some(w)
+    }
+
+    /// Herkunft eines Klicks im gerade gezeichneten Fenster.
+    pub(super) fn click_here(&self) -> ClickFrom {
+        ClickFrom { window: self.wins.cur, front: false }
+    }
+
+    /// Den Editor für den Nutzer zeigen (#574): die Datei ist schon geöffnet, hier geht es nur um das Fenster.
+    pub(super) fn show_editor_user(&mut self, ctx: &egui::Context, from: ClickFrom) {
+        match self.click_elsewhere(from, titlebar::Mode::Editor) {
+            None => {
+                self.set_mode(titlebar::Mode::Editor);
+                self.editor_focus_owner(self.wins.cur);
+            }
+            Some(w) => {
+                self.editor_focus_owner(w);
+                self.route_to(ctx, w, Action::ShowEditor);
+            }
+        }
+    }
+
+    /// Darf dieses Fenster den wartenden Tastaturwunsch des Editors annehmen (siehe [`takes_editor_focus`])?
+    pub(super) fn may_take_editor_focus(&self, owner: Option<u64>) -> bool {
+        takes_editor_focus(self.wins.cur, owner, self.wins.fg, &self.wins.views)
+    }
+
+    /// Reiter eines Fensters für einen Agenten umschalten: ohne es nach vorn zu holen und ohne Tastatur (die stellt beim
+    /// Editor `end_agent` wieder her). Nur aus dem Hauptdurchlauf.
+    pub(super) fn set_mode_in(&mut self, window: u64, mode: titlebar::Mode) {
+        if window == self.wins.cur {
+            self.set_mode(mode);
+        } else if let Some(w) = self.wins.list.iter_mut().find(|w| w.id == window) {
+            w.view.focus_return = None;
+            if mode != titlebar::Mode::Tasks {
+                w.view.plan.forget_terminal_return();
+            }
+            w.view.mode = mode;
+            let info = w.info();
+            self.wins.set_view(info);
+        }
+    }
+
+    /// Fenster für das, was ein Agent zeigt oder anlegt (siehe [`agent_target`]); `Err` = das gewünschte gibt es nicht.
+    pub(super) fn agent_window(&self, want: Option<u64>, caller: Option<u64>) -> Result<u64, u64> {
+        agent_target(want, self.agent_at(caller), &self.wins.views)
+    }
+
+    /// Fenster für einen Chat, den ein Agent anlegt (siehe [`agent_chat_target`]); `Err` = das gewünschte gibt es nicht.
+    pub(super) fn agent_chat_window(&self, want: Option<u64>, caller: Option<u64>) -> Result<u64, u64> {
+        agent_chat_target(want, self.agent_at(caller), &self.wins.views)
+    }
+
+    fn agent_at(&self, caller: Option<u64>) -> AgentAt {
+        match caller.and_then(|c| self.entries.get(&c)) {
+            Some(e) if e.is_chat() => AgentAt::Chat(e.meta.id),
+            Some(e) => AgentAt::Window(e.meta.window),
+            None => AgentAt::Outside,
+        }
+    }
+
+    /// Fenster `window` ist zu. Seine Nummer bekommt vielleicht schon das nächste Fenster: nichts darf darauf zeigen (#574).
+    fn forget_window(&mut self, window: u64) {
+        self.wins.views.retain(|v| v.id != window);
+        self.toasts.window_closed(window);
+        if self.paste_ask.as_ref().is_some_and(|a| a.win == window && !a.detached) {
+            self.paste_ask = None;
+        }
+        if self.remember_off_ask == Some(window) {
+            self.remember_off_ask = None;
+        }
+        self.editor_forget_focus_owner(window);
     }
 
     /// Aktion im nächsten Bild von Fenster `window` ausführen (das Fenster kommt dabei nach vorn).
@@ -538,6 +789,8 @@ impl App {
     pub(super) fn track_focus(&mut self, ctx: &egui::Context) {
         let main = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.wins.fg = foreground(main, self.wins.list.iter().map(|w| (w.id, w.os_focused)));
+        self.refresh_views();
+        mark_used(&mut self.wins.views, self.wins.fg);
         let overlay = self.overlay_window();
         if overlay != self.wins.overlay_last {
             self.wins.overlay_last = overlay;
@@ -601,12 +854,19 @@ impl App {
         if self.detached.contains(&session) {
             return egui::ViewportId::from_hash_of(("detached", session));
         }
-        viewport_of(self.window_of(session).unwrap_or(0))
+        self.wins.viewport_of(self.window_of(session).unwrap_or(0))
     }
 
     /// Ist der Ticket-Verknüpfungsdialog für eine Sitzung dieses Fensters offen?
     pub(super) fn picker_here(&self) -> bool {
         self.tlinks_picker_session().is_none_or(|s| self.window_of(s).unwrap_or(0) == self.wins.cur)
+    }
+
+    /// Ist in irgendeinem Fenster ein Vorlagen-Editor, eine Start-Rückfrage oder der Vorlagen-Dialog offen? Dann benennt
+    /// kein Agent eine Vorlage um (#527 Review).
+    pub(super) fn template_dialog_open(&self) -> bool {
+        let open = |t: &super::tpl_lib::TplView, dialog: bool| dialog || t.form.is_some() || t.confirm.is_some();
+        open(&self.tpl, self.templates_open) || self.wins.list.iter().any(|w| open(&w.view.tpl, w.view.templates_open))
     }
 
     /// Angesehene Sitzung über alle Fenster (für „gesehen“ und Benachrichtigungen): `(ein Fenster ist vorn, dessen fokussierte
@@ -679,7 +939,8 @@ impl App {
     fn enter(&mut self, w: &mut HubWindow) {
         swap_view(self, &mut w.view);
         self.wins.cur = w.id;
-        style::set_id_salt(w.id); // Animationen (Hover, Fokus) je Fenster getrennt
+        style::set_id_salt(w.serial); // Animationen (Hover, Fokus) je Fenster getrennt
+        crate::links::set_click_from(self.click_here());
         if w.data_gen != self.wins.data_gen {
             w.data_gen = self.wins.data_gen;
             self.plan.invalidate();
@@ -696,7 +957,9 @@ impl App {
     fn leave(&mut self, w: &mut HubWindow) {
         swap_view(self, &mut w.view);
         self.wins.cur = 0;
+        self.wins.set_view(w.info()); // der Reiter kann in diesem Bild gewechselt haben
         style::set_id_salt(0);
+        crate::links::set_click_from(self.click_here());
     }
 
     /// Neuer Datenstand (`data_gen`), wenn seit dem letzten Aufruf in die Datenbank geschrieben wurde. Billig (ein Zähler
@@ -728,10 +991,16 @@ impl App {
         if let Some(req) = self.wins.open_req.take() {
             self.open_window(req);
         }
+        self.note_view();
         let mut list = std::mem::take(&mut self.wins.list);
         for w in list.iter_mut() {
             self.enter(w);
-            let title = if w.hwnd.is_none() && w.hwnd_tries < 120 { format!("Paneldeck #{}", w.id) } else if self.last_title.is_empty() { "Paneldeck".to_string() } else { self.last_title.clone() };
+            // Unter Windows trägt ein neues Fenster kurz einen einmaligen Titel, an dem es sein Fensterhandle findet.
+            let find_hwnd = cfg!(windows) && w.hwnd.is_none() && w.hwnd_tries < 120;
+            if self.last_title.is_empty() {
+                self.last_title = self.view_title(w.id);
+            }
+            let title = if find_hwnd { format!("Paneldeck window {}-{}", std::process::id(), w.serial) } else { self.last_title.clone() };
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
                 .with_inner_size(w.init_size)
@@ -745,8 +1014,10 @@ impl App {
             if w.init_max {
                 b = b.with_maximized(true);
             }
-            if w.hidden && !self.in_tray && !self.start_in_tray {
-                w.hidden = false; // Hauptfenster ist wieder da: weitere Fenster zeigen
+            // Hauptfenster ist wieder da, oder ein Klick soll dieses Fenster nach vorn holen: zeigen.
+            let wanted = self.wins.queue.iter().any(|(q, a)| *q == w.id && brings_to_front(a));
+            if w.hidden && (wanted || (!self.in_tray && !self.start_in_tray)) {
+                w.hidden = false;
             }
             b = b.with_active(!w.restored).with_visible(!w.hidden);
             ctx.show_viewport_immediate(w.viewport(), b, |ctx, class| {
@@ -757,7 +1028,7 @@ impl App {
                 self.child_frame(ctx, w);
                 ctx.memory_mut(|m| std::mem::swap(&mut m.data, &mut w.mem));
             });
-            if w.hwnd.is_none() && w.hwnd_tries < 120 {
+            if find_hwnd {
                 w.hwnd_tries += 1;
                 if let Some(h) = crate::platform::window::find_own_window(&title) {
                     w.hwnd = Some(h);
@@ -778,6 +1049,10 @@ impl App {
                 }
             }
             self.leave(w);
+        }
+        for w in list.iter().filter(|w| w.close) {
+            self.forget_window(w.id);
+            ctx.request_repaint(); // die Nummer im Titel fällt weg, wenn es das letzte weitere Fenster war
         }
         list.retain(|w| !w.close);
         drop_closed(&mut self.wins.queue, |w| list.iter().any(|x| x.id == w));
@@ -801,9 +1076,7 @@ impl App {
     }
 
     fn open_window(&mut self, req: OpenReq) {
-        self.wins.next = self.wins.next.max(1);
-        let id = self.wins.next;
-        self.wins.next += 1;
+        let id = free_window(self.wins.list.iter().map(|w| w.id));
         let project = if self.projects.iter().any(|p| p.id == req.project) { req.project } else { self.projects.first().map(|p| p.id).unwrap_or(0) };
         let pos = req.from.map(|r| r.min + Vec2::splat(32.0));
         let size = req.size.unwrap_or(Vec2::new(1100.0, 720.0)).max(Vec2::new(640.0, 400.0));
@@ -812,6 +1085,7 @@ impl App {
         let mut w = HubWindow::new(id, view, pos, size, false);
         w.needs_load = false; // leer, nichts zu prüfen
         w.data_gen = self.wins.data_gen;
+        self.wins.set_view(w.info());
         self.wins.list.push(w);
     }
 
@@ -908,7 +1182,12 @@ impl App {
         }
     }
 
-    /// Fenstertitel der gerade gezeichneten Ansicht (weitere Fenster tragen ihre Nummer).
+    /// Titel mit Fensternummer, solange weitere Fenster offen sind.
+    pub(super) fn window_title(&self, base: &str) -> String {
+        numbered_title(base, self.wins.cur, self.wins.views.len())
+    }
+
+    /// Fenstertitel der gerade gezeichneten Ansicht.
     fn view_title(&self, window: u64) -> String {
         let waiting = self.entries.values().filter(|e| e.needs_you()).count();
         let prefix = if waiting > 0 { format!("({waiting}) ") } else { String::new() };
@@ -916,7 +1195,7 @@ impl App {
             Some(e) if self.mode == titlebar::Mode::Terminals => format!("{prefix}{} – Paneldeck", e.display_name()),
             _ => format!("{prefix}Paneldeck"),
         };
-        if window == 0 { base } else { format!("{base} ({})", window + 1) }
+        numbered_title(&base, window, self.wins.views.len())
     }
 
     /// Kurzer Hinweis unten in der Mitte (`notify_text`).
@@ -1099,7 +1378,6 @@ impl App {
             w.hidden = self.start_in_tray;
             self.wins.list.push(w);
         }
-        self.wins.next = ids.iter().copied().max().unwrap_or(0) + 1;
         adopt_orphans(self.entries.values_mut().map(|e| &mut e.meta.window), &ids);
     }
 }
@@ -1250,6 +1528,106 @@ mod tests {
         assert_eq!(pick_window(Some(0), 3, exists), 0);
         assert_eq!(pick_window(Some(5), 0, exists), 0, "inzwischen geschlossen: das gezeichnete Fenster");
         assert_eq!(pick_window(Some(3), 3, |_| false), 3, "das gezeichnete Fenster steht nicht in der Liste, gilt aber");
+    }
+
+    /// Fenster für die Tests zu #574: Nummer, Reiter, wann zuletzt benutzt.
+    fn view(id: u64, mode: titlebar::Mode, used: u64) -> WinInfo {
+        WinInfo { id, serial: id, mode, chat: None, used }
+    }
+
+    #[test]
+    fn window_numbers_count_from_one_outside() {
+        assert_eq!(public_id(0), 1, "Hauptfenster = 1");
+        assert_eq!(public_id(1), 2);
+        for w in [0, 1, 7] {
+            assert_eq!(from_public(&serde_json::json!(public_id(w))), Some(w));
+        }
+        for bad in [serde_json::json!(0), serde_json::json!(-3), serde_json::json!("1"), serde_json::json!(1.5), serde_json::Value::Null] {
+            assert_eq!(from_public(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_new_window_gets_the_smallest_free_number() {
+        assert_eq!(free_window([].into_iter()), 1, "erstes weiteres Fenster = #2");
+        assert_eq!(free_window([1, 2].into_iter()), 3);
+        assert_eq!(free_window([3, 1].into_iter()), 2, "Lücke zuerst, Reihenfolge egal");
+        assert_eq!(free_window([0, 2].into_iter()), 1, "das Hauptfenster (0) belegt keine Nummer");
+    }
+
+    #[test]
+    fn the_number_is_in_the_title_only_with_several_windows() {
+        assert_eq!(numbered_title("Paneldeck", 0, 1), "Paneldeck");
+        assert_eq!(numbered_title("Paneldeck", 0, 2), "#1 · Paneldeck", "dann auch das Hauptfenster");
+        assert_eq!(numbered_title("api – Paneldeck", 1, 2), "#2 · api – Paneldeck");
+    }
+
+    #[test]
+    fn a_click_stays_or_goes_to_the_last_used_window_with_the_tab() {
+        use titlebar::Mode::{Editor, Tasks, Terminals};
+        let v = [view(0, Terminals, 5), view(1, Editor, 2), view(2, Editor, 4), view(3, Tasks, 0)];
+        assert_eq!(click_target(0, Editor, &v), 2, "zuletzt benutztes Fenster mit dem Editor");
+        assert_eq!(click_target(1, Editor, &v), 1, "das angeklickte zeigt ihn schon: bleiben");
+        assert_eq!(click_target(0, Tasks, &v), 3, "auch ein noch nie benutztes Fenster");
+        assert_eq!(click_target(3, titlebar::Mode::Time, &v), 3, "keins zeigt den Reiter: das angeklickte wechselt");
+        assert_eq!(click_target(9, titlebar::Mode::Time, &v), 0, "Fenster inzwischen zu: Hauptfenster");
+        assert_eq!(click_target(0, Editor, &[view(0, Terminals, 1)]), 0, "nur ein Fenster: wie bisher");
+        let tie = [view(0, Terminals, 1), view(2, Editor, 0), view(1, Editor, 0)];
+        assert_eq!(click_target(0, Editor, &tie), 1, "Gleichstand: kleinere Nummer");
+    }
+
+    #[test]
+    fn the_foreground_window_becomes_the_last_used() {
+        use titlebar::Mode::Editor;
+        let mut v = [view(0, Editor, 0), view(1, Editor, 0)];
+        mark_used(&mut v, Some(1));
+        assert_eq!(latest(&v, |_| true), Some(1));
+        mark_used(&mut v, Some(0));
+        assert_eq!(latest(&v, |_| true), Some(0));
+        let before = v;
+        mark_used(&mut v, Some(0));
+        mark_used(&mut v, None);
+        assert_eq!(v, before, "gleiches Fenster oder keins: nichts ändert sich");
+    }
+
+    #[test]
+    fn agents_use_their_own_window_unless_they_name_one() {
+        use titlebar::Mode::{LocalAi, Terminals};
+        let chat = |id, used, chat| WinInfo { chat, ..view(id, LocalAi, used) };
+        let v = [view(0, Terminals, 9), chat(1, 3, Some(50)), chat(2, 6, Some(50)), chat(3, 8, Some(51))];
+        assert_eq!(agent_target(None, AgentAt::Window(1), &v), Ok(1));
+        assert_eq!(agent_target(None, AgentAt::Window(7), &v), Ok(0), "Fenster der Sitzung gibt es nicht: Hauptfenster");
+        assert_eq!(agent_target(None, AgentAt::Chat(50), &v), Ok(2), "zuletzt benutztes Fenster, das den Chat zeigt");
+        assert_eq!(agent_target(None, AgentAt::Chat(99), &v), Ok(0), "nirgends zu sehen: Hauptfenster");
+        assert_eq!(agent_target(None, AgentAt::Outside, &v), Ok(0));
+        for at in [AgentAt::Window(1), AgentAt::Chat(50), AgentAt::Outside] {
+            assert_eq!(agent_target(Some(3), at, &v), Ok(3), "ausdrücklich gewünscht");
+            assert_eq!(agent_target(Some(0), at, &v), Ok(0));
+            assert_eq!(agent_target(Some(4), at, &v), Err(4), "nicht offen: Fehler statt Ersatz");
+        }
+        assert_eq!(agent_target(Some(0), AgentAt::Outside, &[]), Ok(0), "das Hauptfenster gibt es immer");
+    }
+
+    #[test]
+    fn an_agents_chat_never_moves_to_the_named_window() {
+        use titlebar::Mode::Terminals;
+        let v = [view(0, Terminals, 9), view(1, Terminals, 3), view(2, Terminals, 6)];
+        for at in [AgentAt::Window(1), AgentAt::Chat(50), AgentAt::Outside] {
+            let home = agent_target(None, at, &v);
+            assert_eq!(agent_chat_target(None, at, &v), home);
+            assert_eq!(agent_chat_target(Some(2), at, &v), home, "{at:?}: Fenster 2 zu schließen darf den Chat nicht löschen");
+            assert_eq!(agent_chat_target(Some(4), at, &v), Err(4), "{at:?}: geprüft wird die Nummer trotzdem");
+        }
+        assert_eq!(agent_chat_target(Some(2), AgentAt::Window(1), &v), Ok(1));
+    }
+
+    #[test]
+    fn one_window_takes_the_editor_keyboard() {
+        use titlebar::Mode::{Editor, Terminals};
+        let v = [view(0, Editor, 1), view(1, Editor, 2), view(2, Terminals, 3)];
+        assert!(takes_editor_focus(1, Some(1), Some(0), &v) && !takes_editor_focus(0, Some(1), Some(0), &v), "das Fenster, in dem geöffnet wurde");
+        assert!(takes_editor_focus(0, None, Some(0), &v) && !takes_editor_focus(1, None, Some(0), &v), "sonst das im Vordergrund");
+        assert!(takes_editor_focus(0, Some(2), None, &v), "weder Besitzer noch Vordergrund zeigt den Editor: wer zeichnet");
     }
 
     #[test]

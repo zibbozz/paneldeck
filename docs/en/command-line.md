@@ -5,6 +5,7 @@
 ```
 paneldeck.exe [options]
 paneldeck.exe mcp [--data-dir <folder>] [--profile <name>] [--lang en|de] [--tools <list>]
+paneldeck.exe tickets search|get|export … [--data-dir <folder>] [--profile <name>] [--lang en|de]
 ```
 
 `paneldeck.exe --help` prints the same information, with an example for every option. The help, the version and error messages go to the console of the calling terminal (cmd, PowerShell); without a console (e.g. Win+R or a shortcut) a message box shows the text.
@@ -28,10 +29,10 @@ Options with a value can also be written as `--option=value` (`--profile=work`).
 | `--no-update-check` | No automatic update check for this start |
 | `--version` | Print the version and exit |
 | `--help`, `-h`, `-?` | Print the help and exit |
-| `<folder>` | A single folder without an option works like `--open <folder>` |
+| `<folder>` | A single folder without an option works like `--open <folder>` (a folder named `mcp` or `tickets` needs a path such as `.\tickets`) |
 | `mcp` | Agent interface (MCP server over stdin/stdout) |
 
-`--hook` and `--uninstall-hooks` are used internally by the Claude Code hooks and the uninstaller. `--statusline` (since 3.6.0) is the status line command of Claude Code that Paneldeck registers when *Settings → Claude → Hooks → Usage in the sidebar* is on: it reads Claude's status line JSON from stdin, reports the numbers to the hub and prints the previous status line (or a short line of its own). It is not meant to be called by hand.
+`--hook` and `--uninstall-hooks` are used internally by the Claude Code hooks and the uninstaller. `--statusline` (since 3.6.0) is the status line command of Claude Code that Paneldeck registers when *Settings → Claude → Hooks → Usage in the sidebar* is on: it reads Claude's status line JSON from stdin, reports the numbers to the hub and prints the previous status line (or a short line of its own). It is not meant to be called by hand. `--statusline --wsl` (since 3.12.1, internal) is the variant used by the one-line `sh` command that Paneldeck gives Claude sessions in WSL: it reads the status line JSON and the distribution's `settings.json` from stdin, reports the numbers and tells the shell which command of yours to run or prints its own line; without `--wsl` everything works as before.
 
 ## Options in detail
 
@@ -48,7 +49,7 @@ Together with `--open`: the new session starts Claude Code (needs Claude mode).
 The session uses your default [Claude start options](claude-code.md#start-options). Typed in a Paneldeck terminal, `--open … --claude` never applies your defaults for extra folders, allowed tools, an MCP config or `--safe-mode`, and the new session is marked with an [agent chain](agent-interface.md#security) only if that terminal has one.
 
 ### --edit \<file\>
-*(Since 3.0.0.)* Opens `<file>` in a new tab of the [Editor tab](editor.md) of the running Paneldeck (or starts it); a file that is already open is brought to the front instead of being opened twice. A relative path is resolved against the caller's current folder; a Linux path (`/home/me/x`) from a WSL session opens that distribution's file (otherwise the default distribution's). `--edit` cannot be combined with `--open`, `--claude` or a folder without an option (exit code 2), only with the instance options (`--profile`, `--data-dir`, `--lang` …). The context menu entry *Open in Paneldeck* uses this (see [Windows integration](windows-integration.md#explorer-context-menu)). Opening a file this way is no agent action, even when it is typed in a Paneldeck terminal.
+*(Since 3.0.0.)* Opens `<file>` in a new tab of the [Editor tab](editor.md) of the running Paneldeck (or starts it); a file that is already open is brought to the front instead of being opened twice. With several windows it appears in the one that already shows the editor (since 3.12.1, see [Multiple windows](windows.md#where-files-and-tickets-open)). A relative path is resolved against the caller's current folder; a Linux path (`/home/me/x`) from a WSL session opens that distribution's file (otherwise the default distribution's). `--edit` cannot be combined with `--open`, `--claude` or a folder without an option (exit code 2), only with the instance options (`--profile`, `--data-dir`, `--lang` …). The context menu entry *Open in Paneldeck* uses this (see [Windows integration](windows-integration.md#explorer-context-menu)). Opening a file this way is no agent action, even when it is typed in a Paneldeck terminal.
 
     paneldeck.exe --edit "C:\Dev\my-app\README.md"
 
@@ -122,6 +123,21 @@ Runs the MCP server for AI agents over stdin/stdout and talks to the running Pan
     paneldeck.exe mcp --tools core,editor_read
 
 `--tools <list>` (since 3.7.0) shows the agent only part of the tools in `tools/list`: the profiles `full` (default), `core`, `read`, `sessions`, `planning`, `editor` and single tool names, separated by commas (case does not matter). An unknown profile or tool, an empty list or `--tools` without `mcp` is an error (exit code 2). A profile is no security boundary: Paneldeck still accepts every call the level allows – see [Tool profiles](agent-interface.md#tool-profiles).
+
+### tickets
+Since 3.12.0 (#554) reads tickets of the running Paneldeck and prints **JSON on stdout** – for scripts and agents without MCP:
+
+    paneldeck.exe tickets search --project <KEY> [--query "<JQL>"] [--filter <name>] [--json]
+    paneldeck.exe tickets get <KEY-N> [--history] [--json]
+    paneldeck.exe tickets export --project <KEY> [--out <file> [--force]] [--json]
+
+- `search` runs the [query language](agent-interface.md#tools) of `search_tickets` (`--query`) or a saved filter (`--filter`, by name); `get` returns one ticket like `get_ticket`, with `--history` also the first page of its history; `export` returns the whole project (`export_project`); `--out` writes it to a file and never overwrites an existing file unless `--force` is given. `--json` is optional (JSON is the only output).
+- It talks to the running instance like `mcp` (same hub lookup, `--data-dir`/`--profile`) and **only calls read tools, so it needs at least the level *Read***: the agent interface must be on, locked projects answer `project_locked`, private tickets stay invisible (`not_found`). It only reads. Control and deceptive characters from ticket texts (also C1 and bidi controls) are printed as `\uXXXX`, so the output cannot drive the terminal.
+- On Windows `paneldeck.exe` is a windowed program: an interactive cmd or PowerShell does not wait for it. Redirect or pipe the output (`> file.json`, `| ConvertFrom-Json`) to get the JSON and the exit code reliably.
+- Errors go to **stderr** as `Paneldeck: <code>: <message>`, stdout stays empty: no running Paneldeck → `hub_not_running`, agent interface off → `mcp_disabled`, an instance without `export_project` → `not_supported`, an existing `--out` file → `exists`. Exit codes: 0 = ok, 1 = error, 2 = invalid command line. `paneldeck.exe tickets --help` shows the help (English or German).
+
+    paneldeck.exe tickets get PAN-12 --history > PAN-12.json
+    paneldeck.exe tickets search --project PAN --query "status != Done ORDER BY priority"
 
 ## Data folder lookup
 The data folder is chosen in this order (the first match wins):

@@ -5,6 +5,7 @@
 ```
 paneldeck.exe [Optionen]
 paneldeck.exe mcp [--data-dir <ordner>] [--profile <name>] [--lang en|de] [--tools <liste>]
+paneldeck.exe tickets search|get|export … [--data-dir <ordner>] [--profile <name>] [--lang en|de]
 ```
 
 `paneldeck.exe --help` gibt dieselben Informationen aus, mit einem Beispiel zu jeder Option. Hilfe, Version und Fehlermeldungen erscheinen in der Konsole des aufrufenden Terminals (cmd, PowerShell); ohne Konsole (z. B. Win+R oder eine Verknüpfung) zeigt ein Meldungsfenster den Text.
@@ -28,10 +29,10 @@ Optionen mit Wert lassen sich auch als `--option=wert` schreiben (`--profile=arb
 | `--no-update-check` | Keine automatische Update-Prüfung für diesen Start |
 | `--version` | Version ausgeben und beenden |
 | `--help`, `-h`, `-?` | Hilfe ausgeben und beenden |
-| `<ordner>` | Ein einzelner Ordner ohne Option wirkt wie `--open <ordner>` |
+| `<ordner>` | Ein einzelner Ordner ohne Option wirkt wie `--open <ordner>` (ein Ordner namens `mcp` oder `tickets` braucht einen Pfad wie `.\tickets`) |
 | `mcp` | Agenten-Schnittstelle (MCP-Server über stdin/stdout) |
 
-`--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm. `--statusline` (seit 3.6.0) ist der Statuszeilen-Befehl von Claude Code, den Paneldeck einträgt, wenn *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* an ist: Er liest das Statuszeilen-JSON von Claude aus stdin, meldet die Zahlen an den Hub und gibt die bisherige Statuszeile aus (oder eine kurze eigene). Zum Aufruf von Hand ist er nicht gedacht.
+`--hook` und `--uninstall-hooks` benutzen intern die Claude-Code-Hooks und das Deinstallationsprogramm. `--statusline` (seit 3.6.0) ist der Statuszeilen-Befehl von Claude Code, den Paneldeck einträgt, wenn *Einstellungen → Claude → Hooks → Nutzung in der Seitenleiste* an ist: Er liest das Statuszeilen-JSON von Claude aus stdin, meldet die Zahlen an den Hub und gibt die bisherige Statuszeile aus (oder eine kurze eigene). Zum Aufruf von Hand ist er nicht gedacht. `--statusline --wsl` (seit 3.12.1, intern) ist die Variante des einzeiligen `sh`-Befehls, den Paneldeck Claude-Sitzungen in WSL mitgibt: Sie liest das Statuszeilen-JSON und die `settings.json` der Distribution von stdin, meldet die Zahlen und sagt der Shell, welchen Befehl von dir sie ausführen soll, oder gibt ihre eigene Zeile aus; ohne `--wsl` bleibt alles wie bisher.
 
 ## Optionen im Einzelnen
 
@@ -48,7 +49,7 @@ Zusammen mit `--open`: Die neue Sitzung startet Claude Code (Claude-Modus nötig
 Die Sitzung nutzt deine Standard-[Claude-Startoptionen](claude-code.md#startoptionen). In einem Paneldeck-Terminal eingegeben, wendet `--open … --claude` deine Standards für zusätzliche Ordner, erlaubte Werkzeuge, eine MCP-Konfiguration oder `--safe-mode` nie an, und die neue Sitzung wird nur mit einer [Agenten-Kette](agent-interface.md#sicherheit) markiert, wenn dieses Terminal eine hat.
 
 ### --edit \<datei\>
-*(Seit 3.0.0.)* Öffnet `<datei>` im laufenden Paneldeck (oder nach dem Start) in einem neuen Tab des [Editor-Reiters](editor.md); eine schon offene Datei wird stattdessen nach vorn geholt, nicht doppelt geöffnet. Ein relativer Pfad gilt ab dem aktuellen Ordner des Aufrufers; ein Linux-Pfad (`/home/ich/x`) aus einer WSL-Sitzung öffnet die Datei dieser Distribution (sonst die der Standard-Distribution). `--edit` geht nicht zusammen mit `--open`, `--claude` oder einem Ordner ohne Option (Exit-Code 2), nur mit den Instanz-Optionen (`--profile`, `--data-dir`, `--lang` …). Der Kontextmenü-Eintrag *In Paneldeck öffnen* nutzt das (siehe [Windows-Integration](windows-integration.md#explorer-kontextmenü)). Eine so geöffnete Datei zählt nie als Aktion eines Agenten, auch wenn der Befehl in einem Paneldeck-Terminal getippt wird.
+*(Seit 3.0.0.)* Öffnet `<datei>` im laufenden Paneldeck (oder nach dem Start) in einem neuen Tab des [Editor-Reiters](editor.md); eine schon offene Datei wird stattdessen nach vorn geholt, nicht doppelt geöffnet. Bei mehreren Fenstern erscheint sie in dem, das den Editor schon zeigt (seit 3.12.1, siehe [Mehrere Fenster](windows.md#wo-dateien-und-tickets-aufgehen)). Ein relativer Pfad gilt ab dem aktuellen Ordner des Aufrufers; ein Linux-Pfad (`/home/ich/x`) aus einer WSL-Sitzung öffnet die Datei dieser Distribution (sonst die der Standard-Distribution). `--edit` geht nicht zusammen mit `--open`, `--claude` oder einem Ordner ohne Option (Exit-Code 2), nur mit den Instanz-Optionen (`--profile`, `--data-dir`, `--lang` …). Der Kontextmenü-Eintrag *In Paneldeck öffnen* nutzt das (siehe [Windows-Integration](windows-integration.md#explorer-kontextmenü)). Eine so geöffnete Datei zählt nie als Aktion eines Agenten, auch wenn der Befehl in einem Paneldeck-Terminal getippt wird.
 
     paneldeck.exe --edit "C:\Dev\meine-app\README.md"
 
@@ -122,6 +123,21 @@ Startet den MCP-Server für KI-Agenten über stdin/stdout und spricht mit dem la
     paneldeck.exe mcp --tools core,editor_read
 
 `--tools <liste>` (seit 3.7.0) zeigt dem Agenten in `tools/list` nur einen Teil der Werkzeuge: die Profile `full` (Standard), `core`, `read`, `sessions`, `planning`, `editor` und einzelne Werkzeugnamen, mit Komma getrennt (Groß-/Kleinschreibung egal). Ein unbekanntes Profil oder Werkzeug, eine leere Liste oder `--tools` ohne `mcp` ist ein Fehler (Exit-Code 2). Ein Profil ist keine Sicherheitsgrenze: Paneldeck nimmt weiter jeden Aufruf an, den die Stufe erlaubt – siehe [Werkzeug-Profile](agent-interface.md#werkzeug-profile).
+
+### tickets
+Liest seit 3.12.0 (#554) Tickets des laufenden Paneldeck und gibt **JSON auf stdout** aus – für Skripte und Agenten ohne MCP:
+
+    paneldeck.exe tickets search --project <KEY> [--query "<JQL>"] [--filter <name>] [--json]
+    paneldeck.exe tickets get <KEY-N> [--history] [--json]
+    paneldeck.exe tickets export --project <KEY> [--out <datei> [--force]] [--json]
+
+- `search` führt die [Abfragesprache](agent-interface.md#werkzeuge) von `search_tickets` aus (`--query`) oder einen gespeicherten Filter (`--filter`, nach Namen); `get` liefert ein Ticket wie `get_ticket`, mit `--history` auch die erste Seite seines Verlaufs; `export` liefert das ganze Projekt (`export_project`); `--out` schreibt es in eine Datei und überschreibt eine vorhandene Datei nur mit `--force`. `--json` ist freiwillig (JSON ist die einzige Ausgabe).
+- Spricht wie `mcp` mit der laufenden Instanz (gleiche Suche des Hubs, `--data-dir`/`--profile`) und **ruft nur Lese-Werkzeuge auf, braucht also mindestens die Stufe *Lesen***: Die Agenten-Schnittstelle muss an sein, gesperrte Projekte antworten `project_locked`, private Tickets bleiben unsichtbar (`not_found`). Es wird nur gelesen. Steuer- und täuschende Zeichen aus Ticket-Texten (auch C1- und Bidi-Steuerzeichen) erscheinen als `\uXXXX`, die Ausgabe kann das Terminal also nicht steuern.
+- Unter Windows ist `paneldeck.exe` ein Fensterprogramm: Eine interaktive cmd oder PowerShell wartet nicht darauf. Für JSON und Exit-Code die Ausgabe umleiten oder weiterreichen (`> datei.json`, `| ConvertFrom-Json`).
+- Fehler stehen auf **stderr** als `Paneldeck: <code>: <meldung>`, stdout bleibt leer: kein laufendes Paneldeck → `hub_not_running`, Agenten-Schnittstelle aus → `mcp_disabled`, eine Instanz ohne `export_project` → `not_supported`, vorhandene `--out`-Datei → `exists`. Exit-Codes: 0 = ok, 1 = Fehler, 2 = ungültige Kommandozeile. `paneldeck.exe tickets --help` zeigt die Hilfe (Deutsch oder Englisch).
+
+    paneldeck.exe tickets get PAN-12 --history > PAN-12.json
+    paneldeck.exe tickets search --project PAN --query "status != Done ORDER BY priority"
 
 ## Suche des Datenordners
 Der Datenordner wird in dieser Reihenfolge gewählt (der erste Treffer gilt):

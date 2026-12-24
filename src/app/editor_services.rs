@@ -13,6 +13,7 @@ use crate::editor_svc::settings::EditorSettings;
 use crate::editor_svc::tools::{self, DocInfo, EditorHost, TextEdit};
 use crate::editor_svc::watch::{DiskEvent, DiskWatch};
 use crate::editor_svc::find;
+use crate::links::ClickFrom;
 use serde_json::Value;
 use std::path::Path;
 
@@ -23,7 +24,8 @@ pub(super) struct EditorServices {
     /// Suche in Dateien (Modell des Ergebnis-Panels).
     pub find: find::Results,
     /// Dateien, die im Editor geöffnet werden sollen (`--edit` beim Start und von einer zweiten Instanz).
-    pub open_queue: Vec<PathBuf>,
+    /// Dazu: Das Fenster, das die Datei zeigt, nach vorn holen (Aufruf aus einem anderen Programm, nicht beim Start)?
+    pub open_queue: Vec<(PathBuf, bool)>,
     /// Text des Feldes „Ausschlussmuster“, solange der Tab offen ist (gespeichert wird bereinigt).
     pub(super) excludes_buf: Option<String>,
     /// Zeilen der eigenen Sprach-Zuordnungen (Muster, Sprache), solange sie bearbeitet werden (#312).
@@ -49,7 +51,7 @@ impl EditorServices {
     pub fn from_cli() -> EditorServices {
         let mut s = EditorServices::default();
         if let Some(f) = &crate::cli::get().edit {
-            s.open_queue.push(PathBuf::from(f));
+            s.open_queue.push((PathBuf::from(f), false));
         }
         s
     }
@@ -94,24 +96,32 @@ impl App {
         if self.wins.cur != 0 {
             return;
         }
-        for path in std::mem::take(&mut self.editor_svc.open_queue) {
+        for (path, front) in std::mem::take(&mut self.editor_svc.open_queue) {
+            // Kein angeklicktes Fenster: vom Hauptfenster aus (#574).
+            let from = ClickFrom { window: 0, front };
             // Linux-Pfad beim Programmstart (`--edit /home/u/x`): in der WSL-Standard-Distribution (#392).
             let path = match self.cli_path(&path.to_string_lossy(), None) {
                 Ok(p) => PathBuf::from(p),
                 Err(e) => {
+                    if front {
+                        self.from_tray(ctx);
+                    }
                     self.notify_text(format!("{} {}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), path.display(), e.message(self.settings.language)));
                     continue;
                 }
             };
             // WSL-Dateien laden im Hintergrund (#392), lokale wie bisher.
-            let r = if crate::wsl::is_wsl_unc(&path.to_string_lossy()) { self.editor_open_user(&path, None).map(|_| ()) } else { self.editor_bridge_open(ctx, &path) };
+            let r = if crate::wsl::is_wsl_unc(&path.to_string_lossy()) { self.editor_open_user(ctx, &path, None, from).map(|_| ()) } else { self.editor_bridge_open(ctx, &path, from) };
             if let Err(e) = r {
+                if front {
+                    self.from_tray(ctx);
+                }
                 self.notify_text(format!("{} {}: {e}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), path.display()));
             }
         }
         // Strg+Klick auf einen Pfad im Terminal (#392): Textdatei im Editor an der Zeile.
-        for (path, line) in crate::links::take_editor_requests() {
-            if let Err(e) = self.editor_open_user(Path::new(&path), line) {
+        for crate::links::EditorRequest { path, line, from } in crate::links::take_editor_requests() {
+            if let Err(e) = self.editor_open_user(ctx, Path::new(&path), line, from) {
                 self.notify_text(format!("{} {path}: {e}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:")));
             }
         }
@@ -169,15 +179,15 @@ impl App {
 
     /// `paneldeck --edit <datei>` aus einer zweiten Instanz (`hooks::IpcCmd::Edit`).
     pub(super) fn editor_open_from_ipc(&mut self, path: String) {
-        self.editor_svc.open_queue.push(PathBuf::from(path));
+        self.editor_svc.open_queue.push((PathBuf::from(path), true));
     }
 
     /// MCP-Werkzeuge `editor_*` (Stufe prüft der Hub bzw. die Werkzeug-Regeln des Chats; die Schalter prüft `tools`).
     /// `hidden` = Ordner der für den Agenten gesperrten Projekte (#386, Review 3.2.0): solche Dokumente sieht er nicht,
-    /// solche Dateien öffnet er nicht.
-    pub(super) fn mcp_editor(&mut self, ctx: &egui::Context, tool: &str, args: &Value, hidden: Vec<String>) -> Result<Value, (String, String)> {
+    /// solche Dateien öffnet er nicht. `window` = Paneldeck-Fenster, in dem gezeigt wird ([`App::agent_window`], #574).
+    pub(super) fn mcp_editor(&mut self, ctx: &egui::Context, tool: &str, args: &Value, hidden: Vec<String>, window: u64) -> Result<Value, (String, String)> {
         let settings = self.settings.editor.clone();
-        let mut host = BridgeHost { app: self, hidden };
+        let mut host = BridgeHost { app: self, hidden, window };
         let r = tools::call(tool, &mut host, &settings, args);
         if r.is_ok() && matches!(tool, "editor_open" | "editor_edit" | "editor_save") {
             ctx.request_repaint();
@@ -188,7 +198,7 @@ impl App {
     /// MCP `pdf_read` (#523): Struktur jetzt, den Text (PDFium, mit Frist) im Hilfsthread – die Oberfläche wartet nie darauf.
     pub(super) fn mcp_pdf_read(&mut self, ctx: &egui::Context, args: &Value, hidden: Vec<String>) -> Result<std::sync::mpsc::Receiver<Result<Value, (String, String)>>, (String, String)> {
         let (plan, job) = {
-            let mut host = BridgeHost { app: self, hidden };
+            let mut host = BridgeHost { app: self, hidden, window: 0 };
             crate::editor_svc::pdf_tools::read_plan(&mut host, args)?
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -209,7 +219,7 @@ impl App {
         // Dokumente in Ordnern gesperrter Projekte gibt es für den Agenten nicht (Review 3.2.0: `BridgeHost::docs`),
         // Dateien im Datenordner ändert er nicht (Review 3.5.0: `BridgeHost::protected`).
         let (d, op) = {
-            let host = BridgeHost { app: self, hidden: hidden.to_vec() };
+            let host = BridgeHost { app: self, hidden: hidden.to_vec(), window: 0 };
             tools::plan_format(&host, &settings, args)?
         };
         // #397: `format` über den Sprachserver – dieselbe Wahl wie im Editor (Smart-Modus, Server formatiert; JSON/XML
@@ -230,7 +240,7 @@ impl App {
     pub(super) fn mcp_fix_all_start(&mut self, args: &Value, hidden: Vec<String>) -> Result<(u64, u64), (String, String)> {
         let settings = self.settings.editor.clone();
         let d = {
-            let host = BridgeHost { app: self, hidden };
+            let host = BridgeHost { app: self, hidden, window: 0 };
             tools::plan_fix_all(&host, &settings, args)?
         };
         Ok((self.ed.agent_fix_all_start(d.id)?, d.id))
@@ -860,7 +870,7 @@ impl App {
             "Lesen geht ab der Stufe „Nur lesen“ (editor_list, editor_read, format_file mit validate, get_diagnostics). Die Schalter gelten nur bei der Stufe „Steuern“ – für externe Agenten unter Agenten › Zugriff, für Chats die Stufe des Modells. Änderungen eines Agenten bleiben ungespeichert, sind als „vom Agenten“ markiert und lassen sich rückgängig machen.",
             "Reading works from level “Read only” (editor_list, editor_read, format_file with validate, get_diagnostics). The switches only apply at level “Control” – for external agents under Agents › Access, for chats the level of the model. Changes by an agent stay unsaved, are marked “by agent” and can be undone.",
         ));
-        if self.settings.mcp_level != crate::mcp::McpLevel::Control && cx.plain() {
+        if self.settings.mcp_level < crate::mcp::McpLevel::Control && cx.plain() {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(super::settings_items::GUTTER);
                 ui.label(RichText::new(lang.t("Externe Agenten haben gerade nicht die Stufe „Steuern“ – die Schalter wirken für sie erst dann.", "External agents are not at level “Control” right now – the switches only take effect for them at that level.")).small().color(crate::style::ui().warning));
@@ -893,8 +903,10 @@ impl App {
 
     /// Datei in einem neuen Editor-Tab öffnen (offene Datei: nach vorn holen). Für `--edit` und das Explorer-Menü –
     /// eine Aktion des Nutzers, nie „von einem Agenten“.
-    fn editor_bridge_open(&mut self, _ctx: &egui::Context, path: &Path) -> Result<(), String> {
-        self.editor_open(path, true, false).map(|_| ())
+    fn editor_bridge_open(&mut self, ctx: &egui::Context, path: &Path, from: ClickFrom) -> Result<(), String> {
+        self.editor_open(path, None, false)?;
+        self.show_editor_user(ctx, from);
+        Ok(())
     }
 
     /// Pfade aller offenen Dokumente mit Datei (für das Beobachten der Platte). Vorher den Vergleichsstand der Dateien
@@ -1042,7 +1054,7 @@ impl App {
     /// Vergleichen im Hilfsthread. Das Ergebnis kommt über den Kanal (der Hub wartet in `McpState::pending`).
     pub(super) fn mcp_editor_diff(&mut self, ctx: &egui::Context, args: &Value, hidden: Vec<String>) -> Result<std::sync::mpsc::Receiver<Result<Value, (String, String)>>, (String, String)> {
         let plan = {
-            let mut host = BridgeHost { app: self, hidden };
+            let mut host = BridgeHost { app: self, hidden, window: 0 };
             tools::diff_plan(&mut host, args)?
         };
         let path = plan.doc.path.clone();
@@ -1075,6 +1087,8 @@ struct BridgeHost<'a> {
     app: &'a mut App,
     /// Ordner der für den Agenten gesperrten Projekte (#386, Review 3.2.0).
     hidden: Vec<String>,
+    /// Paneldeck-Fenster für `show` (nur `mcp_editor`; die übrigen Werkzeuge zeigen nichts).
+    window: u64,
 }
 
 /// Liegt das Dokument im Ordner eines gesperrten Projekts (`hidden`)? Unbenannte Tabs nie.
@@ -1119,11 +1133,11 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn open_file(&mut self, path: &Path, show: bool) -> Result<u64, String> {
-        self.app.editor_open(path, show, true)
+        self.app.editor_open(path, show.then_some(self.window), true)
     }
 
     fn open_image(&mut self, path: &Path, show: bool) -> Option<Result<tools::ImageOpened, String>> {
-        self.app.editor_open_image_agent(path, show)
+        self.app.editor_open_image_agent(path, show.then_some(self.window))
     }
 
     fn images(&self) -> Vec<tools::ImageOpened> {
@@ -1131,7 +1145,7 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
-        let id = self.app.editor_new(text, show, true);
+        let id = self.app.editor_new(text, show.then_some(self.window), true);
         // #451: die Antwort (`bytes`, `lines`, `encoding`, `eol`) beschreibt den Stand nach dem Einfügen des Textes.
         self.app.editor_ensure_loaded(id);
         Ok(id)
@@ -1142,7 +1156,7 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn show(&mut self, doc: u64) {
-        self.app.editor_focus(doc);
+        self.app.editor_focus(doc, self.window);
     }
 
     fn ensure_loaded(&mut self, doc: u64) {

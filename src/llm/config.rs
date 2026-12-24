@@ -194,10 +194,12 @@ impl<'de> Deserialize<'de> for LlmModel {
         }
         let def = LlmModel::named(name);
         // Fehlt die Stufe: Standard „Aus“. Ist sie da, aber unlesbar: ebenfalls „Aus“ (`McpLevel` liest Unbekanntes als Aus).
+        // Chats erreichen höchstens Steuern (#527): „Verwalten“ gibt es nur für externe Agenten.
         let level = match o.get("level") {
             None => def.level,
             Some(v) => serde_json::from_value(v.clone()).unwrap_or(McpLevel::Off),
-        };
+        }
+        .min(McpLevel::Control);
         Ok(LlmModel {
             level,
             level_chosen: get(o, "level_chosen", false),
@@ -647,6 +649,8 @@ mod tests {
             assert_eq!(m.level, McpLevel::Off, "{lvl}");
             assert!(m.disabled_tools.is_empty());
         }
+        // „manage“ (#527) gibt es für Chats nicht: höchstens Steuern.
+        assert_eq!(serde_json::from_str::<LlmModel>(r#"{"name":"x","level":"Manage"}"#).unwrap().level, McpLevel::Control);
         // Fehlende Stufe → Standard Aus; ohne Namen kein Eintrag.
         assert_eq!(serde_json::from_str::<LlmModel>(r#"{"name":"x"}"#).unwrap().level, McpLevel::Off);
         assert!(serde_json::from_str::<LlmModel>(r#"{"level":"Off"}"#).is_err());

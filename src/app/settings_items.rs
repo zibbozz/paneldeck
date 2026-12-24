@@ -714,8 +714,8 @@ fn build() -> Vec<Item> {
             "claude_statusline",
             ("Nutzung in der Seitenleiste", "Usage in the sidebar"),
             (
-                "Zeigt die Limits (5 Stunden, 7 Tage) oben in der Seitenleiste und Kontext und Modell an jeder Claude-Sitzung. Trägt Paneldeck als Statuszeile in ~/.claude/settings.json ein; die bisherige Statuszeile läuft unverändert weiter und wird beim Ausschalten wiederhergestellt.",
-                "Shows the limits (5 hours, 7 days) at the top of the sidebar and context and model on every Claude session. Registers Paneldeck as the status line in ~/.claude/settings.json; your current status line keeps running unchanged and is restored when you switch this off.",
+                "Zeigt die Limits (5 Stunden, 7 Tage) oben in der Seitenleiste und Kontext und Modell an jeder Claude-Sitzung. Trägt Paneldeck als Statuszeile in ~/.claude/settings.json ein; die bisherige Statuszeile läuft unverändert weiter und wird beim Ausschalten wiederhergestellt. Gilt auch für von Paneldeck gestartete Claude-Sitzungen in WSL, ab deren nächstem Start (über die Einstellungsdatei, die Paneldeck Claude mitgibt; in der Distribution wird nichts geändert, deine eigene Statuszeile dort läuft weiter).",
+                "Shows the limits (5 hours, 7 days) at the top of the sidebar and context and model on every Claude session. Registers Paneldeck as the status line in ~/.claude/settings.json; your current status line keeps running unchanged and is restored when you switch this off. Also applies to Claude sessions that Paneldeck starts in WSL, from their next start (through the settings file Paneldeck passes to Claude; nothing is changed inside the distribution, and your own status line there keeps running).",
             ),
             &["statusline", "statuszeile", "status line", "limit", "limits", "kontext", "context", "modell", "model", "5h", "7d", "nutzung", "usage", "settings.json"],
             Def::A { modified: |a| a.statusline_on, reset: Some(App::reset_statusline) },

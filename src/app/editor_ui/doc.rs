@@ -141,6 +141,9 @@ pub(crate) struct DocEntry {
     /// Schlüssel im Hot-Exit-Speicher und Stand (`state_id`), der dort liegt.
     hot: std::cell::RefCell<Option<(String, u64)>>,
     pub opened_by_agent: bool,
+    /// Welcher Agent das Dokument geöffnet hat (`editor.tab.close`, #527): nur er schließt es. `None` = der Nutzer bzw.
+    /// ein Agent ohne feste Identität (dann schließt es kein Agent). Öffnet der Nutzer die Datei selbst, fällt es weg.
+    pub agent_owner: Option<String>,
     pub agent_edited: bool,
     pub agent_note_dismissed: bool,
     pub large_dismissed: bool,
@@ -350,7 +353,7 @@ pub(super) const BACKGROUND_BYTES: u64 = 4 * 1024 * 1024;
 
 impl DocEntry {
     fn blank(path: Option<PathBuf>, untitled: u32) -> Self {
-        DocEntry { path, untitled, doc: None, load_error: None, pending_hot: None, initial_text: None, hot: Default::default(), opened_by_agent: false, agent_edited: false, agent_note_dismissed: false, large_dismissed: false, disk_conflict: false, disk_deleted: false, edited_at: None, touched: false, loading: None, restoring: None, scratch: Selections::default(), syntax: SyntaxDoc::default(), marks: Default::default(), width: Default::default(), disk_job: None, pdf: None, folds: Default::default() }
+        DocEntry { path, untitled, doc: None, load_error: None, pending_hot: None, initial_text: None, hot: Default::default(), opened_by_agent: false, agent_owner: None, agent_edited: false, agent_note_dismissed: false, large_dismissed: false, disk_conflict: false, disk_deleted: false, edited_at: None, touched: false, loading: None, restoring: None, scratch: Selections::default(), syntax: SyntaxDoc::default(), marks: Default::default(), width: Default::default(), disk_job: None, pdf: None, folds: Default::default() }
     }
 
     /// Noch nicht gelesenes Dokument (Datei und/oder Hot-Exit-Inhalt).

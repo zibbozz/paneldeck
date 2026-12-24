@@ -593,8 +593,16 @@ impl App {
                 "Status line: no data (Claude reports nothing, e.g. a project with its own statusLine).",
             );
             status_tip.push('\n');
+            if e.eff_shell().starts_with("wsl") {
+                status_tip += lang.t(
+                    "WSL: Nach dem Einschalten der Nutzungsanzeige muss die Sitzung neu gestartet werden (Neu laden).",
+                    "WSL: after switching the usage display on, the session has to be restarted (Reload).",
+                );
+                status_tip.push('\n');
+            }
         }
-        if claude && self.statusline_blocked {
+        // Die Sicherung gehört zur Windows-`settings.json`; WSL-Sitzungen führen sie nie aus.
+        if claude && self.statusline_blocked && !e.eff_shell().starts_with("wsl") {
             // Die Sicherung des früheren Statuszeilen-Befehls wurde außerhalb von Paneldeck geändert (#457 Review L4).
             status_tip += lang.t(
                 "Statuszeile: Die Sicherung des früheren Befehls (paneldeck-statusline-backup.json) wurde außerhalb von Paneldeck geändert und wird nicht ausgeführt – Claude zeigt Paneldecks eigene Zeile. Prüfe die Datei; Ausschalten stellt ihren Eintrag in der settings.json wieder her.",
@@ -803,7 +811,8 @@ impl App {
             g
         };
         let cur_color = self.entries.get(&id).map(|e| crate::palette::hex_of(e.meta.color));
-        let tainted = self.entries.get(&id).is_some_and(|e| !e.meta.agent_chain.is_empty());
+        // Auch „von einem Chat abgeleitet“ (#527, höchstens Steuern) hebt „Agenten-Kette zurücksetzen“ auf.
+        let tainted = self.entries.get(&id).is_some_and(|e| !e.meta.agent_chain.is_empty() || e.meta.chat_rooted);
         resp.context_menu(|ui| {
             if ui.button(lang.t("Einstellungen …", "Settings …")).clicked() {
                 actions.push(Action::OpenSessionSettings(id));
@@ -901,8 +910,8 @@ impl App {
                 && ui
                     .button(lang.t("Agenten-Kette zurücksetzen", "Reset agent chain"))
                     .on_hover_text(lang.t(
-                        "Diese Sitzung stammt aus einer Agenten-Kette: Agenten darin dürfen nicht in die Sitzungen der Kette schreiben. Zurücksetzen hebt das auf.",
-                        "This session comes from an agent chain: agents in it must not write into the sessions of that chain. Resetting lifts this.",
+                        "Diese Sitzung stammt aus einer Agenten-Kette: Agenten darin dürfen nicht in die Sitzungen der Kette schreiben; stammt sie von einem Chat, haben sie höchstens die Stufe „Steuern“. Zurücksetzen hebt das auf.",
+                        "This session comes from an agent chain: agents in it must not write into the sessions of that chain; if it comes from a chat, they have at most the level “Control”. Resetting lifts this.",
                     ))
                     .clicked()
             {

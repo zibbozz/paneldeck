@@ -344,8 +344,9 @@ const OPEN_MAX_AGE: Duration = Duration::from_secs(600);
 
 /// Zeichen, die Text anders aussehen lassen können, als er ist (#390): Format-Zeichen (Unicode-Kategorie Cf: Richtung,
 /// unsichtbare Trenner, weiche Trennung …), Zeilen-/Absatztrenner (Zl, Zp), Hangul-Füllzeichen, Varianten-Selektoren,
-/// Tag-Zeichen und die Zeichen für Interlinear-Anmerkungen.
-fn deceptive(c: char) -> bool {
+/// Tag-Zeichen und die Zeichen für Interlinear-Anmerkungen. Auch Grundlage der einen Namensprüfung für Agenten
+/// (`commands::names::has_bad_char`, #527), die solche Zeichen ablehnt statt sie zu entschärfen.
+pub(crate) fn deceptive(c: char) -> bool {
     matches!(c as u32,
         0x00AD | 0x034F | 0x061C | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x0600..=0x0605 | 0x06DD | 0x115F | 0x1160
         | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x3164
@@ -1396,10 +1397,19 @@ pub fn write_session_settings(dir: &Path, exe: &Path) -> Option<PathBuf> {
 /// Wie `write_session_settings`, aber mit WSL-Pfad zur .exe (Aufruf über WSL-Interop). Eine Datei je Distribution
 /// (#392: der Einhängepunkt der Laufwerke kann sich unterscheiden), der Pfad in POSIX-Quoting (`'…'`). Die frühere
 /// gemeinsame Datei `claude-hooks-wsl.json` wird weiter aktuell gehalten, solange es sie gibt (noch laufende
-/// Claude-Sitzungen eines älteren Starts lesen sie).
-pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str) -> Option<PathBuf> {
+/// Claude-Sitzungen eines älteren Starts lesen sie); sie bekommt nie eine `statusLine`.
+/// `statusline` (Schalter *Nutzung in der Seitenleiste*, #572): zusätzlich `statusLine` (Befehl [`crate::statusline::command_wsl`], nur mit brauchbarem Linux-Pfad der .exe),
+/// weil Claude in WSL nicht die Windows-`settings.json` liest; `--settings` überdeckt die Statuszeile des Nutzers, der
+/// Befehl führt sie deshalb selbst weiter aus.
+pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str, statusline: bool) -> Option<PathBuf> {
     let path = dir.join(wsl_hooks_file(shell_id));
-    let v = json!({ "hooks": hooks_value(&wsl_hook_command(&crate::pathfmt::convert(shell_id, &exe.to_string_lossy()))) });
+    let wsl_exe = crate::pathfmt::convert(shell_id, &exe.to_string_lossy());
+    let mut v = json!({ "hooks": hooks_value(&wsl_hook_command(&wsl_exe)) });
+    // Ohne brauchbaren Linux-Pfad (z. B. Paneldeck auf einem UNC-Pfad, die Umrechnung fällt auf `//server/…` zurück) keine
+    // `statusLine`: Sonst verschwände auch die eigene Zeile des Nutzers; die Hooks bleiben unverändert.
+    if statusline && crate::statusline::wsl_exe_usable(&wsl_exe) {
+        v["statusLine"] = json!({"type": "command", "command": crate::statusline::command_wsl(&wsl_exe, &exe.to_string_lossy())});
+    }
     std::fs::write(&path, serde_json::to_string_pretty(&v).ok()?).ok()?;
     let legacy = dir.join("claude-hooks-wsl.json");
     if legacy.is_file() {
@@ -1407,6 +1417,30 @@ pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str) -> Opt
         let _ = std::fs::write(&legacy, serde_json::to_string_pretty(&old).unwrap_or_default());
     }
     Some(path)
+}
+
+/// Schalter *Nutzung in der Seitenleiste* aus (#572): den `statusLine`-Eintrag sofort aus allen vorhandenen
+/// `claude-hooks-wsl-*.json` entfernen. Sicher gilt das ab dem nächsten Start einer Sitzung; ob Claude die `--settings`-Datei
+/// zur Laufzeit neu liest, ist nicht belegt. Einschalten wirkt erst, wenn die Datei beim Start neu geschrieben wird. Gibt die Zahl der geänderten Dateien zurück; Fehler werden übergangen.
+pub fn remove_wsl_statusline(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("claude-hooks-wsl-") && name.ends_with(".json")) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+        let Ok(mut v) = serde_json::from_str::<Value>(crate::state::strip_bom(&text)) else { continue };
+        if v.as_object_mut().and_then(|o| o.remove("statusLine")).is_some() {
+            if let Ok(t) = serde_json::to_string_pretty(&v) {
+                if std::fs::write(e.path(), t).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
 }
 
 /// Hook-Befehl für WSL: der Linux-Pfad der .exe in POSIX-Quoting.
@@ -1482,6 +1516,12 @@ pub fn global_incomplete(path: &Path) -> bool {
     let Ok(s) = std::fs::read_to_string(path) else { return false };
     let Ok(v) = serde_json::from_str::<Value>(crate::state::strip_bom(&s)) else { return false };
     EVENTS.iter().any(|ev| !v["hooks"][ev].as_array().is_some_and(|a| a.iter().any(is_hub_entry)))
+}
+
+/// Nur lesend: Schaltet diese settings.json alle Hooks ab (`disableAllHooks`)? Dann meldet Claude nie eine Konversation.
+pub fn all_disabled(path: &Path) -> bool {
+    let Ok(s) = std::fs::read_to_string(path) else { return false };
+    serde_json::from_str::<Value>(crate::state::strip_bom(&s)).is_ok_and(|v| v["disableAllHooks"].as_bool() == Some(true))
 }
 
 /// `CLAUDE_CONFIG_DIR` aus den Umgebungsvariablen eines Profils (Zeilen `NAME=Wert`), falls gesetzt und nicht leer.
@@ -1651,6 +1691,18 @@ pub fn uninstall_global(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// #535: `disableAllHooks` in einer settings.json von Claude Code.
+    #[test]
+    fn disabled_hooks_are_recognised() {
+        let p = std::env::temp_dir().join(format!("pd-hooks-off-{}.json", std::process::id()));
+        for (text, off) in [("{\"disableAllHooks\":true}", true), ("\u{feff}{\"disableAllHooks\":true}", true), ("{\"disableAllHooks\":false}", false), ("{}", false), ("kaputt", false)] {
+            std::fs::write(&p, text).unwrap();
+            assert_eq!(all_disabled(&p), off, "{text}");
+        }
+        let _ = std::fs::remove_file(&p);
+        assert!(!all_disabled(&p), "fehlende Datei");
+    }
+
     /// #392: eine Hook-Datei je Distribution, der Pfad der .exe in POSIX-Quoting; die alte gemeinsame Datei bleibt aktuell.
     #[test]
     fn wsl_hook_files_per_distro_with_quoted_exe() {
@@ -1665,13 +1717,49 @@ mod tests {
         let legacy = dir.join("claude-hooks-wsl.json");
         std::fs::write(&legacy, "{}").unwrap();
         let exe = if cfg!(windows) { std::path::PathBuf::from(r"C:\Program Files\Paneldeck\paneldeck.exe") } else { std::path::PathBuf::from("/opt/p/paneldeck") };
-        let p = write_session_settings_wsl(&dir, &exe, "wsl:Hook-Distro").unwrap();
+        let p = write_session_settings_wsl(&dir, &exe, "wsl:Hook-Distro", false).unwrap();
         assert_eq!(p.file_name().unwrap().to_string_lossy(), "claude-hooks-wsl-Hook-Distro.json");
         let text = std::fs::read_to_string(&p).unwrap();
         if cfg!(windows) {
             assert!(text.contains("'/mnt/c/Program Files/Paneldeck/paneldeck.exe' --hook"), "{text}");
         }
         assert!(std::fs::read_to_string(&legacy).unwrap().contains("--hook"), "alte Datei aktuell gehalten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #572: `statusLine` nur mit eingeschaltetem Schalter, nie in der alten gemeinsamen Datei; Ausschalten entfernt sie sofort.
+    #[test]
+    fn wsl_settings_get_the_statusline_only_when_switched_on() {
+        let dir = std::env::temp_dir().join(format!("pd-wsl-sl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join("claude-hooks-wsl.json");
+        std::fs::write(&legacy, "{}").unwrap();
+        let exe = if cfg!(windows) { std::path::PathBuf::from(r"C:\Program Files\Pane'ldeck\paneldeck.exe") } else { std::path::PathBuf::from("/opt/p'x/paneldeck") };
+        let read = |p: &Path| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let off = write_session_settings_wsl(&dir, &exe, "wsl:Ubuntu", false).unwrap();
+        assert!(read(&off).get("statusLine").is_none() && read(&off)["hooks"].is_object());
+        let on = write_session_settings_wsl(&dir, &exe, "wsl:Ubuntu", true).unwrap();
+        assert_eq!(on, off);
+        let v = read(&on);
+        assert_eq!(v["statusLine"]["type"], "command");
+        let cmd = v["statusLine"]["command"].as_str().unwrap();
+        assert!(cmd.starts_with("sh -c '") && !cmd.contains('\n') && cmd.contains(" --statusline --wsl"), "{cmd}");
+        assert!(v["hooks"]["Stop"].is_array(), "Hooks bleiben");
+        assert!(read(&legacy).get("statusLine").is_none(), "alte gemeinsame Datei ohne statusLine");
+        // Ausschalten entfernt die `statusLine` aus beiden Distributionsdateien (2 Dateien); die Windows-Datei bleibt unberührt.
+        let other = write_session_settings_wsl(&dir, &exe, "wsl:Debian", true).unwrap();
+        std::fs::write(dir.join("claude-hooks.json"), "{\"statusLine\":1}").unwrap();
+        assert_eq!(remove_wsl_statusline(&dir), 2);
+        assert!(read(&on).get("statusLine").is_none() && read(&other).get("statusLine").is_none());
+        assert!(read(&on)["hooks"].is_object(), "Hooks bleiben");
+        assert_eq!(read(&dir.join("claude-hooks.json"))["statusLine"], 1, "Windows-Datei nicht angefasst");
+        assert_eq!(remove_wsl_statusline(&dir), 0);
+        // UNC-Pfad der .exe: Umrechnung scheitert, also keine statusLine (Hooks bleiben).
+        if cfg!(windows) {
+            let unc = write_session_settings_wsl(&dir, std::path::Path::new(r"\\server\share\paneldeck.exe"), "wsl:Ubuntu", true).unwrap();
+            assert!(read(&unc).get("statusLine").is_none() && read(&unc)["hooks"].is_object());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2670,8 +2758,9 @@ mod tests {
         assert!(!job.cancel.load(Ordering::SeqCst));
         ctl.cancel();
         assert_eq!(call.join().unwrap().result.unwrap_err().0, "cancelled");
+        // Üblich sind 1–2 s (`HEARTBEAT`); großzügige Frist, weil die Windows-Runner der CI unter Last deutlich länger brauchen.
         let t0 = std::time::Instant::now();
-        while !job.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(5) {
+        while !job.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(job.cancel.load(Ordering::SeqCst), "Hub hat den Abbruch nicht bemerkt");

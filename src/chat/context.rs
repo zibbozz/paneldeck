@@ -18,6 +18,39 @@ pub const NEAR_PERCENT: usize = 80;
 /// nicht zwischengespeicherten Tokens zählt – dann bleibt die Schätzung.
 pub const MIN_SERVER_SHARE: usize = 4;
 
+/// Grenzen des Abgleichs `token_scale` (#540): Die Schätzung ist vorsichtig (meist zu hoch), darum darf der Faktor unter 1
+/// fallen – aber nie unter [`MIN_SCALE`], damit eine Anfrage nie auf Grund einer ungewöhnlich günstigen Zählung überläuft.
+pub const MIN_SCALE: f32 = 0.6;
+pub const MAX_SCALE: f32 = 4.0;
+
+/// Abgleich für die Anzeige (Schätzung → echte Tokens): auf die Grenzen gesetzt, unsinnige Werte gelten als 1.
+pub fn display_scale(s: f32) -> f32 {
+    if s.is_finite() { s.clamp(MIN_SCALE, MAX_SCALE) } else { 1.0 }
+}
+
+/// Abgleich für Rechnungen, die Platz sparen sollen (Kürzen des Verlaufs, Platz für Werkzeug-Ergebnisse, Schwelle des
+/// Kompaktierens): Unter 1 wird nur die Hälfte des Abstands genutzt (0,6 → 0,8), als Sicherheitsabstand für Verläufe, die
+/// anders zusammengesetzt sind als die abgeglichene Anfrage (JSON und Code kosten mehr Tokens als Fließtext).
+pub fn budget_scale(s: f32) -> f32 {
+    let s = display_scale(s);
+    if s < 1.0 { 1.0 - (1.0 - s) * 0.5 } else { s }
+}
+
+/// Abgleich aus der Zählung des Servers (`real` Tokens der Eingabe einschließlich des Zwischenspeichers) und der Schätzung
+/// derselben Anfrage (`est`). `exact`: Der Server zählt zwischengespeicherte Tokens mit (llama.cpp, OpenAI-kompatibel) –
+/// nur dann darf der Faktor unter 1 fallen; sonst (Ollama zählt nur neu verarbeitete Tokens) bleibt es bei mindestens 1.
+/// `None`: Zählung unglaubwürdig (weniger als die Hälfte der Schätzung) – der bisherige Faktor bleibt.
+pub fn calibrate(real: u32, est: usize, exact: bool) -> Option<f32> {
+    if real == 0 || est == 0 {
+        return None;
+    }
+    let ratio = real as f32 / est as f32;
+    if !exact {
+        return Some(ratio.clamp(1.0, MAX_SCALE));
+    }
+    (ratio >= 0.5).then(|| ratio.clamp(MIN_SCALE, MAX_SCALE))
+}
+
 /// Aufteilung einer (geplanten) Anfrage in Tokens, schon mit `token_scale` auf echte Tokens hochgerechnet.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ContextParts {
@@ -170,8 +203,8 @@ impl ContextFill {
             (Source::Server { prompt, completion: Some(c) }, false) => format!("Source: the server's count in its last answer ({prompt} in + {c} out)."),
             (Source::Server { prompt, completion: None }, true) => format!("Quelle: Zählung des Servers in der letzten Antwort ({prompt} Eingabe)."),
             (Source::Server { prompt, completion: None }, false) => format!("Source: the server's count in its last answer ({prompt} in)."),
-            (Source::Estimate, true) if p.scale > 1.0 => "Quelle: Schätzung von Paneldeck (~), abgeglichen mit der letzten Zählung des Servers.".into(),
-            (Source::Estimate, false) if p.scale > 1.0 => "Source: Paneldeck's estimate (~), matched to the server's last count.".into(),
+            (Source::Estimate, true) if p.scale != 1.0 => "Quelle: Schätzung von Paneldeck (~), abgeglichen mit der letzten Zählung des Servers.".into(),
+            (Source::Estimate, false) if p.scale != 1.0 => "Source: Paneldeck's estimate (~), matched to the server's last count.".into(),
             (Source::Estimate, true) => "Quelle: Schätzung von Paneldeck (~) – genaue Zahlen kommen mit der nächsten Antwort des Servers.".into(),
             (Source::Estimate, false) => "Source: Paneldeck's estimate (~) – exact numbers come with the server's next answer.".into(),
         });

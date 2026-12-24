@@ -301,6 +301,21 @@ pub fn count_vectors(conn: &Connection) -> i64 {
     conn.query_row("SELECT COUNT(*) FROM vectors", [], |r| r.get(0)).unwrap_or(0)
 }
 
+/// Abschnitte, ohne die privater Dokumente (außer `include_private`) – für Agenten (#527, kein Orakel über private).
+pub fn count_chunks_visible(conn: &Connection, include_private: bool) -> i64 {
+    conn.query_row("SELECT COUNT(*) FROM chunks c JOIN docs d ON d.id = c.doc WHERE ?1 OR d.private = 0", [include_private], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Vektoren, ohne die privater Dokumente (außer `include_private`) – für Agenten (#527).
+pub fn count_vectors_visible(conn: &Connection, include_private: bool) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM vectors v JOIN chunks c ON c.id = v.chunk JOIN docs d ON d.id = c.doc WHERE ?1 OR d.private = 0",
+        [include_private],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
 pub fn clear_vectors(conn: &Connection) -> Result<(), String> {
     conn.execute("DELETE FROM vectors", []).map(|_| ()).map_err(|e| e.to_string())
 }
@@ -436,6 +451,15 @@ pub fn job_counts(conn: &Connection) -> (Vec<(JobKind, i64)>, i64) {
     let open = JobKind::ALL.iter().map(|k| (*k, conn.query_row("SELECT COUNT(*) FROM jobs WHERE kind = ?1 AND tries < 3", [k.as_str()], |r| r.get(0)).unwrap_or(0))).collect();
     let failed = conn.query_row("SELECT COUNT(*) FROM jobs WHERE tries >= 3", [], |r| r.get(0)).unwrap_or(0);
     (open, failed)
+}
+
+/// Offene und gescheiterte Schritte, ohne die privater Dokumente (außer `include_private`) – für Agenten (#527, kein
+/// Zähl-Orakel über private Dokumente). Jeder Schritt hängt an einem Dokument (`jobs.doc`).
+pub fn job_counts_visible(conn: &Connection, include_private: bool) -> (i64, i64) {
+    let count = |cond: &str| {
+        conn.query_row(&format!("SELECT COUNT(*) FROM jobs j JOIN docs d ON d.id = j.doc WHERE (?1 OR d.private = 0) AND {cond}"), [include_private], |r| r.get(0)).unwrap_or(0)
+    };
+    (count("j.tries < 3"), count("j.tries >= 3"))
 }
 
 pub fn clear_jobs(conn: &Connection, kind: Option<JobKind>) -> Result<(), String> {

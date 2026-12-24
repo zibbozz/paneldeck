@@ -41,9 +41,11 @@ pub const CORE: &[&str] = &[
 /// Selbstauskunft und Orientierung: in `sessions`, `planning` und `editor` immer dabei.
 const BASICS: &[&str] = &["overview", "whoami", "find_tool", "help", "get_server_info", "get_capabilities", "get_instructions"];
 
-/// `sessions`: Sitzungen, Terminals, Chats, Warteschlange, Vorlagen und Prozessliste.
+/// `sessions`: Sitzungen, Terminals, Chats, Warteschlange, Vorlagen und Prozessliste (dazu die App-Befehle, siehe
+/// [`profile_tools`]).
 const SESSIONS: &[&str] = &[
     "list_sessions",
+    "list_windows",
     "get_session",
     "read_terminal",
     "screenshot",
@@ -91,11 +93,14 @@ pub fn profile_tools(profile: &str) -> Option<Vec<&'static str>> {
         "sessions" => {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend_from_slice(SESSIONS);
+            // App-Befehle (#527): Sitzungsbaum und Prozessliste sind Bereiche davon (`sessions.*`, `processes.*`).
+            v.extend([crate::commands::LIST_TOOL, crate::commands::RUN_TOOL]);
             pick(&v)
         }
         "planning" => {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend(crate::planning::agent::TOOLS.iter().copied());
+            v.extend([crate::commands::LIST_TOOL, crate::commands::RUN_TOOL]);
             v.extend(crate::time::agent::TOOLS.iter().copied());
             v.extend(crate::calendar::agent::TOOLS.iter().copied());
             pick(&v)
@@ -104,6 +109,10 @@ pub fn profile_tools(profile: &str) -> Option<Vec<&'static str>> {
             let mut v: Vec<&str> = BASICS.to_vec();
             v.extend(crate::editor_svc::tools::TOOLS.iter().copied());
             v.push("list_save_actions");
+            // Fensternummern für `editor_open` (#574).
+            v.push("list_windows");
+            // App-Befehle (#558): Bereich `editor.*` (z. B. Tabs, Ansicht).
+            v.extend([crate::commands::LIST_TOOL, crate::commands::RUN_TOOL]);
             pick(&v)
         }
         _ => return None,
@@ -245,6 +254,16 @@ mod tests {
             assert!(!f.allows(t), "core: {t} verborgen");
         }
         assert!(CORE.len() == 14, "Detail 27: 14 Namen in der Tabelle");
+    }
+
+    /// #527: Die App-Befehle stehen in den Profilen der Bereiche, die sie haben (Sitzungen/Prozesse, Planung).
+    #[test]
+    fn app_commands_are_in_sessions_and_planning() {
+        for p in ["sessions", "planning", "editor", "full"] {
+            let f = ToolFilter::parse(p).unwrap();
+            assert!(f.allows("list_app_commands") && f.allows("run_app_command"), "{p}");
+        }
+        assert!(!ToolFilter::parse("core").unwrap().allows("run_app_command"));
     }
 
     #[test]

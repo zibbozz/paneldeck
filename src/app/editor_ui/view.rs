@@ -103,6 +103,11 @@ pub(super) enum Cmd {
     OpenPalette,
     /// Fenster „PDF-Werkzeuge“ (#524).
     OpenPdfTools(Option<super::super::pdf_tools_ui::ToolKind>),
+    /// Schnellaktion „Umwandeln“ (#558): Werkzeug mit der Datei vorbelegen; bei ungespeichertem Text/Markdown (Kennung des
+    /// Dokuments) erst fragen.
+    Convert(super::super::pdf_tools_ui::ToolKind, PathBuf, Option<u64>),
+    /// Antwort auf die Rückfrage „Speichern und umwandeln“.
+    ConvertAnswer(bool),
     /// Formatieren/Minify/Prüfen/Schlüssel sortieren im aktiven Reiter der Teilung.
     Format(u64, crate::editor::format::Op),
     FormatCancel(u64),
@@ -228,7 +233,9 @@ impl super::super::App {
         }
         // Aktionen beim Speichern (#383): Stand für Statusleiste/Reiter, danach Klicks daraus.
         self.sa_publish_view();
+        let held = self.editor_hold_focus();
         draw(ctx, &mut self.ed, &theme, &prefs, lang, &mut cmds);
+        self.editor_release_focus(held);
         self.editor_dialogs(ctx, &mut cmds);
         for c in cmds {
             self.editor_cmd(ctx, c);
@@ -246,7 +253,7 @@ impl super::super::App {
     /// Tastenkürzel des Editors (nur im Editor-Reiter). Teilen nutzt die Belegung des Terminal Hub (`split_r`/`split_d`).
     fn editor_keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
         // Auch nicht, solange die Rückfrage „JSONC minifizieren?“ offen ist (#381).
-        if self.capture_key.is_some() || self.ed.close_ask.is_some() || !self.ed.fmt.ask.is_empty() {
+        if self.capture_key.is_some() || self.ed.close_ask.is_some() || !self.ed.fmt.ask.is_empty() || self.ed.convert_ask.is_some() {
             return;
         }
         let g = self.ed.panes.focused;
@@ -1133,6 +1140,26 @@ impl super::super::App {
             Cmd::ToggleTree => self.ed.tree_open = !self.ed.tree_open,
             Cmd::OpenPalette => self.palette = Some(super::super::Palette { query: String::new(), sel: 0 }),
             Cmd::OpenPdfTools(tool) => self.pdf_tools_open(tool, Vec::new()),
+            Cmd::Convert(tool, path, doc) => {
+                let dirty = doc.and_then(|d| self.ed.docs.get(&d)).is_some_and(|d| d.dirty());
+                match doc {
+                    Some(d) if super::convert::needs_save(tool, dirty) => self.ed.convert_ask = Some((d, path, tool)),
+                    _ => self.pdf_tools_open_ctx(Some(tool), vec![path]),
+                }
+            }
+            Cmd::ConvertAnswer(yes) => {
+                let Some((doc, path, tool)) = self.ed.convert_ask.take() else { return };
+                if !yes {
+                    return;
+                }
+                self.editor_cmd(ctx, Cmd::Save(doc));
+                // Speichern kann fehlschlagen oder (WSL) noch laufen: dann nicht umwandeln, die Datei wäre veraltet.
+                if self.ed.docs.get(&doc).is_some_and(|d| !d.dirty() && !d.disk_busy()) {
+                    self.pdf_tools_open_ctx(Some(tool), vec![path]);
+                } else {
+                    self.ed.set_hint(lang.t("Nicht umgewandelt: Die Datei ist nicht gespeichert.", "Not converted: the file is not saved.").to_string());
+                }
+            }
             Cmd::Format(g, op) => {
                 // #397: im Smart-Modus formatiert der Server (mit Vorschau), JSON/XML bleiben eingebaut.
                 if op == crate::editor::format::Op::Format
@@ -1566,24 +1593,17 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     ed.poll_formats(lang);
     ed.poll_md_exports();
     super::format::dialogs(ctx, ed, lang, cmds);
-    // Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54).
-    if std::mem::take(&mut ed.blur)
-        && let Some(f) = ctx.memory(|m| m.focused())
-        && ed.panes.groups.keys().any(|g| text_id(*g) == f)
-    {
-        ctx.memory_mut(|m| m.surrender_focus(f));
-    }
+    super::convert::dialog(ctx, ed, lang, cmds);
+    yield_focus_to_agent(ctx, ed);
     // Minimiert (Windows meldet dann 0×0) nichts zeichnen: egui passte sonst die Breite des Ordnerbaums an den fehlenden
     // Platz an und merkte sie sich, und das nicht gezeichnete Textfeld verlöre die Tastatur.
     if !keep_focus_across_deactivation(ctx, ed) {
         return;
     }
     // Fenster bekommt den Fokus: Vergleiche und Änderungsmarken lesen die Stände in git/auf der Platte neu (#385).
-    let active = ctx.input(|i| i.focused);
-    if active && !ed.was_active {
+    if became_active(ctx) {
         ed.generation += 1;
     }
-    ed.was_active = active;
     egui::TopBottomPanel::bottom(style::salted(Id::new("ed_status")))
         .exact_height(STATUS_H)
         .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill).inner_margin(Margin::symmetric(10, 0)))
@@ -2184,6 +2204,40 @@ fn mark_popup(ui: &mut Ui, anchor: Pos2, width: f32, g: u64, doc: u64, line: usi
     }
 }
 
+/// Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54). Den Editor
+/// teilen sich alle Fenster, die Tastatur hat bei egui jedes für sich: Darum merkt sich jedes Fenster (`ctx.data` gehört
+/// dem Fenster) den zuletzt gesehenen Stand von `EditorUi::agent_switches`, und sein Textfeld gibt die Tastatur ab, sobald er
+/// sich geändert hat – egal, welches Fenster zuerst zeichnet (#574). Im ersten Bild eines Fensters gibt es noch kein
+/// fokussiertes Textfeld, dort wird der Stand nur gemerkt. Gilt auch im minimierten Fenster, also vor
+/// [`keep_focus_across_deactivation`] aufrufen.
+fn yield_focus_to_agent(ctx: &egui::Context, ed: &EditorUi) {
+    let seen: Option<u64> = ctx.data_mut(|d| {
+        let key = Id::new("pd_ed_agent_seen");
+        let seen = d.get_temp(key);
+        d.insert_temp(key, ed.agent_switches);
+        seen
+    });
+    if seen.is_some_and(|s| s != ed.agent_switches)
+        && let Some(f) = ctx.memory(|m| m.focused())
+        && ed.panes.groups.keys().any(|g| text_id(*g) == f)
+    {
+        ctx.memory_mut(|m| m.surrender_focus(f));
+    }
+}
+
+/// Hat dieses Fenster seit seinem letzten Bild den Fokus bekommen? Je Fenster gemerkt: Zeigen zwei den Editor, ist immer
+/// nur eines aktiv, und ein gemeinsamer Stand würde in jedem Bild wechseln (#574).
+fn became_active(ctx: &egui::Context) -> bool {
+    let active = ctx.input(|i| i.focused);
+    let before = ctx.data_mut(|d| {
+        let key = Id::new("pd_ed_active");
+        let before = d.get_temp(key).unwrap_or(false);
+        d.insert_temp(key, active);
+        before
+    });
+    active && !before
+}
+
 /// Tastatur über einen Fensterwechsel retten (#54): Wird das Fenster inaktiv oder minimiert, merkt es sich (je Fenster),
 /// welches Textfeld des Editors die Tastatur hatte. Ist es wieder aktiv und hat inzwischen nichts anderes die Tastatur
 /// bekommen (kein Dialog, kein anderes Feld, kein Klick in diesem Bild, kein Reiterwechsel durch einen Agenten), bekommt
@@ -2354,7 +2408,10 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     let focused = ed.panes.focused == g;
     // Knöpfe rechts
     let btn_w = 24.0;
-    let btn_r = Rect::from_min_max(Pos2::new(bar.right() - btn_w * 2.0 - 6.0, bar.top()), bar.max);
+    // Umwandeln (#558): ein dritter Knopf, nur wenn es für die Datei des aktiven Reiters Aktionen gibt.
+    let conv = super::convert::entries(ed, g, lang);
+    let n_btn = if conv.is_empty() { 2.0 } else { 3.0 };
+    let btn_r = Rect::from_min_max(Pos2::new(bar.right() - btn_w * n_btn - 6.0, bar.top()), bar.max);
     let tabs_r = Rect::from_min_max(bar.min, Pos2::new(btn_r.left(), bar.bottom()));
     let n = grp.tabs.len();
     let font = FontId::proportional(12.5);
@@ -2477,6 +2534,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         let others = closing(Some(i));
         let all = closing(None);
         let path = path.clone();
+        let conv_tab = super::convert::entries_tab(ed, &grp.tabs[i], lang);
         resp.context_menu(|ui| {
             if ui.button(lang.t("Schließen", "Close")).clicked() {
                 cmds.push(close_cmd.clone());
@@ -2503,6 +2561,10 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
                     ui.separator();
                     super::diff_menu::compare_submenu(ui, ed, doc, lang, cmds);
                 }
+            }
+            if !conv_tab.is_empty() {
+                ui.separator();
+                ui.menu_button(lang.t("Umwandeln", "Convert"), |ui| super::convert::menu_items(ui, &conv_tab, cmds));
             }
             ui.separator();
             if ui.button(lang.t("Rechts teilen", "Split right")).clicked() {
@@ -2545,6 +2607,10 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     let split = if focused { split.spot(Spot::EditorSplit) } else { split };
     if split.clicked() {
         cmds.push(Cmd::Split(g, Dir::Horizontal));
+    }
+    if !conv.is_empty() {
+        let b = style::icon_btn_small(&mut child, Icon::Convert, lang.t("Umwandeln …", "Convert …"));
+        egui::Popup::menu(&b).show(|ui| super::convert::menu_items(ui, &conv, cmds));
     }
 }
 

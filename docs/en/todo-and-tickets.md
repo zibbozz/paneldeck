@@ -1,7 +1,7 @@
 [← README](../../README.md) · **English** · [Deutsch](../de/todo-and-tickets.md)
 
 # Todo list and tickets
-The title bar at the top of the window has two tabs: **Terminal Hub** (see [Terminals and sessions](terminals.md)) and **Todo list**. Switch with a click, `Ctrl+1` / `Ctrl+2` or `Alt+Shift+1` / `Alt+Shift+2`. Paneldeck always starts in the Terminal Hub. **Ctrl+click** on a tab opens it in a new window (see [Multiple windows](windows.md)). Window controls (minimize, maximize, close) sit at the right of the title bar; on Windows 11 the maximize button also shows the Snap Layouts menu.
+The title bar at the top of the window has two tabs: **Terminal Hub** (see [Terminals and sessions](terminals.md)) and **Todo list**. Switch with a click, `Ctrl+1` for the Terminal Hub or `Alt+Shift+3` for the Todo list (`Alt+Shift+1` is the Terminal Hub too; the shortcuts follow the order of the tabs). Paneldeck always starts in the Terminal Hub. **Ctrl+click** on a tab opens it in a new window (see [Multiple windows](windows.md)). Window controls (minimize, maximize, close) sit at the right of the title bar; on Windows 11 the maximize button also shows the Snap Layouts menu.
 
 ## Simple mode (default)
 With the **Expert mode** switch in the header of the *Todo list* tab turned off, the tab is a plain to-do list:
@@ -24,7 +24,7 @@ Turn on the **Expert mode** switch (it remembers its state) and the tab becomes 
 - **Link types** (*blocks / is blocked by*, *relates to*, *duplicates / is duplicated by*, plus your own) can point at a ticket, a terminal, a URL or a git branch. The link type **Terminal** is built in and cannot be deleted. **Kinds of work** (default: Development, Test, Planning, Refinement) are configurable per project.
 - **Default names translate** when you switch the language, until you rename them. Deleting something that is in use asks for a replacement (or lets you discard it knowingly, with a counter).
 - **Templates:** export a project's types, fields, statuses and workflows as a JSON file and import them into another project; the import only adds what is missing and reports conflicts without changing anything.
-- **Tickets** have fields per type, parents and children (with progress), a flag and a star, comments, links, **time tracking** (`1h 30m`, `2d`; a bare number means hours) and a change history that records whether the window, the quick menu, an agent (with its session name) or an import made a change. Tickets can be cloned and moved to another type or project.
+- **Tickets** have fields per type, parents and children (with progress), a flag and a star, comments, links, **time tracking** (`1h 30m`, `2d`; a bare number means hours) and a change history that records whether the window, the quick menu, an agent (with its session name) or an import made a change. Tickets can be cloned and moved to another type or project. The clone dialog can also copy the child tickets, the links (tickets, URLs, branches) and the comments *(links and comments since 3.12.0, off by default)*.
 - **Kanban boards:** several boards per project with their own columns (several statuses per column), type filter and card contents. Dragging a card to another column is a status change with all workflow rules; reorder inside a column; quick filters for text, type, favorites and flagged tickets. A board takes its tickets from *All tickets* or from a saved filter (also across projects), and *Only the active sprint* shows just the tickets of the active sprint. `Ctrl+Z` / `Ctrl+Y` undo and redo moves, reordering, stars and flags on the board. Cards also show the *Version*, *Milestone* and *Terminal* fields (ended sessions grayed).
 
 ## Built-in fields and due dates
@@ -143,7 +143,7 @@ In the Terminal Hub (with expert mode on and at least one project) every termina
 ## Keyboard shortcuts
 | Shortcut | Action |
 |---|---|
-| `Ctrl+1` / `Ctrl+2`, `Alt+Shift+1` / `Alt+Shift+2` | Terminal Hub / Todo list |
+| `Ctrl+1` / `Alt+Shift+1`, `Alt+Shift+3` | Terminal Hub, Todo list |
 | `Ctrl+N` | new to-do (focus the entry line) |
 | `Enter`, `Ctrl+Enter` | add the card from the entry line, save the card form |
 | `Ctrl+Z`, `Ctrl+Y` (also `Ctrl+Shift+Z`) | undo / redo in the to-do list |

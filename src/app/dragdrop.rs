@@ -307,7 +307,11 @@ impl App {
         let font = FontId::monospace(self.settings.font_size);
         let lang = self.settings.language;
         for id in self.detached.clone() {
-            let Some(name) = self.entries.get(&id).map(|e| e.display_name()) else { continue };
+            let Some((name, window)) = self.entries.get(&id).map(|e| (e.display_name(), e.meta.window)) else { continue };
+            // Klicks von hier (Pfad, Ticket) gehen vom Fenster der Sitzung aus, das selbst nicht vorn ist (#574).
+            let from = crate::links::ClickFrom { window, front: true };
+            crate::links::set_click_from(from);
+            let before = actions.len();
             let vid = egui::ViewportId::from_hash_of(("detached", id));
             let builder = egui::ViewportBuilder::default()
                 .with_title(format!("{name} – Paneldeck"))
@@ -365,10 +369,16 @@ impl App {
                     show_pane(ui, id, rect, &mut cx);
                 });
             });
+            for a in &mut actions[before..] {
+                if let Action::OpenTicket(t) = a {
+                    *a = Action::OpenTicketFrom(*t, from);
+                }
+            }
             if close {
                 actions.push(Action::Attach(id));
             }
         }
+        crate::links::set_click_from(self.click_here());
     }
 
     pub(super) fn to_tray(&mut self, ctx: &egui::Context) {

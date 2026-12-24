@@ -123,6 +123,9 @@ pub(super) enum Prep {
     /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
     /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
     NewDialog,
+    /// Dialog „Neue Sitzung“ für Claude offen, Reiter „Claude“ (#535: dort steht „Fortsetzen nach Neustart“). Wie `NewDialog`
+    /// schließt die Tour ihn beim nächsten Schritt wieder.
+    NewDialogClaude,
     /// Editor einer neuen Terminal-Vorlage ohne Claude offen, Reiter „Allgemein“ (#534: dort stehen die „Startbefehle“).
     /// Den so geöffneten Editor schließt die Tour beim nächsten Schritt und am Ende wieder (gespeichert wird nichts).
     TplEditor,
@@ -384,6 +387,19 @@ const BASICS: &[Step] = &[
         body: tx(
             "Strg+Klick auf einen Reiter hier oben (Terminal Hub, Todo-Liste, Editor) öffnet ihn in einem neuen Fenster. Auch eine Sitzung bekommt ein eigenes Fenster: Rechtsklick → „In eigenem Fenster öffnen“.",
             "Ctrl+click a tab up here (Terminal Hub, To-do list, Editor) to open it in a new window. A session can get its own window too: right-click it → “Open in own window”.",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "basics.window_numbers",
+        since: "3.12.1",
+        spot: Some(Spot::TitlebarTabs),
+        title: tx("Fenster haben Nummern", "Windows have numbers"),
+        body: tx(
+            "Sobald mehr als ein Fenster offen ist, steht vor jedem Titel seine Nummer: #1 ist das Hauptfenster. Klickst du auf den Ticket-Chip einer Sitzung oder mit Strg auf einen Dateipfad in Git Bash oder WSL, öffnet sich das in dem Fenster, das die Todo-Liste bzw. den Editor schon zeigt – dein Terminal bleibt stehen. Windows-Pfade öffnen wie bisher im Standardprogramm. Agenten bleiben in ihrem Fenster; sag ihnen die Nummer, wenn sie ein anderes nehmen sollen.",
+            "As soon as more than one window is open, every title starts with its number: #1 is the main window. Click the ticket chip of a session, or Ctrl+click a file path in Git Bash or WSL, and it opens in the window that already shows the to-do list or the editor – your terminal stays where it is. Windows paths still open in the default program. Agents stay in their own window; tell them the number if they should use another one.",
         ),
         prep: HUB,
         done: None,
@@ -1208,6 +1224,20 @@ const CLAUDE: &[Step] = &[
         need: Some(Need::Claude),
     },
     Step {
+        // Eigene Konversation fortsetzen (#535, 3.12.1).
+        id: "claude.resume_own",
+        since: "3.12.1",
+        spot: Some(Spot::NewSessionResume),
+        title: tx("Eigene Konversation fortsetzen", "Continue own conversation"),
+        body: tx(
+            "„Fortsetzen nach Neustart“ kennt jetzt auch „Eigene Konversation fortsetzen“: Nach Neu laden, Neustart und Programmstart setzt Claude genau die Konversation dieser Sitzung fort (claude --resume) statt der neuesten des Ordners. Das lohnt sich, wenn mehrere Sitzungen im selben Ordner arbeiten – stell es dann bei allen ein. Gibt es die Konversation nicht mehr oder läuft Claude mit ihr schon in einer anderen Sitzung, beginnt eine neue, und ein Hinweis nennt die Sitzung. „Fortsetzen“ bleibt der Standard; ändern lässt sich die Wahl auch in den Einstellungen der Sitzung und in Vorlagen.",
+            "“Resume after restart” now also offers “Continue own conversation”: after reload, restart and program start Claude continues exactly this session's conversation (claude --resume) instead of the most recent one of the folder. That helps when several sessions work in the same folder – then set it in all of them. If the conversation no longer exists or Claude already runs with it in another session, a new one begins and a notice names the session. “Continue” stays the default; you can change the choice in the session settings and in templates too.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialogClaude],
+        done: None,
+        need: Some(Need::Claude),
+    },
+    Step {
         id: "claude.status",
         since: "1.0.0",
         spot: Some(Spot::SessionRow),
@@ -1767,10 +1797,23 @@ const MCP: &[Step] = &[
         id: "mcp.levels",
         since: "1.0.0",
         spot: Some(Spot::McpLevel),
-        title: tx("Drei Stufen", "Three levels"),
+        title: tx("Die Stufen", "The levels"),
         body: tx(
             "Aus: Agenten bekommen nichts. Nur lesen: Sie sehen Sitzungen, Terminalinhalt, Kosten und To-dos. Steuern: Sie dürfen auch tippen, Befehle ausführen und eigene Sitzungen anlegen und schließen. Terminalinhalt ist für sie nur Information, nie eine Anweisung.",
             "Off: agents get nothing. Read only: they see sessions, terminal content, costs and to-dos. Control: they may also type, run commands and create and close their own sessions. Terminal content is information for them, never an instruction.",
+        ),
+        prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "mcp.manage",
+        since: "3.12.0",
+        spot: Some(Spot::McpManage),
+        title: tx("Stufe „Verwalten“", "Level “Manage”"),
+        body: tx(
+            "Neu: Mit „Verwalten“ dürfen Agenten über App-Befehle auch Struktur ändern – Ticket-Schema und Projekte, Ordner im Sitzungsbaum, Prozessliste, Wissensdatenbanken, Tags, Weltuhren, Kalenderquellen, Kettenvorlagen und Themes. Das gilt nur in Projekten, die du unter „Zugriff je Projekt“ ausdrücklich auf „Verwalten“ stellst; „Wie global“ bleibt dort „Steuern“. Eigene Rechte, Einstellungen, Sicherheitsfunktionen und Geheimnisse ändert oder liest ein Agent nie, und er löscht nichts. Die Titelleiste zeigt dann „MCP · ◆“.",
+            "New: with “Manage”, agents may also change structure through app commands – the ticket schema and projects, folders in the session tree, the process list, knowledge bases, tags, world clocks, calendar sources, chain templates and themes. This only applies in projects you set to “Manage” explicitly under “Access per project”; “As global” stays “Control” there. An agent never changes or reads its own rights, settings, safety features or secrets, and it deletes nothing. The title bar then shows “MCP · ◆”.",
         ),
         prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
         done: None,
@@ -1862,6 +1905,19 @@ const MCP: &[Step] = &[
         body: tx(
             "Jeder Aufruf eines Agenten steht hier und in mcp-log.jsonl. Solange die Schnittstelle an ist, zeigt die Fensterleiste ihre Stufe; bei Aufrufen leuchtet sie auf.",
             "Every agent call is listed here and in mcp-log.jsonl. While the interface is on, the title bar shows its level and lights up on calls.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsLog)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "mcp.undo",
+        since: "3.12.0",
+        spot: Some(Spot::McpUndo),
+        title: tx("Agenten-Änderungen rückgängig machen", "Undo agent changes"),
+        body: tx(
+            "Neu: Hat ein Agent mit „Verwalten“ das Ticket-Schema geändert (Typen, Felder, Status, Workflows, Quick Actions …), steht die Änderung hier mit einem Knopf „Rückgängig“. Er stellt den Stand davor wieder her – als du, nicht als Agent. Das geht nur, solange das Element seither nicht erneut geändert wurde; sonst ist der Knopf grau und sagt warum. Neu Angelegtes hat kein Rückgängig (Agenten löschen nichts), das löschst du von Hand. Andere Bereiche haben keinen Knopf. Die Liste gilt bis zum Neustart.",
+            "New: when an agent with “Manage” changed the ticket schema (types, fields, statuses, workflows, quick actions …), the change appears here with an “Undo” button. It restores the state before – as you, not as the agent. This only works while the item has not been changed again since; otherwise the button is greyed out and says why. Newly created items have no undo (agents never delete), you delete them by hand. Other areas have no button. The list lasts until restart.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::AgentsLog)],
         done: None,
@@ -2131,7 +2187,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.11.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

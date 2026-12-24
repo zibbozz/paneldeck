@@ -18,7 +18,10 @@
 //! offen ist; jeder Reiter hat seine eigene Ansicht (Cursor, Bildlauf).
 
 mod ai_inline;
+// App-Befehle des Bereichs `editor` (#527): Reiter, Teilungen, Syntax-Modus.
+mod app_cmds;
 mod ai_page;
+mod convert;
 mod diff_menu;
 mod diff_tab;
 mod doc;
@@ -315,6 +318,9 @@ pub(super) struct TabDrag {
 #[derive(Default)]
 pub(crate) struct EditorUi {
     pub(super) docs: BTreeMap<u64, DocEntry>,
+    /// Ein Agent öffnet gerade eine Datei ([`App::editor_open`]): dann bleibt die Markierung „von einem Agenten geöffnet“
+    /// eines schon offenen Dokuments, sonst (der Nutzer öffnet es) fällt sie weg (#527, Review).
+    pub(super) agent_opening: bool,
     pub(super) panes: Panes<View>,
     next_doc: u64,
     next_untitled: u32,
@@ -330,17 +336,19 @@ pub(crate) struct EditorUi {
     pub(super) find: find::FindBar,
     pub(super) goto: Option<find::GotoLine>,
     pub(super) close_ask: Option<CloseAsk>,
+    /// Rückfrage „Speichern und umwandeln“ (#558): Dokument, Pfad, Werkzeug.
+    pub(super) convert_ask: Option<(u64, PathBuf, crate::app::pdf_tools_ui::ToolKind)>,
     pub(super) drag: Option<TabDrag>,
     /// Kurzer Hinweis (z. B. „neu geladen“), unten in der Statusleiste.
     pub(super) hint: Option<(String, Instant)>,
     /// Im nächsten Bild das Textfeld der fokussierten Gruppe fokussieren.
     pub(super) want_focus: bool,
-    /// Ein Agent hat das gezeigte Dokument gewechselt: Hat ein Textfeld des Editors die Tastatur, gibt es sie im nächsten
-    /// Bild ab (Aufrufe von Agenten nehmen nie die Tastatur, [`EditorUi::end_agent`]).
-    pub(super) blur: bool,
-    /// Zählt, wie oft ein Agent das gezeigte Dokument gewechselt hat: Lag so ein Wechsel in der Zeit, in der das Fenster
-    /// inaktiv oder minimiert war, bekommt das Textfeld die Tastatur danach nicht zurück
-    /// (`view::keep_focus_across_deactivation`).
+    /// Paneldeck-Fenster, dem `want_focus` gehört (#574); `None` = dem im Vordergrund ([`App::editor_hold_focus`]).
+    pub(super) focus_owner: Option<u64>,
+    /// Zählt, wie oft ein Agent das gezeigte Dokument gewechselt hat ([`EditorUi::end_agent`]). Jedes Fenster vergleicht den
+    /// Stand mit dem, den es zuletzt gesehen hat: Hat dort ein Textfeld des Editors die Tastatur, gibt es sie ab
+    /// (`view::yield_focus_to_agent`). Lag der Wechsel in der Zeit, in der das Fenster inaktiv oder minimiert war, bekommt
+    /// das Textfeld sie danach nicht zurück (`view::keep_focus_across_deactivation`).
     pub(super) agent_switches: u64,
     /// Flächen der Gruppen im letzten Bild (Fokus per Strg+Alt+Pfeil, Ablage gezogener Reiter).
     pub(super) group_rects: HashMap<u64, eframe::egui::Rect>,
@@ -381,7 +389,6 @@ pub(crate) struct EditorUi {
     /// Wächst nach dem Speichern und wenn das Fenster den Fokus bekommt: Vergleiche und Marken lesen die Stände in
     /// git und auf der Platte neu.
     pub(super) generation: u64,
-    pub(super) was_active: bool,
     /// Zu dieser Zeile springen, sobald das (im Hintergrund geladene) Dokument da ist (#392: Strg+Klick auf
     /// `datei:12` aus WSL).
     pub(super) pending_goto: Option<(u64, usize)>,
@@ -591,7 +598,16 @@ impl EditorUi {
             path
         };
         let id = match self.doc_for_path(path) {
-            Some(id) => id,
+            Some(id) => {
+                // Öffnet der Nutzer (nicht ein Agent) eine schon offene Datei, ist es seine: kein Agent schließt sie.
+                if !self.agent_opening
+                    && let Some(d) = self.docs.get_mut(&id)
+                {
+                    d.opened_by_agent = false;
+                    d.agent_owner = None;
+                }
+                id
+            }
             None => {
                 let id = self.alloc_doc();
                 self.docs.insert(id, DocEntry::pending(Some(path.to_path_buf()), 0, None));
@@ -1035,12 +1051,12 @@ impl EditorUi {
     /// Nach einem Aufruf eines Agenten: Agenten dürfen Reiter zeigen und in den Editor-Reiter wechseln, nehmen aber nie
     /// die Tastatur – sonst landeten Tasten des Nutzers in einer Datei, die der Agent gerade geöffnet hat. Ein vom Aufruf
     /// gesetztes `want_focus` fällt weg; ist danach eine andere Teilung aktiv oder zeigt sie ein anderes Dokument, gibt
-    /// ein Textfeld des Editors, das die Tastatur hat, sie im nächsten Bild ab.
+    /// ein Textfeld des Editors, das die Tastatur hat, sie im nächsten Bild ab – in jedem Fenster, das den Editor zeigt. Auch
+    /// ein noch wartender Wunsch des Nutzers fällt dann weg: er galt dem Dokument, das er gerade geöffnet hatte.
     pub(super) fn end_agent(&mut self, m: AgentMark) {
         self.want_focus = m.want_focus;
         if (self.panes.focused, self.active_doc()) != m.active {
-            self.blur = true;
-            // Auch nach einem Fensterwechsel bekommt das Textfeld die Tastatur dann nicht zurück.
+            self.want_focus = false;
             self.agent_switches += 1;
         }
     }
@@ -1256,7 +1272,7 @@ impl super::App {
 
     /// Datei öffnen und den Cursor auf Zeile/Spalte (ab 0) setzen (Treffer der Suche in Dateien).
     pub(crate) fn editor_open_at(&mut self, path: &Path, line: usize, col: usize) -> Result<u64, String> {
-        let id = self.editor_open(path, true, false)?;
+        let id = self.editor_open(path, Some(self.wins.cur), false)?;
         self.ed.goto_line(line, col);
         Ok(id)
     }
@@ -1289,14 +1305,11 @@ impl super::App {
         d.apply_agent_edit(chars, lang)
     }
 
-    /// Datei im Editor öffnen (oder ihren Reiter zeigen). `show`: in den Editor-Reiter wechseln. `by_agent`: der Reiter
-    /// wird als „von einem Agenten geöffnet“ markiert und bekommt **nicht** die Tastatur (nur Aktionen des Nutzers
-    /// fokussieren das Textfeld, [`EditorUi::end_agent`]). Liefert die Dokument-Id; Fehler, wenn der Pfad keine lesbare
-    /// Datei ist (Text für Menschen in der eingestellten Sprache).
-    /// Datei für den Nutzer öffnen (#392: Strg+Klick auf einen Pfad, `--edit`), optional an Zeile `line` (ab 1).
+    /// Datei für den Nutzer öffnen (#392: Strg+Klick auf einen Pfad, `--edit`), optional an Zeile `line` (ab 1). `from`
+    /// entscheidet mit, welches Fenster sie zeigt ([`App::show_editor_user`], #574).
     /// WSL-Dateien (`\\wsl.localhost\…`) werden nie im UI-Thread geprüft oder gelesen (das könnte die WSL-VM
     /// starten): Sie laden im Hintergrund, der Sprung zur Zeile folgt dann.
-    pub(crate) fn editor_open_user(&mut self, path: &Path, line: Option<usize>) -> Result<u64, String> {
+    pub(crate) fn editor_open_user(&mut self, ctx: &eframe::egui::Context, path: &Path, line: Option<usize>, from: crate::links::ClickFrom) -> Result<u64, String> {
         let lang = self.settings.language;
         let wsl = crate::wsl::is_wsl_unc(&path.to_string_lossy());
         if !wsl && !path.is_file() {
@@ -1305,7 +1318,7 @@ impl super::App {
         // Bilder (#522): in der Bildansicht (nur lokale Dateien; ohne Zeilenangabe).
         if !wsl && line.is_none() && self.settings.editor.views.image_view && imageview::sniff_path(path).is_some() {
             let id = self.ed.open_image_path(path, false);
-            self.set_mode(super::titlebar::Mode::Editor);
+            self.show_editor_user(ctx, from);
             return Ok(id);
         }
         let id = self.ed.open_path(path, false);
@@ -1316,7 +1329,7 @@ impl super::App {
                 return Err(e.clone());
             }
         }
-        self.set_mode(super::titlebar::Mode::Editor);
+        self.show_editor_user(ctx, from);
         if let Some(l) = line.filter(|l| *l > 0) {
             self.ed.pending_goto = Some((id, l - 1));
             self.ed.apply_pending_goto();
@@ -1324,7 +1337,42 @@ impl super::App {
         Ok(id)
     }
 
-    pub(crate) fn editor_open(&mut self, path: &Path, show: bool, by_agent: bool) -> Result<u64, String> {
+    /// Tastaturwunsch des Editors einem Paneldeck-Fenster zuordnen: mehrere können den (gemeinsamen) Editor zeigen.
+    pub(in crate::app) fn editor_focus_owner(&mut self, window: u64) {
+        self.ed.focus_owner = Some(window);
+    }
+
+    /// Das Fenster ist zu, seine Nummer wird wieder frei.
+    pub(in crate::app) fn editor_forget_focus_owner(&mut self, window: u64) {
+        self.ed.focus_owner = self.ed.focus_owner.filter(|w| *w != window);
+    }
+
+    /// Ein weitergereichter Klick kommt im Zielfenster an (`Action::ShowEditor`): Reiter zeigen, Tastatur ins Textfeld.
+    pub(in crate::app) fn editor_show_here(&mut self) {
+        self.set_mode(super::titlebar::Mode::Editor);
+        self.ed.want_focus = true;
+        self.ed.focus_owner = Some(self.wins.cur);
+    }
+
+    /// Gehört der wartende Tastaturwunsch einem anderen Fenster? Dann für dieses Bild zurückstellen; den Rückgabewert nach
+    /// dem Zeichnen an [`App::editor_release_focus`] geben.
+    fn editor_hold_focus(&mut self) -> bool {
+        self.ed.want_focus && !self.may_take_editor_focus(self.ed.focus_owner) && std::mem::take(&mut self.ed.want_focus)
+    }
+
+    fn editor_release_focus(&mut self, held: bool) {
+        self.ed.want_focus |= held;
+        if !self.ed.want_focus {
+            self.ed.focus_owner = None; // angenommen
+        }
+    }
+
+    /// Datei im Editor öffnen (oder ihren Reiter zeigen). `show`: in diesem Paneldeck-Fenster in den Editor-Reiter
+    /// wechseln (ohne es nach vorn zu holen). `by_agent`: der Reiter wird als „von einem Agenten geöffnet“ markiert und
+    /// bekommt **nicht** die Tastatur (nur Aktionen des Nutzers fokussieren das Textfeld, [`EditorUi::end_agent`]).
+    /// Liefert die Dokument-Id; Fehler, wenn der Pfad keine lesbare Datei ist (Text für Menschen in der eingestellten
+    /// Sprache).
+    pub(crate) fn editor_open(&mut self, path: &Path, show: Option<u64>, by_agent: bool) -> Result<u64, String> {
         if by_agent {
             let mark = self.ed.begin_agent();
             let r = self.editor_open_inner(path, show, true);
@@ -1334,41 +1382,50 @@ impl super::App {
         self.editor_open_inner(path, show, false)
     }
 
-    fn editor_open_inner(&mut self, path: &Path, show: bool, by_agent: bool) -> Result<u64, String> {
+    fn editor_open_inner(&mut self, path: &Path, show: Option<u64>, by_agent: bool) -> Result<u64, String> {
         let lang = self.settings.language;
         if !path.is_file() {
             return Err(lang.t("Datei nicht gefunden", "File not found").to_string());
         }
+        // Nur ein neu geöffnetes Dokument gilt als „vom Agenten geöffnet“ (mit dem Agenten als Besitzer); war es schon
+        // offen (beim Nutzer oder einem anderen Agenten), bleibt die Markierung, wie sie ist (#527, Review).
+        let before: Vec<u64> = if by_agent { self.ed.docs.keys().copied().collect() } else { Vec::new() };
+        self.ed.agent_opening = by_agent;
         let id = self.ed.open_path(path, false);
+        self.ed.agent_opening = false;
+        let owner = self.editor_agent_owner();
         let prefs = self.editor_prefs();
         if let Some(d) = self.ed.docs.get_mut(&id) {
             d.ensure_loaded_now(&prefs);
             if let Some(e) = &d.load_error {
                 return Err(e.clone());
             }
-            if by_agent {
+            if by_agent && !before.contains(&id) {
                 d.opened_by_agent = true;
+                d.agent_owner = owner;
             }
         }
-        if show {
-            self.set_mode(super::titlebar::Mode::Editor);
+        if let Some(w) = show {
+            self.set_mode_in(w, super::titlebar::Mode::Editor);
         }
         Ok(id)
     }
 
     /// Neue unbenannte Datei mit Inhalt (z. B. von einem Agenten; dann ohne Tastatur wie bei [`App::editor_open`]).
     /// Liefert die Dokument-Id.
-    pub(crate) fn editor_new(&mut self, text: &str, show: bool, by_agent: bool) -> u64 {
+    pub(crate) fn editor_new(&mut self, text: &str, show: Option<u64>, by_agent: bool) -> u64 {
         let mark = by_agent.then(|| self.ed.begin_agent());
         let id = self.ed.new_untitled(Some(text));
+        let owner = if by_agent { self.editor_agent_owner() } else { None };
         if let Some(d) = self.ed.docs.get_mut(&id) {
             d.opened_by_agent = by_agent;
+            d.agent_owner = owner;
             if by_agent {
                 d.agent_edited = true;
             }
         }
-        if show {
-            self.set_mode(super::titlebar::Mode::Editor);
+        if let Some(w) = show {
+            self.set_mode_in(w, super::titlebar::Mode::Editor);
         }
         if let Some(m) = mark {
             self.ed.end_agent(m);
@@ -1378,7 +1435,7 @@ impl super::App {
 
     /// Bild für einen Agenten öffnen (#522, MCP `editor_open`): als Bild-Reiter, nur ansehen. `None`, wenn die Datei kein Bild
     /// ist oder die Bildansicht aus ist (sie öffnet dann als Text). Nimmt nie die Tastatur ([`EditorUi::end_agent`]).
-    pub(crate) fn editor_open_image_agent(&mut self, path: &Path, show: bool) -> Option<Result<crate::editor_svc::tools::ImageOpened, String>> {
+    pub(crate) fn editor_open_image_agent(&mut self, path: &Path, show: Option<u64>) -> Option<Result<crate::editor_svc::tools::ImageOpened, String>> {
         let lang = self.settings.language;
         if !self.settings.editor.views.image_view {
             return None;
@@ -1392,8 +1449,8 @@ impl super::App {
         let key = doc::path_key(path);
         let already = self.ed.images.values().any(|i| doc::path_key(&i.path) == key);
         let id = self.ed.open_image_path(path, false);
-        if show {
-            self.set_mode(super::titlebar::Mode::Editor);
+        if let Some(w) = show {
+            self.set_mode_in(w, super::titlebar::Mode::Editor);
         }
         self.ed.end_agent(mark);
         Some(Ok(crate::editor_svc::tools::ImageOpened { path: path.to_path_buf(), format: probe.format.name().to_string(), width: probe.width, height: probe.height, bytes: probe.file_bytes, already_open: already, active: self.ed.active_image() == Some(id) }))
@@ -1474,9 +1531,9 @@ impl super::App {
         d.text()
     }
 
-    /// Reiter eines Dokuments zeigen (wechselt in den Editor-Reiter) – für Agenten (`editor_open` mit `show`): die
+    /// Reiter eines Dokuments zeigen (wechselt in Fenster `window` in den Editor-Reiter) – für Agenten (`editor_open` mit `show`): die
     /// Teilung des Reiters wird die aktive, die Tastatur bekommt sein Textfeld aber nicht ([`EditorUi::end_agent`]).
-    pub(crate) fn editor_focus(&mut self, id: u64) -> bool {
+    pub(crate) fn editor_focus(&mut self, id: u64, window: u64) -> bool {
         if !self.ed.docs.contains_key(&id) {
             return false;
         }
@@ -1489,7 +1546,7 @@ impl super::App {
         } else {
             self.ed.panes.open(id);
         }
-        self.set_mode(super::titlebar::Mode::Editor);
+        self.set_mode_in(window, super::titlebar::Mode::Editor);
         self.ed.end_agent(mark);
         true
     }
@@ -1575,6 +1632,8 @@ impl super::App {
         let mut v = diff_menu::palette_entries(&self.ed, &prefs, self.settings.language, &next, &prev);
         // Auswahl und Kommentar (#394)
         v.extend(menu::palette_entries(&self.ed, &prefs, self.settings.language));
+        // Umwandeln (#558)
+        v.extend(convert::palette_entries(&self.ed, self.settings.language));
         v.into_iter().map(|(l, h, c)| (l, h, EditorAction(c))).collect()
     }
 

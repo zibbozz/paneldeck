@@ -344,6 +344,8 @@ struct StatusRow {
     project_id: i64,
     key: Option<String>,
     name: Option<String>,
+    /// Kategorie (`todo`, `progress`, `done`) für `statusCategory` (#554 A).
+    category: String,
 }
 
 fn scope_id(scope: Scope) -> Option<i64> {
@@ -394,8 +396,8 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     };
     types.sort_by_key(|t| order_of(t.project_id, &projects)); // stabil: je Projekt bleibt die Reihenfolge der Typen
     let mut statuses: Vec<StatusRow> = {
-        let mut st = conn.prepare("SELECT id, project_id, key, name FROM statuses WHERE project_id IN (SELECT id FROM projects WHERE system = 0 AND (?1 IS NULL OR id = ?1)) ORDER BY position, id")?;
-        let rows = st.query_map(params![sid], |r| Ok(StatusRow { id: r.get(0)?, project_id: r.get(1)?, key: r.get(2)?, name: r.get(3)? }))?;
+        let mut st = conn.prepare("SELECT id, project_id, key, name, category FROM statuses WHERE project_id IN (SELECT id FROM projects WHERE system = 0 AND (?1 IS NULL OR id = ?1)) ORDER BY position, id")?;
+        let rows = st.query_map(params![sid], |r| Ok(StatusRow { id: r.get(0)?, project_id: r.get(1)?, key: r.get(2)?, name: r.get(3)?, category: r.get(4)? }))?;
         let v: Vec<StatusRow> = rows.collect::<Result<_, _>>()?;
         v.into_iter().filter(|s| keep(s.project_id)).collect()
     };
@@ -423,6 +425,14 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     let mut status_set = OptionSet::default();
     for s in &statuses {
         status_set.add(0, s.id, &value_names(s.key.as_deref(), s.name.as_deref(), lang));
+    }
+    // #554 A: `statusCategory` – die drei Kategorien in beiden Sprachen, jeweils mit allen Status der Kategorie (leer möglich).
+    let cat_names: [(&str, &[&str]); 3] = [("todo", &["todo", "To Do", "Zu erledigen"]), ("progress", &["progress", "In Progress", "in_progress", "In Arbeit"]), ("done", &["done", "Erledigt"])];
+    let mut category_set = OptionSet { opts: cat_names.iter().map(|(_, n)| MOpt { names: n.iter().map(|s| s.to_string()).collect(), members: Vec::new() }).collect() };
+    for s in &statuses {
+        if let Some(i) = cat_names.iter().position(|(c, _)| *c == s.category) {
+            category_set.opts[i].members.push((0, s.id));
+        }
     }
     let mut project_set = OptionSet::default();
     for p in &projects {
@@ -481,7 +491,12 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
     let desc_idx = reg.add(&desc_names, FieldType::Text, false, Store::Values(Vals { class: Class::Text, fields: desc_fields, opts: OptionSet::default(), links: false }));
     let due_idx = reg.add(&due_names, FieldType::DateTime, false, Store::Values(Vals { class: Class::Due, fields: due_fields, opts: OptionSet::default(), links: false }));
     let labels_idx = reg.add(&labels_names, FieldType::Labels, true, Store::Values(Vals { class: Class::Labels, fields: labels_fields, opts: OptionSet::default(), links: false }));
-    fields_in_order.retain(|f| !f.is_fixed());
+    // #554 Teil B: externe Kennung (Textfeld mit Markierung, je Typ höchstens eins) – `external_id = "559"`, auch über den
+    // Feldnamen; über alle Projekte nur die festen Namen (wie oben). Namen und Felder hier, registriert erst nach den eigenen
+    // Feldern (unten, wie `statusCategory`/`version`/`milestone`): ein eigenes Feld gleichen Namens behält den Namen.
+    let ext_names = builtin_names(&["external_id", "External ID", "Externe Kennung"], &of(Field::is_external_id), in_project);
+    let ext_fields = vf(Field::is_external_id);
+    fields_in_order.retain(|f| !f.is_fixed() && !f.is_external_id());
     let named = |g_names: &[String], set: &[String]| g_names.iter().any(|n| set.iter().any(|s| eq_ci(s, n)));
 
     // ---- benutzerdefinierte Felder: nach Name und Art gruppieren
@@ -582,6 +597,20 @@ pub fn search_schema_only(conn: &Connection, scope: Scope, lang: Lang, only: Opt
             conflicts.push(Conflict { name: g.names[0].clone(), kept: None, dropped: g.fields.iter().map(|f| f.0.kind).collect() });
         }
     }
+
+    // ---- #554 A: `statusCategory` sowie `version` und `milestone` über alle Felder dieser Art (z. B. `milestone = "M17"`).
+    // Nach den eigenen Feldern registriert: Heißt ein eigenes Feld schon so, behält es den Namen (gespeicherte Filter bleiben
+    // gültig).
+    reg.add(&nm("statusCategory", "Statuskategorie"), FieldType::Option(category_set.flat_names()), false, Store::Status(category_set));
+    if versions_on {
+        for (class, kind, names) in [(Class::Version, FieldKind::Version, nm("version", "Version")), (Class::Milestone, FieldKind::Milestone, nm("milestone", "Meilenstein"))] {
+            let fields: Vec<ValField> = fields_in_order.iter().filter(|f| f.kind == kind).map(|f| ValField { id: f.id, kind: f.kind }).collect();
+            let ty = FieldType::Option(pending::version_names(conn, scope, class == Class::Milestone, only)?);
+            reg.add(&names, ty, false, Store::Values(Vals { class, fields, opts: OptionSet::default(), links: false }));
+        }
+    }
+    // #554 Teil B: externe Kennung (Namen und Felder oben vor dem Aussortieren gesammelt)
+    reg.add(&ext_names, FieldType::Text, false, Store::Values(Vals { class: Class::Text, fields: ext_fields, opts: OptionSet::default(), links: false }));
 
     // ---- Schlüsselwörter
     let mut preds: Vec<(String, Pred)> = Vec::new();

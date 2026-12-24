@@ -47,6 +47,14 @@ pub const WINDOW_MIN_MIN: u32 = 1024;
 pub const WINDOW_MIN_MAX: u32 = 32768;
 /// Weniger Platz für die Zusammenfassung lohnt nicht (Kontext zu klein zum Kompaktieren).
 pub const MIN_SUMMARY_TOKENS: u32 = 256;
+/// Die Zusammenfassung wird höchstens so lang (Tokens, #541) – auch bei riesigem Stoff.
+pub const MAX_SUMMARY_TOKENS: u32 = 1500;
+/// Kürzeste angestrebte Länge der Zusammenfassung (Tokens).
+const MIN_TARGET_TOKENS: u32 = 128;
+/// Zusätzlicher Platz in `max_answer` für das Nachdenken von Denk-Modellen (deren Gedanken zählen zur Antwort).
+const THINK_ROOM: u32 = 4096;
+/// Die Zusammenfassung wird nur übernommen, wenn sie höchstens so viel Prozent des Ersetzten groß ist (#541).
+pub const MAX_SUMMARY_SHARE: usize = 50;
 /// Spielraum in der Zusammenfassungs-Anfrage (Formatierung der Nachrichten durch den Server).
 const MARGIN: u32 = 32;
 /// Der Stoff füllt nur diesen Anteil seines Platzes (`ctx − Fenster`): Spielraum für Abweichungen der Schätzung.
@@ -125,6 +133,19 @@ pub fn next_request_tokens(parts: &ContextParts, usage: Option<(Option<u32>, Opt
     est.max(server.unwrap_or(0))
 }
 
+/// Aufteilung mit dem vorsichtigen Faktor ([`super::context::budget_scale`]) statt dem Abgleich (#540): Beim Bemessen des
+/// Verlaufs gilt der vorsichtige; die Schwelle des automatischen Modus muss mit ihm rechnen, sonst fielen schon Runden weg,
+/// bevor sie auslöst. Über 1 sind beide gleich.
+pub fn cautious(parts: &ContextParts) -> ContextParts {
+    let (shown, cautious) = (super::context::display_scale(parts.scale), super::context::budget_scale(parts.scale));
+    if cautious <= shown {
+        return *parts;
+    }
+    let k = cautious as f64 / shown as f64;
+    let up = |n: usize| (n as f64 * k).ceil() as usize;
+    ContextParts { system: up(parts.system), tools: up(parts.tools), history: up(parts.history), notes: up(parts.notes), scale: cautious, ..*parts }
+}
+
 /// Soll der automatische Modus vor dieser Anfrage kompaktieren? Ab der Schwelle (Prozent des Platzes vor der Kürzung)
 /// oder wenn schon ältere Nachrichten herausfallen würden.
 pub fn over_threshold(parts: &ContextParts, usage: Option<(Option<u32>, Option<u32>)>, s: &CompactSettings) -> bool {
@@ -174,10 +195,80 @@ pub fn active_summary(msgs: &[ChatMsg]) -> Option<usize> {
 }
 
 /// Schnitt: ab diesem Index (der vorletzten Nutzer-Nachricht) bleibt der Verlauf wörtlich. `None`, wenn es vor den
-/// letzten [`KEEP_ROUNDS`] Runden nichts (mehr) zu kompaktieren gibt.
+/// letzten [`KEEP_ROUNDS`] Runden nichts (mehr) zu kompaktieren gibt. (Die einfache Regel nach Runden; [`cut_plan`]
+/// berücksichtigt zusätzlich die Größe des behaltenen Teils.)
 pub fn cut_index(msgs: &[ChatMsg]) -> Option<usize> {
     let users: Vec<usize> = msgs.iter().enumerate().filter(|(_, m)| m.role == Role::User && !m.compacted).map(|(i, _)| i).collect();
     (users.len() > KEEP_ROUNDS).then(|| users[users.len() - KEEP_ROUNDS])
+}
+
+/// So viel Prozent des Platzes vor der Kürzung darf der wörtlich behaltene Teil höchstens belegen (#541), bevor der
+/// Schnitt weiter nach hinten rückt – auch mitten in eine lange Runde.
+pub const KEEP_PERCENT: usize = 35;
+/// Weniger Stoff (geschätzte Tokens) vor einem Schnitt mitten im Verlauf lohnt das Kompaktieren nicht.
+pub const MIN_CUT_TOKENS: usize = 300;
+/// So viel Verlauf (geschätzte Tokens) darf ohne bekannte Kontextlänge wörtlich bleiben (8192 Tokens Kontext).
+pub const DEFAULT_KEEP_TOKENS: usize = 2150;
+
+/// Wie viele geschätzte Tokens der Verlauf nach dem Schnitt höchstens haben soll ([`KEEP_PERCENT`] des Platzes vor der
+/// Kürzung, in geschätzten Tokens).
+pub fn keep_tokens(parts: &ContextParts) -> usize {
+    let scale = super::context::budget_scale(parts.scale) as f64;
+    ((parts.limit() as f64 * KEEP_PERCENT as f64 / 100.0 / scale) as usize).max(256)
+}
+
+/// Schnitt des Kompaktierens (#541).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// Ab hier bleibt der Verlauf wörtlich; die Zusammenfassung wird hier eingefügt.
+    pub at: usize,
+    /// Liegt der Schnitt mitten in einer Runde (an einem Schritt, `at` ist eine Antwort nach Werkzeug-Ergebnissen): die
+    /// Nutzer-Nachricht dieser Runde. Sie bleibt unkompaktiert vor der Zusammenfassung, damit das Modell die Aufgabe weiter
+    /// sieht – und ein Neu-Erzeugen der Antwort die ganze Runde ersetzt.
+    pub keep_user: Option<usize>,
+}
+
+fn round_start(msgs: &[ChatMsg], i: usize) -> bool {
+    msgs[i].role == Role::User && !msgs[i].compacted && (i == 0 || msgs[i - 1].role != Role::Tool)
+}
+
+/// Schritt innerhalb einer Runde: eine Antwort direkt nach Werkzeug-Ergebnissen (alle Ergebnisse davor sind vollständig).
+fn step_start(msgs: &[ChatMsg], i: usize) -> bool {
+    msgs[i].role == Role::Assistant && !msgs[i].compacted && i > 0 && msgs[i - 1].role == Role::Tool && !msgs[i - 1].compacted
+}
+
+/// Geschätzte Tokens einer Nachricht, soweit sie noch zum Verlauf zählt (nicht kompaktiert, keine Zusammenfassung).
+fn live_tokens(m: &ChatMsg) -> usize {
+    if m.compacted || m.summary.is_some() || !super::logic::sendable(m) {
+        0
+    } else {
+        super::logic::msg_tokens(m)
+    }
+}
+
+/// Schnitt nach Tokens (#541, ersetzt für das Kompaktieren die reine Regel „letzte zwei Runden“): Bleiben die letzten zwei
+/// Runden höchstens `keep` geschätzte Tokens groß, gilt [`cut_index`]. Sind sie größer (oder gibt es weniger Runden),
+/// rückt der Schnitt zum frühesten Rundenanfang oder Schritt, ab dem der Rest höchstens `keep` groß ist – auch mitten in
+/// einer langen Agent-Runde. `None`, wenn davor nichts Lohnendes steht.
+pub fn cut_plan(msgs: &[ChatMsg], keep: usize) -> Option<Cut> {
+    let n = msgs.len();
+    let lo = active_summary(msgs).map_or(0, |s| s + 1);
+    let mut suffix = vec![0usize; n + 1];
+    for i in (0..n).rev() {
+        suffix[i] = suffix[i + 1] + live_tokens(&msgs[i]);
+    }
+    let rounds: Vec<usize> = (lo..n).filter(|&i| round_start(msgs, i)).collect();
+    if let Some(c) = (rounds.len() > KEEP_ROUNDS).then(|| rounds[rounds.len() - KEEP_ROUNDS]) {
+        if suffix[c] <= keep {
+            return Some(Cut { at: c, keep_user: None });
+        }
+    }
+    let cands: Vec<usize> = (lo..n).filter(|&i| round_start(msgs, i) || step_start(msgs, i)).collect();
+    let at = cands.iter().copied().find(|&c| suffix[c] <= keep).or_else(|| cands.last().copied())?;
+    let keep_user = if round_start(msgs, at) { None } else { Some((0..at).rev().find(|&i| round_start(msgs, i))?) };
+    // Genug Stoff davor (ohne die behaltene Nutzer-Nachricht)?
+    let before: usize = msgs[..at].iter().enumerate().filter(|(i, _)| Some(*i) != keep_user).map(|(_, m)| live_tokens(m)).sum();
+    (before >= MIN_CUT_TOKENS).then_some(Cut { at, keep_user })
 }
 
 /// Nach dem Laden: Kompaktierte Nachrichten ohne eine Zusammenfassung dahinter (die Datei wurde gekürzt oder von Hand
@@ -421,6 +512,8 @@ pub struct SummaryRequest {
     pub window: u32,
     /// So viele der ältesten Nachrichten des Stoffs passten nicht mehr hinein.
     pub omitted: usize,
+    /// Angestrebte Länge der Zusammenfassung in Tokens (#541; `max_answer` lässt zusätzlich Platz zum Nachdenken).
+    pub target: u32,
 }
 
 #[cfg(test)]
@@ -450,6 +543,8 @@ pub enum CompactError {
     CutOff { thought: bool },
     /// Der Server zählte für die Anfrage mehr Tokens als der Kontext fasst (gezählt, Kontext) – er hätte gekürzt.
     Overflow(u32, u32),
+    /// Die Zusammenfassung ist nicht deutlich kleiner als das, was sie ersetzt (#541): Tokens davor, danach.
+    NotWorth { before: usize, after: usize },
     /// Fehler des Servers bzw. Abbruch (Text für den Nutzer).
     Failed(String),
 }
@@ -458,7 +553,7 @@ impl CompactError {
     pub fn text(&self, lang: Lang) -> String {
         match self {
             CompactError::NothingToCompact => lang
-                .t("Noch nichts zu kompaktieren – die letzten zwei Runden bleiben immer wörtlich erhalten.", "Nothing to compact yet – the last two rounds are always kept as they are.")
+                .t("Noch nichts zu kompaktieren – der jüngste Teil des Chats bleibt immer wörtlich erhalten.", "Nothing to compact yet – the most recent part of the chat is always kept as it is.")
                 .into(),
             CompactError::Busy => lang.t("Gerade nicht möglich – erst die laufende Antwort abwarten oder stoppen.", "Not possible right now – wait for the running answer or stop it first.").into(),
             CompactError::NoServer => lang.t("Server oder Modell dieses Chats fehlen (Einstellungen → Modelle → Server & Modelle).", "This chat's server or model is missing (Settings → Models → Servers & models).").into(),
@@ -476,13 +571,17 @@ impl CompactError {
                 .into(),
             CompactError::CutOff { thought: true } => lang
                 .t(
-                    "Das Modell hat seinen Platz für die Antwort mit Nachdenken verbraucht – Sicherheitsfenster (Einstellungen → Modelle → Kompaktieren) oder Kontextlänge erhöhen.",
-                    "The model used up its room for the answer on thinking – raise the safety window (Settings → Models → Compacting) or the context length.",
+                    "Das Modell hat seinen Platz für die Antwort mit Nachdenken verbraucht – Sicherheitsfenster (Einstellungen → Modelle → Kompaktieren) oder Kontextlänge erhöhen, oder ein Modell nehmen, das weniger nachdenkt.",
+                    "The model used up its room for the answer on thinking – raise the safety window (Settings → Models → Compacting) or the context length, or use a model that thinks less.",
                 )
                 .into(),
             CompactError::Overflow(n, ctx) => match lang {
                 Lang::De => format!("Die Anfrage war laut Server größer als der Kontext ({n} von {ctx} Tokens)."),
                 Lang::En => format!("According to the server the request was larger than the context ({n} of {ctx} tokens)."),
+            },
+            CompactError::NotWorth { before, after } => match lang {
+                Lang::De => format!("Lohnt sich nicht: Die Zusammenfassung (~{after} Tokens) wäre nicht deutlich kleiner als die ersetzten Nachrichten (~{before} Tokens)."),
+                Lang::En => format!("Not worth it: the summary (~{after} tokens) would not be clearly smaller than the messages it replaces (~{before} tokens)."),
             },
             CompactError::Failed(e) => e.clone(),
         }
@@ -492,6 +591,12 @@ impl CompactError {
 /// Meldung im Chat, wenn das Kompaktieren scheiterte (`auto`: der automatische Modus vor einer Anfrage).
 pub fn failure_text(e: &CompactError, auto: bool, lang: Lang) -> String {
     let what = e.text(lang);
+    if matches!(e, CompactError::NotWorth { .. }) {
+        return match lang {
+            Lang::De => format!("Nicht kompaktiert. {what} Der Chat ist unverändert."),
+            Lang::En => format!("Not compacted. {what} The chat is unchanged."),
+        };
+    }
     match (auto, lang) {
         (false, Lang::De) => format!("Kompaktieren fehlgeschlagen: {what} Der Chat ist unverändert."),
         (false, Lang::En) => format!("Compaction failed: {what} The chat is unchanged."),
@@ -504,16 +609,14 @@ pub fn failure_text(e: &CompactError, auto: bool, lang: Lang) -> String {
 /// `window`, Stoff ≤ `ctx − window` (alles in echten Tokens: die Schätzung mal `scale`, dem Abgleich mit dem Server).
 /// `prev`: Text der vorigen Zusammenfassung (geht vor dem Stoff mit, notfalls gekürzt).
 pub fn build_request(material: &[&ChatMsg], prev: Option<&str>, ctx: u32, window: u32, scale: f32) -> Result<SummaryRequest, CompactError> {
-    let scale = if scale.is_finite() { scale.clamp(1.0, 4.0) } else { 1.0 } as f64;
+    let scale = super::context::budget_scale(scale) as f64;
     let real = |n: usize| (n as f64 * scale).ceil() as usize;
     // Anweisung samt Platz für die Zusammenfassung im Fenster; die Länge in Wörtern steht in der Anweisung, darum zweimal.
     let sys_room = real(llm::tokens::message_tokens(&ChatMessage::new(llm::Role::System, instruction(99_999)))) as u32;
-    let max_answer = window.saturating_sub(sys_room).saturating_sub(MARGIN);
-    if max_answer < MIN_SUMMARY_TOKENS || ctx <= window {
+    let window_answer = window.saturating_sub(sys_room).saturating_sub(MARGIN);
+    if window_answer < MIN_SUMMARY_TOKENS || ctx <= window {
         return Err(CompactError::ContextTooSmall(ctx));
     }
-    let words = ((max_answer as f64 * 0.6) as u32 / 10 * 10).max(100);
-    let system = instruction(words);
     // Platz für die Nutzer-Nachricht in geschätzten Tokens – nur 85 % davon, als Spielraum für die Schätzung.
     let budget = ((ctx - window) as f64 / scale * MATERIAL_SHARE) as usize;
     let fits = |user: &str| llm::tokens::message_tokens(&ChatMessage::new(llm::Role::User, user.to_string())) <= budget;
@@ -532,7 +635,15 @@ pub fn build_request(material: &[&ChatMsg], prev: Option<&str>, ctx: u32, window
         u += "\n\nWrite the summary now.";
         u
     };
-    let request = |user: String, omitted: usize| SummaryRequest { system: system.clone(), user, max_answer, ctx, window, omitted };
+    // Länge der Zusammenfassung (#541): höchstens das Fenster, ein Viertel des Stoffs und [`MAX_SUMMARY_TOKENS`]. Die
+    // Anweisung nennt sie in Wörtern; die Grenze der Antwort lässt Platz zum Nachdenken (Denk-Modelle zählen es mit).
+    let request = |user: String, omitted: usize| {
+        let source = real(llm::tokens::message_tokens(&ChatMessage::new(llm::Role::User, user.clone()))) as u32;
+        let target = (source / 4).min(MAX_SUMMARY_TOKENS).min(window_answer).max(MIN_TARGET_TOKENS.min(window_answer));
+        let words = ((target as f64 * 0.6) as u32 / 10 * 10).max(60);
+        let max_answer = (target.saturating_mul(2).saturating_add(THINK_ROOM)).min(window_answer);
+        SummaryRequest { system: instruction(words), user, max_answer, ctx, window, omitted, target }
+    };
     for caps in LEVELS {
         let mut images = 0;
         let parts: Vec<String> = material.iter().filter_map(|m| render(m, caps, &mut images)).collect();
@@ -586,12 +697,43 @@ pub fn build_request(material: &[&ChatMsg], prev: Option<&str>, ctx: u32, window
     }
 }
 
+/// Wie viel des Verlaufs sich kompaktieren lässt (#541), in echten Tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompactInfo {
+    /// Verlauf, den das Modell sieht.
+    pub history: usize,
+    /// Davon kompaktierbar (vor dem Schnitt).
+    pub compactable: usize,
+    /// Davon bleibt wörtlich.
+    pub kept: usize,
+    /// Systemprompt und Werkzeuge: fest, nie kompaktierbar.
+    pub fixed: usize,
+}
+
+impl CompactInfo {
+    /// „Verlauf ~X von ~Y“-Text für Tooltip: kompaktierbarer Teil, fester Teil.
+    pub fn text(&self, lang: Lang) -> String {
+        match lang {
+            Lang::De => format!(
+                "Verlauf ~{} Tokens, davon jetzt kompaktierbar ~{} (der Rest bleibt wörtlich). Systemprompt und Werkzeuge (~{}) lassen sich nicht kompaktieren.",
+                self.history, self.compactable, self.fixed
+            ),
+            Lang::En => format!(
+                "History ~{} tokens, of which ~{} can be compacted now (the rest stays verbatim). System prompt and tools (~{}) cannot be compacted.",
+                self.history, self.compactable, self.fixed
+            ),
+        }
+    }
+}
+
 /// Laufende Zusammenfassung.
 struct Running {
     handle: TurnHandle,
     /// Schnitt und Länge des Verlaufs beim Start (ändert sich etwas, wird nichts übernommen).
-    cut: usize,
+    cut: Cut,
     len: usize,
+    /// Geschätzte Tokens der ersetzten Nachrichten samt vorheriger Zusammenfassung (#541, für die Prüfung „lohnt sich“).
+    source_tokens: usize,
     /// Zahl der ersetzten Nachrichten (samt denen früherer Zusammenfassungen).
     messages: usize,
     files: Vec<TouchedFile>,
@@ -619,6 +761,9 @@ pub struct CompactState {
     pub failure: Option<String>,
     /// Schnitt, an dem der automatische Modus zuletzt scheiterte – dort versucht er es nicht noch einmal.
     auto_failed: Option<usize>,
+    /// Stoff (geschätzte Tokens), bei dem der automatische Modus zuletzt „lohnt sich nicht“ erhielt – erst bei mindestens
+    /// anderthalb Mal so viel Stoff versucht er es wieder (der Schnitt wandert sonst mit jeder Runde).
+    auto_not_worth: Option<usize>,
 }
 
 impl CompactState {
@@ -643,6 +788,7 @@ impl CompactState {
         let _ = self.cancel();
         self.failure = None;
         self.auto_failed = None;
+        self.auto_not_worth = None;
     }
 }
 
@@ -660,7 +806,31 @@ impl ChatState {
 
     /// Kann jetzt kompaktiert werden (Knopf aktiv)?
     pub fn can_compact(&self) -> bool {
-        !self.compact_blocked() && cut_index(&self.file.messages).is_some()
+        !self.compact_blocked() && self.compact_cut().is_some()
+    }
+
+    /// Schnitt für den aktuellen Verlauf (nach Tokens, #541); ohne bekannte Aufteilung des Kontexts mit dem Standardwert.
+    fn compact_cut(&self) -> Option<Cut> {
+        cut_plan(&self.file.messages, self.context.as_ref().map_or(DEFAULT_KEEP_TOKENS, keep_tokens))
+    }
+
+    /// Wie viel des Verlaufs sich kompaktieren lässt (#541, für Tooltip und Karte), in echten Tokens (Schätzung mit dem
+    /// Abgleich): Verlauf insgesamt, davon kompaktierbar (alles vor dem Schnitt), wörtlich behalten, und der feste Teil
+    /// (Systemprompt und Werkzeuge), der nie kompaktiert wird. `None`, solange die Aufteilung des Kontexts unbekannt ist.
+    pub fn compact_info(&self) -> Option<CompactInfo> {
+        let parts = self.context.as_ref()?;
+        let scale = super::context::display_scale(parts.scale) as f64;
+        let real = |n: usize| (n as f64 * scale).ceil() as usize;
+        let msgs = &self.file.messages;
+        let cut = self.compact_cut();
+        let (material, kept) = match cut {
+            Some(c) => {
+                let m: usize = msgs[..c.at].iter().enumerate().filter(|(i, _)| Some(*i) != c.keep_user).map(|(_, m)| live_tokens(m)).sum::<usize>() + active_summary(msgs).filter(|s| *s < c.at).map_or(0, |s| super::logic::msg_tokens(&msgs[s]));
+                (m, parts.history.saturating_sub(real(m)))
+            }
+            None => (0, parts.history),
+        };
+        Some(CompactInfo { history: parts.history, compactable: real(material).min(parts.history), kept, fixed: parts.system + parts.tools })
     }
 
     /// Kompaktieren auf Wunsch (Knopf, `/compact`). Fehler stehen danach auch in `compact.failure`.
@@ -680,17 +850,22 @@ impl ChatState {
         if !cx.compact.auto || self.compact.running() {
             return false;
         }
-        let Some(cut) = cut_index(&self.file.messages) else { return false };
+        let Some(parts) = backend.estimate(meta, &self.file.messages, cx) else { return false };
+        let Some(cut) = cut_plan(&self.file.messages, keep_tokens(&parts)).map(|c| c.at) else { return false };
         if self.compact.auto_failed == Some(cut) {
             return false;
         }
-        let Some(parts) = backend.estimate(meta, &self.file.messages, cx) else { return false };
+        // Mit dem vorsichtigen Faktor (wie das Kürzen des Verlaufs, #540): Die Schwelle liegt nie hinter dem Kürzen.
+        let parts = cautious(&parts);
         if !over_threshold(&parts, self.usage, &cx.compact) {
             return false;
         }
         // Nicht fast jede Runde: nur, wenn genug Stoff da ist oder es die Anfrage unter die Schwelle bringt.
-        let scale = if parts.scale.is_finite() { parts.scale.clamp(1.0, 4.0) } else { 1.0 } as f64;
-        let material: usize = self.file.messages[..cut].iter().filter(|m| !m.compacted && super::logic::sendable(m)).map(super::logic::msg_tokens).sum();
+        let scale = super::context::display_scale(parts.scale) as f64;
+        let material: usize = self.file.messages[..cut].iter().map(live_tokens).sum();
+        if self.compact.auto_not_worth.is_some_and(|n| material < n + n / 2) {
+            return false;
+        }
         let material = (material as f64 * scale).ceil() as usize;
         if !auto_worthwhile(&parts, self.usage, material, safety_window(parts.max, &cx.compact), &cx.compact) {
             return false;
@@ -708,19 +883,24 @@ impl ChatState {
 
     fn start_compaction(&mut self, backend: &dyn ChatBackend, meta: &ChatMeta, cx: &TurnContext, repaint: Repaint, auto: bool) -> Result<(), CompactError> {
         let msgs = &self.file.messages;
-        let cut = cut_index(msgs).ok_or(CompactError::NothingToCompact)?;
         let parts = backend.estimate(meta, msgs, cx).ok_or(CompactError::NoServer)?;
+        let cut = cut_plan(msgs, keep_tokens(&parts)).ok_or(CompactError::NothingToCompact)?;
         let window = safety_window(parts.max, &cx.compact);
-        let prev = active_summary(msgs).filter(|s| *s < cut).and_then(|s| msgs[s].summary.as_ref());
-        let material: Vec<&ChatMsg> = msgs[..cut].iter().filter(|m| !m.compacted && m.summary.is_none()).collect();
+        let prev_at = active_summary(msgs).filter(|s| *s < cut.at);
+        let prev = prev_at.and_then(|s| msgs[s].summary.as_ref());
+        // Stoff: alles Unkompaktierte vor dem Schnitt, auch die Nutzer-Nachricht einer angeschnittenen Runde (als
+        // Aufgabe für die Zusammenfassung; sie selbst bleibt unkompaktiert).
+        let material: Vec<&ChatMsg> = msgs[..cut.at].iter().filter(|m| !m.compacted && m.summary.is_none()).collect();
         let req = build_request(&material, prev.map(|p| p.text.as_str()), parts.max, window, parts.scale)?;
         let files = touched_files(&material, prev.map_or(&[][..], |p| &p.files[..]));
-        let messages = material.len() + prev.map_or(0, |p| p.messages);
+        let replaced = msgs[..cut.at].iter().enumerate().filter(|(i, m)| Some(*i) != cut.keep_user && !m.compacted && m.summary.is_none()).count();
+        let messages = replaced + prev.map_or(0, |p| p.messages);
+        let source_tokens = msgs[..cut.at].iter().enumerate().filter(|(i, _)| Some(*i) != cut.keep_user).map(|(_, m)| live_tokens(m)).sum::<usize>() + prev_at.map_or(0, |s| super::logic::msg_tokens(&msgs[s]));
         let len = msgs.len();
         let handle = backend.summarize(meta, &req, cx, repaint);
         self.compact.failure = None;
         let (ctx, omitted) = (req.ctx, req.omitted);
-        self.compact.run = Some(Running { handle, cut, len, messages, files, text: String::new(), auto, then_turn: auto, started: std::time::Instant::now(), ctx, omitted, cut_off: false, thought: false, counted: None });
+        self.compact.run = Some(Running { handle, cut, len, source_tokens, messages, files, text: String::new(), auto, then_turn: auto, started: std::time::Instant::now(), ctx, omitted, cut_off: false, thought: false, counted: None });
         self.touch();
         Ok(())
     }
@@ -760,12 +940,15 @@ impl ChatState {
         let Some(end) = end else { return p };
         let Some(run) = self.compact.run.take() else { return p };
         let lang = crate::state::lang();
-        let (auto, cut, then_turn) = (run.auto, run.cut, run.then_turn);
+        let (auto, cut, then_turn) = (run.auto, run.cut.at, run.then_turn);
         let r = end.and_then(|()| self.apply_summary(run));
         if let Err(e) = r {
             self.compact.failure = Some(failure_text(&e, auto, lang));
             if auto {
                 self.compact.auto_failed = Some(cut);
+                if let CompactError::NotWorth { before, .. } = e {
+                    self.compact.auto_not_worth = Some(before);
+                }
             }
         }
         if then_turn {
@@ -792,23 +975,35 @@ impl ChatState {
             return Err(CompactError::Empty);
         }
         let msgs = &self.file.messages;
-        if msgs.len() != run.len || msgs.get(run.cut).is_none_or(|m| m.role != Role::User || m.compacted) {
+        let at = run.cut.at;
+        // Der Schnitt liegt an einer Nutzer-Nachricht (Rundenanfang) oder – mitten in einer Runde – an einer Antwort.
+        let valid = msgs.get(at).is_some_and(|m| !m.compacted && if run.cut.keep_user.is_some() { m.role == Role::Assistant } else { m.role == Role::User });
+        let keep_ok = run.cut.keep_user.is_none_or(|k| msgs.get(k).is_some_and(|m| m.role == Role::User && !m.compacted));
+        if msgs.len() != run.len || !valid || !keep_ok {
             return Err(CompactError::Changed);
         }
         let content = summary_content(&text, &run.files, &self.file.todos, self.compact_plan().as_deref());
-        for m in &mut self.file.messages[..run.cut] {
-            m.compacted = true;
+        // Lohnt es sich? Die Zusammenfassung (so, wie das Modell sie sieht) muss deutlich kleiner sein als das Ersetzte.
+        let after = super::logic::msg_tokens(&ChatMsg::new(Role::System, content.clone()));
+        if after.saturating_mul(100) > run.source_tokens.saturating_mul(MAX_SUMMARY_SHARE) {
+            return Err(CompactError::NotWorth { before: run.source_tokens, after });
+        }
+        for (i, m) in self.file.messages[..at].iter_mut().enumerate() {
+            if Some(i) != run.cut.keep_user {
+                m.compacted = true;
+            }
         }
         let mut s = ChatMsg::new(Role::System, content);
-        s.summary = Some(SummaryInfo { messages: run.messages, files: run.files, text, omitted: run.omitted });
-        self.file.messages.insert(run.cut, s);
-        self.inserted_at(run.cut);
+        s.summary = Some(SummaryInfo { messages: run.messages, files: run.files, text, omitted: run.omitted, tokens_before: run.source_tokens, tokens_after: after });
+        self.file.messages.insert(at, s);
+        self.inserted_at(at);
         self.file.context_start = None;
         // Zählung und Aufteilung der letzten Anfrage gelten nicht mehr (sonst löste die alte Zahl gleich wieder aus).
         self.usage = None;
         self.context = None;
         self.compact.failure = None;
         self.compact.auto_failed = None;
+        self.compact.auto_not_worth = None;
         // Indizes ab dem Schnitt haben sich verschoben, davor wechselt die Sichtbarkeit: alles neu zeichnen und schätzen.
         self.changed_from = 0;
         self.context_key = None;
@@ -1080,13 +1275,27 @@ mod tests {
         ChatState::new(ChatFile { messages: msgs, ..ChatFile::default() }, None)
     }
 
+    /// Wie [`three_rounds`], aber die Runden haben genug Stoff, dass die Zusammenfassung deutlich kleiner ist (#541).
+    fn bulky() -> Vec<ChatMsg> {
+        let mut m = three_rounds();
+        m[0].content = format!("{} first question", "x".repeat(3000));
+        m[4].content = format!("{} second question", "x".repeat(3000));
+        m
+    }
+
     #[test]
     fn manual_compaction_replaces_old_messages_and_keeps_the_originals() {
         let b = echo();
         let meta = crate::chat::default_chat_meta();
-        let mut c = chat_with(three_rounds());
+        let mut c = chat_with(bulky());
         c.file.todos = vec![ChatTodo { content: "Fix the bug".into(), status: TodoStatus::InProgress }];
         assert!(c.can_compact());
+        // Füllstand vor dem Kompaktieren (Zählung des Servers) und direkt danach (Schätzung, #540): er sinkt sichtbar.
+        let cx0 = TurnContext::default();
+        let shown_before = {
+            let p = b.estimate(&meta, c.messages(), &cx0).unwrap();
+            super::super::context::fill(Some(&p), Some((Some(p.total() as u32), None)), false).unwrap()
+        };
         c.compact_now(&b, &meta, &TurnContext::default(), Arc::new(|| {})).unwrap();
         assert!(c.busy() && c.compact.running() && !c.can_compact(), "läuft: Chat beschäftigt");
         pump(&mut c);
@@ -1097,15 +1306,22 @@ mod tests {
         assert_eq!((s.role, s.compacted), (Role::System, false));
         let info = s.summary.as_ref().unwrap();
         assert_eq!(info.messages, 4);
+        // Die Zusammenfassung ist deutlich kleiner als das Ersetzte (#541): weniger geschätzte Tokens als vorher.
+        assert!(info.tokens_before > 900 && info.tokens_after * 2 <= info.tokens_before, "{} → {}", info.tokens_before, info.tokens_after);
+        let seen = |m: &[ChatMsg]| m.iter().filter(|m| !m.compacted).map(crate::chat::logic::msg_tokens).sum::<usize>();
+        assert!(seen(m) < seen(&bulky()), "der gesendete Verlauf ist kleiner: {} < {}", seen(m), seen(&bulky()));
         assert_eq!(info.files, [TouchedFile { path: "src/main.rs".into(), changed: false }]);
         assert!(info.text.starts_with("Summary of 4 messages"), "{}", info.text);
         assert!(s.content.contains(&info.text) && s.content.contains("- `src/main.rs` (read)") && s.content.contains("- [in_progress] Fix the bug"), "{}", s.content);
         assert_eq!(active_summary(m), Some(4));
         assert_eq!(c.compact.failure, None);
+        let shown_after = super::super::context::fill(b.estimate(&meta, m, &cx0).as_ref(), None, false).unwrap();
+        assert!(!shown_before.estimated() && shown_after.estimated());
+        assert!(shown_after.used < shown_before.used, "Füllstand nach dem Kompaktieren niedriger: {} < {}", shown_after.used, shown_before.used);
         // Was das Modell jetzt sieht: Zusammenfassung + die letzten zwei Runden, die Originale nicht mehr.
         let (sent, origin) = crate::chat::llm_backend::map_history(c.messages());
         assert_eq!(sent.len(), 6, "{sent:#?}");
-        assert!(sent[0].content.starts_with("<summary>\n[Notes written by the assistant") && sent[0].content.ends_with("</summary>\n\nThe user's message:\nsecond question"), "Zusammenfassung vor der ersten behaltenen Frage: {}", sent[0].content);
+        assert!(sent[0].content.starts_with("<summary>\n[Notes written by the assistant") && sent[0].content.ends_with(" second question"), "Zusammenfassung vor der ersten behaltenen Frage: {}", sent[0].content);
         assert_eq!(sent[0].role, llm::Role::User);
         assert!(!sent.iter().any(|m| m.content.contains("first question")));
         assert_eq!(origin[0], 4);
@@ -1297,7 +1513,7 @@ mod tests {
     fn slash_compact_in_the_input_compacts_instead_of_sending() {
         let b = echo();
         let meta = crate::chat::default_chat_meta();
-        let mut c = chat_with(three_rounds());
+        let mut c = chat_with(bulky());
         c.draft = "  /compact ".into();
         assert!(c.send(&b, &meta, &TurnContext::default(), Arc::new(|| {})));
         assert!(c.draft.is_empty() && c.compact.running() && !c.streaming());
@@ -1366,7 +1582,7 @@ mod tests {
     fn cut_off_overflowing_and_thinking_summaries() {
         let meta = crate::chat::default_chat_meta();
         let run = |evs: Vec<TurnEvent>| {
-            let mut c = chat_with(three_rounds());
+            let mut c = chat_with(bulky());
             c.compact_now(&Events(evs), &meta, &TurnContext::default(), Arc::new(|| {})).unwrap();
             pump(&mut c);
             c
@@ -1409,7 +1625,7 @@ mod tests {
         assert!(!c.compact.running() && c.paused, "Stopp: nur die Zusammenfassung endet, die Runde bleibt angehalten");
         assert!(c.resume(), "danach geht „Weiter“ wieder");
         // Gelungen: alte Zählung und Aufteilung weg.
-        let mut c = chat_with(three_rounds());
+        let mut c = chat_with(bulky());
         c.usage = Some((Some(5000), Some(100)));
         c.context = Some(parts(5000, 8192));
         c.compact_now(&echo(), &meta, &TurnContext::default(), Arc::new(|| {})).unwrap();
@@ -1436,7 +1652,7 @@ mod tests {
         e.event = Some(ev.clone());
         let mut n = 0;
         assert_eq!(render(&e, LEVELS[0], &mut n).as_deref(), Some("### Paneldeck event\nBackground command bg1 (cargo build) exited with code 0."));
-        let mut m = three_rounds();
+        let mut m = bulky();
         m.insert(3, e);
         let meta = crate::chat::default_chat_meta();
         let mut c = chat_with(m);
@@ -1463,7 +1679,7 @@ mod tests {
         assert!(normalize(&mut m), "keine Zusammenfassung: wieder normal");
         assert!(m.iter().all(|m| !m.compacted));
         let mut s = ChatMsg::new(Role::System, "sum");
-        s.summary = Some(SummaryInfo { messages: 4, files: vec![], text: "sum".into(), omitted: 0 });
+        s.summary = Some(SummaryInfo { messages: 4, files: vec![], text: "sum".into(), omitted: 0, ..Default::default() });
         m.insert(4, s);
         for x in &mut m[..4] {
             x.compacted = true;
@@ -1472,5 +1688,162 @@ mod tests {
         assert!(normalize(&mut m));
         assert!(m[..4].iter().all(|m| m.compacted) && m[5..].iter().all(|m| !m.compacted));
         assert!(!normalize(&mut m));
+    }
+
+    // ---- Kompaktieren lohnt sich (#541) ----
+
+    /// Nachricht mit rund `n` geschätzten Tokens.
+    fn bulk(role: Role, n: usize) -> ChatMsg {
+        ChatMsg::new(role, "x".repeat(n * 3))
+    }
+
+    /// Eine lange Agent-Runde: eine Aufgabe, `steps` Schritte (Aufruf + großes Ergebnis), eine Antwort.
+    fn long_agent_round(steps: usize, result_tokens: usize) -> Vec<ChatMsg> {
+        let mut v = vec![user("Fix all the lint warnings in the project")];
+        for i in 0..steps {
+            v.push(call(&format!("c{i}"), "read_file", serde_json::json!({"path": format!("src/f{i}.rs")})));
+            v.push(result(&format!("c{i}"), "read_file", &"y".repeat(result_tokens * 3), ToolStatus::Ok));
+        }
+        v.push(asst("All done."));
+        v
+    }
+
+    #[test]
+    fn the_cut_follows_the_size_of_the_kept_part() {
+        // Kleiner Verlauf: wie bisher die letzten zwei Runden.
+        let m = heavy();
+        assert_eq!(cut_plan(&m, 100_000), Some(Cut { at: 4, keep_user: None }));
+        assert_eq!(cut_plan(&m[..8], 100_000), None, "nur zwei Runden und genug Platz: nichts zu tun");
+        assert_eq!(cut_plan(&[], 1000), None);
+        // Große letzte Runden: der Schnitt rückt nach hinten (nur die letzte Runde bleibt).
+        let m = vec![bulk(Role::User, 800), bulk(Role::Assistant, 800), bulk(Role::User, 900), bulk(Role::Assistant, 900), bulk(Role::User, 100), bulk(Role::Assistant, 100)];
+        assert_eq!(cut_index(&m), Some(2), "die einfache Regel behält zwei Runden");
+        assert_eq!(cut_plan(&m, 10_000), Some(Cut { at: 2, keep_user: None }));
+        assert_eq!(cut_plan(&m, 1500), Some(Cut { at: 4, keep_user: None }), "zwei Runden sind zu groß: nur die letzte bleibt");
+        // Auch mit zwei Runden: die erste ist groß, die zweite klein.
+        assert_eq!(cut_plan(&m[2..], 1500), Some(Cut { at: 2, keep_user: None }));
+        // Zu wenig Stoff davor: nichts.
+        let small = vec![user("a"), asst("b"), bulk(Role::User, 2000), bulk(Role::Assistant, 10)];
+        assert_eq!(cut_plan(&small, 100), None);
+    }
+
+    #[test]
+    fn one_long_agent_round_can_be_cut_between_steps() {
+        let m = long_agent_round(20, 1500);
+        let cut = cut_plan(&m, 3000).expect("lange Runde kompaktierbar");
+        assert_eq!(cut.keep_user, Some(0), "die Aufgabe bleibt");
+        assert_eq!(m[cut.at].role, Role::Assistant);
+        assert_eq!(m[cut.at - 1].role, Role::Tool, "Schnitt zwischen zwei Schritten: das Ergebnis davor gehört zum Aufruf davor");
+        let kept: usize = m[cut.at..].iter().map(crate::chat::logic::msg_tokens).sum();
+        assert!(kept <= 3000 && kept > 0, "{kept}");
+        // Mit Platz für alles: nichts zu kompaktieren.
+        assert_eq!(cut_plan(&m, 100_000), None);
+        // Ein einzelner riesiger Schritt: der letzte Schritt bleibt, davor wird kompaktiert.
+        let cut = cut_plan(&m, 10).unwrap();
+        assert_eq!(cut.at, m.len() - 1, "nur die letzte Antwort bleibt");
+    }
+
+    #[test]
+    fn a_long_agent_round_is_compacted_and_the_model_still_sees_the_task() {
+        let b = echo();
+        let meta = crate::chat::default_chat_meta();
+        let mut c = chat_with(long_agent_round(20, 1500));
+        assert!(c.can_compact());
+        let before = c.messages().len();
+        c.history_budget = Some(5000);
+        assert_eq!(c.result_cap(), 0, "die ganze Runde belegt den Platz");
+        c.compact_now(&b, &meta, &TurnContext::default(), Arc::new(|| {})).unwrap();
+        pump(&mut c);
+        assert_eq!(c.compact.failure, None);
+        assert!(c.result_cap() > 1000, "kompaktierte Schritte zählen nicht mehr zur Runde: {}", c.result_cap());
+        let m = c.messages();
+        assert_eq!(m.len(), before + 1);
+        let s = active_summary(m).expect("Zusammenfassung übernommen");
+        assert!(!m[0].compacted && m[1..s].iter().all(|m| m.compacted) && m[s + 1..].iter().all(|m| !m.compacted), "Aufgabe bleibt, Schritte davor kompaktiert");
+        let info = m[s].summary.as_ref().unwrap();
+        assert!(info.tokens_before > 10_000 && info.tokens_after * 2 <= info.tokens_before, "{} → {}", info.tokens_before, info.tokens_after);
+        // Anfrage: Aufgabe samt Zusammenfassung als eine Nutzer-Nachricht, dann der behaltene Schritt.
+        let (sent, _) = crate::chat::llm_backend::map_history(m);
+        assert_eq!(sent[0].role, llm::Role::User);
+        assert!(sent[0].content.starts_with("Fix all the lint warnings") && sent[0].content.contains("<summary>"), "{}", sent[0].content);
+        assert_eq!(sent[1].role, llm::Role::Assistant, "{sent:#?}");
+        assert!(sent.len() < 8, "{}", sent.len());
+        // Neu erzeugen ersetzt die ganze Runde (die Aufgabe ist weiter die letzte Nutzer-Nachricht).
+        assert_eq!(crate::chat::logic::last_user(m), Some(0));
+    }
+
+    #[test]
+    fn a_summary_that_is_not_clearly_smaller_is_discarded_and_the_chat_stays() {
+        let meta = crate::chat::default_chat_meta();
+        // Winziger Stoff: schon die Kopfzeile der Zusammenfassung ist größer.
+        let b = echo();
+        let mut c = chat_with(three_rounds());
+        let before = c.messages().to_vec();
+        c.compact_now(&b, &meta, &TurnContext::default(), Arc::new(|| {})).unwrap();
+        pump(&mut c);
+        assert_eq!(c.messages(), &before[..], "unverändert");
+        let f = c.compact.failure.clone().unwrap();
+        assert!(f.starts_with("Not compacted. Not worth it: the summary (~") && f.ends_with("The chat is unchanged."), "{f}");
+        assert!(c.can_compact(), "es lässt sich weiter versuchen");
+        // Eine Zusammenfassung, die fast so lang ist wie der Stoff.
+        struct Wordy;
+        impl ChatBackend for Wordy {
+            fn start(&self, _: &ChatMeta, _: &[ChatMsg], _: &TurnContext, _: Repaint) -> TurnHandle {
+                TurnHandle::pair().0
+            }
+            fn estimate(&self, _: &ChatMeta, _: &[ChatMsg], _: &TurnContext) -> Option<ContextParts> {
+                Some(parts(100, 8192))
+            }
+            fn summarize(&self, _: &ChatMeta, _: &SummaryRequest, _: &TurnContext, _: Repaint) -> TurnHandle {
+                let (h, tx, _) = TurnHandle::pair();
+                tx.send(TurnEvent::Delta("word ".repeat(700))).unwrap();
+                tx.send(TurnEvent::Done).unwrap();
+                h
+            }
+        }
+        let mut c = chat_with(heavy());
+        let before = c.messages().to_vec();
+        c.compact_now(&Wordy, &meta, &TurnContext::default(), Arc::new(|| {})).unwrap();
+        pump(&mut c);
+        assert_eq!(c.messages(), &before[..]);
+        assert!(c.compact.failure.as_deref().unwrap().contains("Not worth it"), "{:?}", c.compact.failure);
+        // Deutsch.
+        assert!(failure_text(&CompactError::NotWorth { before: 10, after: 9 }, false, Lang::De).starts_with("Nicht kompaktiert. Lohnt sich nicht:"));
+    }
+
+    #[test]
+    fn the_summary_target_is_the_smallest_of_window_quarter_of_the_source_and_the_cap() {
+        // Viele Nachrichten (je ~500 Tokens), damit der Stoff nicht auf die Höchstlänge einer Nachricht gekürzt wird.
+        let mk = |tokens: usize, ctx: u32| {
+            let m: Vec<ChatMsg> = (0..tokens / 500).map(|i| bulk(if i % 2 == 0 { Role::User } else { Role::Assistant }, 500)).collect();
+            let refs: Vec<&ChatMsg> = m.iter().collect();
+            let window = safety_window(ctx, &CompactSettings::default());
+            build_request(&refs, None, ctx, window, 1.0).unwrap()
+        };
+        // Viel Stoff, großer Kontext: der feste Deckel.
+        let r = mk(20_000, 131_072);
+        assert_eq!(r.target, MAX_SUMMARY_TOKENS);
+        assert!(r.system.contains("at most about 900 words"), "{}", r.system);
+        // Wenig Stoff: ein Viertel.
+        let r = mk(2000, 131_072);
+        assert!(r.target >= 480 && r.target <= 520, "{}", r.target);
+        // Das Fenster ist die obere Grenze (kleiner Kontext).
+        let r = mk(20_000, 4096);
+        assert!(r.target <= r.max_answer && r.max_answer <= safety_window(4096, &CompactSettings::default()), "{} {}", r.target, r.max_answer);
+        // Denk-Modelle: Platz zum Nachdenken zusätzlich zur Zielgröße.
+        let r = mk(20_000, 131_072);
+        assert!(r.max_answer >= r.target + 2048, "{} {}", r.max_answer, r.target);
+        assert!(r.max_answer <= safety_window(131_072, &CompactSettings::default()));
+    }
+
+    #[test]
+    fn compact_info_tells_how_much_is_compactable() {
+        let b = echo();
+        let mut c = chat_with(long_agent_round(10, 1500));
+        assert_eq!(c.compact_info(), None, "ohne bekannte Aufteilung des Kontexts nichts");
+        c.context = b.estimate(&crate::chat::default_chat_meta(), c.messages(), &TurnContext::default());
+        let i = c.compact_info().unwrap();
+        assert!(i.history > 0 && i.compactable > 0 && i.compactable <= i.history && i.fixed == 100, "{i:?}");
+        assert!(i.text(Lang::En).contains("cannot be compacted") && i.text(Lang::De).contains("lassen sich nicht kompaktieren"));
     }
 }

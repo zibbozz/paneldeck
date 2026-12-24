@@ -2,7 +2,7 @@
 
 # Editor
 
-Der Reiter **Editor** ist ein einfacher Texteditor in Paneldeck, unabhängig von den Terminals: eigener Ordnerbaum, eigene Tabs und Teilungen. Geöffnet wird er über den Reiter **Editor** in der Titelleiste oder mit **Alt+Umschalt+3** (änderbar unter *Einstellungen → Tastenkürzel*). *(Seit 3.0.0.)*
+Der Reiter **Editor** ist ein einfacher Texteditor in Paneldeck, unabhängig von den Terminals: eigener Ordnerbaum, eigene Tabs und Teilungen. Geöffnet wird er über den Reiter **Editor** in der Titelleiste oder mit **Alt+Umschalt+4** (änderbar unter *Einstellungen → Tastenkürzel*). *(Seit 3.0.0.)*
 
 ![Editor-Reiter mit Ordnerbaum, zwei Teilungen mit Tabs und Statusleiste](../images/de/editor.png)
 
@@ -282,6 +282,14 @@ Paneldeck bemerkt, wenn ein anderes Programm eine offene Datei ändert (z. B. Cl
 - **Sicherheit:** PDFs gelten als feindliche Eingabe – PDF-JavaScript läuft nie, Aktionen und eingebettete Dateien werden nie gestartet, es gelten Größen- und Rekursionsgrenzen. Die Seiten zeichnet die PDF-Engine [PDFium](../../THIRD_PARTY.md), die Paneldeck mitbringt und nur lädt, wenn ihr SHA-256 zum in Paneldeck eingebauten Wert passt; sonst steht im Reiter *Seiten können nicht angezeigt werden: PDFium fehlt oder passt nicht zum Pin*, und die Struktur (Felder, Anmerkungen) bleibt nutzbar.
 - **Agenten** lesen offene PDFs mit `pdf_read` und können – mit Stufe *Steuern* und dem Schalter *Agenten dürfen offene Dateien bearbeiten* – Felder ausfüllen (`pdf_fill`) und Anmerkungen setzen (`pdf_annotate`); ihre Änderungen bleiben ungespeichert, sind als *vom Agenten* markiert und lassen sich rückgängig machen. PDFs speicherst nur du. Siehe [Agenten-Schnittstelle](agent-interface.md). Umwandeln, Komprimieren, Schützen, OCR, Vergleichen, Schwärzen und digitales Signieren kommen später mit den PDF-Werkzeugen.
 
+## Umwandeln (Schnellaktionen)
+*Seit 3.12.0.* Für die Datei des aktiven Reiters bietet der Editor die passenden [PDF-Werkzeuge](pdf-tools.md) direkt an: der Knopf **Umwandeln** (zwei Pfeile) rechts in der Reiterleiste, *Umwandeln* im Kontextmenü des Reiters und *Umwandeln: … …* in der Befehls-Palette (**Strg+Umschalt+P**). Die Einträge erscheinen nur für diese Dateitypen (Groß- und Kleinschreibung egal):
+- **Bilder** (JPG, JPEG, PNG, BMP, WebP): *Bilder → PDF*.
+- **`.md`** / **`.txt`**: *Markdown → PDF* / *Text → PDF*. Bei ungespeicherten Änderungen fragt Paneldeck zuerst: **Speichern und umwandeln** oder **Abbrechen** (das Werkzeug liest die Datei von der Platte). Eine Datei ohne Pfad (neu, ungespeichert) hat keine Einträge – erst speichern.
+- **PDF:** *PDF → Text*, *PDF → Markdown*, *PDF → Bilder*, *Bilder herausziehen*, *Komprimieren*, *Texterkennung (OCR)*, *Schützen (Passwort)*, *Digital signieren (Zertifikat)*.
+
+Ein Eintrag öffnet nur das Fenster *PDF-Werkzeuge* mit Werkzeug und Datei; Optionen und Ziel bleiben sichtbar, umgewandelt wird erst mit *Start*.
+
 ## Bildansicht
 *(Ab 3.11.0.)* Bilddateien öffnen in einem **Bild-Reiter**, der das Bild nur zeigt – es wird nichts bearbeitet und nichts gespeichert.
 - **Zoomen:** Mausrad oder Zwei-Finger-Geste (um den Mauszeiger), `+`/`-`, **Einpassen** (`0`), **100 %** (`1`); ein Doppelklick wechselt zwischen *Einpassen* und 100 %. **Verschieben** durch Ziehen oder mit den Pfeiltasten. **Ansicht drehen** in 90°-Schritten mit ↺/↻ oder `R`/`Umschalt+R` – die Datei bleibt, wie sie ist.
@@ -295,7 +303,7 @@ Paneldeck bemerkt, wenn ein anderes Programm eine offene Datei ändert (z. B. Cl
 - Der Dialog **Datei öffnen …** des Editors gruppiert seine Filter: zuerst *Alle Dateien*, dann *Bilder*, *Dokumente*, *Markdown* und *Daten*.
 
 ## Markdown-Ansicht
-Über jeder Markdown-Datei (`.md`, `.markdown` …) steht ein Umschalter **Text | Ansicht | Geteilt** (seit 3.11.0). *Ansicht* zeigt die gesetzte Seite, *Geteilt* Text und Ansicht nebeneinander: Scrollen im Text bewegt die Ansicht und umgekehrt. Der Modus wird je Datei gemerkt; neue Dateien starten mit *Einstellungen → Editor → Markdown-Ansicht* (Standard *Text*). Dateien über 4 MB erscheinen nur als Text.
+Über jeder Markdown-Datei (`.md`, `.markdown` …) steht ein Umschalter **Text | Ansicht | Geteilt** (seit 3.11.0; seit 3.12.0 als drei Symbol-Knöpfe mit Tooltip). *Ansicht* zeigt die gesetzte Seite, *Geteilt* Text und Ansicht nebeneinander: Scrollen im Text bewegt die Ansicht und umgekehrt. Der Modus wird je Datei gemerkt; neue Dateien starten mit *Einstellungen → Editor → Markdown-Ansicht* (Standard *Text*). Dateien über 4 MB erscheinen nur als Text.
 - **GitHub-Markdown**: Tabellen, Aufgabenlisten, ~~Durchgestrichen~~, Fußnoten, Hinweisboxen (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), Autolinks (auch nackte `www.`-Adressen), Anker an Überschriften und Emoji-Kürzel wie `:tada:` (Schalter *Emoji-Kürzel in Markdown*) sowie Farb-Chips hinter Farben in Backticks (`` `#0969da` ``, `` `rgb(9, 105, 218)` ``, `` `hsl(…)` ``). Roh-HTML erscheint in der Ansicht als Quelltext und wird nie ausgeführt. Codeblöcke tragen die Syntaxfarben des Editors und haben *Kopieren*; die **Sprachauswahl** über einem Block setzt die Sprache seines Zauns im Quelltext (ein Rückgängig-Schritt) – praktisch, wenn ein Block keine oder die falsche Sprache hat.
 - **Formeln** (`$…$`, `$$…$$`, `` $`…`$ ``, ```` ```math ````, `\(…\)`, `\[…\]`) werden wie bei KaTeX gezeichnet (RaTeX, Schriften eingebaut); Formeln im Fließtext sitzen auf der Textzeile. Beträge wie `$5` bleiben Text. Eine fehlerhafte Formel zeigt ihren Quelltext und die Meldung.
 - **Mermaid**-Blöcke (```` ```mermaid ````) erscheinen als Diagramm auf einer hellen Karte – Flussdiagramm, Sequenz, Klassen, Zustände, ER, Gantt, Torte, Mindmap, Zeitleiste, Git-Graph u. a. (merman, ohne Browser). Gezeichnet wird im Hintergrund mit einer Grenze von 5 s je Diagramm; Links und `click`-Aufrufe in Diagrammen tun nichts. Rechtsklick auf Formel oder Diagramm kopiert den Quelltext.

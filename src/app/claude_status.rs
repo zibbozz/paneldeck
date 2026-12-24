@@ -20,6 +20,7 @@
 
 use super::*;
 use crate::hooks::{ConvMatch, Observed, ScreenHints, TurnState};
+use crate::state::ResumeMode;
 
 /// So lange nach dem bestätigten Ende zählen Meldungen des beendeten Claude noch als Nachzügler (verworfen).
 const STRAGGLER: Duration = Duration::from_secs(3);
@@ -102,6 +103,11 @@ pub(super) struct Track {
     pub(super) launched: Launched,
     /// Der Hub hat die Warteschlange angehalten, weil Claude beendet ist (beim nächsten Start läuft sie wieder).
     pub(super) auto_paused: bool,
+    /// Shell und Arbeitsordner dieses Starts (#535); weichen die Einstellungen davon ab, gilt der Wechsel ab dem nächsten.
+    pub(super) origin: Option<(String, String)>,
+    /// Nach einem solchen Wechsel: Hat die Konversation des noch laufenden Claude Inhalt? (`meta.claude_started` gilt dann
+    /// schon für den nächsten Start.)
+    pub(super) content: bool,
 }
 
 /// Nächste Nummer einer Marke im Transkript (aufsteigend über alle Sitzungen).
@@ -381,21 +387,64 @@ impl Entry {
         if !self.is_claude() {
             return transcript;
         }
+        let mut other = false;
         if let ConvMatch::Bind(cs) | ConvMatch::Switch(cs) = conv {
             if self.meta.claude_session != *cs {
                 self.meta.claude_session = cs.clone();
                 // Eine andere Konversation als beim Start angegeben: Inhalt hat sie nur, wenn sie fortgesetzt wurde.
+                other = true;
+            }
+        }
+        let own_mode = self.meta.resume_mode() == ResumeMode::Own;
+        let content = |before: bool| match (m.event.as_str(), m.source.as_deref()) {
+            // Fortgesetzte Konversation (`--resume`, `--continue`, `/resume`): sie hat Inhalt.
+            ("SessionStart", Some("resume")) | ("UserPromptSubmit", _) => true,
+            // Zusammengefasst: auch unter einer neuen ID hat sie Inhalt. Nur im Modus „Eigene Konversation fortsetzen“
+            // (#535) – in WSL startete „Fortsetzen“ sonst anders als bisher.
+            ("SessionStart", Some("compact")) if own_mode => true,
+            // `/clear`: neue, leere Konversation.
+            ("SessionStart", Some("clear")) => false,
+            _ => before && !other,
+        };
+        self.meta.claude_started = content(self.meta.claude_started);
+        if self.moved() {
+            // Ordner oder Shell sind für den nächsten Start geändert (#535): Die Konversation des noch laufenden Claude
+            // gehört nicht dorthin, auch wenn er weiter Prompts bekommt.
+            self.track.content = content(self.track.content);
+            if own_mode {
                 self.meta.claude_started = false;
             }
         }
-        match (m.event.as_str(), m.source.as_deref()) {
-            // Fortgesetzte Konversation (`--resume`, `--continue`, `/resume`): sie hat Inhalt.
-            ("SessionStart", Some("resume")) | ("UserPromptSubmit", _) => self.meta.claude_started = true,
-            // `/clear`: neue, leere Konversation.
-            ("SessionStart", Some("clear")) => self.meta.claude_started = false,
-            _ => {}
-        }
         transcript
+    }
+
+    /// Gelten Shell oder Arbeitsordner der Einstellungen nicht mehr für den letzten Start (#535)?
+    pub(super) fn moved(&self) -> bool {
+        self.track.origin.as_ref().is_some_and(|(shell, cwd)| *shell != self.meta.shell_id || *cwd != self.meta.cwd)
+    }
+
+    /// Nach dem Speichern der Einstellungen (`was_moved`, `started` = Stand davor): im Modus „Eigene Konversation
+    /// fortsetzen“ (#535) gilt ein Wechsel von Ordner oder Shell bis zum nächsten Start; wird er vorher zurückgenommen,
+    /// gehört die Konversation wieder dazu. Die anderen Modi bleiben, wie sie sind.
+    pub(super) fn settings_saved(&mut self, was_moved: bool, started: bool) {
+        let moved = self.moved();
+        if moved && !was_moved {
+            self.track.content = started;
+        }
+        if self.meta.resume_mode() != ResumeMode::Own {
+            return;
+        }
+        if moved {
+            self.meta.claude_started = false;
+        } else if was_moved {
+            self.meta.claude_started |= self.track.content;
+        }
+    }
+
+    /// Ist die Konversation `conv` dieser Sitzung wieder frei, weil der gestartete Claude beendet ist und nur noch die Shell
+    /// offen ist (#535)? Nicht, wenn danach ein von Hand gestarteter Claude dieselbe Konversation fortsetzt.
+    pub(super) fn conversation_free(&self, conv: &str) -> bool {
+        self.track.launched == Launched::Ended && !(self.track.claude_seen && self.hook_conv.bound.as_deref() == Some(conv))
     }
 
     /// Der vom Hub gestartete Claude ist beendet (oder nie gestartet): Die Warteschlange läuft in diesem Start nicht
@@ -1265,6 +1314,109 @@ mod tests {
         assert!(e.hook_conv.own);
         assert!(!e.note_conversation(&keyless("UserPromptSubmit", "A", None), &ConvMatch::Same, true));
         assert!(!e.meta.claude_started);
+    }
+
+    /// #535: Ordner oder Shell geändert, Neuladen abgelehnt: Spätere Prompts im noch laufenden Claude heben den Wechsel für
+    /// „Eigene Konversation fortsetzen“ nicht auf; wird er zurückgenommen, gehört die Konversation wieder dazu.
+    #[test]
+    fn a_folder_change_holds_until_the_next_start() {
+        let deliver = |e: &mut Entry, ev: &str, id: &str, src: Option<&str>| {
+            let m = HookMsg { claude_session: Some(id.into()), source: src.map(str::to_string), transcript_path: Some(format!("C:/t/{id}.jsonl")), ..msg(ev) };
+            if let Some(f) = e.take_hook(&m) {
+                e.note_conversation(&m, &f.conv, f.keyless);
+            }
+        };
+        let running = |mode: ResumeMode| {
+            let mut e = claude_entry();
+            e.meta.set_resume_mode(mode);
+            (e.meta.shell_id, e.meta.cwd) = ("pwsh".into(), "C:\\a".into());
+            e.track.origin = Some((e.meta.shell_id.clone(), e.meta.cwd.clone()));
+            deliver(&mut e, "SessionStart", "A", Some("startup"));
+            deliver(&mut e, "UserPromptSubmit", "A", None);
+            assert!(e.meta.claude_started);
+            e
+        };
+        // Wie `SessionForm::apply`: Shell oder Ordner geändert → ohne Inhalt, ohne Transkript
+        let change = |e: &mut Entry, shell: &str, cwd: &str, mode: ResumeMode| {
+            let before = (e.moved(), e.meta.claude_started);
+            if e.meta.shell_id != shell || e.meta.cwd != cwd {
+                (e.meta.shell_id, e.meta.cwd) = (shell.into(), cwd.into());
+                e.meta.claude_started = false;
+                e.meta.transcript.clear();
+            }
+            e.meta.set_resume_mode(mode);
+            e.settings_saved(before.0, before.1);
+        };
+        for (shell, cwd) in [("pwsh", "C:\\b"), ("wsl:Ubuntu", "C:\\a")] {
+            let mut e = running(ResumeMode::Own);
+            change(&mut e, shell, cwd, ResumeMode::Own);
+            deliver(&mut e, "UserPromptSubmit", "A", None);
+            assert_eq!((e.meta.claude_session.as_str(), e.meta.claude_started), ("A", false), "{shell} {cwd}");
+            assert_eq!(e.meta.transcript, "C:/t/A.jsonl", "Token/Kosten des laufenden Claude zählen weiter");
+            deliver(&mut e, "SessionStart", "D", Some("resume"));
+            assert_eq!((e.meta.claude_session.as_str(), e.meta.claude_started), ("D", false), "auch nach einem Wechsel");
+            // Zurückgenommen: wieder die des laufenden Claude
+            change(&mut e, "pwsh", "C:\\a", ResumeMode::Own);
+            assert_eq!((e.meta.claude_session.as_str(), e.meta.claude_started), ("D", true));
+        }
+        // Nach `/clear` ist auch nach dem Zurücknehmen nichts fortzusetzen
+        let mut e = running(ResumeMode::Own);
+        change(&mut e, "pwsh", "C:\\b", ResumeMode::Own);
+        deliver(&mut e, "SessionStart", "C", Some("clear"));
+        change(&mut e, "pwsh", "C:\\a", ResumeMode::Own);
+        assert!(!e.meta.claude_started);
+        // „Fortsetzen“ bleibt, wie es war; wird danach auf „Eigene“ umgestellt, gilt der Wechsel auch dort
+        let mut e = running(ResumeMode::Continue);
+        change(&mut e, "pwsh", "C:\\b", ResumeMode::Continue);
+        assert!(!e.meta.claude_started);
+        deliver(&mut e, "UserPromptSubmit", "A", None);
+        assert!(e.meta.claude_started);
+        change(&mut e, "pwsh", "C:\\b", ResumeMode::Own);
+        assert!(!e.meta.claude_started);
+    }
+
+    /// #535: Zusammenfassen unter neuer ID: Die Konversation hat Inhalt (nur für „Eigene Konversation fortsetzen“).
+    #[test]
+    fn a_compacted_conversation_keeps_its_content() {
+        for (mode, started) in [(ResumeMode::Own, true), (ResumeMode::Continue, false), (ResumeMode::Pick, false)] {
+            let mut e = claude_entry();
+            e.meta.set_resume_mode(mode);
+            for (ev, id, src) in [("SessionStart", "A", Some("startup")), ("UserPromptSubmit", "A", None), ("SessionStart", "C", Some("compact"))] {
+                let m = HookMsg { claude_session: Some(id.into()), source: src.map(str::to_string), ..msg(ev) };
+                let f = e.take_hook(&m).unwrap();
+                e.note_conversation(&m, &f.conv, f.keyless);
+            }
+            assert_eq!((e.meta.claude_session.as_str(), e.meta.claude_started), ("C", started), "{mode:?}");
+        }
+    }
+
+    /// #535: Claude beendet, die Shell noch offen: Seine Konversation ist frei – bis sie dort wieder fortgesetzt wird.
+    #[test]
+    fn a_conversation_is_free_once_its_claude_has_ended() {
+        let exit = HookMsg { reason: Some("prompt_input_exit".into()), ..msg("SessionEnd") };
+        let mut e = claude_entry();
+        assert!(!e.conversation_free("A"), "gestartet, noch keine Meldung");
+        feed(&mut e, "SessionStart");
+        feed(&mut e, "UserPromptSubmit");
+        assert!(!e.conversation_free("A"));
+        e.take_hook(&exit);
+        assert!(e.conversation_free("A"), "/exit");
+        // Von Hand: eine andere Konversation stört nicht, dieselbe belegt sie wieder
+        e.take_hook(&HookMsg { claude_session: Some("B".into()), source: Some("startup".into()), ..msg("SessionStart") });
+        assert!(e.conversation_free("A"));
+        e.take_hook(&HookMsg { claude_session: Some("B".into()), ..exit.clone() });
+        e.take_hook(&HookMsg { source: Some("resume".into()), ..msg("SessionStart") });
+        assert!(!e.conversation_free("A"));
+        // Ende ohne SessionEnd (Prompt der Shell, nichts mehr im Vordergrund)
+        let mut e = claude_entry();
+        feed(&mut e, "SessionStart");
+        e.claude_ended();
+        assert!(e.conversation_free("A"));
+        // `/clear` ist kein Ende
+        let mut e = claude_entry();
+        feed(&mut e, "SessionStart");
+        e.take_hook(&HookMsg { reason: Some("clear".into()), ..msg("SessionEnd") });
+        assert!(!e.conversation_free("A"));
     }
 
     /// #302: Neuer Start ohne Konversations-ID (nur `claude`): der erste SessionStart des gestarteten Claude wird die

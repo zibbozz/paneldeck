@@ -707,6 +707,45 @@ fn a_custom_field_named_like_a_builtin_is_reported_not_used() {
 }
 
 #[test]
+fn a_custom_field_named_status_category_keeps_its_name() {
+    // #554 A (Regel A5): `statusCategory`/`Statuskategorie` wird nach den eigenen Feldern registriert – ein eigenes Feld
+    // gleichen Namens behält den Namen (gespeicherte Filter bleiben gültig), der andere Name bleibt das eingebaute Feld.
+    let s = Sx::new();
+    let own = s.f.add_field(s.f.story, "Statuskategorie", FieldKind::Text, FieldOptions::default(), false);
+    set_field(&s.f.c, s.ids[4], own.id, json!("intern"), &ui()).unwrap();
+    let ss = search_schema(&s.f.c, s.scope(), Lang::De).unwrap();
+    assert!(matches!(ss.schema.field("Statuskategorie").unwrap().ty, crate::query::FieldType::Text), "das eigene Feld behält den Namen");
+    assert!(ss.conflicts.iter().all(|c| c.name != "Statuskategorie"), "{:?}", ss.conflicts);
+    let ctx = Ctx::new(TODAY, Lang::De);
+    let q = |jql: &str| -> Vec<String> { run_query(&s.f.c, &ctx, s.scope(), jql, Page::ALL).unwrap_or_else(|e| panic!("{jql}: {}", e.message(Lang::De))).rows.iter().map(|r| r.key.clone()).collect() };
+    assert_eq!(q("Statuskategorie ~ intern"), ks(&[5]));
+    assert_eq!(q("statusCategory = done ORDER BY key"), ks(&[2, 9]));
+}
+
+#[test]
+fn a_custom_field_named_external_id_keeps_its_name() {
+    // #554 (Merge A+B, Regel A5): `external_id`/`External ID`/`Externe Kennung` wird wie `statusCategory` nach den eigenen
+    // Feldern registriert – ein eigenes (nicht markiertes) Feld „External ID“ behält den Namen; `external_id` und der Name
+    // des markierten Felds finden die externe Kennung.
+    let s = Sx::new();
+    let own = s.f.add_field(s.f.story, "External ID", FieldKind::Text, FieldOptions::default(), false);
+    set_field(&s.f.c, s.ids[4], own.id, json!("intern"), &ui()).unwrap();
+    let mut n = crate::planning::fields::NewField::new(s.f.task, "Jira", FieldKind::Text);
+    n.options = FieldOptions { external_id: Some(true), ..Default::default() };
+    let ext = crate::planning::fields::create_field(&s.f.c, &n).unwrap();
+    let task = (0..s.ids.len()).find(|i| crate::planning::tickets::get_ticket(&s.f.c, s.ids[*i]).unwrap().type_id == s.f.task).expect("ein Task");
+    set_field(&s.f.c, s.ids[task], ext, json!("OLD-1"), &ui()).unwrap();
+    let ss = search_schema(&s.f.c, s.scope(), Lang::En).unwrap();
+    assert!(ss.conflicts.iter().all(|c| c.name != "External ID"), "{:?}", ss.conflicts);
+    let ctx = Ctx::new(TODAY, Lang::En);
+    let q = |jql: &str| -> Vec<String> { run_query(&s.f.c, &ctx, s.scope(), jql, Page::ALL).unwrap_or_else(|e| panic!("{jql}: {}", e.message(Lang::En))).rows.iter().map(|r| r.key.clone()).collect() };
+    assert_eq!(q("\"External ID\" ~ intern"), ks(&[5]), "das eigene Feld behält den Namen");
+    let want = vec![crate::planning::tickets::get_ticket(&s.f.c, s.ids[task]).unwrap().key()];
+    assert_eq!(q("external_id = OLD-1"), want);
+    assert_eq!(q("Jira = OLD-1"), want);
+}
+
+#[test]
 fn a_custom_non_date_field_named_due_stays_queryable() {
     // #221: ein eigenes Textfeld „Due“/„Fällig“ (vor 2.3 abfragbar) wird von der eingebauten Fälligkeit verdeckt; es bleibt als
     // „Due (custom)“ abfragbar, `due` ist weiter die eingebaute Fälligkeit.
