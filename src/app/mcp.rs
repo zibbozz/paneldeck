@@ -31,6 +31,16 @@ mod app_cmds;
 mod schema_undo_ui;
 #[path = "mcp/windows.rs"]
 mod windows;
+#[path = "mcp/wave3.rs"]
+pub(super) mod wave3;
+#[path = "mcp/envelope.rs"]
+pub(super) mod envelope;
+#[path = "mcp/confirm_ui.rs"]
+mod confirm_ui;
+#[path = "mcp/stop_ui.rs"]
+mod stop_ui;
+#[path = "mcp/diag.rs"]
+mod diag_tools;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -167,6 +177,8 @@ enum Pend {
     WaitMany { ids: Vec<u64>, statuses: Vec<ClaudeStatus>, all: bool, started: Instant },
     /// `wait_for_output` (#460): sucht nur neue Ausgabe (`sessinfo::OutWait`).
     WaitOut(Box<sessinfo::OutWait>),
+    /// Welle 3 (#462): wartender Schritt (`wave3::Step`).
+    Wave3(Box<wave3::Step>),
 }
 
 pub(super) struct PendingMcp {
@@ -235,6 +247,8 @@ pub(super) struct McpState {
     pub(super) pins: crate::readcursor::Pins,
     /// Status je Sitzung und seit wann (ms seit 1970; #460 `status_since`), jedes Bild nachgeführt.
     status_since: HashMap<u64, (&'static str, u64)>,
+    /// Welle 3 (#462).
+    pub(super) w3: wave3::State,
 }
 
 impl McpState {
@@ -471,6 +485,11 @@ fn planning_log_info(tool: &str, args: &Value) -> String {
         "transition_ticket" => format!("{} -> {}", s("ticket"), s("status")),
         // #554 Teil B: Sammel-Anlegen nur mit Projekt und Anzahl, Zeiteinträge über ihre Kennung (eine Zahl)
         "create_tickets" => format!("{} ({} items)", s("project"), args.get("items").and_then(|v| v.as_array()).map_or(0, |a| a.len())),
+        "bulk_update_tickets" => match args["tickets"].as_array() {
+            Some(t) => mcp::short(&t.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "), 120),
+            None => "query".to_string(),
+        },
+        "list_time_entries" => format!("{} – {}", args["from"].as_str().unwrap_or(""), args["to"].as_str().unwrap_or("")),
         "update_time_entry" | "delete_time_entry" => format!("entry {}", args.get("entry").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default()),
         "unlink_ticket" => match args.get("link") {
             Some(l) => format!("{} link {}", s("ticket"), l.to_string().trim_matches('"')),
@@ -1050,6 +1069,8 @@ impl App {
         // Modus (Expertenmodus des Todo-Reiters) veröffentlichen; auch wenn der Reiter noch nie offen war, steht er in der Datenbank.
         self.plan.ensure_loaded(self.db.as_ref());
         mcp::EXPERT.store(self.plan.expert, std::sync::atomic::Ordering::Relaxed);
+        // Not-Aus (#462): aus den Einstellungen, damit er nach einem Neustart vor dem ersten Aufruf gilt.
+        crate::agent_calls::limits::set_stopped(self.settings.agents_stopped);
     }
 
     /// Pro Frame: Stufe veröffentlichen, wartende Aufrufe prüfen, neue Anfragen abarbeiten.
@@ -1141,7 +1162,7 @@ impl App {
                         }
                         crate::editor_svc::tools::format_reply(&Default::default(), op, &crate::editor_svc::format_job::Done::Cancelled)
                     }
-                    Some(done) => self.mcp_format_finish(ctx, doc, op, rev, done),
+                    Some(done) => self.mcp_format_finish(ctx, doc, op, rev, done, wave3::is_dry(&p.args)),
                 };
                 self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r);
                 continue;
@@ -1149,6 +1170,14 @@ impl App {
             if let Pend::Smart { job, doc } = &p.kind {
                 let (job, doc) = (*job, *doc);
                 match self.mcp_smart_done(ctx, &p, job, doc) {
+                    None => self.mcp.pending.push(p),
+                    Some(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r),
+                }
+                continue;
+            }
+            if let Pend::Wave3(_) = &p.kind {
+                let mut p = p;
+                match self.wave3_step(ctx, &mut p) {
                     None => self.mcp.pending.push(p),
                     Some(r) => self.mcp_finish(&p.reply, &p.tool, &p.args, p.caller, p.how, p.req.clone(), r),
                 }
@@ -1250,7 +1279,7 @@ impl App {
                 Ok(()) => {
                     // Nicht zuzuordnender (losgelöster) Absender: gilt für die Prüfungen dieses Aufrufs (`chain_blocked`).
                     self.mcp.unattributable = how == "orphan";
-                    let out = self.mcp_call(ctx, &tool, &args, caller, how, &reply);
+                    let out = self.wave3_call(ctx, &tool, &args, caller, how, &reply);
                     self.mcp.unattributable = false;
                     out
                 }
@@ -1263,6 +1292,8 @@ impl App {
             self.mcp.cur_cancel = None;
             self.mcp.cur_tools = None;
         }
+        // Nacharbeit und Befehlsfolgen (#462): nach den Wartenden, damit fertige Antworten noch in diesem Bild hinausgehen.
+        self.poll_wave3(ctx);
         if !self.mcp.pending.is_empty() {
             // Hintergrund-Befehle der Chats (#355, Frist in Tagen) laufen oft lange: dort reicht ein langsamerer Takt.
             let soon = Instant::now() + Duration::from_secs(24 * 3600);
@@ -1370,10 +1401,13 @@ impl App {
             (_, t) if crate::calendar::agent::TOOLS.contains(&t) => crate::calendar::agent::log_info(t, args),
             // Bildgenerierung (#484): Kurzprompt bzw. Kennung, nie Bilddaten.
             (_, t) if crate::imagegen::agent::TOOLS.contains(&t) => crate::imagegen::agent::log_info(t, args),
+            (_, t) if crate::agent_calls::TOOLS.contains(&t) => crate::agent_calls::log_info(t, args),
             // PDF-Werkzeuge (#524, Security-Review 3.11.0 N7): Werkzeug, Zahl und Namen der Dateien (ohne Ordner).
             (_, crate::pdf_tools::agent::NAME) => crate::pdf_tools::agent::log_info(args),
             _ => String::new(),
         };
+        // Vorschau (#462): im Protokoll als solche erkennbar.
+        let info = if wave3::is_dry(args) { format!("[dry run] {info}") } else { info };
         let (log_how, model) = self.log_origin(how, caller);
         let project = self.log_project(tool, args);
         // Schema-Änderung eines Agenten (#545): Gegenbefehle für „Rückgängig“ im Aufrufprotokoll (`mcp_app_command`).
@@ -1426,7 +1460,7 @@ impl App {
         }
         // Der Chat ist selbst der Agent (#460): Besitz und Fragen hängen an ihm.
         self.mcp.own.cur_agent = Some(owner::AgentId::Session(chat));
-        if let Out::Now(r) = self.mcp_call(ctx, tool, args, Some(chat), "chat", &tx) {
+        if let Out::Now(r) = self.wave3_call(ctx, tool, args, Some(chat), "chat", &tx) {
             self.mcp_finish(&tx, tool, args, Some(chat), "chat", None, r);
         }
         self.mcp.own.cur_agent = None;
@@ -1563,7 +1597,7 @@ impl App {
                 if q.is_empty() {
                     return Out::Now(Err(er("bad_args", tr("query fehlt", "query is missing"))));
                 }
-                let max = args.get("max_results").and_then(|m| m.as_u64()).unwrap_or(20).clamp(1, 50) as usize;
+                let max = if self.mcp.w3.env.all_hits { 200 } else { args.get("max_results").and_then(|m| m.as_u64()).unwrap_or(20).clamp(1, 50) as usize };
                 // Plattenzugriff: nicht in der UI-Schleife.
                 let (reply2, tool2, args2) = (reply.clone(), tool.to_string(), args.clone());
                 let req_id = self.mcp.cur_req.clone();
@@ -1606,6 +1640,11 @@ impl App {
                 let force = args.get("ignore_memory_warning").and_then(|v| v.as_bool()).unwrap_or(false);
                 Out::Now(self.mcp_llama_load(&server, &model, force, caller, how, false))
             }
+            // Welle 3 (#462): Diagnose und Bestätigung.
+            crate::agent_calls::diag::COLLECT => self.mcp_collect_diagnostics(ctx, args, caller, how, reply),
+            crate::agent_calls::diag::HEALTH => self.mcp_health_check(ctx, args, caller, how, reply),
+            crate::agent_calls::diag::WSL => self.mcp_wsl_status(ctx, args, caller, how, reply),
+            crate::agent_calls::confirm::NAME => self.mcp_request_confirmation(ctx, args, caller, how, reply),
             "cleanup_sizes" => Out::Now(Ok(self.cleanup_sizes_json())),
             // PDF-Werkzeuge (#524): Stufe Steuern, nur neue Dateien, nie Schützen/Entsperren/Schwärzen/Signieren.
             crate::pdf_tools::agent::NAME => self.mcp_pdf_tool(ctx, args, caller, how, reply, tool),
@@ -1679,6 +1718,12 @@ impl App {
                 }
                 Err(e) => Out::Now(Err(e)),
             },
+            // Dateien in WSL (#462): Prüfung, Laden und Schreiben im Hintergrund; sonst der gewöhnliche Weg darunter.
+            "editor_open" | "editor_save" if self.wave3_is_wsl(tool, args) => match self.mcp_editor_wsl(ctx, tool, args, caller, how, reply) {
+                Some(out) => out,
+                None => Out::Now(Err(er("internal", "wsl"))),
+            },
+            crate::agent_calls::respath::NAME => self.mcp_resolve_path(ctx, args, caller, how, reply),
             t if crate::editor_svc::tools::TOOLS.contains(&t) => Out::Now(self.editor_unlocked(args, caller, how).and_then(|hidden| {
                 // `window_id` (#574): nur `editor_open` zeigt etwas; geprüft auch ohne `show`, aber erst nach dem Schalter
                 // „Agenten dürfen Dateien öffnen“ (ist er aus, lehnt `mcp_editor` mit `forbidden` ab).
@@ -1699,6 +1744,9 @@ impl App {
             "queue_prompt" => Out::Now(self.mcp_queue(args, caller)),
             "rename_session" => Out::Now(self.mcp_rename(args, caller)),
             "focus_session" => Out::Now(self.mcp_focus(ctx, args, caller)),
+            crate::layouts::LIST => Out::Now(self.mcp_list_layouts(caller, how)),
+            crate::layouts::SAVE => Out::Now(self.mcp_save_layout(args, caller, how)),
+            crate::layouts::APPLY => Out::Now(self.mcp_apply_layout(ctx, args, caller, how)),
             "close_session" => Out::Now(self.mcp_close(args, caller)),
             // Besitz (#460): Frage an den Nutzer bzw. zurückgeben.
             "request_ownership" => self.mcp_request_ownership(ctx, args, caller, how, reply, tool),
@@ -1747,7 +1795,7 @@ impl App {
                         self.ed.agent_cancel(job);
                         Err(er("not_found", tr("Das Dokument ist nicht mehr offen.", "The document is no longer open.")))
                     }
-                    Ok(_) => self.mcp_smart_finish(ctx, &p.tool, job, doc),
+                    Ok(_) => self.mcp_smart_finish(ctx, &p.tool, job, doc, wave3::is_dry(&p.args)),
                 })
             }
         }
@@ -1850,7 +1898,15 @@ impl App {
                         }
                     }
                     let text = mcp::short(&format!("{}: {}", source.label(lang), c.text), 140);
-                    self.push_toast(text, super::toasts::ToastKind::Info, c.target);
+                    // Mit Rückgängig (#462): derselbe Stapel wie im Schnellmenü des Hauptfensters.
+                    match c.undo {
+                        Some(op) => {
+                            let token = self.plan.quick_push_undo(op);
+                            let action = super::toasts::ToastAction { label: tr("Rückgängig", "Undo").to_string(), token, window: self.wins.cur };
+                            self.push_toast_action(text, super::toasts::ToastKind::Info, c.target, Some(action));
+                        }
+                        None => self.push_toast(text, super::toasts::ToastKind::Info, c.target),
+                    }
                     self.tasks.invalidate();
                     self.plan.invalidate();
                     self.wins.data_gen += 1; // weitere Fenster laden ihre Todo-Ansicht ebenfalls neu
@@ -2103,6 +2159,8 @@ impl App {
                     "env": crate::session_env::exposed(&e.meta.env),
                     // Nicht abgeschickter Text des Nutzers in der Eingabezeile von Claude (#447), ohne Inhalt; null ohne Claude.
                     "input_draft": e.is_claude().then(|| e.input_draft()),
+                    // Eingabezeile (#462): empty/draft/unknown und ob der Nutzer getippt hat, nie der Text.
+                    "input": diag_tools::input_json(e),
                     // Beim Programmstart wiederhergestellt (#455): wann (Sekunden seit 1970) und wie.
                     "restored": e.restored.is_some(),
                     "restored_at": e.restored.map(|r| r.at),
@@ -2971,7 +3029,7 @@ impl App {
         if let Pend::WaitMany { ids, statuses, all, started } = &p.kind {
             return self.wait_many_check(ids, statuses, *all, *started, p.deadline);
         }
-        if let Pend::WaitOut(_) = &p.kind {
+        if let Pend::WaitOut(_) | Pend::Wave3(_) = &p.kind {
             return None;
         }
         // Screenshots hängen an keiner Sitzung (Fenster-Screenshot: Sitzung 0); nur die Frist zählt.
@@ -3017,7 +3075,7 @@ impl App {
                 }
                 None
             }
-            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } | Pend::WaitMany { .. } | Pend::WaitOut(_) | Pend::Owner { .. } => None,
+            Pend::Shot { .. } | Pend::Create { .. } | Pend::AgentRun | Pend::AgentRoot | Pend::Format { .. } | Pend::Job { .. } | Pend::Smart { .. } | Pend::WaitMany { .. } | Pend::WaitOut(_) | Pend::Wave3(_) | Pend::Owner { .. } => None,
             Pend::Run { cmd, prompt0, cwd0, start_abs, max_lines, cmd_shell, started, mark0, nested, zsh } => {
                 let Some(s) = &e.live else { return Some(Err(er("session_not_running", tr("Die Sitzung läuft nicht mehr.", "The session is no longer running.")))) };
                 let (advanced, exit, mark) = {
@@ -3152,7 +3210,7 @@ impl App {
     /// Sitzungen, deren Bereich eine Platzierung für einen Agenten nie verdrängen darf (Review zu #162): eine offene
     /// Freigabe-Frage (Status `approval`) und die Kette des Aufrufers (`chain_blocked`, bei einem Chat auch die Kette, die
     /// seine Runde ausgelöst hat).
-    fn place_protected(&self, caller: Option<u64>) -> Vec<u64> {
+    pub(in crate::app) fn place_protected(&self, caller: Option<u64>) -> Vec<u64> {
         let origins = caller.and_then(|c| self.entries.get(&c)).and_then(|e| e.chat.as_ref()).map(|c| c.origin_sessions.clone()).unwrap_or_default();
         self.entries
             .iter()
@@ -3488,8 +3546,9 @@ impl App {
     /// `min_left` (sehr schmales Fenster), entfällt die Anzeige. Liefert die rechte Kante für den nächsten Knopf.
     pub(super) fn mcp_title_button(&mut self, ui: &egui::Ui, right: f32, min_left: f32) -> f32 {
         let lang = self.settings.language;
+        // Not-Aus (#462): Chats laufen auch ohne Schnittstelle – angehalten bleibt der Knopf immer sichtbar.
         if self.settings.mcp_level == McpLevel::Off {
-            return right;
+            return if self.settings.agents_stopped { self.stop_title_button(ui, right, min_left) } else { right };
         }
         let active = self.mcp.last.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
         if active {
@@ -3500,7 +3559,7 @@ impl App {
             McpLevel::Manage => ("MCP · ◆", lang.t("verwalten", "manage")),
             _ => ("MCP · ●", lang.t("steuern", "control")),
         };
-        let col = if active { crate::style::brand() } else { crate::style::ui().success };
+        let col = if self.settings.agents_stopped { crate::style::ui().danger } else if active { crate::style::brand() } else { crate::style::ui().success };
         let tip = format!("{}: {}\n{}", lang.t("Agenten-Schnittstelle", "Agent interface"), level_txt, lang.t("Klicken für die Einstellungen", "Click for settings"));
         let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.5), col);
         let w = g.size().x + 20.0;
@@ -3514,7 +3573,7 @@ impl App {
         if resp.clicked() {
             self.open_settings(super::settings_nav::Page::AgentsAccess);
         }
-        r.left() - 4.0
+        self.stop_title_button(ui, r.left() - 4.0, min_left)
     }
 }
 

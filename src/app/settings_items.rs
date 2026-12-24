@@ -811,8 +811,41 @@ fn build() -> Vec<Item> {
         )
         .risky(),
         it(AgentsAccess, "mcp_env_allow", ("Erlaubte Namen", "Allowed names"), ("Muster wie APP_*, *_URL; leer = alle außer gesperrten", "Patterns such as APP_*, *_URL; empty = all but blocked"), &["muster", "pattern", "env", "umgebungsvariablen", "environment variables"], f!(mcp_env_allow)).risky(),
+        it(
+            AgentsAccess,
+            "agents_stopped",
+            ("Agenten anhalten (Not-Aus)", "Stop agents (emergency stop)"),
+            ("Agenten und Chats können nur lesen, Wartendes endet sofort; bleibt nach einem Neustart an, bis du ihn aufhebst", "Agents and chats can only read, waiting calls end at once; stays on after a restart until you release it"),
+            &["not-aus", "notaus", "stopp", "emergency", "stop", "pause", "anhalten"],
+            fm!(agents_stopped),
+        ),
+        it(
+            AgentsAccess,
+            "agent_limit_writes",
+            ("Schreibende Aufrufe je Minute", "Writing calls per minute"),
+            ("Höchstzahl je Agent (0 = keine Grenze)", "Maximum per agent (0 = no limit)"),
+            &["grenze", "limit", "rate"],
+            f!(agent_limit_writes),
+        ),
+        it(
+            AgentsAccess,
+            "agent_limit_sessions",
+            ("Neue Sitzungen je Stunde", "New sessions per hour"),
+            ("Höchstzahl je Agent (0 = keine Grenze)", "Maximum per agent (0 = no limit)"),
+            &["grenze", "limit", "rate", "create_session"],
+            f!(agent_limit_sessions),
+        ),
         it(AgentsAccess, "agent_create_projects", ("Projekte anlegen", "Create projects"), ("Agenten dürfen Projekte anlegen (nur Ticket-Projekte, verknüpft mit ihrem Projekt)", "Agents may create projects (ticket projects only, linked to their project)"), &["projekt", "project", "tickets"], f!(agent_create_projects)).risky(),
         it(AgentsAccess, "agent_delete", ("Löschen", "Delete"), ("Agenten dürfen Tickets/Kommentare löschen (in den Papierkorb; nur Kommentare von Agenten)", "Agents may delete tickets/comments (to the trash; only comments written by agents)"), &["löschen", "delete", "papierkorb", "trash", "tickets", "kommentare", "comments"], f!(agent_delete)).risky(),
+        it(
+            AgentsAccess,
+            "agent_times",
+            ("Agenten dürfen meine Zeiten ändern", "Agents may change my times"),
+            ("Auch von dir erfasste Zeiteinträge (nur ändern, nie löschen); von Agenten erfasste gehen immer", "Time entries you logged, too (change only, never delete); entries logged by agents always work"),
+            &["zeit", "time", "zeiteintrag", "time entry", "tickets"],
+            f!(agent_times),
+        )
+        .risky(),
         it(AgentsAccess, "todo_new_private", ("Neue Karten privat", "New cards private"), ("Neue Karten der Todo-Liste nie für Agenten sichtbar", "New to-do cards never visible to agents"), &["privat", "private", "todo", "karten", "cards"], f!(todo_new_private)).risky(),
         it(
             AgentsAccess,
@@ -829,6 +862,15 @@ fn build() -> Vec<Item> {
         it(AgentsEditor, "agent_edit", ("Agenten dürfen offene Dateien bearbeiten", "Agents may edit open files"), ("Ungespeichert, als „vom Agenten“ markiert, rückgängig machbar", "Unsaved, marked “by agent”, can be undone"), &["editor_edit", "editor", "bearbeiten", "edit"], f!(editor.agent_edit)).risky(),
         it(AgentsEditor, "agent_save", ("Agenten dürfen speichern", "Agents may save"), ("Nur offene Dateien, die es schon gibt; unbenannte Tabs speichert nur du", "Only open files that already exist; only you save untitled tabs"), &["editor_save", "editor", "speichern", "save"], f!(editor.agent_save)).risky(),
         it(AgentsEditor, "agent_format", ("Agenten dürfen formatieren", "Agents may format"), ("format_file (offene Dokumente, im Smart-Modus über den Sprachserver) und fix_all (Korrekturen des Sprachservers); Prüfen und get_diagnostics gehen ab „Nur lesen“ ohne Schalter", "format_file (open documents, in smart mode through the language server) and fix_all (the language server's fixes); validating and get_diagnostics work from “Read only” without a switch"), &["format_file", "fix_all", "get_diagnostics", "editor", "formatieren", "format", "korrekturen", "fixes"], f!(editor.agent_format)).risky(),
+        it(
+            AgentsEditor,
+            "agent_wsl",
+            ("Agenten dürfen WSL-Dateien öffnen", "Agents may open WSL files"),
+            ("Zusätzlich zu Öffnen und Speichern: Dateien in installierten WSL-Distributionen, nie über Verknüpfungen hinaus", "In addition to opening and saving: files in installed WSL distributions, never through links leading out of them"),
+            &["wsl", "linux", "ubuntu", "agent", "mcp", "unc"],
+            f!(editor.agent_wsl),
+        )
+        .risky(),
         it(AgentsEditor, "agent_selections", ("Agenten sehen die Auswahlen", "Agents see the selections"), ("editor_read nennt deine Cursor und Auswahlen (ab „Nur lesen“)", "editor_read reports your cursors and selections (from “Read only”)"), &["editor_read", "editor", "cursor", "auswahl", "selection"], f!(editor.agent_selections)).risky(),
         // ---- Agenten › Einrichten & Systemprompt
         it(

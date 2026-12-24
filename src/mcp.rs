@@ -201,6 +201,7 @@ pub fn default_wait_secs(tool: &str) -> Option<u64> {
         "wait_for_status" => Some(120),
         "wait_for_output" | "run_command" => Some(60),
         "request_ownership" => Some(OWNER_ASK_DEFAULT_SECS),
+        crate::agent_calls::confirm::NAME => Some(crate::agent_calls::confirm::DEFAULT_WAIT),
         "generate_image" => Some(crate::imagegen::agent::DEFAULT_WAIT_SECS),
         _ => None,
     }
@@ -979,7 +980,7 @@ pub fn tools() -> Vec<ToolDef> {
             name: "update_time_entry",
             level: Control,
             group: Group::Expert,
-            description: "Expert mode: change a time entry logged by an agent (origin agent in get_time_entries; any agent): duration, start, work_kind (null removes it) and/or comment. Entries of the user are not available (not_found).",
+            description: "Expert mode: change a time entry logged by an agent (origin agent in get_time_entries; any agent): duration, start, work_kind (null removes it) and/or comment. Entries of the user are not available (not_found) unless the user allowed it (Settings -> Agents -> Access -> \"Agents may change my times\").",
             schema: schema(
                 json!({"entry": {"type": "integer", "description": "Time entry id from get_time_entries"}, "duration": {"type": ["string", "number"]}, "start": {"type": "string"}, "work_kind": {"type": ["string", "null"]}, "comment": {"type": "string"}}),
                 &["entry"],
@@ -991,6 +992,40 @@ pub fn tools() -> Vec<ToolDef> {
             group: Group::Expert,
             description: "Expert mode: delete a time entry logged by an agent. Only when the user allowed it (Settings -> Agents -> Access -> \"Delete\", else forbidden). Entries of the user are not available (not_found). The answer has `undo`: the log_time call that adds the entry again.",
             schema: schema(json!({"entry": {"type": "integer", "description": "Time entry id from get_time_entries"}}), &["entry"]),
+        },
+        ToolDef {
+            name: "bulk_update_tickets",
+            level: Control,
+            group: Group::Expert,
+            description: "Expert mode: make the same changes to up to 100 tickets - given as `tickets` (keys) or `query` (query language, as in search_tickets). `changes` takes the parameters of update_ticket except title, type and rank: fields, description, due, labels, parent, version, milestone, sprint. `transition` {status, fields?} moves them like transition_ticket (workflow rules apply). All or nothing: if one ticket cannot be changed, none is, and details.errors lists the error of every ticket. The user sees one entry and can undo it in one step.",
+            schema: schema(
+                json!({
+                    "tickets": {"type": "array", "items": {"type": "string"}, "maxItems": 100, "description": "Ticket keys, e.g. [\"PAN-1\", \"PAN-2\"]"},
+                    "query": {"type": "string", "description": "Instead of tickets: query that finds at most 100 tickets"},
+                    "changes": {"type": "object", "description": "Changes for every ticket (fields, description, due, labels, parent, version, milestone, sprint)"},
+                    "transition": {"type": "object", "description": "{\"status\": name, \"fields\": {...}} to move every ticket"},
+                    "dry_run": {"type": "boolean", "description": "Check everything and show what would change, but change nothing (default false)"}
+                }),
+                &[],
+            ),
+        },
+        ToolDef {
+            name: "list_time_entries",
+            level: Read,
+            group: Group::Expert,
+            description: "Expert mode: time entries across tickets between two days (from, to: YYYY-MM-DD, inclusive, at most 92 days), optionally of one project, ticket or work_kind. Each entry has ticket, start, minutes, work_kind, comment and origin (user or agent). Totals for all matching entries: total_minutes, by_day, by_ticket. Paging: limit (default 50, at most 200), offset, next_offset.",
+            schema: schema(
+                json!({
+                    "from": {"type": "string", "description": "First day, YYYY-MM-DD"},
+                    "to": {"type": "string", "description": "Last day, YYYY-MM-DD"},
+                    "project": {"type": "string", "description": "Project key"},
+                    "ticket": ticket.clone(),
+                    "work_kind": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "offset": {"type": "integer", "minimum": 0}
+                }),
+                &["from", "to"],
+            ),
         },
         ToolDef {
             name: "restore_ticket",
@@ -1041,6 +1076,7 @@ pub fn tools() -> Vec<ToolDef> {
     .chain(crate::knowledge::agent::defs())
     // ---- Bildgenerierung (#484, 3.11.0): alle vier nur bei Steuern und immer mit dem Schalter image_gen.agents
     .chain(crate::imagegen::agent::defs())
+    .chain(crate::agent_calls::defs())
     .collect()
 }
 
@@ -1063,7 +1099,10 @@ pub fn call_level(name: &str, args: &Value) -> Option<McpLevel> {
 /// Erlaubt die Stufe `level` diesen Aufruf mit seinen Argumenten ([`call_level`])? Ergänzt [`check_access`], das nur
 /// den Namen kennt.
 pub fn check_call_level(name: &str, args: &Value, level: McpLevel) -> Result<(), (String, String)> {
-    match call_level(name, args) {
+    let need = call_level(name, args);
+    // Not-Aus (#462): schon hier, damit jeder Weg ihn beachtet (Verbindung, UI-Schleife, zurückgestellte Aufrufe).
+    crate::agent_calls::limits::check_stop(crate::agent_calls::limits::stopped(), need)?;
+    match need {
         Some(l) if l > level && name == crate::commands::RUN_TOOL => Err(crate::commands::level_error(l)),
         Some(l) if l > level => Err(errors::er(
             "forbidden",
@@ -1085,6 +1124,10 @@ pub mod sysprompt;
 /// als `src/mcp_profiles.rs`.
 #[path = "mcp_profiles.rs"]
 pub mod profiles;
+
+/// MCP-Resources (`paneldeck://…`, #462): Abbildung auf die lesenden Werkzeuge. Die Datei liegt als `src/mcp_resources.rs`.
+#[path = "mcp_resources.rs"]
+pub mod resources;
 
 /// `instructions` für `initialize`: der gerenderte Systemprompt (eigene Datei im Datenordner oder eingebaute Vorlage,
 /// Sprache aus den Einstellungen). Stufe und Modus: von `hub`, wenn bekannt; sonst fragt die Brücke den Hub (`_level`,
@@ -1206,7 +1249,7 @@ pub fn tools_list(hub: HubInfo, profile: &profiles::ToolFilter) -> Vec<Value> {
         .into_iter()
         .filter(|t| hub.level == McpLevel::Off || (t.level <= hub.level && t.group.available(hub.expert)))
         .filter(|t| profile.allows(t.name))
-        .map(|t| json!({"name": t.name, "description": t.description, "inputSchema": handle_schema(t.schema)}))
+        .map(|t| json!({"name": t.name, "description": t.description, "inputSchema": crate::agent_calls::external_schema(t.name, t.schema)}))
         .collect()
 }
 
@@ -1230,7 +1273,7 @@ pub fn dispatch(msg: &Value, hub: HubInfo) -> Dispatch {
                 id,
                 json!({
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": false}},
+                    "capabilities": {"tools": {"listChanged": false}, "resources": {"subscribe": false, "listChanged": false}},
                     "serverInfo": {"name": "paneldeck", "version": env!("CARGO_PKG_VERSION")},
                     "instructions": initialize_instructions(hub),
                 }),
@@ -1243,12 +1286,17 @@ pub fn dispatch(msg: &Value, hub: HubInfo) -> Dispatch {
             let Some(name) = p.get("name").and_then(|n| n.as_str()) else {
                 return Dispatch::Reply(err(id, -32602, "params.name is missing"));
             };
+            if name.starts_with(resources::PREFIX) {
+                return Dispatch::Reply(err(id, -32602, "Unknown tool"));
+            }
             // Unbekanntes Werkzeug und `arguments` kein Objekt (#460, Detail 15): kein JSON-RPC-Fehler mehr, sondern ein
             // Werkzeugfehler mit Grund und Hinweis (`not_found`/`unknown_tool`, `bad_args`/`arguments_not_object`), den
             // der Hub nach Stufe und Modus meldet – so sieht ihn das Modell, und bei „Aus“ bleibt es `mcp_disabled`.
             let args = p.get("arguments").cloned().unwrap_or_else(|| json!({}));
             Dispatch::Call { id, name: name.to_string(), args }
         }
+        // Resources (#462): wie ein Werkzeugaufruf über den Hub, `bridge_call` erkennt sie am Namen.
+        resources::LIST | resources::READ | resources::TEMPLATES => Dispatch::Call { id, name: method.to_string(), args: msg.get("params").cloned().unwrap_or_else(|| json!({})) },
         _ => Dispatch::Reply(err(id, -32601, &format!("Method not found: {method}"))),
     }
 }
@@ -1556,6 +1604,9 @@ fn progress_ticker(token: Value, stdout: Arc<Mutex<std::io::Stdout>>) -> (std::s
 /// Zeitpunkt und Dauer – auch bei Fehlern (`hub_not_running` & Co.); dazu die Start-Kennung des Hubs und Hinweise in der
 /// Prompt-Sprache (#460). `ctl`: Abbruch über `notifications/cancelled`.
 fn bridge_call(dir: &std::path::Path, id: Value, name: &str, args: &Value, caller: Option<u64>, key: Option<&str>, ctl: Option<&crate::hooks::CallCtl>) -> Value {
+    if name.starts_with(resources::PREFIX) {
+        return resources::answer(id, name, args, &|tool, a| crate::hooks::call_mcp_hub(dir, tool, a, caller, key, Some(&new_request_id()), ctl).result);
+    }
     let request_id = new_request_id();
     let started = std::time::Instant::now();
     let r = crate::hooks::call_mcp_hub(dir, name, args, caller, key, Some(&request_id), ctl);
@@ -2121,8 +2172,9 @@ mod tests {
     }
 
     const SIMPLE_TOOLS: [&str; 2] = ["add_todo", "set_todo_done"];
-    const EXPERT_READ: [&str; 11] = ["list_projects", "get_project", "search_tickets", "get_ticket", "get_time_entries", "list_sprints", "get_sprint", "list_versions", "maintenance_report", "get_board", "export_project"];
-    const EXPERT_WRITE: [&str; 12] = [
+    const EXPERT_READ: [&str; 12] = ["list_time_entries", "list_projects", "get_project", "search_tickets", "get_ticket", "get_time_entries", "list_sprints", "get_sprint", "list_versions", "maintenance_report", "get_board", "export_project"];
+    const EXPERT_WRITE: [&str; 13] = [
+        "bulk_update_tickets",
         "create_ticket",
         "update_ticket",
         "transition_ticket",

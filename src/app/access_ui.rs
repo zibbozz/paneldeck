@@ -38,11 +38,15 @@ impl App {
         use super::settings_items::{block, srow};
         let lang = cx.lang;
         let mut dirty_settings = false;
+        dirty_settings |= self.stop_settings_ui(ui, cx);
         srow(ui, cx, "agent_create_projects", |ui| {
             dirty_settings |= style::toggle(ui, &mut self.settings.agent_create_projects).changed();
         });
         srow(ui, cx, "agent_delete", |ui| {
             dirty_settings |= style::toggle(ui, &mut self.settings.agent_delete).changed();
+        });
+        srow(ui, cx, "agent_times", |ui| {
+            dirty_settings |= style::toggle(ui, &mut self.settings.agent_times).changed();
         });
         srow(ui, cx, "todo_new_private", |ui| {
             dirty_settings |= style::toggle(ui, &mut self.settings.todo_new_private).changed();

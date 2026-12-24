@@ -307,6 +307,7 @@ impl App {
     pub(in crate::app) fn agent_view(&self, caller: Option<u64>, how: &str) -> crate::access::AgentView {
         let (m, who) = self.access_for(caller, how);
         let mut v = m.view(who, self.settings.agent_create_projects, self.settings.agent_delete);
+        v.may_change_times = self.settings.agent_times;
         // Terminal-Verknüpfungen nennen nur Sitzungen, die der Agent sieht (Review 3.2.0).
         v.sessions = Some(self.visible_sessions(caller, how));
         v

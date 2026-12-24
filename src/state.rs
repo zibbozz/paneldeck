@@ -211,6 +211,14 @@ pub struct Settings {
     pub agent_create_projects: bool,
     /// Agenten dürfen Tickets und eigene Kommentare in den Papierkorb legen (#386, Standard aus; nur mit Steuern).
     pub agent_delete: bool,
+    /// Agenten dürfen Zeiteinträge des Nutzers ändern (#462, Standard aus; nur mit Steuern im Projekt, nie löschen).
+    pub agent_times: bool,
+    /// Not-Aus (#462): Agenten und Chats dürfen nur lesen, bis der Nutzer ihn aufhebt. Übersteht einen Neustart.
+    pub agents_stopped: bool,
+    /// Höchstens so viele schreibende Aufrufe je Minute und Agent (#462; 0 = keine Grenze).
+    pub agent_limit_writes: u32,
+    /// Höchstens so viele neue Sitzungen je Stunde und Agent (#462; 0 = keine Grenze).
+    pub agent_limit_sessions: u32,
     /// Neue Todo-Karten sind privat (#386, Standard aus).
     pub todo_new_private: bool,
     /// Systemnotizen (von Agenten oder Paneldeck angelegte Karten/Tickets) in den Listen zeigen (#386, Standard an).
@@ -505,6 +513,10 @@ impl Default for Settings {
             agent_general: crate::access::AgentAccess::AS_BEFORE,
             agent_create_projects: false,
             agent_delete: false,
+            agent_times: false,
+            agents_stopped: false,
+            agent_limit_writes: 0,
+            agent_limit_sessions: 0,
             todo_new_private: false,
             show_system_notes: true,
             mcp_prompt_lang: Lang::En,

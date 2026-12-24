@@ -365,7 +365,7 @@ impl App {
                 ui.weak(lang.t("Noch keine Vorlagen.", "No templates yet."));
             }
             // Viele Vorlagen: Liste scrollt, Speichern bleibt sichtbar (#241).
-            let list_h = (dialog_body_height(ctx) - 110.0).max(100.0);
+            let list_h = (dialog_body_height(ctx) - 330.0).max(100.0);
             egui::ScrollArea::vertical().id_salt("tpl_list").max_height(list_h).min_scrolled_height(list_h).show(ui, |ui| {
                 for i in 0..self.templates.len() {
                     let t = &mut self.templates[i];
@@ -401,6 +401,7 @@ impl App {
                 }
             });
             ui.label(RichText::new(lang.t("Tipp: Einzelne Ordner speicherst du per Rechtsklick → „Als Vorlage speichern“. Gleicher Name überschreibt.", "Tip: save single folders via right-click → “Save as template”. Same name overwrites.")).small().color(style::dim(ui)));
+            self.layouts_section(ui, actions);
         });
         if changed {
             templates::save(&self.dir, &self.templates);

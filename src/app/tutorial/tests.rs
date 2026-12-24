@@ -203,7 +203,7 @@ fn home(s: Spot) -> Home {
         ClaudeBudget => Home::Settings(Page::ClaudeCosts),
         TabShortcuts => Home::Settings(Page::Shortcuts),
         TabProfiles => Home::Settings(Page::TerminalProfiles),
-        McpLevel | McpManage | McpSessionEnv | AgentAccess => Home::Settings(Page::AgentsAccess),
+        McpLevel | McpManage | McpSessionEnv | AgentAccess | McpStop => Home::Settings(Page::AgentsAccess),
         McpRegister | McpSysprompt | McpToolsProfile => Home::Settings(Page::AgentsSetup),
         McpLog | McpUndo => Home::Settings(Page::AgentsLog),
         DataBackups => Home::Settings(Page::DataBackup),
@@ -691,6 +691,24 @@ fn manage_step_points_at_the_fourth_level_button() {
         assert_eq!(level, crate::mcp::McpLevel::Off, "nur Anzeigen setzt nichts");
     }
     marks::begin_frame(false, None);
+}
+
+/// #462 (3.18.0): Der Schritt zum Not-Aus folgt im Kapitel MCP auf „Zugriff je Projekt“, ist neu in 3.18.0 und nennt, was
+/// der Not-Aus nicht tut (laufende Befehle) und wie lange eine Bestätigung gilt.
+#[test]
+fn stop_step_follows_the_access_step() {
+    let s = step("mcp.stop");
+    assert_eq!((s.since, s.spot), ("3.18.0", Some(Spot::McpStop)));
+    let mcp: Vec<&str> = steps::tour("mcp").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = |id: &str| mcp.iter().position(|s| *s == id);
+    assert_eq!(at("mcp.stop"), at("mcp.access").map(|i| i + 1), "{mcp:?}");
+    assert!(steps::whats_new_steps("3.12.1", "3.18.0").iter().any(|s| s.id == "mcp.stop"));
+    assert!(!steps::whats_new_steps("3.18.0", "3.18.0").iter().any(|s| s.id == "mcp.stop"));
+    for (lang, text) in [(Lang::De, s.body.de), (Lang::En, s.body.en)] {
+        for word in [lang.t("Neustart", "restart"), lang.t("laufen weiter", "keep running"), lang.t("„Zulassen“", "“Allow”"), lang.t("5 Minuten", "5 minutes")] {
+            assert!(text.contains(word), "{lang:?}: nennt {word}: {text}");
+        }
+    }
 }
 
 /// #545 (3.12.0): Der Schritt „Agenten-Änderungen rückgängig machen“ folgt im Kapitel MCP direkt auf das Aufrufprotokoll,

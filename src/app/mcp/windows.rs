@@ -39,7 +39,7 @@ fn window_not_found(window: u64) -> (String, String) {
 
 impl App {
     /// Zielfenster eines Aufrufs: `window_id`, sonst das Fenster des Aufrufers. Vor jeder Wirkung aufrufen.
-    pub(super) fn mcp_window(&self, args: &Value, caller: Option<u64>) -> Result<u64, (String, String)> {
+    pub(in crate::app) fn mcp_window(&self, args: &Value, caller: Option<u64>) -> Result<u64, (String, String)> {
         self.agent_window(window_arg(args)?, caller).map_err(window_not_found)
     }
 

@@ -492,6 +492,17 @@ pub fn draft_verdict(typed: bool, since_ms: u64, seen: Option<bool>) -> (bool, b
     }
 }
 
+/// [`Session::input_line`] ohne Terminal: `seen` = Ergebnis der Bildschirm-Analyse (nur Claude).
+pub fn input_state(typed: bool, since_ms: u64, claude: bool, seen: Option<bool>) -> (&'static str, bool) {
+    let (draft, typed) = if claude { draft_verdict(typed, since_ms, seen) } else { (typed, typed) };
+    match seen {
+        _ if draft => ("draft", typed),
+        Some(true) => ("draft", typed),
+        Some(false) => ("empty", typed),
+        None => ("unknown", typed),
+    }
+}
+
 /// Millisekunden seit dem ersten Aufruf (monotone, billige Uhr für `last_activity`).
 pub fn mono_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -1094,6 +1105,15 @@ impl Session {
             self.user_typed.store(false, Ordering::Relaxed);
         }
         draft
+    }
+
+    /// Zustand der Eingabezeile für Agenten (#462): `empty`, `draft` oder `unknown`, dazu ob der Nutzer seit dem letzten
+    /// Absenden etwas eingegeben hat. Ändert nichts, liefert nie den Text. In einer Shell ist nur bekannt, was der Nutzer
+    /// getippt hat; sonst `unknown`.
+    pub fn input_line(&self, claude: bool) -> (&'static str, bool) {
+        let typed = self.user_typed.load(Ordering::Relaxed);
+        let seen = claude.then(|| crate::claude_input::draft_of(&self.term.lock().unwrap_or_else(|e| e.into_inner()))).flatten();
+        input_state(typed, mono_ms().saturating_sub(self.last_user_input.load(Ordering::Relaxed)), claude, seen)
     }
 
     pub fn take_tee(&self) -> Vec<crate::vtkeys::TeeInput> {
@@ -2070,6 +2090,16 @@ impl Drop for Session {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// #462: Zustand der Eingabezeile – nie ihr Inhalt; ohne Bildschirm-Analyse gilt eine unberührte Zeile als unbekannt.
+    #[test]
+    fn input_state_never_guesses() {
+        assert_eq!(input_state(true, 60_000, false, None), ("draft", true));
+        assert_eq!(input_state(false, 60_000, false, None), ("unknown", false));
+        assert_eq!(input_state(false, 60_000, true, Some(false)), ("empty", false));
+        assert_eq!(input_state(false, 60_000, true, Some(true)).0, "draft");
+        assert_eq!(input_state(false, 60_000, true, None).0, "unknown");
+    }
 
     #[test]
     fn spawn_echo_and_read_grid() {

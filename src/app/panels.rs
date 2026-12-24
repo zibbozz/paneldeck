@@ -806,6 +806,10 @@ impl App {
             v.push((format!("Local AI: {}", view.label(lang)), String::new(), Action::LocalAiGoto(view)));
         }
         v.push((lang.t("Vorlagen …", "Templates …").into(), String::new(), Action::OpenTemplates));
+        // Benannte Layouts des gezeigten Projekts (#462).
+        for l in self.layouts.iter().filter(|l| l.project == self.active_project) {
+            v.push((format!("{} {}", lang.t("Layout anwenden:", "Apply layout:"), l.name), String::new(), Action::LayoutApply(l.id, false)));
+        }
         // PDF-Werkzeuge (#524): das Fenster und jedes Werkzeug einzeln (wie *Werkzeuge → PDF* im Editor).
         v.push((lang.t("PDF-Werkzeuge …", "PDF tools …").into(), String::new(), Action::PdfTools(None)));
         for t in super::pdf_tools_ui::ToolKind::ALL {
@@ -825,6 +829,11 @@ impl App {
             (lang.t("Einstellungen der Sitzung …", "Session settings …").into(), String::new(), Action::OpenSessionSettings(f)),
             (lang.t("Sitzung schließen", "Close session").into(), String::new(), Action::RequestClose(f)),
             (lang.t("Alle Sitzungen des Projekts schließen …", "Close all sessions of the project …").into(), String::new(), Action::CloseAll(closing::CloseScope::Project(self.active_project))),
+            if self.settings.agents_stopped {
+                (lang.t("Agenten fortsetzen (Not-Aus aufheben)", "Resume agents (release the emergency stop)").into(), String::new(), Action::StopAgents(false))
+            } else {
+                (lang.t("Agenten anhalten (Not-Aus)", "Stop agents (emergency stop)").into(), self.binding_text("stop_agents"), Action::StopAgents(true))
+            },
             (lang.t("Alle Sitzungen schließen … (alle Projekte und Fenster)", "Close all sessions … (all projects and windows)").into(), self.binding_text("close_all"), Action::CloseAll(closing::CloseScope::All)),
             (lang.t("Alle Sitzungen durchsuchen", "Search all sessions").into(), self.binding_text("search_all"), Action::OpenGlobalSearch),
             (lang.t("Verlauf als Datei speichern", "Save history to file").into(), String::new(), Action::ExportHistory(f)),

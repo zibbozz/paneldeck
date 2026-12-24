@@ -68,6 +68,10 @@ impl App {
         if let Some((code, _)) = crate::editor_svc::tools::chat_blocked(def.name, bits) {
             return (false, Some(if code == "forbidden" { "switch_off" } else { "not_available" }));
         }
+        // Not-Aus (#462): Schreibendes geht gerade nicht, gleich in welcher Stufe.
+        if self.settings.agents_stopped && def.level >= McpLevel::Control {
+            return (false, Some("emergency_stop"));
+        }
         let off = match def.name {
             "create_project" => !self.settings.agent_create_projects,
             "delete_ticket" | "delete_comment" | "delete_time_entry" => !self.settings.agent_delete,
@@ -127,11 +131,14 @@ impl App {
             "level": access_gate::level_name(self.settings.mcp_level),
             "access": self.access_json(caller, how),
             "mode": if self.plan.expert { "expert" } else { "simple" },
+            "emergency_stop": self.settings.agents_stopped,
+            "limits": {"writes_per_minute": self.settings.agent_limit_writes, "sessions_per_hour": self.settings.agent_limit_sessions},
             "switches": {
                 "close_any_session": self.settings.mcp_close_any,
                 "session_env": self.settings.mcp_session_env,
                 "create_projects": self.settings.agent_create_projects,
                 "delete": self.settings.agent_delete,
+                "change_user_times": self.settings.agent_times,
                 "editor_open": ed & 1 != 0,
                 "editor_edit": ed & 2 != 0,
                 "editor_save": ed & 4 != 0,
@@ -195,7 +202,7 @@ impl App {
                     "hint": self.selfinfo_hint(reason),
                     "short": short_of(def, lang),
                     "description": def.description,
-                    "input_schema": def.schema,
+                    "input_schema": if how == "chat" { def.schema.clone() } else { crate::agent_calls::external_schema(def.name, def.schema.clone()) },
                     "topics": topics,
                 }))
             }

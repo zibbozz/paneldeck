@@ -124,6 +124,12 @@ pub const CHAT_DEFAULT_OFF: &[&str] = &[
     // Editor im Smart-Modus (#397, 3.5.0): Diagnosen, Korrekturen des Sprachservers
     "get_diagnostics",
     "fix_all",
+    // Welle 3 (#462, D20): schreibende Werkzeuge
+    "find_replace",
+    "bulk_update_tickets",
+    "save_layout",
+    "apply_layout",
+    "request_confirmation",
     // Projekte anlegen, Papierkorb, Kommentare von Agenten (#386; dazu ihre Schalter in *Einstellungen → Agenten → Zugriff*)
     "create_project",
     "delete_ticket",
@@ -226,6 +232,15 @@ pub fn set_tool_checked(cfg: &mut LlmModel, name: &str, on: bool) {
     } else if !cfg.disabled_tools.iter().any(|t| t == name) {
         cfg.disabled_tools.push(name.to_string());
     }
+}
+
+/// Meldung des Not-Aus für das Modell (#462).
+pub const STOP_MESSAGE: &str = "The user stopped all agents (emergency stop): only reading tools work. Do not retry; tell the user what is left to do.";
+
+/// Hält der Not-Aus diesen Aufruf eines Chats auf? Alles, was nicht sicher nur liest.
+pub fn stop_blocks(on: bool, call: &ToolCall) -> bool {
+    let reads = super::plan::is_read_only(&call.name) || call.name == crate::commands::RUN_TOOL;
+    on && (!reads || mcp::call_level(&call.name, &call.arguments).is_some_and(|l| l >= McpLevel::Control))
 }
 
 impl ToolPolicy {
@@ -510,9 +525,17 @@ impl ToolPolicy {
         if WINDOW_PARAMS.contains(&name) && !self.checked(WINDOW_SWITCH) {
             hidden.push("window_id");
         }
+        // Seiten für lange Listen (#462) und, wenn der Nutzer `request_confirmation` angehakt hat, die Zusage.
+        let confirm = self.checked(crate::agent_calls::confirm::NAME) && name != crate::agent_calls::confirm::NAME && mcp::tool_level(name).is_some_and(|l| l >= McpLevel::Control);
         if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             for k in hidden {
                 props.remove(k);
+            }
+            if crate::agent_calls::paging::key_of(name).is_some() {
+                props.extend(crate::agent_calls::paging_props());
+            }
+            if confirm {
+                props.insert(crate::agent_calls::confirm::PARAM.into(), serde_json::json!({"type": "string", "description": "From request_confirmation"}));
             }
         }
         schema
@@ -539,6 +562,10 @@ impl ToolPolicy {
     /// Plan-Modus und Freigabe-Frage, ohne Nebenwirkung – mit `forbidden` (Stufe, Schalter, Projekt) bzw. `not_available`
     /// (Zustand) und einer Meldung, die Grund und Weg nennt. Umschalten kann immer nur der Nutzer; das sagt jede Meldung.
     pub fn check_with(&self, call: &ToolCall, sensitive: Option<bool>) -> Result<bool, (ToolStatus, String)> {
+        // Not-Aus (#462): nur noch lesende Werkzeuge, auch bei den eigenen Werkzeugen der Chats.
+        if stop_blocks(crate::agent_calls::limits::stopped(), call) {
+            return Err((ToolStatus::Denied, error_json("forbidden", STOP_MESSAGE)));
+        }
         // Agentenmodus (#328): `run_subagent` nur für den Hauptagenten, ohne Freigabe; Subagenten nur die Werkzeuge ihrer
         // Art. Die Wissensdatenbank (#458) läuft wie jedes Paneldeck-Werkzeug weiter unten (Stufe Lesen, ohne Freigabe;
         // privat und Projekte prüft die Ausführung) – für General-Subagenten ist sie hier gesperrt.
@@ -1433,9 +1460,27 @@ mod tests {
     /// nicht über `more_tools`, beim Aufruf `forbidden` – und je Modell einschaltbar; dann gelten Stufe, Modus und
     /// Schalter wie für jedes andere Werkzeug. Häkchen setzen und wegnehmen geht über `set_tool_checked`.
     #[test]
+    fn the_emergency_stop_blocks_everything_that_writes() {
+        let call = |name: &str, args: serde_json::Value| ToolCall { id: "c".into(), name: name.into(), arguments: args };
+        for (name, args) in [
+            ("send_text", serde_json::json!({"session": 1, "text": "x"})),
+            ("create_ticket", serde_json::json!({})),
+            ("run_command", serde_json::json!({"command": "dir"})),
+            ("write_file", serde_json::json!({"path": "a"})),
+            ("gibt_es_nicht", serde_json::json!({})),
+        ] {
+            assert!(stop_blocks(true, &call(name, args.clone())), "{name}");
+            assert!(!stop_blocks(false, &call(name, args)), "{name}: ohne Not-Aus");
+        }
+        for name in ["list_sessions", "read_terminal", "get_ticket", "whoami"] {
+            assert!(!stop_blocks(true, &call(name, serde_json::json!({"session": 1}))), "{name}: Lesen bleibt");
+        }
+    }
+
+    #[test]
     fn new_tools_are_off_by_default_and_can_be_checked_per_model() {
         assert!(NOT_FOR_CHATS.is_empty(), "derzeit nichts ausgeschlossen: {NOT_FOR_CHATS:?}");
-        assert_eq!(CHAT_DEFAULT_OFF.len(), 49, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574)");
+        assert_eq!(CHAT_DEFAULT_OFF.len(), 54, "14 Zeit/Kalender + format_file + editor_diff + list_save_actions + 2 aus #397 + 4 aus #386 + load_model (#404) + pdf_tool (#524) + 3 aus #460 (request_ownership, release_ownership, cancel_queued) + 3 Wissensdatenbank (#458) + 4 Bildgenerierung (#484) + 3 PDF (#523) + 2 App-Befehle (#527) + get_board, export_project (#554 A) + 6 Ticket-Inhalt (#554 B) + list_windows (#574) + 5 aus Welle 3 (#462: find_replace, bulk_update_tickets, save_layout, apply_layout, request_confirmation)");
         for t in crate::time::agent::TOOLS.iter().chain(crate::calendar::agent::TOOLS.iter()).chain(crate::knowledge::agent::TOOLS.iter()).chain(crate::imagegen::agent::TOOLS.iter()).chain(["format_file", "editor_diff", "list_save_actions", "get_diagnostics", "fix_all", "create_project", "delete_ticket", "update_comment", "delete_comment", "load_model", "pdf_tool", "request_ownership", "release_ownership", "cancel_queued", "pdf_read", "pdf_fill", "pdf_annotate"].iter()) {
             assert!(default_off(t), "{t}");
         }

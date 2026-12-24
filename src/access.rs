@@ -255,6 +255,7 @@ impl AccessMap {
             },
             may_create_projects,
             may_delete,
+            may_change_times: false,
             sessions: None,
         }
     }
@@ -280,6 +281,8 @@ pub struct AgentView {
     pub may_create_projects: bool,
     /// Schalter „Löschen“ (in den Papierkorb).
     pub may_delete: bool,
+    /// Schalter „Agenten dürfen meine Zeiten ändern“ (#462; setzt die App).
+    pub may_change_times: bool,
     /// Sitzungen, die der Agent sieht (Review 3.2.0: Terminal-Verknüpfungen nennen nur diese); `None` = keine Grenze
     /// (Tests, interne Aufrufe). Die App setzt sie immer.
     pub sessions: Option<std::collections::HashSet<u64>>,
@@ -423,6 +426,15 @@ const OWN_TOOLS: &[&str] = &[
     "list_sessions",
     // Offene Fenster (#574): nur Nummer, Reiter und Vordergrund, nie Titel oder Projekte.
     "list_windows",
+    // Benannte Layouts (#462): filtern und prüfen das Projekt des Layouts selbst.
+    crate::layouts::LIST,
+    crate::layouts::SAVE,
+    crate::layouts::APPLY,
+    // Diagnose und Bestätigung (#462): zählen nur Sichtbares bzw. prüfen den geplanten Aufruf selbst.
+    "collect_diagnostics",
+    "health_check",
+    "wsl_status",
+    "request_confirmation",
     "screenshot",
     "create_session",
     "list_processes",
@@ -451,6 +463,7 @@ pub fn tool_scope(tool: &str, args: &Value) -> ToolScope {
         t if SESSION_TOOLS.contains(&t) => ToolScope::Session,
         "get_usage" if has_session => ToolScope::Session,
         "wait_for_output" if has_session => ToolScope::Session,
+        "resolve_path" if has_session => ToolScope::Session,
         t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) || crate::knowledge::agent::TOOLS.contains(&t) => ToolScope::Own,
         _ => ToolScope::General,
     }
@@ -699,7 +712,7 @@ mod tests {
     #[test]
     fn every_tool_is_classified_and_unknown_tools_fall_into_general() {
         use serde_json::json;
-        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "pdf_tool", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates"];
+        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "pdf_tool", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates", "resolve_path"];
         for def in crate::mcp::tools() {
             let n = def.name;
             let explicit = SESSION_TOOLS.contains(&n)

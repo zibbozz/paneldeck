@@ -162,6 +162,8 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         "create_tickets" => ("Bis zu 100 Tickets auf einmal anlegen (alles oder nichts, mit Kommentaren und Verknüpfungen).", "Create up to 100 tickets at once (all or nothing, with comments and links)."),
         "clone_ticket" => ("Ticket klonen (optional mit Kind-Tickets, Verknüpfungen und Kommentaren).", "Clone a ticket (optionally with subtasks, links and comments)."),
         "unlink_ticket" => ("Verknüpfung eines Tickets lösen (Antwort mit undo).", "Remove a link of a ticket (the answer has undo)."),
+        "bulk_update_tickets" => ("Dieselben Änderungen an bis zu 100 Tickets, ganz oder gar nicht.", "The same changes to up to 100 tickets, all or nothing."),
+        "list_time_entries" => ("Zeiteinträge mehrerer Tickets in einem Zeitraum, mit Summen.", "Time entries across tickets in a period, with totals."),
         "update_time_entry" => ("Von einem Agenten erfassten Zeiteintrag ändern.", "Change a time entry logged by an agent."),
         "delete_time_entry" => ("Von einem Agenten erfassten Zeiteintrag löschen (nur mit dem Schalter zum Löschen).", "Delete a time entry logged by an agent (needs the user's switch)."),
         "restore_ticket" => ("Ticket aus dem Papierkorb holen.", "Restore a ticket from the trash."),
@@ -173,6 +175,7 @@ pub fn short_desc(name: &str) -> Option<(&'static str, &'static str)> {
         n if crate::time::agent::TOOLS.contains(&n) => return crate::time::agent::short_desc(n),
         // Bildgenerierung (#484)
         n if crate::imagegen::agent::TOOLS.contains(&n) => return crate::imagegen::agent::short_desc(n),
+        n if crate::agent_calls::TOOLS.contains(&n) => return Some(crate::agent_calls::short_desc(n)),
         n => return crate::editor_svc::tools::short_desc(n).or_else(|| crate::calendar::agent::short_desc(n)),
     })
 }

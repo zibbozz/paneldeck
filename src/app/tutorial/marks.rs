@@ -70,6 +70,8 @@ spots! {
     // Knopf „Verwalten“ der Stufe (#527, 3.12.0)
     McpManage = "settings.agents.level.manage",
     AgentAccess = "settings.agents.access",
+    // Not-Aus und Grenzen je Agent (#462, 3.18.0)
+    McpStop = "settings.agents.access.stop",
     McpRegister = "settings.agents.register",
     // Werkzeug-Profil der Registrier-Zeile (#460, 3.7.0)
     McpToolsProfile = "settings.agents.tools_profile",

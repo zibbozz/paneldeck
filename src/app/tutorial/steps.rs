@@ -1833,6 +1833,19 @@ const MCP: &[Step] = &[
         need: None,
     },
     Step {
+        id: "mcp.stop",
+        since: "3.18.0",
+        spot: Some(Spot::McpStop),
+        title: tx("Not-Aus, Grenzen und Bestätigungen", "Emergency stop, limits and confirmations"),
+        body: tx(
+            "Neu: Das Quadrat neben dem MCP-Status in der Fensterleiste hält alle Agenten und Chats auf einmal an: Sie können dann nur noch lesen, Wartendes endet sofort. Der Not-Aus übersteht einen Neustart, und nur du hebst ihn auf. Laufende Befehle und Claude-Sitzungen laufen weiter. Hier kannst du außerdem Grenzen je Agent setzen (standardmäßig aus). Bittet ein Agent vor einem heiklen Schritt um Bestätigung, zeigt eine Karte oben rechts, was genau passieren würde; „Zulassen“ gilt nur einmal, 5 Minuten und nur für diesen Schritt.",
+            "New: the square next to the MCP status in the title bar stops all agents and chats at once: they can then only read, and waiting calls end immediately. The emergency stop survives a restart, and only you release it. Running commands and Claude sessions keep running. Here you can also set limits per agent (off by default). When an agent asks for confirmation before a risky step, a card at the top right shows exactly what would happen; “Allow” is valid once, for 5 minutes and for this step only.",
+        ),
+        prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "mcp.ownership",
         since: "3.7.0",
         spot: Some(Spot::SessionRow),
@@ -2187,7 +2200,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
+pub(super) const TUTORIAL_VERSION: &str = "3.18.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

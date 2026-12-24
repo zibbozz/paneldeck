@@ -2,6 +2,7 @@
 
 mod access;
 mod afford;
+mod agent_calls;
 mod app;
 mod backup;
 mod boxdraw;
@@ -55,6 +56,7 @@ mod query;
 mod search;
 mod session_env;
 mod layout;
+mod layouts;
 mod links;
 // Smart-Modus des Editors (#367): Language-Server-Client, Server-Suche, vertrauenswürdige Ordner.
 mod lsp;

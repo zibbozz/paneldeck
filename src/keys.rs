@@ -39,6 +39,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("mode_time_alt", ""),
     // Alle Sitzungen schließen (#156): standardmäßig ohne Kürzel (leer = keins)
     ("close_all", ""),
+    // Agenten anhalten (#462): standardmäßig ohne Kürzel; hebt den Not-Aus nie auf
+    ("stop_agents", ""),
     // Sitzung neu laden (#169): standardmäßig ohne Kürzel
     ("reload", ""),
     // Editor: Formatieren (#381). Nicht Strg+Alt+Buchstabe – das ist AltGr auf vielen Tastaturen (AltGr+M = µ auf
@@ -244,6 +246,7 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "mode_local_ai" => ("Reiter „Local AI“", "“Local AI” tab"),
         "mode_local_ai_alt" => ("Reiter „Local AI“ (zweite Belegung)", "“Local AI” tab (alternative)"),
         "close_all" => ("Alle Sitzungen schließen", "Close all sessions"),
+        "stop_agents" => ("Agenten anhalten (Not-Aus)", "Stop agents (emergency stop)"),
         "reload" => ("Sitzung neu laden", "Reload session"),
         "ed_format" => ("Editor: JSON/XML formatieren", "Editor: format JSON/XML"),
         "ed_minify" => ("Editor: JSON/XML minifizieren", "Editor: minify JSON/XML"),

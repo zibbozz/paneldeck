@@ -609,7 +609,7 @@ impl App {
     }
 
     /// Wer fragt – so, wie Paneldeck ihn ermittelt hat (nie eine Angabe des Agenten).
-    fn ask_who(&self, agent: &AgentId, lang: Lang) -> String {
+    pub(super) fn ask_who(&self, agent: &AgentId, lang: Lang) -> String {
         match agent {
             AgentId::Session(s) => {
                 let name = self.entries.get(s).map(|e| access_gate::toast_name(&e.display_name())).unwrap_or_default();
@@ -643,6 +643,7 @@ impl App {
     /// Knöpfe sind nicht fokussierbar, keine Taste löst sie aus), reagiert erst nach [`ARM`]; höchstens [`SHOWN_MAX`]
     /// übereinander.
     pub(in crate::app) fn ownership_ui(&mut self, ctx: &egui::Context) {
+        self.mcp.w3.env.cards_y = super::super::titlebar::BAR_HEIGHT + 10.0;
         if self.mcp.own.asks.is_empty() {
             return;
         }
@@ -741,6 +742,7 @@ impl App {
                     ui.label(RichText::new(text).small());
                 });
         }
+        self.mcp.w3.env.cards_y = y + if more > 0 { 20.0 } else { 0.0 };
         // Bis die Knöpfe scharf sind, regelmäßig neu zeichnen (sonst erst bei der nächsten Mausbewegung).
         if rows.iter().any(|r| !r.armed) {
             ctx.request_repaint_after(ARM / 4);
@@ -756,16 +758,21 @@ impl App {
     }
 }
 
+/// Kurzname, sonst die Kennung als Text ("3", #462). Ein gleichnamiger Kurzname geht vor.
+fn handle_or_id(own: &Owners, h: &str) -> Option<u64> {
+    own.resolve(h).or_else(|| h.trim().parse().ok())
+}
+
 /// Kurznamen in `session` und `sessions` durch Kennungen ersetzen (rein). `Err` = der erste unbekannte Kurzname.
 pub(in crate::app) fn resolve_handle_args(own: &Owners, args: &mut Value) -> Result<(), String> {
     if let Some(h) = args.get("session").and_then(|s| s.as_str()).map(str::to_string) {
-        let id = own.resolve(&h).ok_or(h)?;
+        let id = handle_or_id(own, &h).ok_or(h)?;
         args["session"] = json!(id);
     }
     if let Some(list) = args.get_mut("sessions").and_then(|s| s.as_array_mut()) {
         for e in list.iter_mut() {
             if let Some(h) = e.as_str().map(str::to_string) {
-                *e = json!(own.resolve(&h).ok_or(h)?);
+                *e = json!(handle_or_id(own, &h).ok_or(h)?);
             }
         }
     }

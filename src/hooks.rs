@@ -1135,6 +1135,9 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         return reply(s, mcp_err_r("busy", "too_many_requests", crate::state::t("Zu viele gleichzeitige Anfragen", "Too many concurrent requests")));
     }
+    // Nachsichtige Eingaben (#462): zuerst in die Form des Schemas bringen; alle Prüfungen sehen nur noch diese Form.
+    let norm = crate::agent_calls::aliases::for_tool(tool, &args);
+    let args = norm.as_ref().map_or(args, |n| Value::Object(n.args.clone()));
     // Werkzeuge mit lesender und schreibender Form (`format_file`, #381): Stufe nach den Argumenten.
     if let Err((code, message)) = mcp::check_call_level(tool, &args, level) {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -1177,7 +1180,12 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match rrx.recv_timeout(left.min(HEARTBEAT)) {
-                Ok(Ok(result)) => break json!({"ok": true, "result": result}),
+                Ok(Ok(mut result)) => {
+                    if let Some(n) = &norm {
+                        n.report(&mut result);
+                    }
+                    break json!({"ok": true, "result": result});
+                }
                 Ok(Err((code, message))) => break mcp_err(&code, &message),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready")),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left <= HEARTBEAT => {

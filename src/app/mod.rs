@@ -59,6 +59,8 @@ mod env_ui;
 use env_ui::env_locked_text;
 // Editor-Reiter (#54): Einstellungen, MCP-Werkzeuge, Plattenänderungen, --edit, Explorer-Eintrag, Suche in Dateien.
 mod editor_services;
+mod editor_wsl;
+mod layouts_ui;
 mod langpack_ui;
 mod editor_search_ui;
 pub(crate) mod folder_picker;
@@ -498,6 +500,12 @@ enum Action {
     /// Aktionen beim Speichern (#383) aus der Befehls-Palette.
     SaveActions(SaPaletteCmd),
     OpenTemplates,
+    /// Benanntes Layout anwenden (#462); `true` = für einen Agenten (nimmt keinen Fokus, wechselt kein Projekt).
+    LayoutApply(u64, bool),
+    /// Jetzige Anordnung unter diesem Namen speichern (#462).
+    LayoutSave(String),
+    /// Not-Aus ein (`true`) bzw. aufheben (#462).
+    StopAgents(bool),
     OpenCosts,
     /// Fenster „PDF-Werkzeuge“ (#524), optional mit vorgewähltem Werkzeug (Befehls-Palette).
     PdfTools(Option<pdf_tools_ui::ToolKind>),
@@ -1104,6 +1112,8 @@ pub struct App {
     rename: Option<(u64, String)>,
     group_prompt: Option<Prompt>,
     templates: Vec<Template>,
+    /// Benannte Layouts (#462, `layouts.json`).
+    layouts: Vec<crate::layouts::NamedLayout>,
     templates_open: bool,
     tpl_name: String,
     /// Vorlagen-Bibliothek der Seitenleiste (#244), je Fenster.
@@ -1244,6 +1254,8 @@ pub struct App {
     save_actions: save_actions_ui::SaState,
     /// Dienste des Editor-Reiters (#54): Plattenänderungen, Suche in Dateien, `--edit`, Explorer-Eintrag.
     editor_svc: editor_services::EditorServices,
+    /// Gerade speichert ein geprüfter Aufruf eines Agenten in WSL (#462, `editor_wsl`).
+    agent_wsl_save: bool,
     detached: Vec<u64>,
     /// Einstellungsfenster (#395): Seite, Suche, Baum, Lage – je Hub-Fenster.
     settings_nav: settings_nav::Nav,
@@ -1582,6 +1594,7 @@ impl App {
             rename: None,
             group_prompt: None,
             templates: templates::load(&dir),
+            layouts: crate::layouts::load(&dir),
             templates_open: false,
             tpl_name: String::new(),
             tpl: tpl_lib::TplView::default(),
@@ -1686,6 +1699,7 @@ impl App {
             procs: procs_state,
             save_actions: save_actions_state,
             editor_svc: editor_services::EditorServices::from_cli(),
+            agent_wsl_save: false,
             detached: saved.detached.clone(),
             settings_nav: settings_nav::Nav::default(),
             capture_key: None,
@@ -3642,6 +3656,7 @@ impl App {
                 "next" => Action::Cycle(1),
                 "close_all" => Action::CloseAll(closing::CloseScope::All),
                 "reload" => Action::RequestReload(f),
+                "stop_agents" => Action::StopAgents(true),
                 _ => Action::Cycle(-1),
             });
         }
@@ -5028,6 +5043,9 @@ impl App {
                 self.want_focus = None;
                 self.templates_open = true;
             }
+            Action::LayoutApply(id, agent) => self.layout_apply(id, agent),
+            Action::LayoutSave(name) => self.layout_action_save(&name),
+            Action::StopAgents(on) => self.set_agents_stopped(on),
             Action::OpenCosts => self.cost_open = true,
             Action::PdfTools(tool) => {
                 self.want_focus = None;
@@ -5603,6 +5621,7 @@ impl eframe::App for App {
             self.access_dialog_ui(ctx);
             // Besitz-Fragen der Agenten (#460): nicht modal, nimmt nie den Fokus.
             self.ownership_ui(ctx);
+            self.confirm_ui(ctx);
             self.time_overlay(ctx);
         }
         // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.

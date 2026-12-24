@@ -47,6 +47,8 @@ impl BgHost for BgHub<'_> {
     }
 
     fn run(&mut self, id: &str, chat: u64, session: u64, command: &str) -> Result<std::sync::mpsc::Receiver<R>, (String, String)> {
+        // Not-Aus (#462): auch ein schon zugesagter Befehl beginnt nicht mehr.
+        crate::agent_calls::limits::check_stop(self.app.settings.agents_stopped, None)?;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let args = json!({"session": session, "command": command, "timeout_secs": BG_SECS, "max_output_lines": bg_commands::MAX_KEPT_LINES});
         // Anfang der Ausgabe festhalten (wie `run_command`), für `command_output` während des Laufs.
