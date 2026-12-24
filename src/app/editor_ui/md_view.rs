@@ -75,6 +75,18 @@ pub(super) struct MdState {
     tick: u64,
 }
 
+impl MdState {
+    /// Der Text ist der Ansicht gefolgt und auf Zeile `line` stehen geblieben (Kopfzeile einer eingeklappten Stelle).
+    pub(super) fn text_stopped_at(&mut self, line: f32) {
+        self.synced_line = Some(line);
+    }
+
+    #[cfg(test)]
+    pub(super) fn scroll_offset(&self) -> f32 {
+        self.offset
+    }
+}
+
 /// Eingaben des Aufrufers.
 pub(super) struct MdCx<'a> {
     pub lang: Lang,

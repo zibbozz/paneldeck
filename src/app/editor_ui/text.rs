@@ -264,6 +264,24 @@ pub(super) fn vcol(doc: &Document, line: usize, col: usize, tab: usize) -> usize
     if len >= LONG_LINE { col } else { et::visual_col(doc.rope(), line, col, tab) + INLAYS.with(|i| i.borrow().as_ref().map_or(0, |m| m.shift(line, col, len))) }
 }
 
+/// Wie [`vcol`], aber vor den Inlay-Hinweisen (#441), die genau an `col` stehen: Anfang einer Bildschirmzeile (der Hinweis
+/// steht dann als Erstes darin) bzw. Ende der Bildschirmzeile davor.
+pub(super) fn vcol_before(doc: &Document, line: usize, col: usize, tab: usize) -> usize {
+    let len = doc.line_len(line);
+    if len >= LONG_LINE { col } else { et::visual_col(doc.rope(), line, col, tab) + INLAYS.with(|i| i.borrow().as_ref().map_or(0, |m| m.before(line, col))) }
+}
+
+/// Visuelle Spalte, an der die Bildschirmzeile ab Zeichenspalte `start` beginnt.
+fn row_vstart(doc: &Document, line: usize, start: usize, tab: usize) -> usize {
+    if start == 0 { 0 } else { vcol_before(doc, line, start, tab) }
+}
+
+/// Visuelle Spalte für das Ende eines Bereichs in `r`: am Umbruch zählt ein Hinweis nicht mit, der erst die nächste
+/// Bildschirmzeile beginnt.
+fn vcol_end(doc: &Document, r: &Row, col: usize, tab: usize) -> usize {
+    if col == r.end && r.end < doc.line_len(r.line) { vcol_before(doc, r.line, col, tab) } else { vcol(doc, r.line, col, tab) }
+}
+
 /// Zeichenspalte zu einer visuellen Spalte in `line` (sehr lange Zeilen: = `v`, begrenzt). Ein Klick in einen
 /// Inlay-Hinweis (#441) liefert seine Stelle.
 pub(super) fn col_at(doc: &Document, line: usize, v: usize, tab: usize) -> usize {
@@ -306,6 +324,21 @@ impl InlayGuard {
     }
 }
 
+/// `f` mit gesetzten Inlay-Hinweisen ausführen (Tests von Umbruch und Spalten ohne Fenster).
+#[cfg(test)]
+pub(super) fn with_inlays<R>(m: super::smart_marks::Inlays, f: impl FnOnce() -> R) -> R {
+    let _g = InlayGuard::set(Some(std::sync::Arc::new(m)));
+    f()
+}
+
+/// Bildschirmzeilen der Zeile `line` als (Anfang, Ende, visuelle Anfangsspalte) (Tests).
+#[cfg(test)]
+pub(super) fn test_rows(doc: &Document, line: usize, cols: usize, tab: usize) -> Vec<(usize, usize, usize)> {
+    let starts = rows_of(doc, line, Some(cols), tab);
+    let len = doc.line_len(line);
+    starts.iter().enumerate().map(|(i, s)| (*s, starts.get(i + 1).copied().unwrap_or(len), row_vstart(doc, line, *s, tab))).collect()
+}
+
 impl Drop for InlayGuard {
     fn drop(&mut self) {
         INLAYS.with(|i| *i.borrow_mut() = None);
@@ -313,19 +346,32 @@ impl Drop for InlayGuard {
 }
 
 /// Anfänge (Zeichenspalten) der Bildschirmzeilen einer Textzeile bei Umbruch nach `cols` Spalten: bevorzugt nach einem
-/// Leerzeichen, sonst mitten im Wort. Ohne Umbruch (oder sehr lange Zeile): `[0]`.
+/// Leerzeichen, sonst mitten im Wort. Ohne Umbruch (oder sehr lange Zeile): `[0]`. Inlay-Hinweise (#441) belegen Platz
+/// und bleiben bei dem Zeichen, vor dem sie stehen (am Zeilenende beim letzten Wort); in einem Hinweis wird nie umbrochen.
 pub(super) fn rows_of(doc: &Document, line: usize, cols: Option<usize>, tab: usize) -> Vec<usize> {
     let Some(cols) = cols.filter(|c| *c >= 8) else { return vec![0] };
     let len = doc.line_len(line);
-    if len >= LONG_LINE || len <= cols / 2 {
+    if len >= LONG_LINE {
         return vec![0];
     }
+    let hints: Vec<(usize, usize)> = INLAYS.with(|i| i.borrow().as_ref().and_then(|m| m.lines.get(&line)).map(|h| h.iter().map(|h| (h.col, h.width)).collect()).unwrap_or_default());
+    if len + hints.iter().map(|h| h.1).sum::<usize>().div_ceil(2) <= cols / 2 {
+        return vec![0];
+    }
+    let mut hi = 0usize; // nächster Hinweis
+    let mut extra = 0usize; // Breite der Hinweise bisher (Tabs rechnen ohne sie)
     let mut rows = vec![0];
     let mut v = 0usize; // visuelle Spalte ab Zeilenanfang
     let mut row_v = 0usize; // visuelle Spalte, an der die aktuelle Bildschirmzeile beginnt
     let mut last_space: Option<(usize, usize)> = None; // (Spalte nach dem Leerzeichen, visuelle Spalte dort)
     for (i, c) in et::line_slice(doc.rope(), line).chars().enumerate() {
-        let w = et::char_width(c, v, tab);
+        let mut pre = 0usize; // Hinweise vor diesem Zeichen
+        while hi < hints.len() && hints[hi].0 <= i {
+            pre += hints[hi].1;
+            hi += 1;
+        }
+        let w = et::char_width(c, v - extra, tab) + pre;
+        extra += pre;
         if v + w - row_v > cols && i > *rows.last().unwrap_or(&0) {
             match last_space.filter(|(col, _)| *col > *rows.last().unwrap_or(&0)) {
                 Some((col, sv)) => {
@@ -338,11 +384,23 @@ pub(super) fn rows_of(doc: &Document, line: usize, cols: Option<usize>, tab: usi
                 }
             }
             last_space = None;
+            // Ein breiter Hinweis kann auch nach dem Umbruch am Leerzeichen noch nicht passen.
+            if pre > 0 && v + w - row_v > cols && i > *rows.last().unwrap_or(&0) {
+                rows.push(i);
+                row_v = v;
+            }
         }
         v += w;
         if c == ' ' || c == '\t' {
             last_space = Some((i + 1, v));
         }
+    }
+    // Hinweise am Zeilenende: das letzte Wort (sonst das letzte Zeichen) zieht mit in die nächste Bildschirmzeile.
+    let tail: usize = hints[hi..].iter().map(|h| h.1).sum();
+    let start = *rows.last().unwrap_or(&0);
+    if tail > 0 && v + tail - row_v > cols && len > start + 1 {
+        let col = last_space.map(|(c, sv)| (c, sv)).filter(|(c, sv)| *c > start && *c < len && v + tail - sv <= cols).map_or(len - 1, |(c, _)| c);
+        rows.push(col);
     }
     rows
 }
@@ -404,6 +462,9 @@ pub(super) struct SmartMenu {
     pub waiting: bool,
     pub rename_key: String,
     pub fix_key: String,
+    /// Aufruf- und Typhierarchie (#439): (Kürzel, Grund für ausgegraut).
+    pub calls: (String, Option<String>),
+    pub types: (String, Option<String>),
     /// „In allen Dateien rückgängig“ (nach einer Änderung über mehrere Dateien).
     pub undo_multi: bool,
 }
@@ -414,6 +475,8 @@ pub(super) enum SmartPick {
     Rename,
     QuickFix,
     Fix(usize),
+    /// Aufruf- (`false`) bzw. Typhierarchie (`true`) am Cursor (#439).
+    Hierarchy(bool),
     UndoMulti,
 }
 
@@ -892,6 +955,17 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
                 out.smart_pick = Some(SmartPick::QuickFix);
                 ui.close();
             }
+            for (types, label, (key, why)) in [(false, l.t("Aufrufhierarchie", "Call hierarchy"), &m.calls), (true, l.t("Typhierarchie", "Type hierarchy"), &m.types)] {
+                let b = ui.add_enabled(why.is_none(), egui::Button::new(label).shortcut_text(key.as_str()));
+                let b = match why {
+                    Some(w) => b.on_disabled_hover_text(w.as_str()),
+                    None => b,
+                };
+                if b.clicked() {
+                    out.smart_pick = Some(SmartPick::Hierarchy(types));
+                    ui.close();
+                }
+            }
             if m.waiting {
                 ui.label(egui::RichText::new(l.t("Code-Aktionen werden geladen …", "Loading code actions …")).small().color(style::dim(ui)));
             }
@@ -996,7 +1070,7 @@ fn visible_rows(doc: &Document, view: &View, g: &Geo, gap: Option<(usize, usize)
         for (i, s) in starts.iter().enumerate() {
             let end = starts.get(i + 1).copied().unwrap_or(len);
             if y + g.row_h > g.text.top() && y < g.text.bottom() {
-                let vstart = if *s == 0 || g.wrap_cols.is_none() { 0 } else { vcol(doc, line, *s, g.tab) };
+                let vstart = row_vstart(doc, line, *s, g.tab);
                 rows.push(Row { line, start: *s, end, vstart, y, first: i == 0 });
             }
             y += g.row_h;
@@ -1139,7 +1213,7 @@ fn pos_at(doc: &Document, view: &View, g: &Geo, rows: &[Row], p: Pos2) -> (usize
             let len = doc.line_len(line);
             let starts = rows_of(doc, line, g.wrap_cols, g.tab);
             let s = *starts.last().unwrap_or(&0);
-            Row { line, start: s, end: len, vstart: if s == 0 { 0 } else { vcol(doc, line, s, g.tab) }, y: first.y - g.row_h, first: s == 0 }
+            Row { line, start: s, end: len, vstart: row_vstart(doc, line, s, g.tab), y: first.y - g.row_h, first: s == 0 }
         } else {
             *first
         }
@@ -1390,7 +1464,7 @@ pub(super) fn column_rows(doc: &Document, sels: &mut Selections, a: (usize, usiz
             }
             let rs = starts[r];
             let re = starts.get(r + 1).map(|n| n - 1).unwrap_or(len).max(rs);
-            let rv = if rs == 0 { 0 } else { vcol(doc, line, rs, g.tab) };
+            let rv = row_vstart(doc, line, rs, g.tab);
             let base_pos = doc.line_to_char(line);
             let at = |v: usize| base_pos + col_at(doc, line, rv + v, g.tab).clamp(rs, re);
             list.push(Selection { anchor: at(a.2), head: at(b.2), goal: Some(b.2) });
@@ -1644,7 +1718,7 @@ fn vertical(doc: &Document, pos: usize, goal: Option<usize>, n: usize, down: boo
     let mut line = lc.line;
     let mut starts = rows_of(doc, line, g.wrap_cols, g.tab);
     let mut row = starts.iter().rposition(|x| *x <= lc.col).unwrap_or(0);
-    let row_v = if starts[row] == 0 { 0 } else { vcol(doc, line, starts[row], g.tab) };
+    let row_v = row_vstart(doc, line, starts[row], g.tab);
     let gv = goal.unwrap_or_else(|| vcol(doc, line, lc.col, g.tab) - row_v);
     let last = doc.len_lines().saturating_sub(1);
     for _ in 0..n {
@@ -1673,7 +1747,7 @@ fn vertical(doc: &Document, pos: usize, goal: Option<usize>, n: usize, down: boo
     }
     let rs = starts[row];
     let re = starts.get(row + 1).map(|x| x - 1).unwrap_or(doc.line_len(line));
-    let rv = if rs == 0 { 0 } else { vcol(doc, line, rs, g.tab) };
+    let rv = row_vstart(doc, line, rs, g.tab);
     let col = col_at(doc, line, rv + gv, g.tab).clamp(rs, re.max(rs));
     (doc.line_to_char(line) + col, gv)
 }
@@ -2008,7 +2082,7 @@ fn paint_underline(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], ran
         let a = range.start.max(rs) - base;
         let b = range.end.min(re).max(range.start.max(rs)) - base;
         let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
-        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll).max(x0 + g.cw * 0.6);
+        let x1 = g.x_of(r, vcol_end(doc, r, b, g.tab), scroll).max(x0 + g.cw * 0.6);
         let y = r.y + g.row_h - 2.5;
         p.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(1.0_f32, col));
     }
@@ -2027,7 +2101,7 @@ fn paint_squiggle(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], rang
         let a = range.start.max(rs) - base;
         let b = range.end.min(re).max(range.start.max(rs)) - base;
         let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
-        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll).max(x0 + g.cw * 0.6);
+        let x1 = g.x_of(r, vcol_end(doc, r, b, g.tab), scroll).max(x0 + g.cw * 0.6);
         let y = r.y + g.row_h - 2.0;
         if dotted {
             let mut x = x0;
@@ -2078,7 +2152,7 @@ fn paint_write_bar(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], ran
         let a = range.start.max(rs) - base;
         let b = range.end.min(re) - base;
         let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
-        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll);
+        let x1 = g.x_of(r, vcol_end(doc, r, b, g.tab), scroll);
         if x1 > x0 {
             p.rect_filled(Rect::from_min_max(Pos2::new(x0, r.y + g.row_h - 2.5), Pos2::new(x1, r.y + g.row_h - 1.0)), 0.0, col);
         }
@@ -2101,7 +2175,7 @@ fn swatch_rects(doc: &Document, g: &Geo, rows: &[Row], scroll: f32, list: &[supe
         let Some(r) = rows.iter().rfind(|r| r.line == lc.line && r.start <= lc.col && lc.col <= r.end) else { continue };
         let end_col = lc.col + s.range.len();
         let x0 = g.x_of(r, vcol(doc, r.line, lc.col, g.tab), scroll);
-        let x1 = g.x_of(r, vcol(doc, r.line, end_col.min(r.end), g.tab), scroll);
+        let x1 = g.x_of(r, vcol_end(doc, r, end_col.min(r.end), g.tab), scroll);
         let y = r.y + (g.row_h - side) / 2.0;
         let before_free = lc.col > r.start && doc.char_at(s.range.start - 1) == Some(' ');
         let after = doc.char_at(s.range.end);
@@ -2146,7 +2220,7 @@ fn paint_range(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: 
         let a = range.start.max(rs) - base;
         let b = range.end.min(re) - base;
         let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
-        let mut x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll);
+        let mut x1 = g.x_of(r, vcol_end(doc, r, b, g.tab), scroll);
         if range.end > re && last_row {
             x1 += g.cw * 0.6;
         }
@@ -2164,9 +2238,9 @@ fn paint_row(p: &egui::Painter, doc: &Document, g: &Geo, r: &Row, scroll: f32, f
     let line = doc.line(r.line);
     // Inlay-Hinweise (#441) dieser Zeile: schieben die folgenden Zeichen nach rechts.
     let hints: Vec<(usize, usize)> = g.inlays.as_ref().and_then(|m| m.lines.get(&r.line)).map(|v| v.iter().map(|h| (h.col, h.width)).collect()).unwrap_or_default();
-    let line_len = doc.line_len(r.line);
-    let mut hi = hints.iter().take_while(|(c, _)| *c < r.start || (*c == r.start && r.start < line_len)).count();
-    let mut extra = 0usize;
+    // Hinweise der Bildschirmzeilen davor stecken schon in `vstart`; einer genau am Anfang steht als Erstes in dieser.
+    let mut hi = hints.iter().take_while(|(c, _)| *c < r.start).count();
+    let mut extra: usize = hints[..hi].iter().map(|h| h.1).sum();
     // Farben des Servers (#442) über der Syntaxfärbung; veraltete Bereiche durchgestrichen.
     let mut sj = 0usize;
     let mut sem_at = |ci: usize| -> Option<Color32> {
@@ -2178,7 +2252,7 @@ fn paint_row(p: &egui::Painter, doc: &Document, g: &Geo, r: &Row, scroll: f32, f
     };
     if let Some((spans, _)) = sem {
         for s in spans.iter().filter(|s| s.deprecated && s.end > r.start && s.start < r.end) {
-            let (a, b) = (vcol(doc, r.line, s.start.max(r.start), g.tab), vcol(doc, r.line, s.end.min(r.end), g.tab));
+            let (a, b) = (vcol(doc, r.line, s.start.max(r.start), g.tab), vcol_end(doc, r, s.end.min(r.end), g.tab));
             let y = r.y + g.row_h * 0.55;
             p.line_segment([Pos2::new(g.x_of(r, a, scroll), y), Pos2::new(g.x_of(r, b, scroll), y)], Stroke::new(1.0_f32, dim));
         }

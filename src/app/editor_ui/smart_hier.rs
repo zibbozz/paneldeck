@@ -1,6 +1,6 @@
 //! Aufruf- und Typhierarchie (#439, 3.13.0): Reiter *Hierarchie* im linken Bereich neben der Gliederung.
-//! Strg+Alt+H zeigt die Aufrufe des Symbols am Cursor (Aufrufer bzw. Aufgerufene), Strg+Alt+Umschalt+H seine Typen
-//! (Ober- bzw. Untertypen). Die Wurzel bleibt stehen; die erste Ebene kommt sofort, tiefere beim Aufklappen. Zyklen
+//! *Aufrufhierarchie* (Umschalt+Alt+H) zeigt die Aufrufe des Symbols am Cursor (Aufrufer bzw. Aufgerufene),
+//! *Typhierarchie* (ohne Kürzel) seine Typen (Ober- bzw. Untertypen). Die Wurzel bleibt stehen; die erste Ebene kommt sofort, tiefere beim Aufklappen. Zyklen
 //! sind mit ↻ markiert und nicht aufklappbar, höchstens [`MAX_NODES`] Einträge. Einträge außerhalb des Projekts sind
 //! gedimmt, aber aufklappbar. Aufrufstellen stehen als Unterzeilen mit Vorschau darunter. Ein Klick springt über den
 //! Verlauf (Alt+← zurück). Die letzten zehn Wurzeln bleiben als Verlauf.
@@ -179,7 +179,7 @@ impl Hier {
 }
 
 impl EditorUi {
-    /// Hierarchie am Cursor der Gruppe öffnen (Strg+Alt+H bzw. Strg+Alt+Umschalt+H). Liefert einen Hinweis, wenn es nicht
+    /// Hierarchie am Cursor der Gruppe öffnen (Aufrufe bzw. Typen). Liefert einen Hinweis, wenn es nicht
     /// geht.
     pub(crate) fn hier_open(&mut self, g: u64, types: bool, lang: Lang) -> Option<String> {
         let doc = self.panes.groups.get(&g).and_then(|grp| grp.active_tab()).filter(|t| t.diff.is_none()).map(|t| t.doc)?;
@@ -324,8 +324,19 @@ impl EditorUi {
     }
 }
 
+/// Hinweis im leeren Reiter, mit dem eingestellten Kürzel der Aufrufhierarchie (falls belegt).
+fn empty_hint(prefs: &super::EditorPrefs, lang: Lang) -> String {
+    let key = super::menu::key(prefs, lang, "ed_call_hierarchy");
+    let key = if key.is_empty() { String::new() } else { format!(" ({key})") };
+    match lang {
+        Lang::De => format!("Aufrufe{key} oder Typen des Symbols am Cursor zeigen – auch im Kontextmenü des Texts und in der Befehlspalette (Smart-Modus)."),
+        Lang::En => format!("Show the calls{key} or types of the symbol at the cursor – also in the context menu of the text and in the command palette (smart mode)."),
+    }
+}
+
 /// Reiter *Hierarchie*: Kopf (Art, Richtung, Neu laden, Verlauf) und der Baum.
-pub(super) fn panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
+pub(super) fn panel(ui: &mut Ui, ed: &mut EditorUi, prefs: &super::EditorPrefs, lang: Lang, cmds: &mut Vec<Cmd>) {
+    crate::app::tutorial::spot_rect(ui, crate::app::tutorial::Spot::EditorHierarchy, ui.available_rect_before_wrap());
     let dim = style::dim(ui);
     let doc = ed.outline_doc();
     let type_why = doc.and_then(|d| if matches!(ed.smart.state_of(d), State::Running(_)) { ed.hier_unsupported(d, true, lang) } else { None });
@@ -333,7 +344,7 @@ pub(super) fn panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<C
         let msg = if ed.smart.hier.pending.is_some() {
             lang.t("Lädt …", "Loading …").to_string()
         } else {
-            lang.t("Strg+Alt+H: Aufrufe des Symbols am Cursor; Strg+Alt+Umschalt+H: seine Typen (Smart-Modus).", "Ctrl+Alt+H: calls of the symbol at the cursor; Ctrl+Alt+Shift+H: its types (smart mode).").to_string()
+            empty_hint(prefs, lang)
         };
         ui.add(egui::Label::new(RichText::new(msg).small().color(dim)).wrap());
         if let Some(g) = Some(ed.panes.focused) {

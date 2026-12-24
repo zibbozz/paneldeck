@@ -1098,6 +1098,12 @@ impl super::App {
         self.ed.smart.outline.tab = smart_outline::LeftTab::Outline;
     }
 
+    /// Linken Bereich mit dem Reiter „Hierarchie“ einblenden (#439).
+    pub(crate) fn editor_show_hierarchy(&mut self) {
+        self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Hierarchy;
+    }
+
     /// Suchleiste öffnen (mit Ersetzen) bzw. schließen.
     pub(crate) fn editor_find_bar(&mut self, open: bool) {
         if open && !self.ed.find.visible {

@@ -1654,7 +1654,7 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
             .default_width(ed.tree_width)
             .width_range(TREE_MIN..=TREE_MAX)
             .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(Margin::symmetric(8, 8)))
-            .show(ctx, |ui| super::super::panels::fixed_body(ui, |ui| tree_panel(ui, ed, lang, cmds)));
+            .show(ctx, |ui| super::super::panels::fixed_body(ui, |ui| tree_panel(ui, ed, prefs, lang, cmds)));
         ed.tree_width = tree_width_seen(ed.tree_width, r.response.rect.width(), avail);
         let _ = r.response.spot(Spot::EditorTree);
     }
@@ -1841,9 +1841,13 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         return;
     }
     // Brotkrümel (#440): Ordner › Datei › Symbole; nicht in großen Dateien.
-    if cx.prefs.breadcrumbs && !ed.docs.get(&doc_id).is_some_and(|d| d.is_large(cx.prefs)) {
+    // Ausgeschaltet zeigt sie der Schritt des Tutorials in der aktiven Teilung trotzdem (wie die Menüleiste).
+    if menu_bar_shown(cx.prefs.breadcrumbs, focused, wants(Spot::EditorBreadcrumbs)) && !ed.docs.get(&doc_id).is_some_and(|d| d.is_large(cx.prefs)) {
         let r = Rect::from_min_size(body.min, Vec2::new(body.width(), super::breadcrumbs::BAR_H));
         super::breadcrumbs::bar(ui, r, g, doc_id, ed, focused, cx.lang, cmds);
+        if focused {
+            spot_rect(ui, Spot::EditorBreadcrumbs, r);
+        }
         body.min.y += super::breadcrumbs::BAR_H;
     } else {
         ed.crumb_rects.remove(&g);
@@ -1953,6 +1957,8 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         waiting: fix.as_ref().is_some_and(|x| x.1),
         rename_key: super::menu::key(cx.prefs, cx.lang, "ed_rename"),
         fix_key: super::menu::key(cx.prefs, cx.lang, "ed_quick_fix"),
+        calls: (super::menu::key(cx.prefs, cx.lang, "ed_call_hierarchy"), ed.hier_unsupported(doc_id, false, cx.lang)),
+        types: (super::menu::key(cx.prefs, cx.lang, "ed_type_hierarchy"), ed.hier_unsupported(doc_id, true, cx.lang)),
         undo_multi: ed.multi_undo_ready(),
     });
     let ghost = ed.ai_ghost_for(g, doc_id);
@@ -1988,6 +1994,18 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         if let Some(l) = md_show(ui, g, r, ed, doc_id, top.or(Some(0.0)), cx, cmds)
             && let Some(t) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx))
         {
+            // In einer eingeklappten Stelle (#443) hält der Text auf ihrer Kopfzeile an; die Ansicht muss das wissen,
+            // sonst spränge sie im nächsten Bild dorthin zurück und käme nie über die Stelle hinaus.
+            let l = match ed.docs.get(&doc_id) {
+                Some(d) if !d.folds.hidden.is_empty() => {
+                    let at = crate::editor::fold::visible_at_or_above(&d.folds.hidden, l.max(0.0) as usize) as f32;
+                    if let Some(st) = ed.md.get_mut(&doc_id) {
+                        st.text_stopped_at(at);
+                    }
+                    at
+                }
+                _ => l,
+            };
             t.view.set_top(l);
             ui.ctx().request_repaint();
         }
@@ -2000,6 +2018,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         Some(text::SmartPick::Rename) => cmds.push(Cmd::Rename(g)),
         Some(text::SmartPick::QuickFix) => cmds.push(Cmd::QuickFix(g, None)),
         Some(text::SmartPick::Fix(i)) => cmds.push(Cmd::QuickFixPick(i)),
+        Some(text::SmartPick::Hierarchy(types)) => cmds.push(Cmd::Hierarchy(g, types)),
         Some(text::SmartPick::UndoMulti) => cmds.push(Cmd::UndoMulti),
         None => {}
     }
@@ -2711,14 +2730,14 @@ pub(super) fn drop_target(ed: &EditorUi, p: Pos2) -> Option<(PaneDrop, Rect)> {
 }
 
 /// Ordnerbaum mit Kopf; ohne Ordner: Knöpfe und zuletzt geöffnete Ordner.
-fn tree_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
+fn tree_panel(ui: &mut Ui, ed: &mut EditorUi, prefs: &super::EditorPrefs, lang: Lang, cmds: &mut Vec<Cmd>) {
     super::smart_outline::tabs(ui, ed, lang);
     if ed.smart.outline.tab == super::smart_outline::LeftTab::Outline {
         super::smart_outline::panel(ui, ed, lang, cmds);
         return;
     }
     if ed.smart.outline.tab == super::smart_outline::LeftTab::Hierarchy {
-        super::smart_hier::panel(ui, ed, lang, cmds);
+        super::smart_hier::panel(ui, ed, prefs, lang, cmds);
         return;
     }
     ui.horizontal(|ui| {

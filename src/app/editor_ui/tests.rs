@@ -251,6 +251,60 @@ fn rows_wrap_at_spaces_and_fall_back_to_hard_breaks() {
     assert_eq!(super::text::rows_of(&d, 0, None, 4), vec![0], "ohne Umbruch");
 }
 
+/// #441 (3.13.0): Der Zeilenumbruch rechnet Inlay-Hinweise mit ein; ein Hinweis wird nie geteilt und bleibt bei dem
+/// Zeichen, vor dem er steht (am Zeilenende beim letzten Wort).
+#[test]
+fn wrapping_counts_inlay_hints() {
+    use super::smart_marks::{InlayEntry, Inlays};
+    use super::text::{col_at, rows_of, test_rows, vcol, vcol_before, with_inlays};
+    let hints = |l: &[(usize, usize)]| {
+        let mut m = Inlays::default();
+        m.lines.insert(0, l.iter().map(|(col, width)| InlayEntry { col: *col, text: "h".repeat(*width), width: *width, tooltip: None, target: None }).collect());
+        m
+    };
+    let d = crate::editor::Document::from_text("aaaa bbbb cccc dddd");
+    assert_eq!(rows_of(&d, 0, Some(20), 4), vec![0], "ohne Hinweise passt die Zeile");
+    // Hinweis in der Mitte: die Zeile wird zu breit und bricht nach dem Leerzeichen um.
+    with_inlays(hints(&[(4, 5)]), || assert_eq!(rows_of(&d, 0, Some(20), 4), vec![0, 15]));
+    // Hinweis genau am Anfang der neuen Bildschirmzeile: er beginnt sie, der Cursor steht dahinter.
+    with_inlays(hints(&[(10, 6)]), || {
+        assert_eq!(test_rows(&d, 0, 12, 4), vec![(0, 10, 0), (10, 15, 10), (15, 19, 21)]);
+        assert_eq!((vcol_before(&d, 0, 10, 4), vcol(&d, 0, 10, 4)), (10, 16));
+        assert_eq!(col_at(&d, 0, 12, 4), 10, "Klick in den Hinweis");
+        assert_eq!(col_at(&d, 0, 17, 4), 11);
+    });
+    // Hinweis am Zeilenende: das letzte Wort zieht mit um, damit er sichtbar bleibt.
+    with_inlays(hints(&[(19, 5)]), || assert_eq!(rows_of(&d, 0, Some(20), 4), vec![0, 15]));
+    // Kein Leerzeichen: hart vor dem Zeichen mit dem Hinweis bzw. vor dem letzten Zeichen.
+    let w = crate::editor::Document::from_text("xxxxxxxxxxxx");
+    with_inlays(hints(&[(8, 6)]), || assert_eq!(rows_of(&w, 0, Some(12), 4), vec![0, 8]));
+    with_inlays(hints(&[(12, 3)]), || assert_eq!(rows_of(&w, 0, Some(12), 4), vec![0, 11]));
+    // Hinweis breiter als das Feld: eine eigene Bildschirmzeile, keine Endlosschleife.
+    with_inlays(hints(&[(4, 30)]), || assert_eq!(rows_of(&w, 0, Some(12), 4), vec![0, 4, 5]));
+    // Kurze Zeile, langer Hinweis (früher Ausstieg darf ihn nicht übersehen).
+    let s = crate::editor::Document::from_text("ab cd");
+    with_inlays(hints(&[(5, 12)]), || assert_eq!(rows_of(&s, 0, Some(14), 4), vec![0, 3]));
+    // Andere Zeilen und ohne Hinweise: unverändert.
+    assert_eq!(rows_of(&s, 0, Some(14), 4), vec![0]);
+}
+
+/// Tabs rechnen ohne die Breite der Hinweise davor.
+#[test]
+fn wrapping_with_hints_keeps_tab_stops() {
+    use super::smart_marks::{InlayEntry, Inlays};
+    use super::text::{test_rows, vcol, with_inlays};
+    let d = crate::editor::Document::from_text("ab\tcd ef gh ij");
+    let mut m = Inlays::default();
+    m.lines.insert(0, vec![InlayEntry { col: 1, text: "hhh".into(), width: 3, tooltip: None, target: None }]);
+    with_inlays(m, || {
+        assert_eq!(vcol(&d, 0, 3, 4), 7, "Tab bis Spalte 4, dazu der Hinweis");
+        for (start, _, v) in test_rows(&d, 0, 11, 4).into_iter().skip(1) {
+            assert_eq!(v, vcol(&d, 0, start, 4));
+        }
+        assert_eq!(test_rows(&d, 0, 11, 4).iter().map(|r| r.0).collect::<Vec<_>>(), vec![0, 6, 12]);
+    });
+}
+
 #[test]
 fn key_mapping_leaves_ctrl_alt_arrows_to_the_area() {
     use super::text::{key_op, KeyAct, Move};
@@ -1330,5 +1384,59 @@ fn convert_actions_follow_the_active_tab() {
     assert_eq!(super::convert::entries_tab(&ed, first, lang).len(), 1);
     // Ungespeichert: Befehl trägt die Kennung, die Rückfrage-Logik entscheidet beim Ausführen
     assert!(super::convert::needs_save(crate::app::pdf_tools_ui::ToolKind::TextToPdf, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Geteilte Markdown-Ansicht (#526) mit eingeklappter Stelle (#443): Wer die Ansicht in den verborgenen Teil rollt, bleibt
+/// dort; der Text hält auf der Kopfzeile an und zieht die Ansicht nicht zurück.
+#[test]
+fn markdown_split_scrolls_past_a_folded_block() {
+    let dir = test_dir("mdfold");
+    let mut text = String::from("- list\n");
+    for i in 0..80 {
+        text.push_str(&format!("  - sub {i}\n"));
+    }
+    for i in 0..120 {
+        text.push_str(&format!("\nparagraph {i}\n"));
+    }
+    let p = write(&dir, "a.md", &text);
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut ed = EditorUi::default();
+    let id = ed.open_path(&p, false);
+    ed.set_md_mode(id, super::md_view::MdMode::Split);
+    // Lesen des Dokuments und der Ansicht laufen im Hintergrund.
+    for _ in 0..60 {
+        frame(&ctx, &mut ed, vec![], &mut t);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    {
+        let d = ed.docs.get_mut(&id).unwrap();
+        let doc = d.doc.as_ref().unwrap();
+        assert!(d.folds.fold_at(doc, 0).is_some(), "Liste einklappbar");
+        d.folds.update(doc, true, false);
+        assert!(crate::editor::fold::is_hidden(&d.folds.hidden, 20));
+    }
+    frame(&ctx, &mut ed, vec![], &mut t);
+    let r = ed.group_rects[&ed.panes.focused];
+    let over = Pos2::new(r.right() - r.width() / 4.0, r.center().y);
+    frame(&ctx, &mut ed, vec![Event::PointerMoved(over)], &mut t);
+    let wheel = || Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -300.0), modifiers: Modifiers::NONE };
+    frame(&ctx, &mut ed, vec![wheel()], &mut t);
+    for _ in 0..30 {
+        frame(&ctx, &mut ed, vec![], &mut t);
+    }
+    let off = ed.md[&id].scroll_offset();
+    assert!(off > 150.0, "die Ansicht springt nicht zurück: {off}");
+    assert_eq!(ed.focused_view_and_doc().unwrap().0.top_line, 0, "der Text hält auf der Kopfzeile");
+    // Weiter hinunter: über die eingeklappte Stelle hinaus folgt der Text wieder.
+    for _ in 0..12 {
+        frame(&ctx, &mut ed, vec![wheel()], &mut t);
+        for _ in 0..10 {
+            frame(&ctx, &mut ed, vec![], &mut t);
+        }
+    }
+    let top = ed.focused_view_and_doc().unwrap().0.top_line;
+    assert!(top > 80, "Text folgt hinter der Stelle: {top}");
     let _ = std::fs::remove_dir_all(&dir);
 }

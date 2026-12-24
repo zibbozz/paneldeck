@@ -97,7 +97,7 @@ pub(crate) fn lift_cursors(doc: &Document, sels: &mut Selections, hidden: &[(usi
 /// Zeilen, die eine Eingabe berührt (`None` = keine Änderung am Text). Rücktaste/Entf zählen das Zeichen davor bzw.
 /// danach mit (Entf am Ende der Kopfzeile zieht die verborgene Zeile heran), Zeilenbefehle ganze Zeilen samt Nachbarzeile
 /// beim Verschieben.
-pub(crate) fn op_lines(doc: &Document, sels: &Selections, op: &Op) -> Option<(usize, usize)> {
+pub(super) fn op_lines(doc: &Document, sels: &Selections, op: &Op) -> Option<(usize, usize)> {
     let len = doc.len_chars();
     let (mut lo, mut hi) = (usize::MAX, 0usize);
     let line = |p: usize| doc.char_to_line(p.min(len));
@@ -206,7 +206,8 @@ pub(super) fn placeholders(ui: &egui::Ui, doc: &Document, g: &Geo, rows: &[Row],
         let Some(range) = f.range_at(r.line) else { continue };
         let text = placeholder_text(range, lang);
         let w = ui.fonts_mut(|fo| fo.layout_no_wrap(text.clone(), small.clone(), Color32::WHITE).size().x) + 10.0;
-        let v = super::text::vcol(doc, r.line, r.end, g.tab);
+        // Hinter einem Inlay-Hinweis am Zeilenende (#441).
+        let v = super::text::vcol(doc, r.line, r.end, g.tab) + g.inlays.as_ref().map_or(0, |m| m.tail(r.line, r.end));
         let x = g.x_of(r, v, scroll) + g.cw * 0.6;
         out.push((r.line, Rect::from_min_size(Pos2::new(x, r.y + 1.0), Vec2::new(w, g.row_h - 2.0)), text));
     }

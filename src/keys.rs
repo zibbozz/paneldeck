@@ -121,9 +121,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_fold_imports", ""),
     // Brotkrümel fokussieren (#440, ohne Belegung).
     ("ed_breadcrumbs", ""),
-    // Aufruf- und Typhierarchie (#439; Strg+H bleibt Ersetzen).
-    ("ed_call_hierarchy", "Ctrl+Alt+H"),
-    ("ed_type_hierarchy", "Ctrl+Alt+Shift+H"),
+    // Aufrufhierarchie (#439) wie in VS Code; die Typhierarchie hat keine Belegung (Kontextmenü, Menü, Palette).
+    ("ed_call_hierarchy", "Alt+Shift+H"),
+    ("ed_type_hierarchy", ""),
 ];
 
 /// Fest eingebautes Kürzel „Einstellungen öffnen“ (#413): Strg+Alt+S, nicht umbelegbar und nicht belegbar.
@@ -446,14 +446,15 @@ mod tests {
     fn editor_format_keys_avoid_altgr_and_fixed_editor_keys() {
         // Strg+D und Strg+Umschalt+L sind seit #394 keine festen Kürzel mehr (Strg+D ist `ed_next_occurrence`).
         let fixed = ["Ctrl+N", "Ctrl+O", "Ctrl+Shift+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+W", "Ctrl+F4", "Ctrl+B", "Alt+Z", "Ctrl+F", "Ctrl+H", "Ctrl+G", "Ctrl+Shift+F", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Ctrl+L", "Ctrl+Shift+K", "Alt+Up", "Alt+Down"];
-        // Ausnahme (#439, Entscheidung im Issue): Strg+Alt+H / Strg+Alt+Umschalt+H für die Hierarchie (AltGr+H erzeugt auf
-        // den üblichen Layouts kein Zeichen).
-        for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty() && !matches!(*id, "ed_call_hierarchy" | "ed_type_hierarchy")) {
+        for (id, d) in DEFAULTS.iter().filter(|(id, d)| is_editor(id) && !d.is_empty()) {
             let (m, _) = parse(d).unwrap();
             assert!(!(m.ctrl && m.alt), "{id}: Strg+Alt ist AltGr");
             assert!(!fixed.contains(d), "{id}: {d} gehört schon dem Editor");
         }
         assert_eq!(DEFAULTS.iter().find(|(id, _)| *id == "ed_format").map(|(_, d)| *d), Some("Alt+Shift+F"));
+        // #439: Aufrufhierarchie wie in VS Code, Typhierarchie ohne Belegung.
+        assert_eq!(DEFAULTS.iter().find(|(id, _)| *id == "ed_call_hierarchy").map(|(_, d)| *d), Some("Alt+Shift+H"));
+        assert_eq!(DEFAULTS.iter().find(|(id, _)| *id == "ed_type_hierarchy").map(|(_, d)| *d), Some(""));
         // Zweite Belegung ohne Alt+Umschalt (Umschalten der Eingabesprache, Review #381).
         let alt = DEFAULTS.iter().find(|(id, _)| *id == "ed_format_alt").map(|(_, d)| *d).unwrap();
         let (m, _) = parse(alt).unwrap();

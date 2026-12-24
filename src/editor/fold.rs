@@ -540,6 +540,7 @@ impl FoldState {
         self.ranges.get(i).filter(|r| r.start == line)
     }
 
+    #[cfg(test)]
     pub fn is_collapsed(&self, doc: &Document, line: usize) -> bool {
         self.collapsed_lines(doc).contains(&line)
     }

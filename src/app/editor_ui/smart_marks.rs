@@ -46,6 +46,16 @@ impl Inlays {
     pub fn shift(&self, line: usize, col: usize, len: usize) -> usize {
         self.lines.get(&line).map_or(0, |v| v.iter().filter(|h| h.col < col || (h.col == col && col < len)).map(|h| h.width).sum())
     }
+
+    /// Spalten der Hinweise am Ende der Zeile `line` (Länge `len`), hinter dem Cursor am Zeilenende.
+    pub fn tail(&self, line: usize, len: usize) -> usize {
+        self.lines.get(&line).map_or(0, |v| v.iter().filter(|h| h.col >= len).map(|h| h.width).sum())
+    }
+
+    /// Spalten der Hinweise, die in `line` vor Zeichenspalte `col` stehen – ohne die genau an `col` (Umbruch).
+    pub fn before(&self, line: usize, col: usize) -> usize {
+        self.lines.get(&line).map_or(0, |v| v.iter().filter(|h| h.col < col).map(|h| h.width).sum())
+    }
 }
 
 /// Darstellung eines semantischen Tokens (Index in [`sem_palette`]).
