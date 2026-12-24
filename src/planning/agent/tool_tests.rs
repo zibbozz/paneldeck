@@ -152,6 +152,7 @@ fn read_tools_never_write_even_with_valid_arguments() {
         ("search_tickets", json!({"text": "login", "limit": 5})),
         ("get_ticket", json!({"ticket": "PAN-1"})),
         ("get_time_entries", json!({"ticket": "PAN-1"})),
+        ("list_time_entries", json!({"from": "2026-01-01", "to": "2026-01-31", "project": "PAN"})),
         ("list_sprints", json!({"project": "PAN"})),
         ("list_versions", json!({"project": "PAN"})),
         ("get_board", json!({"project": "PAN"})),

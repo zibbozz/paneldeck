@@ -53,6 +53,8 @@ mod sprints;
 mod structure_cmds;
 mod structure_read;
 mod todo_cmds;
+mod wave3;
+pub use wave3::DRY_RUN;
 
 /// Befehle des Ticket-Schemas über `run_app_command` (#527, 3.12.0).
 pub use schema_cmds::run_app_command;
@@ -137,6 +139,8 @@ pub struct ToolError {
 pub struct Change {
     pub text: String,
     pub target: Option<String>,
+    /// Schritt für „Rückgängig“ am Hinweis (#462); `None` = kein Knopf.
+    pub undo: Option<super::ops::TicketOp>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,7 +157,7 @@ fn read(result: Value) -> R {
 }
 
 fn wrote(result: Value, text: String, target: Option<String>) -> R {
-    Ok(Done { result, change: Some(Change { text, target }) })
+    Ok(Done { result, change: Some(Change { text, target, undo: None }) })
 }
 
 // ------------------------------------------------------------------ Fehler übersetzen
@@ -1296,7 +1300,7 @@ fn set_todo_done_tool(ctx: &Ctx, v: &Value) -> R {
 // ------------------------------------------------------------------ Einstieg
 
 /// Alle Werkzeuge dieser Datei (ohne `link_terminal`, das die Anwendung selbst aufruft, weil es Sitzungen kennen muss).
-pub const TOOLS: [&str; 31] = [
+pub const TOOLS: [&str; 33] = [
     "list_todos",
     "add_todo",
     "set_todo_done",
@@ -1328,13 +1332,27 @@ pub const TOOLS: [&str; 31] = [
     "update_time_entry",
     "delete_time_entry",
     "restore_ticket",
+    // #462
+    "bulk_update_tickets",
+    "list_time_entries",
 ];
 
 /// Führt ein Werkzeug aus. `todos_read_only` meldet `list_todos`, dass die Liste im aktuellen Modus nur lesbar ist.
 /// `link_terminal` gehört der Anwendung (siehe [`link_terminal`]).
 pub fn call(ctx: &Ctx, tool: &str, v: &Value, todos_read_only: bool) -> R {
     ctx.need.set(crate::mcp::tool_level(tool).unwrap_or(crate::mcp::McpLevel::Control));
+    // Vorschau (#462): derselbe Aufruf, danach zurückgenommen.
+    let (dry, v) = wave3::take_dry_run(ctx, tool, v)?;
+    if dry {
+        return wave3::preview(ctx, || run_tool(ctx, tool, &v, todos_read_only));
+    }
+    run_tool(ctx, tool, &v, todos_read_only)
+}
+
+fn run_tool(ctx: &Ctx, tool: &str, v: &Value, todos_read_only: bool) -> R {
     match tool {
+        wave3::BULK => wave3::bulk_update_tool(ctx, v),
+        wave3::LIST_TIME => wave3::list_time_tool(ctx, v),
         "create_project" => scope::create_project_tool(ctx, v),
         "delete_ticket" => scope::delete_ticket_tool(ctx, v),
         "update_comment" => scope::update_comment_tool(ctx, v),

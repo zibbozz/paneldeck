@@ -514,7 +514,7 @@ fn create(ctx: &Ctx, v: &Value) -> R {
         Lang::De => format!("Kalender: Termin „{}“ angelegt", e.title),
         Lang::En => format!("Calendar: event “{}” created", e.title),
     };
-    Ok(Done { result: event_answer(ctx, &e), change: Some(Change { text, target: None }) })
+    Ok(Done { result: event_answer(ctx, &e), change: Some(Change { text, target: None, undo: None }) })
 }
 
 fn update(ctx: &Ctx, v: &Value) -> R {
@@ -529,5 +529,5 @@ fn update(ctx: &Ctx, v: &Value) -> R {
         Lang::De => format!("Kalender: Termin „{}“ geändert", e.title),
         Lang::En => format!("Calendar: event “{}” changed", e.title),
     };
-    Ok(Done { result: event_answer(ctx, &e), change: Some(Change { text, target: None }) })
+    Ok(Done { result: event_answer(ctx, &e), change: Some(Change { text, target: None, undo: None }) })
 }

@@ -53,7 +53,7 @@ const UPDATE_CHANGES: [&str; 13] = ["title", "fields", "description", "due", "la
 // ------------------------------------------------------------------ Hilfen
 
 /// Führt `f` atomar aus: bei einem Fehler wird alles zurückgenommen (SAVEPOINT, verschachtelbar).
-fn in_tx<T>(ctx: &Ctx, f: impl FnOnce() -> Result<T, ToolError>) -> Result<T, ToolError> {
+pub(super) fn in_tx<T>(ctx: &Ctx, f: impl FnOnce() -> Result<T, ToolError>) -> Result<T, ToolError> {
     ctx.conn.execute_batch("SAVEPOINT agent_content").map_err(|e| ticket_err(ctx.lang, e.into()))?;
     match f() {
         Ok(v) => {
@@ -67,7 +67,7 @@ fn in_tx<T>(ctx: &Ctx, f: impl FnOnce() -> Result<T, ToolError>) -> Result<T, To
     }
 }
 
-fn sp<T>(ctx: &Ctx, r: Result<T, SprintError>) -> Result<T, ToolError> {
+pub(super) fn sp<T>(ctx: &Ctx, r: Result<T, SprintError>) -> Result<T, ToolError> {
     r.map_err(|e| super::sprints::sprint_err(ctx.lang, e))
 }
 
@@ -75,7 +75,7 @@ fn nonempty(s: Option<String>) -> Option<String> {
     s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn system_check(ctx: &Ctx, p: &Project) -> Result<(), ToolError> {
+pub(super) fn system_check(ctx: &Ctx, p: &Project) -> Result<(), ToolError> {
     if p.system {
         return Err(ctx.err("forbidden", "Das System-Projekt Todolist ist schreibgeschützt (add_todo gibt es nur im einfachen Modus).", "The system project Todolist is read-only (add_todo exists only in simple mode)."));
     }
@@ -104,7 +104,7 @@ fn original_args(ctx: &Ctx, a: &Args) -> Result<(Option<String>, Option<String>)
     Ok((author, date))
 }
 
-fn find_status(ctx: &Ctx, project: i64, name: &str) -> Result<Status, ToolError> {
+pub(super) fn find_status(ctx: &Ctx, project: i64, name: &str) -> Result<Status, ToolError> {
     let statuses = pl(ctx, list_statuses(ctx.conn, project))?;
     match find_named(&statuses, name, |s| s.id, |s| s.key.as_deref(), |s| s.name.as_deref()) {
         Some(s) => Ok(s.clone()),
@@ -126,7 +126,7 @@ fn status_arg(ctx: &Ctx, a: &Args, project: i64, ty: &TicketType) -> Result<Opti
 }
 
 /// `external_id`, `version` und `milestone` auf die Felder des Typs abbilden (`null` leert).
-fn content_values(ctx: &Ctx, a: &Args, p: &Project, fields: &[Field], values: &mut Vec<(i64, Value)>) -> Result<(), ToolError> {
+pub(super) fn content_values(ctx: &Ctx, a: &Args, p: &Project, fields: &[Field], values: &mut Vec<(i64, Value)>) -> Result<(), ToolError> {
     if a.has("external_id") {
         let Some(f) = fields.iter().find(|f| f.is_external_id()) else {
             return Err(ctx.bad(
@@ -189,6 +189,15 @@ fn sprint_assign(ctx: &Ctx, a: &Args, t: &Ticket, p: &Project) -> Result<bool, T
     if !a.has("sprint") {
         return Ok(false);
     }
+    let moved = match sprint_target(ctx, a, p)? {
+        None => sp(ctx, move_tickets_to_backlog_tracked(ctx.conn, &[t.id]))?.0,
+        Some(s) => sp(ctx, move_tickets_to_sprint_tracked(ctx.conn, s, &[t.id]))?.0,
+    };
+    Ok(moved > 0)
+}
+
+/// Ziel von `sprint`: Kennung eines offenen Sprints, `None` = Backlog.
+pub(super) fn sprint_target(ctx: &Ctx, a: &Args, p: &Project) -> Result<Option<i64>, ToolError> {
     let needle = match a.get("sprint") {
         None => None,
         Some(Value::String(s)) if s.trim().eq_ignore_ascii_case("backlog") => None,
@@ -196,12 +205,12 @@ fn sprint_assign(ctx: &Ctx, a: &Args, t: &Ticket, p: &Project) -> Result<bool, T
         Some(Value::Number(n)) => Some(n.to_string()),
         Some(_) => return Err(ctx.bad("sprint muss ein Name, eine Kennung, \"backlog\" oder null sein", "sprint must be a name, an id, \"backlog\" or null")),
     };
-    let moved = match needle {
+    match needle {
         None => {
             if !p.use_sprints {
                 return Err(super::sprints::sprint_err(ctx.lang, SprintError::SprintsDisabled));
             }
-            sp(ctx, move_tickets_to_backlog_tracked(ctx.conn, &[t.id]))?.0
+            Ok(None)
         }
         Some(n) => {
             let all = sp(ctx, list_sprints(ctx.conn, p.id))?;
@@ -213,10 +222,9 @@ fn sprint_assign(ctx: &Ctx, a: &Args, t: &Ticket, p: &Project) -> Result<bool, T
             if s.state == SprintState::Completed {
                 return Err(ctx.bad(format!("Der Sprint „{}“ ist abgeschlossen", s.name), format!("The sprint “{}” is completed", s.name)));
             }
-            sp(ctx, move_tickets_to_sprint_tracked(ctx.conn, s.id, &[t.id]))?.0
+            Ok(Some(s.id))
         }
-    };
-    Ok(moved > 0)
+    }
 }
 
 // ------------------------------------------------------------------ Anlegen
@@ -690,7 +698,8 @@ pub(super) fn unlink_ticket_tool(ctx: &Ctx, v: &Value) -> R {
 // ------------------------------------------------------------------ Zeiteinträge, Papierkorb
 
 /// Zeiteintrag eines Agenten (Herkunft Agent, Ticket sichtbar, Steuern). Alles andere: dieselbe Meldung wie unbekannt.
-fn agent_entry(ctx: &Ctx, a: &Args) -> Result<(TimeEntry, Ticket), ToolError> {
+/// `user_too`: mit dem Schalter „Agenten dürfen meine Zeiten ändern“ (#462) auch Einträge des Nutzers.
+fn agent_entry(ctx: &Ctx, a: &Args, user_too: bool) -> Result<(TimeEntry, Ticket), ToolError> {
     let id = a.opt_int("entry", 1, i64::MAX)?.ok_or_else(|| ctx.bad("entry (Kennung des Zeiteintrags, siehe get_time_entries) fehlt", "entry (the time entry id, see get_time_entries) is missing"))?;
     let nf = || ctx.err("not_found", format!("Einen änderbaren Zeiteintrag {id} gibt es nicht (Agenten ändern nur von Agenten erfasste Einträge)"), format!("There is no time entry {id} you can change (agents change only entries logged by agents)"));
     let e = get_time_entry(ctx.conn, id).map_err(|_| nf())?;
@@ -700,6 +709,7 @@ fn agent_entry(ctx: &Ctx, a: &Args) -> Result<(TimeEntry, Ticket), ToolError> {
     }
     match provenance::time_entry_origin(ctx.conn, id) {
         Ok(Some((Origin::Agent, _))) => {}
+        Ok(_) if user_too && ctx.view.is_some_and(|v| v.may_change_times) => {}
         _ => return Err(nf()),
     }
     ctx.check_project(t.project_id, McpLevel::Control)?;
@@ -708,7 +718,7 @@ fn agent_entry(ctx: &Ctx, a: &Args) -> Result<(TimeEntry, Ticket), ToolError> {
 
 pub(super) fn update_time_entry_tool(ctx: &Ctx, v: &Value) -> R {
     let a = args(ctx, v, &["entry", "duration", "start", "work_kind", "comment"])?;
-    let (e, t) = agent_entry(ctx, &a)?;
+    let (e, t) = agent_entry(ctx, &a, true)?;
     if !["duration", "start", "work_kind", "comment"].iter().any(|k| a.has(k)) {
         return Err(ctx.bad("Nichts zu ändern: duration, start, work_kind oder comment angeben", "Nothing to change: give duration, start, work_kind or comment"));
     }
@@ -741,13 +751,17 @@ pub(super) fn update_time_entry_tool(ctx: &Ctx, v: &Value) -> R {
     if op.is_none() {
         return read(result);
     }
-    wrote(result, ctx.tx(format!("Zeiteintrag an {} geändert", t.key()), format!("changed a time entry on {}", t.key())), Some(t.key()))
+    let mut d = wrote(result, ctx.tx(format!("Zeiteintrag an {} geändert", t.key()), format!("changed a time entry on {}", t.key())), Some(t.key()))?;
+    if let Some(c) = d.change.as_mut() {
+        c.undo = op;
+    }
+    Ok(d)
 }
 
 pub(super) fn delete_time_entry_tool(ctx: &Ctx, v: &Value) -> R {
     let a = args(ctx, v, &["entry"])?;
     scope::deletes_allowed(ctx)?;
-    let (e, t) = agent_entry(ctx, &a)?;
+    let (e, t) = agent_entry(ctx, &a, false)?;
     let kinds = pl(ctx, list_work_kinds(ctx.conn, t.project_id))?;
     let mut undo_args = json!({"ticket": t.key(), "duration": format!("{}m", e.minutes), "start": e.start});
     if let Some(k) = e.work_kind_id.and_then(|k| kinds.iter().find(|w| w.id == k)) {
@@ -757,11 +771,16 @@ pub(super) fn delete_time_entry_tool(ctx: &Ctx, v: &Value) -> R {
         undo_args["comment"] = json!(e.comment);
     }
     tk(ctx, delete_time_entry(ctx.conn, e.id, &ctx.source))?;
-    wrote(
+    let mut d = wrote(
         json!({"deleted": true, "entry_id": e.id, "ticket": t.key(), "undo": {"tool": "log_time", "arguments": undo_args}}),
         ctx.tx(format!("Zeiteintrag an {} gelöscht", t.key()), format!("deleted a time entry on {}", t.key())),
         Some(t.key()),
-    )
+    )?;
+    // Der Nutzer kann es zurückholen (#462).
+    if let Some(c) = d.change.as_mut() {
+        c.undo = Some(crate::planning::ops::TicketOp::Time { entry: e, present: false, source: ctx.source.clone() });
+    }
+    Ok(d)
 }
 
 pub(super) fn restore_ticket_tool(ctx: &Ctx, v: &Value) -> R {
