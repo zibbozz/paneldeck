@@ -2,7 +2,7 @@
 # `paneldeck-shell` (#525): die DLL für das erste Windows-11-Kontextmenü.
 # `default-members`: `cargo build/test --release` bauen und testen beide.
 [workspace]
-members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell"]
+members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell", "crates/ticket-core", "crates/ticket-server"]
 default-members = [".", "crates/paneldeck-ls", "crates/paneldeck-shell"]
 
 [package]

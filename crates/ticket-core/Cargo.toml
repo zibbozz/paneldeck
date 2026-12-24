@@ -1,0 +1,24 @@
+# Gemeinsames Planungsmodul (#199): dieselben Dateien wie in Paneldeck (`src/planning`, `src/query`, `src/calc` …), über
+# `#[path]` eingebunden statt kopiert oder verschoben – ohne egui und ohne App-Zustand. Der Ticket-Server rechnet damit
+# exakt wie Paneldeck selbst. Was die Dateien sonst aus der App brauchen, stellt `lib.rs` als schmale Schnittstelle bereit.
+[package]
+name = "ticket-core"
+version = "3.12.1"
+edition = "2024"
+license = "MIT"
+description = "Paneldeck's planning core (tickets, workflows, query language) without any user interface, shared with the ticket server"
+publish = false
+
+[lib]
+# Die Tests der eingebundenen Dateien laufen schon in Paneldeck selbst.
+test = false
+doctest = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.42.0", features = ["bundled"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+sha2 = "0.10"
+base64 = "0.22"
+miniz_oxide = "0.8"

@@ -1,0 +1,19 @@
+# Ticket-Server (#199): eigenes Programm für Teams, das Projekte des Experten-Modus auf einem eigenen Rechner bereitstellt.
+# Nicht in `default-members`: Paneldeck selbst baut und testet ohne axum/tokio. Bauen: `cargo build --profile release-server -p ticket-server`.
+[package]
+name = "ticket-server"
+version = "3.12.1"
+edition = "2024"
+license = "MIT"
+description = "Self-hosted ticket server for Paneldeck: shared projects for teams and their agents"
+publish = false
+
+[dependencies]
+ticket-core = { path = "../ticket-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.42.0", features = ["bundled", "backup"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+getrandom = "0.3"
+base64 = "0.22"
+sha2 = "0.10"
