@@ -580,6 +580,8 @@ enum Action {
     ResetAgentChain(u64),
     /// Besitz eines Agenten an der Sitzung zurücknehmen (nur der Nutzer, Kontextmenü, #460).
     TakeBackOwnership(u64),
+    /// Hands-off setzen (`true`) oder lösen (nur der Nutzer, Kontextmenü, #461).
+    SetHandsOff(u64, bool),
     /// Mini-Suche „Ticket verknüpfen“ für die Sitzung öffnen.
     LinkTicket(u64),
     /// Ticket öffnen (Chip, Palette).
@@ -3750,6 +3752,7 @@ impl App {
                     alt_wheel: self.settings.alt_screen_wheel,
                     hide_key: &hide_key,
                     chat_bg,
+                    marks: &self.mcp.marks,
                 };
                 show_node(ui, &mut layout, rect, &mut cx);
                 self.layout = Some(layout);
@@ -4815,6 +4818,7 @@ impl App {
                 }
             }
             Action::TakeBackOwnership(id) => self.take_back_ownership(id),
+            Action::SetHandsOff(id, on) => self.set_hands_off(id, on),
             Action::LinkTicket(id) => self.tlinks_open_picker(id),
             Action::OpenTicket(id) => self.open_ticket_from_anywhere(ctx, id, self.click_here()),
             Action::OpenTicketFrom(id, from) => self.open_ticket_from_anywhere(ctx, id, from),
@@ -5502,6 +5506,7 @@ impl eframe::App for App {
         // Tutorial (#143): Ziele des vorigen Bilds verwerfen, Esc für die laufende Tour abfangen.
         self.tut_begin(ctx);
         self.track_focus(ctx);
+        mcp::handsoff::note_typing(ctx);
         for n in self.spawn_notes.take() {
             self.notify_text(n);
         }
@@ -5701,6 +5706,8 @@ struct PaneCx<'a> {
     hide_key: &'a str,
     /// Hintergrund eines Chats (Deckkraft des Bereichs „Chat“, #387).
     chat_bg: Color32,
+    /// Abzeichen je Sitzung: Hands-off, Besitz eines Agenten (#461).
+    marks: &'a HashMap<u64, mcp::badge::AgentMark>,
 }
 
 
@@ -6013,6 +6020,11 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         // Abzeichen „Admin“ (#533) vor dem Namen, in der Warnfarbe.
         let r = style::admin_badge(ui.painter(), Pos2::new(hx, cy), lang);
         hx = r.max.x + 6.0;
+    }
+    if let Some(m) = cx.marks.get(&id) {
+        // Hands-off bzw. Besitz eines Agenten (#461) vor dem Namen.
+        m.header(ui, id, Pos2::new(hx + 6.0, cy), weak, lang);
+        hx += 18.0;
     }
     let name_col = mix_col(text_c, strong_c, fo);
     // Breite des Knopfbereichs rechts: die gezeigten Knöpfe (je 22) und etwas Luft.
@@ -6726,6 +6738,7 @@ mod pane_tests {
                         alt_wheel: Default::default(),
                         hide_key: "Ctrl+Shift+W",
                         chat_bg: theme.bg,
+                        marks: &HashMap::new(),
                     };
                     if detached {
                         show_pane(ui, layout.leaf_ids()[0], rect, &mut cx);

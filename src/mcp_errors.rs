@@ -52,6 +52,7 @@ pub const TABLE: &[Reason] = &[
     r("forbidden", "not_own_entry", false, "The queue entry belongs to the user or another agent. You can only cancel your own entries; leave it or ask the user.", "Der Eintrag gehört dem Nutzer oder einem anderen Agenten. Du kannst nur eigene Einträge zurücknehmen; lass ihn oder frag den Nutzer."),
     r("forbidden", "own_session", false, "You must never write into or close your own session. Use another session.", "Du darfst nie in deine eigene Sitzung schreiben oder sie schließen. Nimm eine andere Sitzung."),
     r("forbidden", "agent_chain", false, "The target belongs to your agent chain (it created you or wrote into you). Never write there; tell the user if you need it.", "Das Ziel gehört zu deiner Agenten-Kette (es hat dich angelegt oder in dich geschrieben). Schreibe nie dorthin; sag es dem Nutzer, wenn du es brauchst."),
+    r("forbidden", "hands_off", false, "The user locked this session for agents (hands-off): you may read it, nothing else. Only the user unlocks it; tell the user what you wanted to do there.", "Der Nutzer hat diese Sitzung für Agenten gesperrt (Hands-off): du darfst sie lesen, sonst nichts. Nur der Nutzer entsperrt sie; sag ihm, was du dort tun wolltest."),
     r("forbidden", "detached_process", false, "Your process cannot be attributed to a session (it was started detached from its shell), so this is refused. Call from the session's own process tree or ask the user.", "Dein Prozess lässt sich keiner Sitzung zuordnen (losgelöst von seiner Shell gestartet), deshalb wird das abgelehnt. Rufe aus dem Prozessbaum der Sitzung auf oder frag den Nutzer."),
     r("forbidden", "not_owner", false, "You do not own this session (close_session, link_terminal). Ask the user with request_ownership, or leave it alone.", "Diese Sitzung gehört dir nicht (close_session, link_terminal). Frag den Nutzer mit request_ownership oder lass sie in Ruhe."),
     r("forbidden", "unattributable", false, "Paneldeck cannot tell which agent you are (detached process or unidentifiable bridge), so ownership is not possible. Call from a normal bridge or from your session's process tree.", "Paneldeck kann nicht erkennen, welcher Agent du bist (losgelöster Prozess oder nicht erkennbare Brücke), deshalb gibt es keinen Besitz. Rufe über eine normale Brücke oder aus dem Prozessbaum deiner Sitzung auf."),
@@ -278,6 +279,7 @@ mod tests {
             ("app/mcp/selfinfo.rs", include_str!("app/mcp/selfinfo.rs")),
             ("app/mcp/sessinfo.rs", include_str!("app/mcp/sessinfo.rs")),
             ("app/mcp/convenience.rs", include_str!("app/mcp/convenience.rs")),
+            ("app/mcp/handsoff.rs", include_str!("app/mcp/handsoff.rs")),
             ("app/taint.rs", include_str!("app/taint.rs")),
             ("commands/mod.rs", include_str!("commands/mod.rs")),
         ];

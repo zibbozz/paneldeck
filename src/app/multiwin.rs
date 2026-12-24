@@ -1100,6 +1100,7 @@ impl App {
             let v = i.viewport();
             (v.close_requested(), v.focused.unwrap_or(false), v.minimized.unwrap_or(false), v.maximized.unwrap_or(false), v.outer_rect, v.inner_rect)
         });
+        super::mcp::handsoff::note_typing(ctx);
         w.os_focused = focused;
         w.maximized = maximized;
         if !minimized && !maximized {

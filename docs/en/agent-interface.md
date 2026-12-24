@@ -153,6 +153,7 @@ Since 3.5.1 Paneldeck protects text that you typed into the input line of a Clau
 - Without `placement`, `create_session` stays quiet as before: the session is created without being shown.
 - `list_sessions` reports **`shown`**: the pane is on screen – in the layout of its window's current view or in its own detached window (`visible` only means that its project is the one shown).
 - A [chat](chat.md) needs the user's approval for `focus_session` with `placement`.
+- **Focus protection (since 3.14.0):** while the user is typing (a key within the last 3 seconds, adjustable from 1 to 30, or switched off under *Settings → Agents → Access*), no placement displaces the pane they work in: `replace` and `solo` become `split_right`, and the answer says `adjusted: true` (otherwise `false`).
 
 ### Windows
 *(Since 3.12.1; see [Multiple windows](windows.md#window-numbers).)* `window_id` is the number in the window title: 1 = main window, further windows from 2.
@@ -607,6 +608,7 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `forbidden` | `own_session` | no | You must never write into or close your own session. Use another session. |
 | `forbidden` | `not_own_entry` | no | The queue entry belongs to the user or another agent. You can only cancel your own entries; leave it or ask the user. |
 | `forbidden` | `agent_chain` | no | The target belongs to your agent chain (it created you or wrote into you). Never write there; tell the user if you need it. |
+| `forbidden` | `hands_off` | no | The user locked this session for agents (hands-off): you may read it, nothing else. Only the user unlocks it; tell the user what you wanted to do there. |
 | `forbidden` | `detached_process` | no | Your process cannot be attributed to a session (it was started detached from its shell), so this is refused. Call from the session's own process tree or ask the user. |
 | `forbidden` | `not_owner` | no | You do not own this session (close_session, link_terminal). Ask the user with request_ownership, or leave it alone. |
 | `forbidden` | `unattributable` | no | Paneldeck cannot tell which agent you are (detached process or unidentifiable bridge), so ownership is not possible. Call from a normal bridge or from your session's process tree. |
@@ -661,6 +663,15 @@ The table of all codes with their own entry and their reasons (other codes, e.g.
 | `not_visible` | `not_visible` | yes | The session is not shown (or something covers it). Call focus_session first, then try again. |
 | `screenshot_timeout` | `screenshot_timeout` | yes | No image came from the window. Try again. |
 | `empty_image` | `empty_image` | yes | The screenshot was empty. Make sure the window is visible and try again. |
+
+## Hands-off lock
+Since 3.14.0 the user can lock a single session for agents: right-click it in the sidebar → *Lock for agents (hands-off)*. A lock symbol marks it in the sidebar and in the pane's header.
+
+- Reading stays possible. Everything else is refused with `forbidden` and reason `hands_off`: typing, keys, commands, prompts, placing, renaming, closing, restarting, changing colour, tags or notes, linking tickets, app commands and `request_ownership`. The lock applies to every agent, also to the owner of the session and to local chats; `solo` and `replace` never displace a locked pane.
+- Prompts of agents that already wait in the queue are not sent: locking pauses such a queue, and the user starts it again.
+- Only the user sets and removes the lock; there is no tool for it. `list_sessions` and `get_session` report it as `hands_off`. It is stored in `state.json` and survives a restart.
+
+A robot symbol instead of the lock marks sessions that an agent owns; its tooltip names the agent and since when. It lights up briefly whenever an agent writes into the session.
 
 ## Cancelling and progress
 Since 3.7.0 the bridge honours `notifications/cancelled` of the client: it closes the connection of that call to Paneldeck, Paneldeck drops the waiting call (e.g. `wait_for_status`, `run_command`, a screenshot or a check before `create_session` – nothing more happens for it) and frees its place among the 8 concurrent calls at once; the call log records it as `cancelled`. As the protocol says, the cancelled request gets no answer. A call that the client sends with `_meta.progressToken` gets a `notifications/progress` about every 10 seconds while it waits (`progress` counts up, `message` names the waiting time).

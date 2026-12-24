@@ -398,6 +398,8 @@ pub enum Icon {
     Convert,
     /// Auge: Ansicht (Markdown-Umschalter, #558).
     Eye,
+    /// Roboterkopf: gehört einem Agenten (#461).
+    Agent,
 }
 
 fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, st: Stroke) {
@@ -657,6 +659,14 @@ pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, col: Color32) {
             arc(p, c + v(0.0, -2.0), 3.0, std::f32::consts::PI, 2.0 * std::f32::consts::PI, st);
             l(v(-3.0, -2.0), v(-3.0, -1.5));
             l(v(3.0, -2.0), v(3.0, -1.5));
+        }
+        Icon::Agent => {
+            // Kopf mit Antenne und zwei Augen (#461)
+            p.rect_stroke(Rect::from_center_size(c + v(0.0, 1.5), v(12.0, 8.0)), 2.0, st, StrokeKind::Inside);
+            l(v(0.0, -2.5), v(0.0, -5.5));
+            p.circle_filled(c + v(0.0, -5.5), 1.2, col);
+            p.circle_filled(c + v(-2.5, 1.5), 1.0, col);
+            p.circle_filled(c + v(2.5, 1.5), 1.0, col);
         }
     }
 }

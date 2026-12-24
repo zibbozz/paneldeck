@@ -811,6 +811,15 @@ fn build() -> Vec<Item> {
         )
         .risky(),
         it(AgentsAccess, "mcp_env_allow", ("Erlaubte Namen", "Allowed names"), ("Muster wie APP_*, *_URL; leer = alle außer gesperrten", "Patterns such as APP_*, *_URL; empty = all but blocked"), &["muster", "pattern", "env", "umgebungsvariablen", "environment variables"], f!(mcp_env_allow)).risky(),
+        it(
+            AgentsAccess,
+            "agent_focus_guard",
+            ("Fokusschutz beim Tippen", "Focus guard while typing"),
+            ("Während du tippst, verdrängt kein Agent deinen Bereich: Er teilt ihn stattdessen", "While you type, no agent displaces your pane: it splits it instead"),
+            &["fokus", "focus", "tippen", "typing", "platzierung", "placement", "focus_session", "split_right"],
+            f!(agent_focus_guard),
+        ),
+        it(AgentsAccess, "agent_focus_guard_secs", ("Schutz nach dem letzten Tastendruck", "Guard after the last key press"), ("Sekunden (1–30)", "Seconds (1–30)"), &["fokus", "focus", "sekunden", "seconds"], f!(agent_focus_guard_secs)),
         it(AgentsAccess, "agent_create_projects", ("Projekte anlegen", "Create projects"), ("Agenten dürfen Projekte anlegen (nur Ticket-Projekte, verknüpft mit ihrem Projekt)", "Agents may create projects (ticket projects only, linked to their project)"), &["projekt", "project", "tickets"], f!(agent_create_projects)).risky(),
         it(AgentsAccess, "agent_delete", ("Löschen", "Delete"), ("Agenten dürfen Tickets/Kommentare löschen (in den Papierkorb; nur Kommentare von Agenten)", "Agents may delete tickets/comments (to the trash; only comments written by agents)"), &["löschen", "delete", "papierkorb", "trash", "tickets", "kommentare", "comments"], f!(agent_delete)).risky(),
         it(AgentsAccess, "todo_new_private", ("Neue Karten privat", "New cards private"), ("Neue Karten der Todo-Liste nie für Agenten sichtbar", "New to-do cards never visible to agents"), &["privat", "private", "todo", "karten", "cards"], f!(todo_new_private)).risky(),

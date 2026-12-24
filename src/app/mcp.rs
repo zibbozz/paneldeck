@@ -31,6 +31,11 @@ mod app_cmds;
 mod schema_undo_ui;
 #[path = "mcp/windows.rs"]
 mod windows;
+// Hands-off-Sperre und Fokusschutz (#461).
+#[path = "mcp/handsoff.rs"]
+pub(super) mod handsoff;
+#[path = "mcp/badge.rs"]
+pub(super) mod badge;
 
 use super::*;
 use crate::hooks::McpJob;
@@ -235,6 +240,11 @@ pub(super) struct McpState {
     pub(super) pins: crate::readcursor::Pins,
     /// Status je Sitzung und seit wann (ms seit 1970; #460 `status_since`), jedes Bild nachgeführt.
     status_since: HashMap<u64, (&'static str, u64)>,
+    /// Abzeichen je Sitzung (#461, `badge`), Zeitpunkt des letzten Schreibens und Besitzer mit Beginn.
+    pub(super) marks: HashMap<u64, badge::AgentMark>,
+    marks_primed: bool,
+    wrote: HashMap<u64, Instant>,
+    owner_since: HashMap<u64, (state::AgentOwner, Option<u64>)>,
 }
 
 impl McpState {
@@ -1062,6 +1072,8 @@ impl App {
         self.poll_bg(ctx);
         // Besitz (#460): beendete Brücken, verschwundene Fragen, abgelaufene Sperren.
         self.mcp_owner_sweep();
+        // Abzeichen an den Sitzungen (#461).
+        self.marks_tick(ctx);
         // Fertige Screenshots (kommen einen Frame nach der Anforderung als Ereignis).
         let shots: Vec<(u64, std::sync::Arc<egui::ColorImage>)> = ctx.input(|i| {
             i.events
@@ -1458,6 +1470,8 @@ impl App {
                     ),
                 ));
             }
+            // Hands-off (#461): vom Nutzer gesperrt, auch für den Besitzer.
+            handsoff::check(&self.entries, id)?;
         }
         Ok(id)
     }
@@ -1830,6 +1844,9 @@ impl App {
                         details: None,
                     });
                 }
+                if let Err((_, message)) = handsoff::check(&self.entries, sid) {
+                    return Err(agent::ToolError { code: "forbidden", message, details: None });
+                }
                 agent::link_terminal(&ctx, &key, sid, &e.display_name())
             })()
         } else if tool == crate::commands::RUN_TOOL {
@@ -2091,6 +2108,8 @@ impl App {
                     // `as_of` (#446): wann `changed_files` berechnet wurde; `list_sessions` rechnet zu alte Werte vorher neu.
                     "git": git.and_then(|(g, as_of)| g.map(|g| git_json(&g, as_of))),
                     "created_by_agent": self.mcp.created.contains_key(id),
+                    // Vom Nutzer für Agenten gesperrt (#461): nur lesen.
+                    "hands_off": e.meta.hands_off,
                     // Kurzname (#460; überall statt `session` nutzbar) und Besitzer, `you_own`: sie gehört dir.
                     "handle": self.mcp.own.handle(*id),
                     "owner": self.owner_label(*id, &reachable),
@@ -2243,9 +2262,11 @@ impl App {
     /// Neue Sitzung mit `placement` zeigen (Ergebnis um `placement` und eine passende `note` ergänzt); ohne: unverändert.
     fn mcp_show_created(&mut self, ctx: &egui::Context, mut v: Value, placement: Option<crate::layout::Placement>, caller: Option<u64>) -> Value {
         if let (Some(p), Some(id)) = (placement, v["id"].as_u64()) {
+            let (p, adjusted) = self.guard_placement(id, p, caller);
             let protected = self.place_protected(caller);
             self.apply(ctx, Action::Place(id, p, caller, protected));
             v["placement"] = json!(p.name());
+            v["adjusted"] = json!(adjusted);
             v["note"] = json!(if v["kind"] == "chat" {
                 tr("Der Chat ist angelegt und im Fenster geöffnet. Nachrichten mit send_chat_message.", "The chat was created and opened in the window. Send messages with send_chat_message.")
             } else {
@@ -3125,6 +3146,7 @@ impl App {
         if let Some(e) = self.chain_blocked(caller, id) {
             return Err(e);
         }
+        handsoff::check(&self.entries, id)?;
         let name = args.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| er("bad_args", tr("name fehlt", "name is missing")))?;
         let e = self.entries.get_mut(&id).ok_or_else(|| er("not_found", tr("Sitzung nicht gefunden", "Session not found")))?;
         e.meta.name = name.chars().take(80).collect();
@@ -3143,20 +3165,22 @@ impl App {
         if let Some(e) = self.chain_blocked(caller, id) {
             return Err(e);
         }
+        handsoff::check(&self.entries, id)?;
         let placement = parse_placement(args)?.unwrap_or(crate::layout::Placement::Replace);
+        let (placement, adjusted) = self.guard_placement(id, placement, caller);
         let protected = self.place_protected(caller);
         self.apply(ctx, Action::Place(id, placement, caller, protected));
-        Ok(json!({"ok": true, "placement": placement.name()}))
+        Ok(json!({"ok": true, "placement": placement.name(), "adjusted": adjusted}))
     }
 
     /// Sitzungen, deren Bereich eine Platzierung für einen Agenten nie verdrängen darf (Review zu #162): eine offene
-    /// Freigabe-Frage (Status `approval`) und die Kette des Aufrufers (`chain_blocked`, bei einem Chat auch die Kette, die
+    /// Freigabe-Frage (Status `approval`), Hands-off (#461) und die Kette des Aufrufers (`chain_blocked`, bei einem Chat auch die Kette, die
     /// seine Runde ausgelöst hat).
     fn place_protected(&self, caller: Option<u64>) -> Vec<u64> {
         let origins = caller.and_then(|c| self.entries.get(&c)).and_then(|e| e.chat.as_ref()).map(|c| c.origin_sessions.clone()).unwrap_or_default();
         self.entries
             .iter()
-            .filter(|(id, e)| status_str(e) == "approval" || origins.contains(id) || self.chain_blocked(caller, **id).is_some())
+            .filter(|(id, e)| status_str(e) == "approval" || e.meta.hands_off || origins.contains(id) || self.chain_blocked(caller, **id).is_some())
             .map(|(id, _)| *id)
             .collect()
     }
@@ -3329,6 +3353,7 @@ impl App {
             });
         }
         super::tutorial::spot_since(ui, Spot::McpSessionEnv, top);
+        self.focus_guard_rows(ui, cx);
         // Zugriff je Projekt, Schalter für Projekte/Löschen, Papierkorb (#386).
         self.access_settings_ui(ui, cx);
         block(ui, cx, "agent_trash", false, |ui| {

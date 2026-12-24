@@ -323,6 +323,7 @@ impl App {
                 // Abgedockte Fenster zeigen keinen eigenen Hintergrund des Themes (#387).
                 crate::style::set_backdrop(false);
                 crate::termview::set_backdrop(None);
+                super::mcp::handsoff::note_typing(ctx);
                 if ctx.input(|i| i.viewport().close_requested()) {
                     close = true;
                 }
@@ -365,6 +366,7 @@ impl App {
                         alt_wheel: self.settings.alt_screen_wheel,
                         hide_key: "",
                         chat_bg: theme.bg,
+                        marks: &self.mcp.marks,
                     };
                     show_pane(ui, id, rect, &mut cx);
                 });

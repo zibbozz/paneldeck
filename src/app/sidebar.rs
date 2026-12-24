@@ -675,10 +675,19 @@ impl App {
         // Sitzungs-ID (#454): dieselbe wie bei den MCP-Werkzeugen, damit sich die Nennung eines Agenten zuordnen lässt.
         status_tip.push('\n');
         status_tip += &format!("{} {id}", lang.t("Sitzungs-ID", "Session ID"));
+        // Hands-off und Besitz eines Agenten (#461)
+        if let Some(t) = self.agent_mark(id).and_then(|m| m.tip(lang)) {
+            status_tip.push('\n');
+            status_tip += &t;
+        }
         let status_tip = status_tip.trim().to_string();
 
         // Rechts oben: Markierungen
         let mut mark_x = right_x;
+        if let Some(m) = self.agent_mark(id) {
+            m.paint(ui, Pos2::new(mark_x - 5.0, name_y), weak_c);
+            mark_x -= 18.0;
+        }
         if has_notes {
             style::paint_icon(&p, SIcon::Note, Pos2::new(mark_x - 5.0, name_y), weak_c.gamma_multiply(0.9));
             mark_x -= 18.0;
@@ -929,6 +938,19 @@ impl App {
                     .clicked()
             {
                 actions.push(Action::TakeBackOwnership(id));
+                ui.close();
+            }
+            // Hands-off (#461): nur der Nutzer sperrt und entsperrt.
+            let locked = self.entries.get(&id).is_some_and(|e| e.meta.hands_off);
+            if ui
+                .button(if locked { lang.t("Für Agenten entsperren", "Unlock for agents") } else { lang.t("Für Agenten sperren (Hands-off)", "Lock for agents (hands-off)") })
+                .on_hover_text(lang.t(
+                    "Gesperrt dürfen Agenten – auch ihr Besitzer – diese Sitzung nur lesen: kein Text, keine Prompts, nicht platzieren, umbenennen, neu starten oder schließen.",
+                    "While locked, agents – even its owner – may only read this session: no text, no prompts, no placing, renaming, restarting or closing.",
+                ))
+                .clicked()
+            {
+                actions.push(Action::SetHandsOff(id, !locked));
                 ui.close();
             }
             if self.tlinks.enabled && ui.button(lang.t("Ticket verknüpfen …", "Link ticket …")).clicked() {

@@ -276,7 +276,10 @@ fn admin_error() -> (String, String) {
 /// und `mcp_check_writable`. `admin` = läuft die Sitzung als Administrator (Profil eingerechnet).
 pub(in crate::app) fn target_blocker(entries: &BTreeMap<u64, Entry>, unattributable: bool, caller: Option<u64>, id: u64, admin: &dyn Fn(&Entry) -> bool) -> Option<(String, String)> {
     let e = entries.get(&id)?;
-    chain_blocked_in(entries, unattributable, caller, id).or_else(|| admin(e).then(admin_error)).or_else(|| writable_check(e).err())
+    chain_blocked_in(entries, unattributable, caller, id)
+        .or_else(|| admin(e).then(admin_error))
+        .or_else(|| handsoff::check(entries, id).err())
+        .or_else(|| writable_check(e).err())
 }
 
 /// Sitzung als Ziel (`session`): sichtbar (sonst dieselbe Meldung wie unbekannt), Stufe ihres Projekts, dann

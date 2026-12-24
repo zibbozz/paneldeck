@@ -153,6 +153,7 @@ Seit 3.5.1 schützt Paneldeck Text, den du in die Eingabezeile einer Claude-Sitz
 - Ohne `placement` bleibt `create_session` wie bisher leise: Die Sitzung wird angelegt, ohne gezeigt zu werden.
 - `list_sessions` meldet **`shown`**: Der Bereich ist zu sehen – im Layout der aktuellen Ansicht seines Fensters oder in seinem eigenen abgedockten Fenster (`visible` heißt nur, dass sein Projekt das gezeigte ist).
 - Ein [Chat](chat.md) braucht für `focus_session` mit `placement` die Freigabe des Nutzers.
+- **Fokusschutz (seit 3.14.0):** Während der Nutzer tippt (eine Taste in den letzten 3 Sekunden, einstellbar von 1 bis 30 oder ganz aus unter *Einstellungen → Agenten → Zugriff*), verdrängt keine Platzierung den Bereich, in dem er arbeitet: Aus `replace` und `solo` wird `split_right`, und die Antwort sagt `adjusted: true` (sonst `false`).
 
 ### Fenster
 *(Seit 3.12.1; siehe [Mehrere Fenster](windows.md#fensternummern).)* `window_id` ist die Nummer im Fenstertitel: 1 = Hauptfenster, weitere Fenster ab 2.
@@ -607,6 +608,7 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `forbidden` | `own_session` | nein | Du darfst nie in deine eigene Sitzung schreiben oder sie schließen. Nimm eine andere Sitzung. |
 | `forbidden` | `not_own_entry` | nein | Der Eintrag gehört dem Nutzer oder einem anderen Agenten. Du kannst nur eigene Einträge zurücknehmen; lass ihn oder frag den Nutzer. |
 | `forbidden` | `agent_chain` | nein | Das Ziel gehört zu deiner Agenten-Kette (es hat dich angelegt oder in dich geschrieben). Schreibe nie dorthin; sag es dem Nutzer, wenn du es brauchst. |
+| `forbidden` | `hands_off` | nein | Der Nutzer hat diese Sitzung für Agenten gesperrt (Hands-off): du darfst sie lesen, sonst nichts. Nur der Nutzer entsperrt sie; sag ihm, was du dort tun wolltest. |
 | `forbidden` | `detached_process` | nein | Dein Prozess lässt sich keiner Sitzung zuordnen (losgelöst von seiner Shell gestartet), deshalb wird das abgelehnt. Rufe aus dem Prozessbaum der Sitzung auf oder frag den Nutzer. |
 | `forbidden` | `not_owner` | nein | Diese Sitzung gehört dir nicht (close_session, link_terminal). Frag den Nutzer mit request_ownership oder lass sie in Ruhe. |
 | `forbidden` | `unattributable` | nein | Paneldeck kann nicht erkennen, welcher Agent du bist (losgelöster Prozess oder nicht erkennbare Brücke), deshalb gibt es keinen Besitz. Rufe über eine normale Brücke oder aus dem Prozessbaum deiner Sitzung auf. |
@@ -661,6 +663,15 @@ Die Tabelle aller Codes mit eigenem Eintrag und ihrer Gründe (andere Codes, z. 
 | `not_visible` | `not_visible` | ja | Die Sitzung ist nicht zu sehen (oder etwas liegt darüber). Rufe zuerst focus_session auf, dann erneut versuchen. |
 | `screenshot_timeout` | `screenshot_timeout` | ja | Vom Fenster kam kein Bild. Versuche es erneut. |
 | `empty_image` | `empty_image` | ja | Der Screenshot war leer. Sorge dafür, dass das Fenster sichtbar ist, und versuche es erneut. |
+
+## Hands-off-Sperre
+Seit 3.14.0 kann der Nutzer eine einzelne Sitzung für Agenten sperren: Rechtsklick in der Seitenleiste → *Für Agenten sperren (Hands-off)*. Ein Schloss zeigt das in der Seitenleiste und in der Kopfzeile des Bereichs.
+
+- Lesen bleibt möglich. Alles andere wird mit `forbidden` und Grund `hands_off` abgelehnt: tippen, Tasten, Befehle, Prompts, platzieren, umbenennen, schließen, neu starten, Farbe, Tags oder Notizen ändern, Tickets verknüpfen, App-Befehle und `request_ownership`. Die Sperre gilt für jeden Agenten, auch für den Besitzer der Sitzung und für lokale Chats; `solo` und `replace` verdrängen einen gesperrten Bereich nie.
+- Prompts von Agenten, die schon in der Warteschlange stehen, gehen nicht ab: Beim Sperren hält eine solche Warteschlange an, der Nutzer startet sie selbst wieder.
+- Nur der Nutzer setzt und löst die Sperre; ein Werkzeug dafür gibt es nicht. `list_sessions` und `get_session` melden sie als `hands_off`. Sie steht in `state.json` und übersteht einen Neustart.
+
+Ein Roboter-Symbol statt des Schlosses markiert Sitzungen, die einem Agenten gehören; der Tooltip nennt den Agenten und seit wann. Es leuchtet kurz auf, sobald ein Agent in die Sitzung schreibt.
 
 ## Abbrechen und Fortschritt
 Seit 3.7.0 beachtet die Brücke `notifications/cancelled` des Clients: Sie schließt die Verbindung dieses Aufrufs zu Paneldeck, Paneldeck verwirft den wartenden Aufruf (z. B. `wait_for_status`, `run_command`, ein Screenshot oder eine Prüfung vor `create_session` – für ihn passiert nichts mehr) und gibt seinen Platz unter den 8 gleichzeitigen Aufrufen sofort frei; im Aufrufprotokoll steht er als `cancelled`. Wie im Protokoll vorgesehen bekommt die abgebrochene Anfrage keine Antwort. Ein Aufruf, den der Client mit `_meta.progressToken` schickt, bekommt etwa alle 10 Sekunden eine `notifications/progress`, solange er wartet (`progress` zählt hoch, `message` nennt die Wartezeit).

@@ -205,6 +205,11 @@ pub struct Settings {
     pub mcp_session_env: bool,
     /// Erlaubte Namensmuster für Variablen von Agenten (#384, z. B. `APP_*`); leer = alle außer der festen Sperrliste.
     pub mcp_env_allow: Vec<String>,
+    /// Fokusschutz (#461, seit 3.14.0, Standard an): Hat der Nutzer in den letzten `agent_focus_guard_secs` Sekunden (1–30)
+    /// getippt, verdrängt keine Platzierung eines Agenten seinen Bereich (`replace`/`solo` werden zu `split_right`).
+    #[serde(deserialize_with = "lenient_true")]
+    pub agent_focus_guard: bool,
+    pub agent_focus_guard_secs: u32,
     /// Zugriff der Agenten auf den Bereich „Allgemein“ (alles ohne Projekt, #386). Fehlt = wie global, für alle.
     pub agent_general: crate::access::AgentAccess,
     /// Agenten dürfen Ticket-Projekte anlegen (#386, Standard aus; nur mit Steuern im Heimatprojekt).
@@ -502,6 +507,8 @@ impl Default for Settings {
             mcp_close_any: false,
             mcp_session_env: false,
             mcp_env_allow: Vec::new(),
+            agent_focus_guard: true,
+            agent_focus_guard_secs: 3,
             agent_general: crate::access::AgentAccess::AS_BEFORE,
             agent_create_projects: false,
             agent_delete: false,
@@ -687,6 +694,11 @@ pub struct SessionMeta {
     /// echtes `true` schaltet es ein (falscher Typ lädt als aus).
     #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool_false")]
     pub admin: bool,
+    /// Hands-off (seit 3.14.0, #461): Der Nutzer hat die Sitzung für jeden Schreibzugriff von Agenten gesperrt (auch für
+    /// ihren Besitzer und Chats); lesen dürfen sie weiter. Nur der Nutzer setzt und löst sie. Fehlt in der Datei, solange
+    /// nicht gesperrt; ein falscher Typ lädt als gesperrt (das Engere).
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_lock")]
+    pub hands_off: bool,
 }
 
 impl SessionMeta {
@@ -700,6 +712,12 @@ impl SessionMeta {
 fn lenient_bool_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(v.as_bool().unwrap_or(false))
+}
+
+/// Sperre lesen: nur `false` und `null` heißen „nicht gesperrt“, ein falscher Typ lädt als gesperrt (das Engere).
+fn lenient_lock<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(!matches!(v, serde_json::Value::Null | serde_json::Value::Bool(false)))
 }
 
 /// Höchstzahl der Zusatzordner eines Chats (#508).
@@ -1029,6 +1047,7 @@ impl Default for SessionMeta {
             handle: None,
             extra_dirs: Vec::new(),
             admin: false,
+            hands_off: false,
         }
     }
 }

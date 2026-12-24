@@ -109,6 +109,12 @@ impl QueueTags {
         Some(t.id)
     }
 
+    /// Wartet ein Prompt eines Agenten (#461, beim Sperren einer Sitzung)?
+    pub fn agent_waiting(&mut self, queue: &[String]) -> bool {
+        self.sync(queue);
+        self.waiting.iter().any(|t| matches!(t.by, QueueBy::Agent(_)))
+    }
+
     /// Vordersten Eintrag zum Senden herausnehmen (vor `queue.remove(0)`).
     pub fn take_front(&mut self, queue: &[String]) -> Option<Tag> {
         self.sync(queue);

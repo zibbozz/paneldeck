@@ -132,6 +132,7 @@ impl App {
                 "session_env": self.settings.mcp_session_env,
                 "create_projects": self.settings.agent_create_projects,
                 "delete": self.settings.agent_delete,
+                "focus_guard": self.settings.agent_focus_guard,
                 "editor_open": ed & 1 != 0,
                 "editor_edit": ed & 2 != 0,
                 "editor_save": ed & 4 != 0,
