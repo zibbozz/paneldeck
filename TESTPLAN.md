@@ -2868,7 +2868,7 @@ Nur mit Kopie der .exe und, für Registry-Prüfungen, in einer Windows-Sandbox.
 - [ ] **Keine Antwort:** hängende Instanz: nach 30 s Meldung mit Dateiname.
 - [ ] **Baum:** Datei außerhalb des Ordners: Baum bleibt, Menü des Reiters *Ordner im Baum öffnen*; keine Vertrauensfrage von selbst.
 - [ ] **Temp/Downloads:** Leiste nennt „Nicht empfohlen“.
-- [ ] **Groß:** Datei über 512 MB per Doppelklick: Rückfrage; *Abbrechen* lädt nichts, *Trotzdem öffnen* öffnet schreibgeschützt. Binärdatei mit Text-Endung: Warnung wie bisher.
+- [ ] **Groß:** Datei über 512 MB per Doppelklick: Rückfrage; *Abbrechen* lädt nichts, *Trotzdem öffnen* lädt sie im Modus für große Dateien. Binärdatei mit Text-Endung: Warnung wie bisher.
 
 ## 203. Als Standardprogramm: Aufräumen, Deinstallation, Update
 

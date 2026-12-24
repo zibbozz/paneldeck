@@ -692,3 +692,17 @@ fn editor_buffers_and_editor_context_entry() {
     assert_eq!(r[0].entries, 0);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Als Standardprogramm (#464): eigener Eintrag „Dateitypen“; ohne System-Integration (Tests) wird nichts angefasst.
+#[test]
+fn file_types_entry_lists_the_extensions() {
+    assert_eq!((Item::FileTypes.id(), Item::FileTypes.group()), ("file_types", Group::Integration));
+    let d = tmp("filetypes");
+    let st = integ::State { file_types: vec!["md".into(), "txt".into()], ..Default::default() };
+    let c = Ctx { integ_override: Some(st), ..ctx(&d) };
+    let s = scan(&c);
+    assert_eq!(s.found(Item::FileTypes).unwrap().entries, [".md", ".txt"]);
+    let r = execute(&c, &s, &sel(&[Item::FileTypes]), &Opts { backup_db: false, ..Opts::default() }, Phase::Live);
+    assert_eq!((r[0].entries, r[0].errors.len()), (0, 0));
+    let _ = std::fs::remove_dir_all(&d);
+}
