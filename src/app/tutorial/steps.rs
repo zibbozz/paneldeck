@@ -112,6 +112,8 @@ pub(super) enum Prep {
     EditorTree,
     /// Linken Bereich des Editors mit dem Reiter „Gliederung“ zeigen (#397).
     EditorOutline,
+    /// Linken Bereich des Editors mit dem Reiter „Hierarchie“ zeigen (#439).
+    EditorHierarchy,
     /// Beispieldatei der Tour im Editor öffnen und zeigen (eine eigene Datei im Temp-Ordner, nie eine des Nutzers).
     EditorFile,
     /// Suchleiste des Editors offen (mit Ersetzen) bzw. geschlossen.
@@ -783,6 +785,84 @@ const EDITOR: &[Step] = &[
             "On the left, the switch toggles between “Files” and “Outline”. The outline shows the symbols of the file from the language server (classes, functions …), follows the cursor, can be narrowed with the filter field, and a click jumps there ({key:ed_back} comes back). {key:ed_outline} opens the same list as a jump list with search: type, choose with the arrows, Enter jumps, Esc closes. Without smart mode it says why there is no outline.",
         ),
         prep: &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::EditorSearch(false), Prep::Editor, Prep::EditorFile, Prep::EditorFind(false), Prep::EditorOutline],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.folding",
+        since: "3.13.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Code einklappen", "Fold code"),
+        body: tx(
+            "Blöcke, Kommentare und Importe lassen sich einklappen: Der Pfeil am linken Rand erscheint, wenn die Maus darüber steht; {key:ed_fold} klappt am Cursor ein, {key:ed_unfold} auf, {key:ed_fold_all} klappt alles ein und {key:ed_unfold_all} alles auf. Die Kopfzeile endet dann mit einem Kästchen „⋯ 12 Zeilen“; ein Klick darauf klappt auf. Eingeklappter Text wird nie aus Versehen geändert: Tippen, Suchtreffer und „Gehe zu“ klappen vorher auf. Ohne Smart-Modus entstehen die Bereiche aus Einrückung und Klammern. Abschaltbar unter Einstellungen → Editor → Allgemein → Falten.",
+            "Blocks, comments and imports can be folded: the arrow at the left edge appears when the mouse is over it; {key:ed_fold} folds at the cursor, {key:ed_unfold} unfolds, {key:ed_fold_all} folds everything and {key:ed_unfold_all} unfolds everything. The header line then ends in a small box “⋯ 12 lines”; a click on it unfolds. Folded text is never changed by accident: typing, search hits and “Go to” unfold first. Without smart mode the ranges come from indentation and brackets. Turn it off in Settings → Editor → General → Folding.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.breadcrumbs",
+        since: "3.13.0",
+        spot: Some(Spot::EditorBreadcrumbs),
+        title: tx("Brotkrümel und haftende Zeilen", "Breadcrumbs and sticky lines"),
+        body: tx(
+            "Über dem Text steht, wo du bist: Ordner › Datei › Symbole am Cursor (Symbole nur im Smart-Modus). Ein Klick auf einen Ordner zeigt eine Liste seiner Dateien, ein Klick auf ein Symbol seine Geschwister. „Haftende Zeilen“ sind standardmäßig aus: Damit bleiben die Kopfzeilen der umgebenden Blöcke beim Rollen oben stehen. Beides schaltest du unter Einstellungen → Editor → Allgemein.",
+            "Above the text you see where you are: folder › file › symbols at the cursor (symbols only in smart mode). A click on a folder lists its files, a click on a symbol its siblings. “Sticky lines” are off by default: with them the header lines of the enclosing blocks stay at the top while scrolling. Both are switched in Settings → Editor → General.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.hierarchy",
+        since: "3.13.0",
+        spot: Some(Spot::EditorHierarchy),
+        title: tx("Smart-Modus: Hierarchie", "Smart mode: hierarchy"),
+        body: tx(
+            "Der Reiter „Hierarchie“ neben „Gliederung“ zeigt, wer eine Funktion aufruft und was sie selbst aufruft: Cursor auf den Namen, dann {key:ed_call_hierarchy}. Die Typhierarchie (Ober- und Untertypen) steht im Kontextmenü des Textes und in der Befehlspalette. Tiefere Ebenen laden beim Aufklappen, ein Klick springt zur Stelle ({key:ed_back} kommt zurück). Kann der Sprachserver das nicht, ist der Befehl ausgegraut und nennt den Grund.",
+            "The “Hierarchy” tab next to “Outline” shows who calls a function and what it calls itself: put the cursor on the name, then press {key:ed_call_hierarchy}. The type hierarchy (supertypes and subtypes) is in the context menu of the text and in the command palette. Deeper levels load when expanded, a click jumps to the place ({key:ed_back} comes back). If the language server cannot do it, the command is greyed out and says why.",
+        ),
+        prep: &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::EditorSearch(false), Prep::Editor, Prep::EditorFile, Prep::EditorFind(false), Prep::EditorHierarchy],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.code_lens",
+        since: "3.13.0",
+        spot: Some(Spot::EditorCodeLens),
+        title: tx("Smart-Modus: Code-Lens", "Smart mode: code lens"),
+        body: tx(
+            "Standardmäßig aus: Mit diesem Schalter steht über Funktionen und Typen eine kleine graue Zeile mit der Zahl der Verweise und Implementierungen. Ein Klick zeigt sie in Paneldecks eigener Liste. Befehle des Sprachservers (Starten, Debuggen …) werden dabei nie ausgeführt.",
+            "Off by default: with this switch a small grey line above functions and types shows the number of references and implementations. A click shows them in Paneldeck’s own list. Commands of the language server (run, debug …) are never executed.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.inlay_hints",
+        since: "3.13.0",
+        spot: Some(Spot::EditorInlayHints),
+        title: tx("Smart-Modus: Inlay-Hinweise", "Smart mode: inlay hints"),
+        body: tx(
+            "Standardmäßig aus: Der Sprachserver schreibt Typen und Parameternamen grau zwischen den Text – beide einzeln schaltbar. Die Hinweise gehören nie zur Datei: Markieren, Kopieren, Suchen und Speichern lassen sie weg. Strg+Klick auf einen Hinweis springt zum Typ, wenn der Server ein Ziel nennt.",
+            "Off by default: the language server writes types and parameter names in grey between the text – each can be switched on its own. The hints are never part of the file: selecting, copying, searching and saving leave them out. Ctrl+click on a hint jumps to the type if the server names a target.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.semantic_colors",
+        since: "3.13.0",
+        spot: Some(Spot::EditorSemanticColors),
+        title: tx("Smart-Modus: Farben des Sprachservers", "Smart mode: language server colours"),
+        body: tx(
+            "Im Smart-Modus färbt der Sprachserver genauer als die Syntaxfarben: Parameter, Felder, Makros, veränderliche und statische Variablen bekommen eigene Farben, Veraltetes ist durchgestrichen. Hier schaltest du das ab – ganz oder nur für einzelne Sprachen (z. B. rust, go). Die Farben gehören zum Theme.",
+            "In smart mode the language server colours more precisely than the syntax colours: parameters, fields, macros, mutable and static variables get their own colours, deprecated items are struck through. Here you turn that off – completely or only for some languages (e.g. rust, go). The colours belong to the theme.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
         done: None,
         need: None,
     },
@@ -2187,7 +2267,7 @@ pub(super) static TOURS: &[Tour] = &[
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
+pub(super) const TUTORIAL_VERSION: &str = "3.13.0";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

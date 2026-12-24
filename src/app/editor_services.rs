@@ -484,9 +484,12 @@ impl App {
             style::toggle(ui, &mut s.color_preview);
         });
         // Editor-Ansicht 3.13.0: Code-Lens (#438) und Inlay-Hinweise (#441) aus, Farben des Servers (#442) an.
+        let top = ui.cursor().min.y;
         srow(ui, cx, "smart_code_lens", |ui| {
             style::toggle(ui, &mut s.code_lens);
         });
+        super::tutorial::spot_since(ui, Spot::EditorCodeLens, top);
+        let top = ui.cursor().min.y;
         srow(ui, cx, "smart_inlay_hints", |ui| {
             style::toggle(ui, &mut s.inlay_hints);
             ui.add_enabled_ui(s.inlay_hints, |ui| {
@@ -494,6 +497,8 @@ impl App {
                 ui.checkbox(&mut s.inlay_params, cx.lang.t("Parameternamen", "Parameter names"));
             });
         });
+        super::tutorial::spot_since(ui, Spot::EditorInlayHints, top);
+        let top = ui.cursor().min.y;
         srow(ui, cx, "smart_semantic_colors", |ui| {
             style::toggle(ui, &mut s.semantic_colors);
             let mut text = s.semantic_off.join(", ");
@@ -505,6 +510,7 @@ impl App {
                 s.semantic_off = v;
             }
         });
+        super::tutorial::spot_since(ui, Spot::EditorSemanticColors, top);
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });

@@ -637,6 +637,7 @@ impl App {
                 }
                 Prep::EditorTree => self.editor_show_tree(),
                 Prep::EditorOutline => self.editor_show_outline(),
+                Prep::EditorHierarchy => self.editor_show_hierarchy(),
                 Prep::EditorFile => self.tut_editor_sample(),
                 Prep::EditorFind(open) => self.editor_find_bar(open),
                 Prep::EditorSearch(open) => {
