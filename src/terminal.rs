@@ -332,11 +332,21 @@ pub struct ShellState {
     pub progress_at: Option<std::time::Instant>,
     /// Benachrichtigungen von Programmen (OSC 9/777), noch nicht abgeholt; höchstens `NOTES_MAX`.
     pub notes: Vec<(String, String)>,
+    /// Ende eines Laufs aus dem Editor (#369): letzte Meldung der Lauf-Hülle.
+    pub run_exit: Option<RunExit>,
     pending_dur: Option<u64>,
     cmd_start: Option<std::time::Instant>,
     /// Abgeschickte Eingaben (Enter) seit dem letzten Prompt und Zeitpunkt der letzten (#57, verschachtelte Shells).
     pub enters_since_prompt: u32,
     pub last_enter: Option<std::time::Instant>,
+}
+
+/// Meldung der Lauf-Hülle (#369, `osc::OscEvent::RunExit`) mit der absoluten Zeile, in der sie kam.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunExit {
+    pub token: String,
+    pub exit: Option<i32>,
+    pub line: u64,
 }
 
 /// So lange nach dem letzten Enter ohne neuen Prompt gilt eine Sitzung als „ohne Shell-Integration“ (siehe
@@ -1013,6 +1023,28 @@ impl Session {
         lines_abs_in(&t, self.base(), from, to)
     }
 
+    /// Wie [`Session::lines_abs`], aber umgebrochene Zeilen sind zusammengefügt (Auswertung der Läufe, #369).
+    pub fn text_abs(&self, from: u64, to: u64) -> Vec<String> {
+        let t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+        text_abs_in(&t, self.base(), from, to)
+    }
+
+    /// Alle Prozesse der Sitzung außer der Shell beenden (#369, Stopp eines Laufs: die Shell bleibt offen). Liefert, ob
+    /// das möglich war (Job bzw. Prozessgruppe bekannt); in WSL laufen die Prozesse in der Distribution.
+    pub fn end_children(&self) -> bool {
+        let (Some(j), Some(shell)) = (self.job.as_ref(), self.shell_pid) else { return false };
+        let Some(pids) = j.pids() else { return false };
+        let names = crate::platform::process::process_names();
+        let list: Vec<(u32, u64)> = pids
+            .into_iter()
+            .filter(|p| *p != shell)
+            .filter(|p| !names.get(p).is_some_and(|n| n.eq_ignore_ascii_case("conhost.exe") || n.eq_ignore_ascii_case("openconsole.exe")))
+            .filter_map(|p| Some((p, crate::platform::process::process_born(p)?)))
+            .collect();
+        j.terminate_listed(&list);
+        true
+    }
+
     /// Ausgabe eines `run_command` (MCP) aus dem Terminalinhalt, siehe [`run_output`].
     /// `eol_mark`: die Shell ist zsh (#57) – die PROMPT_EOL_MARK einer Ausgabe ohne Zeilenende fällt weg.
     pub fn run_output(&self, cmd: &str, start_abs: u64, mark0: Option<u64>, mark: Option<u64>, advanced: bool, eol_mark: bool) -> RunOutput {
@@ -1506,6 +1538,7 @@ fn apply_events(state: &Arc<Mutex<ShellState>>, events: Vec<OscEvent>, abs_line:
                     st.notes.push((title, body));
                 }
             }
+            OscEvent::RunExit { token, exit } => st.run_exit = Some(RunExit { token, exit, line: abs_line }),
         }
     }
 }
@@ -1810,7 +1843,7 @@ fn advance_tracked<T: EventListener>(
         on_event(&ev, p, t);
         // Shell-Integration und Meldungen von Programmen (Fortschritt, Benachrichtigungen) gehen an `state`; Anfragen,
         // RIS und Vollbild-Modi hat `on_event` schon erledigt.
-        if !ev.is_integration() && !ev.is_program_message() {
+        if !ev.is_integration() && !ev.is_program_message() && !matches!(ev, OscEvent::RunExit { .. }) {
             continue;
         }
         let prompt = ev == OscEvent::PromptStart;

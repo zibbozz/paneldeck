@@ -46,6 +46,8 @@ mod pdf_tools;
 mod planning;
 mod platform;
 mod procs;
+// Ausführen per Klick und Tests (#369): Ziele, Hülle je Shell, Berichte.
+mod run;
 mod save_actions;
 // Dienste des Editor-Reiters (#54): MCP-Werkzeuge, Suche in Dateien, Plattenänderungen, Einstellungen.
 mod editor_svc;

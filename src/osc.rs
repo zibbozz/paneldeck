@@ -3,6 +3,7 @@
 //!  - `ESC ] 9 ; 9 ; "pfad" BEL`      aktueller Ordner (ConEmu/Windows Terminal)
 //!  - `ESC ] 7 ; file://host/pfad BEL` aktueller Ordner (OSC 7)
 //!  - `ESC ] 7777 ; dur=<ms> BEL`      Dauer des letzten Befehls (eigene Erweiterung)
+//!  - `ESC ] 7778 ; <kennung> ; exit ; <code> BEL` Ende eines Laufs aus dem Editor (#369, eigene Erweiterung, `run::wrap`)
 //!  - `ESC ] 9 ; 4 ; st ; pr BEL`      Fortschritt; `ESC ] 9 ; text BEL` und `ESC ] 777 ; notify ; titel ; text BEL`
 //!    Benachrichtigungen eines Programms (#183, `vtnotify`; keine Shell-Integration)
 //!  - `ESC [ ? 47/1047/1049/1000/1002/1003 h` Programm schaltet Vollbild oder Maus-Modus ein (kein OSC, aber für
@@ -29,6 +30,9 @@ pub enum OscEvent {
     Progress(Option<crate::vtnotify::Progress>),
     /// Benachrichtigung eines Programms (OSC 9 / OSC 777;notify), schon bereinigt. Keine Shell-Integration.
     Notify { title: String, body: String },
+    /// Exit-Code eines Laufs aus dem Editor (#369, `ESC ] 7778 ; <kennung> ; exit ; <code> BEL`, siehe `run::wrap`).
+    /// Keine Shell-Integration.
+    RunExit { token: String, exit: Option<i32> },
 }
 
 impl OscEvent {
@@ -39,7 +43,7 @@ impl OscEvent {
 
     /// Meldung der Shell-Integration (zählt für `integration_seen`)?
     pub fn is_integration(&self) -> bool {
-        !matches!(self, OscEvent::FullscreenModeSet | OscEvent::Query(_) | OscEvent::FullReset) && !self.is_program_message()
+        !matches!(self, OscEvent::FullscreenModeSet | OscEvent::Query(_) | OscEvent::FullReset | OscEvent::RunExit { .. }) && !self.is_program_message()
     }
 }
 
@@ -386,6 +390,16 @@ fn parse(payload: &[u8], out: &mut Vec<OscEvent>) {
     } else if let Some(d) = s.strip_prefix("7777;dur=") {
         if let Ok(ms) = d.trim().parse() {
             out.push(OscEvent::DurationMs(ms));
+        }
+    } else if let Some(rest) = s.strip_prefix("7778;") {
+        // Lauf-Hülle (#369): Kennung nur Hex, sonst übergehen.
+        let mut it = rest.split(';');
+        if let (Some(t), Some("exit"), code) = (it.next(), it.next(), it.next())
+            && !t.is_empty()
+            && t.len() <= 64
+            && t.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            out.push(OscEvent::RunExit { token: t.to_string(), exit: code.and_then(|c| c.trim().parse().ok()) });
         }
     } else if let Some(rest) = s.strip_prefix("9;4").filter(|r| r.is_empty() || r.starts_with(';')) {
         if let Some(p) = crate::vtnotify::parse_progress(rest) {
