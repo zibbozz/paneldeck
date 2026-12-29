@@ -101,8 +101,11 @@ impl App {
         if let (Some(o), Some(i)) = (outer, inner) {
             self.settings_nav.geo = Some((o.min, i.size()));
         }
-        if std::mem::take(&mut self.settings_nav.raise) {
+        if self.settings_nav.take_raise() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if self.settings_nav.raise_again {
+                ctx.request_repaint();
+            }
         }
         let fill = style::ui().window_bg.to_opaque();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ctx, |ui| self.settings_body(ui, true));

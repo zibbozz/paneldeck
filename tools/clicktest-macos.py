@@ -23,6 +23,7 @@ import json
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -103,7 +104,7 @@ def screen_locked():
 
 
 def end_sleeper():
-    """The sleeper was started as `./pd-sleeper`: find it by its program file, not by the command line."""
+    """The sleeper may be started with another spelling of its path: find it by its program file, not by the command line."""
     r = subprocess.run(["lsof", "-t", SLEEPER], capture_output=True, text=True)
     for pid in r.stdout.split():
         subprocess.run(["kill", pid])
@@ -116,9 +117,34 @@ if screen_locked():
 hub = None
 
 
-def front():
-    osa('tell application "System Events" to set frontmost of (first process whose unix id is %d) to true' % hub.pid)
-    time.sleep(0.25)
+def send(event):
+    """Send one key event, but only to the test instance: a key sent after it has ended, or while another app is in
+    front, would land there (Esc once cancelled the command that ran this script; ⌘Q would quit the terminal). The
+    check and the key are one script, so nothing can come between them."""
+    if hub is None or hub.poll() is not None:
+        raise SystemExit("Stopped: the test instance has ended, no more keys are sent.")
+    pid = hub.pid
+    for _ in range(4):
+        ok, out = osa(
+            'tell application "System Events"\n'
+            'if (count of (processes whose unix id is %d)) is 0 then return "gone"\n'
+            'if unix id of (first process whose frontmost is true) is not %d then\n'
+            'set frontmost of (first process whose unix id is %d) to true\n'
+            'delay 0.25\n'
+            'end if\n'
+            'if unix id of (first process whose frontmost is true) is not %d then return "behind"\n'
+            '%s\n'
+            'return "sent"\n'
+            'end tell' % (pid, pid, pid, pid, event))
+        if ok and out == "sent":
+            time.sleep(0.2)
+            return
+        if not ok and hub.poll() is None:
+            raise SystemExit("System Events refused the key – allow this terminal app under Accessibility.\n" + out)
+        if hub.poll() is not None:
+            break
+        time.sleep(0.5)
+    raise SystemExit("Stopped: the test instance is not in front (%s), no more keys are sent." % out)
 
 
 def mods(m):
@@ -127,11 +153,7 @@ def mods(m):
 
 
 def keystroke(text, *m):
-    front()
-    ok, out = osa('tell application "System Events" to keystroke %s%s' % (json.dumps(text), mods(m)))
-    if not ok:
-        raise SystemExit("System Events refused the keystroke – allow this terminal app under Accessibility.\n" + out)
-    time.sleep(0.2)
+    send('keystroke %s%s' % (json.dumps(text), mods(m)))
 
 
 def type_text(text):
@@ -146,11 +168,7 @@ KEYCODES = {"return": 36, "tab": 48, "delete": 51, "escape": 53, "left": 123, "r
 
 
 def key(name, *m):
-    front()
-    ok, out = osa('tell application "System Events" to key code %d%s' % (KEYCODES[name], mods(m)))
-    if not ok:
-        raise SystemExit("System Events refused the key – allow this terminal app under Accessibility.\n" + out)
-    time.sleep(0.2)
+    send('key code %d%s' % (KEYCODES[name], mods(m)))
 
 
 class Bridge:
@@ -234,10 +252,26 @@ def editor_text(b):
     return b.tool("editor_read", {"doc": active["id"]}).get("text")
 
 
+def stop(*_):
+    raise SystemExit("Stopped by a signal.")
+
+
+for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(sig, stop)  # so that `finally` ends the instance and restores the clipboard
+
 clip = subprocess.run(["pbpaste"], capture_output=True).stdout
 lock()
 log = open(os.path.join(WORK, "hub.log"), "a")
 try:
+    # A first short start creates the database: settings without one bring the dialog "Data could not be loaded", which
+    # would take the first keys.
+    hub = subprocess.Popen([EXE, "--data-dir", DATA, "--no-update-check", "--no-tray"], cwd=PROJ, env=ENV, stdout=log, stderr=log)
+    wait_for(lambda: os.path.exists(os.path.join(DATA, "paneldeck.db")) and os.path.exists(os.path.join(DATA, "ipc.json")), 30)
+    time.sleep(1.5)
+    hub.terminate()
+    hub.wait(5)
+    if os.path.exists(os.path.join(DATA, "ipc.json")):
+        os.remove(os.path.join(DATA, "ipc.json"))
     with open(os.path.join(DATA, "settings.json"), "w") as f:
         json.dump({"mcp_level": "Control", "update_auto_check": False, "language": "En"}, f)
     # The tutorial card would be open at the first start; answered "never" it stays closed.
@@ -264,7 +298,8 @@ try:
     ss = wait_for(lambda: (lambda s: s if len(s) > n0 else None)(sessions(b)[0]), 6) or sessions(b)[0]
     check("⇧⌘T opens a new session", len(ss) == n0 + 1, "%d → %d" % (n0, len(ss)))
     _, sid = sessions(b)
-    time.sleep(2.5)  # first prompt of zsh with shell integration
+    wait_for(lambda: "%" in term(b, sid), 8)  # first prompt of zsh with shell integration
+    time.sleep(0.5)
 
     type_text("echo pd-$((6*7)) \"a@b|c~d\"")
     key("return")
@@ -360,10 +395,11 @@ try:
     before = has_settings()
     keystroke(",", "cmd")
     opened = wait_for(has_settings, 3)
+    time.sleep(0.8)  # the new window gets the keyboard
     key("escape")
     closed = wait_for(lambda: not has_settings(), 3)
     check("⌘, opens the settings (Esc closes them)", not before and opened and closed, (before, opened, closed, windows()))
-    main = 'window "Paneldeck"'
+    main = '(first window whose name ends with "Paneldeck")'  # "<session> – Paneldeck"
     osa('tell application "System Events" to tell %s to set value of attribute "AXMinimized" of %s to true' % (proc, main))
     time.sleep(1.2)
     _, mini = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of %s' % (proc, main))
@@ -375,9 +411,11 @@ try:
     # Cmd+Q asks about programs that would outlive Paneldeck (detached from the terminal; a program in the terminal's
     # foreground ends with its session and is not asked about – on every platform). Esc cancels.
     _, sid = sessions(b)
-    b.tool("send_text", {"session": sid, "text": "(perl -MPOSIX -e 'POSIX::setsid(); exec \"./pd-sleeper\", \"300\"' &); echo detached-ok\n"})
+    b.tool("send_text", {"session": sid, "text": "(perl -MPOSIX -e 'POSIX::setsid(); exec \"%s\", \"300\"' &); echo detached-ok\n" % SLEEPER})
     wait_for(lambda: "detached-ok\n" in term(b, sid), 4)
     time.sleep(2.0)  # the job's process list is refreshed every 1.5 s
+    running = subprocess.run(["lsof", "-t", SLEEPER], capture_output=True, text=True).stdout.strip()
+    check("the detached program for the quit question runs", running, term(b, sid)[-300:])
     keystroke("q", "cmd")
     time.sleep(2.0)
     check("⌘Q with a detached program asks instead of quitting", hub.poll() is None)
@@ -389,7 +427,8 @@ try:
     b.close()
     # Without such programs Cmd+Q quits (through the same path as Quit in the menu bar icon).
     alive = hub.poll() is None
-    keystroke("q", "cmd")
+    if alive:
+        keystroke("q", "cmd")
     try:
         hub.wait(8)
     except subprocess.TimeoutExpired:

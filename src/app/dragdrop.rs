@@ -423,8 +423,14 @@ impl App {
                 }
                 AppRequest::Reopen => self.from_tray(ctx),
                 AppRequest::Settings => {
-                    self.from_tray(ctx);
+                    // Only a hidden or minimized main window is brought back: its focus command runs after the settings
+                    // window was made in this frame and would take the keyboard from it (Esc and typed text went to the
+                    // terminal behind it). For the same reason the settings ask for the focus once more a frame later.
+                    if self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true)) {
+                        self.from_tray(ctx);
+                    }
                     self.open_settings(super::settings_nav::Page::START);
+                    self.settings_nav.raise_again = true;
                 }
             }
         }
