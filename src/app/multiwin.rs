@@ -1001,12 +1001,11 @@ impl App {
                 self.last_title = self.view_title(w.id);
             }
             let title = if find_hwnd { format!("Paneldeck window {}-{}", std::process::id(), w.serial) } else { self.last_title.clone() };
-            let mut b = egui::ViewportBuilder::default()
+            let mut b = crate::platform::chrome::frame(egui::ViewportBuilder::default())
                 .with_title(title.clone())
                 .with_inner_size(w.init_size)
                 .with_min_inner_size([640.0, 400.0])
                 .with_transparent(true)
-                .with_decorations(false)
                 .with_icon(icon());
             if let Some(p) = w.init_pos {
                 b = b.with_position(p);

@@ -375,13 +375,12 @@ fn main() -> eframe::Result<()> {
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).
     let quiet_start = cli.tray || started_minimized();
-    let mut viewport = eframe::egui::ViewportBuilder::default()
+    let mut viewport = platform::chrome::frame(eframe::egui::ViewportBuilder::default())
         .with_active(!quiet_start)
         .with_title("Paneldeck")
         .with_inner_size([1320.0, 820.0])
         .with_min_inner_size([640.0, 400.0])
         .with_transparent(true)
-        .with_decorations(false)
         .with_icon(app_icon());
     // Lage und Größe des Hauptfensters vom letzten Lauf (#452), an die angeschlossenen Monitore angepasst.
     if let Some((pos, size, maximized)) = app::startup_window(&dir) {

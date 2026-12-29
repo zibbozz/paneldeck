@@ -30,6 +30,7 @@ The terminals use the shells from `/etc/shells`; the default is your login shell
 
 ## Desktop integration
 All switches are under *Settings → General → Desktop integration*.
+- **Window** (since 4.1.0): the windows have the macOS buttons on the left (close, minimize, full screen), its shadow and rounded corners; Paneldeck's tabs sit in the same bar. Drag the bar to move the window, double-click it to zoom.
 - **App menu and Dock** (since 4.1.0): *Paneldeck → Settings … ⌘,* opens the settings, *Paneldeck → Full Screen ⌃⌘F* switches the active window in and out of full screen. **⌘Q** (and *Quit* in the app menu or the Dock) quits like *Quit* of the menu bar icon – with the same questions as closing when programs are still running, so a logout or shutdown waits for that answer too. A click on the Dock icon brings a minimized window, or one hidden in the menu bar, back. There is no Edit menu on purpose: its shortcuts would take ⌘C/⌘V from the terminal.
 - **Menu bar:** instead of a tray icon Paneldeck shows an icon in the menu bar (click = show the window, menu: *Show Paneldeck* / *Quit*). *Close → tray* and *Minimize → tray* use it.
 - **Start at login** (off by default): a LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (instances with `--profile`/`--data-dir` get their own file) that starts Paneldeck minimized at the next login. macOS shows "Background item added" and lists it under *System Settings → General → Login Items*. Turning the switch off removes the file (a file without Paneldeck's marker is never touched). It cannot be turned on while Paneldeck runs from the disk image or a translocated location – move the app to *Applications* first.
@@ -66,7 +67,6 @@ The chain rules protect against steered agents (prompt injection), not against h
 
 ## Limits (2.5.0)
 - **Experimental**, not signed, not notarized.
-- Window: Paneldeck draws its own title bar with the window buttons on the right (as on Windows), not the macOS "traffic lights".
 - Keyboard: Option cannot be switched to Meta yet; ⌘V pastes text only (no images from the clipboard into the terminal).
 - **The Quick Action *Start Claude here* is refused**: macOS runs Quick Actions in a service process of its own that cannot be attributed to you or to a session, and Paneldeck never starts Claude for such a caller (protection against steered agents). Use *Open terminal here* and start Claude there.
 - Clicking a path in the terminal never starts a program: apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, installers (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, shell scripts and every file with the execute bit are only shown in Finder.

@@ -30,6 +30,7 @@ Die Terminals nutzen die Shells aus `/etc/shells`; Standard ist deine Anmelde-Sh
 
 ## Desktop-Integration
 Alle Schalter stehen unter *Einstellungen → Allgemein → Desktop-Integration*.
+- **Fenster** (ab 4.1.0): Die Fenster haben links die Knöpfe von macOS (Schließen, Minimieren, Vollbild), dazu Schatten und runde Ecken vom System; die Reiter von Paneldeck liegen in derselben Leiste. An der Leiste ziehen verschiebt das Fenster, ein Doppelklick zoomt es.
 - **App-Menü und Dock** (ab 4.1.0): *Paneldeck → Einstellungen … ⌘,* öffnet die Einstellungen, *Paneldeck → Vollbild ⌃⌘F* schaltet das aktive Fenster in den Vollbildmodus und zurück. **⌘Q** (und *Beenden* im App-Menü oder im Dock) beendet wie *Beenden* am Menüleisten-Symbol – mit denselben Rückfragen wie beim Schließen, wenn noch Programme laufen; auch ein Abmelden oder Ausschalten wartet deshalb auf diese Antwort. Ein Klick auf das Dock-Symbol holt ein minimiertes oder in der Menüleiste verstecktes Fenster zurück. Ein Menü *Bearbeiten* gibt es bewusst nicht: Seine Kürzel nähmen dem Terminal ⌘C/⌘V weg.
 - **Menüleiste:** Statt eines Tray-Symbols zeigt Paneldeck ein Symbol in der Menüleiste (Klick = Fenster zeigen, Menü: *Paneldeck anzeigen* / *Beenden*). *Schließen → Tray* und *Minimieren → Tray* nutzen es.
 - **Bei der Anmeldung starten** (standardmäßig aus): ein LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (Instanzen mit `--profile`/`--data-dir` bekommen eine eigene Datei), der Paneldeck bei der nächsten Anmeldung minimiert startet. macOS meldet „Hintergrundobjekt hinzugefügt“ und führt ihn unter *Systemeinstellungen → Allgemein → Anmeldeobjekte*. Ausschalten entfernt die Datei wieder (eine Datei ohne die Paneldeck-Markierung wird nie angefasst). Solange Paneldeck aus dem Disk-Image oder einem verschobenen Ort (App Translocation) läuft, lässt er sich nicht einschalten – die App zuerst nach *Programme* ziehen.
@@ -66,7 +67,6 @@ Die Ketten-Regeln schützen vor gelenkten Agenten (Prompt Injection), nicht vor 
 
 ## Grenzen (2.5.0)
 - **Experimentell**, nicht signiert, nicht notarisiert.
-- Fenster: Paneldeck zeichnet seine eigene Titelleiste mit den Fensterknöpfen rechts (wie unter Windows), nicht die macOS-„Ampel“.
 - Tastatur: Option lässt sich noch nicht auf Meta umstellen; ⌘V fügt nur Text ein (keine Bilder aus der Zwischenablage ins Terminal).
 - **Die Schnellaktion *Claude hier starten* wird abgelehnt**: macOS führt Schnellaktionen in einem eigenen Dienst-Prozess aus, der weder dir noch einer Sitzung zuzuordnen ist, und für einen solchen Absender startet Paneldeck nie Claude (Schutz vor gelenkten Agenten). Nimm *Terminal hier öffnen* und starte Claude dort.
 - Ein Klick auf einen Pfad im Terminal startet nie ein Programm: Apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, Installer (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, Shell-Skripte und jede Datei mit Ausführungsrecht werden nur im Finder gezeigt.
