@@ -482,11 +482,11 @@ fn typing_in_the_editable_side_shows_at_once_and_recomputes_after_a_pause() {
     ed.diffs.get_mut(&diff).unwrap().apply(0, false, &mut docs, Lang::En).unwrap();
     ed.docs = docs;
     assert_eq!(text_of(&ed, rb), "a\nb\nc\nXY\nnd\ne\n");
-    frame(&ctx, &mut ed, vec![key(egui::Key::Z, Modifiers::CTRL)], &mut t, WIDE, &prefs);
+    frame(&ctx, &mut ed, vec![key(egui::Key::Z, crate::keys::CMD)], &mut t, WIDE, &prefs);
     assert_eq!(text_of(&ed, rb), "a\nB\nc\nXY\nnd\ne\n", "erst der Blockpfeil");
     // dann „n“, die Eingabe und „XY“
     for _ in 0..3 {
-        frame(&ctx, &mut ed, vec![key(egui::Key::Z, Modifiers::CTRL)], &mut t, WIDE, &prefs);
+        frame(&ctx, &mut ed, vec![key(egui::Key::Z, crate::keys::CMD)], &mut t, WIDE, &prefs);
     }
     assert_eq!(text_of(&ed, rb), "a\nB\nc\nd\ne\n", "dann das Tippen");
     assert_eq!(text_of(&ed, la), "a\nb\nc\nd\ne\n", "links unberührt");
@@ -496,7 +496,7 @@ fn typing_in_the_editable_side_shows_at_once_and_recomputes_after_a_pause() {
     let lines: Vec<String> = text_of(&ed, rb).lines().map(str::to_string).collect();
     assert_eq!(lines[line], "", "Zeile geleert: {lines:?}");
     // Strg+D legt hier keinen zweiten Cursor an
-    frame(&ctx, &mut ed, vec![key(egui::Key::D, Modifiers::CTRL)], &mut t, WIDE, &prefs);
+    frame(&ctx, &mut ed, vec![key(egui::Key::D, crate::keys::CMD)], &mut t, WIDE, &prefs);
     assert!(!ed.diffs[&diff].caret.as_ref().unwrap().sels.is_multi());
     let _ = std::fs::remove_dir_all(&dir);
 }

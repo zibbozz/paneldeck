@@ -3,8 +3,8 @@
 //! „Dienste ▸“ – eine eigene Gruppe „Paneldeck ▸“ gibt es dort nicht, daher der Präfix „Paneldeck: …“. Gefiltert wird nach
 //! Art (`NSSendFileTypes`); die Anzahl prüft der Hub. Den leeren Bereich eines Ordners erreicht eine Schnellaktion nicht.
 //!
-//! **Experimentell**, bis auf einem Mac getestet (Entscheidung „Detail-Runde M“). Gegebenenfalls muss man die Aktionen
-//! einmal unter Systemeinstellungen → Erweiterungen → Finder aktivieren.
+//! Auf einem Mac getestet (macOS 27, #415): Die Einträge stehen sofort unter „Dienste ▸“, unter „Schnellaktionen ▸“ erst,
+//! wenn man sie dort mit „Anpassen …“ einschaltet.
 //!
 //! Reiner Plan ([`BundleOp`]); `platform::desktop_macos::apply_bundles` schreibt bzw. entfernt die Bundles und fasst nie
 //! eines ohne [`MARKER_LINE`] in `Info.plist` an.
@@ -39,6 +39,8 @@ fn sh_quote(a: &str) -> String {
     format!("'{}'", a.replace('\'', "'\\''"))
 }
 
+const BACKGROUND: &str = "</dev/null >/dev/null 2>&1 &";
+
 /// UTIs für `NSSendFileTypes`.
 fn utis(e: &Entry) -> &'static [&'static str] {
     match (e.target, e.kinds) {
@@ -59,16 +61,19 @@ fn info_plist(title: &str, e: &Entry) -> Result<String, String> {
     ))
 }
 
-/// Shell-Skript der Schnellaktion (Eingabe als Argumente).
+/// Shell-Skript der Schnellaktion (Eingabe als Argumente). Paneldeck startet im Hintergrund und ohne die Ausgabe-Kanäle
+/// des Workflows: Läuft es noch nicht, wird der Aufruf selbst zum Programm – sonst bliebe die Schnellaktion bis zum
+/// Beenden stehen, und weitere markierte Ordner kämen nicht an die Reihe (#415). Gleichzeitige Starts regelt die
+/// Instanzsperre (`main::acquire_instance_lock`).
 fn script(e: &Entry, e_args: &[String], exe: &Path, args: &[String]) -> String {
     let mut cmd = vec![sh_quote(&exe.to_string_lossy())];
     cmd.extend(args.iter().map(|a| sh_quote(a)));
     cmd.extend(e_args.iter().map(|a| sh_quote(a)));
     let cmd = cmd.join(" ");
     if e.multi() {
-        format!("[ $# -gt 0 ] || exit 0\nexec {cmd} \"$@\"")
+        format!("[ $# -gt 0 ] || exit 0\n{cmd} \"$@\" {BACKGROUND}")
     } else {
-        format!("for f in \"$@\"; do\n  {cmd} \"$f\"\ndone")
+        format!("for f in \"$@\"; do\n  {cmd} \"$f\" {BACKGROUND}\ndone")
     }
 }
 
@@ -339,10 +344,10 @@ mod tests {
         let files = t.files.as_ref().unwrap();
         assert!(is_ours(&files[0].1) && files[0].1.contains("<string>public.folder</string>") && files[0].1.contains("<string>Paneldeck: Open terminal here</string>"));
         let script = command_of(&files[1].1).unwrap();
-        assert_eq!(script, "for f in \"$@\"; do\n  '/Applications/Paneldeck.app/Contents/MacOS/paneldeck' '--open' \"$f\"\ndone");
+        assert_eq!(script, "for f in \"$@\"; do\n  '/Applications/Paneldeck.app/Contents/MacOS/paneldeck' '--open' \"$f\" </dev/null >/dev/null 2>&1 &\ndone");
         assert!(script_is_mine(&script, &exe, &[]) && !script_is_mine(&script, &exe, &["--profile".into(), "w".into()]));
         let c = ops.iter().find(|o| o.dir.ends_with("Paneldeck – Compare two files.workflow")).unwrap();
-        assert!(command_of(&c.files.as_ref().unwrap()[1].1).unwrap().contains("exec '/Applications/Paneldeck.app/Contents/MacOS/paneldeck' '--ctx' 'compare' \"$@\""));
+        assert!(command_of(&c.files.as_ref().unwrap()[1].1).unwrap().contains("\n'/Applications/Paneldeck.app/Contents/MacOS/paneldeck' '--ctx' 'compare' \"$@\" </dev/null >/dev/null 2>&1 &"));
         // alles andere: entfernen (auch die deutschen Namen)
         assert!(ops.iter().any(|o| o.dir.ends_with("Paneldeck – Terminal hier öffnen.workflow") && o.files.is_none()));
         assert!(ops.iter().any(|o| o.dir.ends_with("Paneldeck – New local chat with this folder.workflow") && o.files.is_none()));

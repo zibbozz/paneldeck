@@ -436,13 +436,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, it: &mut ImageTab, cx: &ImageCx, cmd
     }
     if hover {
         let key = |m: egui::Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
-        if key(egui::Modifiers::NONE, Key::Plus) || key(egui::Modifiers::NONE, Key::Equals) || key(egui::Modifiers::CTRL, Key::Plus) || key(egui::Modifiers::CTRL, Key::Equals) {
+        if key(egui::Modifiers::NONE, Key::Plus) || key(egui::Modifiers::NONE, Key::Equals) || key(crate::keys::CMD, Key::Plus) || key(crate::keys::CMD, Key::Equals) {
             it.set_scale(old_scale * 1.25);
         }
-        if key(egui::Modifiers::NONE, Key::Minus) || key(egui::Modifiers::CTRL, Key::Minus) {
+        if key(egui::Modifiers::NONE, Key::Minus) || key(crate::keys::CMD, Key::Minus) {
             it.set_scale(old_scale / 1.25);
         }
-        if key(egui::Modifiers::NONE, Key::Num0) || key(egui::Modifiers::CTRL, Key::Num0) {
+        if key(egui::Modifiers::NONE, Key::Num0) || key(crate::keys::CMD, Key::Num0) {
             it.zoom = Zoom::Fit;
             it.pan = Vec2::ZERO;
         }

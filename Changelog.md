@@ -7,6 +7,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Deviation: instead of `[Unreleased]`, changes that are not yet released are listed under the number of the next release with `WIP` instead of a date (e.g. `## [1.1.0] - WIP`).
 
+## [4.1.0] - WIP
+
+### Added
+
+- macOS: a click on the **Dock icon brings the window back** when it is minimized or hidden in the menu bar, and the app menu has **Settings … ⌘,** and **Full Screen ⌃⌘F**; its items are named after Paneldeck and follow the language of the interface (#415).
+
+### Changed
+
+- macOS: the Finder entry **Start Claude here** works: Paneldeck shows the folder and starts Claude after your click, instead of always refusing (#415).
+- macOS: Paneldeck's windows look like **Mac windows** – the system's close, minimize and full screen buttons on the left instead of own buttons on the right, with the shadow, rounded corners and resizing of macOS (#415).
+- macOS: **⌘Q**, *Paneldeck → Quit Paneldeck* and *Quit* in the Dock no longer end Paneldeck at once – they quit like *Quit* of the menu bar icon, through the same questions as closing (running programs, processes of the process list, actions on save). A logout or shutdown waits for that question too (#415).
+- macOS: **shortcuts use Cmd instead of Ctrl**, as in every Mac app – ⇧⌘T new session, ⇧⌘P command palette, ⌘S/⌘Z/⌘F in the editor, ⌘↩ sends, ⌘-click opens links and tabs in a new window – and menus, tooltips and *Settings → Shortcuts* show them with Mac symbols (`⇧⌘T`). Ctrl stays Ctrl where it is the same key on a Mac (Ctrl+Tab, Ctrl+Space, Ctrl+C in the terminal). Keys that macOS owns get other defaults there: the prompt queue is ⇧⌘U (⇧⌘Q logs out), projects switch with ⌘1…9 (⇧⌘3/4/5 take screenshots), panes with ⌥⌘+arrows, Replace in the editor is ⌥⌘F (⌘H hides the app), back/forward ⌃⌘←/→, extend/shrink selection ⌃⇧⌘→/← and documentation at the cursor F1. Shortcuts you changed yourself are kept (#415).
+- macOS: in the terminal **Cmd never reaches the program** – ⌘C copies the selection (without one it does nothing; Ctrl+C is the interrupt), ⌘V pastes – and **Option types characters** (Option+L = `@` on German keyboards) instead of sending Esc + letter (#415).
+- macOS: **editor text navigation as on a Mac** – ⌘←/→ line start/end, ⌘↑/↓ start/end of the file, ⌥←/→ and ⌥⌫ by word, Ctrl+A/E line start/end (#415).
+- `settings.json` `keys` also accepts `Cmd` (and `Mod`): Cmd on macOS, Ctrl on Windows and Linux, so shortcuts set on a Mac work everywhere (#415).
+
+### Fixed
+
+- macOS: **⌘,** opened the settings without giving them the keyboard – Esc and typed text went to the terminal behind them (#415).
+- macOS: a **Finder Quick Action** used while Paneldeck was not running hung until Paneldeck was quit, and only the first of several selected folders opened. Existing Quick Actions are renewed at the next start (#415).
+- macOS: started from Finder, the Dock or at login, Paneldeck now finds the programs of your login shell's `PATH` (Claude Code in `~/.local/bin`, Homebrew, nvm …) – for the tutorial's check for Claude Code/Ollama, shells, language servers, the process list and actions on save. Before, only launchd's minimal `PATH` was used. The login shell is asked once in the background at start (at most 5 s); terminals were not affected (#415).
+- macOS: programs started from **Terminal.app** (`paneldeck mcp`, `paneldeck --open`, Claude Code there) were refused as unknown callers, because macOS does not tell the start time of the `login` process in between (#415).
+- macOS: Tesseract from Homebrew is found for text recognition in PDFs when Paneldeck is started from Finder or the Dock (#415).
+- Terminal: a character typed without its own key event (`*` on German keyboards) was lost when Alt/Option was held at the end of the same frame, e.g. typing quickly `6*7) a@b` on a Mac. Only the leftover text of a shortcut that Paneldeck itself used is dropped now (#415).
 ## [3.12.1] - 2026-12-18
 
 ### Added
@@ -1171,6 +1195,7 @@ First public release. From here on, the public API (MCP interface, command line,
 - All `unwrap()`/`expect()` calls in the program code were replaced by error handling (the release build aborts completely on a panic); the `unsafe` blocks are justified.
 - The executable contains no paths of the build machine.
 
+[4.1.0]: https://github.com/zibbozz/paneldeck/compare/v3.12.1...HEAD
 [3.12.1]: https://github.com/zibbozz/paneldeck/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/zibbozz/paneldeck/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/zibbozz/paneldeck/compare/v3.10.0...v3.11.0

@@ -92,7 +92,7 @@ fn fill_text(ui: &mut Ui, tab: &mut PdfTab, cx: &PdfCx, field: String, mut value
                     done = Some(false);
                 }
                 if multiline {
-                    ui.label(egui::RichText::new(lang.t("Strg+Enter übernimmt", "Ctrl+Enter applies")).small().color(style::dim(ui)));
+                    ui.label(egui::RichText::new(crate::keys::shown(lang.t("Strg+Enter übernimmt", "Ctrl+Enter applies"))).small().color(style::dim(ui)));
                 }
             });
         });

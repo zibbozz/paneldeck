@@ -251,12 +251,12 @@ fn selection_menu_is_greyed_out_until_switched_on_and_toggle_comment_uses_the_la
         assert!(!i.enabled && i.tip.as_deref().is_some_and(|t| t.contains("Multiple cursors are off")), "{id}");
     }
     assert!(sel.item("single_cursor").unwrap().enabled);
-    assert_eq!(sel.item("next_occurrence").unwrap().shortcut, "Ctrl+D");
+    assert_eq!(sel.item("next_occurrence").unwrap().shortcut, crate::keys::pretty("Mod+D", false));
     let on = EditorPrefs { multi: MultiPrefs { on: true, ..Default::default() }, ..Default::default() };
     let menus = super::menu::menus(&mut ed, g, &on, Lang::En);
     let sel = menus.iter().find(|m| m.id == "selection").unwrap();
     assert!(sel.item("all_occurrences").unwrap().enabled);
-    assert_eq!(sel.item("all_occurrences").unwrap().shortcut, "Ctrl+Shift+D");
+    assert_eq!(sel.item("all_occurrences").unwrap().shortcut, crate::keys::pretty("Mod+Shift+D", false));
     // Alle Vorkommen von „fn“ (Cursor am Anfang)
     ed.menu_edit_op(&ctx, g, super::doc::Op::SelectAllOccurrences);
     assert_eq!(sels(&ed), vec![0..2, 10..12]);

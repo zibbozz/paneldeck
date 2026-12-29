@@ -61,6 +61,7 @@ mod lsp;
 // Wissensdatenbank (#458): Bücher und Dokumente durchsuchbar für Chats und Agenten (ohne egui).
 mod knowledge;
 mod llm;
+mod login_env;
 mod markdown;
 mod mcp;
 mod shellinit;
@@ -374,13 +375,12 @@ fn main() -> eframe::Result<()> {
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).
     let quiet_start = cli.tray || started_minimized();
-    let mut viewport = eframe::egui::ViewportBuilder::default()
+    let mut viewport = platform::chrome::frame(eframe::egui::ViewportBuilder::default())
         .with_active(!quiet_start)
         .with_title("Paneldeck")
         .with_inner_size([1320.0, 820.0])
         .with_min_inner_size([640.0, 400.0])
         .with_transparent(true)
-        .with_decorations(false)
         .with_icon(app_icon());
     // Lage und Größe des Hauptfensters vom letzten Lauf (#452), an die angeschlossenen Monitore angepasst.
     if let Some((pos, size, maximized)) = app::startup_window(&dir) {
@@ -397,6 +397,8 @@ fn main() -> eframe::Result<()> {
     // (Aufrufer-Zuordnung, `platform::unix_proc`). Nur im Hub, nicht in Brücke/Weiterleitungen (die enden oben).
     #[cfg(target_os = "linux")]
     platform::unix_proc::become_subreaper();
+    // macOS (#415): PATH of the login shell for programs Paneldeck looks up or starts (Finder/Dock give launchd's PATH).
+    login_env::warm_up();
     // Windows: Strg+C in den Shells auch dann, wenn der Hub von einem Prozess gestartet wurde, der es ignoriert (vererbt).
     platform::conpty::allow_ctrl_c_in_children();
     eframe::run_native(

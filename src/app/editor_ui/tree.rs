@@ -150,7 +150,7 @@ impl Tree {
         }
         let path = it.path.clone();
         let is_dir = it.is_dir;
-        let tip = if is_dir { path.to_string_lossy().to_string() } else { format!("{}\n{}", path.to_string_lossy(), lang.t("Strg+Klick: zum Vergleichen markieren", "Ctrl+click: mark for comparing")) };
+        let tip = if is_dir { path.to_string_lossy().to_string() } else { format!("{}\n{}", path.to_string_lossy(), crate::keys::shown(lang.t("Strg+Klick: zum Vergleichen markieren", "Ctrl+click: mark for comparing"))) };
         resp.on_hover_text(tip).context_menu(|ui| {
             if !is_dir {
                 if ui.button(lang.t("Öffnen", "Open")).clicked() {
@@ -203,7 +203,7 @@ impl Tree {
                 out.push(TreeOut::CopyLinuxPath(path.clone()));
                 ui.close();
             }
-            if crate::platform::open::FILE_MANAGER && ui.button(if cfg!(windows) { lang.t("Im Explorer anzeigen", "Show in Explorer") } else { lang.t("Im Dateimanager anzeigen", "Show in file manager") }).clicked() {
+            if crate::platform::open::FILE_MANAGER && ui.button(crate::platform::open::reveal_label(lang)).clicked() {
                 crate::platform::open::show_in_file_manager(&path.to_string_lossy(), is_dir);
                 ui.close();
             }

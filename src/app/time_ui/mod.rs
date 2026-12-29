@@ -402,7 +402,7 @@ impl TimeUi {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     style::toggle(ui, &mut s.flash);
-                    ui.label(lang.t("Taskleistenknopf blinken lassen", "Flash the taskbar button"));
+                    ui.label(flash_label(lang));
                 });
                 ui.horizontal(|ui| {
                     ui.label(lang.t("Lautstärke", "Volume"));
@@ -657,5 +657,14 @@ impl TimeUi {
                 self.sel_alarm = self.data.alarms.first().map(|a| a.id);
             }
         }
+    }
+}
+
+/// Label of the switch that draws attention to the window (macOS bounces the Dock icon, others flash the taskbar button).
+fn flash_label(lang: Lang) -> &'static str {
+    if crate::keys::MAC {
+        lang.t("Dock-Symbol hüpfen lassen", "Bounce the Dock icon")
+    } else {
+        lang.t("Taskleistenknopf blinken lassen", "Flash the taskbar button")
     }
 }

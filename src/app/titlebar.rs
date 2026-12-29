@@ -1,5 +1,7 @@
 //! Eigene Fensterleiste (ohne Windows-Titelleiste): Reiter für die Bereiche der Anwendung, Fenstertitel,
 //! Minimieren/Maximieren/Schließen, Ziehen, Doppelklick = maximieren; dazu die Resize-Ränder des rahmenlosen Fensters.
+//! macOS (#415): Fensterknöpfe (Ampel links), Ränder und Ecken kommen vom System (`platform::chrome::frame`); die Leiste
+//! lässt der Ampel links Platz und zeichnet rechts keine Knöpfe.
 
 use super::*;
 use crate::style::Icon as SIcon;
@@ -36,6 +38,10 @@ impl App {
         let fill = Color32::from_rgba_unmultiplied((c.r() as f32 * 0.78) as u8, (c.g() as f32 * 0.78) as u8, (c.b() as f32 * 0.78) as u8, c.a());
         // Kein Einrücken beim Maximieren: winit begrenzt den Client-Bereich eines maximierten rahmenlosen Fensters schon selbst
         // auf den Arbeitsbereich des Monitors (WM_NCCALCSIZE → rcWork). Ein zusätzlicher Rand wäre durchsichtig (#134).
+        let zoom = ctx.zoom_factor();
+        let lights = crate::platform::chrome::place_lights(BAR_HEIGHT * zoom);
+        let left = crate::platform::chrome::bar_left(lights, ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)), zoom);
+        let native = crate::platform::chrome::NATIVE_BUTTONS;
         let title = if self.last_title.is_empty() { "Paneldeck".to_string() } else { self.last_title.clone() };
         egui::TopBottomPanel::top("titlebar")
             .exact_height(BAR_HEIGHT)
@@ -54,10 +60,15 @@ impl App {
                     ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
                 }
                 let painter = ui.painter();
-                // Programmsymbol
-                let icon_c = Pos2::new(rect.left() + 20.0, rect.center().y);
-                painter.rect_filled(Rect::from_center_size(icon_c, Vec2::splat(18.0)), 5.0, style::brand());
-                style::paint_icon(painter, SIcon::Terminal, icon_c, Color32::WHITE);
+                // Programmsymbol (nicht unter macOS: dort steht an dieser Stelle die Ampel)
+                let tabs_start = if native {
+                    rect.left() + left + 6.0
+                } else {
+                    let icon_c = Pos2::new(rect.left() + 20.0, rect.center().y);
+                    painter.rect_filled(Rect::from_center_size(icon_c, Vec2::splat(18.0)), 5.0, style::brand());
+                    style::paint_icon(painter, SIcon::Terminal, icon_c, Color32::WHITE);
+                    rect.left() + 42.0
+                };
                 // Reiter
                 // Local AI (#482): Chip-Symbol aus Lucide (`cpu`), an zweiter Stelle.
                 let tabs: [(Mode, Option<SIcon>, &str); 5] = [
@@ -67,11 +78,11 @@ impl App {
                     (Mode::Editor, Some(SIcon::Doc), lang.t("Editor", "Editor")),
                     (Mode::Time, Some(SIcon::Clock), lang.t("Zeit", "Time")),
                 ];
-                let ctrl_hint = lang.t("Strg+Klick: in neuem Fenster öffnen", "Ctrl+click: open in a new window");
+                let ctrl_hint = crate::keys::shown(lang.t("Strg+Klick: in neuem Fenster öffnen", "Ctrl+click: open in a new window"));
                 // Punkt am Symbol (#482 Entscheidung 25): ein lokaler Chat wartet auf eine Freigabe (Warnfarbe).
                 let approvals = self.local_ai_waiting();
                 let image_done = self.image_job_unseen();
-                let mut x = rect.left() + 42.0;
+                let mut x = tabs_start;
                 for (mode, icon, tip) in tabs {
                     let r = Rect::from_min_size(Pos2::new(x, rect.top() + 4.0), Vec2::new(40.0, BAR_HEIGHT - 8.0));
                     let tip = if mode == Mode::LocalAi && approvals > 0 {
@@ -125,11 +136,11 @@ impl App {
                     x += 44.0;
                 }
                 let tabs_end = x;
-                super::tutorial::spot_rect(ui, Spot::TitlebarTabs, Rect::from_min_max(Pos2::new(rect.left() + 42.0, rect.top() + 4.0), Pos2::new(tabs_end - 4.0, rect.bottom() - 4.0)));
+                super::tutorial::spot_rect(ui, Spot::TitlebarTabs, Rect::from_min_max(Pos2::new(tabs_start, rect.top() + 4.0), Pos2::new(tabs_end - 4.0, rect.bottom() - 4.0)));
                 // Fensterknöpfe rechts; links davon (von rechts nach links) Einstellungen, Update und MCP-Status (#240) –
                 // in jedem Bereich und jedem Fenster. Der MCP-Status entfällt, wenn sonst kein Platz für die Reiter bliebe.
                 let bw = 46.0;
-                let mut bx = rect.right() - bw * 3.0;
+                let mut bx = rect.right() - if native { 4.0 } else { bw * 3.0 };
                 let mut right = bx - 4.0;
                 right = self.settings_title_button(ui, right);
                 right = self.update_title_button(ui, right); // update/ui.rs
@@ -147,7 +158,7 @@ impl App {
                         let _ = ui.interact(area, Id::new("titlebar_title"), Sense::hover()).full_tip(true, &title, "");
                     }
                 }
-                for (i, icon) in [SIcon::Minimize, if maximized { SIcon::Restore } else { SIcon::Maximize }, SIcon::Close].into_iter().enumerate() {
+                for (i, icon) in [SIcon::Minimize, if maximized { SIcon::Restore } else { SIcon::Maximize }, SIcon::Close].into_iter().enumerate().filter(|_| !native) {
                     let r = Rect::from_min_size(Pos2::new(bx, rect.top()), Vec2::new(bw, BAR_HEIGHT));
                     // Hand wie bei allen Knöpfen (#187); über dem Maximieren-Knopf entscheidet im Hauptfenster das System (Snap-Layouts).
                     let resp = ui.interact(r, Id::new(("titlebar_btn", i)), Sense::click());
@@ -192,7 +203,11 @@ impl App {
     }
 
     /// Resize-Ränder des rahmenlosen Fensters (Zeiger am Rand → Pfeil, Ziehen → Größe ändern) und eine feine Umrandung.
+    /// Unter macOS macht beides das System.
     pub(super) fn window_edges(&mut self, ctx: &egui::Context) {
+        if crate::platform::chrome::NATIVE_BUTTONS {
+            return;
+        }
         let (maximized, fullscreen) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
         let screen = ctx.content_rect();
         if !maximized && !fullscreen {

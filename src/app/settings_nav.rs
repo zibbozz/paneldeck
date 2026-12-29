@@ -280,6 +280,8 @@ pub(super) struct Nav {
     pub focus_search: bool,
     /// Fenster nach vorn holen (Sprung, während es schon offen ist).
     pub raise: bool,
+    /// Im Bild nach `raise` noch einmal (macOS, ⌘, bei verstecktem Hauptfenster: dessen Fokus-Befehl läuft danach).
+    pub raise_again: bool,
     /// War im vorigen Bild offen (Öffnen erkennen).
     pub was_open: bool,
     /// Lage beim Öffnen (Position, Größe in Punkten) – bleibt, solange das Fenster offen ist.
@@ -305,6 +307,7 @@ impl Default for Nav {
             cursor: Node::Page(Page::START),
             focus_search: true,
             raise: false,
+            raise_again: false,
             was_open: false,
             init: None,
             geo: None,
@@ -335,6 +338,11 @@ impl Nav {
         self.focus_search = true;
         self.raise = true;
         self.ask = None;
+    }
+
+    /// Soll das Fenster in diesem Bild nach vorn? `raise_again` gilt erst im Bild nach `raise`.
+    pub(super) fn take_raise(&mut self) -> bool {
+        std::mem::take(&mut self.raise) || std::mem::take(&mut self.raise_again)
     }
 
     /// Sichtbare Einträge des Baums. `filter` = nur diese Seiten (Suche/„Nur geänderte“; deren Bereiche sind offen).
@@ -435,7 +443,7 @@ pub(super) fn search_box(ui: &mut Ui, nav: &mut Nav, lang: Lang) -> bool {
                 .id(id)
                 .frame(false)
                 .desired_width(ui.available_width() - clear_w)
-                .hint_text(lang.t("Suchen (Strg+F) …", "Search (Ctrl+F) …"));
+                .hint_text(crate::keys::shown(lang.t("Suchen (Strg+F) …", "Search (Ctrl+F) …")));
             let r = ui.add(te);
             changed |= r.changed();
             if nav.focus_search {
@@ -693,6 +701,11 @@ mod tests {
         nav.open_at(Page::AgentsAccess);
         assert_eq!((nav.page, nav.query.as_str(), nav.only_modified, nav.show_all), (Page::AgentsAccess, "", false, None));
         assert!(nav.focus_search && nav.raise && nav.open.contains(&Group::Agents));
+        // ⌘, unter macOS: in zwei Bildern nacheinander nach vorn, danach nie von selbst
+        nav.raise_again = true;
+        assert_eq!([nav.take_raise(), nav.take_raise(), nav.take_raise()], [true, true, false]);
+        nav.open_at(Page::START);
+        assert_eq!([nav.take_raise(), nav.take_raise()], [true, false]);
     }
 
     struct H {

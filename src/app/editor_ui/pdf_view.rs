@@ -198,12 +198,12 @@ fn toolbar(ui: &mut Ui, bar: Rect, tab: &mut PdfTab, cx: &PdfCx) {
         ui.separator();
         // Zoom
         let cur = current_factor(tab);
-        if ui.small_button("−").on_hover_text(lang.t("Verkleinern (Strg+−)", "Zoom out (Ctrl+−)")).clicked() {
+        if ui.small_button("−").on_hover_text(crate::keys::shown(lang.t("Verkleinern (Strg+−)", "Zoom out (Ctrl+−)"))).clicked() {
             tab.zoom = Zoom::Factor(zoom_step(cur, false));
             tab.view_dirty = true;
         }
         ui.label(format!("{:.0} %", cur * 100.0));
-        if ui.small_button("+").on_hover_text(lang.t("Vergrößern (Strg++)", "Zoom in (Ctrl++)")).clicked() {
+        if ui.small_button("+").on_hover_text(crate::keys::shown(lang.t("Vergrößern (Strg++)", "Zoom in (Ctrl++)"))).clicked() {
             tab.zoom = Zoom::Factor(zoom_step(cur, true));
             tab.view_dirty = true;
         }
@@ -247,7 +247,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, tab: &mut PdfTab, cx: &PdfCx) {
         if ui.add_enabled(tab.history.can_redo(), egui::Button::new("↷").small()).on_hover_text(redo_tip).clicked() {
             tab.redo(lang);
         }
-        if ui.selectable_label(tab.find.is_some(), "🔍").on_hover_text(lang.t("Suchen (Strg+F)", "Find (Ctrl+F)")).clicked() {
+        if ui.selectable_label(tab.find.is_some(), "🔍").on_hover_text(crate::keys::shown(lang.t("Suchen (Strg+F)", "Find (Ctrl+F)"))).clicked() {
             toggle_find(tab);
         }
         ui.checkbox(&mut tab.show_fields, lang.t("Felder", "Fields")).on_hover_text(lang.t("Formularfelder hervorheben", "Highlight form fields"));

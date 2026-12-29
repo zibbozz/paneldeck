@@ -313,7 +313,7 @@ impl App {
         let mut discard = false;
         let mut delete = false;
         ui.horizontal(|ui| {
-            if primary_button(ui, lang.t("Speichern", "Save"), dirty).on_hover_text(lang.t("Strg+S", "Ctrl+S")).clicked() {
+            if primary_button(ui, lang.t("Speichern", "Save"), dirty).on_hover_text(crate::keys::shown(lang.t("Strg+S", "Ctrl+S"))).clicked() {
                 save = true;
             }
             if ui.add_enabled(dirty, egui::Button::new(lang.t("Verwerfen", "Discard"))).clicked() {

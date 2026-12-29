@@ -1429,10 +1429,17 @@ const CHAT: &[Step] = &[
         since: "3.9.0",
         spot: Some(Spot::LocalAiViews),
         title: tx("Ansichten", "Views"),
-        body: tx(
-            "Chats, Modelle, Prompts, Wissen, Bilder und Galerie: Die Pillen wechseln die Ansicht, ebenso Alt+1 … Alt+6 (macOS Cmd+1 … 6) und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren, die an „Bilder“ die Bildaufträge. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
-            "Chats, models, prompts, knowledge, images and gallery: the pills switch the view, and so do Alt+1 … Alt+6 (macOS Cmd+1 … 6) and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress, the one on “Images” the image jobs. Ctrl+click on the tab opens a new window in the same view.",
-        ),
+        body: if crate::keys::MAC {
+            tx(
+                "Chats, Modelle, Prompts, Wissen, Bilder und Galerie: Die Pillen wechseln die Ansicht, ebenso ⌘1 … ⌘6 und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren, die an „Bilder“ die Bildaufträge. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
+                "Chats, models, prompts, knowledge, images and gallery: the pills switch the view, and so do ⌘1 … ⌘6 and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress, the one on “Images” the image jobs. Ctrl+click on the tab opens a new window in the same view.",
+            )
+        } else {
+            tx(
+                "Chats, Modelle, Prompts, Wissen, Bilder und Galerie: Die Pillen wechseln die Ansicht, ebenso Alt+1 … Alt+6 und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren, die an „Bilder“ die Bildaufträge. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
+                "Chats, models, prompts, knowledge, images and gallery: the pills switch the view, and so do Alt+1 … Alt+6 and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress, the one on “Images” the image jobs. Ctrl+click on the tab opens a new window in the same view.",
+            )
+        },
         prep: LOCAL_AI_CHATS,
         done: None,
         need: None,
@@ -1781,10 +1788,17 @@ const TIME: &[Step] = &[
         since: "3.2.0",
         spot: Some(Spot::TimeOptions),
         title: tx("Benachrichtigungen", "Notifications"),
-        body: tx(
-            "Hier legst du fest, ob Wecker, Timer, Termine und Geburtstage mit Klang und Toast melden, ob die Taskleiste blinkt, wie laut es ist – und ob Timer und Stoppuhren Zeit an Tickets buchen.",
-            "Here you choose whether alarms, timers, events and birthdays notify with sound and toast, whether the taskbar flashes, how loud it is – and whether timers and stopwatches book time on tickets.",
-        ),
+        body: if crate::keys::MAC {
+            tx(
+                "Hier legst du fest, ob Wecker, Timer, Termine und Geburtstage mit Klang und Toast melden, ob das Dock-Symbol hüpft, wie laut es ist – und ob Timer und Stoppuhren Zeit an Tickets buchen.",
+                "Here you choose whether alarms, timers, events and birthdays notify with sound and toast, whether the Dock icon bounces, how loud it is – and whether timers and stopwatches book time on tickets.",
+            )
+        } else {
+            tx(
+                "Hier legst du fest, ob Wecker, Timer, Termine und Geburtstage mit Klang und Toast melden, ob die Taskleiste blinkt, wie laut es ist – und ob Timer und Stoppuhren Zeit an Tickets buchen.",
+                "Here you choose whether alarms, timers, events and birthdays notify with sound and toast, whether the taskbar flashes, how loud it is – and whether timers and stopwatches book time on tickets.",
+            )
+        },
         prep: TIME_ALARMS,
         done: None,
         need: None,
@@ -1850,10 +1864,17 @@ const MCP: &[Step] = &[
         since: "1.0.0",
         spot: Some(Spot::McpRegister),
         title: tx("In Claude Code eintragen", "Register with Claude Code"),
-        body: tx(
-            "„Registrieren“ trägt Paneldeck in Claude Code ein (Benutzerebene) – oder kopiere den Befehl bzw. das JSON für andere Agenten. Wird eine portable .exe verschoben, neu registrieren.",
-            "“Register” adds Paneldeck to Claude Code (user scope) – or copy the command or the JSON for other agents. If a portable .exe moves, register again.",
-        ),
+        body: if crate::keys::MAC {
+            tx(
+                "„Registrieren“ trägt Paneldeck in Claude Code ein (Benutzerebene) – oder kopiere den Befehl bzw. das JSON für andere Agenten. Wird die App verschoben, neu registrieren.",
+                "“Register” adds Paneldeck to Claude Code (user scope) – or copy the command or the JSON for other agents. If the app moves, register again.",
+            )
+        } else {
+            tx(
+                "„Registrieren“ trägt Paneldeck in Claude Code ein (Benutzerebene) – oder kopiere den Befehl bzw. das JSON für andere Agenten. Wird eine portable .exe verschoben, neu registrieren.",
+                "“Register” adds Paneldeck to Claude Code (user scope) – or copy the command or the JSON for other agents. If a portable .exe moves, register again.",
+            )
+        },
         prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
         done: None,
         need: Some(Need::Claude),
@@ -1987,10 +2008,17 @@ const DATA: &[Step] = &[
         since: "2.1.0",
         spot: Some(Spot::AboutInfo),
         title: tx("Datenordner und Instanzen", "Data folder and instances"),
-        body: tx(
-            "Hier steht, wo Paneldeck seine Daten ablegt: portabel neben der .exe, installiert unter %APPDATA%\\Paneldeck. --data-dir <ordner> oder PANELDECK_DATA wählen einen anderen Ordner, --profile <name> startet eine eigene Instanz mit eigenen Daten; paneldeck --help listet alle Optionen.",
-            "This shows where Paneldeck keeps its data: portable next to the .exe, installed under %APPDATA%\\Paneldeck. --data-dir <folder> or PANELDECK_DATA choose another folder, --profile <name> starts a separate instance with its own data; paneldeck --help lists all options.",
-        ),
+        body: if crate::keys::MAC {
+            tx(
+                "Hier steht, wo Paneldeck seine Daten ablegt: unter ~/Library/Application Support/Paneldeck. --data-dir <ordner> oder PANELDECK_DATA wählen einen anderen Ordner, --profile <name> startet eine eigene Instanz mit eigenen Daten; paneldeck --help listet alle Optionen.",
+                "This shows where Paneldeck keeps its data: under ~/Library/Application Support/Paneldeck. --data-dir <folder> or PANELDECK_DATA choose another folder, --profile <name> starts a separate instance with its own data; paneldeck --help lists all options.",
+            )
+        } else {
+            tx(
+                "Hier steht, wo Paneldeck seine Daten ablegt: portabel neben der .exe, installiert unter %APPDATA%\\Paneldeck. --data-dir <ordner> oder PANELDECK_DATA wählen einen anderen Ordner, --profile <name> startet eine eigene Instanz mit eigenen Daten; paneldeck --help listet alle Optionen.",
+                "This shows where Paneldeck keeps its data: portable next to the .exe, installed under %APPDATA%\\Paneldeck. --data-dir <folder> or PANELDECK_DATA choose another folder, --profile <name> starts a separate instance with its own data; paneldeck --help lists all options.",
+            )
+        },
         prep: &[Prep::Terminals, Prep::Settings(Page::AboutVersion)],
         done: None,
         need: None,

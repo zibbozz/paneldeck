@@ -183,6 +183,33 @@ try:
     check("von außen: Chat-Start nicht als 'forbidden' abgewiesen", code(text) != "forbidden", text)
     b.close()
 
+    if os.path.exists("/bin/zsh"):
+        # zsh (default shell on macOS): shell integration without touching .zshrc – exact run_command, exit code,
+        # folder tracking, Unicode/emoji (#415).
+        print("== zsh")
+        b = Bridge()
+        b.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "1"}})
+        open(os.path.join(HOME, ".zshrc"), "a").close()  # no new-user wizard
+        err, text = b.tool("create_session", {"shell": "zsh", "cwd": PROJ, "name": "smoke-zsh"})
+        check("create_session zsh", not err, text)
+        zid = json.loads(text).get("id") if not err else None
+        res = {}
+        for _ in range(40):
+            err, text = b.tool("run_command", {"session": zid, "command": "echo zsh-$((40+2)) ä✓\U0001F680; (exit 3)", "timeout_secs": 20})
+            if not (err and code(text) in ("no_shell_integration", "busy")):
+                break
+            time.sleep(0.5)
+        res = json.loads(text) if not err else {}
+        check("run_command in zsh", "zsh-42" in res.get("output", ""), text[:400])
+        check("zsh: Unicode and emoji", "ä✓\U0001F680" in res.get("output", ""), res.get("output", "")[:200])
+        check("zsh: exact result with exit code", res.get("quality") == "exact" and res.get("exit_code") == 3, text[:300])
+        b.tool("run_command", {"session": zid, "command": "cd /tmp", "timeout_secs": 20})
+        time.sleep(0.5)
+        err, text = b.tool("list_sessions")
+        cwd = next((s.get("cwd") for s in json.loads(text).get("sessions", []) if s.get("id") == zid), None) if not err else None
+        check("zsh: folder tracking", cwd in ("/tmp", "/private/tmp"), cwd)
+        b.close()
+
     print("== Isolation")
     check("echtes Claude nie gestartet (nur Ersatz)", shutil.which("claude", path=ENV["PATH"]) == os.path.join(FAKEBIN, "claude"))
 finally:

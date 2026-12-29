@@ -66,6 +66,7 @@ mod fresh_start;
 mod full_backup_ui;
 mod takeover_ui;
 mod inbox_ui;
+mod claude_ask;
 mod closing;
 mod conv_pick;
 #[cfg(test)]
@@ -1143,6 +1144,8 @@ pub struct App {
     remember_at_start: bool,
     /// Rückfrage „Sitzungen merken ausschalten?“ offen – in diesem Fenster (Id, 0 = Hauptfenster).
     remember_off_ask: Option<u64>,
+    /// macOS (#415): Rückfrage vor „Claude hier starten“ aus dem Finder (Hauptfenster).
+    claude_ask: Option<claude_ask::ClaudeAsk>,
     dir: PathBuf,
     last_save: Instant,
     applied_theme: String,
@@ -1236,6 +1239,8 @@ pub struct App {
     mcp: mcp::McpState,
     tray_rx: std::sync::mpsc::Receiver<TrayCmd>,
     quitting: bool,
+    /// Language the macOS app menu was last titled in (`handle_app_requests`; `None` = not yet).
+    app_menu_de: Option<bool>,
     /// Beenden trotz Hintergrundprozessen bestätigt (#168, `closing::App::quit_guard`): nicht noch einmal fragen.
     quit_ok: bool,
     /// Prozessliste (#243): Einträge, Laufzeit, Ausgabeansicht, Dialoge.
@@ -1609,6 +1614,7 @@ impl App {
             settings_open: false,
             remember_at_start,
             remember_off_ask: None,
+            claude_ask: None,
             dir,
             last_save: Instant::now(),
             applied_theme: String::new(),
@@ -1682,6 +1688,7 @@ impl App {
             mcp: mcp::McpState::default(),
             tray_rx: std::sync::mpsc::channel().1,
             quitting: false,
+            app_menu_de: None,
             quit_ok: false,
             procs: procs_state,
             save_actions: save_actions_state,
@@ -1925,6 +1932,11 @@ impl App {
     /// ausdrücklichem Permission-Mode (`ClaudeOpts::for_agent`).
     /// `profile`: Terminal-Profil (Kontextmenü „Terminal hier öffnen ▸“, #525); None = Standardprofil des Projekts.
     fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>) -> u64 {
+        self.open_folder_as(ctx, path, claude, origin, profile, false)
+    }
+
+    /// Wie [`App::open_folder`]; `agent_opts` = Claude-Optionen wie bei Sitzungen von Agenten (nie bypassPermissions).
+    fn open_folder_as(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>, agent_opts: bool) -> u64 {
         let from_hub = origin.is_some();
         // Aus einer Sitzung heraus (#386): Fenster und Projekt dieser Sitzung (wie Kinder über `create_session`), nicht das
         // gerade angezeigte Projekt – sonst landete ein Agent über `paneldeck --open` in einem für ihn gesperrten Projekt.
@@ -1944,7 +1956,7 @@ impl App {
             Some((sid, linux)) => (Some(sid), linux),
             None => (None, dir),
         };
-        let claude_opts = from_hub.then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
+        let claude_opts = (from_hub || agent_opts).then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
         let home = from_hub.then_some((Some(window), Some(project)));
         self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, profile, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
     }
@@ -1989,7 +2001,7 @@ impl App {
                 // Losgelöst + Claude, oder Agenten-Herkunft + Admin-Profil (auch das Standardprofil des Projekts) bzw.
                 // Profil mit eigenem Programm/Startbefehl: abgelehnt (Security-Review 3.11.0, M1, gemeinsam mit dem
                 // Kontextmenü, `ctxmenu::launch_refusal`).
-                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open") {
+                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open", &path) {
                     continue;
                 }
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
@@ -2152,7 +2164,7 @@ impl App {
 
     /// Anzeigetext des aktuellen Kürzels (für Tooltips).
     fn binding_text(&self, id: &str) -> String {
-        let s = self.settings.keys.get(id).cloned().or_else(|| keys::DEFAULTS.iter().find(|(i, _)| *i == id).map(|(_, d)| d.to_string())).unwrap_or_default();
+        let s = self.settings.keys.get(id).cloned().unwrap_or_else(|| keys::default(id).to_string());
         keys::pretty(&s, self.settings.language == Lang::De)
     }
 
@@ -3585,11 +3597,12 @@ impl App {
         let mut binds: Vec<(&'static str, Modifiers, Key)> =
             keys::DEFAULTS.iter().filter(|(id, _)| !keys::is_global(id) && !keys::is_editor(id)).filter_map(|(id, _)| self.binding(id).map(|(m, k)| (*id, m, k))).collect();
         // Spezifischere Kürzel (mehr Modifikatoren) zuerst prüfen.
-        binds.sort_by_key(|b| std::cmp::Reverse(b.1.ctrl as u8 + b.1.shift as u8 + b.1.alt as u8));
+        binds.sort_by_key(|b| std::cmp::Reverse(keys::weight(&b.1)));
         let mut fired: Vec<&'static str> = Vec::new();
         let mut extra: Vec<Action> = Vec::new();
         let mut alt_n: Option<usize> = None;
-        let cs = Modifiers::CTRL | Modifiers::SHIFT;
+        // Projects: Ctrl+Shift+1…9, on macOS Cmd+1…9 (Cmd+Shift+3/4/5 are screenshots there).
+        let cs = keys::project_switch_mods();
         // Die festen Kürzel nur verbrauchen, wenn es ein Ziel gibt – sonst gehören die Tasten dem Terminal (Alt+Zahl ist
         // z. B. `digit-argument` in bash, #254).
         let (n_projects, n_sessions) = (self.projects.len(), self.project_ids().len());
@@ -3612,7 +3625,8 @@ impl App {
                     alt_n = Some(n);
                 }
             }
-            let ca = Modifiers::CTRL | Modifiers::ALT;
+            // Ctrl+Alt+arrow, on macOS Cmd+Option+arrow (Ctrl+arrow switches Spaces there).
+            let ca = keys::CMD | Modifiers::ALT;
             for (k, n) in dirs {
                 if consume_key_exact(i, ca, k, false) {
                     extra.push(Action::FocusDir(n));
@@ -3666,7 +3680,7 @@ impl App {
         // Ebenso die Rückfrage „Schließen“: kein Terminal hält den Fokus (der liegt auf „Abbrechen“), Esc/Enter gehören ihr.
         // Die Rückfrage vor dem Einfügen mehrerer Zeilen zeichnet erst nach den Terminals: ohne das bekäme das Terminal
         // im ersten Bild noch Tasten (#217).
-        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) || (self.takeover.open() && self.wins.cur == 0) {
+        if self.new_chat.is_some() || self.claude_ask_here() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) || (self.takeover.open() && self.wins.cur == 0) {
             models_ui::release_focus(ctx);
         }
         // Weitere Dialoge über dem Terminal (#255): Neue Sitzung, Prompt an alle, Vorlagen, Worktree schließen. Nur ein
@@ -5458,6 +5472,10 @@ fn consume_key_exact(i: &mut egui::InputState, m: Modifiers, k: Key, physical: b
         }
         _ => true,
     });
+    if hit && m.alt {
+        // Text that arrives apart from its key ("¡" for Option+1 on a Mac): tell the terminal to drop it in this frame.
+        crate::termview::note_alt_shortcut(i.time);
+    }
     hit
 }
 
@@ -5543,6 +5561,7 @@ impl eframe::App for App {
         // Paletten für alle Farbauswahlen und die automatische Vergabe (auch Todo-Tags, Expertenmodus, Diagramme).
         crate::palette::publish(&self.settings.palette);
         self.handle_tray(ctx);
+        self.handle_app_requests(ctx);
         self.quit_guard(ctx);
 
         self.poll_hooks(ctx);
@@ -5607,6 +5626,7 @@ impl eframe::App for App {
         }
         // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.
         self.data_issues_ui(ctx);
+        self.claude_ask_ui(ctx);
         // Daten an einem anderen Ort gefunden (#472): einmal beim ersten Start mit frischem Datenordner.
         self.takeover_ui(ctx);
         self.detached_windows(ctx, &mut actions);
@@ -6107,7 +6127,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for b in shown_btns {
                     let (icon, tip, action): (SIcon, String, Action) = match b {
-                        PaneBtn::Close if cx.detached => (SIcon::Close, lang.t("Wieder andocken (Strg+Umschalt+W)", "Dock back (Ctrl+Shift+W)").into(), Action::Attach(id)),
+                        PaneBtn::Close if cx.detached => (SIcon::Close, crate::keys::shown(lang.t("Wieder andocken (Strg+Umschalt+W)", "Dock back (Ctrl+Shift+W)")), Action::Attach(id)),
                         PaneBtn::Close => (SIcon::Close, lang.t("Sitzung schließen", "Close session").into(), Action::RequestClose(id)),
                         PaneBtn::Minimize if cx.detached => (
                             SIcon::Collapse,
@@ -6123,8 +6143,8 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
                             None => continue,
                         },
                         PaneBtn::Detach => (SIcon::Detach, lang.t("In eigenem Fenster öffnen", "Open in own window").into(), Action::Detach(id)),
-                        PaneBtn::SplitDown => (SIcon::SplitDown, lang.t("Darunter teilen (Strg+Umschalt+E)", "Split below (Ctrl+Shift+E)").into(), Action::Split(id, Dir::Vertical)),
-                        PaneBtn::SplitRight => (SIcon::SplitRight, lang.t("Rechts teilen (Strg+Umschalt+D)", "Split right (Ctrl+Shift+D)").into(), Action::Split(id, Dir::Horizontal)),
+                        PaneBtn::SplitDown => (SIcon::SplitDown, crate::keys::shown(lang.t("Darunter teilen (Strg+Umschalt+E)", "Split below (Ctrl+Shift+E)")), Action::Split(id, Dir::Vertical)),
+                        PaneBtn::SplitRight => (SIcon::SplitRight, crate::keys::shown(lang.t("Rechts teilen (Strg+Umschalt+D)", "Split right (Ctrl+Shift+D)")), Action::Split(id, Dir::Horizontal)),
                         PaneBtn::Link => (SIcon::Link, lang.t("Ticket verknüpfen …", "Link ticket …").into(), Action::LinkTicket(id)),
                     };
                     let r = style::icon_btn_small(ui, icon, &tip);
@@ -6425,7 +6445,7 @@ fn tree_children(ui: &mut Ui, dir: &Path, hidden: bool, cache: &mut HashMap<Path
                 actions.push(Action::NewSessionAt(path_s.clone()));
                 ui.close();
             }
-            if crate::platform::open::FILE_MANAGER && ui.button(if cfg!(windows) { lang.t("Im Explorer anzeigen", "Show in Explorer") } else { lang.t("Im Dateimanager anzeigen", "Show in file manager") }).clicked() {
+            if crate::platform::open::FILE_MANAGER && ui.button(crate::platform::open::reveal_label(lang)).clicked() {
                 crate::platform::open::show_in_file_manager(&path_s, it.is_dir);
                 ui.close();
             }

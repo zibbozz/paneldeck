@@ -336,7 +336,7 @@ impl App {
                 }
                 // Ebenso die Rückfrage „Link öffnen?“ (OSC 8), wenn der Link in diesem Fenster angeklickt wurde.
                 self.link_ask_ui(ctx, id);
-                if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::W)) {
+                if ctx.input_mut(|i| i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::W)) {
                     close = true;
                 }
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme.bg)).show(ctx, |ui| {
@@ -400,6 +400,48 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// macOS (#415): Cmd+Q / *Quit* from the app menu or the Dock quits like *Quit* of the menu bar icon (through the
+    /// questions of `quit_guard`), a click on the Dock icon brings the window back, *Settings … ⌘,* opens the settings.
+    /// The app menu follows the language. No-op outside macOS (`platform::app_menu`).
+    pub(super) fn handle_app_requests(&mut self, ctx: &egui::Context) {
+        use crate::platform::app_menu::{self, AppRequest};
+        let de = self.settings.language == Lang::De;
+        let wake = ctx.clone();
+        app_menu::install(move || wake.request_repaint(), de);
+        if self.app_menu_de != Some(de) {
+            app_menu::set_language(de);
+            self.app_menu_de = Some(de);
+        }
+        for r in app_menu::take_requests() {
+            match r {
+                AppRequest::Quit => {
+                    self.quitting = true;
+                    self.from_tray(ctx);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                AppRequest::Reopen => self.from_tray(ctx),
+                AppRequest::Settings => {
+                    // Only a hidden or minimized main window is brought back: its focus command runs after the settings
+                    // window was made in this frame and would take the keyboard from it (Esc and typed text went to the
+                    // terminal behind it). For the same reason the settings ask for the focus once more a frame later.
+                    if self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true)) {
+                        self.from_tray(ctx);
+                    }
+                    self.open_settings(super::settings_nav::Page::START);
+                    self.settings_nav.raise_again = true;
+                }
+                AppRequest::FullScreen => {
+                    // the window with the keyboard (main, further window, settings), else the main window
+                    let (id, on) = ctx.input(|i| {
+                        let v = i.raw.viewports.iter().find(|(_, v)| v.focused == Some(true));
+                        v.map_or((egui::ViewportId::ROOT, false), |(id, v)| (*id, v.fullscreen == Some(true)))
+                    });
+                    ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Fullscreen(!on));
+                }
+            }
+        }
     }
 
     pub(super) fn handle_tray(&mut self, ctx: &egui::Context) {

@@ -319,7 +319,7 @@ fn options_window_changes_settings_and_reports_it() {
         assert!(h.has(lang.t("Termin-Erinnerungen", "Appointment reminders")));
         let _ = h.ui.take_out();
         // Schalter links neben der Beschriftung „Taskleistenknopf blinken lassen“
-        let label = lang.t("Taskleistenknopf blinken lassen", "Flash the taskbar button");
+        let label = super::flash_label(lang);
         h.frames(1);
         let p = h.text_pos(label).unwrap();
         let r = h.text_rect(label).unwrap();

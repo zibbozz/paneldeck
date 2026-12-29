@@ -4626,7 +4626,7 @@ checksum = "6e6eb142958d64335fb0e345c5b9ead2ecd6fc438c307e9d7d3c4fd428dbaf12"
 
 [[package]]
 name = "paneldeck"
-version = "3.12.1"
+version = "4.1.0"
 dependencies = [
  "alacritty_terminal",
  "ammonia",
@@ -4651,6 +4651,7 @@ dependencies = [
  "lopdf 0.42.0",
  "merman",
  "miniz_oxide 0.8.9",
+ "objc2 0.6.5",
  "ocrs",
  "p12",
  "p256",

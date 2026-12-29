@@ -898,8 +898,8 @@ impl EditorUi {
             }
             return match self.apply_lsp_edits(doc, &plan.files[0].edits, enc) {
                 Ok(true) => Some(match &kind {
-                    PreviewKind::Rename(n) => format!("{} „{n}“ – {}", t("Umbenannt in", "Renamed to"), t("Strg+Z macht es rückgängig.", "Ctrl+Z undoes it.")),
-                    _ => t("Quick-Fix angewendet – Strg+Z macht es rückgängig.", "Quick fix applied – Ctrl+Z undoes it.").to_string(),
+                    PreviewKind::Rename(n) => format!("{} „{n}“ – {}", t("Umbenannt in", "Renamed to"), crate::keys::shown(t("Strg+Z macht es rückgängig.", "Ctrl+Z undoes it."))),
+                    _ => crate::keys::shown(t("Quick-Fix angewendet – Strg+Z macht es rückgängig.", "Quick fix applied – Ctrl+Z undoes it.")),
                 }),
                 Ok(false) => Some(t("Ändert nichts.", "Changes nothing.").to_string()),
                 Err(e) => Some(refusal_text(&e)),
@@ -1121,11 +1121,11 @@ impl EditorUi {
         let msg = if n > 1 {
             self.smart.edit.last_multi = Some(MultiUndo { docs: changed, label: what.clone() });
             match crate::state::lang() {
-                crate::state::Lang::De => format!("{what} – {n} Dateien geändert, nicht gespeichert. Strg+Z je Datei oder im Kontextmenü „In allen Dateien rückgängig“."),
-                crate::state::Lang::En => format!("{what} – {n} files changed, not saved. Ctrl+Z per file, or “Undo in all files” in the context menu."),
+                crate::state::Lang::De => crate::keys::shown(&format!("{what} – {n} Dateien geändert, nicht gespeichert. Strg+Z je Datei oder im Kontextmenü „In allen Dateien rückgängig“.")),
+                crate::state::Lang::En => crate::keys::shown(&format!("{what} – {n} files changed, not saved. Ctrl+Z per file, or “Undo in all files” in the context menu.")),
             }
         } else if n == 1 {
-            format!("{what} – {}", t("Strg+Z macht es rückgängig.", "Ctrl+Z undoes it."))
+            format!("{what} – {}", crate::keys::shown(t("Strg+Z macht es rückgängig.", "Ctrl+Z undoes it.")))
         } else {
             t("Ändert nichts.", "Changes nothing.").to_string()
         };
@@ -1182,7 +1182,7 @@ impl EditorUi {
     pub(crate) fn smart_undo_multi(&mut self) -> String {
         let Some(m) = self.smart.edit.last_multi.clone() else { return t("Nichts rückgängig zu machen.", "Nothing to undo.").to_string() };
         if !self.multi_undo_ready() {
-            return t("Eine der Dateien wurde danach geändert oder geschlossen – bitte je Datei mit Strg+Z.", "One of the files was changed or closed afterwards – please undo per file with Ctrl+Z.").to_string();
+            return crate::keys::shown(t("Eine der Dateien wurde danach geändert oder geschlossen – bitte je Datei mit Strg+Z.", "One of the files was changed or closed afterwards – please undo per file with Ctrl+Z."));
         }
         for (id, _) in &m.docs {
             let at = self.panes.tabs_of(*id).first().copied();

@@ -29,7 +29,7 @@ struct H {
 }
 
 fn ctrl(key: Key) -> Event {
-    Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers { ctrl: true, command: true, ..Default::default() } }
+    Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: crate::keys::CMD_PRESSED }
 }
 
 impl H {

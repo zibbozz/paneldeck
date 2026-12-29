@@ -500,7 +500,12 @@ fn full_chain(snap: &HashMap<u32, Stat>, pid: u32, born: u64) -> Option<Vec<u32>
         }
         chain.push(p);
         cur = p;
-        cur_born = ps.start;
+        // macOS gives no start time for processes of other users (`short_stat`: 0). `login` (root) sits between
+        // Terminal.app and its shells: compare its parent with the nearest descendant whose start is known, otherwise
+        // every program started from Terminal.app would be refused as "PID reused".
+        if ps.start != 0 {
+            cur_born = ps.start;
+        }
     }
     None
 }
@@ -996,6 +1001,42 @@ mod sys_tests {
         assert_eq!(resolve_peer(peer, local), None);
     }
 
+    /// Ad-hoc signed copy of `/bin/sleep` (macOS only; `None` elsewhere or if `codesign` fails).
+    fn signed_sleep_copy() -> Option<std::path::PathBuf> {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        let p = std::env::temp_dir().join(format!("paneldeck-test-sleep-{}", std::process::id()));
+        let ok = std::fs::copy("/bin/sleep", &p).is_ok() && std::process::Command::new("codesign").args(["-f", "-s", "-"]).arg(&p).output().is_ok_and(|o| o.status.success());
+        ok.then_some(p)
+    }
+
+    /// A running `sleep 30` with `tag` in its environment that this process can read back. macOS 27 hides the
+    /// environment of Apple's platform binaries (`/bin/sleep` …) even from the same user (#415, found on a real Mac),
+    /// so there an ad-hoc signed copy is used – which macOS 15 in turn refuses to run (arm64e needs Apple's signature).
+    /// Hence: plain `sleep` first, the copy if its environment stays hidden.
+    fn tagged_sleep(tag: &str) -> (std::process::Child, Option<std::path::PathBuf>) {
+        let readable = |pid: u32| {
+            (0..100).any(|_| {
+                let ok = sys::environ(pid).and_then(|e| env_value(&e, JOB_ENV)).as_deref() == Some(tag);
+                if !ok {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                ok
+            })
+        };
+        let mut child = std::process::Command::new("sleep").arg("30").env(JOB_ENV, tag).spawn().unwrap();
+        if readable(child.id()) {
+            return (child, None);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let copy = signed_sleep_copy().expect("environment of /bin/sleep hidden and no signed copy");
+        let mut child = std::process::Command::new(&copy).arg("30").env(JOB_ENV, tag).spawn().unwrap();
+        assert!(readable(child.id()), "environment of the signed sleep copy not readable either");
+        (child, Some(copy))
+    }
+
     #[test]
     fn child_process_and_its_job_tag() {
         let key = job_new().expect("job");
@@ -1003,15 +1044,8 @@ mod sys_tests {
         assert_eq!(name, JOB_ENV);
         assert_eq!(tag.len(), 32);
         // A child with the tag, detached from nothing in particular: found via its environment.
-        let mut child = std::process::Command::new("sleep").arg("30").env(JOB_ENV, &tag).spawn().unwrap();
+        let (mut child, copy) = tagged_sleep(&tag);
         let pid = child.id();
-        // wait until exec has happened (environ shows the tag)
-        for _ in 0..100 {
-            if sys::environ(pid).and_then(|e| env_value(&e, JOB_ENV)).as_deref() == Some(tag.as_str()) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
         let pids = job_pids(key).unwrap();
         assert!(pids.contains(&pid), "{pids:?}");
         assert!(!pids.contains(&std::process::id()));
@@ -1019,6 +1053,9 @@ mod sys_tests {
         assert_eq!(job_terminate_listed(key, &[(pid, process_born(pid).unwrap() + 1)]), 0, "wrong start time: not killed");
         assert_eq!(job_terminate_listed(key, &[(pid, process_born(pid).unwrap())]), 1);
         let _ = child.wait();
+        if let Some(p) = copy {
+            let _ = std::fs::remove_file(p);
+        }
         job_drop(key);
         assert_eq!(job_pids(key), None);
         assert_eq!(job_env(key), None);
@@ -1095,6 +1132,16 @@ mod tree_tests {
         // cycle
         let snap: HashMap<u32, Stat> = HashMap::from([(5, st(6, 10)), (6, st(5, 10))]);
         assert_eq!(full_chain(&snap, 5, 10), None);
+    }
+
+    /// macOS (#415): Terminal.app (user) → login (root, start unknown = 0) → zsh → client. The chain is complete, and a
+    /// parent younger than the nearest known descendant is still refused.
+    #[test]
+    fn unknown_start_in_the_middle_does_not_break_the_chain() {
+        let mut snap: HashMap<u32, Stat> = HashMap::from([(1, st(0, 0)), (50, st(1, 100)), (51, st(50, 0)), (52, st(51, 110)), (53, st(52, 200))]);
+        assert_eq!(full_chain(&snap, 53, 200).unwrap(), [53, 52, 51, 50, 1]);
+        snap.insert(50, st(1, 150));
+        assert_eq!(full_chain(&snap, 53, 200), None, "younger than zsh (110): the PID was reused");
     }
 
     /// #149 review N1: no depth limit – a client below 200 nested shells still reaches the hub (and init).

@@ -188,7 +188,7 @@ impl PlanUi {
         if self.tab != Tab::Tickets || self.tickets.any_modal() || self.quick.is_open() || self.wizard.is_some() || self.settings.is_some() || self.delete_project.is_some() || self.del.is_some() || self.backup_running() {
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::N)) {
+        if ctx.input_mut(|i| i.consume_key(crate::keys::CMD, Key::N)) {
             self.open_create(cx, None);
             return;
         }
@@ -197,8 +197,8 @@ impl PlanUi {
             return;
         }
         let (redo, undo, esc) = ctx.input_mut(|i| {
-            let redo = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y);
-            let undo = !redo && i.consume_key(Modifiers::CTRL, Key::Z);
+            let redo = i.consume_key(crate::keys::CMD | Modifiers::SHIFT, Key::Z) || i.consume_key(crate::keys::CMD, Key::Y);
+            let undo = !redo && i.consume_key(crate::keys::CMD, Key::Z);
             (redo, undo, i.consume_key(Modifiers::NONE, Key::Escape))
         });
         if undo {
@@ -260,7 +260,7 @@ impl PlanUi {
         let mut changed = false;
         // ---- Zeile 1: Neu, Suche, Stern/Markierung, Zähler
         ui.horizontal(|ui| {
-            let new = widgets::primary(ui, &format!("+ {}", lang.t("Neues Ticket", "New ticket"))).on_hover_text(lang.t("Neues Ticket anlegen (Strg+N)", "Create a new ticket (Ctrl+N)"));
+            let new = widgets::primary(ui, &format!("+ {}", lang.t("Neues Ticket", "New ticket"))).on_hover_text(crate::keys::shown(lang.t("Neues Ticket anlegen (Strg+N)", "Create a new ticket (Ctrl+N)")));
             crate::app::tutorial::spot_rect(ui, crate::app::tutorial::Spot::PlanNewTicket, new.rect);
             if new.clicked() {
                 self.open_create(cx, None);
@@ -347,7 +347,7 @@ impl PlanUi {
                 if self.tickets.project_total == 0 && self.tickets.filters.is_empty() {
                     ui.label(RichText::new(lang.t("Noch keine Tickets in diesem Projekt.", "No tickets in this project yet.")).heading().color(style::dim(ui)));
                     ui.add_space(S2);
-                    ui.label(RichText::new(lang.t("Lege das erste mit „Neues Ticket“ an (Strg+N).", "Create the first one with “New ticket” (Ctrl+N).")).color(style::dim(ui)));
+                    ui.label(RichText::new(crate::keys::shown(lang.t("Lege das erste mit „Neues Ticket“ an (Strg+N).", "Create the first one with “New ticket” (Ctrl+N)."))).color(style::dim(ui)));
                 } else {
                     ui.label(RichText::new(lang.t("Kein Ticket passt zu den Filtern.", "No ticket matches the filters.")).color(style::dim(ui)));
                 }

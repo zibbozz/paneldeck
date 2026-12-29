@@ -501,10 +501,10 @@ impl App {
                 if restart {
                     ui.label(RichText::new(lang.t("Danach startet Paneldeck neu.", "Paneldeck then restarts.")).small().color(dim));
                     ui.label(
-                        RichText::new(lang.t(
+                        RichText::new(crate::keys::shown(lang.t(
                             "Beim Neustart enden alle laufenden Programme in Terminals sofort (ohne Strg+C) – vorher speichern und beenden.",
                             "On the restart every program running in a terminal ends at once (without Ctrl+C) – save and quit them first.",
-                        ))
+                        )))
                         .small()
                         .color(if cf.running.is_empty() { dim } else { style::ui().error }),
                     );
@@ -788,7 +788,7 @@ impl App {
                     if wants_restart
                         && ui
                             .button(lang.t("Jetzt neu starten", "Restart now"))
-                            .on_hover_text(lang.t("Laufende Programme in Terminals enden dabei sofort (ohne Strg+C).", "Programs running in terminals end at once (without Ctrl+C)."))
+                            .on_hover_text(crate::keys::shown(lang.t("Laufende Programme in Terminals enden dabei sofort (ohne Strg+C).", "Programs running in terminals end at once (without Ctrl+C).")))
                             .clicked()
                     {
                         restart = true;

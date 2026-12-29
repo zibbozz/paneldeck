@@ -256,14 +256,14 @@ impl EditorUi {
                         d.on_user_edit();
                         let name = format_job::kind_name(kind);
                         let msg = match (job.op, lang) {
-                            (Op::Minify, Lang::De) => format!("{name} minifiziert – Strg+Z macht es rückgängig."),
-                            (Op::Minify, Lang::En) => format!("{name} minified – Ctrl+Z undoes it."),
-                            (Op::SortKeys, Lang::De) => "Schlüssel sortiert – Strg+Z macht es rückgängig.".to_string(),
-                            (Op::SortKeys, Lang::En) => "Keys sorted – Ctrl+Z undoes it.".to_string(),
-                            (_, Lang::De) => format!("{name} formatiert – Strg+Z macht es rückgängig."),
-                            (_, Lang::En) => format!("{name} formatted – Ctrl+Z undoes it."),
+                            (Op::Minify, Lang::De) => crate::keys::shown(&format!("{name} minifiziert – Strg+Z macht es rückgängig.")),
+                            (Op::Minify, Lang::En) => crate::keys::shown(&format!("{name} minified – Ctrl+Z undoes it.")),
+                            (Op::SortKeys, Lang::De) => crate::keys::shown("Schlüssel sortiert – Strg+Z macht es rückgängig."),
+                            (Op::SortKeys, Lang::En) => crate::keys::shown("Keys sorted – Ctrl+Z undoes it."),
+                            (_, Lang::De) => crate::keys::shown(&format!("{name} formatiert – Strg+Z macht es rückgängig.")),
+                            (_, Lang::En) => crate::keys::shown(&format!("{name} formatted – Ctrl+Z undoes it.")),
                         };
-                        self.set_hint(msg);
+                        self.set_hint(crate::keys::shown(&msg));
                     }
                     Ok(false) => self.set_hint(lang.t("Schon formatiert.", "Already formatted.").to_string()),
                     Err(e) => self.note(doc, Note::Info(format!("{}: {e}", lang.t("Formatieren fehlgeschlagen", "Formatting failed")))),
@@ -537,7 +537,7 @@ pub(super) fn dialogs(ctx: &egui::Context, ed: &EditorUi, lang: Lang, cmds: &mut
         ui.set_max_width(440.0);
         ui.heading(lang.t("JSONC minifizieren?", "Minify JSONC?"));
         ui.add_space(style::S2);
-        ui.label(format!("{} {}", lang.q(&name), lang.t("enthält Kommentare (JSONC). Minifizieren entfernt sie; Strg+Z holt sie zurück.", "contains comments (JSONC). Minifying removes them; Ctrl+Z brings them back.")));
+        ui.label(format!("{} {}", lang.q(&name), crate::keys::shown(lang.t("enthält Kommentare (JSONC). Minifizieren entfernt sie; Strg+Z holt sie zurück.", "contains comments (JSONC). Minifying removes them; Ctrl+Z brings them back."))));
         ui.add_space(style::S3);
         ui.horizontal(|ui| {
             if ui.button(lang.t("Minifizieren", "Minify")).clicked() {

@@ -386,7 +386,7 @@ fn many_tickets_are_paged_in_both_languages() {
 // ------------------------------------------------------------------ Strg+Z / Strg+Y im Backlog
 
 fn ctrl_mods(shift: bool) -> Modifiers {
-    Modifiers { ctrl: true, command: true, shift, ..Default::default() }
+    Modifiers { shift, ..crate::keys::CMD_PRESSED }
 }
 
 impl H {

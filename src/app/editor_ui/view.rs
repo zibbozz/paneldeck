@@ -298,9 +298,15 @@ impl super::super::App {
         // *Ohne Aktionen speichern* (#383): eigenes Kürzel, standardmäßig keins.
         let no_actions = self.binding("save_no_actions");
         let mut save_plain = false;
-        let ctrl = Modifiers::CTRL;
-        let cs = Modifiers::CTRL | Modifiers::SHIFT;
-        let ca = Modifiers::CTRL | Modifiers::ALT;
+        // Fixed editor keys with the primary modifier (Cmd on macOS); tab switching stays Ctrl+Tab everywhere (Cmd+Tab
+        // belongs to macOS).
+        let ctrl = crate::keys::CMD;
+        let cs = crate::keys::CMD | Modifiers::SHIFT;
+        let ca = crate::keys::CMD | Modifiers::ALT;
+        let tab = Modifiers::CTRL;
+        let tab_back = Modifiers::CTRL | Modifiers::SHIFT;
+        // Replace: Ctrl+H, on macOS Cmd+Option+F (Cmd+H hides the app there).
+        let replace = if crate::keys::MAC { (ca, Key::F) } else { (ctrl, Key::H) };
         let mut nav = None;
         let mut no_comment = false;
         // Smart-Modus (#367): Popup der Vervollständigung (Pfeile, Tab/Eingabe, Esc), Tab im Snippet, Kürzel.
@@ -332,7 +338,7 @@ impl super::super::App {
             if ai_ghost {
                 if super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false) {
                     cmds.push(Cmd::AiAccept(g, true));
-                } else if super::super::consume_key_exact(i, Modifiers::CTRL, Key::ArrowRight, false) {
+                } else if super::super::consume_key_exact(i, crate::keys::CMD, Key::ArrowRight, false) {
                     cmds.push(Cmd::AiAccept(g, false));
                 } else if super::super::consume_key_exact(i, Modifiers::NONE, Key::Escape, false) {
                     self.ed.ai_discard();
@@ -526,19 +532,20 @@ impl super::super::App {
             if let Some(grp) = self.ed.panes.groups.get(&g) {
                 let n = grp.tabs.len();
                 if n > 1 {
-                    if take(cs, Key::Tab) {
+                    if take(tab_back, Key::Tab) {
                         cmds.push(Cmd::Activate(g, (grp.active + n - 1) % n));
-                    } else if take(ctrl, Key::Tab) {
+                    } else if take(tab, Key::Tab) {
                         cmds.push(Cmd::Activate(g, (grp.active + 1) % n));
                     }
                 }
             }
             if doc.is_some() && diff.is_none() && !is_pdf {
+                // Replace first: on macOS it is Cmd+Option+F, a superset of Cmd+F.
+                if take(replace.0, replace.1) {
+                    self.ed.find.open(true);
+                }
                 if take(ctrl, Key::F) {
                     self.ed.find.open(false);
-                }
-                if take(ctrl, Key::H) {
-                    self.ed.find.open(true);
                 }
                 if take(ctrl, Key::G) {
                     self.ed.goto = Some(super::find::GotoLine::default());
@@ -1956,7 +1963,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         super::smart_ui::completion_popup(ui, at, ed, cx.lang, cmds);
     }
     // Strg gedrückt über einem Symbol mit Ziel (#428): Hand und Unterstreichung im nächsten Bild.
-    let ctrl_only = ui.input(|i| i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt);
+    let ctrl_only = ui.input(|i| crate::keys::is_cmd(&i.modifiers) && !i.modifiers.shift && !i.modifiers.alt);
     if ed.link_pointer(doc_id, out.pointer_under, ctrl_only, cx.prefs.smart_usages) {
         ui.ctx().request_repaint_after(Duration::from_millis(40));
     } else if ed.smart.nav.link.active.as_ref().is_some_and(|(d, _)| *d == doc_id) != tcx_link_shown {
@@ -2276,7 +2283,11 @@ fn info_content(kind: InfoKind, doc: u64, lang: Lang) -> (&'static str, Vec<Info
             vec![b(lang.t("Ausblenden", "Dismiss"), lang.t("Ausblenden", "Dismiss"), Cmd::DismissLarge(doc))],
         ),
         InfoKind::Agent => (
-            lang.t("Von einem Agenten geändert – noch nicht gespeichert. Strg+Z macht es rückgängig.", "Changed by an agent – not saved yet. Ctrl+Z undoes it."),
+            if crate::keys::MAC {
+                lang.t("Von einem Agenten geändert – noch nicht gespeichert. ⌘Z macht es rückgängig.", "Changed by an agent – not saved yet. ⌘Z undoes it.")
+            } else {
+                lang.t("Von einem Agenten geändert – noch nicht gespeichert. Strg+Z macht es rückgängig.", "Changed by an agent – not saved yet. Ctrl+Z undoes it.")
+            },
             vec![b(lang.t("Ausblenden", "Dismiss"), lang.t("Ausblenden", "Dismiss"), Cmd::DismissAgent(doc))],
         ),
     }
@@ -2476,7 +2487,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
                     cmds.push(Cmd::CopyLinuxPath(p.clone()));
                     ui.close();
                 }
-                if crate::platform::open::FILE_MANAGER && ui.button(if cfg!(windows) { lang.t("Im Explorer anzeigen", "Show in Explorer") } else { lang.t("Im Dateimanager anzeigen", "Show in file manager") }).clicked() {
+                if crate::platform::open::FILE_MANAGER && ui.button(crate::platform::open::reveal_label(lang)).clicked() {
                     crate::platform::open::show_in_file_manager(&p.to_string_lossy(), false);
                     ui.close();
                 }
@@ -2610,7 +2621,7 @@ fn tree_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
         let name = ed.root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| lang.t("Kein Ordner", "No folder").to_string());
         ui.add(egui::Label::new(RichText::new(name).strong()).truncate()).on_hover_text(ed.root.as_ref().map(|r| r.to_string_lossy().to_string()).unwrap_or_default());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if style::icon_btn_small(ui, Icon::FolderPlus, lang.t("Ordner öffnen … (Strg+Umschalt+O)", "Open folder … (Ctrl+Shift+O)")).clicked() {
+            if style::icon_btn_small(ui, Icon::FolderPlus, &crate::keys::shown(lang.t("Ordner öffnen … (Strg+Umschalt+O)", "Open folder … (Ctrl+Shift+O)"))).clicked() {
                 cmds.push(Cmd::OpenFolderDialog);
             }
             if ed.root.is_some() && style::icon_btn_small(ui, Icon::Reload, lang.t("Aktualisieren", "Refresh")).clicked() {
@@ -2723,10 +2734,10 @@ fn welcome(ui: &mut Ui, rect: Rect, ed: &EditorUi, lang: Lang, cmds: &mut Vec<Cm
     }
     let de = lang == Lang::De;
     for (k, t) in [
-        ("Ctrl+N", lang.t("Neue Datei", "New file")),
-        ("Ctrl+O", lang.t("Datei öffnen", "Open file")),
-        ("Ctrl+Shift+O", lang.t("Ordner öffnen", "Open folder")),
-        ("Ctrl+B", lang.t("Ordnerbaum ein/aus", "Toggle folder tree")),
+        ("Mod+N", lang.t("Neue Datei", "New file")),
+        ("Mod+O", lang.t("Datei öffnen", "Open file")),
+        ("Mod+Shift+O", lang.t("Ordner öffnen", "Open folder")),
+        ("Mod+B", lang.t("Ordnerbaum ein/aus", "Toggle folder tree")),
     ] {
         ui.horizontal(|ui| {
             ui.label(RichText::new(crate::keys::pretty(k, de)).monospace().weak());

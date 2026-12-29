@@ -375,9 +375,125 @@ pub fn shutdown() {}
 #[cfg(not(windows))]
 pub fn frame_guard() {}
 
+// ------------------------------------------------------------------ Rahmen des Fensters
+
+/// Zeichnet das System die Fensterknöpfe (macOS: Ampel links), oder zeichnet Paneldeck sie selbst (rechts)?
+pub const NATIVE_BUTTONS: bool = cfg!(target_os = "macos");
+
+/// Rahmen der Hub-Fenster. Windows/Linux: rahmenlos, alles zeichnet `titlebar`. macOS (#415): ein echtes Mac-Fenster mit
+/// Ampel, Schatten, runden Ecken und Rändern zum Ziehen vom System; die Titelleiste ist durchsichtig, und unsere Leiste
+/// liegt darunter (`fullSizeContentView`).
+pub fn frame(b: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    if NATIVE_BUTTONS {
+        b.with_decorations(true).with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
+    } else {
+        b.with_decorations(false)
+    }
+}
+
+/// Platz links für die Ampel in Punkten von macOS, solange ihre Lage noch nicht gemessen ist.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const LIGHTS_WIDTH: f32 = 78.0;
+
+/// Linke Kante des Inhalts der Fensterleiste (egui-Punkte): hinter der Ampel, im Vollbild ohne sie; `lights` = rechte
+/// Kante der Ampel in Punkten von macOS, `None` = Paneldeck zeichnet die Knöpfe selbst (rechts).
+pub fn bar_left(lights: Option<f32>, fullscreen: bool, zoom: f32) -> f32 {
+    match lights {
+        Some(w) if !fullscreen => w / zoom.max(0.1),
+        _ => 0.0,
+    }
+}
+
+/// Ampel aller Hub-Fenster mittig in die Leiste der Höhe `bar` (Punkte von macOS) setzen; liefert ihre rechte Kante samt
+/// Abstand. Jedes Bild aufrufen: macOS setzt die Knöpfe nach Größenänderungen und Vollbild zurück.
+#[cfg(target_os = "macos")]
+pub fn place_lights(bar: f32) -> Option<f32> {
+    use objc2::encode::{Encode, Encoding};
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    // CGRect/CGPoint/CGSize
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Pt(f64, f64);
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Sz(f64, f64);
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rc(Pt, Sz);
+    unsafe impl Encode for Pt {
+        const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl Encode for Sz {
+        const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl Encode for Rc {
+        const ENCODING: Encoding = Encoding::Struct("CGRect", &[Pt::ENCODING, Sz::ENCODING]);
+    }
+    const FULLSCREEN: usize = 1 << 14;
+    const FULL_SIZE_CONTENT: usize = 1 << 15;
+    let bar = bar as f64;
+    let mut right = LIGHTS_WIDTH;
+    // SAFETY: AppKit on the main thread (egui draws there); every object is checked for null before it is used.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = if app.is_null() { std::ptr::null_mut() } else { msg_send![app, windows] };
+        let n: usize = if windows.is_null() { 0 } else { msg_send![windows, count] };
+        for i in 0..n {
+            let win: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+            let mask: usize = msg_send![win, styleMask];
+            if mask & FULL_SIZE_CONTENT == 0 || mask & FULLSCREEN != 0 {
+                continue; // settings and dialogs have a normal title bar; in full screen macOS places the buttons
+            }
+            let buttons: [*mut AnyObject; 3] = std::array::from_fn(|k| msg_send![win, standardWindowButton: k]);
+            if buttons.iter().any(|b| b.is_null()) {
+                continue;
+            }
+            let title: *mut AnyObject = msg_send![buttons[0], superview];
+            let container: *mut AnyObject = if title.is_null() { std::ptr::null_mut() } else { msg_send![title, superview] };
+            if container.is_null() {
+                continue;
+            }
+            let wf: Rc = msg_send![win, frame];
+            let mut cf: Rc = msg_send![container, frame];
+            if (cf.1.1 - bar).abs() > 0.5 || (cf.0.1 - (wf.1.1 - bar)).abs() > 0.5 {
+                cf.1.1 = bar;
+                cf.0.1 = wf.1.1 - bar;
+                let _: () = msg_send![container, setFrame: cf];
+            }
+            let tf: Rc = msg_send![title, frame];
+            for b in buttons {
+                let f: Rc = msg_send![b, frame];
+                let y = ((tf.1.1 - f.1.1) / 2.0).round();
+                if (f.0.1 - y).abs() > 0.5 {
+                    let _: () = msg_send![b, setFrameOrigin: Pt(f.0.0, y)];
+                }
+                right = (f.0.0 + f.1.0) as f32 + 12.0;
+            }
+        }
+    }
+    Some(right)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn place_lights(_bar: f32) -> Option<f32> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #415: Mac-Fenster mit Ampel vom System, sonst rahmenlos; die Leiste beginnt hinter der Ampel, im Vollbild ganz links.
+    #[test]
+    fn mac_windows_use_the_traffic_lights() {
+        let b = frame(egui::ViewportBuilder::default());
+        assert_eq!(b.decorations, Some(NATIVE_BUTTONS));
+        assert_eq!(b.fullsize_content_view, NATIVE_BUTTONS.then_some(true));
+        assert_eq!(bar_left(Some(78.0), false, 1.0), 78.0);
+        assert_eq!(bar_left(Some(78.0), false, 2.0), 39.0, "die Ampel wächst nicht mit dem Zoom");
+        assert_eq!(bar_left(Some(78.0), true, 1.0), 0.0);
+        assert_eq!(bar_left(None, false, 1.0), 0.0);
+    }
 
     #[test]
     fn rect_conversion_scales_and_insets() {

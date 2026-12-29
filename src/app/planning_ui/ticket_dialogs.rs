@@ -237,7 +237,7 @@ impl PlanUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if widgets::primary(ui, lang.t("Verschieben", "Move")).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary(ui, lang.t("Verschieben", "Move")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {
@@ -325,7 +325,7 @@ impl PlanUi {
                 }
             }
             ui.add_space(S2);
-            ui.label(lang.t("Das lässt sich nicht rückgängig machen – auch nicht mit Strg+Z.", "This cannot be undone – not even with Ctrl+Z."));
+            ui.label(crate::keys::shown(lang.t("Das lässt sich nicht rückgängig machen – auch nicht mit Strg+Z.", "This cannot be undone – not even with Ctrl+Z.")));
             ui.add_space(S3);
             ui.horizontal(|ui| {
                 if widgets::danger(ui, lang.t("Löschen", "Delete"), secs).clicked() {
@@ -449,7 +449,7 @@ impl PlanUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if widgets::primary(ui, lang.t("Klonen", "Clone")).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary(ui, lang.t("Klonen", "Clone")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {
@@ -643,7 +643,7 @@ impl PlanUi {
                         }
                     }
                     ui.add_space(S1);
-                    widgets::hint(ui, lang.t("Diese Aktion lässt sich nicht mit Strg+Z zurücknehmen.", "This action cannot be undone with Ctrl+Z."));
+                    widgets::hint(ui, &crate::keys::shown(lang.t("Diese Aktion lässt sich nicht mit Strg+Z zurücknehmen.", "This action cannot be undone with Ctrl+Z.")));
                 });
             }
             for (id, on) in set_toggle {
@@ -848,7 +848,7 @@ impl PlanUi {
             }
             ui.horizontal(|ui| {
                 let label = if dlg.edit.is_some() { lang.t("Speichern", "Save") } else { lang.t("Erfassen", "Log") };
-                if widgets::primary(ui, label).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary(ui, label).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {
@@ -977,7 +977,7 @@ impl PlanUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if widgets::primary_enabled(ui, dlg.ty != 0, lang.t("Umwandeln", "Convert")).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary_enabled(ui, dlg.ty != 0, lang.t("Umwandeln", "Convert")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {

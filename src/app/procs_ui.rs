@@ -866,7 +866,7 @@ impl App {
                     ui.ctx().copy_text(s.dump_text(procs::OUTPUT_LINES));
                 }
             }
-            if style::icon_btn_small(ui, SIcon::Search, &format!("{} (Ctrl+F)", lang.t("In der Ausgabe suchen", "Search the output"))).clicked() {
+            if style::icon_btn_small(ui, SIcon::Search, &format!("{} ({})", lang.t("In der Ausgabe suchen", "Search the output"), crate::keys::pretty("Mod+F", lang == Lang::De))).clicked() {
                 if let Some(s) = self.procs.runs.get_mut(&id).and_then(|r| r.session.as_mut()) {
                     s.search = if s.search.is_some() { None } else { Some(SearchState::new()) };
                 }
@@ -875,7 +875,7 @@ impl App {
                 self.procs.cmds.push(Cmd::Restart(id));
             }
             if status.active() {
-                if style::icon_btn_small(ui, SIcon::Stop, lang.t("Stoppen (Strg+C, nach 5 s ganzer Prozessbaum)", "Stop (Ctrl+C, after 5 s the whole process tree)")).clicked() {
+                if style::icon_btn_small(ui, SIcon::Stop, &crate::keys::shown(lang.t("Stoppen (Strg+C, nach 5 s ganzer Prozessbaum)", "Stop (Ctrl+C, after 5 s the whole process tree)"))).clicked() {
                     self.procs.cmds.push(Cmd::Stop(id));
                 }
             } else if leftover {
@@ -1171,10 +1171,10 @@ impl App {
                     return;
                 }
                 let o = closing::confirm_window_keep(ctx, Id::new("procs_quit_ask"), lang.t("Paneldeck beenden?", "Quit Paneldeck?"), lang.t("Alle stoppen", "Stop all"), None, 0, lang, 440.0, |ui| {
-                    ui.label(lang.t(
+                    ui.label(crate::keys::shown(lang.t(
                         "Diese Prozesse laufen noch. Sie enden mit Paneldeck (Strg+C, nach 5 s der ganze Prozessbaum):",
                         "These processes are still running. They end with Paneldeck (Ctrl+C, after 5 s the whole process tree):",
-                    ));
+                    )));
                     ui.add_space(S1);
                     for n in &names {
                         ui.label(format!("• {n}"));

@@ -5,7 +5,7 @@
 //!   at the next login; nothing is loaded or unloaded now (`launchctl bootout` would stop the running hub). Off by
 //!   default. macOS 13+ shows its own notice "Background item added" and lists it under *System Settings → General →
 //!   Login Items*.
-//! * **Context menu in Finder** (#525, since 3.11.0, experimental until tested on a Mac): one Quick Action per switched-on
+//! * **Context menu in Finder** (#525, since 3.11.0): one Quick Action per switched-on
 //!   entry in `~/Library/Services` (plan: `crate::ctxmenu::macos`); [`apply_bundles`] writes or removes them and never
 //!   touches a bundle without the Paneldeck marker. Before 3.11.0 the docs only described a Quick Action to create by hand.
 //!
@@ -220,10 +220,27 @@ pub fn set_context(s: &crate::ctxmenu::Settings, profiles: &[crate::ctxmenu::Pro
     if s.any_on() && transient_location(exe) {
         return Err(crate::state::t("Paneldeck läuft aus dem Disk-Image oder einem vorübergehenden Ort – bitte zuerst nach „Programme“ ziehen.", "Paneldeck runs from the disk image or a temporary location – please drag it to Applications first.").to_string());
     }
-    let dir = services_dir()?;
-    let mut ops = crate::ctxmenu::macos::plan(s, profiles, &dir, exe, args, lang)?;
-    ops.extend(crate::ctxmenu::macos::stale(&ops, &our_bundles(&dir), &dir));
-    apply_bundles(&ops)
+    apply_bundles(&context_ops(s, profiles, &services_dir()?, exe, args, lang)?)
+}
+
+fn context_ops(s: &crate::ctxmenu::Settings, profiles: &[crate::ctxmenu::ProfileItem], dir: &Path, exe: &Path, args: &[String], lang: crate::state::Lang) -> Result<Vec<crate::ctxmenu::macos::BundleOp>, String> {
+    let mut ops = crate::ctxmenu::macos::plan(s, profiles, dir, exe, args, lang)?;
+    ops.extend(crate::ctxmenu::macos::stale(&ops, &our_bundles(dir), dir));
+    Ok(ops)
+}
+
+/// Do the Quick Actions on disk match these settings and this version? Otherwise the start writes them again, so a
+/// changed script reaches actions that an older version wrote. `true` if that cannot be told (nothing is rewritten).
+pub fn context_in_sync(s: &crate::ctxmenu::Settings, profiles: &[crate::ctxmenu::ProfileItem], exe: &Path, args: &[String], lang: crate::state::Lang) -> bool {
+    services_dir().and_then(|d| context_ops(s, profiles, &d, exe, args, lang)).map_or(true, |ops| bundles_in_sync(&ops))
+}
+
+/// Would [`apply_bundles`] change nothing?
+fn bundles_in_sync(ops: &[crate::ctxmenu::macos::BundleOp]) -> bool {
+    ops.iter().all(|op| match &op.files {
+        Some(files) => files.iter().all(|(rel, content)| std::fs::read_to_string(op.dir.join(rel)).is_ok_and(|c| c == *content)),
+        None => !std::fs::read_to_string(op.dir.join("Contents").join("Info.plist")).is_ok_and(|c| crate::ctxmenu::macos::is_ours(&c)),
+    })
 }
 
 /// Quick Actions of this instance that exist already (first start with 3.11.0).
@@ -266,8 +283,15 @@ mod tests {
         s.set("terminal", true);
         let exe = Path::new("/Applications/Paneldeck.app/Contents/MacOS/paneldeck");
         let ops = crate::ctxmenu::macos::plan(&s, &[], &d, exe, &[], crate::state::Lang::En).unwrap();
+        assert!(!bundles_in_sync(&ops), "nothing written yet");
         apply_bundles(&ops).unwrap();
         let b = d.join("Paneldeck – Open terminal here.workflow");
+        assert!(bundles_in_sync(&ops));
+        // written by an older version: the script differs, so the next start writes it again
+        std::fs::write(b.join("Contents").join("document.wflow"), "old").unwrap();
+        assert!(!bundles_in_sync(&ops));
+        apply_bundles(&ops).unwrap();
+        assert!(bundles_in_sync(&ops));
         assert!(b.join("Contents").join("document.wflow").is_file());
         assert_eq!(our_bundles(&d), ["Paneldeck – Open terminal here.workflow"]);
         // a bundle of the user with the same name stays
@@ -275,6 +299,7 @@ mod tests {
         std::fs::create_dir_all(mine.join("Contents")).unwrap();
         std::fs::write(mine.join("Contents").join("Info.plist"), "<plist/>").unwrap();
         s.set("terminal", false);
+        assert!(!bundles_in_sync(&crate::ctxmenu::macos::plan(&s, &[], &d, exe, &[], crate::state::Lang::En).unwrap()), "switched off, still there");
         apply_bundles(&crate::ctxmenu::macos::plan(&s, &[], &d, exe, &[], crate::state::Lang::En).unwrap()).unwrap();
         assert!(!b.exists() && mine.exists());
         s.set("claude", true);

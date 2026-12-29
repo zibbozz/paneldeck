@@ -443,9 +443,7 @@ pub fn runtime_path(program: &Path) -> Option<PathBuf> {
 pub fn path_with(extra: Option<&Path>) -> Option<std::ffi::OsString> {
     let extra = extra?;
     let mut v = vec![extra.to_path_buf()];
-    if let Some(p) = std::env::var_os("PATH") {
-        v.extend(std::env::split_paths(&p));
-    }
+    v.extend(std::env::split_paths(&crate::login_env::path()));
     std::env::join_paths(v).ok()
 }
 

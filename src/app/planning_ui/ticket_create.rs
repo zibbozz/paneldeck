@@ -326,7 +326,7 @@ impl PlanUi {
             ui.separator();
             ui.add_space(S1);
             ui.horizontal(|ui| {
-                if widgets::primary(ui, lang.t("Anlegen", "Create")).on_hover_text(lang.t("Enter im Titel oder Strg+Enter", "Enter in the title or Ctrl+Enter")).clicked() {
+                if widgets::primary(ui, lang.t("Anlegen", "Create")).on_hover_text(crate::keys::shown(lang.t("Enter im Titel oder Strg+Enter", "Enter in the title or Ctrl+Enter"))).clicked() {
                     submit = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {

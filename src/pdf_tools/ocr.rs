@@ -103,12 +103,11 @@ pub struct OcrResult {
 /// Tesseract im System suchen (Suchpfad, unter Windows auch die Standardordner). Liefert einen absoluten Pfad.
 pub fn find_tesseract() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            let p = dir.join(exe);
-            if p.is_absolute() && p.is_file() {
-                return Some(p);
-            }
+    // macOS: the login shell's PATH (Tesseract from Homebrew), `login_env`.
+    for dir in std::env::split_paths(&crate::login_env::path()) {
+        let p = dir.join(exe);
+        if p.is_absolute() && p.is_file() {
+            return Some(p);
         }
     }
     let mut known: Vec<PathBuf> = Vec::new();
