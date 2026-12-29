@@ -66,6 +66,7 @@ mod fresh_start;
 mod full_backup_ui;
 mod takeover_ui;
 mod inbox_ui;
+mod claude_ask;
 mod closing;
 mod conv_pick;
 #[cfg(test)]
@@ -1143,6 +1144,8 @@ pub struct App {
     remember_at_start: bool,
     /// Rückfrage „Sitzungen merken ausschalten?“ offen – in diesem Fenster (Id, 0 = Hauptfenster).
     remember_off_ask: Option<u64>,
+    /// macOS (#415): Rückfrage vor „Claude hier starten“ aus dem Finder (Hauptfenster).
+    claude_ask: Option<claude_ask::ClaudeAsk>,
     dir: PathBuf,
     last_save: Instant,
     applied_theme: String,
@@ -1611,6 +1614,7 @@ impl App {
             settings_open: false,
             remember_at_start,
             remember_off_ask: None,
+            claude_ask: None,
             dir,
             last_save: Instant::now(),
             applied_theme: String::new(),
@@ -1928,6 +1932,11 @@ impl App {
     /// ausdrücklichem Permission-Mode (`ClaudeOpts::for_agent`).
     /// `profile`: Terminal-Profil (Kontextmenü „Terminal hier öffnen ▸“, #525); None = Standardprofil des Projekts.
     fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>) -> u64 {
+        self.open_folder_as(ctx, path, claude, origin, profile, false)
+    }
+
+    /// Wie [`App::open_folder`]; `agent_opts` = Claude-Optionen wie bei Sitzungen von Agenten (nie bypassPermissions).
+    fn open_folder_as(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>, agent_opts: bool) -> u64 {
         let from_hub = origin.is_some();
         // Aus einer Sitzung heraus (#386): Fenster und Projekt dieser Sitzung (wie Kinder über `create_session`), nicht das
         // gerade angezeigte Projekt – sonst landete ein Agent über `paneldeck --open` in einem für ihn gesperrten Projekt.
@@ -1947,7 +1956,7 @@ impl App {
             Some((sid, linux)) => (Some(sid), linux),
             None => (None, dir),
         };
-        let claude_opts = from_hub.then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
+        let claude_opts = (from_hub || agent_opts).then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
         let home = from_hub.then_some((Some(window), Some(project)));
         self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, profile, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
     }
@@ -1992,7 +2001,7 @@ impl App {
                 // Losgelöst + Claude, oder Agenten-Herkunft + Admin-Profil (auch das Standardprofil des Projekts) bzw.
                 // Profil mit eigenem Programm/Startbefehl: abgelehnt (Security-Review 3.11.0, M1, gemeinsam mit dem
                 // Kontextmenü, `ctxmenu::launch_refusal`).
-                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open") {
+                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open", &path) {
                     continue;
                 }
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
@@ -3671,7 +3680,7 @@ impl App {
         // Ebenso die Rückfrage „Schließen“: kein Terminal hält den Fokus (der liegt auf „Abbrechen“), Esc/Enter gehören ihr.
         // Die Rückfrage vor dem Einfügen mehrerer Zeilen zeichnet erst nach den Terminals: ohne das bekäme das Terminal
         // im ersten Bild noch Tasten (#217).
-        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) || (self.takeover.open() && self.wins.cur == 0) {
+        if self.new_chat.is_some() || self.claude_ask_here() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) || (self.takeover.open() && self.wins.cur == 0) {
             models_ui::release_focus(ctx);
         }
         // Weitere Dialoge über dem Terminal (#255): Neue Sitzung, Prompt an alle, Vorlagen, Worktree schließen. Nur ein
@@ -5617,6 +5626,7 @@ impl eframe::App for App {
         }
         // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.
         self.data_issues_ui(ctx);
+        self.claude_ask_ui(ctx);
         // Daten an einem anderen Ort gefunden (#472): einmal beim ersten Start mit frischem Datenordner.
         self.takeover_ui(ctx);
         self.detached_windows(ctx, &mut actions);

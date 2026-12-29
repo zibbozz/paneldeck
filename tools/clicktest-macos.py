@@ -11,7 +11,7 @@ a fake HOME and a fake `claude` in PATH (never the real ~/.claude); one instance
 it is ended afterwards. The clipboard is saved and restored (text only).
 
 Also checked (CLAUDE.md "macOS-Regeln" 3): app menu titles, ⌘, opens the settings, ⌃⌘F full screen, a Dock click restores the minimized
-window, ⌘Q asks while a program runs and quits otherwise.
+window, ⌘Q asks while a program runs and quits otherwise; "Start Claude here" from Finder asks first.
 
 Checked (Cmd instead of Ctrl, CLAUDE.md "macOS-Regeln" 1): ⇧⌘T new session, typing with Option characters (`@`, `|`, `~`
 on German keyboards), ⌘C without selection does not interrupt, Ctrl+C interrupts, ⌘V pastes, other Cmd keys never reach
@@ -416,6 +416,22 @@ try:
     time.sleep(1.5)
     _, after = osa('tell application "System Events" to tell %s to get value of attribute "AXMinimized" of %s' % (proc, main))
     check("a click on the Dock icon brings the minimized window back", mini == "true" and after == "false", (mini, out, after))
+
+    # "Start Claude here" from Finder: the Quick Action runs detached from everything Paneldeck knows, so Paneldeck asks.
+    # Neither Enter nor Esc may start Claude, and the keys must not reach the terminal behind the question.
+    calls = os.path.join(FAKEBIN, "calls.txt")
+    count = lambda: (len(sessions(b)[0]), os.path.exists(calls) and open(calls).read())
+    _, sid = sessions(b)
+    before, text = count(), term(b, sid)
+    subprocess.run(["/bin/sh", "-c", '"$0" "$@" </dev/null >/dev/null 2>&1 &', EXE, "--data-dir", DATA, "--claude", "--open", PROJ], env=ENV)
+    time.sleep(2.5)
+    b.shot("41-claude-question")
+    key("return")
+    time.sleep(1.5)
+    check("Start Claude here (Finder) asks, Enter does not start it", count() == before and term(b, sid) == text, (before, count()))
+    key("escape")
+    time.sleep(1.0)
+    check("Esc in that question starts nothing", count() == before and term(b, sid) == text, (before, count()))
 
     # Cmd+Q asks about programs that would outlive Paneldeck (detached from the terminal; a program in the terminal's
     # foreground ends with its session and is not asked about – on every platform). Esc cancels.

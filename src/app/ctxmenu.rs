@@ -170,7 +170,7 @@ impl App {
             "terminal" | "claude" => {
                 let claude = e.id == "claude";
                 // Losgelöst + Claude, oder Agenten-Herkunft + Admin-/eigenes Profil (Security-Review 3.11.0, M1).
-                if self.launch_refused(origin, claude, call.profile, e.label(lang)) {
+                if self.launch_refused(origin, claude, call.profile, e.label(lang), &first) {
                     return;
                 }
                 let id = self.open_folder(ctx, &first, claude, from, call.profile);
@@ -228,8 +228,9 @@ impl App {
     /// Start einer Sitzung über `paneldeck --open` bzw. das Kontextmenü (Terminal/Claude) prüfen ([`launch_refusal`]);
     /// abgelehnt = Hinweis an den Nutzer (`what` = Eintrag bzw. `--open`) und `true`. Das Profil ist dasselbe wie in
     /// `open_folder`/`new_session`: `profile` (`terminal:<id>`) bzw. das Standardprofil des Projekts, in dem die Sitzung
-    /// entsteht.
-    pub(super) fn launch_refused(&mut self, origin: Origin, claude: bool, profile: Option<u64>, what: &str) -> bool {
+    /// entsteht. macOS (#415): Statt den nicht zuzuordnenden Start von Claude abzulehnen, fragt Paneldeck den Nutzer
+    /// (`claude_ask`, `path` = Ordner); auch dann `true` – gestartet wird erst nach seinem Klick.
+    pub(super) fn launch_refused(&mut self, origin: Origin, claude: bool, profile: Option<u64>, what: &str, path: &str) -> bool {
         let home = origin.session.map(|o| mcp::access_gate::open_home(self.entries.get(&o).map(|e| (e.meta.window, e.meta.project)), self.active_project));
         let (_, project) = self.session_home(home.map(|h| h.0), home.map(|h| h.1));
         let project_profile = self.projects.iter().find(|p| p.id == project).map(|p| p.profile).unwrap_or(0);
@@ -239,6 +240,12 @@ impl App {
         match launch_refusal(&self.entries, origin, &agent_session, claude, self.profile(pid), pid == project_profile) {
             None => false,
             Some(LaunchRefusal::Orphan) => {
+                if super::claude_ask::ask_instead(cfg!(target_os = "macos"), self.settings.claude_mode, self.claude_ask.is_some()) && profile.is_none() {
+                    if let Some(folder) = super::claude_ask::ask_folder(path) {
+                        self.claude_ask = Some(super::claude_ask::ClaudeAsk::new(folder));
+                        return true;
+                    }
+                }
                 self.notify_text(crate::mcp::errors::strip(&taint::orphan_error().1).to_string());
                 true
             }
