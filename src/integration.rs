@@ -302,7 +302,7 @@ mod sys {
     pub fn startup(s: &mut ctxmenu::Settings, profiles: &[ProfileItem], exe: &Path, args: &[String], lang: Lang) -> Result<bool, String> {
         let adopted = desktop::context_adopt(exe, args);
         let st = status(exe, args);
-        startup_with(s, &|| adopted.clone(), &|| st.clone(), &|_| true, &mut |s| apply(s, profiles, exe, args, lang))
+        startup_with(s, &|| adopted.clone(), &|| st.clone(), &|s| desktop::context_in_sync(s, profiles, exe, args, lang), &mut |s| apply(s, profiles, exe, args, lang))
     }
 
     pub fn remove_if_ours(_exe: &Path) {}

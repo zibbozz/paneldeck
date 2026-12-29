@@ -68,7 +68,8 @@ The chain rules protect against steered agents (prompt injection), not against h
 - **Experimental**, not signed, not notarized.
 - Window: Paneldeck draws its own title bar with the window buttons on the right (as on Windows), not the macOS "traffic lights".
 - Keyboard: Option cannot be switched to Meta yet; ⌘V pastes text only (no images from the clipboard into the terminal).
-- Finder Quick Actions are untested on a real Mac (see above).
+- Finder Quick Actions: *Open terminal here*, *Compare two files* and *Open in Paneldeck* were run on a real Mac through the macOS Services system; all entries are accepted by macOS, but the right-click menu in Finder itself is still to be checked.
+- **The Quick Action *Start Claude here* is refused**: macOS runs Quick Actions in a service process of its own that cannot be attributed to you or to a session, and Paneldeck never starts Claude for such a caller (protection against steered agents). Use *Open terminal here* and start Claude there.
 - Clicking a path in the terminal never starts a program: apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, installers (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, shell scripts and every file with the execute bit are only shown in Finder.
 - Notifications appear as "Script Editor".
 - Since macOS 27 the system hides the environment of Apple's own programs (`/bin/sleep`, `/bin/zsh`, `/usr/bin/…`) from other processes. A process of such a program that **detaches** from a session (its parent becomes `launchd`) can no longer be recognised by Paneldeck's session mark, so it is missing from "still running" and *End all*. Programs still attached to the session are found through the process tree as before; the agent interface stays as strict as before (the mark can only restrict).

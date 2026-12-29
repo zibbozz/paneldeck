@@ -23,6 +23,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ### Fixed
 
+- macOS: Eine **Finder-Schnellaktion** blieb stehen, bis Paneldeck beendet wurde, wenn es beim Aufruf noch nicht lief, und von mehreren markierten Ordnern öffnete sich nur der erste. Vorhandene Schnellaktionen werden beim nächsten Start erneuert (#415).
 - macOS: Aus Finder, Dock oder bei der Anmeldung gestartet, findet Paneldeck jetzt die Programme aus dem `PATH` deiner Login-Shell (Claude Code in `~/.local/bin`, Homebrew, nvm …) – für die Prüfung auf Claude Code/Ollama im Tutorial, Shells, Sprachserver, die Prozessliste und Aktionen beim Speichern. Bisher galt nur der knappe `PATH` von launchd. Die Login-Shell wird beim Start einmal im Hintergrund gefragt (höchstens 5 s); Terminals waren nicht betroffen (#415).
 - macOS: Aus **Terminal.app** gestartete Programme (`paneldeck mcp`, `paneldeck --open`, Claude Code dort) wurden als unbekannte Aufrufer abgewiesen, weil macOS die Startzeit des `login`-Prozesses dazwischen nicht nennt (#415).
 - macOS: Tesseract aus Homebrew wird für die Texterkennung in PDFs auch gefunden, wenn Paneldeck aus Finder oder Dock gestartet ist (#415).

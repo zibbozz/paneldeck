@@ -21,6 +21,7 @@ the shell, Ctrl+Tab next session, editor ⌘N/⌥⌫/⌘Z/⌘←, ⌥⇧4/⌥⇧
 import argparse
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -90,6 +91,27 @@ def osa(script):
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     return r.returncode == 0, (r.stdout + r.stderr).strip()
 
+
+def screen_locked():
+    """Locked screen: windows get no keys and System Events sees no windows – every check would fail for that reason."""
+    r = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True)
+    try:
+        users = plistlib.loads(r.stdout).get("IOConsoleUsers", [])
+    except Exception:
+        return False
+    return any(u.get("CGSSessionScreenIsLocked") for u in users)
+
+
+def end_sleeper():
+    """The sleeper was started as `./pd-sleeper`: find it by its program file, not by the command line."""
+    r = subprocess.run(["lsof", "-t", SLEEPER], capture_output=True, text=True)
+    for pid in r.stdout.split():
+        subprocess.run(["kill", pid])
+
+
+if screen_locked():
+    shutil.rmtree(WORK, ignore_errors=True)
+    sys.exit("The screen is locked – unlock the Mac, then run the click test again.")
 
 hub = None
 
@@ -362,7 +384,7 @@ try:
     key("escape")
     time.sleep(1.0)
     check("Esc in the question keeps Paneldeck running", hub.poll() is None)
-    subprocess.run(["pkill", "-f", SLEEPER])
+    end_sleeper()
     time.sleep(2.0)
     b.close()
     # Without such programs Cmd+Q quits (through the same path as Quit in the menu bar icon).
@@ -377,7 +399,7 @@ finally:
     if hub and hub.poll() is None:
         hub.kill()
         hub.wait(5)
-    subprocess.run(["pkill", "-f", SLEEPER])
+    end_sleeper()
     subprocess.run(["pbcopy"], input=clip)
     try:
         os.rmdir(LOCK)
