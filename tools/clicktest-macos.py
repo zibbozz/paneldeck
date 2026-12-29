@@ -15,7 +15,7 @@ window, ⌘Q asks while a program runs and quits otherwise.
 
 Checked (Cmd instead of Ctrl, CLAUDE.md "macOS-Regeln" 1): ⇧⌘T new session, typing with Option characters (`@`, `|`, `~`
 on German keyboards), ⌘C without selection does not interrupt, Ctrl+C interrupts, ⌘V pastes, other Cmd keys never reach
-the shell, Ctrl+Tab next session, editor ⌘N/⌥⌫/⌘Z/⌘←, ⌥⇧3/⌥⇧1 tab switch. Screenshots (look at them): command palette
+the shell, Ctrl+Tab next session, editor ⌘N/⌥⌫/⌘Z/⌘←, ⌥⇧4/⌥⇧1 tab switch. Screenshots (look at them): command palette
 (shortcuts with ⌘ symbols), editor find with replace (⌥⌘F), Settings → Shortcuts.
 """
 import argparse
@@ -289,11 +289,11 @@ try:
     key("escape")
 
     print("== Editor")
-    keystroke("3", "opt", "shift")
+    keystroke("4", "opt", "shift")
     time.sleep(1.0)
     keystroke("n", "cmd")
     time.sleep(1.0)
-    check("⌥⇧3 + ⌘N open a new editor document", wait_for(lambda: editor_text(b) is not None, 4), b.tool("editor_list"))
+    check("⌥⇧4 + ⌘N open a new editor document", wait_for(lambda: editor_text(b) is not None, 4), b.tool("editor_list"))
     type_text("one two")
     check("typing in the editor", wait_for(lambda: editor_text(b) == "one two", 4), repr(editor_text(b)))
     key("delete", "opt")

@@ -237,7 +237,7 @@ impl PlanUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if widgets::primary(ui, lang.t("Verschieben", "Move")).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary(ui, lang.t("Verschieben", "Move")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {
@@ -449,7 +449,7 @@ impl PlanUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if widgets::primary(ui, lang.t("Klonen", "Clone")).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary(ui, lang.t("Klonen", "Clone")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {
@@ -848,7 +848,7 @@ impl PlanUi {
             }
             ui.horizontal(|ui| {
                 let label = if dlg.edit.is_some() { lang.t("Speichern", "Save") } else { lang.t("Erfassen", "Log") };
-                if widgets::primary(ui, label).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary(ui, label).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {
@@ -977,7 +977,7 @@ impl PlanUi {
                 ui.add_space(S1);
             }
             ui.horizontal(|ui| {
-                if widgets::primary_enabled(ui, dlg.ty != 0, lang.t("Umwandeln", "Convert")).on_hover_text("Ctrl+Enter").clicked() {
+                if widgets::primary_enabled(ui, dlg.ty != 0, lang.t("Umwandeln", "Convert")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
                     go = true;
                 }
                 if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {

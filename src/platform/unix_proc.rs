@@ -500,7 +500,12 @@ fn full_chain(snap: &HashMap<u32, Stat>, pid: u32, born: u64) -> Option<Vec<u32>
         }
         chain.push(p);
         cur = p;
-        cur_born = ps.start;
+        // macOS gives no start time for processes of other users (`short_stat`: 0). `login` (root) sits between
+        // Terminal.app and its shells: compare its parent with the nearest descendant whose start is known, otherwise
+        // every program started from Terminal.app would be refused as "PID reused".
+        if ps.start != 0 {
+            cur_born = ps.start;
+        }
     }
     None
 }
@@ -1127,6 +1132,16 @@ mod tree_tests {
         // cycle
         let snap: HashMap<u32, Stat> = HashMap::from([(5, st(6, 10)), (6, st(5, 10))]);
         assert_eq!(full_chain(&snap, 5, 10), None);
+    }
+
+    /// macOS (#415): Terminal.app (user) → login (root, start unknown = 0) → zsh → client. The chain is complete, and a
+    /// parent younger than the nearest known descendant is still refused.
+    #[test]
+    fn unknown_start_in_the_middle_does_not_break_the_chain() {
+        let mut snap: HashMap<u32, Stat> = HashMap::from([(1, st(0, 0)), (50, st(1, 100)), (51, st(50, 0)), (52, st(51, 110)), (53, st(52, 200))]);
+        assert_eq!(full_chain(&snap, 53, 200).unwrap(), [53, 52, 51, 50, 1]);
+        snap.insert(50, st(1, 150));
+        assert_eq!(full_chain(&snap, 53, 200), None, "younger than zsh (110): the PID was reused");
     }
 
     /// #149 review N1: no depth limit – a client below 200 nested shells still reaches the hub (and init).

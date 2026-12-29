@@ -1027,7 +1027,11 @@ impl App {
             } else if dup {
                 lang.t("Doppelt belegt!", "Duplicate!")
             } else if plain {
-                lang.t("Ohne Strg/Alt – wirkt nicht", "No Ctrl/Alt – inactive")
+                if crate::keys::MAC {
+                    lang.t("Ohne ⌘/⌃/⌥ – wirkt nicht", "No ⌘/⌃/⌥ – inactive")
+                } else {
+                    lang.t("Ohne Strg/Alt – wirkt nicht", "No Ctrl/Alt – inactive")
+                }
             } else if shift {
                 lang.t(
                     "Ohne Umschalt – wirkt nur, wenn die Tastatur das Zeichen ohne Umschalt liefert; sonst neu aufnehmen",

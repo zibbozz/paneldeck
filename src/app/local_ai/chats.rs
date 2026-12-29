@@ -258,7 +258,7 @@ impl App {
                             ui.close();
                         }
                     });
-                    if style::icon_btn_small(ui, SIcon::Detach, lang.t("In eigenem Fenster öffnen (Strg+Klick in der Liste)", "Open in own window (Ctrl+click in the list)")).clicked() {
+                    if style::icon_btn_small(ui, SIcon::Detach, &crate::keys::shown(lang.t("In eigenem Fenster öffnen (Strg+Klick in der Liste)", "Open in own window (Ctrl+click in the list)"))).clicked() {
                         head_act = Some(Action::LocalAiWindow(id));
                     }
                     if let Some(chat) = self.entries.get(&id).and_then(|e| e.chat.as_ref()) {

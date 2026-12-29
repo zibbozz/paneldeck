@@ -535,13 +535,13 @@ fn only_typing_counts_as_typed_not_undo_redo_or_paste() {
     key(&mut h, Key::Backspace, Modifiers::NONE);
     assert_eq!(h.out, (true, true), "Rücktaste");
     h.frame(vec![Event::Text("y".into())]);
-    key(&mut h, Key::Z, Modifiers::CTRL);
+    key(&mut h, Key::Z, crate::keys::CMD_PRESSED);
     assert_eq!(h.out, (true, false), "Rückgängig");
-    key(&mut h, Key::Y, Modifiers::CTRL);
+    key(&mut h, Key::Y, crate::keys::CMD_PRESSED);
     assert_eq!(h.out, (true, false), "Wiederholen");
     h.frame(vec![Event::Paste("abc".into())]);
     assert_eq!(h.out, (true, false), "Einfügen");
-    h.frame(vec![Event::Text("z".into()), Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }]);
+    h.frame(vec![Event::Text("z".into()), Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: crate::keys::CMD_PRESSED }]);
     assert_eq!(h.out, (true, false), "Tippen und Rückgängig im selben Bild");
     key(&mut h, Key::ArrowLeft, Modifiers::NONE);
     assert_eq!(h.out, (false, false), "nur bewegt");

@@ -6435,7 +6435,7 @@ fn tree_children(ui: &mut Ui, dir: &Path, hidden: bool, cache: &mut HashMap<Path
                 actions.push(Action::NewSessionAt(path_s.clone()));
                 ui.close();
             }
-            if crate::platform::open::FILE_MANAGER && ui.button(if cfg!(windows) { lang.t("Im Explorer anzeigen", "Show in Explorer") } else { lang.t("Im Dateimanager anzeigen", "Show in file manager") }).clicked() {
+            if crate::platform::open::FILE_MANAGER && ui.button(crate::platform::open::reveal_label(lang)).clicked() {
                 crate::platform::open::show_in_file_manager(&path_s, it.is_dir);
                 ui.close();
             }

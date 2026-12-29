@@ -338,7 +338,7 @@ impl super::super::App {
             if ai_ghost {
                 if super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false) {
                     cmds.push(Cmd::AiAccept(g, true));
-                } else if super::super::consume_key_exact(i, Modifiers::CTRL, Key::ArrowRight, false) {
+                } else if super::super::consume_key_exact(i, crate::keys::CMD, Key::ArrowRight, false) {
                     cmds.push(Cmd::AiAccept(g, false));
                 } else if super::super::consume_key_exact(i, Modifiers::NONE, Key::Escape, false) {
                     self.ed.ai_discard();
@@ -1963,7 +1963,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         super::smart_ui::completion_popup(ui, at, ed, cx.lang, cmds);
     }
     // Strg gedrückt über einem Symbol mit Ziel (#428): Hand und Unterstreichung im nächsten Bild.
-    let ctrl_only = ui.input(|i| i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt);
+    let ctrl_only = ui.input(|i| crate::keys::is_cmd(&i.modifiers) && !i.modifiers.shift && !i.modifiers.alt);
     if ed.link_pointer(doc_id, out.pointer_under, ctrl_only, cx.prefs.smart_usages) {
         ui.ctx().request_repaint_after(Duration::from_millis(40));
     } else if ed.smart.nav.link.active.as_ref().is_some_and(|(d, _)| *d == doc_id) != tcx_link_shown {
@@ -2487,7 +2487,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
                     cmds.push(Cmd::CopyLinuxPath(p.clone()));
                     ui.close();
                 }
-                if crate::platform::open::FILE_MANAGER && ui.button(if cfg!(windows) { lang.t("Im Explorer anzeigen", "Show in Explorer") } else { lang.t("Im Dateimanager anzeigen", "Show in file manager") }).clicked() {
+                if crate::platform::open::FILE_MANAGER && ui.button(crate::platform::open::reveal_label(lang)).clicked() {
                     crate::platform::open::show_in_file_manager(&p.to_string_lossy(), false);
                     ui.close();
                 }
@@ -2734,10 +2734,10 @@ fn welcome(ui: &mut Ui, rect: Rect, ed: &EditorUi, lang: Lang, cmds: &mut Vec<Cm
     }
     let de = lang == Lang::De;
     for (k, t) in [
-        ("Ctrl+N", lang.t("Neue Datei", "New file")),
-        ("Ctrl+O", lang.t("Datei öffnen", "Open file")),
-        ("Ctrl+Shift+O", lang.t("Ordner öffnen", "Open folder")),
-        ("Ctrl+B", lang.t("Ordnerbaum ein/aus", "Toggle folder tree")),
+        ("Mod+N", lang.t("Neue Datei", "New file")),
+        ("Mod+O", lang.t("Datei öffnen", "Open file")),
+        ("Mod+Shift+O", lang.t("Ordner öffnen", "Open folder")),
+        ("Mod+B", lang.t("Ordnerbaum ein/aus", "Toggle folder tree")),
     ] {
         ui.horizontal(|ui| {
             ui.label(RichText::new(crate::keys::pretty(k, de)).monospace().weak());

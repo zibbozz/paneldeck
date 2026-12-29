@@ -52,6 +52,9 @@ fn setup(tag: &str, model: &str) -> Option<Setup> {
 
 impl Drop for Setup {
     fn drop(&mut self) {
+        // macOS has no job object and no parent-death signal: end fake servers still running from this test's own folder.
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("/usr/bin/pkill").arg("-f").arg(self.data.join("bin")).status();
         let _ = std::fs::remove_dir_all(&self.data);
     }
 }

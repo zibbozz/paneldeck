@@ -669,7 +669,7 @@ impl App {
         self.img_poll(&ctx);
         self.img_drop(&ctx);
         // Tasten vor den Textfeldern abfangen (sonst fügt das Prompt-Feld eine Zeile ein).
-        let (generate, queue) = ctx.input_mut(|i| (consume_key_exact(i, Modifiers::CTRL, Key::Enter, false), consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::Enter, false)));
+        let (generate, queue) = ctx.input_mut(|i| (consume_key_exact(i, crate::keys::CMD, Key::Enter, false), consume_key_exact(i, crate::keys::CMD | Modifiers::SHIFT, Key::Enter, false)));
         if generate {
             self.img_submit(Placement::Front);
         }
@@ -1144,10 +1144,10 @@ impl App {
     fn img_buttons(&mut self, ui: &mut Ui) {
         let lang = self.settings.language;
         let r = ui.horizontal(|ui| {
-            if primary_button(ui, lang.t("Erzeugen", "Generate"), true).on_hover_text(lang.t("Vor die eigenen wartenden Aufträge (Strg+Eingabe)", "In front of your own waiting jobs (Ctrl+Enter)")).clicked() {
+            if primary_button(ui, lang.t("Erzeugen", "Generate"), true).on_hover_text(crate::keys::shown(lang.t("Vor die eigenen wartenden Aufträge (Strg+Eingabe)", "In front of your own waiting jobs (Ctrl+Enter)"))).clicked() {
                 self.img_submit(Placement::Front);
             }
-            if ui.button(lang.t("In Warteschlange", "Queue")).on_hover_text(lang.t("Ans Ende der Warteschlange (Strg+Umschalt+Eingabe)", "At the end of the queue (Ctrl+Shift+Enter)")).clicked() {
+            if ui.button(lang.t("In Warteschlange", "Queue")).on_hover_text(crate::keys::shown(lang.t("Ans Ende der Warteschlange (Strg+Umschalt+Eingabe)", "At the end of the queue (Ctrl+Shift+Enter)"))).clicked() {
                 self.img_submit(Placement::Back);
             }
             // Vergleichsraster X/Y (#484, eigener Knopf)
@@ -1316,10 +1316,10 @@ impl App {
             None => v.done.iter().find(|j| j.origin.is_user()).cloned(), // neueste zuerst
         };
         let Some(job) = job else {
-            empty_state(ui, "images", lang.t("Noch keine Bilder", "No images yet"), lang.t(
+            empty_state(ui, "images", lang.t("Noch keine Bilder", "No images yet"), &crate::keys::shown(lang.t(
                 "Prompt eingeben und „Erzeugen“ (Strg+Eingabe). Bilder landen in der Galerie, mit allen Parametern in der PNG-Datei.",
                 "Enter a prompt and press “Generate” (Ctrl+Enter). Images go to the gallery, with all parameters inside the PNG file.",
-            ));
+            )));
             return;
         };
         match &job.state {

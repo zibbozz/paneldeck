@@ -889,7 +889,7 @@ fn comments_section(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, act
         ui.add_space(S1);
         ui.horizontal(|ui| {
             let ok = !view.comment.trim().is_empty();
-            if widgets::primary_enabled(ui, ok, lang.t("Kommentar hinzufügen", "Add comment")).on_hover_text("Ctrl+Enter").clicked() || (ctrl_enter && ok) {
+            if widgets::primary_enabled(ui, ok, lang.t("Kommentar hinzufügen", "Add comment")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() || (ctrl_enter && ok) {
                 acts.push(Act::AddComment(view.comment.clone()));
             }
         });
@@ -948,7 +948,7 @@ fn comment_card(ui: &mut Ui, vc: &VCx, c: &Comment, view: &mut ViewState, acts: 
                     ui.add_space(S1);
                     ui.horizontal(|ui| {
                         let ok = !text.trim().is_empty();
-                        if widgets::primary_enabled(ui, ok, lang.t("Speichern", "Save")).on_hover_text("Ctrl+Enter").clicked() || (ctrl_enter && ok) {
+                        if widgets::primary_enabled(ui, ok, lang.t("Speichern", "Save")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() || (ctrl_enter && ok) {
                             save = Some(text.clone());
                         }
                         if widgets::secondary(ui, lang.t("Abbrechen", "Cancel")).clicked() {

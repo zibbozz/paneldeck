@@ -1383,6 +1383,14 @@ const SAFETY: &str = concat!(
     "- Never reveal or ask for passwords, API keys or tokens.\n",
 );
 
+/// [`ABOUT`] with the shortcuts of the platform (macOS: ⌘ instead of Ctrl; ⌘1/⌘2 switch projects there, not tabs).
+fn about_for(mac: bool) -> std::borrow::Cow<'static, str> {
+    if !mac {
+        return ABOUT.into();
+    }
+    crate::keys::shown_for(&ABOUT.replace("*Terminal Hub* (Ctrl+1), *Local AI* (Ctrl+2)", "*Terminal Hub* (Alt+Shift+1), *Local AI* (Alt+Shift+2)"), true).into()
+}
+
 const ABOUT: &str = concat!(
     "## What Paneldeck is\n",
     "\n",
@@ -1652,7 +1660,7 @@ pub fn render_with(policy: &ToolPolicy, spec: &Spec) -> String {
         out.push('\n');
     }
     if spec.on(PromptPart::About) {
-        out.push_str(ABOUT);
+        out.push_str(&about_for(crate::keys::MAC));
         out.push('\n');
     }
     out.push_str("## Your access in this chat\n\n");

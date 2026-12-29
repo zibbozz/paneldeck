@@ -40,8 +40,18 @@ pub fn weight(m: &Modifiers) -> u8 {
 }
 
 /// Defaults that differ on macOS, because the system or the app menu owns the key there: Cmd+Shift+Q logs out, Cmd+1/2
-/// switch projects (as in Ame; Cmd+Shift+3/4/5 are screenshots).
-pub const MAC_DEFAULTS: &[(&str, &str)] = &[("queue", "Mod+Shift+U"), ("mode_terminals_alt", ""), ("mode_local_ai_alt", "")];
+/// switch projects (as in Ame; Cmd+Shift+3/4/5 are screenshots), Cmd+Q quits. Option+arrows (with Shift) move by word in
+/// every Mac text field, so back/forward and extend/shrink selection use Ctrl+Cmd+arrows (as in Xcode and VS Code).
+pub const MAC_DEFAULTS: &[(&str, &str)] = &[
+    ("queue", "Mod+Shift+U"),
+    ("mode_terminals_alt", ""),
+    ("mode_local_ai_alt", ""),
+    ("ed_hover", "F1"),
+    ("ed_back", "Mod+Ctrl+Left"),
+    ("ed_forward", "Mod+Ctrl+Right"),
+    ("ed_extend_selection", "Mod+Ctrl+Shift+Right"),
+    ("ed_shrink_selection", "Mod+Ctrl+Shift+Left"),
+];
 
 /// Default shortcut of `id` on this platform (empty = none or unknown id).
 pub fn default(id: &str) -> &'static str {
@@ -117,7 +127,7 @@ pub fn shown_for(text: &str, mac: bool) -> String {
             }
         }
         let k = match key {
-            "Enter" => "↩",
+            "Enter" | "Eingabe" => "↩",
             "Tab" => "⇥",
             other => other,
         };
@@ -130,6 +140,22 @@ pub fn shown_for(text: &str, mac: bool) -> String {
         out.push_str(k);
         rest = &s[consumed..];
     }
+    bare_ctrl(&out)
+}
+
+/// The key named on its own in prose ("while Ctrl is held", "Strg-Klick", "Strg/Umschalt + Klick") is Cmd on macOS as
+/// well. "Strg+…"/"Ctrl+…" is left alone ([`shown_for`] has already replaced real shortcuts).
+fn bare_ctrl(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = ["Strg", "Ctrl"].iter().filter_map(|w| rest.find(w)).min() {
+        let (before, after) = (&rest[..i], &rest[i + 4..]);
+        let glued = before.chars().next_back().is_some_and(char::is_alphanumeric) || after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '+');
+        out.push_str(before);
+        out.push_str(if glued { &rest[i..i + 4] } else { "⌘" });
+        rest = after;
+    }
+    out.push_str(rest);
     out
 }
 
@@ -227,22 +253,22 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_forward", "Alt+Right"),
     ("ed_forward_alt", ""),
     // Hover am Cursor und Signaturhilfe (#397), je mit leerer zweiter Belegung.
-    ("ed_hover", "Ctrl+Q"),
+    ("ed_hover", "Mod+Q"),
     ("ed_hover_alt", ""),
     ("ed_signature", "Ctrl+Shift+Space"),
     ("ed_signature_alt", ""),
     // Umbenennen und Quick-Fixes (#397), je mit leerer zweiter Belegung.
     ("ed_rename", "F2"),
     ("ed_rename_alt", ""),
-    ("ed_quick_fix", "Ctrl+Period"),
+    ("ed_quick_fix", "Mod+Period"),
     ("ed_quick_fix_alt", ""),
     // Sprungliste der Gliederung mit Suche (#397), mit leerer zweiter Belegung.
-    ("ed_outline", "Ctrl+R"),
+    ("ed_outline", "Mod+R"),
     ("ed_outline_alt", ""),
     // Symbol im Projekt suchen (#433, wie „Gehe zu Symbol im Arbeitsbereich“ in VS Code; Strg+Alt+Umschalt+N aus JetBrains
     // ist auf deutschen Tastaturen AltGr). Auswahl erweitern/verkleinern (#435): Strg+W ist „Reiter schließen“, daher
     // Alt+Umschalt+→/← wie in VS Code (Alt+Umschalt+↑/↓ bleibt frei, #394). Je mit leerer zweiter Belegung.
-    ("ed_symbol_search", "Ctrl+T"),
+    ("ed_symbol_search", "Mod+T"),
     ("ed_symbol_search_alt", ""),
     ("ed_extend_selection", "Alt+Shift+Right"),
     ("ed_extend_selection_alt", ""),
@@ -644,8 +670,8 @@ mod tests {
         for (n, id) in order.iter().enumerate() {
             assert_eq!(get(id), format!("Alt+Shift+{}", n + 1), "{id}");
         }
-        assert_eq!(get("mode_terminals_alt"), "Ctrl+1");
-        assert_eq!(get("mode_local_ai_alt"), "Ctrl+2");
+        assert_eq!(get("mode_terminals_alt"), "Mod+1");
+        assert_eq!(get("mode_local_ai_alt"), "Mod+2");
         for id in ["mode_tasks_alt", "mode_editor_alt", "mode_time_alt"] {
             assert_eq!(get(id), "", "{id}: Strg+3… gehört dem Terminal (#183)");
         }
@@ -664,7 +690,7 @@ mod tests {
         // Nichts gespeichert: neue Standards.
         assert_eq!(effective(None, "mode_local_ai"), parse("Alt+Shift+2"));
         assert_eq!(effective(None, "mode_tasks"), parse("Alt+Shift+3"));
-        assert_eq!(effective(None, "mode_local_ai_alt"), parse("Ctrl+2"));
+        assert_eq!(effective(None, "mode_local_ai_alt"), if MAC { None } else { parse("Ctrl+2") });
         assert_eq!(effective(None, "mode_tasks_alt"), None);
         // Gespeichert: bleibt, auch wenn es dem alten Standard entspricht.
         assert_eq!(effective(Some("Alt+Shift+2"), "mode_tasks"), parse("Alt+Shift+2"));
@@ -766,6 +792,11 @@ mod tests {
         assert_eq!(s("Fest: Strg+Umschalt+1…9 Projekt · Alt+1…9 Sitzung"), "Fest: ⌘1…9 Projekt · ⌥1…9 Sitzung", "project switch");
         assert_eq!(s("no shortcut here, Strg+ alone"), "no shortcut here, Strg+ alone");
         assert_eq!(s("Gefahr: AltStrg+X"), "Gefahr: AltStrg+X", "only at a word start");
+        assert_eq!(s("Erzeugen (Strg+Umschalt+Eingabe)"), "Erzeugen (⇧⌘↩)");
+        assert_eq!(s("Vergrößern (Strg++) · Strg+. geht immer"), "Vergrößern (⌘+) · ⌘. geht immer");
+        assert_eq!(s("While Ctrl is held; bei gedrückter Strg-Taste"), "While ⌘ is held; bei gedrückter ⌘-Taste");
+        assert_eq!(s("Strg/Umschalt + Klick"), "⌘/Umschalt + Klick");
+        assert_eq!(s("Tab übernimmt alles, Strg+→ Wort für Wort"), "Tab übernimmt alles, ⌘→ Wort für Wort");
         assert_eq!(s(""), "");
         assert_eq!(shown_for("Speichern (Strg+S)", false), "Speichern (Strg+S)");
     }
@@ -794,6 +825,8 @@ mod tests {
                 continue;
             }
             assert!(!reserved.iter().any(|r| parse_for(r, true) == parse_for(d, true)), "{id}: {d} belongs to macOS");
+            // Option+arrows belong to the text (word by word).
+            assert!(!["Alt+Left", "Alt+Right", "Alt+Shift+Left", "Alt+Shift+Right"].contains(&d), "{id}: {d} moves by word on a Mac");
             assert!(!d.starts_with("Ctrl+") || d.contains("Tab") || d.contains("Space"), "{id}: {d} – app shortcuts use Mod (Cmd)");
             if !EDITOR_OVERRIDES.iter().any(|(e, _)| e == id) {
                 assert!(seen.insert(parse_for(d, true)), "{id}: {d} twice on macOS");

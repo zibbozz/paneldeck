@@ -329,7 +329,7 @@ impl PlanUi {
         // Auswahlzeile: immer vorhanden, damit sich das Bild beim Auswählen nicht verschiebt
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 26.0), Layout::left_to_right(Align::Center), |ui| {
             if selection.is_empty() {
-                ui.label(RichText::new(lang.t("Strg/Umschalt + Klick wählt mehrere Tickets, Ziehen verschiebt alle.", "Ctrl/Shift + click selects several tickets; dragging moves them all.")).small().color(style::dim(ui)));
+                ui.label(RichText::new(crate::keys::shown(lang.t("Strg/Umschalt + Klick wählt mehrere Tickets, Ziehen verschiebt alle.", "Ctrl/Shift + click selects several tickets; dragging moves them all."))).small().color(style::dim(ui)));
             } else {
                 ui.label(RichText::new(match lang {
                     Lang::De => format!("{} ausgewählt", logic::tickets_text(selection.len(), lang)),

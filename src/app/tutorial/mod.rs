@@ -156,7 +156,7 @@ fn sample_text(lang: Lang) -> String {
     let mut s = format!("{head}\n\n");
     for i in 1..=8 {
         for l in lines {
-            s.push_str(&format!("{i:>2} | {l}\n"));
+            s.push_str(&format!("{i:>2} | {}\n", crate::keys::shown(l)));
         }
     }
     s

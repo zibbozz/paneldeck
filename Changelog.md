@@ -16,7 +16,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Changed
 
 - macOS: **⌘Q**, *Paneldeck → Quit Paneldeck* and *Quit* in the Dock no longer end Paneldeck at once – they quit like *Quit* of the menu bar icon, through the same questions as closing (running programs, processes of the process list, actions on save). A logout or shutdown waits for that question too (#415).
-- macOS: **shortcuts use Cmd instead of Ctrl**, as in every Mac app – ⇧⌘T new session, ⇧⌘P command palette, ⌘S/⌘Z/⌘F in the editor, ⌘↩ sends, ⌘-click opens links and tabs in a new window – and menus, tooltips and *Settings → Shortcuts* show them with Mac symbols (`⇧⌘T`). Ctrl stays Ctrl where it is the same key on a Mac (Ctrl+Tab, Ctrl+Space, Ctrl+C in the terminal). Keys that macOS owns get other defaults there: the prompt queue is ⇧⌘U (⇧⌘Q logs out), projects switch with ⌘1…9 (⇧⌘3/4/5 take screenshots), panes with ⌥⌘+arrows, Replace in the editor is ⌥⌘F (⌘H hides the app). Shortcuts you changed yourself are kept (#415).
+- macOS: **shortcuts use Cmd instead of Ctrl**, as in every Mac app – ⇧⌘T new session, ⇧⌘P command palette, ⌘S/⌘Z/⌘F in the editor, ⌘↩ sends, ⌘-click opens links and tabs in a new window – and menus, tooltips and *Settings → Shortcuts* show them with Mac symbols (`⇧⌘T`). Ctrl stays Ctrl where it is the same key on a Mac (Ctrl+Tab, Ctrl+Space, Ctrl+C in the terminal). Keys that macOS owns get other defaults there: the prompt queue is ⇧⌘U (⇧⌘Q logs out), projects switch with ⌘1…9 (⇧⌘3/4/5 take screenshots), panes with ⌥⌘+arrows, Replace in the editor is ⌥⌘F (⌘H hides the app), back/forward ⌃⌘←/→, extend/shrink selection ⌃⇧⌘→/← and documentation at the cursor F1. Shortcuts you changed yourself are kept (#415).
 - macOS: in the terminal **Cmd never reaches the program** – ⌘C copies the selection (without one it does nothing; Ctrl+C is the interrupt), ⌘V pastes – and **Option types characters** (Option+L = `@` on German keyboards) instead of sending Esc + letter (#415).
 - macOS: **editor text navigation as on a Mac** – ⌘←/→ line start/end, ⌘↑/↓ start/end of the file, ⌥←/→ and ⌥⌫ by word, Ctrl+A/E line start/end (#415).
 - `settings.json` `keys` also accepts `Cmd` (and `Mod`): Cmd on macOS, Ctrl on Windows and Linux, so shortcuts set on a Mac work everywhere (#415).
@@ -24,6 +24,8 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - macOS: started from Finder, the Dock or at login, Paneldeck now finds the programs of your login shell's `PATH` (Claude Code in `~/.local/bin`, Homebrew, nvm …) – for the tutorial's check for Claude Code/Ollama, shells, language servers, the process list and actions on save. Before, only launchd's minimal `PATH` was used. The login shell is asked once in the background at start (at most 5 s); terminals were not affected (#415).
+- macOS: programs started from **Terminal.app** (`paneldeck mcp`, `paneldeck --open`, Claude Code there) were refused as unknown callers, because macOS does not tell the start time of the `login` process in between (#415).
+- macOS: Tesseract from Homebrew is found for text recognition in PDFs when Paneldeck is started from Finder or the Dock (#415).
 - Terminal: a character typed without its own key event (`*` on German keyboards) was lost when Alt/Option was held at the end of the same frame, e.g. typing quickly `6*7) a@b` on a Mac. Only the leftover text of a shortcut that Paneldeck itself used is dropped now (#415).
 ## [3.12.1] - 2026-12-18
 

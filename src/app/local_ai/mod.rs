@@ -406,10 +406,10 @@ impl App {
                     to = Some(View::ALL[n]);
                 }
             }
-            if consume_key_exact(i, Modifiers::CTRL, Key::PageDown, false) {
+            if consume_key_exact(i, crate::keys::CMD, Key::PageDown, false) {
                 to = Some(self.local_ai.view.step(true));
             }
-            if consume_key_exact(i, Modifiers::CTRL, Key::PageUp, false) {
+            if consume_key_exact(i, crate::keys::CMD, Key::PageUp, false) {
                 to = Some(self.local_ai.view.step(false));
             }
             if consume_key_exact(i, Modifiers::COMMAND, Key::F, false) {
@@ -476,7 +476,7 @@ impl App {
                     .collect();
                 let icons = icons_only(&widths, ui.available_width() - right_w);
                 for v in views {
-                    let key = View::ALL.iter().position(|x| *x == v).map(|n| format!("{}+{}", if cfg!(target_os = "macos") { "Cmd" } else { "Alt" }, n + 1)).unwrap_or_default();
+                    let key = View::ALL.iter().position(|x| *x == v).map(|n| crate::keys::pretty(&format!("{}+{}", if crate::keys::MAC { "Mod" } else { "Alt" }, n + 1), lang == Lang::De)).unwrap_or_default();
                     let r = view_pill(ui, v, self.local_ai.view == v, badge(v), icons, lang).on_hover_text(format!("{} ({key})", v.label(lang)));
                     if r.clicked() {
                         self.local_ai.view = v;

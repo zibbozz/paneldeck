@@ -587,7 +587,7 @@ impl App {
                 }
                 if crate::platform::open::FILE_MANAGER {
                     if let Some(p) = &cur.source {
-                        if ui.button(lang.t("Im Explorer zeigen", "Show in Explorer")).clicked() {
+                        if ui.button(crate::platform::open::reveal_label(lang)).clicked() {
                             crate::platform::open::show_in_file_manager(&p.to_string_lossy(), false);
                             ui.close();
                         }

@@ -620,7 +620,7 @@ fn library_editor(ui: &mut Ui, lang: Lang, lib: &mut Vec<Entry>, user: &str, ser
     let mut del = false;
     ui.add_space(S1);
     ui.horizontal(|ui| {
-        let tip = if cfg!(target_os = "macos") { "Cmd+S" } else { "Ctrl+S" };
+        let tip = crate::keys::pretty("Mod+S", lang == Lang::De);
         if super::local_ai::primary_button(ui, lang.t("Speichern", "Save"), ok && is_dirty).on_hover_text(tip).clicked() {
             save = true;
         }

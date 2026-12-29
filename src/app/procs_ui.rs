@@ -866,7 +866,7 @@ impl App {
                     ui.ctx().copy_text(s.dump_text(procs::OUTPUT_LINES));
                 }
             }
-            if style::icon_btn_small(ui, SIcon::Search, &format!("{} (Ctrl+F)", lang.t("In der Ausgabe suchen", "Search the output"))).clicked() {
+            if style::icon_btn_small(ui, SIcon::Search, &format!("{} ({})", lang.t("In der Ausgabe suchen", "Search the output"), crate::keys::pretty("Mod+F", lang == Lang::De))).clicked() {
                 if let Some(s) = self.procs.runs.get_mut(&id).and_then(|r| r.session.as_mut()) {
                     s.search = if s.search.is_some() { None } else { Some(SearchState::new()) };
                 }

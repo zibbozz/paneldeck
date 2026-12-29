@@ -437,7 +437,7 @@ pub(super) fn field_input(ui: &mut Ui, ic: &InCx, f: &Field, d: &mut Draft, expl
                 let te_id = ui.make_persistent_id(salt).with("edit");
                 let ctrl_enter = ui.memory(|m| m.has_focus(te_id)) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
                 ui.horizontal(|ui| {
-                    if widgets::primary(ui, lang.t("Speichern", "Save")).on_hover_text("Ctrl+Enter").clicked() || ctrl_enter {
+                    if widgets::primary(ui, lang.t("Speichern", "Save")).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() || ctrl_enter {
                         ev.commit = true;
                     }
                     if widgets::secondary(ui, lang.t("Verwerfen", "Discard")).clicked() {

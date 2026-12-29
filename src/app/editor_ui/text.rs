@@ -548,7 +548,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         }
         // Strg+Klick in den Text (#397): Gehe zu Definition (der Klick hat den Cursor schon gesetzt).
         let (pressed, mods, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.interact_pos()));
-        out.ctrl_click = pressed && mods.ctrl && !mods.shift && !mods.alt && resp.hovered() && pos.is_some_and(|p| geo.text.contains(p));
+        out.ctrl_click = pressed && crate::keys::is_cmd(&mods) && !mods.shift && !mods.alt && resp.hovered() && pos.is_some_and(|p| geo.text.contains(p));
     }
     let rows = if edited { visible_rows(doc, view, &geo, gap) } else { rows };
     // Syntaxfarben der sichtbaren Zeilen (gemeinsam für alle Ansichten des Dokuments).
@@ -726,7 +726,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     out.typed = edited && typed;
     if resp.hovered() && view.drag.is_none() && !ui.rect_contains_pointer(gutter) && !ui.rect_contains_pointer(scrollbar) && minimap.is_none_or(|m| !ui.rect_contains_pointer(m)) {
         // Strg über einem Link (#428) oder Zeiger über einem Farbkästchen (#437): Hand statt Textcursor.
-        let hand = swatch_hover || (ui.input(|i| i.modifiers.ctrl) && out.pointer_under.is_some_and(|c| cx.link.as_ref().is_some_and(|r| c >= r.start && c < r.end)));
+        let hand = swatch_hover || (ui.input(|i| crate::keys::is_cmd(&i.modifiers)) && out.pointer_under.is_some_and(|c| cx.link.as_ref().is_some_and(|r| c >= r.start && c < r.end)));
         ui.ctx().set_cursor_icon(if hand { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Text });
     }
     out

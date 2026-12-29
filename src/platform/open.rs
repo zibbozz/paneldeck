@@ -7,6 +7,17 @@ use std::path::Path;
 /// Linux (#149): the desktop's file manager through `xdg-open`; macOS (#150): Finder through `open`.
 pub const FILE_MANAGER: bool = true;
 
+/// Label of the button that shows a file in the file manager, with the platform's own name for it.
+pub fn reveal_label(lang: crate::state::Lang) -> &'static str {
+    if cfg!(windows) {
+        lang.t("Im Explorer anzeigen", "Show in Explorer")
+    } else if cfg!(target_os = "macos") {
+        lang.t("Im Finder anzeigen", "Show in Finder")
+    } else {
+        lang.t("Im Dateimanager anzeigen", "Show in file manager")
+    }
+}
+
 /// Open `target` (URL, file or folder) with its default program. `false` if nothing could be started.
 pub fn launch(target: &str) -> bool {
     #[cfg(windows)]

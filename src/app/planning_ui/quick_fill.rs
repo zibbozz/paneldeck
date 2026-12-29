@@ -225,7 +225,7 @@ pub fn draw(ui: &mut Ui, cx: &Cx, ids: &[i64], prefixes: &[String], fill: &mut F
     ui.add_space(S2);
     ui.horizontal(|ui| {
         let go = if fill.create { lang.t("Anlegen", "Create") } else { lang.t("Verschieben", "Move") };
-        if widgets::primary(ui, go).on_hover_text("Ctrl+Enter").clicked() {
+        if widgets::primary(ui, go).on_hover_text(crate::keys::pretty("Mod+Enter", false)).clicked() {
             apply = true;
         }
         if widgets::secondary(ui, lang.t("Zurück", "Back")).clicked() {

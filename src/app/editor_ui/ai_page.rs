@@ -101,10 +101,10 @@ impl super::super::App {
         let lang = cx.lang;
         let before = self.settings.editor.ai.clone();
         let shortcut = self.binding_text("ed_ai_complete");
-        note(ui, cx, lang.t(
+        note(ui, cx, &crate::keys::shown(lang.t(
             "Standardmäßig aus. Schlägt nach einer Tipp-Pause Code hinter dem Cursor vor (grauer Text): Tab übernimmt alles, Strg+→ Wort für Wort, Esc verwirft. Gesendet wird nur ein Ausschnitt der aktuellen Datei, nur an den hier gewählten Server.",
             "Off by default. After a typing pause suggests code after the cursor (grey text): Tab accepts everything, Ctrl+→ word by word, Esc discards. Only an excerpt of the current file is sent, only to the server chosen here.",
-        ));
+        )));
         // Alle Server wie im Chat – auch llama.cpp, das Paneldeck selbst startet (#404; Adresse erst, wenn er bereit ist).
         let servers: Vec<_> = self.settings.llm_servers.list.clone();
         let llama_kind = lang.t("llama.cpp (von Paneldeck gestartet)", "llama.cpp (started by Paneldeck)");

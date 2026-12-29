@@ -166,7 +166,7 @@ fn quick_fixes_apply_grey_out_commands_and_resolve_lazily() {
     assert_eq!(env.ed.smart_quick_fix(g, None), None);
     assert!(env.ed.smart.edit.fixes.as_ref().is_some_and(|f| f.menu));
     assert!(env.ed.smart_fix_pick(1).is_some(), "Befehl: nur ein Grund");
-    assert_eq!(env.ed.smart_fix_pick(0).as_deref().map(|h| h.contains("Ctrl+Z") || h.contains("Strg+Z")), Some(true));
+    assert_eq!(env.ed.smart_fix_pick(0).as_deref().map(|h| h.contains(&crate::keys::pretty("Mod+Z", false)) || h.contains(&crate::keys::pretty("Mod+Z", true))), Some(true));
     assert_eq!(env.text(main), "// fn main() {}\n");
     // Neuer Stand: neu fragen, dann die träge Aktion über resolve
     env.until("neue Aktionen", |ed| ed.smart.edit.fixes.as_ref().is_some_and(|f| f.has_quick_fix() && Some(f.rev) == ed.docs[&main].doc.as_ref().map(|d| d.revision())));
